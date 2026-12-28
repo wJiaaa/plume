@@ -27,11 +27,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	canonicalPanelKindBrowser = "ext:plume.browser:browser-panel"
-	canonicalPanelKindPreview = "ext:plume.preview:preview-panel"
-)
-
 type closeCheckKey struct {
 	tabID int
 	kind  string
@@ -359,10 +354,6 @@ func applyBuiltinPanelSpecMetadata(e ExternalSlotEntry, spec *stateplugins.Plugi
 		spec.Available = needSession
 	case stateprefs.CanonicalPanelKindSubagents:
 		applyPanelShortcut(spec, "Mod+Alt+U", runtime.GOOS)
-		spec.Available = needSession
-	case canonicalPanelKindBrowser:
-		applyPanelShortcut(spec, "Mod+Shift+B", runtime.GOOS)
-	case canonicalPanelKindPreview:
 		spec.Available = needSession
 	default:
 		if raw := strings.TrimSpace(e.Slot.Shortcut); raw != "" {

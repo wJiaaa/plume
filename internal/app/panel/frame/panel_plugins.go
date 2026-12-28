@@ -67,11 +67,19 @@ func isBuiltinPanelKind(kind state.PanelTabKind) bool {
 	switch kind {
 	case "", state.PanelStart, state.PanelTerminal, state.PanelFiles, state.PanelPreview,
 		state.PanelGit, state.PanelReview, state.PanelPlan,
-		state.PanelTasks:
+		state.PanelTasks, state.PanelBrowser, state.PanelWebPreview:
 		return true
 	default:
 		return false
 	}
+}
+
+func isNonWebViewBuiltinKind(kind state.PanelTabKind) bool {
+	return isBuiltinPanelKind(kind) && kind != state.PanelBrowser && kind != state.PanelWebPreview
+}
+
+func supportsPanelTabMeta(kind state.PanelTabKind) bool {
+	return kind == state.PanelBrowser || !isBuiltinPanelKind(kind)
 }
 
 // formatPanelShortcutHint 规整面板快捷键提示，统一 macOS 符号快捷键为紧凑无空格样式（如 ⌘⇧B、⌥⌘S、⌃`）。
@@ -224,7 +232,11 @@ func (c *Controller) fallbackPluginPanelIcon(ref statewf.PanelTabRef) *ui.SVG {
 }
 
 func (c *Controller) listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
-	entries := listedPanelCatalog(m)
+	var app *state.App
+	if c != nil {
+		app = c.app
+	}
+	entries := listedPanelCatalogFor(app, m)
 	if c == nil || c.host == nil || c.host.PluginPanelSpecs == nil {
 		return entries
 	}
@@ -289,7 +301,7 @@ func (c *Controller) hasPluginPanelKind(kind string) bool {
 }
 
 func (c *Controller) panelTabMeta(ref statewf.PanelTabRef, m locales.Messages) (stateplugins.PanelTabMeta, bool) {
-	if !ref.Valid() || isBuiltinPanelKind(state.PanelTabKind(ref.Kind)) || c == nil || c.host == nil || c.host.PanelTabMeta == nil {
+	if !ref.Valid() || !supportsPanelTabMeta(state.PanelTabKind(ref.Kind)) || c == nil || c.host == nil || c.host.PanelTabMeta == nil {
 		return stateplugins.PanelTabMeta{}, false
 	}
 	return c.host.PanelTabMeta(ref.ID, ref.Kind, m)

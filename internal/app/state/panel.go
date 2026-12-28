@@ -34,14 +34,16 @@ type (
 type PanelTabKind string
 
 const (
-	PanelStart    PanelTabKind = "start"
-	PanelTerminal PanelTabKind = "terminal"
-	PanelFiles    PanelTabKind = "files"
-	PanelPreview  PanelTabKind = "preview"
-	PanelGit      PanelTabKind = "git"
-	PanelReview   PanelTabKind = "review"
-	PanelPlan     PanelTabKind = "plan"
-	PanelTasks    PanelTabKind = "tasks"
+	PanelStart      PanelTabKind = "start"
+	PanelTerminal   PanelTabKind = "terminal"
+	PanelFiles      PanelTabKind = "files"
+	PanelPreview    PanelTabKind = "preview"
+	PanelGit        PanelTabKind = "git"
+	PanelReview     PanelTabKind = "review"
+	PanelPlan       PanelTabKind = "plan"
+	PanelTasks      PanelTabKind = "tasks"
+	PanelBrowser    PanelTabKind = "browser"
+	PanelWebPreview PanelTabKind = "web-preview"
 )
 
 // DeliveryTurnPrefix 提取交付轮次键中跨重启稳定的「delivery-t<N>-」前缀，规避内存消息自增 ID 重启后漂移。

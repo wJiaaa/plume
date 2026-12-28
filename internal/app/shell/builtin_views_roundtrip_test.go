@@ -29,9 +29,11 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattools "plume/internal/app/chat/tools"
+	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
 	"plume/internal/app/settings/dialog/usage"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
+	"plume/internal/app/sidebar/rail/sessioncards"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
@@ -45,8 +47,6 @@ import (
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	webbrowser "plume/internal/plugin/builtin/web/browser"
-	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginhost "plume/internal/plugin/host"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/extproviders"
@@ -125,19 +125,14 @@ func (e *roundTripEnv) stopRuntime() {
 		e.h.app.screenHost.CloseAll()
 		e.h.app.screenHost = nil
 	}
-	if e.h.app.web != nil {
-		e.h.app.web.Close()
-	}
+	e.h.app.closeWebRuntime()
 	e.h.drainUpdates()
 }
 
 func (e *roundTripEnv) restartRuntime() {
 	e.t.Helper()
 	e.stopRuntime()
-	// 因为 web 宿主 Close 后不再允许重建底层服务，所以模拟冷重启前重建干净的宿主实例。
-	e.h.app.wireWebHost()
-	e.h.app.turns.AdoptDraftPanel = e.h.app.web.AdoptDraftPanel
-	e.h.app.turns.SnapshotBrowserPanelContext = e.h.app.web.SnapshotBrowserPanelContext
+	e.h.app.wireWebRuntime()
 	e.startRuntime(func(string) bool { return true })
 }
 
@@ -826,77 +821,49 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 	})
 
 	t.Run("W27_W30_PreviewAndBrowserRoundTrip", func(t *testing.T) {
+		ctx := context.Background()
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W27-W30 网页与预览会话", nil)
-
-		// W27–W28：Preview state / sync_mount / 非法动作错误流。
-		prvGen, prvSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.preview", Slot: pluginapi.UISlotPanel, SlotID: "preview-panel",
-			SurfaceID: "ext:plume.preview:preview-panel", SessionID: s1.ID, Shown: true,
-		})
-		if _, err := env.invokeMountedRPC("plume.preview", prvGen, prvSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.preview:preview-panel", Method: pluginapi.WebSurfaceRPCState, SessionID: s1.ID,
-			Args: json.RawMessage(fmt.Sprintf(`{"mountSeq":%d}`, prvSeq)),
-		}); err != nil {
-			t.Fatalf("W27-W28 preview web_surface.state 失败: %v", err)
-		}
-		if _, err := env.invokeMountedRPC("plume.preview", prvGen, prvSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.preview:preview-panel", Method: pluginapi.WebSurfaceRPCAction, SessionID: s1.ID,
-			Args: json.RawMessage(fmt.Sprintf(`{"mountSeq":%d,"action":"activate","resourceId":"missing-snap"}`, prvSeq)),
-		}); err == nil {
-			t.Fatal("W27-W28 对不存在预览快照的 activate 必须返回错误")
+		svc := env.h.app.ensureWebService()
+		if svc == nil {
+			t.Fatal("W27-W30 期望原生 deskweb.Service 就绪")
 		}
 
-		// W29–W30：Browser state + browser.settings 全套读写、书签增删、非法 op 拒绝与重启重读。
-		brGen, brSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.browser", Slot: pluginapi.UISlotPanel, SlotID: "browser-panel",
-			SurfaceID: "ext:plume.browser:browser-panel", SessionID: s1.ID, Shown: true,
-		})
-		if _, err := env.invokeMountedRPC("plume.browser", brGen, brSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.browser:browser-panel", Method: pluginapi.WebSurfaceRPCState, SessionID: s1.ID,
-			Args: json.RawMessage(fmt.Sprintf(`{"mountSeq":%d}`, brSeq)),
-		}); err != nil {
-			t.Fatalf("W29 browser web_surface.state 失败: %v", err)
+		// W27–W28：原生交互预览快照创建、非法快照激活拒绝与列表读取。
+		if err := env.h.app.webPanelCtrl.PreviewActivateInChat(ctx, s1.ID, "card:missing", "missing-snap"); err == nil {
+			t.Fatal("W27-W28 对不存在预览快照的 PreviewActivateInChat 必须返回错误")
 		}
-		setGen, setSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.browser", Slot: pluginapi.UISlotNativeSettings, SlotID: "browser-settings",
-			SurfaceID: "ext:plume.browser:browser-settings", Shown: true,
-		})
-		if _, err := env.invokeMountedRPC("plume.browser", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.browser:browser-settings", Method: "browser.settings",
-			Args: json.RawMessage(`{"op":"invalid_op"}`),
-		}); err == nil {
-			t.Fatal("W30 非法 browser.settings op 必须返回错误")
+		if snaps := env.h.app.webPanelCtrl.PreviewList(s1.ID); len(snaps) != 0 {
+			t.Fatalf("W27-W28 新会话初始预览快照列表应为空，实际=%d", len(snaps))
 		}
-		rawProfiles, err := env.invokeMountedRPC("plume.browser", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.browser:browser-settings", Method: "browser.settings",
-			Args: json.RawMessage(`{"op":"list_profiles"}`),
-		})
+
+		// W29–W30：原生浏览器设置读写、Chrome 配置隔离、书签持久化重启重读与热开关闭环。
+		if snap := env.h.app.webPanelCtrl.SampleBrowserSnapshot(s1.ID, string(state.PanelBrowser)); snap.SessionID == "" {
+			t.Fatalf("W29 SampleBrowserSnapshot 返回空会话 ID: %+v", snap)
+		}
+		setSnap, err := env.h.app.settings.dialog.BrowserSettings.LoadSnapshot(ctx)
 		if err != nil {
-			t.Fatalf("W30 browser.settings list_profiles 失败: %v", err)
+			t.Fatalf("W30 原生浏览器设置读取失败: %v", err)
 		}
-		var profResp pluginapi.WebBrowserSettingsResponse
-		if err := json.Unmarshal(rawProfiles, &profResp); err != nil || len(profResp.Settings.ChromeProfiles) != 0 {
-			t.Fatalf("W30 隔离 PLUME_CHROME_USER_DATA_DIR 下 list_profiles 必须返回 0 条宿主机配置: raw=%s err=%v", rawProfiles, err)
+		if len(setSnap.ChromeProfiles) != 0 {
+			t.Fatalf("W30 隔离 PLUME_CHROME_USER_DATA_DIR 下必须返回 0 条宿主机配置: %+v", setSnap.ChromeProfiles)
 		}
-		if _, err := env.invokeMountedRPC("plume.browser", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.browser:browser-settings", Method: "browser.bookmarks",
-			Args: json.RawMessage(`{"op":"add","bookmark":{"title":"Example Docs","url":"https://example.com/docs"}}`),
-		}); err != nil {
-			t.Fatalf("W30 browser.bookmarks add 失败: %v", err)
+		startHost := env.h.app.buildBrowserStartPageHost()
+		if added, err := startHost.ToggleFavorite("Example Docs", "https://example.com/docs"); err != nil || !added {
+			t.Fatalf("W30 StartPageHost.ToggleFavorite 失败: added=%v err=%v", added, err)
 		}
 
 		env.restartRuntime()
-		setGen2, setSeq2 := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.browser", Slot: pluginapi.UISlotNativeSettings, SlotID: "browser-settings",
-			SurfaceID: "ext:plume.browser:browser-settings", Shown: true,
-		})
-		rawBrBM, err := env.invokeMountedRPC("plume.browser", setGen2, setSeq2, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.browser:browser-settings", Method: "browser.bookmarks",
-			Args: json.RawMessage(`{"op":"list"}`),
-		})
-		if err != nil || !strings.Contains(string(rawBrBM), "https://example.com/docs") {
-			t.Fatalf("W30 重启后 browser.bookmarks 未持久化书签: %s err=%v", rawBrBM, err)
+		reloadedApps := env.h.app.ensureWebService().BrowserSettings().Get().StartPage.Apps
+		foundBM := false
+		for _, appItem := range reloadedApps {
+			if appItem.URL == "https://example.com/docs" {
+				foundBM = true
+				break
+			}
+		}
+		if !foundBM {
+			t.Fatalf("W30 重启后原生浏览器书签/收藏未持久化: %+v", reloadedApps)
 		}
 	})
 
@@ -974,8 +941,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			kind pluginapi.UISlotKind
 			id   string
 		}{
-			{"plume.session-status-cards", pluginapi.UISlotSessionMark, "session-cards-mark"},
-			{"plume.session-status-cards", pluginapi.UISlotNativeSettings, "settings"},
 			{"plume.festival", pluginapi.UISlotHomeBackdrop, "festival"},
 			{"plume.sessions", pluginapi.UISlotNativeSettings, "settings"},
 			{"plume.spawn-session", pluginapi.UISlotNativeSettings, "settings"},
@@ -986,9 +951,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			{"plume.side-chat", pluginapi.UISlotStartPaneItem, "side-chat-tabs"},
 			{"plume.subagents", pluginapi.UISlotMentions, "subagents-mentions"},
 			{"plume.subagents", pluginapi.UISlotStartPaneItem, "subagents-tasks"},
-			{"plume.browser", pluginapi.UISlotLinkOpener, "browser-link-opener"},
-			{"plume.browser", pluginapi.UISlotStartPaneItem, "browser-links"},
-			{"plume.preview", pluginapi.UISlotStartPaneItem, "preview-artifacts"},
 		}
 		for _, want := range wantSlots {
 			hits := 0
@@ -1002,35 +964,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		// 2. 独立回归 plume.session-status-cards 双槽（session_mark + native_settings）：
-		//    先挂载设置槽位并等待文档抵达，再推送 session.status 触发带耗时胶囊的 session_mark，
-		//    最后真实触发 native_settings 动作关闭 show_timer，验证设置文档重发布与 session_mark 胶囊联动消失。
-		var prevSettingsRev uint64
-		for _, surf := range env.h.app.PluginSurfaces.Surfaces() {
-			if surf.Owner == "plume.session-status-cards" && surf.Document.Slot == uischema.SlotNativeSettings {
-				prevSettingsRev = surf.Revision
-			}
-		}
-		if err := env.runPumped("挂载 session-status-cards 设置文档", func(ctx context.Context) error {
-			_, _, err := env.pluginRT.MountUI(ctx, "plume.session-status-cards", pluginapi.UIMountRequest{
-				SurfaceID: "settings", SlotID: "settings", Kind: pluginapi.UISlotNativeSettings, MountSeq: 1,
-			})
-			return err
-		}); err != nil {
-			t.Fatalf("W32 MountUI(session-status-cards/settings) 失败: %v", err)
-		}
-		var settingsSurf pluginsurface.Surface
-		env.h.applyUntil("等待 session-status-cards 声明式设置文档抵达", func() bool {
-			for _, surf := range env.h.app.PluginSurfaces.Surfaces() {
-				if surf.Owner == "plume.session-status-cards" && surf.Document.Slot == uischema.SlotNativeSettings &&
-					surf.Revision > prevSettingsRev {
-					settingsSurf = surf
-					return true
-				}
-			}
-			return false
-		})
-		// 为会话注入可立即收尾的测试网关与模型，支撑后续 /side 与 queue 转侧聊动作真实闭环。
+		// 2. 独立回归原生 plume.session-status-cards（主线程 Tracker + 偏好热开关 + 侧栏行装饰投影）：
+		//    先触发回合启动与审批挂起，验证定格耗时胶囊；再关闭 show_timer 验证胶囊清空；最后热停用验证即时释放。
 		applyTestProvider(&env.h.app.App, &env.h.app.settings.providers, testProvider, "company/b")
 		close(env.h.model.next)
 		sCard := seedTestSession(t, env.h, "W32 状态卡片与命令回归会话", nil)
@@ -1045,63 +980,38 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}
 		vCard.Cancel = func() {}
 		vCard.TurnRun.StartedAt = waitStart
+		env.h.app.recordSessionCardTurnStarted(sCard.ID, waitStart)
 		env.h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 			{Req: agent.ApprovalRequest{ID: "w32-ap-1", SessionID: sCard.ID, ToolName: "bash"}},
 		}
 		env.h.notifyAll()
-		env.h.applyUntil("等待 session-status-cards session_mark 待审批文档抵达", func() bool {
-			for _, surf := range env.h.app.PluginSurfaces.Surfaces() {
-				if surf.Owner == "plume.session-status-cards" && surf.Document.Slot == uischema.SlotSessionMark &&
-					surf.Document.SessionMark != nil && surf.Document.SessionMark.Tone == uischema.ToneWarning &&
-					surf.Document.SessionMark.PillText != "" {
-					return true
-				}
-			}
-			return false
+		env.h.applyUntil("等待原生 sessioncards 进入待审批态并输出耗时胶囊", func() bool {
+			dec := env.h.app.sidebar.rail.SessionCardDecoration(
+				sCard.ID,
+				env.h.app.Prefs.SessionCardsShowTimer(),
+				env.h.app.Prefs.SessionCardsClearDoneOnView(),
+			)
+			return dec.Status == sessioncards.WaitingApproval && dec.PillText != ""
 		})
-		for _, surf := range env.h.app.PluginSurfaces.Surfaces() {
-			if surf.Owner == "plume.session-status-cards" && surf.Document.Slot == uischema.SlotNativeSettings &&
-				surf.Revision >= settingsSurf.Revision {
-				settingsSurf = surf
-			}
+		env.h.app.Prefs.SetSessionCardsShowTimer(false)
+		env.h.tester.Frame()
+		if dec := env.h.app.sidebar.rail.SessionCardDecoration(
+			sCard.ID,
+			env.h.app.Prefs.SessionCardsShowTimer(),
+			env.h.app.Prefs.SessionCardsClearDoneOnView(),
+		); dec.Status != sessioncards.WaitingApproval || dec.PillText != "" {
+			t.Fatalf("W32 关闭 show_timer 后应仅隐藏耗时胶囊，实际=%+v", dec)
 		}
-		if err := env.pluginRT.OnAction(
-			settingsSurf.Owner, settingsSurf.Generation, settingsSurf.SurfaceID, "",
-			uischema.ActionEvent{
-				DocumentID: settingsSurf.Document.ID,
-				Slot:       uischema.SlotNativeSettings,
-				Revision:   settingsSurf.Revision,
-				ActionID:   "show_timer",
-				Values: map[string]json.RawMessage{
-					"show_timer":         json.RawMessage(`false`),
-					"clear_done_on_view": json.RawMessage(`true`),
-				},
-			},
-		); err != nil {
-			t.Fatalf("W32 触发 session-status-cards native_settings 开关动作失败: %v", err)
+		env.h.app.Prefs.SetSessionCardsShowTimer(true)
+		if err := env.h.app.actions.SetPluginEnabled(setsessioncards.PluginID, false); err != nil {
+			t.Fatalf("W32 热停用 plume.session-status-cards 失败: %v", err)
 		}
-		env.h.applyUntil("等待 session-status-cards 动作生效并同步清空耗时胶囊", func() bool {
-			var settingsUpdated, markUpdated bool
-			for _, surf := range env.h.app.PluginSurfaces.Surfaces() {
-				if surf.Owner != "plume.session-status-cards" {
-					continue
-				}
-				if surf.Document.Slot == uischema.SlotNativeSettings && surf.Revision > settingsSurf.Revision {
-					for _, n := range surf.Document.Nodes {
-						if n.ID == "show_timer" {
-							if v, ok := n.Value.(bool); ok && !v {
-								settingsUpdated = true
-							}
-						}
-					}
-				}
-				if surf.Document.Slot == uischema.SlotSessionMark && surf.Document.SessionMark != nil &&
-					surf.Document.SessionMark.Tone == uischema.ToneWarning && surf.Document.SessionMark.PillText == "" {
-					markUpdated = true
-				}
-			}
-			return settingsUpdated && markUpdated
-		})
+		if dec := env.h.app.sidebar.rail.SessionCardDecoration(sCard.ID, true, true); dec != (sessioncards.Decoration{}) {
+			t.Fatalf("W32 热停用后应返回零装饰，实际=%+v", dec)
+		}
+		if err := env.h.app.actions.SetPluginEnabled(setsessioncards.PluginID, true); err != nil {
+			t.Fatalf("W32 重启用 plume.session-status-cards 失败: %v", err)
+		}
 		vCard.Cancel = nil
 		env.h.app.AgentRuntime.Approvals = nil
 		env.h.notifyAll()
@@ -1299,7 +1209,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W35 全量29键冷启动会话", nil)
 
-		// 为全部 7 个含业务 UI RPC 的内置原生视图插件指定真实探测方法；
+		// 为全部 5 个含业务 UI RPC 的内置原生视图插件指定真实探测方法；
 		// plume.image V18 image-card 为零 UI RPC 纯工具插件，在 W35 中校验冷启动 MountUI -> UnmountUI 闭环与 CodeUnsupported 隔离。
 		rpcProbeFor := map[string]struct {
 			method string
@@ -1308,8 +1218,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			"plume.spawn-session": {method: "offer.dismiss", args: func(uint64) string { return `{"offerId":"probe"}` }},
 			"plume.side-chat":     {method: "sidechat.get_settings", args: func(uint64) string { return `{}` }},
 			"plume.subagents":     {method: "subagents.list_roles", args: func(uint64) string { return `{}` }},
-			"plume.preview":       {method: pluginapi.WebSurfaceRPCState, args: func(seq uint64) string { return fmt.Sprintf(`{"mountSeq":%d}`, seq) }},
-			"plume.browser":       {method: "browser.settings", args: func(uint64) string { return `{"op":"get"}` }},
 			"plume.bots":          {method: "bots.list", args: func(uint64) string { return `{}` }},
 		}
 
@@ -1377,27 +1285,25 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		// W35 Part 1b：直连全部 7 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
-		// 以同步 KindRequest(OpUIUnmount) 证明全部 17 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
+		// W35 Part 1b：直连全部 5 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
+		// 以同步 KindRequest(OpUIUnmount) 证明全部 13 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
 		// 并对有状态事件广播插件实证卸载后不再向已卸载 surfaceId 发布新事件（同步 ContractSpec 通道 + 真实 Runtime 通知通道双层验证）。
-		t.Run("all_7_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
+		t.Run("all_5_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
 			contractRunners := map[string]func(context.Context, io.Reader, io.Writer) error{
 				"plume.spawn-session": builtinContractRun(collabspawnsession.ContractSpec(pluginapi.Identity{ID: "plume.spawn-session", Version: "1.0.0"})),
 				"plume.side-chat":     builtinContractRun(collabsidechat.ContractSpec(pluginapi.Identity{ID: "plume.side-chat", Version: "1.0.0"})),
 				"plume.subagents":     builtinContractRun(collabsubagents.ContractSpec(pluginapi.Identity{ID: "plume.subagents", Version: "1.0.0"})),
 				"plume.image":         builtinContractRun(opsimage.ContractSpec(pluginapi.Identity{ID: "plume.image", Version: "1.0.0"})),
-				"plume.preview":       builtinContractRun(webpreview.ContractSpec(pluginapi.Identity{ID: "plume.preview", Version: "1.0.0"})),
-				"plume.browser":       builtinContractRun(webbrowser.ContractSpec(pluginapi.Identity{ID: "plume.browser", Version: "1.0.0"})),
 				"plume.bots":          builtinContractRun(collabbots.ContractSpec(pluginapi.Identity{ID: "plume.bots", Version: "1.0.0"}, collabbots.Options{})),
 			}
-			if len(contractRunners) != 7 {
-				t.Fatalf("W35 期望覆盖 7 个内置原生视图插件，实际=%d", len(contractRunners))
+			if len(contractRunners) != 5 {
+				t.Fatalf("W35 期望覆盖 5 个内置原生视图插件，实际=%d", len(contractRunners))
 			}
 
 			keysByPlugin := make(map[string][]struct {
 				code string
 				key  pluginui.NativeViewKey
-			}, 7)
+			}, 5)
 			for _, item := range w35MountKeys {
 				keysByPlugin[item.key.PluginID] = append(keysByPlugin[item.key.PluginID], item)
 			}
@@ -1484,7 +1390,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				}
 				peer.close()
 			}
-			if len(testedPlugins) != 7 || pluginSideUnmounts.Load() != 17 {
+			if len(testedPlugins) != 5 || pluginSideUnmounts.Load() != 13 {
 				t.Fatalf("W35-direct 插件侧真实卸载统计不完整: plugins=%d unmounts=%d", len(testedPlugins), pluginSideUnmounts.Load())
 			}
 

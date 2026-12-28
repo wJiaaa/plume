@@ -174,14 +174,12 @@ func TestModelCompleteAndImage(t *testing.T) {
 	registerModelMediaExtHandlers(r, Deps{ModelOps: modelOps})
 	caller := capgate.CallerIdentity{PluginID: "com.example.ai"}
 
-	temp := 0.5
 	raw, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapModelComplete, Action: "complete",
 		Payload: extMustJSON(t, ModelCompleteRequest{
 			Model: "claude-test", System: "be concise",
-			Messages:    []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}}},
-			MaxTokens:   999999,
-			Temperature: &temp,
+			Messages:  []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}}},
+			MaxTokens: 999999,
 		}),
 	})
 	if err != nil {
@@ -203,6 +201,7 @@ func TestModelCompleteAndImage(t *testing.T) {
 	for _, bad := range []string{
 		`{"messages":[]}`,
 		`{"messages":[{"role":"user","content":"hi"}],"maxTokens":-1}`,
+		`{"messages":[{"role":"user","content":"hi"}],"temperature":0.5}`,
 		`{"messages":[{"role":"user","content":"hi"}],"temperature":3.5}`,
 	} {
 		_, err := r.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapModelComplete, Payload: json.RawMessage(bad)})

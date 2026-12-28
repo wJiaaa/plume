@@ -239,10 +239,9 @@ class TestTwoTierImportRules(unittest.TestCase):
             (capext, webhost),
             (capext, media),
             (capext, subsessions),
-            ("plume/internal/app/shell/pluginops/web", webhost),
+            ("plume/internal/app/shell/pluginops/capabilities", webhost),
             ("plume/internal/app/shell/pluginops/actions", media),
             ("plume/internal/app/shell/pluginops/capabilities", media),
-            ("plume/internal/app/shell/pluginops/web", media),
             ("plume/internal/app/shell/turnhost/sessionops", media),
             ("plume/internal/app/shell/pluginops/collab", subsessions),
             (webhost, capimpl),
@@ -348,8 +347,16 @@ class TestTwoTierImportRules(unittest.TestCase):
 
         positive = [
             ("plume/internal/app/shell", web_pkg),
+            ("plume/internal/app/shell", "plume/internal/app/desktop/bridge/web/panelctrl"),
+            ("plume/internal/app/shell", "plume/internal/app/desktop/bridge/web/tools"),
+            ("plume/internal/app/desktop/bridge/web/panelctrl", web_pkg),
+            ("plume/internal/app/desktop/bridge/web/tools", web_pkg),
+            ("plume/internal/app/panel/frame", "plume/internal/app/panel/browser"),
+            ("plume/internal/app/panel/frame", "plume/internal/app/panel/webpreview"),
+            ("plume/internal/app/chat/tools", "plume/internal/app/chat/tools/webcards"),
+            ("plume/internal/app/settings/dialog", "plume/internal/app/settings/dialog/browser"),
             (web_pkg, chromesync_pkg),
-            ("plume/internal/app/shell/pluginops/web", chromesync_pkg),
+            ("plume/internal/app/shell", chromesync_pkg),
             (chromesync_pkg, "plume/internal/infra/storage/jsonstore"),
             (chromesync_pkg, "plume/internal/infra/storage/sqlitedb"),
             (chromesync_pkg, "plume/internal/app/state/extensions/browserdata"),
@@ -546,9 +553,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             "plume/internal/plugin/builtin/collab/subagents",
             "plume/internal/plugin/builtin/ops/festival",
             "plume/internal/plugin/builtin/ops/image",
-            "plume/internal/plugin/builtin/ops/sessioncards",
-            "plume/internal/plugin/builtin/web/browser",
-            "plume/internal/plugin/builtin/web/preview",
         })
         self.assertEqual(ci.APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS, expected)
         for pkg in sorted(expected):
@@ -592,7 +596,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         self.assertIn(missing_pkg, errs_ghost[0])
 
         # 反向 2：包存在但未导入 pkg/pluginsdk（过期残留条目）-> FAIL。
-        stale_pkg = "plume/internal/plugin/builtin/web/browser"
+        stale_pkg = "plume/internal/plugin/builtin/ops/festival"
         stale_union = {k: set(v) for k, v in base_union.items()}
         stale_union[stale_pkg] = {api}
         errs_stale, failed_stale = ci.check_builtin_contract_plugin_pkgs(base_seen, stale_union)
@@ -925,15 +929,15 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             self.assertIn("esbuild", buf_err.getvalue())
 
     def test_pluginops_dag_and_cross_domain_boundaries(self):
-        # G002: 15 条正向同域边逐条通过（已清退 pluginops/ssh）。
-        self.assertEqual(len(ci.PLUGINOPS_REQUIRED_EDGES), 15)
+        # G002: 11 条正向同域边逐条通过（已清退 pluginops/ssh 与 pluginops/web）。
+        self.assertEqual(len(ci.PLUGINOPS_REQUIRED_EDGES), 11)
         for src, dst in ci.PLUGINOPS_REQUIRED_EDGES:
             with self.subTest(positive_edge=f"{src} -> {dst}"):
                 self.assertEqual(ci.check_dependency_edge(src, dst), [])
 
-        # G003: 四个叶子两两互引（12 条边）全部被拒。
+        # G003: 三个叶子两两互引（6 条边）全部被拒。
         leaves = sorted(ci.PLUGINOPS_LEAF_PKGS)
-        self.assertEqual(len(leaves), 4)
+        self.assertEqual(len(leaves), 3)
         for src in leaves:
             for dst in leaves:
                 if src == dst:
@@ -942,12 +946,11 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
                     errs = ci.check_dependency_edge(src, dst)
                     self.assertTrue(errs, f"期望拒绝叶子互引 {src} -> {dst}")
 
-        # G004: 反向依赖、根包回引、未登记同域边、容器含 Go 文件、第六叶子与跨域越界全部被拒。
+        # G004: 反向依赖、根包回引、未登记同域边、容器含 Go 文件、已清退 pluginops/web 与跨域越界全部被拒。
         reverse_and_back = [
             ("plume/internal/app/shell/turnhost", "plume/internal/app/shell/pluginops/capabilities"),
             ("plume/internal/app/shell/turnhost/sessionops", "plume/internal/app/shell/pluginops/capabilities"),
             ("plume/internal/app/shell/pluginui", "plume/internal/app/shell/pluginops/actions"),
-            ("plume/internal/app/shell/pluginui", "plume/internal/app/shell/pluginops/web"),
             ("plume/internal/app/shell/sessionctl", "plume/internal/app/shell/pluginops/collab"),
             ("plume/internal/app/shell/turnctl", "plume/internal/app/shell/pluginops/collab"),
             ("plume/internal/app/panel/git", "plume/internal/app/shell/pluginops/actions"),
@@ -956,7 +959,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell"),
             # 未登记同域边
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/pluginui"),
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/sessionctl"),
@@ -964,11 +966,10 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/sessionctl"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/turnctl"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/pluginui"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/turnctl"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/sessionctl"),
-            # 四叶子最小跨域越界反例
+            # 三叶子最小跨域越界反例
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/panel/git"),
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/desktop/windows"),
+            ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/desktop/bridge/web"),
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/settings/providers"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/chat/composer"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/panel/frame"),
@@ -980,15 +981,11 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/panel/frame"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/settings/dialog"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/chat/composer"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/chat/tools"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/panel/frame"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/settings/dialog"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/sidebar/sessions"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/desktop/windows"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/plugin/builtin/ops/image"),
-            # 容器包与未登记第五叶子
+            # 容器包、已清退 pluginops/web 与未登记第四叶子
             ("plume/internal/app/shell/pluginops", "plume/internal/infra/locales"),
             ("plume/internal/app/shell", "plume/internal/app/shell/pluginops"),
+            ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/web"),
+            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/desktop/bridge/web"),
             ("plume/internal/app/shell/pluginops/extra", "plume/internal/infra/locales"),
             ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/extra"),
         ]
@@ -1002,14 +999,12 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/state"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/desktop/media"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/chat/transcript"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/desktop/bridge/web"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/desktop/bridge/web/chromesync"),
         ]
         for src, dst in cross_positive:
             with self.subTest(cross_positive=f"{src} -> {dst}"):
                 self.assertEqual(ci.check_dependency_edge(src, dst), [])
 
-        # 三平台并集不变量：全部 4 叶子 + 15 条边齐全通过；缺边、容器含 Go 文件、多余叶子均失败。
+        # 三平台并集不变量：全部 3 叶子 + 11 条边齐全通过；缺边、容器含 Go 文件、多余叶子均失败。
         full_seen = {"plume/internal/app/shell", *ci.PLUGINOPS_LEAF_PKGS}
         full_union: dict[str, set[str]] = {}
         for src, dst in ci.PLUGINOPS_REQUIRED_EDGES:
@@ -1020,11 +1015,11 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         errs_container, _ = ci.check_pluginops_union_invariants(full_seen | {ci.PLUGINOPS_PREFIX}, full_union, require_wired=True)
         self.assertTrue(errs_container)
 
-        errs_extra, _ = ci.check_pluginops_union_invariants(full_seen | {"plume/internal/app/shell/pluginops/fifth"}, full_union, require_wired=True)
+        errs_extra, _ = ci.check_pluginops_union_invariants(full_seen | {"plume/internal/app/shell/pluginops/web"}, full_union, require_wired=True)
         self.assertTrue(errs_extra)
 
         missing_edge_union = {k: set(v) for k, v in full_union.items()}
-        missing_edge_union["plume/internal/app/shell/pluginops/web"].discard("plume/internal/app/shell/pluginui")
+        missing_edge_union["plume/internal/app/shell/pluginops/actions"].discard("plume/internal/app/shell/pluginui")
         errs_unused, _ = ci.check_pluginops_union_invariants(full_seen, missing_edge_union, require_wired=True)
         self.assertTrue(errs_unused)
 
@@ -1053,15 +1048,12 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/pluginapi"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
-            ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/browser"),
             ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/sidechat"),
             ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/subagents"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/sidechat"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/spawnsession"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/subagents"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/pluginviews/web/browser"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/pluginviews/web/preview"),
         ]
         for src, dst in positive:
             with self.subTest(pluginviews_positive=f"{src} -> {dst}"):
@@ -1074,6 +1066,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/turnctl", "plume/internal/app/pluginviews/collab/sidechat"),
             ("plume/internal/app/shell/pluginui", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/ops/image"),
+            ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/browser"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/preview"),
             ("plume/internal/app/chat/composer", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/panel/git", "plume/internal/app/pluginviews/web/browser"),
@@ -1082,7 +1075,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/bots"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/storage/atomicfile"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/redact"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/core/session"),
@@ -1090,7 +1082,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/state/kit"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/chat/composer"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/shell"),
-            ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/pluginviews/web/browser"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/uischema"),
             ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/pluginsdk"),
             ("plume/internal/app/pluginviews/ops/image", "golang.org/x/text/language"),
@@ -1121,7 +1113,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             self.assertIn("已永久退役", pkg_errs[0])
         for src, dst in (
             ("plume/internal/app/shell", "plume/internal/app/state/extensions/views/ops/ssh"),
-            ("plume/internal/app/shell/pluginops/web", "plume/internal/app/state/extensions/views/ops/ssh"),
+            ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/state/extensions/views/ops/ssh"),
             ("plume/internal/app/state/extensions/views/ops/ssh", "plume/internal/infra/locales"),
         ):
             with self.subTest(retired_views=f"{src} -> {dst}"):

@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -31,9 +32,10 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 	rt.BindDispatch(func(fn func()) { fn() })
 
 	app := &state.App{
-		RT:      rt,
-		DataDir: dataDir,
-		Views:   map[string]*state.SessionView{},
+		RT:       rt,
+		DataDir:  dataDir,
+		Views:    map[string]*state.SessionView{},
+		Sessions: []session.Summary{{ID: "s1"}},
 	}
 	app.AgentRuntime.Workflow.EnsureInit()
 
@@ -131,6 +133,15 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 		t.Fatalf("StopSession failed: stopped=%q err=%v", stoppedSID, err)
 	}
 
+	assertStewardApprovalDecisions(t, steward, &resolvedID, &resolvedDec)
+	assertStewardHumanReplies(t, steward)
+}
+
+func assertStewardApprovalDecisions(t *testing.T, steward *Steward, resolvedID *string, resolvedDec *agent.ApprovalDecision) {
+	t.Helper()
+	app := steward.app
+	dataDir := app.DataDir
+	ctx := context.Background()
 	// 4. RespondApproval 严守提权、must_ask_human、DataDir、always_allow、跨会话与重复答复红线。
 	mustAskCh := make(chan agent.ApprovalDecision, 1)
 	mustAskPA := &state.PendingApproval{
@@ -189,8 +200,8 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 	if err := steward.RespondApproval(ctx, "com.example.st", "s1", "ap-ok", "allow_once"); err != nil {
 		t.Fatalf("normal RespondApproval failed: %v", err)
 	}
-	if answerer != "com.example.st" || resolvedID != "ap-ok" || resolvedDec.Verdict != agent.VerdictAllowOnce || (<-normalCh).Verdict != agent.VerdictAllowOnce {
-		t.Fatalf("normal approval settlement mismatch: answerer=%q id=%q dec=%+v", answerer, resolvedID, resolvedDec)
+	if answerer != "com.example.st" || *resolvedID != "ap-ok" || resolvedDec.Verdict != agent.VerdictAllowOnce || (<-normalCh).Verdict != agent.VerdictAllowOnce {
+		t.Fatalf("normal approval settlement mismatch: answerer=%q id=%q dec=%+v", answerer, *resolvedID, *resolvedDec)
 	}
 	if err := steward.RespondApproval(ctx, "com.example.st", "s1", "ap-ok", "allow_once"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("duplicate RespondApproval must fail with os.ErrNotExist, got %v", err)
@@ -207,6 +218,13 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 		t.Fatalf("allow_once on MustAskHuman want os.ErrPermission, got %v", err)
 	}
 
+}
+
+func assertStewardHumanReplies(t *testing.T, steward *Steward) {
+	t.Helper()
+	app := steward.app
+	dataDir := app.DataDir
+	ctx := context.Background()
 	// 6. AnswerHuman: 计划回复强制剥离 EnableAuto，问答支持结构与裸值，拒绝审批类越权。
 	planCh := make(chan workflow.HumanResponse, 1)
 	askCh := make(chan workflow.HumanResponse, 1)
@@ -529,5 +547,61 @@ func TestResolvePluginUIRequestExternalOwnerAndProtectedGuard(t *testing.T) {
 		}
 	default:
 		t.Fatal("expected response delivered on HumanRespCh")
+	}
+}
+
+func TestStewardPostDeliveryReceipt(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	rt.BindDispatch(func(fn func()) { fn() })
+	app := &state.App{RT: rt}
+	s := NewSteward(StewardDeps{App: app, DeliverBackgroundBatchToView: func(v *state.SessionView, _ string, meta *session.RecordDeliveryMeta) bool {
+		if v.Cancel != nil || len(v.Queue) > 0 {
+			v.Queue = append(v.Queue, session.QueueItem{ID: "new", Delivery: meta})
+			if v.Cancel == nil {
+				v.Queue = v.Queue[1:]
+			}
+		}
+		v.Cancel = func() {}
+		rt.Collab.BeginTurn(v.Id, "actual", delivery.TurnCause{By: delivery.CauseReport})
+		return true
+	}})
+	post := func(sid string) map[string]any {
+		t.Helper()
+		res, err := s.PostMessage(context.Background(), "com.example.st", sid, "hello", "")
+		m, ok := res.(map[string]any)
+		if err != nil || !ok || m["posted"] != true {
+			t.Fatalf("投递失败：%v, %v", res, err)
+		}
+		return m
+	}
+	if got := post("s"); got["turnId"] != "actual" || got["queued"] == true {
+		t.Errorf("启动回执错误：%v", got)
+	}
+	v, _ := app.EnsureSessionView("idle")
+	v.Queue = []session.QueueItem{{ID: "old"}}
+	for _, sid := range []string{"s", "idle"} {
+		got := post(sid)
+		if got["queued"] != true || got["queueItemId"] != "new" || got["turnId"] != nil {
+			t.Errorf("入队回执错误：%v", got)
+		}
+	}
+}
+
+func TestStewardApprovalSessionAndDeny(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	rt.BindDispatch(func(fn func()) { fn() })
+	app := &state.App{RT: rt, Sessions: []session.Summary{{ID: "s"}}}
+	var resolved agent.ApprovalDecision
+	s := NewSteward(StewardDeps{App: app, ResolveApproval: func(_ string, d agent.ApprovalDecision) { resolved = d }})
+	for _, sid := range []string{"", "  ", "missing"} {
+		if s.canPluginResolvePendingRequest("p", &state.PendingApproval{Req: agent.ApprovalRequest{SessionID: sid}}) {
+			t.Errorf("错误放行 %q", sid)
+		}
+	}
+	app.AgentRuntime.Approvals = []*state.PendingApproval{{Req: agent.ApprovalRequest{ID: "protected", SessionID: "s", MustAskHuman: true}}}
+	if err := s.RespondApproval(context.Background(), "p", "s", "protected", "deny"); err != nil || resolved.Verdict != agent.VerdictDeny {
+		t.Fatalf("受保护审批拒绝失败：%v", err)
 	}
 }

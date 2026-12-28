@@ -22,6 +22,7 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/images"
+	"plume/internal/infra/redact"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/media"
 )
@@ -54,6 +55,9 @@ type DesktopDeps struct {
 	ResolveImageEndpoint func(want string) (baseURL, apiKey, modelID string)
 	GetDefaultModel      func() string
 	SetDefaultModel      func(fullID string) error
+	ExternalWeb          ExternalWebOps
+	IsSessionReadOnly    func(sessionID string) bool
+	WriteClipboardPNG    func(pngBytes []byte) error
 }
 
 // Desktop 在纯后端 *Backend 之上叠加需经 Runtime.CallUI 切回主线程的桌面会话、模型与计划面板能力。
@@ -376,23 +380,62 @@ func (d *Desktop) ListModels(ctx context.Context) (out any, err error) {
 func (d *Desktop) PendingApproval(ctx context.Context, sid string) (any, error) {
 	out := make([]map[string]any, 0)
 	err := d.runUI(ctx, func() {
+		steward := d.deps.Steward
+		if steward == nil {
+			steward = NewSteward(StewardDeps{App: d.app})
+		}
 		for _, pa := range d.app.AgentRuntime.Approvals {
-			if pa == nil || (sid != "" && pa.Req.SessionID != sid) {
+			if pa == nil || pa.Answering || (sid != "" && pa.Req.SessionID != sid) {
 				continue
 			}
-			out = append(out, map[string]any{
-				"id":        pa.Req.ID,
-				"callId":    pa.Req.CallID,
-				"sessionId": pa.Req.SessionID,
-				"kind":      string(pa.Kind),
-				"toolName":  pa.Req.ToolName,
-				"title":     pa.Req.Title,
-				"summary":   pa.Req.Summary,
-				"expiresAt": pa.ExpiresAt.UTC().Format(time.RFC3339),
-			})
+			out = append(out, approvalSummary(pa, steward.IsProtectedPluginApproval(pa)))
 		}
 	})
 	return out, err
+}
+
+func approvalSummary(pa *state.PendingApproval, protected bool) map[string]any {
+	req := pa.Req
+	out := map[string]any{
+		"id": req.ID, "callId": req.CallID, "sessionId": req.SessionID,
+		"kind": string(pa.Kind), "toolName": req.ToolName,
+		"expiresAt":    pa.ExpiresAt.UTC().Format(time.RFC3339),
+		"mustAskHuman": req.MustAskHuman, "isEscalation": req.IsEscalation,
+		"allowAlways": req.AllowAlways, "protected": protected,
+	}
+	preview := func(text string) string {
+		if text == "" {
+			return ""
+		}
+		if protected {
+			return redact.Placeholder
+		}
+		// 先脱敏再按 UTF-8 截断，避免截断密钥前缀导致匹配失效。
+		clipped, _ := redact.ClipUTF8Bytes(redact.Text(text), 384)
+		return clipped
+	}
+	out["title"] = preview(req.Title)
+	out["summary"] = preview(req.Summary)
+	if len(req.ToolInput) > 0 {
+		// 工具的任意参数值都可能含凭据，预览仅列出已知字段名。
+		var fields map[string]json.RawMessage
+		names := []string{}
+		if !protected && json.Unmarshal(req.ToolInput, &fields) == nil {
+			for _, name := range []string{"command", "path", "file_path", "url", "query", "content", "args", "cwd"} {
+				if _, ok := fields[name]; ok {
+					names = append(names, name)
+				}
+			}
+		}
+		out["toolInputPreview"] = cmp.Or(strings.Join(names, ", "), redact.Placeholder)
+	}
+	if pa.AskPayload != nil && len(pa.AskPayload.Questions) > 0 {
+		out["questionPreview"] = preview(pa.AskPayload.Questions[0].Question)
+	}
+	if pp := pa.PlanPayload; pp != nil {
+		out["planPreview"] = preview(cmp.Or(pp.Plan, pp.Goal, pp.Title))
+	}
+	return out
 }
 
 // Complete 在主线程解析可用的直连 API 文本模型，并在后台协程执行无重试纯文本补全。

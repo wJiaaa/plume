@@ -11,6 +11,8 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
 )
 
 const (
@@ -18,7 +20,6 @@ const (
 	maxPanelContextBrowserTabs = 12
 	maxPanelContextURLLen      = 200
 	maxPanelContextTitleLen    = 96
-	canonicalBrowserPanelKind  = "ext:plume.browser:browser-panel"
 )
 
 var sensitiveQueryKeySubstrings = []string{
@@ -132,8 +133,7 @@ func truncateSingleLine(s string, maxRunes int) string {
 }
 
 func isBrowserPanelKind(kind state.PanelTabKind) bool {
-	k := strings.TrimSpace(string(kind))
-	return k == "browser" || k == canonicalBrowserPanelKind
+	return state.PanelTabKind(strings.TrimSpace(string(kind))) == state.PanelBrowser
 }
 
 func formatBrowserTabLines(webTabs []turnhost.BrowserPanelTabSnapshot) []string {
@@ -339,4 +339,47 @@ func formatWorkspacePanelContext(snap turnhost.WorkspacePanelStateSnapshot, webT
 	}
 	b.WriteString("</workspace_panel_state>")
 	return b.String()
+}
+
+type nativeWebPromptHook struct {
+	staticFn  func() (string, string)
+	dynamicFn func(sessionID string) string
+}
+
+func (h nativeWebPromptHook) StaticPromptSections(_ agent.PromptHookContext) []prompt.Section {
+	if h.staticFn == nil {
+		return nil
+	}
+	browserSkill, previewGuide := h.staticFn()
+	var out []prompt.Section
+	if browserSkill != "" {
+		out = append(out, prompt.Section{ID: "native-browser-skill", Text: browserSkill})
+	}
+	if previewGuide != "" {
+		out = append(out, prompt.Section{ID: "native-preview-guide", Text: previewGuide})
+	}
+	return out
+}
+
+func (h nativeWebPromptHook) DynamicPromptSections(ctx agent.PromptHookContext) []prompt.Section {
+	if h.dynamicFn == nil {
+		return nil
+	}
+	note := h.dynamicFn(ctx.SessionID)
+	if note == "" {
+		return nil
+	}
+	return []prompt.Section{{ID: "native-preview-state", Text: note}}
+}
+
+// NewNativeWebPromptHook 构造原生浏览器与交互预览的会话级提示词扩展钩子。
+func NewNativeWebPromptHook(
+	staticFn func() (browserSkill string, previewGuide string),
+	dynamicFn func(sessionID string) string,
+) agent.Hook {
+	return agent.Hook{
+		Name:       "native-web",
+		Origin:     "kernel",
+		PromptHook: nativeWebPromptHook{staticFn: staticFn, dynamicFn: dynamicFn},
+	}
 }

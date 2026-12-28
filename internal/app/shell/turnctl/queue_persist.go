@@ -134,7 +134,7 @@ func (t *Controller) applyQueueEdit(view *state.SessionView, next []session.Queu
 	return accepted
 }
 
-func (t *Controller) persistQueueItemWithGen(view *state.SessionView, item session.QueueItem, prependSteps int, opGen uint64) bool {
+func (t *Controller) persistQueueItemWithGen(view *state.SessionView, item session.QueueItem, rollback bool, opGen uint64) bool {
 	a := t.App
 	if view == nil || a == nil {
 		return false
@@ -152,15 +152,15 @@ func (t *Controller) persistQueueItemWithGen(view *state.SessionView, item sessi
 			err    error
 			opName = "Enqueue"
 		)
-		if item.Steered {
+		switch {
+		case rollback:
+			opName = "RestoreQueueItem"
+			saved, err = store.RestoreQueueItem(context.Background(), sid, item)
+		case item.Steered:
 			opName = "PushSteered"
 			saved, err = store.PushSteered(context.Background(), sid, item)
-		} else {
+		default:
 			saved, err = store.Enqueue(context.Background(), sid, item)
-			if err == nil && prependSteps > 0 {
-				opName = "MoveQueueItem"
-				err = store.MoveQueueItem(context.Background(), sid, saved.ID, -prependSteps)
-			}
 		}
 		if err != nil {
 			t.recoverQueueWriteFailure(rt, store, view, sid, opName, opGen, true, err)

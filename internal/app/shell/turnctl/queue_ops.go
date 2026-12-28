@@ -55,7 +55,7 @@ func (t *Controller) enqueueSteeredToViewWithOutcome(
 // 先登记内存项以便同步宿主回填元数据。拒收时只撤回本次插入，保留前序写入的有效代际。
 func (t *Controller) acceptQueueInsert(view *state.SessionView, item session.QueueItem) bool {
 	view.QueueOpGen++
-	if t.persistQueueItemWithGen(view, item, 0, view.QueueOpGen) {
+	if t.persistQueueItemWithGen(view, item, false, view.QueueOpGen) {
 		return true
 	}
 	view.Queue = slices.DeleteFunc(view.Queue, func(cur session.QueueItem) bool { return cur.ID == item.ID })
@@ -126,7 +126,7 @@ func (t *Controller) PrependToQueue(view *state.SessionView, item session.QueueI
 		if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
 			a.RT.Agent.DeliveryBus().PushSteered(view.Id, item)
 		}
-		t.persistQueueItemWithGen(view, item, 0, opGen)
+		t.persistQueueItemWithGen(view, item, true, opGen)
 		t.notifyQueueChangedFor(view)
 		return
 	}
@@ -141,7 +141,7 @@ func (t *Controller) PrependToQueue(view *state.SessionView, item session.QueueI
 	view.Queue = next
 	view.QueueOpGen++
 	opGen := view.QueueOpGen
-	t.persistQueueItemWithGen(view, item, len(view.Queue)-1-steeredCount, opGen)
+	t.persistQueueItemWithGen(view, item, true, opGen)
 	t.notifyQueueChangedFor(view)
 }
 

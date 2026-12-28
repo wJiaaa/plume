@@ -36,25 +36,11 @@ func TestWebCapabilitiesAndConstants(t *testing.T) {
 	browserActions := map[string]string{
 		"open": WebBrowserActionOpen, "act": WebBrowserActionAct,
 		"tabs": WebBrowserActionTabs, "viewport": WebBrowserActionViewport,
-		"screenshot": WebBrowserActionScreenshot, "settings": WebBrowserActionSettings,
-		"link_route": WebBrowserActionLinkRoute,
+		"screenshot": WebBrowserActionScreenshot,
 	}
 	for want, got := range browserActions {
 		if got != want {
 			t.Fatalf("browser action mismatch: want %q, got %q", want, got)
-		}
-	}
-
-	rpcs := map[string]string{
-		"web_surface.state":      WebSurfaceRPCState,
-		"web_surface.action":     WebSurfaceRPCAction,
-		"web_surface.sync_mount": WebSurfaceRPCSyncMount,
-		"web_surface.tweaks":     WebSurfaceRPCTweaks,
-		"web_surface.navigate":   WebSurfaceRPCNavigate,
-	}
-	for want, got := range rpcs {
-		if got != want {
-			t.Fatalf("web_surface rpc mismatch: want %q, got %q", want, got)
 		}
 	}
 
@@ -106,21 +92,10 @@ func TestWebOutboundDTOsStructurallyExcludeSecretsAndHandles(t *testing.T) {
 		reflect.TypeOf(BrowserElementView{}),
 		reflect.TypeOf(BrowserDialogRecord{}),
 		reflect.TypeOf(BrowserWallInfo{}),
-		reflect.TypeOf(BrowserAgentLockView{}),
-		reflect.TypeOf(BrowserInspectCaptureView{}),
-		reflect.TypeOf(BrowserChromeProfileView{}),
-		reflect.TypeOf(BrowserChromeSyncStatusView{}),
-		reflect.TypeOf(BrowserSettingsView{}),
 		reflect.TypeOf(WebBrowserOpenResponse{}),
 		reflect.TypeOf(WebBrowserActResponse{}),
 		reflect.TypeOf(WebBrowserTabsResponse{}),
 		reflect.TypeOf(WebBrowserScreenshotResponse{}),
-		reflect.TypeOf(WebBrowserSettingsResponse{}),
-		reflect.TypeOf(WebBrowserLinkRouteResponse{}),
-		reflect.TypeOf(WebSurfaceApprovalView{}),
-		reflect.TypeOf(WebSurfaceStateResponse{}),
-		reflect.TypeOf(WebSurfaceActionResponse{}),
-		reflect.TypeOf(WebSurfaceSyncMountResponse{}),
 	}
 	forbidden := []string{
 		"cookievalue", "cookiespath", "rawcookie", "password", "privatekey",
@@ -255,33 +230,9 @@ func TestWebPreviewBrowserAndSurfaceDTORoundtrip(t *testing.T) {
 	}
 	dialog := BrowserDialogRecord{Type: "alert", Message: "Saved"}
 	wall := BrowserWallInfo{Kind: "sign-in", Provider: "OAuth", Reason: "visible password input", Hint: "Sign in manually"}
-	lock := BrowserAgentLockView{
-		Locked: true, Phase: "acting", TabID: "tab-1", ActionLabel: "Clicking Submit",
-		StepIndex: 1, StepTotal: 3, UpdatedAtUnix: 1700000110,
-	}
-	inspect := BrowserInspectCaptureView{
-		TabID: "tab-1", URL: "https://example.com/docs", Title: "Docs",
-		Selector: "main > h1", Tag: "h1", Text: "Hello", OuterHTML: "<h1>Hello</h1>",
-		Styles: map[string]string{"color": "#111"}, MediaRef: "media://sess-1/inspect.png",
-	}
-	profile := BrowserChromeProfileView{Dir: "Profile 1", DisplayName: "Work", Active: true, HasCookies: true}
-	syncStatus := BrowserChromeSyncStatusView{
-		Supported: true, Enabled: true, SyncedCount: 12, SkippedPart: 2,
-		LastSyncAtUnix: 1700000120, ActiveProfile: "Profile 1",
-	}
-	settings := BrowserSettingsView{
-		DefaultOpenLinks: true, DefaultZoom: 1.0, SearchEngine: "custom",
-		CustomSearchURL:  "https://example.com/search?q=%s",
-		ChromeCookieSync: true, ChromeSyncConfirmed: true, ChromeProfile: "Profile 1",
-		ChromeProfiles: []BrowserChromeProfileView{profile}, ChromeSyncStatus: &syncStatus,
-	}
 	openResp := WebBrowserOpenResponse{
 		Tab: tab, Text: "Hello docs", TotalChars: 10, Offset: 0,
 		Elements: []BrowserElementView{elem}, Dialogs: []BrowserDialogRecord{dialog}, Wall: &wall,
-	}
-	approval := WebSurfaceApprovalView{
-		ApprovalID: "appr-1", Kind: "navigation", Title: "Open example.com",
-		Summary: "https://example.com", Origin: "https://example.com", AllowAlways: true, CreatedAt: 1700000130,
 	}
 
 	assertDTOValidRoundtrip(t, "PreviewTweakControl", tweak.Groups[0].Controls[0], &PreviewTweakControl{}, "key", "type", "step")
@@ -329,11 +280,6 @@ func TestWebPreviewBrowserAndSurfaceDTORoundtrip(t *testing.T) {
 	assertDTOValidRoundtrip(t, "BrowserElementView", elem, &BrowserElementView{}, "ref", "selector")
 	assertDTOValidRoundtrip(t, "BrowserDialogRecord", dialog, &BrowserDialogRecord{}, "type", "message")
 	assertDTOValidRoundtrip(t, "BrowserWallInfo", wall, &BrowserWallInfo{}, "kind", "provider")
-	assertDTOValidRoundtrip(t, "BrowserAgentLockView", lock, &BrowserAgentLockView{}, "locked", "phase", "stepTotal")
-	assertDTOValidRoundtrip(t, "BrowserInspectCaptureView", inspect, &BrowserInspectCaptureView{}, "selector", "outerHtml", "styles")
-	assertDTOValidRoundtrip(t, "BrowserChromeProfileView", profile, &BrowserChromeProfileView{}, "dir", "displayName", "hasCookies")
-	assertDTOValidRoundtrip(t, "BrowserChromeSyncStatusView", syncStatus, &BrowserChromeSyncStatusView{}, "supported", "syncedCount")
-	assertDTOValidRoundtrip(t, "BrowserSettingsView", settings, &BrowserSettingsView{}, "searchEngine", "customSearchUrl", "chromeSyncStatus")
 	assertDTOValidRoundtrip(t, "WebBrowserOpenRequest", WebBrowserOpenRequest{
 		SessionID: "sess-1", URL: "https://example.com/docs", NewTab: true, FromAgent: true, Viewport: &vp,
 	}, &WebBrowserOpenRequest{}, "url", "newTab", "fromAgent", "viewport")
@@ -361,8 +307,8 @@ func TestWebPreviewBrowserAndSurfaceDTORoundtrip(t *testing.T) {
 		SessionID: "sess-1", Op: "switch", TabID: "tab-1", FromAgent: true,
 	}, &WebBrowserTabsRequest{}, "op", "tabId")
 	assertDTOValidRoundtrip(t, "WebBrowserTabsResponse", WebBrowserTabsResponse{
-		Tabs: []BrowserTabView{tab}, ActiveTab: &tab, MaxTabs: 20, AgentLock: &lock,
-	}, &WebBrowserTabsResponse{}, "tabs", "activeTab", "agentLock")
+		Tabs: []BrowserTabView{tab}, ActiveTab: &tab, MaxTabs: 20,
+	}, &WebBrowserTabsResponse{}, "tabs", "activeTab")
 	assertDTOValidRoundtrip(t, "WebBrowserViewportRequest", WebBrowserViewportRequest{
 		TabID: "tab-1", Viewport: vp, FromAgent: false,
 	}, &WebBrowserViewportRequest{}, "tabId", "viewport")
@@ -371,49 +317,6 @@ func TestWebPreviewBrowserAndSurfaceDTORoundtrip(t *testing.T) {
 		TabID: "tab-1", URL: "https://example.com/docs", Title: "Docs",
 		MediaRef: "media://sess-1/shot.png", MIME: "image/png", Width: 1280, Height: 800, Bytes: 8192,
 	}, &WebBrowserScreenshotResponse{}, "tabId", "mediaRef", "bytes")
-	assertDTOValidRoundtrip(t, "WebBrowserSettingsRequest", WebBrowserSettingsRequest{
-		Op: "update", Settings: &settings, GestureToken: "gest-1",
-	}, &WebBrowserSettingsRequest{}, "op", "settings", "gestureToken")
-	assertDTOValidRoundtrip(t, "WebBrowserSettingsResponse", WebBrowserSettingsResponse{Settings: settings}, &WebBrowserSettingsResponse{}, "settings")
-	assertDTOValidRoundtrip(t, "WebBrowserLinkRouteRequest", WebBrowserLinkRouteRequest{
-		URL: "https://example.com/docs", ForceExternal: false,
-	}, &WebBrowserLinkRouteRequest{}, "url")
-	assertDTOValidRoundtrip(t, "WebBrowserLinkRouteResponse", WebBrowserLinkRouteResponse{
-		Route: "in_app", Scheme: "https", Tab: &tab, Handled: true,
-	}, &WebBrowserLinkRouteResponse{}, "route", "tab", "handled")
-	assertDTOValidRoundtrip(t, "WebSurfaceApprovalView", approval, &WebSurfaceApprovalView{}, "approvalId", "kind", "allowAlways")
-	assertDTOValidRoundtrip(t, "WebSurfaceStateRequest", WebSurfaceStateRequest{
-		ResourceID: "tab-1", MountSeq: 4, Offset: 0, Limit: 50,
-	}, &WebSurfaceStateRequest{}, "resourceId", "mountSeq")
-	assertDTOValidRoundtrip(t, "WebSurfaceStateResponse", WebSurfaceStateResponse{
-		Mode: "browser", MountSeq: 4, ActiveID: "tab-1",
-		Artifacts: []PreviewArtifactView{artifact}, Tabs: []BrowserTabView{tab},
-		Approvals: []WebSurfaceApprovalView{approval}, AgentLock: &lock,
-		Inspect: &inspect, Wall: &wall,
-		InspectActive: true, TweakOpen: true, TweakDirty: true, ReadOnly: true, Notice: "synced",
-	}, &WebSurfaceStateResponse{}, "mode", "mountSeq", "artifacts", "tabs", "approvals", "tweakDirty", "readOnly")
-	assertDTOValidRoundtrip(t, "WebSurfaceActionRequest", WebSurfaceActionRequest{
-		ActionID: "copy_poster", ResourceID: "demo-card-1", MountSeq: 4,
-		Text: "note", GestureToken: "gest-2", Params: map[string]string{"mode": "full"},
-	}, &WebSurfaceActionRequest{}, "actionId", "mountSeq", "params")
-	assertDTOValidRoundtrip(t, "WebSurfaceActionResponse", WebSurfaceActionResponse{
-		OK: true, Message: "copied", Refresh: true, ActiveID: "demo-card-1",
-		OpenURL: "https://example.com", OpenSessionID: "sess-1", DraftText: "draft", AppendDraft: true,
-		AttachMediaRefs: []string{"media://sess-1/poster.png"},
-	}, &WebSurfaceActionResponse{}, "ok", "openUrl", "appendDraft", "attachMediaRefs")
-	assertDTOValidRoundtrip(t, "WebSurfaceSyncMountRequest", WebSurfaceSyncMountRequest{
-		ResourceID: "tab-1", MountSeq: 5, WindowID: "win-2", Popout: true, IsPanel: true,
-		Visible: true, Focused: true, Width: 1024, Height: 768,
-	}, &WebSurfaceSyncMountRequest{}, "mountSeq", "windowId", "popout")
-	assertDTOValidRoundtrip(t, "WebSurfaceSyncMountResponse", WebSurfaceSyncMountResponse{
-		OK: true, MountSeq: 5, ResourceID: "tab-1", ReloadNeeded: false, Message: "mounted",
-	}, &WebSurfaceSyncMountResponse{}, "ok", "mountSeq")
-	assertDTOValidRoundtrip(t, "WebSurfaceTweaksRequest", WebSurfaceTweaksRequest{
-		ResourceID: "demo-card-1", MountSeq: 5, Values: map[string]any{"speed": 3}, Send: true,
-	}, &WebSurfaceTweaksRequest{}, "resourceId", "values", "send")
-	assertDTOValidRoundtrip(t, "WebSurfaceNavigateRequest", WebSurfaceNavigateRequest{
-		ResourceID: "tab-1", MountSeq: 5, Op: "goto", URL: "https://example.com", NewTab: true,
-	}, &WebSurfaceNavigateRequest{}, "op", "url", "newTab")
 }
 
 func TestWebValidationNegativeBounds(t *testing.T) {
@@ -458,13 +361,6 @@ func TestWebValidationNegativeBounds(t *testing.T) {
 		{"element missing selector", BrowserElementView{Index: 0, Tag: "button"}},
 		{"dialog invalid type", BrowserDialogRecord{Type: "modal"}},
 		{"wall invalid kind", BrowserWallInfo{Kind: "paywall"}},
-		{"lock invalid phase", BrowserAgentLockView{Locked: true, Phase: "idle"}},
-		{"inspect bad mediaRef", BrowserInspectCaptureView{Selector: "div", MediaRef: "file:///tmp/a.png"}},
-		{"chrome profile traversal", BrowserChromeProfileView{Dir: "../Default", DisplayName: "Bad"}},
-		{"sync status negative count", BrowserChromeSyncStatusView{SyncedCount: -1}},
-		{"settings zoom out of range", BrowserSettingsView{DefaultZoom: 3.5}},
-		{"settings invalid engine", BrowserSettingsView{SearchEngine: "unknown"}},
-		{"settings bad custom url", BrowserSettingsView{SearchEngine: "custom", CustomSearchURL: "javascript:alert(1)"}},
 		{"open javascript url", WebBrowserOpenRequest{URL: "javascript:alert(1)"}},
 		{"open invalid viewport", WebBrowserOpenRequest{URL: "https://example.com", Viewport: &BrowserViewportSpec{Width: 3841}}},
 		{"open unc path", WebBrowserOpenRequest{URL: `\\host\share\a.html`}},
@@ -481,20 +377,6 @@ func TestWebValidationNegativeBounds(t *testing.T) {
 		{"tabs close missing tabId", WebBrowserTabsRequest{Op: "close"}},
 		{"tabs resp maxTabs overflow", WebBrowserTabsResponse{MaxTabs: 21}},
 		{"screenshot resp bad mediaRef", WebBrowserScreenshotResponse{TabID: "t1", MediaRef: "https://example.com/a.png"}},
-		{"settings req update nil", WebBrowserSettingsRequest{Op: "update"}},
-		{"settings req removed add_bookmark op", WebBrowserSettingsRequest{Op: "add_bookmark"}},
-		{"settings req removed remove_bookmark op", WebBrowserSettingsRequest{Op: "remove_bookmark"}},
-		{"link route empty url", WebBrowserLinkRouteRequest{}},
-		{"link route resp invalid route", WebBrowserLinkRouteResponse{Route: "redirect"}},
-		{"surface approval bad kind", WebSurfaceApprovalView{ApprovalID: "a1", Kind: "sudo", Title: "x"}},
-		{"surface state limit overflow", WebSurfaceStateRequest{Limit: MaxViewListLimit + 1}},
-		{"surface state resp bad mode", WebSurfaceStateResponse{Mode: "ssh"}},
-		{"surface action missing actionId", WebSurfaceActionRequest{}},
-		{"surface action resp bad media", WebSurfaceActionResponse{OK: true, AttachMediaRefs: []string{"http://bad"}}},
-		{"surface sync mount bad height", WebSurfaceSyncMountRequest{MountSeq: 1, Height: 40000}},
-		{"surface tweaks bad resourceId", WebSurfaceTweaksRequest{ResourceID: "BAD_ID"}},
-		{"surface navigate goto missing url", WebSurfaceNavigateRequest{Op: "goto"}},
-		{"surface navigate search missing query", WebSurfaceNavigateRequest{Op: "search"}},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {

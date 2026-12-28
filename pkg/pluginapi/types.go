@@ -92,11 +92,11 @@ const (
 	SessionMessagesViewCompact = "compact"
 )
 
-// V2_13Range 是 Plume v2.13 协议版本区间 [2.13, 2.13]（零兼容壳清旧：引入声明式 RoleDecl 与最小读取/命名空间写入 model.context 契约，不再兼容 v2.0–v2.12）。
-var V2_13Range = VersionRange{Major: 2, MinMinor: 13, MaxMinor: 13}
+// V2_14Range 是 Plume v2.14 协议版本区间 [2.14, 2.14]（零兼容壳清旧：瘦身外部受控浏览器/预览契约并移除内置 UI 桥与 0 调用死契约，不再兼容 v2.0–v2.13）。
+var V2_14Range = VersionRange{Major: 2, MinMinor: 14, MaxMinor: 14}
 
 // HostAPIRange 是当前宿主支持的 v2 API 版本区间。
-var HostAPIRange = V2_13Range
+var HostAPIRange = V2_14Range
 
 // ContextLifetimeEpoch 等常量定义插件上下文贡献允许声明的生命周期枚举（epoch 进 S3 基线，turn/step 进 H2 事件流）。
 const (

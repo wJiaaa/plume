@@ -24,12 +24,14 @@ func TestFrameDiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 	uiQueue := make(chan func(), 16)
 	rt.BindDispatch(func(fn func()) { uiQueue <- fn })
 	rt.Ext.BgJobs = bgjobs.NewManager(nil, nil, nil)
-	rt.Collab.ChildTasks().Enqueue(delivery.ChildTask{
-		ID: "tk-a", ParentID: "sess-A", ChildID: "c-a", Title: "TaskAlpha", Status: delivery.ChildTaskRunning,
-	})
-	rt.Collab.ChildTasks().Enqueue(delivery.ChildTask{
-		ID: "tk-b", ParentID: "sess-B", ChildID: "c-b", Title: "TaskBeta", Status: delivery.ChildTaskRunning,
-	})
+	for _, rec := range []delivery.TaskRecord{
+		{ID: "tk-a", ParentSessionID: "sess-A", ChildSessionID: "c-a", Description: "TaskAlpha", State: delivery.TaskRunning},
+		{ID: "tk-b", ParentSessionID: "sess-B", ChildSessionID: "c-b", Description: "TaskBeta", State: delivery.TaskQueued},
+	} {
+		if err := rt.Collab.Tasks().Upsert(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	a := &state.App{
 		RT:        rt,
@@ -233,3 +235,46 @@ func (s *stubFrameSessionActions) SessionTitleByID(id string) string {
 }
 func (*stubFrameSessionActions) ReloadSessions()    {}
 func (*stubFrameSessionActions) DiscardDraft() bool { return false }
+
+func TestDiagnosticsStopsActiveSubagents(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{RT: rt, CurrentID: "parent", Views: map[string]*state.SessionView{
+		"native": {Id: "native", Cancel: func() {}},
+	}}
+	var stopped []string
+	ctrl := NewController(a, &Host{StopSession: func(id string) { stopped = append(stopped, id) }})
+	ledger := rt.Collab.Tasks()
+	for _, rec := range []delivery.TaskRecord{
+		{ID: "running", ChildSessionID: "child", State: delivery.TaskRunning},
+		{ID: "queued", State: delivery.TaskQueued},
+		{ID: "native", Origin: delivery.TaskOriginProviderNative, State: delivery.TaskRunning},
+	} {
+		rec.ParentSessionID = "parent"
+		if err := ledger.Upsert(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	host := ctrl.tasksHost(true)
+	subs := host.Subagents()
+	if len(subs) != 3 || subs[0].State != "running" || subs[1].State != "queued" || subs[2].ID != "native" || !subs[2].Active() {
+		t.Fatalf("面板未完整显示托管与原生任务：%+v", subs)
+	}
+	for _, id := range []string{"running", "running", "queued", "native"} {
+		if err := host.OnStopSubagent(id); err != nil {
+			t.Fatal(err)
+		}
+		if rec, ok := ledger.Get(id); !ok || rec.State != delivery.TaskStopped || rec.StopReason != delivery.TaskStopAborted {
+			t.Fatalf("停止后账本状态错误：%+v", rec)
+		}
+	}
+	if len(stopped) != 1 || stopped[0] != "child" {
+		t.Fatalf("应只停止关联的子会话一次，实际为 %v", stopped)
+	}
+	for _, sub := range host.Subagents() {
+		if sub.Active() || sub.FinishedAt == nil {
+			t.Fatalf("停止后面板仍有活跃条目：%+v", sub)
+		}
+	}
+}

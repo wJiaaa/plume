@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -424,6 +425,56 @@ func IsCloudMetadataURL(rawURL string) bool {
 	return ok && browserdata.IsCloudMetadataHost(host)
 }
 
+func isBingOfficialHost(host string) bool {
+	switch host {
+	case "bing.com", "www.bing.com", "cn.bing.com", "global.bing.com":
+		return true
+	default:
+		return false
+	}
+}
+
+// 仅接受搜索站点公布的完整后缀，未知后缀默认拒绝。来源 https://www.google.com/supported_domains
+var googleSearchSuffixes = strings.Fields(`
+com ad ae com.af com.ag al am co.ao com.ar as at com.au az ba com.bd be bf bg com.bh bi bj com.bn com.bo com.br bs bt co.bw by
+com.bz ca cd cf cg ch ci co.ck cl cm cn com.co co.cr com.cu cv com.cy cz de dj dk dm com.do dz com.ec ee com.eg es com.et fi
+com.fj fm fr ga ge gg com.gh com.gi gl gm gr com.gt gy com.hk hn hr ht hu co.id ie co.il im co.in iq is it je com.jm jo co.jp
+co.ke com.kh ki kg co.kr com.kw kz la com.lb li lk co.ls lt lu lv com.ly co.ma md me mg mk ml com.mm mn com.mt mu mv mw com.mx
+com.my co.mz com.na com.ng com.ni ne nl no com.np nr nu co.nz com.om com.pa com.pe com.pg com.ph com.pk pl pn com.pr ps pt
+com.py com.qa ro ru rw com.sa com.sb sc se com.sg sh si sk com.sl sn so sm sr st com.sv td tg co.th com.tj tl tm tn to com.tr
+tt com.tw co.tz com.ua co.ug co.uk com.uy co.uz com.vc co.ve co.vi com.vn vu ws rs co.za co.zm co.zw cat
+`)
+
+func isGoogleSearchHost(host string) bool {
+	for len(host) > 0 && len(host) <= 253 {
+		label, suffix, _ := strings.Cut(host, ".")
+		if !browserdata.IsSingleLabelHostname(label) {
+			return false
+		}
+		if label == "google" && slices.Contains(googleSearchSuffixes, suffix) {
+			return true
+		}
+		host = suffix
+	}
+	return false
+}
+
+func isAllowedEngineHost(engineID, configuredOrigin, host string) bool {
+	switch strings.ToLower(strings.TrimSpace(engineID)) {
+	case "bing":
+		return host == "bing.com" || strings.HasSuffix(host, ".bing.com") || strings.HasSuffix(host, ".microsoft.com")
+	case "google":
+		return isGoogleSearchHost(host)
+	case "duckduckgo":
+		return host == "duckduckgo.com" || strings.HasSuffix(host, ".duckduckgo.com")
+	case "baidu":
+		return host == "baidu.com" || strings.HasSuffix(host, ".baidu.com")
+	default:
+		_, _, cfgHost, ok := NormalizeOrigin(configuredOrigin)
+		return ok && strings.TrimPrefix(host, "www.") == strings.TrimPrefix(cfgHost, "www.")
+	}
+}
+
 // ApproveOrigin 将已审批的 http/https 站点 origin 记入指定会话工作区白名单。
 func (m *BrowserManager) ApproveOrigin(sessionID, rawURL string) {
 	_, origin, _, ok := NormalizeOrigin(rawURL)
@@ -484,42 +535,6 @@ func (m *BrowserManager) IsFileApproved(sessionID, localPath string) bool {
 	return ok
 }
 
-// ApproveEvalOrigin 记录指定会话工作区内已获批执行 eval 的站点标识。
-func (m *BrowserManager) ApproveEvalOrigin(sessionID, siteLabel string) {
-	key := normalizeEvalSiteKey(siteLabel)
-	if key == "" {
-		return
-	}
-	sid := m.resolvePoolSID(sessionID)
-	m.mutate(func(next *browserManagerState) bool {
-		if next.approvedEvalOrigins[sid] == nil {
-			next.approvedEvalOrigins[sid] = map[string]struct{}{}
-		}
-		next.approvedEvalOrigins[sid][key] = struct{}{}
-		return true
-	})
-}
-
-// IsEvalApproved 判断指定会话工作区是否已授予目标站点会话级脚本执行授权。
-func (m *BrowserManager) IsEvalApproved(sessionID, siteLabel string) bool {
-	key := normalizeEvalSiteKey(siteLabel)
-	if key == "" {
-		return false
-	}
-	set := m.loadState().approvedEvalOrigins[m.resolvePoolSID(sessionID)]
-	if _, ok := set[key]; ok {
-		return true
-	}
-	if _, _, _, isHTTP := NormalizeOrigin(key); isHTTP {
-		for approved := range set {
-			if isCanonicalMirrorOrigin(approved, key) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // CheckPageApproved 统一复核当前页面是否处于会话获批集合并返回规范页面标识；
 // 对 about:blank / about:srcdoc / 空地址等未提交空白页（且无本地 HTML 路径）返回 ("", false)，绝不将其视为可审批站点。
 func (m *BrowserManager) CheckPageApproved(sessionID, curURL, infoLocalPath string) (string, bool) {
@@ -543,17 +558,6 @@ func (m *BrowserManager) CheckPageApproved(sessionID, curURL, infoLocalPath stri
 		return "", false
 	}
 	return trimmed, false
-}
-
-func normalizeEvalSiteKey(siteLabel string) string {
-	trimmed := strings.TrimSpace(siteLabel)
-	if isBlankOrUncommittedURL(trimmed) {
-		return ""
-	}
-	if _, origin, _, isHTTP := NormalizeOrigin(trimmed); isHTTP {
-		return origin
-	}
-	return workspace.CanonicalizePath(trimmed)
 }
 
 func (m *BrowserManager) driver() PageDriver {

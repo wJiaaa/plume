@@ -18,7 +18,7 @@ func TestServerOnShutdownCancelsInFlightAndRunsCleanupBeforeOK(t *testing.T) {
 	srv := New(pluginapi.Identity{
 		ID:      "com.example.shutdown",
 		Version: "1.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	if err := srv.OnIntercept(pluginapi.InterceptToolApprove, pluginapi.PhasePrompt, func(_ context.Context, _ pluginapi.HookInterceptRequest, _ *Host) (pluginapi.HookInterceptResponse, error) {
 		return pluginapi.HookInterceptResponse{}, nil
@@ -165,7 +165,7 @@ func TestServerOnShutdownRecoversPanicAndBoundsStall(t *testing.T) {
 	srv := New(pluginapi.Identity{
 		ID:      "com.example.shutdownpanic",
 		Version: "1.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	if err := srv.OnShutdown(func(_ context.Context) {
 		panic("boom during cleanup")
@@ -221,7 +221,7 @@ func TestServerOnShutdownSurvivesImmediateStdinEOF(t *testing.T) {
 	srv := New(pluginapi.Identity{
 		ID:      "com.example.shutdowneof",
 		Version: "1.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	var cleanupCompleted atomic.Bool
 	var ctxCancelledEarly atomic.Bool
@@ -293,7 +293,7 @@ func TestRecoveredPanicReportsDiagnosticWithoutTouchingStdout(t *testing.T) {
 	srv := New(pluginapi.Identity{
 		ID:      "com.example.panicdiag",
 		Version: "1.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	p := newPeer(context.Background(), srv, &stdoutBuf)
 	p.panicOut = &diagBuf

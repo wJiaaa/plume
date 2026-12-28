@@ -98,54 +98,6 @@ func TestEnvPositionValid(t *testing.T) {
 	}
 }
 
-func TestHTMLSurfaceSpecValidate(t *testing.T) {
-	validSpecs := []HTMLSurfaceSpec{
-		{Slot: SlotPage, ID: "board", Title: "看板", Entry: "ui/index.html", Icon: "layout", Order: 10},
-		{Slot: SlotPanel, ID: "inspector", Title: "检查器", Entry: "ui/panels/inspector.html", MultiInstance: true, PreferredHeight: 420},
-		{Slot: SlotSettings, ID: "prefs", Title: "插件设置", Entry: "ui/settings.htm"},
-		{Slot: SlotToolCard, ID: "jira_card", Title: "工单卡", Entry: "ui/tool-card.html", Tools: []string{"com.example.jira:issue_get", "issue_list"}, PreferredHeight: 280},
-		{Slot: SlotCodeBlock, ID: "mermaid_view", Title: "流程图", Entry: "ui/code/mermaid.html", Languages: []string{"mermaid", "c++"}},
-		{Slot: SlotDocumentViewer, ID: "pdf_view", Title: "PDF 预览", Entry: "ui/viewer.html", Extensions: []string{".pdf", ".drawio"}},
-		{Slot: SlotRequestCard, ID: "ask", Title: "确认", Entry: "ui/request.html"},
-		{Slot: SlotAgentDelivery, ID: "deliver", Title: "交付卡", Entry: "ui/delivery.html"},
-		{Slot: SlotConversationCard, ID: "summary", Title: "总结卡", Entry: "ui/card.html"},
-	}
-	for _, sp := range validSpecs {
-		if err := sp.Validate(); err != nil {
-			t.Fatalf("expected valid HTMLSurfaceSpec %q, got error: %v", sp.ID, err)
-		}
-	}
-
-	invalidSpecs := []struct {
-		name string
-		spec HTMLSurfaceSpec
-	}{
-		{"native_slot", HTMLSurfaceSpec{Slot: SlotComposerChip, ID: "x", Title: "X", Entry: "ui/index.html"}},
-		{"outside_ui_dir", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "dist/index.html"}},
-		{"path_traversal", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "ui/../secret.html"}},
-		{"hidden_segment", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "ui/.hidden/index.html"}},
-		{"non_html_ext", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "ui/app.js"}},
-		{"absolute_path", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "/ui/index.html"}},
-		{"query_in_entry", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "ui/index.html?a=1"}},
-		{"doc_viewer_no_exts", HTMLSurfaceSpec{Slot: SlotDocumentViewer, ID: "v", Title: "V", Entry: "ui/v.html"}},
-		{"doc_viewer_bad_ext", HTMLSurfaceSpec{Slot: SlotDocumentViewer, ID: "v", Title: "V", Entry: "ui/v.html", Extensions: []string{"pdf"}}},
-		{"panel_with_exts", HTMLSurfaceSpec{Slot: SlotPanel, ID: "p", Title: "P", Entry: "ui/p.html", Extensions: []string{".pdf"}}},
-		{"code_block_no_langs", HTMLSurfaceSpec{Slot: SlotCodeBlock, ID: "c", Title: "C", Entry: "ui/c.html"}},
-		{"tool_card_no_tools", HTMLSurfaceSpec{Slot: SlotToolCard, ID: "t", Title: "T", Entry: "ui/t.html"}},
-		{"duplicate_tools", HTMLSurfaceSpec{Slot: SlotToolCard, ID: "t", Title: "T", Entry: "ui/t.html", Tools: []string{"a", "a"}}},
-		{"height_too_small", HTMLSurfaceSpec{Slot: SlotPanel, ID: "p", Title: "P", Entry: "ui/p.html", PreferredHeight: 20}},
-		{"height_too_large", HTMLSurfaceSpec{Slot: SlotPanel, ID: "p", Title: "P", Entry: "ui/p.html", PreferredHeight: 5000}},
-		{"order_out_of_range", HTMLSurfaceSpec{Slot: SlotPanel, ID: "p", Title: "P", Entry: "ui/p.html", Order: 99999}},
-	}
-	for _, tc := range invalidSpecs {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.spec.Validate(); err == nil {
-				t.Fatalf("expected HTMLSurfaceSpec %s to fail", tc.name)
-			}
-		})
-	}
-}
-
 func TestSkinManifestValidate(t *testing.T) {
 	okSkin := SkinManifest{
 		ID:          "ocean_mist",

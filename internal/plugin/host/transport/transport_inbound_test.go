@@ -1,3 +1,4 @@
+// 验证宿主入站请求、通知及在途请求的生命周期。
 package transport
 
 import (
@@ -247,13 +248,17 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 	defer batch.Close()
 
 	h := newMockPipeHarness(t, Callbacks{
-		PluginID:       "com.example.full",
-		DisplayName:    "Full Plugin",
-		Generation:     "inst:1",
-		AllowUIPublish: true,
-		UIBatch:        batch,
+		CapabilityRouter: capgate.NewGate(nil, capgate.QuotaConfig{}),
+		PluginID:         "com.example.full",
+		DisplayName:      "Full Plugin",
+		Generation:       "inst:1",
+		AllowUIPublish:   true,
+		UIBatch:          batch,
 		Caller: func() capgate.CallerIdentity {
-			return capgate.CallerIdentity{PluginID: "com.example.full", Generation: "inst:1"}
+			return capgate.CallerIdentity{
+				PluginID: "com.example.full", Generation: "inst:1",
+				Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapToolsSync}},
+			}
 		},
 		OnToolsSync:       func(tools []pluginapi.ToolDef) { toolsCh <- tools },
 		OnProviderChanged: func(body pluginapi.ProviderChangedBody) { provCh <- body },
@@ -309,27 +314,7 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 	})
 	_ = h.writePluginFrame(pluginapi.Envelope{V: pluginapi.ProtocolVersion, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIPublish, Body: htmlPubRaw})
 
-	haRaw, _ := json.Marshal(pluginapi.UIHostActionRequest{Action: "notify", Payload: json.RawMessage(`{"text":"hello"}`)})
-	_ = h.writePluginFrame(pluginapi.Envelope{V: pluginapi.ProtocolVersion, Kind: pluginapi.KindRequest, ID: "p:1", Op: pluginapi.OpUIHostAction, TimeoutMs: 2000, Body: haRaw})
-
-	scRaw, _ := json.Marshal(pluginapi.ServiceCallRequest{Service: "peer.svc", Method: "echo", Payload: json.RawMessage(`{}`)})
-	_ = h.writePluginFrame(pluginapi.Envelope{V: pluginapi.ProtocolVersion, Kind: pluginapi.KindRequest, ID: "p:2", Op: pluginapi.OpServiceCall, TimeoutMs: 2000, Body: scRaw})
-
-	resps := map[string]pluginapi.Envelope{}
-	for i := 0; i < 2; i++ {
-		env, err := pluginapi.ReadFrame(h.inR)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resps[env.ID] = env
-	}
-	if string(resps["p:1"].Body) != `{"handled":"notify"}` {
-		t.Fatalf("unexpected ui.host_action response: %+v", resps["p:1"])
-	}
-	var scResp pluginapi.ServiceCallResponse
-	if err := json.Unmarshal(resps["p:2"].Body, &scResp); err != nil || string(scResp.Data) != `{"caller":"com.example.full","method":"echo"}` {
-		t.Fatalf("unexpected inbound service.call response: body=%s err=%v", resps["p:2"].Body, err)
-	}
+	assertInboundActionAndService(t, h)
 
 	select {
 	case got := <-toolsCh:
@@ -372,6 +357,37 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 		t.Fatal("timed out waiting for html ui.publish")
 	}
 
+	notifies := serveOutboundRequests(h)
+	assertOutboundOperations(t, h, notifies)
+	assertTransportShutdown(t, h)
+}
+
+func assertInboundActionAndService(t *testing.T, h *mockPipeHarness) {
+	t.Helper()
+	haRaw, _ := json.Marshal(pluginapi.UIHostActionRequest{Action: "notify", Payload: json.RawMessage(`{"text":"hello"}`)})
+	_ = h.writePluginFrame(pluginapi.Envelope{V: pluginapi.ProtocolVersion, Kind: pluginapi.KindRequest, ID: "p:1", Op: pluginapi.OpUIHostAction, TimeoutMs: 2000, Body: haRaw})
+
+	scRaw, _ := json.Marshal(pluginapi.ServiceCallRequest{Service: "peer.svc", Method: "echo", Payload: json.RawMessage(`{}`)})
+	_ = h.writePluginFrame(pluginapi.Envelope{V: pluginapi.ProtocolVersion, Kind: pluginapi.KindRequest, ID: "p:2", Op: pluginapi.OpServiceCall, TimeoutMs: 2000, Body: scRaw})
+
+	resps := map[string]pluginapi.Envelope{}
+	for i := 0; i < 2; i++ {
+		env, err := pluginapi.ReadFrame(h.inR)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resps[env.ID] = env
+	}
+	if string(resps["p:1"].Body) != `{"handled":"notify"}` {
+		t.Fatalf("unexpected ui.host_action response: %+v", resps["p:1"])
+	}
+	var scResp pluginapi.ServiceCallResponse
+	if err := json.Unmarshal(resps["p:2"].Body, &scResp); err != nil || string(scResp.Data) != `{"caller":"com.example.full","method":"echo"}` {
+		t.Fatalf("unexpected inbound service.call response: body=%s err=%v", resps["p:2"].Body, err)
+	}
+}
+
+func serveOutboundRequests(h *mockPipeHarness) <-chan pluginapi.Op {
 	notifies := make(chan pluginapi.Op, 8)
 	go func() {
 		for {
@@ -389,7 +405,7 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 				req, _ := pluginapi.DecodeHelloRequest(env.Body)
 				body, _ = json.Marshal(pluginapi.HelloResponse{
 					PluginID: req.PluginID, PluginVersion: req.PluginVersion,
-					ManifestSHA256: req.ManifestSHA256, Selected: pluginapi.Version{Major: 2, Minor: 13},
+					ManifestSHA256: req.ManifestSHA256, Selected: pluginapi.Version{Major: 2, Minor: 14},
 					Nonce: req.Nonce, Concurrency: 4,
 				})
 			case pluginapi.OpCommandList:
@@ -419,10 +435,15 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 		}
 	}()
 
+	return notifies
+}
+
+func assertOutboundOperations(t *testing.T, h *mockPipeHarness, notifies <-chan pluginapi.Op) {
+	t.Helper()
 	ctx := context.Background()
 	sha := strings.Repeat("a", 64)
 	if hr, err := h.tr.Hello(ctx, pluginapi.HelloRequest{
-		PluginID: "com.example.full", PluginVersion: "1.0.0", ManifestSHA256: sha, API: pluginapi.V2_13Range,
+		PluginID: "com.example.full", PluginVersion: "1.0.0", ManifestSHA256: sha, API: pluginapi.V2_14Range,
 	}); err != nil || hr.Concurrency != 4 {
 		t.Fatalf("Hello failed: hr=%+v err=%v", hr, err)
 	}
@@ -453,6 +474,12 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 	if tr, err := h.tr.FetchProviderToken(ctx, pluginapi.ProviderTokenRequest{ProviderID: "p1"}); err != nil || tr.Token != "tok-live" || tr.ExpiresAt != 1800000000 {
 		t.Fatalf("FetchProviderToken failed: %+v %v", tr, err)
 	}
+	assertResourceAndSessionNotifications(t, h, notifies)
+}
+
+func assertResourceAndSessionNotifications(t *testing.T, h *mockPipeHarness, notifies <-chan pluginapi.Op) {
+	t.Helper()
+	ctx := context.Background()
 	if rl, err := h.tr.ListResources(ctx, pluginapi.ResourceListRequest{Scheme: "demo"}); err != nil || len(rl.Resources) != 1 {
 		t.Fatalf("ListResources failed: %+v %v", rl, err)
 	}
@@ -493,6 +520,10 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 		}
 	}
 
+}
+
+func assertTransportShutdown(t *testing.T, h *mockPipeHarness) {
+	t.Helper()
 	h.tr.CloseWithErr(pluginapi.NewError(pluginapi.CodeProcessExited, "manual close"))
 	select {
 	case <-h.tr.Done():

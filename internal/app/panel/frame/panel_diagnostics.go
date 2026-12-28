@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 )
@@ -221,18 +222,9 @@ func (c *Controller) collectSubagentItems(parentID string) []diagpanel.SubagentI
 	if sid == "" {
 		return nil
 	}
-	var tasks []diagpanel.ChildTaskSnapshot
-	if c.app.RT != nil && c.app.RT.Collab != nil && c.app.RT.Collab.ChildTasks() != nil {
-		for _, tk := range c.app.RT.Collab.ChildTasks().ListForParent(sid) {
-			tasks = append(tasks, diagpanel.ChildTaskSnapshot{
-				ID:          tk.ID,
-				ChildID:     tk.ChildID,
-				Title:       tk.Title,
-				Instruction: tk.Instruction,
-				Status:      string(tk.Status),
-				UpdatedAt:   tk.UpdatedAt,
-			})
-		}
+	var tasks []delivery.TaskRecord
+	if c.app.RT != nil && c.app.RT.Collab != nil {
+		tasks = c.app.RT.Collab.Tasks().ListForParent(sid)
 	}
 	var hist []diagpanel.SubagentSessionSnapshot
 	views := c.app.Views
@@ -265,19 +257,21 @@ func (c *Controller) stopSubagentFromTasks(taskID string) error {
 	if id == "" {
 		return nil
 	}
-	var childID string
-	if c.app.RT != nil && c.app.RT.Collab != nil && c.app.RT.Collab.ChildTasks() != nil {
-		if tk, ok := c.app.RT.Collab.ChildTasks().Get(id); ok {
-			childID = tk.ChildID
-		}
-		c.app.RT.Collab.ChildTasks().Cancel(id, "user_stop")
+	var rec delivery.TaskRecord
+	var cancelled bool
+	if c.app.RT != nil && c.app.RT.Collab != nil {
+		rec, cancelled = c.app.RT.Collab.Tasks().Cancel(id, delivery.TaskStopAborted)
 	}
-	if c.host != nil && c.host.StopSession != nil {
-		if childID != "" {
-			c.host.StopSession(childID)
-		} else if views := c.app.Views; views != nil && views[id] != nil {
-			c.host.StopSession(id)
-		}
+	if rec.ID != "" && !cancelled {
+		return nil
+	}
+	childID := rec.ChildSessionID
+	// 只有从历史补出的卡片才以会话 ID 为键，原生任务没有可停止的子会话。
+	if rec.ID == "" && c.app.IsRunning(id) {
+		childID = id
+	}
+	if childID != "" && c.host != nil && c.host.StopSession != nil {
+		c.host.StopSession(childID)
 	}
 	c.dispatchDiagUI(func() { c.app.PanelSignals().BumpFrame() })
 	return nil

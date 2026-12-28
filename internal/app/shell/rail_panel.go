@@ -3,15 +3,26 @@
 package shell
 
 import (
+	"cmp"
+	"context"
 	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	deskweb "plume/internal/app/desktop/bridge/web"
+	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
+	webtools "plume/internal/app/desktop/bridge/web/tools"
+	panelbrowser "plume/internal/app/panel/browser"
 	panelframe "plume/internal/app/panel/frame"
+	panelwebpreview "plume/internal/app/panel/webpreview"
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -285,4 +296,237 @@ func (a *app) buildTSXRailKeepAliveHost(palRes ui.Reader[theme.Palette], vs *she
 			},
 		)
 	})
+}
+
+func (a *app) nativeOpenLink(rawURL, sessionID string, forceExternal bool) (bool, error) {
+	if a == nil || a.webPanelCtrl == nil || !a.webPanelCtrl.BrowserEnabled() {
+		return false, nil
+	}
+	svc := a.ensureWebService()
+	if svc == nil {
+		return false, nil
+	}
+	_, isLocal, err := deskweb.ValidateOpenURLScheme(rawURL)
+	if err != nil {
+		return true, err
+	}
+	if !isLocal && !deskweb.ShouldRouteExternalLinkInApp(rawURL, svc.BrowserSettings().Get(), forceExternal) {
+		return false, nil
+	}
+	sid := cmp.Or(strings.TrimSpace(sessionID), a.ActiveSessionID())
+	_, err = a.webPanelCtrl.OpenURL(a.lifecycleCtx(), sid, "", rawURL, a.resolveSessionCWDSafe(a.lifecycleCtx(), sid), true)
+	if err == nil && a.RT != nil {
+		a.RT.PostUI(func() { a.webPanelCtrl.OpenBrowserPanel(sid) })
+	}
+	return true, err
+}
+
+func (a *app) resolveSessionCWDSafe(ctx context.Context, sid string) string {
+	if a == nil {
+		return ""
+	}
+	target := strings.TrimSpace(sid)
+	if target != "" && a.RT != nil && a.RT.Data.Store != nil {
+		if ctx == nil {
+			ctx = a.lifecycleCtx()
+		}
+		if sum, err := a.RT.Data.Store.Get(ctx, target); err == nil {
+			if cwd := strings.TrimSpace(sum.CWD); cwd != "" {
+				return cwd
+			}
+		}
+	}
+	return strings.TrimSpace(ui.Untrack(func() string { return a.SessionCWD(target) }))
+}
+
+func (a *app) startPaneBrowserLinks(sid string) []statewf.StartPaneLinkItem {
+	if a == nil || a.webPanelCtrl == nil || !a.webPanelCtrl.BrowserEnabled() {
+		return nil
+	}
+	svc := a.webSvc.Load()
+	if svc == nil || svc.BrowserManager() == nil {
+		return nil
+	}
+	poolSID, _ := panelctrl.ResolveBrowserWorkspacePool(a.RT.Data.Store, sid)
+	tabs := svc.BrowserManager().ListTabs(poolSID)
+	out := make([]statewf.StartPaneLinkItem, 0, len(tabs))
+	for _, t := range tabs {
+		out = append(out, statewf.StartPaneLinkItem{
+			TabID:     t.ID,
+			SurfaceID: t.SurfaceID,
+			Title:     cmp.Or(strings.TrimSpace(t.Title), strings.TrimSpace(t.URL)),
+			URL:       t.URL,
+		})
+	}
+	return out
+}
+
+func (a *app) openNativeWebPreviewPanel(sessionID, snapshotID string) {
+	if a == nil || a.panelCtrl == nil {
+		return
+	}
+	sid := cmp.Or(strings.TrimSpace(sessionID), a.ActiveSessionID())
+	ref, ok := a.panelCtrl.Open(panelframe.OpenRequest{
+		Kind:      state.PanelWebPreview,
+		Scope:     statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
+		OpenPanel: true,
+	})
+	if ok && strings.TrimSpace(snapshotID) != "" {
+		title := ""
+		if a.webPanelCtrl != nil {
+			if snap, found := a.webPanelCtrl.PreviewGet(snapshotID); found {
+				title = snap.Title
+			}
+		}
+		panelwebpreview.OpenSnapshot(&a.panels.webpreview, ref, snapshotID, title)
+	}
+}
+
+func (a *app) mergedSlashCommands(sessionID string, m locales.Messages) []commands.Entry {
+	var out []commands.Entry
+	if a.webTools != nil && a.webTools.BrowserEnabled() {
+		for _, sc := range a.webTools.BrowserSlashCommands() {
+			out = append(out, commands.Entry{
+				Name:         sc.Name,
+				Description:  sc.Description,
+				ArgumentHint: sc.Usage,
+				Source:       panelbrowser.PluginID,
+			})
+		}
+	}
+	if a.actions != nil && a.actions.Commands() != nil {
+		out = append(out, a.actions.Commands().SlashCommands(sessionID, m)...)
+	}
+	return out
+}
+
+func (a *app) hasMergedSlashCommand(name string) bool {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(name), "/")
+	if a.webTools != nil && a.webTools.BrowserEnabled() {
+		for _, sc := range a.webTools.BrowserSlashCommands() {
+			if strings.EqualFold(sc.Name, trimmed) {
+				return true
+			}
+		}
+	}
+	return a.actions != nil && a.actions.Commands() != nil && a.actions.Commands().HasSlashCommand(name)
+}
+
+func (a *app) executeMergedSlashCommand(sessionID, name, args string) stateplugins.CommandExecOutcome {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(name), "/")
+	if a.webTools != nil && a.webTools.BrowserEnabled() {
+		for _, sc := range a.webTools.BrowserSlashCommands() {
+			if strings.EqualFold(sc.Name, trimmed) {
+				sid := cmp.Or(strings.TrimSpace(sessionID), a.ActiveSessionID())
+				cwd := a.SessionCWD(sid)
+				a.RT.Spawn(func() {
+					res, err := a.webTools.ExecuteBrowserCommand(a.lifecycleCtx(), webtools.CommandRequest{
+						Name: trimmed, Args: args, SessionID: sid, CWD: cwd,
+					})
+					if err != nil {
+						a.RT.PostUI(func() { a.PushToast(ui.Toast{Title: err.Error(), Type: "error"}) })
+					} else if msg := strings.TrimSpace(res.Output); msg != "" {
+						a.RT.PostUI(func() { a.PushToast(ui.Toast{Title: msg, Type: "info"}) })
+					}
+				})
+				return stateplugins.CommandExecDispatched
+			}
+		}
+	}
+	if a.actions != nil && a.actions.Commands() != nil {
+		return a.actions.Commands().ExecuteSlashCommand(sessionID, name, args)
+	}
+	return stateplugins.CommandExecNotFound
+}
+
+func (a *app) onWebTurnStarted(sid string) {
+	if a.webPanelCtrl != nil {
+		a.webPanelCtrl.OnTurnStarted(sid)
+	}
+	if a.webTools != nil {
+		a.webTools.OnTurnStarted(sid)
+	}
+}
+
+func (a *app) onWebTurnFinished(sid string) {
+	if a.webPanelCtrl != nil {
+		a.webPanelCtrl.OnTurnFinished(sid)
+	}
+	if a.webTools != nil {
+		a.webTools.OnTurnFinished(sid)
+	}
+}
+
+func (a *app) onWebSessionDeleted(sid string) {
+	if a.webPanelCtrl != nil {
+		a.webPanelCtrl.OnSessionDeleted(sid)
+	}
+	if a.webTools != nil {
+		a.webTools.OnSessionDeleted(sid)
+	}
+}
+
+func (a *app) adoptWebDraftPanel(newSID string) {
+	if a.webPanelCtrl != nil {
+		a.webPanelCtrl.AdoptDraft(newSID)
+	}
+}
+
+func (a *app) snapshotBrowserPanelContext(sessionID string) []turnhost.BrowserPanelTabSnapshot {
+	if a.webPanelCtrl == nil || !a.webPanelCtrl.BrowserEnabled() {
+		return nil
+	}
+	raw := a.webPanelCtrl.SnapshotBrowserPanelContext(sessionID)
+	out := make([]turnhost.BrowserPanelTabSnapshot, 0, len(raw))
+	for _, t := range raw {
+		out = append(out, turnhost.BrowserPanelTabSnapshot{
+			TabID: t.TabID, Title: t.Title, URL: t.URL, LocalPath: t.LocalPath,
+			Active: t.Active, Loading: t.Loading, ViewportLabel: t.ViewportLabel, AgentCount: t.AgentCount,
+		})
+	}
+	return out
+}
+
+func (a *app) watchWebSettingsRev() uint64 {
+	if a == nil || a.webSettingsRev == nil {
+		return 0
+	}
+	return a.webSettingsRev.Get()
+}
+
+func (a *app) bumpWebSettingsRev() {
+	if a == nil || a.webSettingsRev == nil || a.RT == nil {
+		return
+	}
+	a.RT.PostUI(func() {
+		if a.webSettingsRev != nil {
+			a.webSettingsRev.Set(a.webSettingsRev.Peek() + 1)
+		}
+	})
+}
+
+func (a *app) isSessionReadOnly(sessionID string) bool {
+	if a == nil || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
+		return false
+	}
+	sum, ok := a.FindSession(strings.TrimSpace(sessionID))
+	return ok && sum.Archived
+}
+
+func (a *app) writeClipboardPNG(pngBytes []byte) error {
+	if a == nil || a.Host.WriteClipboardImage == nil {
+		return errClipboardImageWriterMissing
+	}
+	if len(pngBytes) == 0 {
+		return errClipboardImageEmpty
+	}
+	return a.Host.WriteClipboardImage(pngBytes)
+}
+
+func (a *app) sendNativeWebSessionMessage(_ context.Context, sessionID, text string) error {
+	if a == nil || a.turns == nil {
+		return errWebServiceClosed
+	}
+	_, err := a.turns.SendToSession(sessionID, text, commands.DeliveryDefault)
+	return err
 }

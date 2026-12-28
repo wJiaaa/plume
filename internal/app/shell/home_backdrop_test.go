@@ -213,7 +213,7 @@ func TestFestivalPluginIsOnByDefaultAndStaysOffAfterRestart(t *testing.T) {
 	rt, _ := startFestivalRuntime(t, h)
 	h.applyUntil("其他内置插件重启完成", func() bool {
 		for _, e := range rt.CatalogSnapshot() {
-			if e.ID == "plume.session-status-cards" {
+			if e.ID == "plume.sessions" {
 				return e.Phase == "ready"
 			}
 		}

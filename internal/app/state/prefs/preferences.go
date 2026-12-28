@@ -100,6 +100,9 @@ type Preferences struct {
 	SidebarWidth     float32   `json:"sidebarWidth,omitempty"`
 	SidebarTopNav    *[]string `json:"sidebarTopNav,omitempty"`
 	SidebarShortcuts *[]string `json:"sidebarShortcuts,omitempty"`
+	// 会话卡片开关默认开启，显式关闭时也必须写入 false。
+	SessionCardsShowTimer       bool `json:"sessionCardsShowTimer"`
+	SessionCardsClearDoneOnView bool `json:"sessionCardsClearDoneOnView"`
 	// PanelWidth 是人拖过的右侧面板偏好宽度，落盘后下次打开沿用。
 	PanelWidth float32 `json:"panelWidth,omitempty"`
 	// CollapsedSections 记录侧栏里被折起来的分区键（§pinned、§recent、§projects、proj:<id>），重启后保持。
@@ -383,9 +386,11 @@ func (p Preferences) EnvironmentCardPrefs() envview.Prefs {
 
 func DefaultPreferences() Preferences {
 	return Preferences{
-		Theme:        string(mygo.ThemeSystem),
-		SidebarWidth: kit.SidebarDefaultWidth,
-		PanelWidth:   kit.PanelDefaultWidth,
+		Theme:                       string(mygo.ThemeSystem),
+		SidebarWidth:                kit.SidebarDefaultWidth,
+		PanelWidth:                  kit.PanelDefaultWidth,
+		SessionCardsShowTimer:       true,
+		SessionCardsClearDoneOnView: true,
 	}
 }
 

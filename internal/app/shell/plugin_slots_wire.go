@@ -1,4 +1,4 @@
-// plugin_slots_wire.go 在主壳层集中装配四个 pluginops 宿主实例、五业务域插件槽位契约、Agent 工具过滤与启停持久化。
+// plugin_slots_wire.go 在主壳层集中装配三个 pluginops 宿主实例、五业务域插件槽位契约、Agent 工具过滤与启停持久化。
 package shell
 
 import (
@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chatcomposer "plume/internal/app/chat/composer"
 	chatmd "plume/internal/app/chat/markdown"
@@ -19,15 +18,18 @@ import (
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
+	panelbrowser "plume/internal/app/panel/browser"
 	panelframe "plume/internal/app/panel/frame"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	setdialog "plume/internal/app/settings/dialog"
+	browserset "plume/internal/app/settings/dialog/browser"
+	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
 	setusage "plume/internal/app/settings/dialog/usage"
 	setworktree "plume/internal/app/settings/dialog/worktree"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
-	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -38,7 +40,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -99,8 +100,14 @@ func (a *app) wirePluginOpsHosts() {
 			},
 			DeclarePageScope: a.declareRailPanelScope,
 		},
-		OpenSplitSession: func(sid string) bool { return a.stage != nil && a.stage.OpenSplit(sid) },
-		OpenRailPage:     func(pageID string) { a.actions.OpenRailPage(pageID) },
+		OpenSplitSession: func(sid string) bool {
+			if a.stage != nil && a.stage.OpenSplit(sid) {
+				a.recordSessionCardViewed(sid)
+				return true
+			}
+			return false
+		},
+		OpenRailPage: func(pageID string) { a.actions.OpenRailPage(pageID) },
 	})
 	a.actions = actions.New(actions.Deps{
 		App:                    s,
@@ -137,25 +144,74 @@ func (a *app) wirePluginOpsHosts() {
 		HandleCollabSubsessionOpenPanel: a.collab.HandleSubsessionOpenPanelAction,
 		HandleSideChatOpenPanel:         a.collab.HandleSideChatOpenPanelAction,
 		HandleSubagentPanelToggle:       a.collab.HandleSubagentPanelToggle,
-		HandleBrowserOpenPanel: func(pid, target string, payload, res map[string]any) bool {
-			return a.web != nil && a.web.HandleBrowserOpenPanelAction(pid, target, payload, res)
-		},
-		ListBrowserStartPaneLinks: func(sid string) []statewf.StartPaneLinkItem {
-			if a.web == nil {
-				return nil
-			}
-			return a.web.StartPaneBrowserLinks(sid)
-		},
-		HandleWebPublishEvent: func(pid string, instGen uint64, body pluginapi.UIPublishBody, nativeMatched bool) {
-			a.web.HandlePublishedBrowserSurface(pid, instGen, body, nativeMatched)
-		},
-		NativeBuiltins: a.nativeBuiltinSpecs(),
+		NativeOpenLink:                  a.nativeOpenLink,
+		ListBrowserStartPaneLinks:       a.startPaneBrowserLinks,
+		NativeBuiltins:                  a.nativeBuiltinSpecs(),
 	})
 }
 
 // nativeBuiltinSpecs 登记直连本体、不走外部插件协议但接入「设置 › 插件 › 内置」统一展示与热启停的原生模块。
 func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 	return []actions.NativeBuiltinSpec{
+		{
+			ID:          panelbrowser.PluginID,
+			Name:        func(m locales.Messages) string { return m.BrowserPluginName() },
+			Description: func(m locales.Messages) string { return m.BrowserPluginDesc() },
+			Version:     browserset.DefaultVersion,
+			Category:    stateplugins.CategoryWorkspace,
+			Icon:        icons.Globe,
+			CanDisable:  true,
+			HasSettings: true,
+			IsEnabled: func() bool {
+				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelbrowser.PluginID, true) })
+			},
+			SetEnabled: func(enabled bool) error {
+				a.Prefs.SetPluginEnabled(panelbrowser.PluginID, enabled)
+				a.SavePreferences()
+				if a.webPanelCtrl != nil {
+					a.webPanelCtrl.SetBrowserEnabled(enabled)
+				}
+				if a.webTools != nil {
+					a.webTools.SetBrowserEnabled(enabled)
+				}
+				a.syncBrowserSearchRunner()
+				if a.panelCtrl != nil {
+					a.panelCtrl.ReconcileCatalog()
+				}
+				a.PluginsSignals().BumpCatalog()
+				a.PanelSignals().BumpFrame()
+				return nil
+			},
+		},
+		{
+			ID:          panelwebpreview.PluginID,
+			Name:        func(m locales.Messages) string { return m.PreviewWebPluginName() },
+			Description: func(m locales.Messages) string { return m.PreviewWebPluginDesc() },
+			Version:     "1.0.0",
+			Category:    stateplugins.CategoryWorkspace,
+			Icon:        icons.LayoutGrid,
+			CanDisable:  true,
+			HasSettings: false,
+			IsEnabled: func() bool {
+				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelwebpreview.PluginID, true) })
+			},
+			SetEnabled: func(enabled bool) error {
+				a.Prefs.SetPluginEnabled(panelwebpreview.PluginID, enabled)
+				a.SavePreferences()
+				if a.webPanelCtrl != nil {
+					a.webPanelCtrl.SetPreviewEnabled(enabled)
+				}
+				if a.webTools != nil {
+					a.webTools.SetPreviewEnabled(enabled)
+				}
+				if a.panelCtrl != nil {
+					a.panelCtrl.ReconcileCatalog()
+				}
+				a.PluginsSignals().BumpCatalog()
+				a.PanelSignals().BumpFrame()
+				return nil
+			},
+		},
 		{
 			ID:          setworktree.PluginID,
 			Name:        func(m locales.Messages) string { return m.WtPluginName() },
@@ -195,67 +251,32 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 				return nil
 			},
 		},
-	}
-}
-
-func (a *app) wireWebHost() {
-	s := &a.App
-	a.web = webops.New(webops.Deps{
-		App:                 s,
-		RT:                  a.RT,
-		PanelCtrl:           a.panelCtrl,
-		DataDir:             a.DataDir,
-		PluginRuntime:       a.pluginRT.Load,
-		MainWindow:          a.mainWin.Load,
-		HasAnyWindowFocused: a.hasAnyWindowFocused,
-		OpenExternalURL:     a.actions.DefaultOpenExternalURL,
-		OpenURL:             a.actions.OpenURL,
-		OpenSettings:        a.OpenSettings,
-		OpenPluginSlot:      a.actions.OpenPluginSlot,
-		OpenBrowserTab: func(scope statewf.PanelOwnerKey, background bool) (statewf.PanelTabRef, bool) {
-			kind := state.PanelTabKind(a.web.PanelSurfaceID("plume.browser", "browser-panel"))
-			return a.panelCtrl.Open(panelframe.OpenRequest{
-				Kind:       kind,
-				Scope:      scope,
-				Title:      locales.In("").BrowserPanelTitle(),
-				Icon:       icons.Globe,
-				Multiple:   true,
-				OpenPanel:  !background,
-				Background: background,
-			})
-		},
-		FocusBrowserTab: func(tabID int) bool {
-			return a.panelCtrl.RevealOrFocusTab(tabID)
-		},
-		PopoutPanelTab: func(tabID int) {
-			deskwin.PopoutPanelTab(s, &a.desktop.windows, tabID)
-		},
-		OpenBackgroundTab: func(kind state.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey) {
-			a.panelCtrl.Open(panelframe.OpenRequest{Kind: kind, Title: title, Icon: icon, Background: true, Scope: scope})
-		},
-		SendSessionMessage: func(v *state.SessionView, text string, deliver commands.Delivery) bool {
-			return a.turns.SendMessageToViewWithDelivery(v, false, text, nil, nil, deliver, false)
-		},
-		StopSession:        a.turns.StopSession,
-		ApplyComposerDraft: a.sessions.ApplyComposerDraft,
-		OpenSession:        a.sessions.OpenSession,
-		ResolveApproval: func(reqID string, approved, always bool) {
-			verdict := agent.VerdictDeny
-			if approved {
-				verdict = agent.VerdictAllowOnce
-				if always {
-					verdict = agent.VerdictAllowAlways
+		{
+			ID:          setsessioncards.PluginID,
+			Name:        func(m locales.Messages) string { return m.SessionCardsPluginName() },
+			Description: func(m locales.Messages) string { return m.SessionCardsPluginDesc() },
+			Version:     "1.0.0",
+			Category:    stateplugins.CategoryAppearance,
+			Icon:        icons.Sparkles,
+			CanDisable:  true,
+			HasSettings: true,
+			IsEnabled: func() bool {
+				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(setsessioncards.PluginID, true) })
+			},
+			SetEnabled: func(enabled bool) error {
+				a.Prefs.SetPluginEnabled(setsessioncards.PluginID, enabled)
+				a.SavePreferences()
+				if !enabled {
+					a.disableSessionCards()
+				} else {
+					a.enableSessionCards()
 				}
-			}
-			chattools.ResolveApprovalWithHost(s, &a.chat.tools, reqID, agent.ApprovalDecision{
-				Verdict: verdict,
-				Source:  agent.SourceHuman,
-			})
+				a.PluginsSignals().BumpCatalog()
+				a.SidebarSignals().BumpSessions()
+				return nil
+			},
 		},
-	})
-	a.panels.frame.OpenBrowserOmnibox = a.web.OpenBrowserOmnibox
-	a.panels.frame.FocusBrowserTab = a.web.FocusBrowserTabByID
-	a.panels.frame.OpenPreviewArtifact = a.web.OpenPreviewArtifact
+	}
 }
 
 func (a *app) openCollabPanelTab(req collab.PanelOpenRequest) (statewf.PanelTabRef, bool) {
@@ -305,11 +326,15 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 		HasMentionProviders:    cmds.HasMentionProviders,
 		MentionRevision:        cmds.MentionRevision,
 		MentionItems:           cmds.MentionItems,
-		HasCommandProviders:    cmds.HasCommandProviders,
-		SlashCommands:          cmds.SlashCommands,
-		ExecuteSlashCommand:    cmds.ExecuteSlashCommand,
-		DollarCommands:         cmds.DollarCommands,
-		ExecuteDollarCommand:   cmds.ExecuteDollarCommand,
+		HasCommandProviders: func() bool {
+			return (a.webTools != nil && a.webTools.BrowserEnabled()) || cmds.HasCommandProviders()
+		},
+		SlashCommands: func(sessionID string, m locales.Messages) []commands.Entry {
+			return a.mergedSlashCommands(sessionID, m)
+		},
+		ExecuteSlashCommand:  a.executeMergedSlashCommand,
+		DollarCommands:       cmds.DollarCommands,
+		ExecuteDollarCommand: cmds.ExecuteDollarCommand,
 		QueueActions: func(req stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
 			return a.extUI.QueueActions(req)
 		},
@@ -397,11 +422,12 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 		BuildPluginPanelOverlays: func() { a.extUI.BuildPanelTabOverlayForWindow(state.MainWindowID) },
 		PanelConsumesEscape:      func(tabID int, kind string) bool { return a.extUI.PanelConsumesEscape(tabID, kind) },
 		CleanupPanelTab: func(tabID int, kind string) {
+			if a.webPanelCtrl != nil && kind == string(state.PanelBrowser) {
+				a.webPanelCtrl.CleanupPanelTab(tabID, state.PanelBrowser)
+				return
+			}
 			if kind == prefs.CanonicalPanelKindSubagents {
 				turnhost.CleanupSubagentPanelTab(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID)
-			}
-			if a.web != nil {
-				a.web.CleanupPanelTab(tabID, kind)
 			}
 			if a.extUI != nil {
 				a.extUI.CleanupPanelTab(tabID, kind)

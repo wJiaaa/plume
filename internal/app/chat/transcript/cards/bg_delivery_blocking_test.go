@@ -143,3 +143,27 @@ func TestHasBlockingBackgroundWorkUnblocksWhenSilentServerPromotedStanding(t *te
 	}
 	_ = context.Background()
 }
+
+func TestBlockingWorkOnlyCountsManagedChildren(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{RT: rt}
+	ledger := rt.Collab.Tasks()
+	if err := ledger.Upsert(delivery.TaskRecord{
+		ID: "native", ParentSessionID: "parent", Origin: delivery.TaskOriginProviderNative, State: delivery.TaskRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if HasBlockingBackgroundWork(a, "parent") {
+		t.Fatal("原生任务不应阻塞交付")
+	}
+	if err := ledger.Upsert(delivery.TaskRecord{ID: "queued", ParentSessionID: "parent", State: delivery.TaskQueued}); err != nil {
+		t.Fatal(err)
+	}
+	if !HasBlockingBackgroundWork(a, "parent") {
+		t.Fatal("托管任务排队时应阻塞交付")
+	}
+	if _, ok := ledger.Cancel("queued", delivery.TaskStopAborted); !ok || HasBlockingBackgroundWork(a, "parent") {
+		t.Fatal("托管任务停止后应解除阻塞")
+	}
+}

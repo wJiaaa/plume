@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -497,7 +496,7 @@ func TestHostPublishGenerationFenceAndWebForward(t *testing.T) {
 		ID:              "plume.browser",
 		DisplayName:     "Browser Probe",
 		Version:         "1.0.0",
-		API:             pluginapi.V2_13Range,
+		API:             pluginapi.V2_14Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapBrowser}},
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
@@ -520,86 +519,68 @@ func TestHostPublishGenerationFenceAndWebForward(t *testing.T) {
 	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: pluginRT})
 	t.Cleanup(mgr.Close)
 
-	var webCalls atomic.Int32
-	var lastTopic string
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
 		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
 		PluginUIMgr: func() *pluginui.Manager { return mgr },
-		HandleWebPublishEvent: func(_ string, _ uint64, body pluginapi.UIPublishBody, _ bool) {
-			webCalls.Add(1)
-			lastTopic = body.Event
-		},
 	})
 	defer h.Close()
 
-	// 1. 伪造/过期实例代际标签必须直接丢弃。
-	h.Publish(manifest.ID, "inst:plume.browser:999999", pluginapi.UIPublishBody{
-		SurfaceID: "ext:plume.browser:browser-panel",
-		Event:     "web_surface.updated",
-	})
-	if webCalls.Load() != 0 {
-		t.Fatal("过期实例代际事件不得转发给 web 回调")
+	// 1. 确认 HasEnabledPluginCapability 按启用状态与声明能力精确判定。
+	if !h.HasEnabledPluginCapability(manifest.ID, pluginapi.CapBrowser) {
+		t.Fatal("期望启用且声明 CapBrowser 的插件返回 true")
 	}
-
-	// 2. 真实代际匹配（未运行态实例代际由 MatchInstanceGenTag 校验；无运行时时直接放行，这里再验无 runtime 的通用转发与能力检查）。
-	hNoRT := New(Deps{
-		App:         app,
-		RT:          rt,
-		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
-		HandleWebPublishEvent: func(_ string, _ uint64, body pluginapi.UIPublishBody, _ bool) {
-			webCalls.Add(1)
-			lastTopic = body.Event
-		},
-	})
-	// 确认 HasEnabledPluginCapability 在启用态返回 true，非 web_surface.* 事件不转发。
-	if !hNoRT.HasEnabledPluginCapability(manifest.ID, pluginapi.CapBrowser) {
-		t.Fatal("期望 plume.browser 具备 CapBrowser 能力")
-	}
-	if hNoRT.HasEnabledPluginCapability(manifest.ID, pluginapi.CapClipboardWrite) {
+	if h.HasEnabledPluginCapability(manifest.ID, pluginapi.CapClipboardWrite) {
 		t.Fatal("未声明能力不应返回 true")
 	}
-	hNoRT.Close()
-	// 3. 测试无 runtime 门控下的正常转发：验证 topic 过滤与 Close 阻断。
-	var fwdCount atomic.Int32
-	hDirect := New(Deps{
-		App:         app,
-		RT:          rt,
-		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
-		HandleWebPublishEvent: func(_ string, _ uint64, body pluginapi.UIPublishBody, _ bool) {
-			fwdCount.Add(1)
-			lastTopic = body.Event
-		},
-	})
-	// 触发一次真实内存流启动，确保 InstanceGen > 0。
+
+	// 2. 触发真实实例代际后，Publish 在过期代际、合法代际与 Close() 后均安全无 panic。
 	_ = pluginRT.CommandHub().ListAll(context.Background())
 	genTag, _ := pluginRT.InstanceGeneration(manifest.ID)
 	if genTag == "" {
 		t.Fatal("期望取得真实实例代际标签")
 	}
-	hDirect.Publish(manifest.ID, genTag, pluginapi.UIPublishBody{
-		SurfaceID: "ext:plume.browser:browser-panel",
-		Event:     "other.event",
+	h.Publish(manifest.ID, "inst:stale:999999", pluginapi.UIPublishBody{SurfaceID: "ext:demo:panel", Event: "ping"})
+	h.Publish(manifest.ID, genTag, pluginapi.UIPublishBody{SurfaceID: "ext:demo:panel", Event: "ping"})
+	h.Close()
+	h.Publish(manifest.ID, genTag, pluginapi.UIPublishBody{SurfaceID: "ext:demo:panel", Event: "ping"})
+
+	// 3. 验证 OpenURL 链接分流优先级：NativeOpenLink 接管 -> 未接管回退系统浏览器 -> forceExternal 跳过内置浏览器。
+	var nativeCalls, externalCalls int
+	nativeHandled := true
+	hRoute := New(Deps{
+		App: app,
+		RT:  &state.Runtime{},
+		OpenExternal: func(string) error {
+			externalCalls++
+			return nil
+		},
+		NativeOpenLink: func(_, _ string, _ bool) (bool, error) {
+			nativeCalls++
+			return nativeHandled, nil
+		},
 	})
-	if fwdCount.Load() != 0 {
-		t.Fatal("非 web_surface.* 事件不得转发给 HandleWebPublishEvent")
+	defer hRoute.Close()
+
+	if err := hRoute.OpenURL("https://example.com", "s1", false); err != nil {
+		t.Fatalf("native link route failed: %v", err)
 	}
-	hDirect.Publish(manifest.ID, genTag, pluginapi.UIPublishBody{
-		SurfaceID: "ext:plume.browser:browser-panel",
-		Event:     "web_surface.open_settings",
-	})
-	if fwdCount.Load() != 1 || lastTopic != "web_surface.open_settings" {
-		t.Fatalf("期望合法代际的 web_surface 事件转发 1 次，实际 count=%d topic=%q", fwdCount.Load(), lastTopic)
+	if nativeCalls != 1 || externalCalls != 0 {
+		t.Fatalf("expected native browser handle link, got native=%d external=%d", nativeCalls, externalCalls)
 	}
-	hDirect.Close()
-	hDirect.Publish(manifest.ID, genTag, pluginapi.UIPublishBody{
-		SurfaceID: "ext:plume.browser:browser-panel",
-		Event:     "web_surface.open_settings",
-	})
-	if fwdCount.Load() != 1 {
-		t.Fatal("Close() 后的 Publish 必须静默忽略")
+	nativeHandled = false
+	if err := hRoute.OpenURL("https://example.com", "s1", false); err != nil {
+		t.Fatalf("fallback external route failed: %v", err)
+	}
+	if nativeCalls != 2 || externalCalls != 1 {
+		t.Fatalf("expected fallback to system browser, got native=%d external=%d", nativeCalls, externalCalls)
+	}
+	nativeHandled = true
+	if err := hRoute.OpenURL("https://example.com", "s1", true); err != nil {
+		t.Fatalf("forceExternal route failed: %v", err)
+	}
+	if nativeCalls != 2 || externalCalls != 2 {
+		t.Fatalf("expected forceExternal to skip native browser, got native=%d external=%d", nativeCalls, externalCalls)
 	}
 }

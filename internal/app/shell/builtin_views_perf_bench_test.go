@@ -33,13 +33,14 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chattranscript "plume/internal/app/chat/transcript"
+	panelbrowser "plume/internal/app/panel/browser"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
-	viewsbrowser "plume/internal/app/pluginviews/web/browser"
-	viewspreview "plume/internal/app/pluginviews/web/preview"
 	"plume/internal/app/shell/pluginui"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -47,8 +48,6 @@ import (
 	collabbots "plume/internal/plugin/builtin/collab/bots"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	webbrowser "plume/internal/plugin/builtin/web/browser"
-	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/pluginsurface"
@@ -760,7 +759,7 @@ func (p *perfPTYConn) Close() error {
 	return nil
 }
 
-// setupPerfFullShellEnv 装配完整 10 个内置契约插件与 17 个原生视图的真实测试壳环境。
+// setupPerfFullShellEnv 装配完整 9 个内置契约插件与 17 个原生视图的真实测试壳环境。
 func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
@@ -790,7 +789,7 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
 	h.applyUntil("内置契约插件目录初始化就绪", func() bool {
-		return len(pluginRT.CatalogSnapshot()) >= 10
+		return len(pluginRT.CatalogSnapshot()) >= 7
 	})
 	h.settle()
 	return h, pluginRT
@@ -1543,14 +1542,14 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	})
 }
 
-// 场景 7：浏览器地址栏编辑时后台导航更新（断言编辑草稿不丢、零地址栏重建且零同步 IPC）。
+// 场景 7：原生浏览器地址栏编辑时后台导航更新（断言编辑草稿不丢、零地址栏重建且零同步 IPC）。
 func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	rpc := &perfRPCCounter{}
-	var subFn func(string, json.RawMessage)
-	st := pluginapi.WebSurfaceStateResponse{
-		Mode:     "browser",
-		ActiveID: "tab-1",
-		Tabs: []pluginapi.BrowserTabView{{
+	var watchFn func()
+	snap := panelbrowser.PanelSnapshot{
+		SessionID:   "sess-browser-perf",
+		ActiveTabID: "tab-1",
+		Tabs: []panelbrowser.WebTab{{
 			ID:            "tab-1",
 			URL:           "https://app.example.com/start",
 			Title:         "Start",
@@ -1558,32 +1557,27 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 			Loaded:        true,
 			CanGoBack:     true,
 		}},
+		HasLiveWebView: true,
 	}
-	v := pluginsurface.View{
-		PluginID:  webbrowser.PluginID,
-		SlotID:    webbrowser.PanelSlotID,
-		SurfaceID: "ext:plume.browser:browser-panel",
-		SessionID: "sess-browser-perf",
-		WindowID:  "main",
-		TabID:     1,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			raw, _ := json.Marshal(st)
-			rpc.recordCall(len(args), len(raw), true)
-			if done != nil {
-				done(raw, nil)
-			}
+	host := &panelbrowser.Host{
+		WatchLocal: func(_ *ui.Context, fn func()) func() {
+			watchFn = fn
+			return func() { watchFn = nil }
 		},
-		Subscribe: func(receive func(string, json.RawMessage)) func() {
-			subFn = receive
-			return func() { subFn = nil }
+		Snapshot: func(int, string) panelbrowser.PanelSnapshot {
+			return snap
 		},
-	}
-	deps := viewsbrowser.Deps{
-		BuildViewport: func(resID string) {
+		BuildViewport: func(_ int, resID string) {
 			ui.Box().Key("perf-browser-vp-"+resID).Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
 		},
 		WebViewAvailable: func() bool { return true },
-		Focused:          func() bool { return true },
+		Focused:          func(int) bool { return true },
+	}
+	appState := &state.App{CurrentID: "sess-browser-perf"}
+	ref := statewf.PanelTabRef{
+		ID:    1,
+		Kind:  panelbrowser.PanelKind,
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-browser-perf"},
 	}
 
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
@@ -1593,7 +1587,7 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 	tt := ui.NewTester(func() {
 		layout.BindWindowScrollClaim(ui.Current())
 		theme.Bind(palSig)
-		viewsbrowser.BuildPanel(v, deps)
+		panelbrowser.BuildBrowserPane(appState, host, ref)
 	}, 720, 760)
 	t.Cleanup(func() {
 		assertTesterDiagnosticsClean(t, tt)
@@ -1618,7 +1612,7 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 		category:        "regular_5_10s",
 		heavy:           false,
 		sanityMinFrames: 12,
-		baselineNote:    "V23 浏览器地址栏持续编辑期间高频后台导航/标题推送（断言草稿不丢、零重建、零同步 IPC）",
+		baselineNote:    "原生浏览器地址栏持续编辑期间高频后台导航/标题推送（断言草稿不丢、零重建、零同步 IPC）",
 		rpc:             rpc,
 		frameCount:      func() int { return tt.Stats().Frames },
 		warmup: func(n int) {
@@ -1631,18 +1625,15 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 		},
 		stepFrame: func(frameIdx int) (string, bool, bool) {
 			rpc.setLocalPhase(true)
-			st.Tabs[0].Loading = frameIdx%2 == 0
-			st.Tabs[0].Title = fmt.Sprintf("Redirect Title %05d", frameIdx)
-			st.Tabs[0].URL = fmt.Sprintf("https://redirect.example.com/step/%d", frameIdx)
-			st.Tabs[0].CanGoForward = frameIdx%3 == 0
-			if subFn != nil {
-				if raw, err := json.Marshal(st); err == nil {
-					subFn("web_surface.updated", raw)
-					bgNavEvents++
-				}
+			snap.Tabs[0].Loading = frameIdx%2 == 0
+			snap.Tabs[0].Title = fmt.Sprintf("Redirect Title %05d", frameIdx)
+			snap.Tabs[0].URL = fmt.Sprintf("https://redirect.example.com/step/%d", frameIdx)
+			snap.Tabs[0].CanGoForward = frameIdx%3 == 0
+			if watchFn != nil {
+				watchFn()
+				bgNavEvents++
 			}
 			if frameIdx%10 == 0 {
-				// Type 与 Key 内部均已执行单次 Frame()；交替键入与退格确保每轮均有真实键入输入且草稿有界。
 				if hasPendingChar {
 					tt.Key(0, ui.KeyBackspace)
 					hasPendingChar = false
@@ -1688,69 +1679,52 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 	return rep
 }
 
-// 场景 8：Preview 滑条连续拖拽调参（常规 5–10s ≥ 600 帧 × 3 轮）。
+// 场景 8：原生交互网页预览滑条连续拖拽调参（常规 5–10s ≥ 600 帧 × 3 轮）。
 func benchPreviewTweakSlider(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	rpc := &perfRPCCounter{}
 	snapID := "snap-perf-slider"
-	schema := &pluginapi.PreviewTweakSchema{
-		Groups: []pluginapi.PreviewTweakGroup{{
+	schema := &panelwebpreview.TweakSchema{
+		Groups: []panelwebpreview.TweakGroup{{
 			ID:    "layout",
 			Title: "布局调参",
-			Controls: []pluginapi.PreviewTweakControl{
-				{Key: "radius", Label: "圆角半径", Type: "slider", Value: 12.0, Min: 0, Max: 100, Step: 1},
-				{Key: "spacing", Label: "元素间距", Type: "slider", Value: 16.0, Min: 4, Max: 64, Step: 1},
-				{Key: "grid", Label: "显示网格", Type: "toggle", Value: true},
+			Controls: []panelwebpreview.TweakControl{
+				{Key: "radius", Label: "圆角半径", Type: panelwebpreview.TweakSlider, Value: 12.0, Min: 0, Max: 100, Step: 1},
+				{Key: "spacing", Label: "元素间距", Type: panelwebpreview.TweakSlider, Value: 16.0, Min: 4, Max: 64, Step: 1},
+				{Key: "grid", Label: "显示网格", Type: panelwebpreview.TweakToggle, Value: true},
 			},
 		}},
 	}
-	stateResp, _ := json.Marshal(pluginapi.WebSurfaceStateResponse{
-		Mode:      "preview",
-		MountSeq:  1,
-		ActiveID:  snapID,
-		TweakOpen: true,
-		Artifacts: []pluginapi.PreviewArtifactView{{
-			SnapshotID: snapID,
-			SessionID:  "sess-preview-perf",
-			Title:      "Preview Slider Bench",
-			Height:     420,
-			Published:  true,
-			InPanel:    true,
-			Tweak:      schema,
-		}},
-	})
-	var tweakRPCs atomic.Int64
-
-	v := pluginsurface.View{
-		PluginID:  webpreview.PluginID,
-		SlotID:    webpreview.PanelSlotID,
-		SurfaceID: "ext:plume.preview:preview-panel",
+	snap := panelwebpreview.Snapshot{
+		ID:        snapID,
 		SessionID: "sess-preview-perf",
-		TabID:     2,
-		MountSeq:  1,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			// Preview 调参由 80ms 防抖异步合并发送（并非拖拽帧同步阻塞 IPC）。
-			isSync := method != pluginapi.WebSurfaceRPCTweaks
-			if method == pluginapi.WebSurfaceRPCTweaks {
-				tweakRPCs.Add(1)
-			}
-			resp := json.RawMessage(`{"ok":true}`)
-			if method == pluginapi.WebSurfaceRPCState {
-				resp = stateResp
-			}
-			rpc.recordCall(len(args), len(resp), isSync)
-			if done != nil {
-				done(resp, nil)
-			}
-		},
-		Subscribe: func(func(string, json.RawMessage)) func() { return func() {} },
+		Title:     "Preview Slider Bench",
+		Height:    420,
+		Published: true,
+		InPanel:   true,
+		Tweak:     schema,
 	}
-	deps := viewspreview.Deps{
+	var tweakRPCs atomic.Int64
+	host := &panelwebpreview.Host{
+		ListSnapshots:    func(string) []panelwebpreview.Snapshot { return []panelwebpreview.Snapshot{snap} },
+		ActiveSnapshotID: func(string) string { return snapID },
 		BuildViewport: func(resID string) {
 			ui.Box().Key("perf-preview-vp-"+resID).Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
 		},
 		WebViewAvailable: func() bool { return true },
 		HasLiveHandle:    func(string) bool { return true },
 		Focused:          func() bool { return true },
+		ApplyTweaks: func(_, _ string, values map[string]any) error {
+			tweakRPCs.Add(1)
+			raw, _ := json.Marshal(values)
+			rpc.recordCall(len(raw), 2, false)
+			return nil
+		},
+	}
+	appState := &state.App{CurrentID: "sess-preview-perf"}
+	ref := statewf.PanelTabRef{
+		ID:    2,
+		Kind:  panelwebpreview.PanelKind,
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-preview-perf"},
 	}
 
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
@@ -1760,7 +1734,7 @@ func benchPreviewTweakSlider(t *testing.T, cfg perfBenchConfig) perfScenarioRepo
 	tt := ui.NewTester(func() {
 		layout.BindWindowScrollClaim(ui.Current())
 		theme.Bind(palSig)
-		viewspreview.BuildPanel(v, deps)
+		panelwebpreview.BuildWebPreviewPane(appState, host, ref)
 	}, 620, 720)
 	t.Cleanup(func() {
 		assertTesterDiagnosticsClean(t, tt)
@@ -1768,6 +1742,11 @@ func benchPreviewTweakSlider(t *testing.T, cfg perfBenchConfig) perfScenarioRepo
 	})
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
+	tt.Frame()
+
+	if err := tt.Click(locales.In("zh-Hans").PreviewWebTweakToggle()); err != nil {
+		t.Fatalf("展开 Preview 旋钮栏失败: %v", err)
+	}
 	tt.Frame()
 
 	sliderRect, ok := tt.Find("圆角半径")
@@ -1782,7 +1761,7 @@ func benchPreviewTweakSlider(t *testing.T, cfg perfBenchConfig) perfScenarioRepo
 		heavy:           false,
 		sanityMinFrames: previewCycleLen,
 		cycleLen:        previewCycleLen,
-		baselineNote:    "V22 Preview 参数栏滑条连续拖拽（20 帧拖拽零同步 IPC + 10 帧松手 160ms > 80ms 异步防抖合批）",
+		baselineNote:    "原生交互预览参数栏滑条连续拖拽（20 帧拖拽零同步 IPC + 10 帧松手 160ms > 80ms 异步防抖合批）",
 		rpc:             rpc,
 		frameCount:      func() int { return tt.Stats().Frames },
 		warmup: func(n int) {
@@ -1801,7 +1780,6 @@ func benchPreviewTweakSlider(t *testing.T, cfg perfBenchConfig) perfScenarioRepo
 				if (frameIdx/previewCycleLen)%2 == 1 {
 					frac = 1.0 - frac
 				}
-				// 滑条轨道紧邻左侧 112px 标签 + 8px 间距，宽度 148px；Drag 内部已执行单次 Frame()。
 				trackLeft := sliderRect.X + sliderRect.W + 16
 				trackRight := trackLeft + 128
 				fromPt := ui.Point{X: trackLeft + 8, Y: sliderRect.Y + sliderRect.H/2}
@@ -1810,7 +1788,7 @@ func benchPreviewTweakSlider(t *testing.T, cfg perfBenchConfig) perfScenarioRepo
 				dragOps++
 				return "preview_slider_drag", true, true
 			}
-			// 后 10 帧（10×16ms = 160ms > 80ms）作为松手稳定期，让防抖定时器合批下发 1 次异步 web_surface.tweaks。
+			tt.Advance(20 * time.Millisecond)
 			tt.Frame()
 			return "preview_slider_debounce_settle", true, false
 		},
@@ -2268,9 +2246,13 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 				ui.Column().Key(fmt.Sprintf("t11-stage-%d", r)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					viewssidechat.BuildSettings(makeTrackedView(collabsidechat.PluginID, collabsidechat.SettingsSlotID, fmt.Sprintf("t11-sc-%d", r), r), viewssidechat.Deps{})
 					viewsimage.BuildCard(makeTrackedView(opsimage.PluginID, "image-card", fmt.Sprintf("t11-img-%d", r), r), viewsimage.Deps{})
-					viewspreview.BuildPanel(makeTrackedView(webpreview.PluginID, webpreview.PanelSlotID, fmt.Sprintf("t11-pv-%d", r), r), viewspreview.Deps{
+					panelwebpreview.BuildWebPreviewPane(&h.app.App, &panelwebpreview.Host{
 						BuildViewport:    func(string) {},
 						WebViewAvailable: func() bool { return true },
+					}, statewf.PanelTabRef{
+						ID:    100 + r,
+						Kind:  panelwebpreview.PanelKind,
+						Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sess.ID},
 					})
 				})
 			})
@@ -2418,18 +2400,20 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			viewTT.Frame()
 		}
 		popoutPalSig := ui.NewSignal(pal)
-		popoutView := makeTrackedView(webbrowser.PluginID, webbrowser.PanelSlotID, fmt.Sprintf("t11-br-%d", round), round)
-		popoutView.Popout = true
-		popoutView.WindowID = fmt.Sprintf("popout-t11-%d", round)
+		popoutRef := statewf.PanelTabRef{
+			ID:    200 + round,
+			Kind:  panelbrowser.PanelKind,
+			Owner: statewf.PanelOwnerKey{WindowID: fmt.Sprintf("popout-t11-%d", round), SessionID: sess.ID},
+		}
 		var popoutCtx *ui.Context
 		popoutTT := ui.NewTester(func() {
 			popoutCtx = ui.Current()
 			layout.BindWindowScrollClaim(popoutCtx)
 			theme.Bind(popoutPalSig)
-			viewsbrowser.BuildPanel(popoutView, viewsbrowser.Deps{
-				BuildViewport:    func(string) {},
+			panelbrowser.BuildBrowserPane(&h.app.App, &panelbrowser.Host{
+				BuildViewport:    func(int, string) {},
 				WebViewAvailable: func() bool { return true },
-			})
+			}, popoutRef)
 		}, 720, 640)
 		popoutTT.SetLocale("zh-Hans")
 		popoutTT.Frame()
@@ -2552,7 +2536,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		activeNative := len(h.app.pluginUIMgr.ActiveNativeSurfaces(""))
 		totalWeb, _, _ := h.app.pluginUIMgr.ActiveCounts()
 		webBindings := totalWeb
-		if webSvc := h.app.web.Service(); webSvc != nil {
+		if webSvc := h.app.webSvc.Load(); webSvc != nil {
 			ps := webSvc.PoolStats()
 			webBindings += ps.ActiveChatCards + ps.ActivePanels
 			if bm := webSvc.BrowserManager(); bm != nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -61,6 +62,17 @@ func (g *Gate) SetSessionSteward(lookup func(context.Context, string, string) bo
 	g.mu.Unlock()
 }
 
+// AllowToolsSync 让无响应通知在解码和目录写锁之前执行与能力请求相同的清单和配额检查。
+func (g *Gate) AllowToolsSync(caller CallerIdentity) error {
+	if err := CheckAccess(caller, pluginapi.CapToolsSync, "", nil); err != nil {
+		return err
+	}
+	if g == nil || g.limiter == nil {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, "tools.sync gate unavailable")
+	}
+	return g.limiter.AllowCapability(caller.PluginID, pluginapi.CapToolsSync, "")
+}
+
 // Invoke 按固定顺序执行鉴权 -> 限流 -> 局部 Handler -> 下游 Router；两者均未注册时返回 CodeUnsupported。
 func (g *Gate) Invoke(ctx context.Context, req Request) (json.RawMessage, error) {
 	if g == nil {
@@ -76,7 +88,7 @@ func (g *Gate) Invoke(ctx context.Context, req Request) (json.RawMessage, error)
 		g.mu.RLock()
 		lookup := g.sessionSteward
 		g.mu.RUnlock()
-		sid := req.SessionID
+		sid := strings.TrimSpace(req.SessionID)
 		var payload struct {
 			SessionID *string `json:"sessionId"`
 		}
@@ -84,7 +96,7 @@ func (g *Gate) Invoke(ctx context.Context, req Request) (json.RawMessage, error)
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid session.manage payload")
 		}
 		if payload.SessionID != nil {
-			sid = *payload.SessionID
+			sid = strings.TrimSpace(*payload.SessionID)
 		}
 		if lookup != nil && sid != "" {
 			req.Caller.StewardActive = lookup(ctx, req.Caller.PluginID, sid)
@@ -94,6 +106,13 @@ func (g *Gate) Invoke(ctx context.Context, req Request) (json.RawMessage, error)
 		return nil, err
 	}
 	if g.limiter != nil {
+		if req.Capability == pluginapi.CapModelComplete {
+			release, err := g.limiter.acquireModel(req.Caller.PluginID)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+		}
 		if err := g.limiter.AllowCapability(req.Caller.PluginID, req.Capability, req.Action); err != nil {
 			return nil, err
 		}

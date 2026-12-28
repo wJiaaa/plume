@@ -40,7 +40,7 @@ func makeContractPluginSpec(id string, mode pluginapi.ActivationMode, withProvid
 			ID:              id,
 			DisplayName:     "Contract " + id,
 			Version:         "1.0.0",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: mode},
 			Providers:       withProviders,

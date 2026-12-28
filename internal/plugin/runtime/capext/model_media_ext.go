@@ -3,11 +3,11 @@
 package capext
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"math"
 	"mime"
 	"strings"
 	"time"
@@ -20,7 +20,9 @@ import (
 )
 
 const (
-	extMaxModelTokens      = 16384
+	extMaxModelTokens = 16384
+	// 补全仅接收短文本对话，系统提示与消息正文各自使用一份 64 KiB 提示预算。
+	extMaxModelMessages    = 128
 	extMaxPromptBytes      = 64 * 1024
 	extMaxMediaBytes       = 16 * 1024 * 1024
 	extMaxMediaB64Bytes    = ((extMaxMediaBytes + 2) / 3) * 4
@@ -69,39 +71,74 @@ func extDecodeModelComplete(raw json.RawMessage) (ModelCompleteRequest, error) {
 	if err := capimpl.DecodePayload(raw, &wire); err != nil {
 		return ModelCompleteRequest{}, err
 	}
-	if len(wire.Messages) == 0 {
-		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete requires non-empty messages")
+	if len(wire.System) > extMaxPromptBytes {
+		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete system exceeds 64 KiB")
 	}
-	msgs := make([]llm.Message, 0, len(wire.Messages))
+	if len(wire.Messages) == 0 || len(wire.Messages) > extMaxModelMessages {
+		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete requires 1..128 messages")
+	}
+	msgs := make([]llm.Message, len(wire.Messages))
+	remaining := extMaxPromptBytes
 	for i, rawMsg := range wire.Messages {
-		var m llm.Message
-		if err := json.Unmarshal(rawMsg, &m); err != nil {
-			var simple struct{ Role, Content string }
-			if json.Unmarshal(rawMsg, &simple) != nil {
-				return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid message[%d]", i))
-			}
-			m = llm.Message{Role: simple.Role}
-			if simple.Content != "" {
-				m.Content = []llm.Content{{Type: "text", Text: simple.Content}}
-			}
+		msg, ok := decodeCompletionMessage(rawMsg)
+		if !ok {
+			return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("message[%d] requires a user or assistant role and text only", i))
 		}
-		if m.Role = strings.TrimSpace(m.Role); m.Role == "" || len(m.Content) == 0 {
-			return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("message[%d] requires role and content", i))
+		for _, block := range msg.Content {
+			remaining -= len(block.Text)
 		}
-		msgs = append(msgs, m)
+		if remaining < 0 {
+			return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete message text exceeds 64 KiB")
+		}
+		msgs[i] = msg
 	}
 	if wire.MaxTokens < 0 {
 		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "maxTokens must be non-negative")
 	}
 	if wire.Temperature != nil {
-		if t := *wire.Temperature; math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > 2 {
-			return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "temperature must be in [0, 2]")
-		}
+		// 底层 llm.StreamOptions 不提供跨协议统一的采样温度字段，显式拒绝避免静默丢弃或破坏协议契约。
+		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete does not support temperature")
 	}
 	return ModelCompleteRequest{
 		Model: strings.TrimSpace(wire.Model), System: wire.System, Messages: msgs,
-		MaxTokens: min(wire.MaxTokens, extMaxModelTokens), Temperature: wire.Temperature,
+		MaxTokens: min(wire.MaxTokens, extMaxModelTokens),
 	}, nil
+}
+
+func decodeCompletionMessage(raw json.RawMessage) (llm.Message, bool) {
+	// SDK 发送字符串，宿主可发送文本块。只构造文本，严禁透传工具参数、附件或本地路径。
+	var in struct {
+		Role      string
+		Content   json.RawMessage
+		Timestamp int64
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&in) != nil || (in.Role != llm.RoleUser && in.Role != llm.RoleAssistant) || len(in.Content) == 0 {
+		return llm.Message{}, false
+	}
+	msg := llm.Message{Role: in.Role}
+	if in.Content[0] == '"' {
+		var text string
+		if json.Unmarshal(in.Content, &text) != nil || strings.TrimSpace(text) == "" {
+			return llm.Message{}, false
+		}
+		msg.Content = []llm.Content{{Type: "text", Text: text}}
+		return msg, true
+	}
+	var blocks []struct{ Type, Text string }
+	dec = json.NewDecoder(bytes.NewReader(in.Content))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&blocks) != nil || len(blocks) == 0 {
+		return llm.Message{}, false
+	}
+	for _, block := range blocks {
+		if block.Type != "text" || strings.TrimSpace(block.Text) == "" {
+			return llm.Message{}, false
+		}
+		msg.Content = append(msg.Content, llm.Content{Type: "text", Text: block.Text})
+	}
+	return msg, true
 }
 
 func (g *extGateway) handleModelImage(ctx context.Context, req capgate.Request) (json.RawMessage, error) {

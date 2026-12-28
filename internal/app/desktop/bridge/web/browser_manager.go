@@ -113,13 +113,12 @@ func (p *sessionPool) clone() *sessionPool {
 }
 
 type browserManagerState struct {
-	epoch               uint64
-	sessions            map[string]*sessionPool
-	turnActive          map[string]bool
-	agentLocks          map[string]AgentLockState
-	approvedOrigins     map[string]map[string]struct{}
-	approvedFiles       map[string]map[string]struct{}
-	approvedEvalOrigins map[string]map[string]struct{}
+	epoch           uint64
+	sessions        map[string]*sessionPool
+	turnActive      map[string]bool
+	agentLocks      map[string]AgentLockState
+	approvedOrigins map[string]map[string]struct{}
+	approvedFiles   map[string]map[string]struct{}
 }
 
 // BrowserManager 采用纯 CAS 写时复制管理所有会话的标签页、双视角、20 页去重与 3 会话/5 后台标签 LRU 休眠保活。

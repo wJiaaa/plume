@@ -201,7 +201,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		h := uint64(14695981039346656037)
 		if layout := c.layouts[c.activeScope.SessionID]; layout != nil {
 			for _, ref := range layout.Tabs {
-				if ref.Valid() && !isBuiltinPanelKind(state.PanelTabKind(ref.Kind)) {
+				if ref.Valid() && supportsPanelTabMeta(state.PanelTabKind(ref.Kind)) {
 					h = kit.FnvMixUint64(h, uint64(ref.ID))
 					h = kit.FnvMixString(h, ref.Kind)
 				}
@@ -226,7 +226,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		m := locales.In(ui.Untrack(locales.ActiveLocale))
 		if layout := c.layouts[c.activeScope.SessionID]; layout != nil {
 			for _, ref := range layout.Tabs {
-				if !ref.Valid() || isBuiltinPanelKind(state.PanelTabKind(ref.Kind)) {
+				if !ref.Valid() || !supportsPanelTabMeta(state.PanelTabKind(ref.Kind)) {
 					continue
 				}
 				if meta, ok := c.panelTabMeta(ref, m); ok && meta.Watch != nil {
@@ -270,7 +270,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 			}
 			return panelHeaderSlotKey{}
 		}
-		if !isBuiltinPanelKind(state.PanelTabKind(act.Kind)) {
+		if supportsPanelTabMeta(state.PanelTabKind(act.Kind)) {
 			if meta, ok := c.panelTabMeta(act, locales.In(locales.ActiveLocale())); ok && len(meta.InlineTabs) > 0 {
 				for _, inline := range meta.InlineTabs {
 					if inline.Active {
@@ -586,7 +586,7 @@ func (c *Controller) buildHeaderSlotsSnapshot(m locales.Messages) []panelHeaderS
 		if !ref.Valid() {
 			continue
 		}
-		if !isBuiltinPanelKind(state.PanelTabKind(ref.Kind)) {
+		if supportsPanelTabMeta(state.PanelTabKind(ref.Kind)) {
 			if meta, ok := c.panelTabMeta(ref, m); ok && len(meta.InlineTabs) > 0 {
 				for _, inline := range meta.InlineTabs {
 					out = append(out, panelHeaderSlot{

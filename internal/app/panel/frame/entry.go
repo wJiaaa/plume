@@ -8,12 +8,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/panel/files"
 	diagpanel "plume/internal/app/panel/frame/diagnostics"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/terminal"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -42,11 +44,13 @@ type PluginSlotsHost struct {
 type Host struct {
 	Ctrl *Controller
 
-	Files    *files.Host
-	Git      *git.Host
-	Plan     *plan.Host
-	Preview  *preview.Host
-	Terminal *terminal.Host
+	Browser    *panelbrowser.Host
+	Files      *files.Host
+	Git        *git.Host
+	Plan       *plan.Host
+	Preview    *preview.Host
+	Terminal   *terminal.Host
+	WebPreview *panelwebpreview.Host
 
 	PluginSlotsHost
 

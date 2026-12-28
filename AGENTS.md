@@ -15,8 +15,8 @@
 - **[MUST] 工作区与 Git 安全**：不覆盖或回滚用户已有改动；未经用户明确要求，禁止破坏性 Git 操作（`reset --hard`、`checkout --`、强推）或私自 `commit`/`push`。
 - **[MUST] 同步、本地安装与发版走固定流程**：同步 `dev`/`main`、覆盖安装本地 `Plume.app`、GitHub 发版统一按 `.agents/skills/plume-release-ops` 执行（脚本默认只预演）；合并主干、推送、覆盖安装、发版须先经用户确认。
 - **[MUST] 架构防腐化与插件优先（CI 盲区硬约束）**：
-  - **新功能默认走纯契约插件**：除非缺少它应用无法启动或无法完成核心对话主链路，否则新功能默认按 `pkg/pluginsdk` 走纯契约插件（内置与市场同构）；严禁绕开旧插件上限把本该独立的新功能塞进 `internal/app/{chat,desktop,panel,settings,sidebar,shell}`，确需进核心须先说明原因并经用户确认。
-  - **门禁、白名单与存量上限只降不升**：未经用户明确批准，严禁上调 `maxLegacyBuiltinPlugins` / `maxLegacyContributorInterfaces` 等冻结上限、恢复按文件分配违规额度的机制、放宽 `scripts/ci/lib/check_imports.py` 白名单，或削弱既有门禁与防回归断言。
+  - **新功能默认走纯契约插件**：除非缺少它应用无法启动或无法完成核心对话主链路，否则新功能默认按 `pkg/pluginsdk` 走纯契约插件（内置与市场同构）；严禁恢复 `internal/app/shell/builtin/` 或把本该独立的新功能塞进 `internal/app/{chat,desktop,panel,settings,sidebar,shell}`，确需进核心须先说明原因并经用户确认。
+  - **门禁、白名单与存量上限只降不升**：`scripts/ci/lib/check_imports.py` 双向核验纯契约内置插件白名单 `APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS`。未经用户明确批准，严禁上调冻结上限、恢复按文件分配违规额度的机制、放宽该脚本的任何白名单，或削弱既有门禁与防回归断言。
   - **克制扩张 `pkg/pluginapi` 与 `pkg/uischema`**：新增公共能力或协议字段前，须确认具备跨 `≥ 2` 个不同插件的通用复用价值；单插件专属状态、交互与定制逻辑留在插件自身 WebView 或私有存储中，不为单一功能污染公共契约。
   - **严禁绕过提交与日常门禁**：本地 `.githooks/pre-commit` 已前置 9 项轻量静态/AST 规范门禁，严禁擅自使用 `git commit --no-verify` 绕过钩子或跳过日常 `make check-fast` 校验。
 - **[MUST] 零干扰后台 E2E（按需触发，默认不跑）**：日常开发、常规修复与多会话 / Swarm 并行节点**默认不跑后台 E2E**；仅当用户明确要求或改动触及无头单测无法覆盖的原生窗口/渲染交互时才按需执行，且严禁使用 `CGEvent`、`osascript`、`cliclick`、前台置顶或屏幕截屏抢占用户鼠标与焦点，统一使用 `-tags=e2e` 配合 `scripts/e2e/bg_driver.py`。
@@ -51,7 +51,7 @@ Plume 是基于 Go `1.27.4` 与 MyGo `v1.0.0-beta.17.0.20261227025211-c94ff993df
 | **日常默认档** | 所有常规功能、UI 微调、Bug 修复、多会话并行与 Swarm 子任务 | `make check-fast`（改并发/插件/状态补 `make race-changed`） | 2–8s |
 | **推送前全量档** | 最终合入主干、推送代码（`git push`）或提 PR 前，集中跑 **1 次** | `make check` + `make merge-parity` | 25–50s |
 
-- **禁止越级与重复全量**：日常开发、单任务收尾、以及 Swarm / 多会话并行中的各个子 worker 只跑日常默认档（已覆盖全部 9 项静态/AST 规范红线、全仓 `mygo vet .` & `i18n` 与改动子包单测），**禁止**各自跑 `make check`、`make check-full`、`make race` 或默认后台 E2E；多分支并行等合入主干准备推送前统一跑一次全量即可。
+- **禁止越级与重复全量**：日常开发、单任务收尾、以及 Swarm / 多会话并行中的各个子 worker 只跑日常默认档（已覆盖提交前 9 项静态/AST 门禁、内置视图绑定检查、全仓 `mygo vet .` & `i18n` 与改动子包单测），**禁止**各自跑 `make check`、`make check-full`、`make race` 或默认后台 E2E；多分支并行等合入主干准备推送前统一跑一次全量即可。
 - 小范围纯文档、规范或文案修改只核对内容、链接、脱敏与 `git diff`，不强跑编译测试。
 
 ## 5) 维护约定

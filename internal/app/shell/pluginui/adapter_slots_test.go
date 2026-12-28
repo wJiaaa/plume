@@ -991,8 +991,6 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		{PluginID: "plume.bots", Origin: "builtin", DisplayName: "拍档", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots", Title: "拍档", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Partners"}}, Order: 45}},
 		{PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "侧边聊天", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Side Chat", Description: "Side Chat"}}, MultiInstance: true, Order: 10}},
 		{PluginID: "plume.subagents", Origin: "builtin", DisplayName: "子智能体", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "subagents", Title: "子智能体", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Subagents", Description: "Subagents"}}, Order: 20}},
-		{PluginID: "plume.preview", Origin: "builtin", DisplayName: "交互网页预览", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "preview-panel", Title: "交互预览", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Web Preview", Description: "Inspect and interact with reply previews in the right panel"}}, Order: 30}},
-		{PluginID: "plume.browser", Origin: "builtin", DisplayName: "内置浏览器", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "browser-panel", Title: "浏览器", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Browser", Description: "Open web pages and local HTML documents beside your chat"}}, Order: 40}},
 		{PluginID: "com.acme.custom", Origin: "market", DisplayName: "自定义外置插件", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "custom", Title: "自定义面板", Entry: "ui/index.html", Order: 50}},
 	}
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
@@ -1042,14 +1040,12 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 	zhPanels := adapter.PanelSpecs(zh)
 	enPanels1 := adapter.PanelSpecs(en)
 	enPanels2 := adapter.PanelSpecs(en)
-	if len(enPanels1) != 5 || &enPanels1[0] != &enPanels2[0] || cap(enPanels1) != len(enPanels1) {
+	if len(enPanels1) != 3 || &enPanels1[0] != &enPanels2[0] || cap(enPanels1) != len(enPanels1) {
 		t.Fatalf("English PanelSpecs must reuse clipped backing array: len=%d cap=%d", len(enPanels1), cap(enPanels1))
 	}
 	wantZHPanel := map[string]string{
 		stateprefs.CanonicalPanelKindSideChat:  "侧边聊天",
 		stateprefs.CanonicalPanelKindSubagents: "子智能体",
-		canonicalPanelKindPreview:              "交互预览",
-		canonicalPanelKindBrowser:              "浏览器",
 		"ext:com.acme.custom:custom":           "自定义面板",
 	}
 	for _, sp := range zhPanels {
@@ -1060,8 +1056,6 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 	wantENPanel := map[string]string{
 		stateprefs.CanonicalPanelKindSideChat:  "Side Chat",
 		stateprefs.CanonicalPanelKindSubagents: "Subagents",
-		canonicalPanelKindPreview:              "Web Preview",
-		canonicalPanelKindBrowser:              "Browser",
 		"ext:com.acme.custom:custom":           "自定义面板",
 	}
 	for _, sp := range enPanels1 {

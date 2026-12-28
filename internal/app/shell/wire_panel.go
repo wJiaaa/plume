@@ -2,23 +2,37 @@
 package shell
 
 import (
+	"cmp"
+	"encoding/json"
+	"strings"
+
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
 
 	chatmd "plume/internal/app/chat/markdown"
+	chattools "plume/internal/app/chat/tools"
 	deskbridge "plume/internal/app/desktop/bridge"
+	deskweb "plume/internal/app/desktop/bridge/web"
+	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
+	panelbrowser "plume/internal/app/panel/browser"
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
 	panelgit "plume/internal/app/panel/git"
 	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
 	panelterminal "plume/internal/app/panel/terminal"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/browserdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/ui/tokens/theme"
 )
 
 func (a *app) wirePanelHosts() {
@@ -100,7 +114,8 @@ func (a *app) wirePanelHosts() {
 		},
 	}
 	a.panels.frame = panelframe.Host{
-		Files: &a.panels.files, Git: &a.panels.git, Plan: &a.panels.plan, Preview: &a.panels.preview, Terminal: &a.panels.terminal,
+		Browser: &a.panels.browser, Files: &a.panels.files, Git: &a.panels.git, Plan: &a.panels.plan,
+		Preview: &a.panels.preview, Terminal: &a.panels.terminal, WebPreview: &a.panels.webpreview,
 		PluginSlotsHost: a.panelFramePluginSlots(),
 		ClosePopoutWindowByTabID: func(tabID int, disposeTab bool) {
 			deskwin.ClosePanelWindowByTabID(s, &a.desktop.windows, tabID, disposeTab)
@@ -146,4 +161,417 @@ func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)
 	h.OnKeepPlanning = func() { turnhost.TriggerPlanDecision(s, &a.turnHost, panelplan.ResolveSessionID(s, h), false) }
 	h.OnApprovePlan = func() { turnhost.TriggerPlanDecision(s, &a.turnHost, panelplan.ResolveSessionID(s, h), true) }
 	h.OnOpenTask = a.collab.OpenSubagentTask
+}
+
+func (a *app) wireNativeWebPanelHosts() {
+	persistBrowser := a.panels.browser.OnPersistNeeded
+	a.panels.browser = a.buildBrowserPanelHost()
+	if persistBrowser != nil {
+		a.panels.browser.OnPersistNeeded = persistBrowser
+	}
+	persistPreview := a.panels.webpreview.OnPersistNeeded
+	a.panels.webpreview = a.buildWebPreviewPanelHost()
+	if persistPreview != nil {
+		a.panels.webpreview.OnPersistNeeded = persistPreview
+	}
+	a.panels.frame.OpenBrowserOmnibox = func(sid, cwd, raw string) {
+		if a.webPanelCtrl == nil || !a.webPanelCtrl.BrowserEnabled() {
+			return
+		}
+		a.webPanelCtrl.OpenBrowserPanel(sid)
+		if strings.TrimSpace(raw) == "" {
+			return
+		}
+		a.RT.Spawn(func() {
+			_, _ = a.webPanelCtrl.OpenURL(a.lifecycleCtx(), sid, "", raw, cwd, false)
+		})
+	}
+	a.panels.frame.FocusBrowserTab = func(sid, surfaceID, webTabID string) bool {
+		if a.webPanelCtrl == nil || !a.webPanelCtrl.BrowserEnabled() {
+			return false
+		}
+		svc := a.ensureWebService()
+		if svc != nil && strings.TrimSpace(webTabID) != "" {
+			poolSID, _ := panelctrl.ResolveBrowserWorkspacePool(a.RT.Data.Store, sid)
+			_, _ = svc.BrowserManager().SwitchTab(poolSID, webTabID, false)
+		}
+		a.webPanelCtrl.OpenBrowserPanelForSurface(sid, surfaceID)
+		return true
+	}
+	a.panels.frame.OpenPreviewArtifact = func(sid, snapID string) {
+		if a.webPanelCtrl == nil || !a.webPanelCtrl.PreviewEnabled() {
+			return
+		}
+		a.openNativeWebPreviewPanel(sid, snapID)
+	}
+}
+
+func (a *app) resolveBrowserTabSessionID(tabID int) string {
+	if a.panelCtrl != nil {
+		if ref, ok := a.panelCtrl.TabByID(tabID); ok && strings.TrimSpace(ref.Owner.SessionID) != "" {
+			return strings.TrimSpace(ref.Owner.SessionID)
+		}
+	}
+	return a.ActiveSessionID()
+}
+
+func (a *app) buildBrowserPanelHost() panelbrowser.Host {
+	ctrl := a.webPanelCtrl
+	h := panelbrowser.Host{
+		InlineHeaderTabs: true,
+		WatchLocal:       ctrl.WatchLocal,
+		Snapshot: func(tabID int, sessionID string) panelbrowser.PanelSnapshot {
+			return a.sampleBrowserPanelViewSnapshot(tabID, sessionID)
+		},
+		BuildViewportStack: func(tabID int, stageSize ui.Reader[ui.Size], activeWebTabID ui.Reader[string], suppressed ui.Reader[bool]) {
+			popout := a.panelCtrl != nil && a.panelCtrl.HasPopoutTab(tabID)
+			resolveSID := func() string { return a.resolveBrowserTabSessionID(tabID) }
+			ctrl.BuildBrowserViewportStack(theme.Reader(), resolveSID, ctrl.BrowserSurfaceID(tabID), popout, stageSize, activeWebTabID, suppressed)
+		},
+		BuildViewport: func(tabID int, webTabID string) {
+			popout := a.panelCtrl != nil && a.panelCtrl.HasPopoutTab(tabID)
+			resolveSID := func() string { return a.resolveBrowserTabSessionID(tabID) }
+			ctrl.BuildBrowserViewportStack(theme.Reader(), resolveSID, ctrl.BrowserSurfaceID(tabID), popout, ui.NewSignal(ui.Size{}), ui.NewSignal(webTabID), ui.NewSignal(false))
+		},
+		WebViewAvailable: func() bool { return a.ensureWebService() != nil },
+		Focused:          func(int) bool { return a.hasAnyWindowFocused() },
+		Favicon:          ctrl.BrowserTabFavicon,
+		SyncMount: func(info panelbrowser.MountInfo) (bool, error) {
+			surfID := ctrl.BrowserSurfaceID(info.TabID)
+			_, _, _, newWV := a.panelCtrl.ResolveWebViewTarget(info.TabID, nil)
+			ctrl.BindPanelTabSession(info.TabID, info.SessionID)
+			ctrl.SyncSurfaceMount(surfID, info.TabID, info.MountSeq, info.WindowID, info.Popout, newWV, true)
+			return false, nil
+		},
+		OnVisibilityChange: func(tabID int, shown bool) {
+			ctrl.SetSurfaceVisible(a.resolveBrowserTabSessionID(tabID), ctrl.BrowserSurfaceID(tabID), tabID, shown)
+		},
+		UserPinnedTab: func(tabID int, sessionID string) bool {
+			return ctrl.IsUserPinnedTab(ctrl.BrowserSurfaceID(tabID) + "|" + sessionID)
+		},
+		SetUserPinnedTab: func(tabID int, sessionID string, pinned bool) {
+			ctrl.SetUserPinnedTab(ctrl.BrowserSurfaceID(tabID)+"|"+sessionID, pinned)
+		},
+		Navigate: func(_ int, sessionID, webTabID, op string) error {
+			return ctrl.NavigateAction(a.lifecycleCtx(), sessionID, webTabID, op)
+		},
+		OpenFromOmnibox: func(tabID int, sessionID, cwd, input string, newTab bool) error {
+			_, err := ctrl.OpenURL(a.lifecycleCtx(), sessionID, ctrl.BrowserSurfaceID(tabID), input, cwd, newTab)
+			return err
+		},
+		SwitchTab: func(_ int, sessionID, webTabID string) error {
+			svc := a.ensureWebService()
+			if svc == nil {
+				return errWebServiceClosed
+			}
+			poolSID, _ := panelctrl.ResolveBrowserWorkspacePool(a.RT.Data.Store, sessionID)
+			_, err := svc.BrowserManager().SwitchTab(poolSID, webTabID, false)
+			ctrl.NotifyLocal()
+			return err
+		},
+		CloseTab: func(_ int, sessionID, webTabID string) error {
+			svc := a.ensureWebService()
+			if svc == nil {
+				return errWebServiceClosed
+			}
+			poolSID, _ := panelctrl.ResolveBrowserWorkspacePool(a.RT.Data.Store, sessionID)
+			err := svc.BrowserManager().CloseTab(poolSID, webTabID)
+			ctrl.NotifyLocal()
+			return err
+		},
+		WakeTab: func(_ int, sessionID, webTabID string) error {
+			return ctrl.NavigateAction(a.lifecycleCtx(), sessionID, webTabID, "reload")
+		},
+		SetViewport: func(_ int, sessionID, webTabID string, vp browserdata.ViewportSpec) error {
+			_, err := ctrl.UpdateViewport(a.lifecycleCtx(), sessionID, webTabID, vp)
+			return err
+		},
+		OpenDevTools: func(_ int, sessionID, webTabID string) error {
+			ctrl.ToggleDevTools(sessionID, webTabID)
+			return nil
+		},
+		OpenExternal: func(rawURL string) error {
+			return a.actions.DefaultOpenExternalURL(rawURL, "", true)
+		},
+		RecoverCrash: func(_ int, sessionID, webTabID string) error {
+			ctrl.RecoverCrash(sessionID, webTabID)
+			return nil
+		},
+		OnNewTab:    func(int, string) bool { return false },
+		OnNewWindow: func(sessionID string) { ctrl.OpenNewBrowserPopoutWindow(sessionID) },
+		StartPage:   a.buildBrowserStartPageHost(),
+	}
+	a.wireBrowserInspectAndSecurityHost(&h, ctrl)
+	return h
+}
+
+func (a *app) wireBrowserInspectAndSecurityHost(h *panelbrowser.Host, ctrl *panelctrl.Controller) {
+	h.ToggleInspect = func(tabID int, sessionID, webTabID string, active bool) error {
+		if active {
+			ctrl.StartInspect(sessionID, ctrl.BrowserSurfaceID(tabID), webTabID, 0)
+		} else {
+			ctrl.StopInspect(sessionID, webTabID)
+		}
+		return nil
+	}
+	h.SendInspect = func(_ int, sessionID, _ string, _ bool) error {
+		capData := ctrl.InspectCapture(sessionID)
+		if capData == nil {
+			return nil
+		}
+		a.sessions.ApplyComposerDraft(sessionID, panelctrl.FormatInspectPrompt(capData), true, nil)
+		ctrl.ClearInspectCapture(sessionID)
+		return nil
+	}
+	h.DismissInspect = func(_ int, sessionID, _ string) error {
+		ctrl.ClearInspectCapture(sessionID)
+		return nil
+	}
+	h.ResolveApproval = func(sessionID, approvalID string, approved, always bool) error {
+		a.resolveBrowserPanelApproval(sessionID, approvalID, approved, always)
+		return nil
+	}
+	h.StopTakeover = func(sessionID string) error {
+		if svc := a.ensureWebService(); svc != nil && svc.BrowserManager() != nil {
+			poolSID, _ := panelctrl.ResolveBrowserWorkspacePool(a.RT.Data.Store, sessionID)
+			svc.BrowserManager().ReleaseAgentLock(poolSID, "user_stopped")
+		}
+		if a.webTools != nil {
+			a.webTools.OnTurnStarted(sessionID)
+		}
+		a.turns.StopSession(sessionID)
+		ctrl.NotifyLocal()
+		return nil
+	}
+	h.TrustCert = func(sessionID, webTabID string) error {
+		if pg := ctrl.SecurityPromptPage(sessionID, webTabID); pg != nil {
+			pg.TrustPendingCertAndReload()
+		}
+		ctrl.NotifyLocal()
+		return nil
+	}
+	h.DismissCertErr = func(sessionID, webTabID string) {
+		if pg := ctrl.SecurityPromptPage(sessionID, webTabID); pg != nil {
+			pg.DismissPendingCertError()
+		}
+		ctrl.NotifyLocal()
+	}
+	h.SubmitAuth = func(sessionID, webTabID, username, password string) error {
+		if pg := ctrl.SecurityPromptPage(sessionID, webTabID); pg != nil {
+			pg.SubmitAuthAndReload(username, password)
+		}
+		ctrl.NotifyLocal()
+		return nil
+	}
+	h.DismissAuth = func(sessionID, webTabID string) {
+		if pg := ctrl.SecurityPromptPage(sessionID, webTabID); pg != nil {
+			pg.DismissAuthPrompt()
+		}
+		ctrl.NotifyLocal()
+	}
+	h.GrantPermission = func(sessionID, webTabID string, reload bool) error {
+		if pg := ctrl.SecurityPromptPage(sessionID, webTabID); pg != nil {
+			pg.GrantPendingPermission(reload)
+		}
+		ctrl.NotifyLocal()
+		return nil
+	}
+	h.DenyPermission = func(sessionID, webTabID string) {
+		if pg := ctrl.SecurityPromptPage(sessionID, webTabID); pg != nil {
+			pg.DenyPendingPermission()
+		}
+		ctrl.NotifyLocal()
+	}
+}
+
+func (a *app) sampleBrowserPanelViewSnapshot(tabID int, sessionID string) panelbrowser.PanelSnapshot {
+	if a.webPanelCtrl == nil {
+		return panelbrowser.PanelSnapshot{SessionID: sessionID}
+	}
+	snap := a.webPanelCtrl.SampleBrowserSnapshot(sessionID, a.webPanelCtrl.BrowserSurfaceID(tabID))
+	tabs := make([]panelbrowser.WebTab, 0, len(snap.Tabs))
+	for _, t := range snap.Tabs {
+		tabs = append(tabs, panelbrowser.WebTab{
+			ID: t.ID, URL: t.URL, Title: t.Title, LocalPath: t.LocalPath,
+			ActiveForUser: t.ActiveForUser, ActiveForBot: t.ActiveForAgent,
+			ActiveAgents: t.ActiveAgents, Loaded: t.Loaded, Sleeping: t.Sleeping,
+			Loading: t.Loading, Creating: t.Creating, IsCrashed: t.Crashed,
+			CanGoBack: t.CanGoBack, CanGoForward: t.CanGoForward,
+			Audible: t.Audible, AudioMuted: t.AudioMuted, Viewport: t.Viewport,
+		})
+	}
+	var approvals []panelbrowser.Approval
+	if a.webTools != nil {
+		for _, ap := range a.webTools.PendingApprovals(snap.SessionID) {
+			approvals = append(approvals, panelbrowser.Approval{
+				ID: ap.ApprovalID, Kind: ap.Kind, Title: ap.Title, Summary: ap.Summary,
+				Origin: ap.Origin, AllowAlways: ap.AllowAlways,
+			})
+		}
+	}
+	out := panelbrowser.PanelSnapshot{
+		SessionID: snap.SessionID, CWD: ui.Untrack(func() string { return a.SessionCWD(snap.SessionID) }),
+		Tabs: tabs, ActiveTabID: snap.ActiveTabID,
+		AgentLock: snap.AgentLock, ActiveTabLock: snap.ActiveTabLock,
+		ActiveAgentCount: snap.ActiveAgentCount, Approvals: approvals,
+		InspectActive: snap.InspectActive, Crashed: snap.Crashed,
+		LoadErr: snap.LoadErr, LoadErrURL: snap.LoadErrURL,
+		RedirectLoopBlocked: snap.RedirectLoopBlocked, HasLiveWebView: snap.HasLiveWebView,
+		Blurred: !a.hasAnyWindowFocused(),
+	}
+	if c := snap.InspectCapture; c != nil {
+		out.Inspect = &panelbrowser.InspectCard{
+			TabID: snap.ActiveTabID, URL: c.URL, Title: c.Title, Selector: c.Selector,
+			Tag: c.Tag, Text: c.Text, OuterHTML: c.OuterHTML, Styles: c.Styles,
+		}
+	}
+	if ce := snap.CertErr; ce != nil {
+		out.CertErr = &panelbrowser.CertError{URL: ce.URL, Host: ce.Host, Error: ce.Error, Fingerprint: ce.Fingerprint}
+	}
+	if ap := snap.AuthPrompt; ap != nil {
+		out.AuthPrompt = &panelbrowser.AuthPrompt{Host: ap.Host, Port: ap.Port, Realm: ap.Realm, Scheme: ap.Scheme, IsProxy: ap.IsProxy, FailedOnce: ap.FailedOnce}
+	}
+	if pp := snap.PermPrompt; pp != nil {
+		out.PermPrompt = &panelbrowser.PermissionPrompt{Origin: pp.Origin, Permissions: append([]string(nil), pp.Permissions...)}
+	}
+	return out
+}
+
+func (a *app) resolveBrowserPanelApproval(sessionID, approvalID string, approved, always bool) {
+	verdict := agent.VerdictDeny
+	if approved {
+		verdict = agent.VerdictAllowOnce
+		if always {
+			verdict = agent.VerdictAllowAlways
+		}
+	}
+	chattools.ResolveApprovalWithHost(&a.App, &a.chat.tools, approvalID, agent.ApprovalDecision{
+		Verdict: verdict,
+		Source:  agent.SourceHuman,
+	})
+	if approved && a.webTools != nil {
+		if svc := a.ensureWebService(); svc != nil {
+			poolSID, _ := panelctrl.ResolveBrowserWorkspacePool(a.RT.Data.Store, sessionID)
+			for _, ap := range a.webTools.PendingApprovals(poolSID) {
+				if ap.ApprovalID == approvalID && ap.Origin != "" {
+					svc.BrowserManager().ApproveByKind(poolSID, ap.Origin, ap.Kind, deskweb.PolicyOptions{
+						DataDir: a.DataDir, CWD: a.SessionCWD(poolSID),
+					})
+				}
+			}
+		}
+	}
+	if a.webPanelCtrl != nil {
+		a.webPanelCtrl.NotifyLocal()
+	}
+}
+
+func (a *app) buildWebPreviewPanelHost() panelwebpreview.Host {
+	ctrl := a.webPanelCtrl
+	toPanelSnap := func(snap deskweb.PreviewSnapshot, fallbackSID string) panelwebpreview.Snapshot {
+		inPanel, dirty := false, false
+		if svc := ctrl.Service(); svc != nil {
+			inPanel = svc.PreviewHost().IsMovedToPanel(snap.ID)
+			dirty = svc.PreviewHost().TweakDirty(snap.ID)
+		}
+		var vals map[string]any
+		_ = json.Unmarshal(snap.State, &vals)
+		var tweak *panelwebpreview.TweakSchema
+		if snap.Tweak != nil {
+			groups := make([]panelwebpreview.TweakGroup, 0, len(snap.Tweak.Groups))
+			for _, g := range snap.Tweak.Groups {
+				ctrls := make([]panelwebpreview.TweakControl, 0, len(g.Controls))
+				for _, c := range g.Controls {
+					opts := make([]panelwebpreview.TweakOption, 0, len(c.Options))
+					for _, o := range c.Options {
+						opts = append(opts, panelwebpreview.TweakOption{Label: o.Label, Value: o.Value})
+					}
+					ctrls = append(ctrls, panelwebpreview.TweakControl{
+						Key: c.Key, Label: c.Label, Type: panelwebpreview.TweakControlType(c.Type),
+						Value: c.Value, Min: c.Min, Max: c.Max, Step: c.Step, Options: opts,
+					})
+				}
+				groups = append(groups, panelwebpreview.TweakGroup{ID: g.ID, Title: g.Title, Controls: ctrls})
+			}
+			tweak = &panelwebpreview.TweakSchema{Groups: groups}
+		}
+		return panelwebpreview.Snapshot{
+			ID: snap.ID, SessionID: cmp.Or(snap.SessionID, fallbackSID), Title: snap.Title,
+			SourceKind: string(snap.SourceKind), Height: snap.Height, Checked: snap.Checked,
+			CheckedOK: snap.CheckedOK, Published: snap.Published, InPanel: inPanel,
+			ReadOnly: a.isSessionReadOnly(cmp.Or(snap.SessionID, fallbackSID)),
+			Tweak:    tweak, TweakValues: vals, TweakDirty: dirty,
+		}
+	}
+	return panelwebpreview.Host{
+		ListSnapshots: func(sessionID string) []panelwebpreview.Snapshot {
+			raw := ctrl.PreviewList(sessionID)
+			out := make([]panelwebpreview.Snapshot, 0, len(raw))
+			for _, s := range raw {
+				out = append(out, toPanelSnap(s, sessionID))
+			}
+			return out
+		},
+		ActiveSnapshotID: func(sessionID string) string {
+			snaps := ctrl.PreviewList(sessionID)
+			if svc := ctrl.Service(); svc != nil {
+				for i := len(snaps) - 1; i >= 0; i-- {
+					if svc.PreviewHost().IsMovedToPanel(snaps[i].ID) {
+						return snaps[i].ID
+					}
+				}
+			}
+			if len(snaps) > 0 {
+				return snaps[len(snaps)-1].ID
+			}
+			return ""
+		},
+		WatchLocal: ctrl.WatchPreview,
+		BuildViewport: func(snapshotID string) {
+			ctrl.BuildPreviewViewport(string(state.PanelWebPreview), snapshotID, 1, false)
+		},
+		WebViewAvailable: func() bool { return a.ensureWebService() != nil },
+		HasLiveHandle:    ctrl.PreviewHasLiveHandle,
+		Focused:          a.hasAnyWindowFocused,
+		Poster:           ctrl.PreviewPosterBitmap,
+		MarkGesture:      ctrl.PreviewMarkUserGesture,
+		SyncMount: func(info panelwebpreview.MountInfo) (bool, error) {
+			_, _, _, newWV := a.panelCtrl.ResolveWebViewTarget(info.TabID, nil)
+			ctrl.SyncSurfaceMount(string(state.PanelWebPreview), info.TabID, 1, info.WindowID, info.Popout, newWV, false)
+			return false, nil
+		},
+		ActivateInPanel: func(sessionID, snapshotID string) error {
+			return ctrl.PreviewMoveToPanel(a.lifecycleCtx(), sessionID, string(state.PanelWebPreview), snapshotID)
+		},
+		SelectSnapshot: func(sessionID, snapshotID string) error {
+			return ctrl.PreviewMoveToPanel(a.lifecycleCtx(), sessionID, string(state.PanelWebPreview), snapshotID)
+		},
+		Reload: func(sessionID, snapshotID string) error {
+			return ctrl.PreviewReload(a.lifecycleCtx(), sessionID, string(state.PanelWebPreview), snapshotID)
+		},
+		ReturnToChat: func(_, snapshotID string) error {
+			ctrl.PreviewReturnFromPanel(snapshotID)
+			return nil
+		},
+		CloseSnapshot: func(_, snapshotID string) error {
+			return ctrl.PreviewClose(snapshotID)
+		},
+		CopyFullPage: func(_, snapshotID string) error {
+			_, err := ctrl.PreviewCaptureFullPage(a.lifecycleCtx(), snapshotID, true)
+			return err
+		},
+		ApplyTweaks: func(_, snapshotID string, values map[string]any) error {
+			return ctrl.PreviewUpdateTweaks(snapshotID, values)
+		},
+		ResetTweaks: func(_, snapshotID string, _ map[string]any) error {
+			return ctrl.PreviewResetTweaks(snapshotID)
+		},
+		SendTweaks: func(_, snapshotID string, values map[string]any) error {
+			raw, _ := json.Marshal(values)
+			return ctrl.PreviewSendTweaks(a.lifecycleCtx(), snapshotID, string(raw))
+		},
+		NotifyToast: func(level, title, body string) {
+			a.PushToast(ui.Toast{Title: title, Description: body, Type: level})
+		},
+	}
 }

@@ -221,7 +221,7 @@ func TestHostPlanServiceUsesStoredPlanAndOpensPanel(t *testing.T) {
 			ID:              "plume.plan-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Plan Probe",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -642,7 +642,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 			ID:              "plume.steward-live",
 			Version:         "1.0.0",
 			DisplayName:     "Steward Live Probe",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Observe:         pluginapi.StewardObserveAll,

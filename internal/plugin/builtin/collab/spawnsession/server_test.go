@@ -33,7 +33,7 @@ func newTestServer(t *testing.T, configure func(*spawnService)) (*pluginsdk.Serv
 const testLongBackground = "We unified the token layout across light and dark themes and preserved existing exports so downstream modules stay untouched while we isolate this cleanup."
 
 func TestManifestValidationAndExternalIdentityPortability(t *testing.T) {
-	wantAPI := pluginapi.V2_13Range
+	wantAPI := pluginapi.V2_14Range
 	extID := pluginapi.Identity{
 		ID:      "com.acme.spawn-session",
 		Version: "2.3.4",

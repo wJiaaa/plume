@@ -10,12 +10,14 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/panel/files"
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/terminal"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
@@ -198,6 +200,9 @@ func ensureLeafHosts(h *Host) {
 	if h == nil {
 		return
 	}
+	if h.Browser == nil {
+		h.Browser = &panelbrowser.Host{}
+	}
 	if h.Files == nil {
 		h.Files = &files.Host{}
 	}
@@ -213,9 +218,13 @@ func ensureLeafHosts(h *Host) {
 	if h.Terminal == nil {
 		h.Terminal = &terminal.Host{}
 	}
+	if h.WebPreview == nil {
+		h.WebPreview = &panelwebpreview.Host{}
+	}
 }
 
 func (c *Controller) registerBuiltinLeaves(a *state.App) {
+	c.leaves[state.PanelBrowser] = panelbrowser.NewLeaf(a, c.host.Browser)
 	c.leaves[state.PanelFiles] = files.NewLeaf(a, c.host.Files)
 	c.leaves[state.PanelGit] = git.NewLeaf(a, c.host.Git)
 	prevLeaf := preview.NewLeaf(a, c.host.Preview)
@@ -223,6 +232,7 @@ func (c *Controller) registerBuiltinLeaves(a *state.App) {
 	c.leaves[state.PanelReview] = prevLeaf
 	c.leaves[state.PanelTerminal] = terminal.NewLeaf(a, c.host.Terminal)
 	c.leaves[state.PanelPlan] = plan.NewLeaf(a, c.host.Plan)
+	c.leaves[state.PanelWebPreview] = panelwebpreview.NewLeaf(a, c.host.WebPreview)
 }
 
 // RegisterLeaf 注册或替换指定面板种类的 statewf.LeafPanel 实现（传 nil 表示取消注册），便于扩展或测试注入替身。

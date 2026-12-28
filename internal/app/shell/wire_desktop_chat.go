@@ -4,6 +4,8 @@ package shell
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/egoist/mygo/transfer"
@@ -15,7 +17,9 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/tools/webcards"
 	chattranscript "plume/internal/app/chat/transcript"
+	deskweb "plume/internal/app/desktop/bridge/web"
 	deskmedia "plume/internal/app/desktop/media"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
@@ -85,8 +89,14 @@ func (a *app) wireChatHosts() {
 		OpenSingleMarkdownImageLightbox:   bind3(s, deskoverlays.OpenSingleMarkdownImageLightbox),
 		OpenMediaRef:                      a.actions.OpenAuthorizedMediaLightbox,
 		OpenSession:                       a.sessions.OpenSession,
-		OpenSplitSession:                  func(sid string) bool { return a.stage != nil && a.stage.OpenSplit(sid) },
-		OpenURL:                           a.actions.OpenURL, RecordNativeUIDiagnostic: s.RecordNativeUIDiagnostic,
+		OpenSplitSession: func(sid string) bool {
+			if a.stage != nil && a.stage.OpenSplit(sid) {
+				a.recordSessionCardViewed(sid)
+				return true
+			}
+			return false
+		},
+		OpenURL: a.actions.OpenURL, RecordNativeUIDiagnostic: s.RecordNativeUIDiagnostic,
 		RunCommandInTerminal: bind1H(s, &a.panels.terminal, panelterminal.RunCommandInTerminal),
 		SaveNativeUIState:    bind3(s, turnhost.SaveNativeUIState),
 		SendChoiceCardMessage: func(sid, cardKey, text string, reply workflow.OutcomeReply) {
@@ -129,16 +139,17 @@ func (a *app) wireChatHosts() {
 		},
 		ResolvePlanApproval: resolvePlanApproval, RetryTurnFromTodo: s.RequestRetryConfirmation,
 		StopCurrent: a.turns.StopCurrent, StopSession: a.turns.StopSession,
-		MatchToolCard:    func(req stateplugins.ToolCardReq) bool { return a.extUI.MatchToolCard(req) },
-		BuildToolCard:    func(req stateplugins.ToolCardReq) { a.extUI.BuildToolCard(req) },
+		MatchToolCard:    a.matchChatToolCard,
+		BuildToolCard:    a.buildChatToolCard,
 		MatchDeliveryRow: func(req stateplugins.DeliveryRowReq) bool { return a.extUI.MatchDeliveryRow(req) },
 		BuildDeliveryRow: func(req stateplugins.DeliveryRowReq) { a.extUI.BuildDeliveryRow(req) },
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),
 		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.watchAnyOverlayOpen,
-		HasModalBackdropOpen: a.watchModalBackdropOpen, OpenBrowserPanel: a.web.OpenBrowserPanel,
-		OpenFilePreview: a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
+		HasModalBackdropOpen: a.watchModalBackdropOpen,
+		OpenBrowserPanel:     a.openChatBrowserPanel,
+		OpenFilePreview:      a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
 		OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },
 		OpenURL:                 a.actions.OpenURL,
 		PanelFocusWithin:        func() bool { return panelframe.PanelFocusWithin(&a.panels.frame) },
@@ -303,10 +314,177 @@ func (a *app) setDefaultPermission(mode agent.PermissionMode) {
 }
 
 func (a *app) onActiveSessionChanged(sessionID string) {
+	a.recordSessionCardViewed(sessionID)
 	if a.collab != nil {
 		a.collab.SyncAwaitingForSession(sessionID)
 	}
 	if a.pluginUIMgr != nil {
 		a.pluginUIMgr.NotifySessionChanged(sessionID)
+	}
+}
+
+func toWebCardTweakSchema(src *deskweb.TweakSchema) *webcards.TweakSchema {
+	if src == nil {
+		return nil
+	}
+	groups := make([]webcards.TweakGroup, 0, len(src.Groups))
+	for _, g := range src.Groups {
+		ctrls := make([]webcards.TweakControl, 0, len(g.Controls))
+		for _, c := range g.Controls {
+			opts := make([]webcards.TweakOption, 0, len(c.Options))
+			for _, o := range c.Options {
+				opts = append(opts, webcards.TweakOption{Label: o.Label, Value: o.Value})
+			}
+			ctrls = append(ctrls, webcards.TweakControl{
+				Key: c.Key, Label: c.Label, Type: webcards.TweakControlType(c.Type),
+				Value: c.Value, Min: c.Min, Max: c.Max, Step: c.Step, Options: opts,
+			})
+		}
+		groups = append(groups, webcards.TweakGroup{ID: g.ID, Title: g.Title, Controls: ctrls})
+	}
+	return &webcards.TweakSchema{Groups: groups}
+}
+
+func (a *app) matchChatToolCard(req stateplugins.ToolCardReq) bool {
+	if chattools.MatchPreviewToolCard(req, a.webTools != nil && a.webTools.PreviewEnabled()) {
+		return true
+	}
+	return a.extUI != nil && a.extUI.MatchToolCard(req)
+}
+
+func (a *app) buildChatToolCard(req stateplugins.ToolCardReq) {
+	if chattools.MatchPreviewToolCard(req, a.webTools != nil && a.webTools.PreviewEnabled()) {
+		chattools.BuildPreviewToolCard(req, a.buildWebPreviewCardHost(req))
+		return
+	}
+	if a.extUI != nil {
+		a.extUI.BuildToolCard(req)
+	}
+}
+
+func (a *app) openChatBrowserPanel(sid string) {
+	if a.webPanelCtrl != nil {
+		a.webPanelCtrl.OpenBrowserPanel(sid)
+	}
+}
+
+func (a *app) buildWebPreviewCardHost(req stateplugins.ToolCardReq) webcards.Host {
+	ctrl := a.webPanelCtrl
+	surfaceKey := "webpreview-card:" + cmp.Or(strings.TrimSpace(req.PaneID), "main") + ":" + strings.TrimSpace(req.CallID)
+	return webcards.Host{
+		GetSnapshot: func(sessionID, snapshotID string) (webcards.Snapshot, bool) {
+			if ctrl == nil {
+				return webcards.Snapshot{}, false
+			}
+			snap, ok := ctrl.PreviewGet(snapshotID)
+			if !ok {
+				return webcards.Snapshot{}, false
+			}
+			inPanel := false
+			tweakDirty := false
+			var tweakVals map[string]any
+			if svc := ctrl.Service(); svc != nil {
+				inPanel = svc.PreviewHost().IsMovedToPanel(snap.ID)
+				tweakDirty = svc.PreviewHost().TweakDirty(snap.ID)
+			}
+			_ = json.Unmarshal(snap.State, &tweakVals)
+			return webcards.Snapshot{
+				ID: snap.ID, SessionID: cmp.Or(snap.SessionID, sessionID),
+				Title: snap.Title, SourceKind: string(snap.SourceKind), Height: snap.Height,
+				Checked: snap.Checked, CheckedOK: snap.CheckedOK, Published: snap.Published,
+				InPanel: inPanel, ReadOnly: a.isSessionReadOnly(cmp.Or(snap.SessionID, sessionID)),
+				Tweak: toWebCardTweakSchema(snap.Tweak), TweakValues: tweakVals, TweakDirty: tweakDirty,
+			}, true
+		},
+		WatchLocal: func(c *ui.Context, fn func()) func() {
+			if ctrl == nil {
+				return nil
+			}
+			return ctrl.WatchPreview(c, fn)
+		},
+		BuildViewport: func(snapshotID string) {
+			if ctrl != nil {
+				ctrl.BuildPreviewViewport(surfaceKey, snapshotID, 1, req.Popout)
+			}
+		},
+		WebViewAvailable: func() bool {
+			return a.ensureWebService() != nil
+		},
+		Focused: a.hasAnyWindowFocused,
+		Poster: func(snapshotID string) *ui.Bitmap {
+			if ctrl == nil {
+				return nil
+			}
+			return ctrl.PreviewPosterBitmap(snapshotID)
+		},
+		MarkGesture: func(snapshotID string) {
+			if ctrl != nil {
+				ctrl.PreviewMarkUserGesture(snapshotID)
+			}
+		},
+		SyncMount: func(info webcards.MountInfo) (bool, error) {
+			if ctrl == nil {
+				return false, errors.New("web: service closed")
+			}
+			ctrl.SyncSurfaceMount(info.SurfaceKey, 0, 1, info.WindowID, info.Popout, req.NewWebView, false)
+			return false, nil
+		},
+		ActivateInChat: func(sessionID, snapshotID string) error {
+			if ctrl == nil {
+				return errors.New("web: service closed")
+			}
+			return ctrl.PreviewActivateInChat(a.lifecycleCtx(), sessionID, surfaceKey, snapshotID)
+		},
+		DeactivateInChat: func(_, snapshotID string) error {
+			if ctrl != nil {
+				ctrl.PreviewDeactivateChat(snapshotID)
+			}
+			return nil
+		},
+		MoveToPanel: func(sessionID, snapshotID string) error {
+			if ctrl == nil {
+				return errors.New("web: service closed")
+			}
+			return ctrl.PreviewMoveToPanel(a.lifecycleCtx(), sessionID, string(state.PanelWebPreview), snapshotID)
+		},
+		FocusPanel: func(sessionID, snapshotID string) error {
+			a.openNativeWebPreviewPanel(sessionID, snapshotID)
+			return nil
+		},
+		ReturnToChat: func(_, snapshotID string) error {
+			if ctrl != nil {
+				ctrl.PreviewReturnFromPanel(snapshotID)
+			}
+			return nil
+		},
+		CopyFullPage: func(_, snapshotID string) error {
+			if ctrl == nil {
+				return errors.New("web: service closed")
+			}
+			_, err := ctrl.PreviewCaptureFullPage(a.lifecycleCtx(), snapshotID, true)
+			return err
+		},
+		ApplyTweaks: func(_, snapshotID string, values map[string]any) error {
+			if ctrl == nil {
+				return errors.New("web: service closed")
+			}
+			return ctrl.PreviewUpdateTweaks(snapshotID, values)
+		},
+		ResetTweaks: func(_, snapshotID string, _ map[string]any) error {
+			if ctrl == nil {
+				return errors.New("web: service closed")
+			}
+			return ctrl.PreviewResetTweaks(snapshotID)
+		},
+		SendTweaks: func(_, snapshotID string, values map[string]any) error {
+			if ctrl == nil {
+				return errors.New("web: service closed")
+			}
+			raw, _ := json.Marshal(values)
+			return ctrl.PreviewSendTweaks(a.lifecycleCtx(), snapshotID, string(raw))
+		},
+		NotifyToast: func(level, title, body string) {
+			a.PushToast(ui.Toast{Title: title, Description: body, Type: level})
+		},
 	}
 }

@@ -20,7 +20,7 @@ import (
 func TestManifestAndContractSpecValidation(t *testing.T) {
 	t.Parallel()
 
-	wantAPI := pluginapi.V2_13Range
+	wantAPI := pluginapi.V2_14Range
 	_, builtinManifest := NewServer(pluginapi.Identity{})
 	if builtinManifest.ID != PluginID || builtinManifest.Version != DefaultVersion || builtinManifest.API != wantAPI {
 		t.Fatalf("unexpected builtin identity: %s@%s api=%+v", builtinManifest.ID, builtinManifest.Version, builtinManifest.API)

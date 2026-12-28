@@ -221,8 +221,6 @@ func TestNativeOverlayGuardsAndBuiltinPanelSpecMetadata(t *testing.T) {
 				{PluginID: "plume.bots", Origin: "builtin", DisplayName: "Bots", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots"}},
 				{PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "Side Chat", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", MultiInstance: true}},
 				{PluginID: "plume.subagents", Origin: "builtin", DisplayName: "Subagents", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "subagents", Title: "子智能体"}},
-				{PluginID: "plume.browser", Origin: "builtin", DisplayName: "Browser", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "browser-panel", Title: "浏览器"}},
-				{PluginID: "plume.preview", Origin: "builtin", DisplayName: "Preview", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "preview-panel", Title: "预览"}},
 			}
 		},
 	})
@@ -273,14 +271,6 @@ func TestNativeOverlayGuardsAndBuiltinPanelSpecMetadata(t *testing.T) {
 	subSpec := byKind[stateprefs.CanonicalPanelKindSubagents]
 	if !strings.Contains(subSpec.ShortcutHint, "U") || subSpec.TailKey != ui.KeyU || subSpec.IsAvailable(stateplugins.PanelAvailabilityContext{Session: false}) {
 		t.Fatalf("unexpected subagents PanelSpec: %+v", subSpec)
-	}
-	browserSpec := byKind[canonicalPanelKindBrowser]
-	if !strings.Contains(browserSpec.ShortcutHint, "B") || browserSpec.TailKey != ui.KeyB || !browserSpec.IsAvailable(stateplugins.PanelAvailabilityContext{Session: false}) {
-		t.Fatalf("unexpected browser PanelSpec: %+v", browserSpec)
-	}
-	previewSpec := byKind[canonicalPanelKindPreview]
-	if previewSpec.IsAvailable(stateplugins.PanelAvailabilityContext{Session: false}) || !previewSpec.IsAvailable(stateplugins.PanelAvailabilityContext{Session: true}) {
-		t.Fatalf("unexpected preview PanelSpec: %+v", previewSpec)
 	}
 }
 

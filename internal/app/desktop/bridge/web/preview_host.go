@@ -108,8 +108,9 @@ type evictedPreviewHandle struct {
 
 // PreviewHost 无互斥锁管理交互网页的 Ephemeral 沙箱 WebView 池、五元组鉴权、预检、发布与 LRU 回收。
 type PreviewHost struct {
-	svc *Service
-	st  atomic.Pointer[previewHostState]
+	svc          *Service
+	st           atomic.Pointer[previewHostState]
+	temporarySeq atomic.Uint64
 }
 
 // NewPreviewHost 构造绑定到指定桌面 WebView 宿主服务的交互网页预览管理器。
@@ -491,20 +492,37 @@ func (h *PreviewHost) buildSnapshot(sid, id string, req PreviewCreateRequest, ha
 	return snap, nil
 }
 
+// 同一快照的并发预检和截图各自占用独立表面，避免先完成者撤销另一页的协议授权。
+func (h *PreviewHost) temporaryBinding(lease Lease, snap PreviewSnapshot, prefix string) PageBinding {
+	surfaceID := fmt.Sprintf("%s%s:%d", prefix, snap.ID, h.temporarySeq.Add(1))
+	return PageBinding{
+		Lease: lease.Normalize(), SessionID: normalizeSessionID(snap.SessionID),
+		ResourceID: snap.ID, SurfaceID: surfaceID, MountSeq: h.svc.EnsureSurfaceMountSeq(lease, surfaceID, false),
+	}
+}
+
+func (h *PreviewHost) releaseTemporarySurface(binding PageBinding) {
+	key := surfaceKey{lease: binding.Lease, surfaceID: binding.SurfaceID}
+	h.svc.mutate(func(next *serviceState) bool {
+		entry := next.surfaces[key]
+		if entry.mountSeq != binding.MountSeq || entry.synced {
+			return false
+		}
+		delete(next.surfaces, key)
+		return true
+	})
+}
+
 // Check 在临时 Ephemeral 沙箱 WebView 中离屏预检快照。
 func (h *PreviewHost) Check(ctx context.Context, lease Lease, snap PreviewSnapshot) (PreviewCheckResult, error) {
 	h.BeginCheck(snap.ID)
 	defer h.EndCheck(snap.ID)
 
-	surfID := "preview-check:" + snap.ID
-	mountSeq := h.svc.EnsureSurfaceMountSeq(lease, surfID, false)
-	if mountSeq == 0 {
+	binding := h.temporaryBinding(lease, snap, "preview-check:")
+	if binding.MountSeq == 0 {
 		return PreviewCheckResult{}, ErrLeaseRevoked
 	}
-	binding := PageBinding{
-		Lease: lease.Normalize(), SessionID: normalizeSessionID(snap.SessionID),
-		ResourceID: snap.ID, SurfaceID: surfID, MountSeq: mountSeq,
-	}
+	defer h.releaseTemporarySurface(binding)
 	wv, err := h.createSandboxedHandleAndWait(ctx, binding, true, h.svc.opts.DefaultNewWebView)
 	if err != nil {
 		return PreviewCheckResult{}, err

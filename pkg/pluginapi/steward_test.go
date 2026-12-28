@@ -29,7 +29,7 @@ func TestV2StewardSemanticsAndManifest(t *testing.T) {
 		ID:              "com.example.steward",
 		Version:         "2.0.0",
 		DisplayName:     "Remote Steward",
-		API:             V2_13Range,
+		API:             V2_14Range,
 		Runtime:         RuntimeNativeBin,
 		Artifacts:       map[string]Artifact{"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: validSHA}},
 		Activation:      ActivationSpec{Mode: ActivationOnStartup, Reason: "Maintain remote bridge"},
@@ -63,25 +63,6 @@ func TestV2StewardSemanticsAndManifest(t *testing.T) {
 	}
 	if (StewardControlState{}).RelayNotice() != "" {
 		t.Fatal("inactive steward state must return empty relay notice")
-	}
-
-	notice := StewardTurnNotice{
-		SessionRef:  "sess-1",
-		PluginID:    "com.example.steward",
-		DisplayName: "Steward Probe",
-		RelayOrigin: "telegram:12345",
-		Unverified:  true,
-	}
-	if err := notice.Validate(); err != nil {
-		t.Fatalf("valid StewardTurnNotice failed: %v", err)
-	}
-	notice.Unverified = false
-	if err := notice.Validate(); err == nil {
-		t.Fatal("Unverified=false must be rejected")
-	}
-	badNotice := StewardTurnNotice{SessionRef: "s1", PluginID: "com.example.steward", DisplayName: "bad\nname", Unverified: true}
-	if err := badNotice.Validate(); err == nil {
-		t.Fatal("control characters in DisplayName must be rejected")
 	}
 }
 
@@ -202,7 +183,7 @@ func TestSessionLiveFrameValidationDecodeAndObserveManifestRules(t *testing.T) {
 			ID:              "com.example.obs",
 			Version:         "1.0.0",
 			DisplayName:     "Observer",
-			API:             V2_13Range,
+			API:             V2_14Range,
 			Runtime:         RuntimeNativeBin,
 			Artifacts:       map[string]Artifact{"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: validSHA}},
 			Observe:         observe,

@@ -110,6 +110,9 @@ func TestPreviewWebViewHostSingleFlightAndNoLeakOnDispose(t *testing.T) {
 		}()
 	}
 	<-enterCh
+	if handle, err := host.ActivateInChat(t.Context(), lease, "sess-sf", "surf-sf-1", "prv-sf-1"); handle != nil || !errors.Is(err, ErrPreviewBusy) {
+		t.Errorf("并发激活须明确提示重试，handle=%v err=%v", handle, err)
+	}
 	close(releaseCh)
 	wg.Wait()
 
@@ -131,7 +134,9 @@ func TestPreviewWebViewHostSingleFlightAndNoLeakOnDispose(t *testing.T) {
 
 	doneAct := make(chan struct{})
 	go func() {
-		_, _ = host.ActivateInChat(context.Background(), lease, "sess-sf", "surf-sf-2", "prv-sf-2")
+		if handle, err := host.ActivateInChat(t.Context(), lease, "sess-sf", "surf-sf-2", "prv-sf-2"); handle != nil || err == nil {
+			t.Errorf("激活期间销毁快照应返回错误，handle=%v err=%v", handle, err)
+		}
 		close(doneAct)
 	}()
 	<-enterCh2
@@ -237,5 +242,78 @@ func TestPreviewBridgeInjectEscapingTweakMergeAndScrollLimits(t *testing.T) {
 	}
 	if strings.Contains(recBadID.Header().Get("Content-Security-Policy"), "evil") {
 		t.Fatalf("CSP header must never contain injected directive: %q", recBadID.Header().Get("Content-Security-Policy"))
+	}
+}
+
+func TestPreviewTemporarySurfacesReleased(t *testing.T) {
+	drv := newFakePageDriver()
+	svc := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: drv})
+	defer svc.Close()
+	host := svc.PreviewHost()
+	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	snap, _, err := host.CreateOrUpdate(t.Context(), lease, PreviewCreateRequest{SessionID: "demo", HTML: "<p>demo</p>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkReleased := func() {
+		t.Helper()
+		if n := len(svc.loadState().surfaces); n != 0 {
+			t.Errorf("临时表面残留 %d 个", n)
+		}
+		if len(host.loadState().boundPages) != 0 {
+			t.Fatal("临时页面仍被绑定")
+		}
+	}
+	for _, canceled := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		if canceled {
+			cancel()
+		}
+		_, checkErr := host.Check(ctx, lease, snap)
+		checkReleased()
+		_, captureErr := host.CaptureFullPagePNG(ctx, lease, snap.ID)
+		cancel()
+		checkReleased()
+		if (checkErr != nil) != canceled || (captureErr != nil) != canceled {
+			t.Fatalf("canceled=%v check=%v capture=%v", canceled, checkErr, captureErr)
+		}
+	}
+	for _, handle := range drv.previewHandles {
+		if !handle.IsDestroyed() {
+			t.Fatal("临时句柄未销毁")
+		}
+	}
+}
+
+func TestConcurrentPreviewChecksKeepIndependentBindings(t *testing.T) {
+	drv := newFakePageDriver()
+	svc := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: drv})
+	defer svc.Close()
+	host := svc.PreviewHost()
+	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	snap := PreviewSnapshot{ID: "demo", SessionID: "demo"}
+	entered := make(chan PageBinding, 1)
+	release := make(chan struct{})
+	var first atomic.Bool
+	drv.onPreviewCreate = func(_ *fakePreviewPageHandle, req PageCreateRequest) {
+		if first.CompareAndSwap(false, true) {
+			entered <- req.Binding
+			<-release
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := host.Check(t.Context(), lease, snap)
+		done <- err
+	}()
+	binding := <-entered
+	_, err := host.Check(t.Context(), lease, snap)
+	current := svc.CurrentSurfaceMountSeq(lease, binding.SurfaceID)
+	close(release)
+	if firstErr := <-done; firstErr != nil || err != nil {
+		t.Fatalf("预检失败 %v / %v", firstErr, err)
+	}
+	if current != binding.MountSeq || len(svc.loadState().surfaces) != 0 {
+		t.Fatal("并发预检误删其他表面或未清理自身表面")
 	}
 }

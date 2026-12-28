@@ -5,7 +5,7 @@
 1. 绝对零干扰：复用 `scripts/e2e/bg_driver.py` 的 `BackgroundPlumeSession` 与 `AutomationClient`，
    以 `PLUME_E2E_HIDDEN=1` + 临时隔离 `PLUME_MYGO_HOME` + `MYGO_AUTOMATION` Unix Socket 进程内驱动，
    严禁抢占鼠标焦点、窗口置顶、系统截屏或读取用户真实 `~/.plume-mygo`；
-2. 仅使用合成数据：全部会话、费用账本、Git 仓库、双隔离来源 HTTP 服务、PR Mock、本地 OpenAI 兼容
+2. 仅使用合成数据：全部会话、Git 仓库、隔离来源 HTTP 服务、本地 OpenAI 兼容
    Mock LLM 与渐变 PNG 图片均在隔离临时目录内动态生成；
 3. 不自造模拟驱动：驱动真实构建的 `-tags=e2e` Plume 二进制，经 `tree` / `act` / `input` /
    `wheel` / `idle` / `capture`（含 PNG 非纯黑非纯白与像素方差核验）及服务端访问审计闭环留证。
@@ -54,10 +54,10 @@ from bg_driver import (  # noqa: E402
 )
 
 
-# 内置原生视图入口清单（原定时任务、代码审阅、拉取请求与独立画廊已迁至官方市场插件）。
+MAIN_SESSION_TITLE = "E2E 内置视图主会话"
+
+# 绑定键与 scripts/ci/check_builtin_views.py 的 EXPECTED_NATIVE_BINDINGS 保持一致。
 BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
-    {"id": "V01", "plugin_id": "plume.worktree", "slot": "composer_chip", "slot_id": "worktree_chip", "web_slot": False},
-    {"id": "V02", "plugin_id": "plume.worktree", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
     {"id": "V06", "plugin_id": "plume.spawn-session", "slot": "request_card", "slot_id": "offer-request", "web_slot": False},
     {"id": "V07", "plugin_id": "plume.spawn-session", "slot": "tool_card", "slot_id": "spawn-tool-card", "web_slot": False},
     {"id": "V08", "plugin_id": "plume.spawn-session", "slot": "composer_above", "slot_id": "spawn-composer-above", "web_slot": False},
@@ -69,11 +69,8 @@ BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
     {"id": "V13b", "plugin_id": "plume.subagents", "slot": "agent_delivery", "slot_id": "subagent-delivery", "web_slot": False},
     {"id": "V14", "plugin_id": "plume.subagents", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
     {"id": "V18", "plugin_id": "plume.image", "slot": "tool_card", "slot_id": "image-card", "web_slot": False},
-    {"id": "V21", "plugin_id": "plume.preview", "slot": "tool_card", "slot_id": "preview-card", "web_slot": True},
-    {"id": "V22", "plugin_id": "plume.preview", "slot": "panel", "slot_id": "preview-panel", "web_slot": True},
-    {"id": "V23", "plugin_id": "plume.browser", "slot": "panel", "slot_id": "browser-panel", "web_slot": True},
-    {"id": "V24", "plugin_id": "plume.browser", "slot": "native_settings", "slot_id": "browser-settings", "web_slot": False},
-    {"id": "V25", "plugin_id": "plume.usage", "slot": "settings", "slot_id": "usage", "web_slot": False},
+    {"id": "V26", "plugin_id": "plume.bots", "slot": "page", "slot_id": "bots", "web_slot": False},
+    {"id": "V27", "plugin_id": "plume.bots", "slot": "page_sidebar", "slot_id": "bots-sidebar", "web_slot": False},
 ]
 
 
@@ -206,7 +203,7 @@ def verify_png(path: Path) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 2. 本地隔离测试服务（双来源 HTTP + PR Mock + OpenAI Mock LLM）
+# 2. 本地隔离测试服务（多来源 HTTP + OpenAI Mock LLM）
 # ---------------------------------------------------------------------------
 
 
@@ -247,7 +244,7 @@ class _ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 class IsolatedTestServices:
-    """管理全部本地环回隔离测试服务（Origin A/B、PR Mock、Mock LLM）。"""
+    """管理全部本地环回隔离测试服务（Origin A/B/C、Mock LLM）。"""
 
     def __init__(self, audit: ServerAuditLog) -> None:
         self.audit = audit
@@ -788,7 +785,6 @@ def _run_git(cwd: Path, *args: str) -> str:
 @dataclasses.dataclass
 class SyntheticFixtures:
     repo_dir: Path
-    worktree_dir: Path
     project_id: str
     main_sid: str
     peer_sid: str
@@ -805,12 +801,12 @@ def seed_isolated_environment(
     services: IsolatedTestServices,
     exe_path: Path,
 ) -> SyntheticFixtures:
-    """初始化隔离 `PLUME_MYGO_HOME`、SQLite v6 会话库与全部 27 个入口所需的合成夹具。"""
+    """初始化隔离 `PLUME_MYGO_HOME`、SQLite v6 会话库与全部入口所需的合成夹具。"""
     home_dir.mkdir(parents=True, exist_ok=True)
     repo_dir = tmp_root / "git-repo"
     repo_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. 创建真实临时 Git 仓库 + 审阅意图文件 + 真实 git worktree。
+    # 1. 创建真实临时 Git 仓库 + 审阅意图文件。
     _run_git(repo_dir, "init", "-b", "main")
     (repo_dir / "README.md").write_text("# Synthetic E2E Repo\n", encoding="utf-8")
     (repo_dir / "app.go").write_text("package demo\n\nfunc Hello() string { return \"ok\" }\n", encoding="utf-8")
@@ -822,11 +818,6 @@ def seed_isolated_environment(
     )
     _run_git(repo_dir, "add", ".")
     _run_git(repo_dir, "commit", "-m", "init synthetic e2e repo")
-
-    wt_root = home_dir / "worktrees"
-    wt_root.mkdir(parents=True, exist_ok=True)
-    worktree_dir = wt_root / "wt-e2e-main"
-    _run_git(repo_dir, "worktree", "add", "-b", "plume/session-e2e00001", str(worktree_dir), "main")
 
     project_id = "proj-e2e-001"
     main_sid = "e2e-views-main-001"
@@ -889,43 +880,7 @@ def seed_isolated_environment(
     }
     (home_dir / "providers.json").write_text(json.dumps(providers_doc, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # 3. 写 Worktree 配置与会话映射（1 个活跃真实 worktree + 1 个建树错误样本供 V01 负例）。
-    (wt_root / "worktree.json").write_text(
-        json.dumps({"rootDir": str(wt_root), "fetchFirst": False, "autoClean": False, "keepLimit": 15}, indent=2),
-        encoding="utf-8",
-    )
-    (wt_root / "sessions.json").write_text(
-        json.dumps(
-            {
-                main_sid: {
-                    "project": project_id,
-                    "root": str(worktree_dir),
-                    "cwd": str(worktree_dir),
-                    "branch": "plume/session-e2e00001",
-                    "base": "main",
-                    "repoRoot": str(repo_dir),
-                    "createdAt": now_ms - 60_000,
-                    "updatedAt": now_ms - 15_000,
-                },
-                peer_sid: {
-                    "project": project_id,
-                    "root": "",
-                    "cwd": str(repo_dir),
-                    "branch": "",
-                    "base": "main",
-                    "repoRoot": str(repo_dir),
-                    "error": "E2E synthetic worktree creation failure: branch already checked out",
-                    "createdAt": now_ms - 55_000,
-                    "updatedAt": now_ms - 15_000,
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-    # 4. 首次静默启动初始化 SQLite v6 sessions.db。
+    # 3. 首次静默启动初始化 SQLite v6 sessions.db。
     with BackgroundPlumeSession(REPO_ROOT, binary=exe_path, home_dir=home_dir, hidden=True) as init_sess:
         assert init_sess.client is not None
         init_sess.client.idle(timeout_ms=2000, window=init_sess.window_id)
@@ -934,7 +889,7 @@ def seed_isolated_environment(
     if not db_path.is_file():
         raise FileNotFoundError(f"expected Plume to initialize SQLite v6 at {db_path}")
 
-    # 5. 生成渐变 PNG 媒体文件（遵循 PluginMediaStore CAS 约定：<DataDir>/media/blobs/<object_id>）。
+    # 4. 生成渐变 PNG 媒体文件（遵循 PluginMediaStore CAS 约定：<DataDir>/media/blobs/<object_id>）。
     media_dir = home_dir / "media" / "blobs"
     img1_name = "e2e-gen-root.png"
     img2_name = "e2e-gen-child.png"
@@ -959,7 +914,7 @@ def seed_isolated_environment(
         "createdAtUnix": int(time.time()),
     }
 
-    # 7. 写入插件 KV 种子（plugin-data/<pluginID>/store.json）：spawnsession 关联 + PR 账号 + sidechat 设置。
+    # 5. 写入插件 KV 种子（plugin-data/<pluginID>/store.json）。
     def write_plugin_store(plugin_id: str, obj: dict[str, Any]) -> None:
         p = home_dir / "plugin-data" / plugin_id / "store.json"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -992,7 +947,7 @@ def seed_isolated_environment(
         },
     )
 
-    # 8. 写入真实 Preview 制品快照（plugins-data/plume.preview/sessions/<main_sid>.json），
+    # 6. 写入真实 Preview 制品快照（plugins-data/plume.preview/sessions/<main_sid>.json），
     # 严格绑定 bridge.js:92 的宿主真实 API `window.plume.tweak(schema, onChange)` 与 `window.plume.setState(...)`。
     preview_dir = home_dir / "plugins-data" / "plume.preview" / "sessions"
     preview_dir.mkdir(parents=True, exist_ok=True)
@@ -1111,7 +1066,7 @@ def seed_isolated_environment(
         encoding="utf-8",
     )
 
-    # 9. 向 SQLite v6 sessions.db 写入 5 个合成会话、全部 7 类工具卡 + V13b 投递行 + spend 费用记录。
+    # 7. 向 SQLite v6 sessions.db 写入 5 个合成会话、全部 7 类工具卡 + V13b 投递行。
     con = sqlite3.connect(str(db_path))
     try:
         user_ver = con.execute("PRAGMA user_version").fetchone()[0]
@@ -1157,7 +1112,7 @@ def seed_isolated_environment(
             )
             con.execute("DELETE FROM records WHERE session_id = ?", (sid,))
 
-        insert_session(main_sid, "E2E 27视图总控主会话", str(worktree_dir), proj_id=project_id, pinned=True, updated_offset=0, msg_count=10)
+        insert_session(main_sid, MAIN_SESSION_TITLE, str(repo_dir), proj_id=project_id, pinned=True, updated_offset=0, msg_count=10)
         insert_session(peer_sid, "E2E 对端会话目标", str(repo_dir), proj_id=project_id, updated_offset=2000, msg_count=2)
         insert_session(child_sid, "E2E 派生关联子会话", str(repo_dir), proj_id=project_id, updated_offset=4000, msg_count=2)
         insert_session(subagent_sid, "E2E 子智能体执行会话", str(repo_dir), parent_id=main_sid, proj_id=project_id, updated_offset=6000, msg_count=2)
@@ -1401,7 +1356,7 @@ def seed_isolated_environment(
             },
             {
                 "role": "assistant",
-                "content": [{"type": "text", "text": "以上为全部 27 个内置原生入口的隔离合成测试记录。"}],
+                "content": [{"type": "text", "text": "以上为全部内置原生入口的隔离合成测试记录。"}],
                 "stopReason": "done",
                 "timestamp": now_ms - 40_000,
             },
@@ -1437,29 +1392,12 @@ def seed_isolated_environment(
             (main_sid, img2_name, now_ms),
         )
 
-        # 写入 spend 费用账本（含 1 条归属已删除会话 ID 的记录，验证 V25 删会话后仍统计费用）。
-        con.execute("DELETE FROM spend")
-        spend_rows = [
-            (main_sid, now_ms - 3600_000, "e2e-local", "e2e-mock", 4200, 1280, 800, 200, 0.042, 1, 1280, 920, 180, 1100, 240, 4200, 2, 3, 0, 140),
-            (peer_sid, now_ms - 7200_000, "anthropic", "claude-synthetic", 6500, 2100, 1200, 300, 0.118, 1, 2100, 1450, 260, 1720, 410, 6500, 3, 4, 1, 310),
-            ("deleted-session-999", now_ms - 86_400_000, "openai", "gpt-synthetic", 3100, 950, 400, 0, 0.031, 1, 950, 780, 150, 930, 0, 3100, 1, 2, 0, 90),
-        ]
-        for row in spend_rows:
-            con.execute(
-                """INSERT INTO spend (
-                     session_id, ts, provider, model, input, output, cache_read, cache_write,
-                     cost, priced, attempt_output, stream_ms, first_token_ms, duration_ms,
-                     thinking_ms, prompt, turns, tools, tool_errors, tool_ms
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                row,
-            )
         con.commit()
     finally:
         con.close()
 
     return SyntheticFixtures(
         repo_dir=repo_dir,
-        worktree_dir=worktree_dir,
         project_id=project_id,
         main_sid=main_sid,
         peer_sid=peer_sid,
@@ -1844,7 +1782,7 @@ class UIHelper:
 
 
 # ---------------------------------------------------------------------------
-# 5. 套件执行器：views (27 入口) / matrix (T07 + T07-M) / browser (T08) / preview (T09)
+# 5. 套件执行器：views / matrix (T07 + T07-M) / browser (T08) / preview (T09)
 # ---------------------------------------------------------------------------
 
 
@@ -1910,13 +1848,8 @@ def _run_case(
         }
 
 
-def run_views_suite(
-    ui_h: UIHelper,
-    fixtures: SyntheticFixtures,
-    services: IsolatedTestServices,
-    home_dir: Path,
-) -> dict[str, Any]:
-    """执行全部 27 个内置原生入口的正向与失败/取消/边界验收。"""
+def run_views_suite(ui_h: UIHelper, services: IsolatedTestServices) -> dict[str, Any]:
+    """执行全部内置原生入口的正向与失败/取消/边界验收。"""
     entries_out: list[dict[str, Any]] = []
 
     def record_view(
@@ -1944,162 +1877,6 @@ def run_views_suite(
                 "negative": neg,
             }
         )
-
-    # --- V01: native worktree chip (sidebar/projects) ---
-    def v01_pos() -> dict[str, Any]:
-        # 遵循 c9e681b7 极简主窗设计（worktree_topbar_visual_test.go:95-97 明确禁止主窗输入框挂载工作区顶条）：
-        # 1) 在真实主窗通过 env-toggle 核验活跃工作树 env-git-branch（plume/session-e2e00001）与侧栏工作树会话行；
-        # 2) 子进程运行真渲染单测 TestWorktreeTopbarVisualParity，实测 V01 BuildChip 点击菜单、暗黑切换与建树失败清错。
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
-        sidebar_row = ui_h.wait_for(
-            "V01 sidebar pinned session row",
-            5.0,
-            lambda: ui_h.find(keys=("pin-e2e-views-main-001-btn",))
-            or ui_h.find(contains=("E2E 27视图总控主会话",)),
-        )
-
-        def _find_env_branch_node() -> Optional[dict[str, Any]]:
-            for n in ui_h.nodes():
-                k = str(n.get("key") or "")
-                b = n.get("bounds") or {}
-                hay = " ".join(str(n.get(f) or "") for f in ("label", "text", "value", "tooltip"))
-                if k == "env-git-branch":
-                    return n
-                # env-git-branch 为只读文本行（无交互角色），MyGo 自动化树直接暴露右侧环境卡内分支文本节点。
-                if "plume/session-e2e00001" in hay and float(b.get("x", 0)) >= 650:
-                    return n
-            return None
-
-        env_branch = _find_env_branch_node()
-        if env_branch is None:
-            env_toggle = ui_h.wait_for("V01 env-toggle button", 5.0, lambda: ui_h.find(keys=("env-toggle",)))
-            ui_h.click(env_toggle)
-            ui_h.tick_animation(0.35)
-            env_branch = ui_h.wait_for("V01 worktree branch in env card", 6.0, _find_env_branch_node)
-
-        branch_text = " ".join(
-            str(env_branch.get(f) or "") for f in ("label", "text", "value", "tooltip")
-        ).strip()
-        if "plume/session-e2e00001" not in branch_text:
-            raise AssertionError(f"V01 expected worktree branch plume/session-e2e00001, got {branch_text!r}")
-
-        go_env = os.environ.copy()
-        go_env["GOWORK"] = "off"
-        go_env.setdefault("GOMAXPROCS", "4")
-        parity = subprocess.run(
-            [
-                "go",
-                "test",
-                "-trimpath=false",
-                "-count=1",
-                "-run",
-                "^TestWorktreeTopbarVisualParity$",
-                "./internal/app/shell",
-            ],
-            cwd=str(REPO_ROOT),
-            env=go_env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if parity.returncode != 0 or "ok" not in parity.stdout:
-            raise AssertionError(
-                f"TestWorktreeTopbarVisualParity failed (rc={parity.returncode}):\n{parity.stdout}\n{parity.stderr}"
-            )
-        return {
-            "env_git_branch_text": branch_text,
-            "sidebar_session_row_visible": sidebar_row is not None,
-            "worktree_topbar_visual_parity_passed": True,
-            "design_scope_note": (
-                "Per c9e681b7 (internal/app/shell/worktree_topbar_visual_test.go:95-97), "
-                "the minimal two-column main window intentionally does not mount BuildComposerWorkspaceBar above the composer; "
-                "live main window verifies active worktree via env-toggle (env-git-branch) & sidebar GitFork mark, "
-                "and V01 BuildChip popover/dark/create-failure parity is verified via real-render TestWorktreeTopbarVisualParity."
-            ),
-        }
-
-    def v01_neg() -> dict[str, Any]:
-        # 切到存在工作树建树错误的对端会话，确认右侧环境卡不串显主会话活跃工作树分支，并收起环境卡避免遮挡后续用例。
-        ui_h.go_home_and_select_session("E2E 对端会话目标")
-        ui_h.tick_animation(0.25)
-        leaked_main_wt = any(
-            "plume/session-e2e00001" in " ".join(str(n.get(f) or "") for f in ("label", "text", "value"))
-            and float((n.get("bounds") or {}).get("x", 0)) >= 650
-            for n in ui_h.nodes()
-        )
-        if leaked_main_wt:
-            raise AssertionError("active worktree branch leaked onto peer session env card")
-        env_toggle = ui_h.wait_for("V01 env-toggle button for close", 5.0, lambda: ui_h.find(keys=("env-toggle",)))
-        if (
-            "expanded" in (env_toggle.get("states") or [])
-            or ui_h.find(labels=("概览", "Overview")) is not None
-        ):
-            ui_h.click(env_toggle)
-            ui_h.tick_animation(0.30)
-        ui_h.wait_for("V01 env card closed", 5.0, lambda: ui_h.find(labels=("概览", "Overview")) is None)
-        return {
-            "peer_session_isolated_from_main_worktree": True,
-            "env_card_closed_cleanly": True,
-        }
-
-    record_view("V01", "active worktree env-card & BuildChip visual parity", v01_pos, "peer session isolation & env card close", v01_neg)
-
-    # --- V02: native worktree settings (settings/dialog/worktree) ---
-    def v02_pos() -> dict[str, Any]:
-        ui_h.open_settings_section(("工作树", "Worktrees", "Worktree"), nav_key="snav-worktree")
-        ctrl = ui_h.wait_for(
-            "V02 worktree settings controls",
-            5.0,
-            lambda: ui_h.find(keys=("wt-cfg-clean-now", "wt-settings-refresh", "wt-cfg-fetch-switch")),
-        )
-        row = ui_h.wait_for(
-            "V02 managed worktree row",
-            6.0,
-            lambda: ui_h.find(
-                key_prefixes=("wt-row-reveal-", "wt-row-del-"),
-                contains=("plume/session-e2e00001", "E2E Synthetic Repo"),
-            ),
-        )
-        return {"root_mounted": True, "control_key": ctrl.get("key"), "managed_row_visible": row is not None}
-
-    def v02_neg() -> dict[str, Any]:
-        # 点击移除/清理触发确认框后按取消，强制断言确认框弹出、取消关闭且记录未被误删。
-        trigger = ui_h.wait_for(
-            "V02 worktree destructive trigger",
-            5.0,
-            lambda: ui_h.find(key_prefixes=("wt-row-del-",))
-            or ui_h.find(keys=("wt-cfg-clean-now",))
-            or ui_h.find(labels=("移除", "清理", "Remove", "Clean", "Clean now", "Delete worktree")),
-        )
-        ui_h.click(trigger)
-        ui_h.tick_animation(0.25)
-        ui_h.wait_for(
-            "V02 destructive confirm dialog",
-            5.0,
-            lambda: ui_h.find(key_prefixes=("wt-settings-del-dlg-",))
-            or ui_h.find(keys=("wt-settings-clean-dlg",)),
-        )
-        cancel_btn = ui_h.wait_for("V02 confirm cancel button", 5.0, lambda: ui_h.find(labels=("取消", "Cancel")))
-        ui_h.click(cancel_btn)
-        ui_h.tick_animation(0.25)
-        ui_h.wait_for(
-            "V02 confirm dialog closed after cancel",
-            5.0,
-            lambda: ui_h.find(key_prefixes=("wt-settings-del-dlg-",)) is None
-            and ui_h.find(keys=("wt-settings-clean-dlg",)) is None,
-        )
-        still_present = ui_h.find(keys=("wt-cfg-clean-now", "wt-settings-refresh")) is not None
-        if not still_present:
-            raise AssertionError("V02 worktree settings controls disappeared after cancelling confirm")
-        ui_h.close_settings()
-        unmounted = ui_h.wait_for("V02 worktree settings unmounted", 5.0, lambda: ui_h.find(keys=("wt-cfg-clean-now",)) is None)
-        return {
-            "confirm_cancelled": True,
-            "settings_intact": still_present,
-            "unmounted": bool(unmounted),
-        }
-
-    record_view("V02", "worktree settings list & config", v02_pos, "cancel destructive confirm & unmount", v02_neg)
 
     # --- V06: collab/spawnsession request_card (通过隔离本地 Mock LLM 真实触发) ---
     def v06_pos() -> dict[str, Any]:
@@ -2149,7 +1926,7 @@ def run_views_suite(
 
     # --- V07: collab/spawnsession tool_card ---
     def v07_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
         prop = ui_h.find_in_chat("V07 spawn proposal card", contains=("E2E 待确认提案",))
         started = ui_h.find_in_chat("V07 spawn started link", contains=("E2E 派生关联子会话",))
         return {
@@ -2192,7 +1969,7 @@ def run_views_suite(
         bar = ui_h.wait_for(
             "V08 spawn-composer-above bar",
             6.0,
-            lambda: ui_h.find(key_contains=("spawn-comp", "spawn-link"), contains=("派生", "关联", "返回", "Origin", "主会话", "E2E 27视图总控主会话")),
+            lambda: ui_h.find(key_contains=("spawn-comp", "spawn-link"), contains=("派生", "关联", "返回", "Origin", "主会话", MAIN_SESSION_TITLE)),
         )
         return {"composer_above_mounted": True, "label": bar.get("label")}
 
@@ -2209,7 +1986,7 @@ def run_views_suite(
 
     # --- V09: collab/sidechat panel ---
     def v09_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
         ui_h.launch_panel_from_start(("侧边聊天", "Side Chat"), slot_key_contains="plume.side-chat")
         panel = ui_h.wait_for(
             "V09 sidechat panel",
@@ -2250,7 +2027,7 @@ def run_views_suite(
 
     # --- V10: collab/sidechat tool_card ---
     def v10_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
         card = ui_h.find_in_chat("V10 dispatch-task-card", contains=("E2E 派单任务", "整理测试覆盖矩阵"))
         return {"dispatch_card_visible": True, "label": card.get("label")}
 
@@ -2303,7 +2080,7 @@ def run_views_suite(
 
     # --- V12: collab/subagents panel ---
     def v12_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
         ui_h.launch_panel_from_start(("子智能体", "Subagents"), slot_key_contains="plume.subagents")
         panel = ui_h.wait_for("V12 subagents panel", 6.0, lambda: ui_h.find(key_contains=("subagents-panel",)))
         return {"subagents_panel_key": panel.get("key"), "mounted": True}
@@ -2324,7 +2101,7 @@ def run_views_suite(
 
     # --- V13: collab/subagents tool_card ---
     def v13_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
         local_card = ui_h.find_in_chat("V13 local subagent task card", contains=("本地子会话巡检",))
         return {"local_task_card_visible": True, "label": local_card.get("label")}
 
@@ -2422,7 +2199,7 @@ def run_views_suite(
 
     # --- V18: ops/image tool_card ---
     def v18_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
         # 遵循 ops/image/card.go:389（c046ae004 改版后单图完成态不渲染文字标题，挂载 imggen-open-* 可点击大图框）
         card = ui_h.find_in_chat(
             "V18 image tool card (imggen-open-*)",
@@ -2466,213 +2243,40 @@ def run_views_suite(
 
     record_view("V18", "image tool card render", v18_pos, "image tool card structured error display", v18_neg)
 
-    # --- V21: web/preview tool_card ---
-    def v21_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
-        card = ui_h.find_in_chat(
-            "V21 preview-card",
-            key_contains=("preview-card-",),
-            contains=("E2E 交互调参预览制品",),
-        )
-        return {"preview_card_key": card.get("key"), "preview_card_visible": True}
+    # V21–V24（web/preview 与 web/browser）已收归原生面板/卡片/设置模块，不再纳入内置插件视图绑定表。
 
-    def v21_neg() -> dict[str, Any]:
-        chk_fail = ui_h.find_in_chat(
-            "V21 preview check-failed diagnostic card",
-            key_contains=("tc-preview-chkfail",),
-            contains=("E2E 预检报错诊断卡", "syntheticBrokenSymbol"),
-        )
-        return {
-            "check_failed_card_visible": chk_fail is not None,
-            "check_failed_key": chk_fail.get("key"),
-            "webview_count": ui_h.webview_count(),
-        }
+    # --- V26: collab/bots 拍档主页 ---
+    def v26_pos() -> dict[str, Any]:
+        ui_h.open_rail_page(("拍档", "Partners"), slot_key_contains="plume.bots")
+        new_bot = ui_h.wait_for("V26 new partner", 5.0, lambda: ui_h.find(keys=("bots-empty-new",)))
+        ui_h.click(new_bot)
+        name = ui_h.wait_for("V26 partner name", 5.0, lambda: ui_h.find(keys=("bots-newbot-name",)))
+        return {"dialog_open": name is not None}
 
-    record_view("V21", "preview published tool card render", v21_pos, "preview check-failed diagnostic card", v21_neg)
+    def v26_neg() -> dict[str, Any]:
+        cancel = ui_h.wait_for("V26 cancel", 5.0, lambda: ui_h.find(keys=("bots-newbot-cancel",)))
+        ui_h.click(cancel)
+        ui_h.tick_animation()
+        ui_h.wait_for("V26 dialog closed", 5.0, lambda: ui_h.find(keys=("bots-newbot-name",)) is None)
+        return {"empty_state_preserved": ui_h.find(keys=("bots-empty-new",)) is not None}
 
-    # --- V22: web/preview panel ---
-    def v22_pos() -> dict[str, Any]:
-        move_btn = ui_h.find_in_chat("V22 move-to-panel button", key_contains=("-move-panel",))
-        ui_h.click(move_btn)
-        ui_h.tick_animation(0.45)
-        panel = ui_h.wait_for("V22 preview-panel", 6.0, lambda: ui_h.find(key_contains=("preview-panel-",)))
-        return {"preview_panel_key": panel.get("key"), "mounted": True}
+    record_view("V26", "open new partner dialog", v26_pos, "cancel without creating a partner", v26_neg)
 
-    def v22_neg() -> dict[str, Any]:
-        ret_btn = ui_h.wait_for(
-            "V22 preview panel return button",
-            5.0,
-            lambda: next(
-                (
-                    n
-                    for n in ui_h.nodes()
-                    if str(n.get("key") or "").startswith("preview-panel-")
-                    and str(n.get("key") or "").endswith("-return")
-                ),
-                None,
-            )
-            or ui_h.find(key_contains=("-return",), labels=("返回对话流", "Return to chat")),
-        )
-        ui_h.click(ret_btn)
-        ui_h.tick_animation(0.30)
-        ui_h.wait_for(
-            "V22 preview panel returned to empty state",
-            6.0,
-            lambda: ui_h.find(key_contains=("-empty",)) is not None
-            or ui_h.find(key_contains=("-moved",)) is None,
-        )
-        ui_h.go_home_and_select_session("E2E 干净隔离空白会话")
-        toggle = ui_h.find(keys=("panel-toggle",))
-        if toggle is not None and ui_h.find(keys=("panel-tabs-scroll",)) is not None:
-            ui_h.click(toggle)
-            ui_h.tick_animation(0.35)
-        return {"returned_and_empty_clean": True}
+    # --- V27: collab/bots 拍档侧栏 ---
+    def v27_pos() -> dict[str, Any]:
+        search = ui_h.wait_for("V27 sidebar search", 5.0, lambda: ui_h.find(keys=("bots-search-in",)))
+        ui_h.set_text(search, "e2e-no-match")
+        clear = ui_h.wait_for("V27 clear search", 5.0, lambda: ui_h.find(keys=("bots-search-clr",)))
+        ui_h.click(clear)
+        cleared = ui_h.wait_for("V27 search cleared", 5.0, lambda: ui_h.find(keys=("bots-search-clr",)) is None)
+        return {"search_cleared": cleared}
 
-    record_view("V22", "preview panel mount from card handoff", v22_pos, "preview return to chat & empty state", v22_neg)
+    def v27_neg() -> dict[str, Any]:
+        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
+        gone = ui_h.wait_for("V27 sidebar unmounted", 5.0, lambda: ui_h.find(keys=("bots-search-in", "bots-new-btn")) is None)
+        return {"sidebar_unmounted": gone}
 
-    # --- V23: web/browser panel ---
-    def v23_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 干净隔离空白会话")
-        ui_h.launch_panel_from_start(("浏览器", "Browser"), slot_key_contains="plume.browser")
-        addr = ui_h.wait_for("V23 browser address input", 6.0, lambda: ui_h.find(key_contains=("-addr-in",)))
-        ui_h.set_text(addr, f"{services.origin_a}/", submit_enter=True)
-        ui_h.wait_for("Origin A HTTP hit", 8.0, lambda: services.audit.count("origin_a", "/") >= 1)
-        return {"origin_a_hits": services.audit.count("origin_a"), "webview_count": ui_h.webview_count(), "loaded": True}
-
-    def v23_neg() -> dict[str, Any]:
-        addr = ui_h.wait_for("V23 browser address input (neg)", 5.0, lambda: ui_h.find(key_contains=("-addr-in",)))
-        before_a = services.audit.count("origin_a")
-        ui_h.set_text(addr, "javascript:alert(1)", submit_enter=True)
-        err = ui_h.wait_for("V23 blocked scheme error bar", 5.0, lambda: ui_h.find(key_contains=("-err",)))
-        dismiss = ui_h.wait_for("V23 error banner dismiss button", 5.0, lambda: ui_h.find(key_contains=("-err-dismiss",)))
-        ui_h.click(dismiss)
-        # 收尾关闭浏览器标签与右侧栏，避免活体 WebView 残留污染后续非网页视图（V24/V25/matrix）的 WebView=0 断言。
-        for _ in range(6):
-            close_tab = ui_h.find(key_contains=("-tab-close-",))
-            if close_tab is None:
-                break
-            ui_h.click(close_tab)
-        panel_close = ui_h.find(key_contains=("panel-tab-close-",))
-        if panel_close is not None:
-            ui_h.click(panel_close)
-            ui_h.tick_animation(0.25)
-        toggle = ui_h.find(keys=("panel-toggle",))
-        if toggle is not None and ui_h.find(keys=("panel-tabs-scroll",)) is not None:
-            ui_h.click(toggle)
-            ui_h.tick_animation(0.35)
-        ui_h.wait_for("V23 browser cleanup webview_count == 0", 5.0, lambda: ui_h.webview_count() == 0)
-        if services.audit.count("origin_a") != before_a:
-            raise AssertionError("V23 blocked javascript: scheme unexpectedly triggered HTTP request")
-        return {
-            "blocked_scheme_banner": err is not None,
-            "no_extra_http_hit": True,
-            "cleanup_webview_count": ui_h.webview_count(),
-            "cleanup_webview_zero": ui_h.webview_count() == 0,
-        }
-
-    record_view("V23", "browser panel real Origin A load", v23_pos, "browser blocked javascript: scheme error bar", v23_neg)
-
-    # --- V24: web/browser native_settings ---
-    def v24_pos() -> dict[str, Any]:
-        ui_h.open_settings_section(("浏览器", "Browser"), nav_key="snav-browser")
-        ctrl = ui_h.wait_for(
-            "V24 browser settings controls",
-            5.0,
-            lambda: ui_h.find(keys=("browser-set-default-open", "browser-bm-url-in", "browser-bm-add-btn")),
-        )
-        bm_url = ui_h.wait_for("V24 browser bookmark url input", 5.0, lambda: ui_h.find(keys=("browser-bm-url-in",)))
-        add_btn = ui_h.wait_for(
-            "V24 browser bookmark add button",
-            5.0,
-            lambda: ui_h.find(keys=("browser-bm-add-btn",)) or ui_h.find(labels=("添加", "Add", "Bookmark this page")),
-        )
-        ui_h.set_text(bm_url, f"{services.origin_a}/", submit_enter=False)
-        ui_h.click(add_btn)
-        bm_row = ui_h.wait_for(
-            "V24 added bookmark row visible",
-            6.0,
-            lambda: ui_h.find(key_prefixes=("browser-set-bm-", "browser-bm-open-"))
-            or ui_h.find(contains=(f"{services.origin_a}",)),
-        )
-        return {"browser_settings_mounted": ctrl is not None, "bookmark_added": bm_row is not None}
-
-    def v24_neg() -> dict[str, Any]:
-        bm_url = ui_h.wait_for("V24 browser bookmark url input (neg)", 5.0, lambda: ui_h.find(keys=("browser-bm-url-in",)))
-        add_btn = ui_h.wait_for("V24 browser bookmark add button (neg)", 5.0, lambda: ui_h.find(keys=("browser-bm-add-btn",)))
-        before_bm_count = len(ui_h.find_all(key_prefixes=("browser-bm-open-",)))
-        ui_h.set_text(bm_url, "javascript:void(0)", submit_enter=False)
-        ui_h.click(add_btn)
-        err_node = ui_h.wait_for(
-            "V24 invalid bookmark scheme error message",
-            5.0,
-            lambda: ui_h.find(contains=("请输入合法的 http:// 或 https://", "valid http://")),
-        )
-        after_bm_rows = ui_h.find_all(key_prefixes=("browser-bm-open-",))
-        if len(after_bm_rows) != before_bm_count:
-            raise AssertionError(
-                f"V24 invalid javascript: bookmark changed row count: {before_bm_count} -> {len(after_bm_rows)}"
-            )
-        for row in after_bm_rows:
-            row_text = f"{row.get('label') or ''} {row.get('text') or ''}".lower()
-            if "javascript:void(0)" in row_text:
-                raise AssertionError(f"V24 invalid javascript: bookmark was unexpectedly saved: {row}")
-        ui_h.close_settings()
-        unmounted = ui_h.wait_for(
-            "V24 browser settings unmounted",
-            5.0,
-            lambda: ui_h.find(keys=("browser-set-default-open", "browser-bm-url-in")) is None,
-        )
-        return {
-            "invalid_bookmark_error_shown": err_node is not None,
-            "bookmark_count_unchanged": len(after_bm_rows) == before_bm_count,
-            "invalid_bookmark_rejected_and_closed": bool(unmounted),
-        }
-
-    record_view("V24", "browser settings bookmark & toggle", v24_pos, "browser invalid bookmark scheme & close", v24_neg)
-
-    # --- V25: native usage settings (settings/dialog/usage) ---
-    def v25_pos() -> dict[str, Any]:
-        ui_h.open_settings_section(("使用统计", "用量", "Usage"), nav_key="snav-usage")
-        ui_h.wait_for(
-            "V25 usage settings controls",
-            5.0,
-            lambda: ui_h.find(keys=("usage-refresh-btn", "usage-export-csv-btn", "usage-search-input")),
-        )
-        kpis = ui_h.wait_for(
-            "V25 usage KPIs loaded",
-            6.0,
-            lambda: ui_h.find_all(key_prefixes=("usage-kpi-",)) or None,
-        )
-        prov_btn = ui_h.wait_for("V25 usage provider filter button", 5.0, lambda: ui_h.find(keys=("usage-provider-btn",)))
-        ui_h.click(prov_btn)
-        ui_h.cli.key("Escape", window=ui_h.main_wid)
-        ui_h.settle()
-        return {"kpi_count": len(kpis), "spend_loaded": len(kpis) > 0}
-
-    def v25_neg() -> dict[str, Any]:
-        search = ui_h.wait_for("V25 usage search input", 5.0, lambda: ui_h.find(keys=("usage-search-input",)))
-        ui_h.set_text(search, "__no_matching_model_xyz__")
-        export_disabled = ui_h.wait_for(
-            "V25 usage export CSV button disabled on empty search",
-            6.0,
-            lambda: (
-                (btn := ui_h.find(keys=("usage-export-csv-btn",))) is not None
-                and "disabled" in (btn.get("states") or [])
-            ),
-        )
-        ui_h.set_text(search, "")
-        ui_h.close_settings()
-        unmounted = ui_h.wait_for(
-            "V25 usage settings unmounted",
-            5.0,
-            lambda: ui_h.find(keys=("usage-refresh-btn", "usage-export-csv-btn")) is None,
-        )
-        return {
-            "empty_search_disables_export": bool(export_disabled),
-            "unmounted": bool(unmounted),
-        }
-
-    record_view("V25", "usage KPIs, spend ledger & provider filter", v25_pos, "unmatched search empty state & disabled export", v25_neg)
+    record_view("V27", "search and clear partner sidebar", v27_pos, "leave partner sidebar", v27_neg)
 
     passed_cnt = sum(1 for e in entries_out if e["status"] == "PASS")
     return {
@@ -2730,7 +2334,7 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
     # 2. 紧凑与宽布局适配（不触碰用户全局目录，通过真实侧栏+右侧面板开合与宽窄对话区切换校验越界/截断）
     def test_layout_compact_wide() -> dict[str, Any]:
         ui_h.close_settings()
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
         f_wide = ui_h.snap("matrix_layout_wide")
         nodes_wide = ui_h.nodes()
 
@@ -2810,7 +2414,7 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
         en_btn = ui_h.wait_for("English button", 5.0, lambda: ui_h.find(labels=("English",)))
         ui_h.click(en_btn)
         ui_h.wait_for("en nav visible", 5.0, lambda: ui_h.find(labels=("Appearance",)))
-        # 验证内置原生视图（Usage）文案同步切到英文。
+        # 验证使用统计设置页文案同步切到英文。
         ui_h.open_settings_section(("Usage",), nav_key="snav-usage")
         en_refresh = ui_h.wait_for("Usage English refresh button", 5.0, lambda: ui_h.find(keys=("usage-refresh-btn",)))
         en_usage_ok = str(en_refresh.get("label") or "").strip() == "Refresh"
@@ -2867,8 +2471,8 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
         if "草稿前缀" not in val_after or "预编辑片段" not in val_after:
             raise AssertionError(f"T07 composer draft/insertText value mismatch: got {val_after!r}")
 
-        # V015：清空草稿前跨会话切换再切回，核对另一会话零串稿、原会话完整恢复且仅保留一份。
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        # 清空草稿前跨会话切换再切回，核对另一会话零串稿、原会话完整恢复且仅保留一份。
+        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
         other_comp = _locate_composer("T07 composer input on main session for draft isolation")
         other_val = str(other_comp.get("value") or "")
         if "草稿前缀" in other_val or "预编辑片段" in other_val:
@@ -3488,7 +3092,7 @@ def run_preview_suite(
             con.close()
 
     def step_card_to_panel() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
         poster = ui_h.find_in_chat("V21 preview poster/activate area", key_contains=("-poster",))
         ui_h.click(poster)
         ui_h.tick_animation(0.30)
@@ -3635,7 +3239,7 @@ def run_preview_suite(
             6.0,
             lambda: cnt if (cnt := _count_session_records_matching(send_marker)) >= 1 else None,
         )
-        # V016：按 session_id 聚合顶层 role=user 且含发送标记的记录增量，并短暂静置复查确保无重复写入。
+        # 按 session_id 聚合顶层 role=user 且含发送标记的记录增量，并短暂静置复查确保无重复写入。
         user_counts_after = _count_user_records_by_session(db_path, send_marker)
         ui_h.tick_animation(0.25)
         ui_h.wait_agent_idle()
@@ -3835,7 +3439,7 @@ def render_summary_md(report: dict[str, Any]) -> str:
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(
-        description="Plume 27 个内置原生视图与真实双来源浏览器/预览零干扰后台 E2E 验收脚本（T07–T09）"
+        description="Plume 内置原生视图与真实双来源浏览器/预览零干扰后台 E2E 验收脚本（T07–T09）"
     )
     ap.add_argument(
         "--suite",
@@ -3931,7 +3535,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             else:
                 want = ("views", "matrix", "browser", "preview") if args.suite == "all" else (args.suite,)
                 if "views" in want:
-                    report["suites"]["views"] = run_views_suite(ui_h, fixtures, services, home_dir)
+                    report["suites"]["views"] = run_views_suite(ui_h, services)
                 if "matrix" in want:
                     report["suites"]["matrix"] = run_matrix_suite(ui_h, home_dir)
                 if "browser" in want:

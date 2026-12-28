@@ -101,7 +101,7 @@ func main() {
 	srv, _ := %s.NewServer(pluginapi.Identity{
 		ID:      "%s",
 		Version: "2.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -363,21 +363,21 @@ func (h *collabTriadHarness) hasSyncedQueueID(queueItemID string) bool {
 func (h *collabTriadHarness) registerBuiltinCollabTriad(t *testing.T) {
 	t.Helper()
 	spawnM, spawnRun := spawnsession.ContractSpec(pluginapi.Identity{
-		ID: spawnsession.PluginID, Version: "1.0.0", API: pluginapi.V2_13Range,
+		ID: spawnsession.PluginID, Version: "1.0.0", API: pluginapi.V2_14Range,
 	})
 	e2eMust(t, h.rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest: spawnM, RunStream: spawnRun,
 	}), "register builtin plume.spawn-session@1.0.0")
 
 	sideM, sideRun := sidechat.ContractSpec(pluginapi.Identity{
-		ID: sidechat.PluginID, Version: "1.0.0", API: pluginapi.V2_13Range,
+		ID: sidechat.PluginID, Version: "1.0.0", API: pluginapi.V2_14Range,
 	})
 	e2eMust(t, h.rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest: sideM, RunStream: sideRun,
 	}), "register builtin plume.side-chat@1.0.0")
 
 	subM, subRun := subagents.ContractSpec(pluginapi.Identity{
-		ID: subagents.PluginID, Version: "1.0.0", API: pluginapi.V2_13Range,
+		ID: subagents.PluginID, Version: "1.0.0", API: pluginapi.V2_14Range,
 	})
 	e2eMust(t, h.rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest: subM, RunStream: subRun,
@@ -393,14 +393,14 @@ func installCollabTriadMarketPackages(
 ) {
 	t.Helper()
 	_, rawSpawnM := spawnsession.NewServer(pluginapi.Identity{
-		ID: spawnsession.PluginID, Version: version, API: pluginapi.V2_13Range,
+		ID: spawnsession.PluginID, Version: version, API: pluginapi.V2_14Range,
 	})
 	assertExternalEmptyMountableRejected(t, rawSpawnM)
 	spawnM, spawnUI := attachPortableStubHTMLSlots(rawSpawnM)
 	installOfficialSignedPlumePlugin(t, pluginsDir, spawnM, bins.spawn.bytes, bins.spawn.sha, spawnUI, keyID, priv)
 
 	_, rawSideM := sidechat.NewServer(pluginapi.Identity{
-		ID: sidechat.PluginID, Version: version, API: pluginapi.V2_13Range,
+		ID: sidechat.PluginID, Version: version, API: pluginapi.V2_14Range,
 	})
 	var sideMulti bool
 	for _, sl := range rawSideM.UISlots {
@@ -416,7 +416,7 @@ func installCollabTriadMarketPackages(
 	installOfficialSignedPlumePlugin(t, pluginsDir, sideM, bins.side.bytes, bins.side.sha, sideUI, keyID, priv)
 
 	_, rawSubM := subagents.NewServer(pluginapi.Identity{
-		ID: subagents.PluginID, Version: version, API: pluginapi.V2_13Range,
+		ID: subagents.PluginID, Version: version, API: pluginapi.V2_14Range,
 	})
 	assertExternalEmptyMountableRejected(t, rawSubM)
 	subM, subUI := attachPortableStubHTMLSlots(rawSubM)
@@ -1023,7 +1023,7 @@ func TestPortabilityCollab(t *testing.T) {
 	// 4. 安全对抗：第三方未授权密钥（AllowReservedPlume=false）签名 v3.0.0 冒充三大保留插件及伪造保留命名空间均严格拒载、零进程启动。
 	installCollabTriadMarketPackages(t, h.pluginsDir, bins, "3.0.0", collabTriadThirdPartyKeyID, thirdPartyPriv)
 	_, spoofManifest := spawnsession.NewServer(pluginapi.Identity{
-		ID: collabTriadSpoofID, Version: "3.0.0", API: pluginapi.V2_13Range,
+		ID: collabTriadSpoofID, Version: "3.0.0", API: pluginapi.V2_14Range,
 	})
 	spoofManifest, spoofUI := attachPortableStubHTMLSlots(spoofManifest)
 	installOfficialSignedPlumePlugin(t, h.pluginsDir, spoofManifest, bins.spawn.bytes, bins.spawn.sha, spoofUI, collabTriadThirdPartyKeyID, thirdPartyPriv)

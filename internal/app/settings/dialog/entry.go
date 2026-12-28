@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/settings/appearance"
 	commandsview "plume/internal/app/settings/commands"
+	browserset "plume/internal/app/settings/dialog/browser"
 	"plume/internal/app/settings/dialog/defaultmodels"
 	memset "plume/internal/app/settings/dialog/memory"
 	motionview "plume/internal/app/settings/dialog/motion"
@@ -53,12 +54,13 @@ type PluginSlotsHost struct {
 
 // Host 定义设置弹窗主容器与常规/归档/扩展子页所需的跨大域回调契约。
 type Host struct {
-	Appearance *appearance.Host
-	Models     *models.Host
-	Providers  *setproviders.Host
-	Storage    *storage.Host
-	Plugins    *PluginSlotsHost
-	Worktree   *wt.Coordinator
+	Appearance      *appearance.Host
+	Models          *models.Host
+	Providers       *setproviders.Host
+	Storage         *storage.Host
+	Plugins         *PluginSlotsHost
+	Worktree        *wt.Coordinator
+	BrowserSettings browserset.Host
 
 	ActiveWorktreeSessionIDs      func(ctx context.Context) map[string]bool
 	ChangeLocale                  func(tag string)
@@ -93,6 +95,7 @@ type Host struct {
 	memory                  *memset.State
 	usage                   *usageset.State
 	worktree                *worktreeset.State
+	browser                 *browserset.State
 	pluginsView             *pluginsview.State
 	streaming               *streamview.State
 	motion                  *motionview.State
@@ -175,6 +178,16 @@ func (h *Host) worktreeState() *worktreeset.State {
 		h.worktree = worktreeset.NewState()
 	}
 	return h.worktree
+}
+
+func (h *Host) browserState() *browserset.State {
+	if h == nil {
+		return browserset.NewState()
+	}
+	if h.browser == nil {
+		h.browser = browserset.NewState()
+	}
+	return h.browser
 }
 
 func (h *Host) pluginsState() *pluginsview.State {

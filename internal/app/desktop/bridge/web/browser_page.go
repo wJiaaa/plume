@@ -247,6 +247,11 @@ func (p *browserPage) activePage() *mygo.Page {
 	return p.wv.Page()
 }
 
+func isBlankOrUncommittedURL(raw string) bool {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	return low == "" || low == "about:blank" || low == "about:srcdoc"
+}
+
 func (p *browserPage) handleDidNavigate(rawURL string, back, fwd bool) {
 	if p == nil || p.closed.Load() {
 		return
@@ -477,7 +482,7 @@ func (p *browserPage) SyncAgentLock(st AgentLockState) {
 }
 
 func (p *browserPage) pushLockOverlayAsync(st AgentLockState) {
-	if p.activePage() == nil {
+	if p.IsClosed() {
 		return
 	}
 	raw, err := json.Marshal(st)

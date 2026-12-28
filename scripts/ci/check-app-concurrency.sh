@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
-# 基于 Go AST 检查 internal/app/** 架构与并发所有权红线（8 条硬规则，零盲区）：
+# 基于 Go AST 与 go/types 检查 internal/app/** 的 8 条架构与并发所有权红线。
 #   1. 禁止包级 UI 指针键（含 import 别名、命名 map 类型与嵌套结构体包装键）外挂 map，
 #      及任意位置 map[*state.App/frame.Controller/Registry]（不误报包级函数值内的局部 map）；
 #   2. 覆盖全 internal/app/**（含 state 与 shell 子包）严禁白名单外私加 sync.Mutex/RWMutex
 #      （含类型别名、多字段同声明、new(sync.Mutex)）、严禁 uiMu/prefsMu/syncersMu 或新增包级锁；
 #   3. 独立拦截 sync.Cond 值/指针声明与 sync.NewCond 调用（须用 internal/infra/storage/actor）；
 #   4. 后台 go func / Spawn / AfterFunc 沿实际调用链追踪局部闭包、同包函数与方法接收者，
-#      严禁在受控 UI 调度器回调外越界读写 *state.App / *state.SessionView 等 UI 字段或调 Prefs().Load/Save；
-#   5. 强制校验关键包、state.App 及六项受保护核心字段（CurrentID / Sessions / Views / Draft / History / HistoryIdx）命中：
-#      禁止匿名嵌入与回添 Bus，禁止五大垂直业务域生产结构体持有 state.App / *state.App，
-#      将 CurrentID / Sessions / Views / Draft / History / HistoryIdx 生产写入收敛至 state 授权原语（含别名、子切片、标准库原地操作与同包回调/辅助追踪），
-#      将 ReplaceSessionList 生产调用与方法值严格限制于 shell.Run 与 sessionctl.(*Controller).ReloadSessions，
-#      并对 state.App 新增共享字段输出非阻断 WARN [APP_FIELD] 提醒；
+#      禁止在受控调度外访问主线程 UI 状态和响应式句柄、调用 SessionActions 或 Prefs().Load/Save；
+#   5. 校验 state.App 与 state.Runtime 定义，禁止 App 匿名嵌入、回添 Bus 或持久化根持有 ui.Memo。
+#      CurrentID / Sessions / Views 导出只读，draft / history / historyIdx 保持私有，生产写入仅限授权入口。
+#      ReplaceSessionList 仅允许在 shell.Run 与 sessionctl.(*Controller).ReloadSessions 中直接调用，禁止取方法值或方法表达式。
+#      对 state.App 新增字段另发非阻断提醒 WARN [APP_FIELD]；
 #   6. 生产与测试严禁回添 ensureBus / EnsureCollabRuntime / RenderPopout；
-#   7. 严禁回添 shell/compat_*_test.go、compat_bridge_* / compat_state_* 文件及 shell/*_test.go 裸 &app{}；
+#   7. 严禁回添 shell/compat_*_test.go、compat_bridge_* / compat_state_* 文件及 shell 测试中的 &app{} 或 new(app)；
 #   8. 按变量对象/作用域与控制流逐调用点校验 DispatchFn() 判空，禁止直接 DispatchFn()() 或以 HasDispatch/同名遮蔽掩盖。
 #
 # 环境变量：

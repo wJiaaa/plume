@@ -113,8 +113,9 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
 
-	if a.sessions == nil || a.turns == nil || a.stage == nil {
-		t.Fatalf("期望 newApp 初始化 sessions/turns/stage 控制器：sessions=%v turns=%v stage=%v", a.sessions != nil, a.turns != nil, a.stage != nil)
+	if a.sessions == nil || a.turns == nil || a.stage == nil || a.webPanelCtrl == nil || a.webTools == nil {
+		t.Fatalf("期望 newApp 初始化 sessions/turns/stage/webPanelCtrl/webTools 控制器：sessions=%v turns=%v stage=%v webPanelCtrl=%v webTools=%v",
+			a.sessions != nil, a.turns != nil, a.stage != nil, a.webPanelCtrl != nil, a.webTools != nil)
 	}
 	if a.sessions.Worktree == nil || a.turns.Worktree != a.sessions.Worktree {
 		t.Fatalf("期望 sessions/turns 共享同一非空 Worktree 协调器实例：sessions=%p turns=%p", a.sessions.Worktree, a.turns.Worktree)

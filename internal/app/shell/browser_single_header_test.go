@@ -18,17 +18,15 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chatcomposer "plume/internal/app/chat/composer"
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webtools "plume/internal/app/desktop/bridge/web/tools"
 	panelframe "plume/internal/app/panel/frame"
-	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
-	browserdomain "plume/internal/plugin/builtin/web/browser"
 )
 
 func dumpShellVisualPNG(t *testing.T, dir, name string, tester *ui.Tester) {
@@ -71,7 +69,7 @@ func TestBrowserOpenPreservesPanelFocusAndCapturesRequestedViewport(t *testing.T
 	allow := func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
-	result := execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{
+	result := execContractTool(t, h, sid, webtools.ToolBrowserOpen, map[string]any{
 		"url": target, "viewport": "mobile",
 	}, allow)
 	if result.IsError {
@@ -96,7 +94,7 @@ func TestBrowserOpenPreservesPanelFocusAndCapturesRequestedViewport(t *testing.T
 		t.Fatal("浏览器缺少已打开的页面")
 	}
 	page.(*e2eFakeBrowserPage).SetCrashed(true)
-	result = execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{"url": target}, allow)
+	result = execContractTool(t, h, sid, webtools.ToolBrowserOpen, map[string]any{"url": target}, allow)
 	if !result.IsError || mgr.AgentLock(sid).Locked {
 		t.Fatalf("读取快照失败应返回工具错误并解锁，实际 isError=%v lock=%+v", result.IsError, mgr.AgentLock(sid))
 	}
@@ -108,17 +106,15 @@ func TestBrowserOmniboxUsesCurrentStartPageSearchEngine(t *testing.T) {
 	sid := seedNamedSession(t, h, "起始页搜索").ID
 	h.app.sessions.OpenSession(sid)
 	waitSessionLoaded(t, h, sid)
-	h.app.web.OpenBrowserPanel(sid)
+	h.app.webPanelCtrl.OpenBrowserPanel(sid)
 	h.settle()
-	deps := webops.NewBrowserStartPageDeps(svc, nil, nil, nil)
+	deps := h.app.buildBrowserStartPageHost()
 	if err := deps.AddSearchEngine("Example", "https://example.com/?q=%s"); err != nil {
 		t.Fatal(err)
 	}
-	surface := h.app.web.PanelSurfaceID(browserdomain.PluginID, browserdomain.PanelSlotID)
 	search := func(want string) {
 		t.Helper()
-		args := json.RawMessage(`{"actionId":"omnibox","text":"plume test"}`)
-		if _, err := invokeWebSurfaceTestRPC(t, h, browserdomain.PluginID, surface, sid, pluginapi.WebSurfaceRPCAction, args); err != nil {
+		if _, err := h.app.webPanelCtrl.OpenURL(context.Background(), sid, "", "plume test", "", false); err != nil {
 			t.Fatal(err)
 		}
 		tabs := svc.BrowserManager().ListTabs(sid)
@@ -128,22 +124,18 @@ func TestBrowserOmniboxUsesCurrentStartPageSearchEngine(t *testing.T) {
 	}
 	search("https://example.com/?q=plume+test")
 	before := svc.BrowserSettings().Get()
-	resp, err := invokeWebSurfaceTestRPC(t, h, browserdomain.PluginID, surface, sid, "browser.settings", json.RawMessage(`{"op":"get"}`))
+	current, err := h.app.settings.dialog.BrowserSettings.LoadSnapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	var current pluginapi.WebBrowserSettingsResponse
-	if err := json.Unmarshal(resp.Result, &current); err != nil {
-		t.Fatal(err)
-	}
 	current.Settings.DefaultZoom = 1.25
-	update := pluginapi.WebBrowserSettingsRequest{Op: "update", Settings: &current.Settings}
-	if _, err := invokeWebSurfaceTestRPC(t, h, browserdomain.PluginID, surface, sid, "browser.settings", mustMarshalJSON(t, update)); err != nil {
+	if _, err := h.app.settings.dialog.BrowserSettings.SaveSettings(context.Background(), current.Settings); err != nil {
 		t.Fatal(err)
 	}
 	after := svc.BrowserSettings().Get()
-	if after.DefaultZoom != 1.25 || after.SearchEngine != before.SearchEngine || after.CustomSearchURL != before.CustomSearchURL {
-		t.Fatalf("修改缩放应保留起始页引擎和自定义地址，实际 %v %q %q", after.DefaultZoom, after.SearchEngine, after.CustomSearchURL)
+	if after.DefaultZoom != 1.25 || after.SearchEngine != before.SearchEngine || len(after.CustomSearchEngines) != len(before.CustomSearchEngines) {
+		t.Fatalf("修改缩放应保留起始页引擎与自定义引擎列表，实际 zoom=%v engine=%q count=%d",
+			after.DefaultZoom, after.SearchEngine, len(after.CustomSearchEngines))
 	}
 	if err := deps.SetSearchEngine("google"); err != nil {
 		t.Fatal(err)
@@ -234,14 +226,14 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 	}
 	h.app.Prefs.SetPanelSession(curSess.ID, state.SavedPanelState{Width: 560})
 	h.app.panelCtrl.ActivateScope(scope)
-	browserKind := h.app.web.PanelSurfaceID(browserdomain.PluginID, browserdomain.PanelSlotID)
+	browserKind := string(state.PanelBrowser)
 	if _, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{
 		Kind: state.PanelFiles, Scope: scope, OpenPanel: true,
 	}); !ok {
 		t.Fatalf("打开项目文件面板失败")
 	}
 	browserRef, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{
-		Kind: state.PanelTabKind(browserKind), Title: mZH.BrowserPanelTitle(), Scope: scope, OpenPanel: true,
+		Kind: state.PanelBrowser, Title: mZH.BrowserPanelTitle(), Scope: scope, OpenPanel: true,
 	})
 	if !ok {
 		t.Fatalf("打开浏览器面板失败")
@@ -469,7 +461,7 @@ func TestBrowserDraftAdoptContextSnapshotAndPoliteReveal(t *testing.T) {
 	}
 	sess := seedNamedSession(t, h, "草稿过继与礼貌揭示")
 	refreshHarnessSessions(t, h)
-	h.app.web.AdoptDraftPanel(sess.ID)
+	h.app.webPanelCtrl.AdoptDraft(sess.ID)
 	h.app.CommitActiveSession(sess.ID)
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sess.ID}
 	h.app.panelCtrl.ActivateScope(scope)
@@ -478,7 +470,7 @@ func TestBrowserDraftAdoptContextSnapshotAndPoliteReveal(t *testing.T) {
 	if !ok || adopted.URL != "https://example.com/draft" {
 		t.Fatalf("草稿浏览器标签过继后应保留原 TabID 与 URL：ok=%v info=%+v", ok, adopted)
 	}
-	snaps := h.app.web.SnapshotBrowserPanelContext(sess.ID)
+	snaps := h.app.webPanelCtrl.SnapshotBrowserPanelContext(sess.ID)
 	if len(snaps) != 1 || snaps[0].TabID != draftTab.Info.ID || snaps[0].URL != "https://example.com/draft" {
 		t.Fatalf("发轮上下文快照应采集过继后的浏览器标签：got=%+v", snaps)
 	}
@@ -490,9 +482,9 @@ func TestBrowserDraftAdoptContextSnapshotAndPoliteReveal(t *testing.T) {
 	if !ok {
 		t.Fatal("打开项目文件面板失败")
 	}
-	h.app.web.RevealBrowserPanelPolite(sess.ID)
+	h.app.webPanelCtrl.RevealBrowserPanelPolite(sess.ID)
 	h.settle()
-	browserKind := state.PanelTabKind(h.app.web.PanelSurfaceID(browserdomain.PluginID, browserdomain.PanelSlotID))
+	browserKind := state.PanelBrowser
 	if act, ok := h.app.panelCtrl.ActiveTab(); !ok || act.ID != filesRef.ID {
 		t.Fatalf("礼貌揭示不得抢占用户正在查看的项目文件面板：active=%+v filesRef=%+v", act, filesRef)
 	}
@@ -504,14 +496,14 @@ func TestBrowserDraftAdoptContextSnapshotAndPoliteReveal(t *testing.T) {
 	// 3. 用户主动关闭浏览器面板标签后记录抑制态：本轮内再次礼貌揭示不得强弹；新回合开始后解除抑制。
 	h.app.panelCtrl.Close(browserIDs[0], true)
 	h.settle()
-	h.app.web.RevealBrowserPanelPolite(sess.ID)
+	h.app.webPanelCtrl.RevealBrowserPanelPolite(sess.ID)
 	h.settle()
 	if got := h.app.panelCtrl.MainTabIDsByKind(browserKind); len(got) != 0 {
 		t.Fatalf("用户主动关闭浏览器标签后本轮内礼貌揭示不得强弹：got=%v", got)
 	}
-	h.app.web.OnTurnStarted(sess.ID)
+	h.app.webPanelCtrl.OnTurnStarted(sess.ID)
 	drainTestUpdates(h)
-	h.app.web.RevealBrowserPanelPolite(sess.ID)
+	h.app.webPanelCtrl.RevealBrowserPanelPolite(sess.ID)
 	h.settle()
 	if got := h.app.panelCtrl.MainTabIDsByKind(browserKind); len(got) != 1 {
 		t.Fatalf("新回合开始解除抑制后礼貌揭示应可重新挂载浏览器标签：got=%v", got)

@@ -112,7 +112,7 @@ func readFile(t *testing.T, path string) string {
 
 func TestManifestDeclaresPageSidebarAndScopedCapabilities(t *testing.T) {
 	m := buildManifest(normalizeIdentity(pluginapi.Identity{}))
-	if m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin || m.API != pluginapi.V2_13Range {
+	if m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin || m.API != pluginapi.V2_14Range {
 		t.Fatalf("清单身份异常: id=%q runtime=%q api=%+v", m.ID, m.Runtime, m.API)
 	}
 	if len(m.Roles) != 2 || m.Roles[0].ID != RoleDMID || m.Roles[1].ID != RoleGroupMemberID {

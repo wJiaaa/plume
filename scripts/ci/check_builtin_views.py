@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plume 内置插件原生视图机械门禁（T05）：
-1. 物理清旧校验（D01–D39 及后续外置剥离、ops/usage 与 vcs/worktree 收归本体与 V05 退役已删文件/目录与退役符号零残留）；
+1. 物理清旧校验（D01–D39 及后续外置剥离、ops/usage、vcs/worktree 与 ops/sessioncards 收归本体与 V05 退役已删文件/目录与退役符号零残留）；
 2. internal/app/pluginviews/... 7 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 10 份内置契约清单槽位排他性、shell/*.go 全量 17 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+3. 9 份内置契约清单槽位排他性、shell/*.go 全量 17 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -33,13 +33,18 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/plugin/builtin/scheduled",
     "internal/plugin/builtin/ops/usage",
     "internal/app/pluginviews/ops/usage",
+    "internal/plugin/builtin/ops/sessioncards",
     "internal/plugin/builtin/vcs/worktree",
     "internal/app/pluginviews/vcs/worktree",
     "internal/plugin/runtime/capext/worktree",
     "internal/plugin/builtin/collab/sidechat/ui_settings.go",
     "internal/plugin/builtin/collab/subagents/ui_settings.go",
-    "internal/plugin/builtin/web/browser/settings_doc.go",
-    "internal/plugin/builtin/web/browser/settings_actions.go",
+    # web/browser 与 web/preview 收归原生模块后的防回潮路径。
+    "internal/plugin/builtin/web/browser",
+    "internal/plugin/builtin/web/preview",
+    "internal/app/pluginviews/web/browser",
+    "internal/app/pluginviews/web/preview",
+    "internal/app/shell/pluginops/web",
     "internal/app/shell/builtin",
     "internal/app/state/extensions/plugins/registry.go",
     "internal/app/state/extensions/views",
@@ -121,20 +126,24 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "WatchImageGalleryRunningSessions",
     "SendMessageCardSlotID",
     "NewSessionsViewDeps",
+    "WebSurfaceRPC",
+    "DispatchWebSurfaceRPC",
+    "PluginSearchEngine",
+    "HTMLSurfaceSpec",
+    "StewardTurnNotice",
+    "RefreshAfterMs",
 )
 
-# 7 个内置原生视图叶子包（相对 internal/app/pluginviews；ops/usage 与 vcs/worktree 已收归本体，sessions V05 已退役，scheduled、ssh、review、pullrequests 已迁出）。
+# 5 个内置原生视图叶子包（相对 internal/app/pluginviews；web/{browser,preview}、ops/usage 与 vcs/worktree 已收归本体，sessions V05 已退役，scheduled、ssh、review、pullrequests 已迁出）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "collab/bots",
     "collab/sidechat",
     "collab/spawnsession",
     "collab/subagents",
     "ops/image",
-    "web/browser",
-    "web/preview",
 )
 
-# 10 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID（ops/usage 与 vcs/worktree 已收归本体）。
+# 7 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID（web/{browser,preview}、ops/usage、vcs/worktree 与 ops/sessioncards 已收归本体）。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "collab/bots": "plume.bots",
     "collab/sessions": "plume.sessions",
@@ -143,12 +152,9 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "collab/subagents": "plume.subagents",
     "ops/festival": "plume.festival",
     "ops/image": "plume.image",
-    "ops/sessioncards": "plume.session-status-cards",
-    "web/browser": "plume.browser",
-    "web/preview": "plume.preview",
 }
 
-# 全部 17 项内置原生视图静态绑定键（V01–V27 不含已收归本体的 V01–V02 worktree、V25 usage、已退役 V05 sessions 与已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery 与 V19–V20 ssh，另含 V13b subagent-delivery）。
+# 全部 13 项内置原生视图静态绑定键（V06–V14/V13b、V18、V26–V27；V21–V24 web 视图已随浏览器/交互预览收归本体）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.spawn-session", "request_card", "offer-request"),
     ("plume.spawn-session", "tool_card", "spawn-tool-card"),
@@ -161,10 +167,6 @@ EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.subagents", "agent_delivery", "subagent-delivery"),
     ("plume.subagents", "native_settings", "settings"),
     ("plume.image", "tool_card", "image-card"),
-    ("plume.preview", "tool_card", "preview-card"),
-    ("plume.preview", "panel", "preview-panel"),
-    ("plume.browser", "panel", "browser-panel"),
-    ("plume.browser", "native_settings", "browser-settings"),
     ("plume.bots", "page", "bots"),
     ("plume.bots", "page_sidebar", "bots-sidebar"),
 )
@@ -1265,13 +1267,11 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 10 份内置契约插件清单（含全部原生绑定对应槽位 + session-status-cards + festival）。
+    # 2. 9 份内置契约插件清单（含全部原生绑定对应槽位 + sessions + festival）。
     slots_by_pid: dict[str, list[tuple[str, str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid, ""))
     slots_by_pid["plume.sessions"].append(("native_settings", "settings", ""))
-    slots_by_pid["plume.session-status-cards"].append(("session_mark", "session-cards-mark", ""))
-    slots_by_pid["plume.session-status-cards"].append(("native_settings", "settings", ""))
     slots_by_pid["plume.festival"].append(("home_backdrop", "festival", ""))
 
     rev_enum = {v: k for k, v in UISLOT_ENUM_MAP.items()}
@@ -1411,15 +1411,15 @@ def run_self_test() -> int:
     # 反例 2：缺少视图叶子目录。
     run_case(
         "missing_view_leaf_dir",
-        lambda r: shutil.rmtree(r / "internal/app/pluginviews/web/browser"),
+        lambda r: shutil.rmtree(r / "internal/app/pluginviews/ops/image"),
         expect_ok=False,
-        want_substr="pluginviews/web/browser",
+        want_substr="pluginviews/ops/image",
     )
 
     # 反例 3：视图叶子目录无生产文件（仅留空目录）。
     run_case(
         "empty_view_leaf_dir",
-        lambda r: (r / "internal/app/pluginviews/web/browser/view.go").unlink(),
+        lambda r: (r / "internal/app/pluginviews/ops/image/view.go").unlink(),
         expect_ok=False,
         want_substr="缺少生产 .go 文件",
     )
@@ -1452,7 +1452,7 @@ def run_self_test() -> int:
     def _dup_binding(r: Path) -> None:
         p = r / "internal/app/shell/wire_builtin_views.go"
         txt = p.read_text(encoding="utf-8")
-        dup_line = '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.browser", Slot: pluginapi.UISlotPanel, SlotID: "browser-panel"}, noop)\n'
+        dup_line = '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.image", Slot: pluginapi.UISlotToolCard, SlotID: "image-card"}, noop)\n'
         p.write_text(txt.replace("}\n", dup_line + "}\n"), encoding="utf-8")
 
     run_case("duplicate_binding_key", _dup_binding, expect_ok=False, want_substr="重复静态原生绑定键")
@@ -1467,11 +1467,11 @@ def run_self_test() -> int:
 
     # 反例 9：同一内置清单内重复槽位。
     def _dup_manifest_slot(r: Path) -> None:
-        p = r / "internal/plugin/builtin/web/browser/manifest.go"
+        p = r / "internal/plugin/builtin/ops/image/manifest.go"
         txt = p.read_text(encoding="utf-8")
         txt = txt.replace(
-            '{Kind: pluginapi.UISlotPanel, ID: "browser-panel"},',
-            '{Kind: pluginapi.UISlotPanel, ID: "browser-panel"},\n\t\t\t{Kind: pluginapi.UISlotPanel, ID: "browser-panel"},',
+            '{Kind: pluginapi.UISlotToolCard, ID: "image-card"},',
+            '{Kind: pluginapi.UISlotToolCard, ID: "image-card"},\n\t\t\t{Kind: pluginapi.UISlotToolCard, ID: "image-card"},',
         )
         p.write_text(txt, encoding="utf-8")
 
@@ -1479,17 +1479,17 @@ def run_self_test() -> int:
 
     # 反例 10：内置清单残留 Entry 或 Presentation。
     def _manifest_entry(r: Path) -> None:
-        p = r / "internal/plugin/builtin/web/browser/manifest.go"
+        p = r / "internal/plugin/builtin/ops/image/manifest.go"
         txt = p.read_text(encoding="utf-8")
-        txt = txt.replace('ID: "browser-panel"', 'ID: "browser-panel", Entry: "ui/index.html"')
+        txt = txt.replace('ID: "image-card"', 'ID: "image-card", Entry: "ui/index.html"')
         p.write_text(txt, encoding="utf-8")
 
     run_case("manifest_forbidden_entry", _manifest_entry, expect_ok=False, want_substr="严禁声明 Entry")
 
     def _manifest_html_presentation(r: Path) -> None:
-        p = r / "internal/plugin/builtin/web/browser/manifest.go"
+        p = r / "internal/plugin/builtin/ops/image/manifest.go"
         txt = p.read_text(encoding="utf-8")
-        txt = txt.replace('ID: "browser-panel"', 'ID: "browser-panel", Presentation: pluginapi.PresentationHTML')
+        txt = txt.replace('ID: "image-card"', 'ID: "image-card", Presentation: pluginapi.PresentationHTML')
         p.write_text(txt, encoding="utf-8")
 
     run_case("manifest_forbidden_html_presentation", _manifest_html_presentation, expect_ok=False, want_substr="严禁声明 Presentation")
@@ -1498,8 +1498,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_core",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/web/browser/bad.go",
-            'package browser\nimport _ "plume/internal/core/session"\n',
+            r / "internal/app/pluginviews/ops/image/bad.go",
+            'package image\nimport _ "plume/internal/core/session"\n',
         ),
         expect_ok=False,
         want_substr="internal/core",
@@ -1509,8 +1509,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_uischema",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/web/browser/bad.go",
-            f'package browser\nimport _ "{PKG_MODULE}/uischema"\n',
+            r / "internal/app/pluginviews/ops/image/bad.go",
+            f'package image\nimport _ "{PKG_MODULE}/uischema"\n',
         ),
         expect_ok=False,
         want_substr="pkg/uischema",
@@ -1520,8 +1520,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_os",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/web/browser/bad.go",
-            'package browser\nimport _ "os"\n',
+            r / "internal/app/pluginviews/ops/image/bad.go",
+            'package image\nimport _ "os"\n',
         ),
         expect_ok=False,
         want_substr="IO/系统标准库",
@@ -1531,8 +1531,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_cross_view",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/web/browser/bad.go",
-            'package browser\nimport _ "plume/internal/app/pluginviews/ops/image"\n',
+            r / "internal/app/pluginviews/ops/image/bad.go",
+            'package image\nimport _ "plume/internal/app/pluginviews/collab/bots"\n',
         ),
         expect_ok=False,
         want_substr="app/pluginviews",
@@ -1542,8 +1542,8 @@ def run_self_test() -> int:
     run_case(
         "views_sync_mutex",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/web/browser/lock.go",
-            'package browser\nimport s "sync"\ntype bad struct { mu s.RWMutex }\n',
+            r / "internal/app/pluginviews/ops/image/lock.go",
+            'package image\nimport s "sync"\ntype bad struct { mu s.RWMutex }\n',
         ),
         expect_ok=False,
         want_substr="sync.Mutex/RWMutex",
@@ -1553,8 +1553,8 @@ def run_self_test() -> int:
     run_case(
         "missing_package_doc",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/web/browser/view.go",
-            "package browser\nfunc Build() {}\n",
+            r / "internal/app/pluginviews/ops/image/view.go",
+            "package image\nfunc Build() {}\n",
         ),
         expect_ok=False,
         want_substr="包级 GoDoc",
@@ -1651,32 +1651,27 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_io_ioutil",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/web/browser/bad_ioutil.go",
-            'package browser\nimport _ "io/ioutil"\n',
+            r / "internal/app/pluginviews/ops/image/bad_ioutil.go",
+            'package image\nimport _ "io/ioutil"\n',
         ),
         expect_ok=False,
         want_substr="io/ioutil",
     )
 
-    # 反例 22：D26 浏览器旧声明式设置文件残留。
-    run_case(
-        "retired_d26_browser_settings_doc",
-        lambda r: _write_text(
-            r / "internal/plugin/builtin/web/browser/settings_doc.go",
-            "package browser\n",
-        ),
-        expect_ok=False,
-        want_substr="settings_doc.go",
-    )
-    run_case(
-        "retired_d26_browser_settings_actions",
-        lambda r: _write_text(
-            r / "internal/plugin/builtin/web/browser/settings_actions.go",
-            "package browser\n",
-        ),
-        expect_ok=False,
-        want_substr="settings_actions.go",
-    )
+    # 反例 22：已收归本体的 web/{browser,preview} 与 pluginops/web 路径回流残留。
+    for case_name, rel_file, want in (
+        ("retired_builtin_web_browser", "internal/plugin/builtin/web/browser/manifest.go", "builtin/web/browser"),
+        ("retired_builtin_web_preview", "internal/plugin/builtin/web/preview/manifest.go", "builtin/web/preview"),
+        ("retired_views_web_browser", "internal/app/pluginviews/web/browser/view.go", "pluginviews/web/browser"),
+        ("retired_views_web_preview", "internal/app/pluginviews/web/preview/view.go", "pluginviews/web/preview"),
+        ("retired_pluginops_web", "internal/app/shell/pluginops/web/host.go", "pluginops/web"),
+    ):
+        run_case(
+            case_name,
+            lambda r, rf=rel_file: _write_text(r / rf, "package retired\n"),
+            expect_ok=False,
+            want_substr=want,
+        )
 
     # 反例 23：D17/D29/D30/D34 生产代码退役符号残留。
     for case_name, sym, code_snippet in (
@@ -1718,7 +1713,7 @@ def run_self_test() -> int:
                 "package shell\n"
                 f'import (\n\t"{PKG_MODULE}/pluginapi"\n\t"plume/internal/app/shell/pluginui"\n)\n'
                 "func sneaky(mgr *pluginui.Manager, noop pluginui.NativeViewRenderer) {\n"
-                '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.browser", Slot: pluginapi.UISlotPanel, SlotID: "browser-panel"}, noop)\n'
+                '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.image", Slot: pluginapi.UISlotToolCard, SlotID: "image-card"}, noop)\n'
                 "}\n"
             ),
         ),
@@ -1788,7 +1783,16 @@ def run_self_test() -> int:
         want_substr="pluginviews/ops/usage",
     )
 
-    # 反例 29：已收归本体的 vcs/worktree 旧内置插件、pluginviews 与 capext/worktree 路径回流残留。
+    # 反例 29：已收归本体的 vcs/worktree 与 ops/sessioncards 旧路径回流残留。
+    run_case(
+        "retired_ops_sessioncards_builtin_residual",
+        lambda r: _write_text(
+            r / "internal/plugin/builtin/ops/sessioncards/manifest.go",
+            "// Package sessioncards residual\npackage sessioncards\n",
+        ),
+        expect_ok=False,
+        want_substr="builtin/ops/sessioncards",
+    )
     run_case(
         "retired_vcs_worktree_builtin_residual",
         lambda r: _write_text(

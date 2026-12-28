@@ -18,17 +18,22 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskbridge "plume/internal/app/desktop/bridge"
+	deskweb "plume/internal/app/desktop/bridge/web"
+	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
+	webtools "plume/internal/app/desktop/bridge/web/tools"
 	deskonboarding "plume/internal/app/desktop/onboarding"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskstage "plume/internal/app/desktop/stage"
 	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
+	panelbrowser "plume/internal/app/panel/browser"
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
 	panelgit "plume/internal/app/panel/git"
 	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
 	panelterminal "plume/internal/app/panel/terminal"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	setappearance "plume/internal/app/settings/appearance"
 	setdialog "plume/internal/app/settings/dialog"
 	setmodels "plume/internal/app/settings/models"
@@ -38,7 +43,6 @@ import (
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
-	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/screenhost"
 	"plume/internal/app/shell/sessionctl"
@@ -46,6 +50,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
+	"plume/internal/app/sidebar/rail/sessioncards"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
@@ -60,8 +65,10 @@ import (
 )
 
 type panelHosts struct {
+	browser      panelbrowser.Host
 	files        panelfiles.Host
 	preview      panelpreview.Host
+	webpreview   panelwebpreview.Host
 	git          panelgit.Host
 	plan         panelplan.Host
 	terminal     panelterminal.Host
@@ -104,7 +111,7 @@ type chatHosts struct {
 	transcript chattranscript.Host
 }
 
-// app 值嵌入共享状态内核 state.App，并作为唯一组合根持有各业务控制器与四个插件宿主句柄。
+// app 值嵌入共享状态内核 state.App，并作为唯一组合根持有各业务控制器与三个插件宿主句柄。
 type app struct {
 	state.App
 	sessions           *sessionctl.Controller
@@ -126,7 +133,12 @@ type app struct {
 	extUI              *pluginui.ExternalUIAdapter
 	actions            *actions.Host
 	collab             *collab.Host
-	web                *webops.Host
+	webSvc             atomic.Pointer[deskweb.Service]
+	webPanelCtrl       *panelctrl.Controller
+	webTools           *webtools.Toolkit
+	webExternal        *deskWebExternalBackend
+	webSettingsRev     *ui.Signal[uint64]
+	detachWebStore     atomic.Pointer[func()]
 	steward            *capabilities.Steward
 	pluginPersistReady atomic.Bool
 	closing            atomic.Bool
@@ -139,6 +151,8 @@ type app struct {
 	platformOS         string
 	worktreeCoord      *wt.Coordinator
 	railPanel          railPanelState
+	sessionCards       *sessioncards.Tracker
+	sessionCardWaiting map[string]struct{}
 }
 
 // newApp 构造停在新对话上的主应用，并一次性建齐并发安全 Runtime、各业务控制器与插件宿主句柄。
@@ -200,7 +214,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			ArchivedSelected: map[string]bool{},
 		},
 		PluginSurfaces: pluginsurface.NewState(nil),
-	}}
+	}, sessionCards: &sessioncards.Tracker{}}
 	a.PluginSurfaces.SetTextResolver(resolvePluginSurfaceText)
 	a.PushHistory("")
 	rt.Ext.ShutdownPlugins = a.shutdownPluginsAndDevices
@@ -225,15 +239,27 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	if store != nil {
 		reg := agent.NewRegistry()
 		tools.RegisterBuiltins(reg)
+		if a.webTools != nil {
+			for _, tl := range a.webTools.AllTools() {
+				reg.RegisterTool(tl)
+			}
+		}
 		reg.RegisterTool(agent.NewNativeUIHelpTool())
 		reg.RegisterHook(agent.NewNativeUIHook(rt.Data.NativeUIDiags, func() bool {
 			return rt.Config().NativeUIEnabled()
 		}))
+		reg.RegisterHook(a.newNativeWebPromptHook())
 		rt.Agent = agent.NewKernel(store, reg)
-		rt.Agent.SetSessionToolFilter(agent.NativeUISessionToolFilter(
+		baseToolFilter := agent.NativeUISessionToolFilter(
 			func() bool { return rt.Config().NativeUIEnabled() },
 			a.IsTopLevelSession,
-		))
+		)
+		rt.Agent.SetSessionToolFilter(func(sessionID string, tool agent.Tool) bool {
+			if !baseToolFilter(sessionID, tool) {
+				return false
+			}
+			return a.webTools == nil || tool == nil || a.webTools.IsToolEnabled(tool.Definition().Name)
+		})
 		rt.Agent.SetAlwaysAllowStore(rt.Data.AlwaysAllow)
 		rt.Agent.SetPresetStore(rt.Data.PromptPresets)
 		rt.Agent.SetScratchManager(rt.Data.ScratchMgr)
@@ -342,9 +368,7 @@ func (a *app) closeDeviceServices() {
 	if a.collab != nil {
 		a.collab.Close()
 	}
-	if a.web != nil {
-		a.web.Close()
-	}
+	a.closeWebRuntime()
 	if a.actions != nil {
 		a.actions.Close()
 	}
@@ -362,9 +386,33 @@ func (a *app) bootstrapBuiltinPlugins(pluginRT *pluginruntime.Runtime, dataDir s
 		a.rollbackPluginUIManager(pluginRT)
 		return err
 	}
-	a.web.EnsureService()
+	a.ensureWebService()
 	a.initScreenHost(pluginRT, dataDir)
 	return nil
+}
+
+func (a *app) newNativeWebPromptHook() agent.Hook {
+	return turnctl.NewNativeWebPromptHook(
+		func() (string, string) {
+			if a == nil || a.webTools == nil {
+				return "", ""
+			}
+			var browserSkill, previewGuide string
+			if a.webTools.BrowserEnabled() {
+				browserSkill = webtools.BrowserSkillMarkdown()
+			}
+			if a.webTools.PreviewEnabled() {
+				previewGuide = webtools.PreviewGuideText()
+			}
+			return browserSkill, previewGuide
+		},
+		func(sessionID string) string {
+			if a == nil || a.webTools == nil || !a.webTools.PreviewEnabled() {
+				return ""
+			}
+			return a.webTools.DrainPreviewContextForTurn(sessionID, a.activeTurnID(sessionID))
+		},
+	)
 }
 
 // validateBuiltinViewBindings 对现有目录及即将提交的全部清单（含停用项）做双向核验。

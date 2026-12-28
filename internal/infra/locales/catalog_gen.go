@@ -29087,16 +29087,28 @@ func (msgs Messages) SessionCardsShowTimerTitle() string {
 	return Catalog.Format(msgs.locale, "sessionCardsShowTimerTitle", nil)
 }
 
-// SessionCardsShowTimerDetail says "在待审批与已完成卡片中显示本轮耗时胶囊（MM:SS）"
+// SessionCardsShowTimerDetail says "等待审批时显示定格的耗时，回合完成后显示总耗时。"
 // in the language the app shows.
 func SessionCardsShowTimerDetail() string {
 	return Catalog.Say("sessionCardsShowTimerDetail", nil)
 }
 
-// SessionCardsShowTimerDetail says "在待审批与已完成卡片中显示本轮耗时胶囊（MM:SS）"
+// SessionCardsShowTimerDetail says "等待审批时显示定格的耗时，回合完成后显示总耗时。"
 // in the language of msgs.
 func (msgs Messages) SessionCardsShowTimerDetail() string {
 	return Catalog.Format(msgs.locale, "sessionCardsShowTimerDetail", nil)
+}
+
+// SessionCardsDone says "已完成"
+// in the language the app shows.
+func SessionCardsDone() string {
+	return Catalog.Say("sessionCardsDone", nil)
+}
+
+// SessionCardsDone says "已完成"
+// in the language of msgs.
+func (msgs Messages) SessionCardsDone() string {
+	return Catalog.Format(msgs.locale, "sessionCardsDone", nil)
 }
 
 // SessionCardsClearOnViewTitle says "查看会话后清除完成绿框"
@@ -35923,40 +35935,256 @@ func (msgs Messages) ExtConnectorTrustROHint() string {
 	return Catalog.Format(msgs.locale, "extConnectorTrustROHint", nil)
 }
 
-// ExtConnectorNoTools says "当前未暴露任何工具（请先连接服务器）。"
+// ExtConnectorNoTools says "暂无可用工具"
 // in the language the app shows.
 func ExtConnectorNoTools() string {
 	return Catalog.Say("extConnectorNoTools", nil)
 }
 
-// ExtConnectorNoTools says "当前未暴露任何工具（请先连接服务器）。"
+// ExtConnectorNoTools says "暂无可用工具"
 // in the language of msgs.
 func (msgs Messages) ExtConnectorNoTools() string {
 	return Catalog.Format(msgs.locale, "extConnectorNoTools", nil)
 }
 
-// ExtConnectorToolDestructive says "破坏性"
+// ExtConnectorToolDestructive says "高风险"
 // in the language the app shows.
 func ExtConnectorToolDestructive() string {
 	return Catalog.Say("extConnectorToolDestructive", nil)
 }
 
-// ExtConnectorToolDestructive says "破坏性"
+// ExtConnectorToolDestructive says "高风险"
 // in the language of msgs.
 func (msgs Messages) ExtConnectorToolDestructive() string {
 	return Catalog.Format(msgs.locale, "extConnectorToolDestructive", nil)
 }
 
-// ExtConnectorToolReadOnly says "只读注解"
+// ExtConnectorToolReadOnly says "只读"
 // in the language the app shows.
 func ExtConnectorToolReadOnly() string {
 	return Catalog.Say("extConnectorToolReadOnly", nil)
 }
 
-// ExtConnectorToolReadOnly says "只读注解"
+// ExtConnectorToolReadOnly says "只读"
 // in the language of msgs.
 func (msgs Messages) ExtConnectorToolReadOnly() string {
 	return Catalog.Format(msgs.locale, "extConnectorToolReadOnly", nil)
+}
+
+// ExtConnectorGroupWrite says "变更"
+// in the language the app shows.
+func ExtConnectorGroupWrite() string {
+	return Catalog.Say("extConnectorGroupWrite", nil)
+}
+
+// ExtConnectorGroupWrite says "变更"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorGroupWrite() string {
+	return Catalog.Format(msgs.locale, "extConnectorGroupWrite", nil)
+}
+
+// ExtConnectorToolsSubtitle says "开启后调用时免逐次确认"
+// in the language the app shows.
+func ExtConnectorToolsSubtitle() string {
+	return Catalog.Say("extConnectorToolsSubtitle", nil)
+}
+
+// ExtConnectorToolsSubtitle says "开启后调用时免逐次确认"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorToolsSubtitle() string {
+	return Catalog.Format(msgs.locale, "extConnectorToolsSubtitle", nil)
+}
+
+// ExtConnectorToolSwitchAria says "免确认 {name}"
+// in the language the app shows.
+func ExtConnectorToolSwitchAria(name string) string {
+	return Catalog.Say("extConnectorToolSwitchAria", map[string]any{"name": name})
+}
+
+// ExtConnectorToolSwitchAria says "免确认 {name}"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorToolSwitchAria(name string) string {
+	return Catalog.Format(msgs.locale, "extConnectorToolSwitchAria", map[string]any{"name": name})
+}
+
+// ExtConnectorToolsCount says "工具 {count}"
+// in the language the app shows.
+func ExtConnectorToolsCount(count int) string {
+	return Catalog.Say("extConnectorToolsCount", map[string]any{"count": count})
+}
+
+// ExtConnectorToolsCount says "工具 {count}"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorToolsCount(count int) string {
+	return Catalog.Format(msgs.locale, "extConnectorToolsCount", map[string]any{"count": count})
+}
+
+// ExtConnectorApprovalProgress says "审批 {allowed}/{total}"
+// in the language the app shows.
+func ExtConnectorApprovalProgress(allowed int, total int) string {
+	return Catalog.Say("extConnectorApprovalProgress", map[string]any{"allowed": allowed, "total": total})
+}
+
+// ExtConnectorApprovalProgress says "审批 {allowed}/{total}"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorApprovalProgress(allowed int, total int) string {
+	return Catalog.Format(msgs.locale, "extConnectorApprovalProgress", map[string]any{"allowed": allowed, "total": total})
+}
+
+// ExtConnectorToolsUnconnected says "未连接"
+// in the language the app shows.
+func ExtConnectorToolsUnconnected() string {
+	return Catalog.Say("extConnectorToolsUnconnected", nil)
+}
+
+// ExtConnectorToolsUnconnected says "未连接"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorToolsUnconnected() string {
+	return Catalog.Format(msgs.locale, "extConnectorToolsUnconnected", nil)
+}
+
+// ExtConnectorToolsSearch says "搜索工具…"
+// in the language the app shows.
+func ExtConnectorToolsSearch() string {
+	return Catalog.Say("extConnectorToolsSearch", nil)
+}
+
+// ExtConnectorToolsSearch says "搜索工具…"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorToolsSearch() string {
+	return Catalog.Format(msgs.locale, "extConnectorToolsSearch", nil)
+}
+
+// ExtConnectorToolsEmptyFilter says "没有匹配的工具"
+// in the language the app shows.
+func ExtConnectorToolsEmptyFilter() string {
+	return Catalog.Say("extConnectorToolsEmptyFilter", nil)
+}
+
+// ExtConnectorToolsEmptyFilter says "没有匹配的工具"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorToolsEmptyFilter() string {
+	return Catalog.Format(msgs.locale, "extConnectorToolsEmptyFilter", nil)
+}
+
+// ExtConnectorBatchAllowAll says "打开全部"
+// in the language the app shows.
+func ExtConnectorBatchAllowAll() string {
+	return Catalog.Say("extConnectorBatchAllowAll", nil)
+}
+
+// ExtConnectorBatchAllowAll says "打开全部"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorBatchAllowAll() string {
+	return Catalog.Format(msgs.locale, "extConnectorBatchAllowAll", nil)
+}
+
+// ExtConnectorBatchAllowRO says "放行只读"
+// in the language the app shows.
+func ExtConnectorBatchAllowRO() string {
+	return Catalog.Say("extConnectorBatchAllowRO", nil)
+}
+
+// ExtConnectorBatchAllowRO says "放行只读"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorBatchAllowRO() string {
+	return Catalog.Format(msgs.locale, "extConnectorBatchAllowRO", nil)
+}
+
+// ExtConnectorBatchReset says "关闭全部"
+// in the language the app shows.
+func ExtConnectorBatchReset() string {
+	return Catalog.Say("extConnectorBatchReset", nil)
+}
+
+// ExtConnectorBatchReset says "关闭全部"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorBatchReset() string {
+	return Catalog.Format(msgs.locale, "extConnectorBatchReset", nil)
+}
+
+// ExtConnectorDangerConfirmTitle says "允许高风险工具免确认？"
+// in the language the app shows.
+func ExtConnectorDangerConfirmTitle() string {
+	return Catalog.Say("extConnectorDangerConfirmTitle", nil)
+}
+
+// ExtConnectorDangerConfirmTitle says "允许高风险工具免确认？"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorDangerConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "extConnectorDangerConfirmTitle", nil)
+}
+
+// ExtConnectorDangerConfirmAllTitle says "允许全部工具免确认？"
+// in the language the app shows.
+func ExtConnectorDangerConfirmAllTitle() string {
+	return Catalog.Say("extConnectorDangerConfirmAllTitle", nil)
+}
+
+// ExtConnectorDangerConfirmAllTitle says "允许全部工具免确认？"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorDangerConfirmAllTitle() string {
+	return Catalog.Format(msgs.locale, "extConnectorDangerConfirmAllTitle", nil)
+}
+
+// ExtConnectorDangerConfirmAllDetail says "包含 {count} 个高风险工具，开启后调用将不再逐次确认。"
+// in the language the app shows.
+func ExtConnectorDangerConfirmAllDetail(count int) string {
+	return Catalog.Say("extConnectorDangerConfirmAllDetail", map[string]any{"count": count})
+}
+
+// ExtConnectorDangerConfirmAllDetail says "包含 {count} 个高风险工具，开启后调用将不再逐次确认。"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorDangerConfirmAllDetail(count int) string {
+	return Catalog.Format(msgs.locale, "extConnectorDangerConfirmAllDetail", map[string]any{"count": count})
+}
+
+// ExtConnectorDangerConfirmAction says "仍然开启"
+// in the language the app shows.
+func ExtConnectorDangerConfirmAction() string {
+	return Catalog.Say("extConnectorDangerConfirmAction", nil)
+}
+
+// ExtConnectorDangerConfirmAction says "仍然开启"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorDangerConfirmAction() string {
+	return Catalog.Format(msgs.locale, "extConnectorDangerConfirmAction", nil)
+}
+
+// ExtConnectorToolsReconnecting says "连接恢复中，暂不可修改审批"
+// in the language the app shows.
+func ExtConnectorToolsReconnecting() string {
+	return Catalog.Say("extConnectorToolsReconnecting", nil)
+}
+
+// ExtConnectorToolsReconnecting says "连接恢复中，暂不可修改审批"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorToolsReconnecting() string {
+	return Catalog.Format(msgs.locale, "extConnectorToolsReconnecting", nil)
+}
+
+// ExtConnectorBatchAllowedNotice says "已放行 {count} 项"
+// in the language the app shows.
+func ExtConnectorBatchAllowedNotice(count int) string {
+	return Catalog.Say("extConnectorBatchAllowedNotice", map[string]any{"count": count})
+}
+
+// ExtConnectorBatchAllowedNotice says "已放行 {count} 项"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorBatchAllowedNotice(count int) string {
+	return Catalog.Format(msgs.locale, "extConnectorBatchAllowedNotice", map[string]any{"count": count})
+}
+
+// ExtConnectorBatchResetNotice says "已重置 {count} 项"
+// in the language the app shows.
+func ExtConnectorBatchResetNotice(count int) string {
+	return Catalog.Say("extConnectorBatchResetNotice", map[string]any{"count": count})
+}
+
+// ExtConnectorBatchResetNotice says "已重置 {count} 项"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorBatchResetNotice(count int) string {
+	return Catalog.Format(msgs.locale, "extConnectorBatchResetNotice", map[string]any{"count": count})
 }
 
 // MemSwitchAria says "开关：{title}"
@@ -48657,4 +48885,364 @@ func ChatFindClose() string {
 // in the language of msgs.
 func (msgs Messages) ChatFindClose() string {
 	return Catalog.Format(msgs.locale, "chatFindClose", nil)
+}
+
+// PreviewWebFocusPanel says "聚焦面板"
+// in the language the app shows.
+func PreviewWebFocusPanel() string {
+	return Catalog.Say("previewWebFocusPanel", nil)
+}
+
+// PreviewWebFocusPanel says "聚焦面板"
+// in the language of msgs.
+func (msgs Messages) PreviewWebFocusPanel() string {
+	return Catalog.Format(msgs.locale, "previewWebFocusPanel", nil)
+}
+
+// PreviewWebClose says "关闭预览"
+// in the language the app shows.
+func PreviewWebClose() string {
+	return Catalog.Say("previewWebClose", nil)
+}
+
+// PreviewWebClose says "关闭预览"
+// in the language of msgs.
+func (msgs Messages) PreviewWebClose() string {
+	return Catalog.Format(msgs.locale, "previewWebClose", nil)
+}
+
+// PreviewWebSwitchSnapshot says "切换预览"
+// in the language the app shows.
+func PreviewWebSwitchSnapshot() string {
+	return Catalog.Say("previewWebSwitchSnapshot", nil)
+}
+
+// PreviewWebSwitchSnapshot says "切换预览"
+// in the language of msgs.
+func (msgs Messages) PreviewWebSwitchSnapshot() string {
+	return Catalog.Format(msgs.locale, "previewWebSwitchSnapshot", nil)
+}
+
+// PreviewWebTweakFailed says "参数应用失败，已恢复原值：{reason}"
+// in the language the app shows.
+func PreviewWebTweakFailed(reason string) string {
+	return Catalog.Say("previewWebTweakFailed", map[string]any{"reason": reason})
+}
+
+// PreviewWebTweakFailed says "参数应用失败，已恢复原值：{reason}"
+// in the language of msgs.
+func (msgs Messages) PreviewWebTweakFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "previewWebTweakFailed", map[string]any{"reason": reason})
+}
+
+// BrowserStartSaveFailed says "保存起始页更改失败：{reason}"
+// in the language the app shows.
+func BrowserStartSaveFailed(reason string) string {
+	return Catalog.Say("browserStartSaveFailed", map[string]any{"reason": reason})
+}
+
+// BrowserStartSaveFailed says "保存起始页更改失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) BrowserStartSaveFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "browserStartSaveFailed", map[string]any{"reason": reason})
+}
+
+// BrowserStartDeleteFavoriteDetail says "此操作会从浏览器起始页和收藏夹中移除该快捷网址。"
+// in the language the app shows.
+func BrowserStartDeleteFavoriteDetail() string {
+	return Catalog.Say("browserStartDeleteFavoriteDetail", nil)
+}
+
+// BrowserStartDeleteFavoriteDetail says "此操作会从浏览器起始页和收藏夹中移除该快捷网址。"
+// in the language of msgs.
+func (msgs Messages) BrowserStartDeleteFavoriteDetail() string {
+	return Catalog.Format(msgs.locale, "browserStartDeleteFavoriteDetail", nil)
+}
+
+// BrowserSettingsCustomEnginesTitle says "自定义搜索引擎"
+// in the language the app shows.
+func BrowserSettingsCustomEnginesTitle() string {
+	return Catalog.Say("browserSettingsCustomEnginesTitle", nil)
+}
+
+// BrowserSettingsCustomEnginesTitle says "自定义搜索引擎"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsCustomEnginesTitle() string {
+	return Catalog.Format(msgs.locale, "browserSettingsCustomEnginesTitle", nil)
+}
+
+// BrowserSettingsCustomEnginesDesc says "添加、编辑或删除自定义搜索引擎，并与浏览器起始页实时同步。"
+// in the language the app shows.
+func BrowserSettingsCustomEnginesDesc() string {
+	return Catalog.Say("browserSettingsCustomEnginesDesc", nil)
+}
+
+// BrowserSettingsCustomEnginesDesc says "添加、编辑或删除自定义搜索引擎，并与浏览器起始页实时同步。"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsCustomEnginesDesc() string {
+	return Catalog.Format(msgs.locale, "browserSettingsCustomEnginesDesc", nil)
+}
+
+// BrowserSettingsCustomEnginesEmpty says "暂无自定义搜索引擎"
+// in the language the app shows.
+func BrowserSettingsCustomEnginesEmpty() string {
+	return Catalog.Say("browserSettingsCustomEnginesEmpty", nil)
+}
+
+// BrowserSettingsCustomEnginesEmpty says "暂无自定义搜索引擎"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsCustomEnginesEmpty() string {
+	return Catalog.Format(msgs.locale, "browserSettingsCustomEnginesEmpty", nil)
+}
+
+// BrowserSettingsEngineAdd says "添加搜索引擎"
+// in the language the app shows.
+func BrowserSettingsEngineAdd() string {
+	return Catalog.Say("browserSettingsEngineAdd", nil)
+}
+
+// BrowserSettingsEngineAdd says "添加搜索引擎"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsEngineAdd() string {
+	return Catalog.Format(msgs.locale, "browserSettingsEngineAdd", nil)
+}
+
+// BrowserSettingsEngineEdit says "编辑搜索引擎"
+// in the language the app shows.
+func BrowserSettingsEngineEdit() string {
+	return Catalog.Say("browserSettingsEngineEdit", nil)
+}
+
+// BrowserSettingsEngineEdit says "编辑搜索引擎"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsEngineEdit() string {
+	return Catalog.Format(msgs.locale, "browserSettingsEngineEdit", nil)
+}
+
+// BrowserSettingsEngineDelete says "删除搜索引擎"
+// in the language the app shows.
+func BrowserSettingsEngineDelete() string {
+	return Catalog.Say("browserSettingsEngineDelete", nil)
+}
+
+// BrowserSettingsEngineDelete says "删除搜索引擎"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsEngineDelete() string {
+	return Catalog.Format(msgs.locale, "browserSettingsEngineDelete", nil)
+}
+
+// BrowserCmdURLOrQueryHint says "[网址或关键词]"
+// in the language the app shows.
+func BrowserCmdURLOrQueryHint() string {
+	return Catalog.Say("browserCmdURLOrQueryHint", nil)
+}
+
+// BrowserCmdURLOrQueryHint says "[网址或关键词]"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdURLOrQueryHint() string {
+	return Catalog.Format(msgs.locale, "browserCmdURLOrQueryHint", nil)
+}
+
+// BrowserCmdOpenDesc says "在内置浏览器中打开网址、本地 HTML 文件或搜索"
+// in the language the app shows.
+func BrowserCmdOpenDesc() string {
+	return Catalog.Say("browserCmdOpenDesc", nil)
+}
+
+// BrowserCmdOpenDesc says "在内置浏览器中打开网址、本地 HTML 文件或搜索"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdOpenDesc() string {
+	return Catalog.Format(msgs.locale, "browserCmdOpenDesc", nil)
+}
+
+// BrowserCmdNewTabDesc says "在内置浏览器中新建标签页"
+// in the language the app shows.
+func BrowserCmdNewTabDesc() string {
+	return Catalog.Say("browserCmdNewTabDesc", nil)
+}
+
+// BrowserCmdNewTabDesc says "在内置浏览器中新建标签页"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdNewTabDesc() string {
+	return Catalog.Format(msgs.locale, "browserCmdNewTabDesc", nil)
+}
+
+// BrowserCmdDevToolsDesc says "切换当前内置浏览器标签页的开发者工具"
+// in the language the app shows.
+func BrowserCmdDevToolsDesc() string {
+	return Catalog.Say("browserCmdDevToolsDesc", nil)
+}
+
+// BrowserCmdDevToolsDesc says "切换当前内置浏览器标签页的开发者工具"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdDevToolsDesc() string {
+	return Catalog.Format(msgs.locale, "browserCmdDevToolsDesc", nil)
+}
+
+// BrowserCmdSettingsDesc says "打开内置浏览器设置页"
+// in the language the app shows.
+func BrowserCmdSettingsDesc() string {
+	return Catalog.Say("browserCmdSettingsDesc", nil)
+}
+
+// BrowserCmdSettingsDesc says "打开内置浏览器设置页"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdSettingsDesc() string {
+	return Catalog.Format(msgs.locale, "browserCmdSettingsDesc", nil)
+}
+
+// BrowserCmdModuleDisabled says "内置浏览器模块已停用。"
+// in the language the app shows.
+func BrowserCmdModuleDisabled() string {
+	return Catalog.Say("browserCmdModuleDisabled", nil)
+}
+
+// BrowserCmdModuleDisabled says "内置浏览器模块已停用。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdModuleDisabled() string {
+	return Catalog.Format(msgs.locale, "browserCmdModuleDisabled", nil)
+}
+
+// BrowserCmdDevToolsToggled says "已切换浏览器开发者工具。"
+// in the language the app shows.
+func BrowserCmdDevToolsToggled() string {
+	return Catalog.Say("browserCmdDevToolsToggled", nil)
+}
+
+// BrowserCmdDevToolsToggled says "已切换浏览器开发者工具。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdDevToolsToggled() string {
+	return Catalog.Format(msgs.locale, "browserCmdDevToolsToggled", nil)
+}
+
+// BrowserCmdSettingsOpened says "已打开浏览器设置。"
+// in the language the app shows.
+func BrowserCmdSettingsOpened() string {
+	return Catalog.Say("browserCmdSettingsOpened", nil)
+}
+
+// BrowserCmdSettingsOpened says "已打开浏览器设置。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdSettingsOpened() string {
+	return Catalog.Format(msgs.locale, "browserCmdSettingsOpened", nil)
+}
+
+// BrowserCmdPanelOpened says "已展开内置浏览器面板。"
+// in the language the app shows.
+func BrowserCmdPanelOpened() string {
+	return Catalog.Say("browserCmdPanelOpened", nil)
+}
+
+// BrowserCmdPanelOpened says "已展开内置浏览器面板。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdPanelOpened() string {
+	return Catalog.Format(msgs.locale, "browserCmdPanelOpened", nil)
+}
+
+// BrowserCmdNewTabOpened says "已新建浏览器标签页。"
+// in the language the app shows.
+func BrowserCmdNewTabOpened() string {
+	return Catalog.Say("browserCmdNewTabOpened", nil)
+}
+
+// BrowserCmdNewTabOpened says "已新建浏览器标签页。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdNewTabOpened() string {
+	return Catalog.Format(msgs.locale, "browserCmdNewTabOpened", nil)
+}
+
+// BrowserCmdOpenedPage says "已在内置浏览器打开：{target}"
+// in the language the app shows.
+func BrowserCmdOpenedPage(target string) string {
+	return Catalog.Say("browserCmdOpenedPage", map[string]any{"target": target})
+}
+
+// BrowserCmdOpenedPage says "已在内置浏览器打开：{target}"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdOpenedPage(target string) string {
+	return Catalog.Format(msgs.locale, "browserCmdOpenedPage", map[string]any{"target": target})
+}
+
+// BrowserCmdDriverUnavailable says "内置浏览器 WebView 驱动不可用。"
+// in the language the app shows.
+func BrowserCmdDriverUnavailable() string {
+	return Catalog.Say("browserCmdDriverUnavailable", nil)
+}
+
+// BrowserCmdDriverUnavailable says "内置浏览器 WebView 驱动不可用。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdDriverUnavailable() string {
+	return Catalog.Format(msgs.locale, "browserCmdDriverUnavailable", nil)
+}
+
+// BrowserCmdInvalidAddress says "无效的网址或本地 HTML 路径，请检查后重试。"
+// in the language the app shows.
+func BrowserCmdInvalidAddress() string {
+	return Catalog.Say("browserCmdInvalidAddress", nil)
+}
+
+// BrowserCmdInvalidAddress says "无效的网址或本地 HTML 路径，请检查后重试。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdInvalidAddress() string {
+	return Catalog.Format(msgs.locale, "browserCmdInvalidAddress", nil)
+}
+
+// BrowserCmdInvalidLocalHTML says "仅支持打开已存在的本机单个 .html 或 .htm 文件。"
+// in the language the app shows.
+func BrowserCmdInvalidLocalHTML() string {
+	return Catalog.Say("browserCmdInvalidLocalHTML", nil)
+}
+
+// BrowserCmdInvalidLocalHTML says "仅支持打开已存在的本机单个 .html 或 .htm 文件。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdInvalidLocalHTML() string {
+	return Catalog.Format(msgs.locale, "browserCmdInvalidLocalHTML", nil)
+}
+
+// BrowserCmdPathTraversal says "路径包含非法目录穿越，已拦截。"
+// in the language the app shows.
+func BrowserCmdPathTraversal() string {
+	return Catalog.Say("browserCmdPathTraversal", nil)
+}
+
+// BrowserCmdPathTraversal says "路径包含非法目录穿越，已拦截。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdPathTraversal() string {
+	return Catalog.Format(msgs.locale, "browserCmdPathTraversal", nil)
+}
+
+// BrowserCmdSensitivePath says "该本机路径位于受保护或敏感目录，内置浏览器已拦截。"
+// in the language the app shows.
+func BrowserCmdSensitivePath() string {
+	return Catalog.Say("browserCmdSensitivePath", nil)
+}
+
+// BrowserCmdSensitivePath says "该本机路径位于受保护或敏感目录，内置浏览器已拦截。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdSensitivePath() string {
+	return Catalog.Format(msgs.locale, "browserCmdSensitivePath", nil)
+}
+
+// BrowserCmdTabLimitReached says "当前会话已达到 {max} 个标签页上限，请先关闭部分标签页。"
+// in the language the app shows.
+func BrowserCmdTabLimitReached(max int) string {
+	return Catalog.Say("browserCmdTabLimitReached", map[string]any{"max": max})
+}
+
+// BrowserCmdTabLimitReached says "当前会话已达到 {max} 个标签页上限，请先关闭部分标签页。"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdTabLimitReached(max int) string {
+	return Catalog.Format(msgs.locale, "browserCmdTabLimitReached", map[string]any{"max": max})
+}
+
+// BrowserCmdOpenFailed says "打开页面失败：{reason}"
+// in the language the app shows.
+func BrowserCmdOpenFailed(reason string) string {
+	return Catalog.Say("browserCmdOpenFailed", map[string]any{"reason": reason})
+}
+
+// BrowserCmdOpenFailed says "打开页面失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) BrowserCmdOpenFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "browserCmdOpenFailed", map[string]any{"reason": reason})
 }

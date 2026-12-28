@@ -36,7 +36,6 @@ type SessionRowDecoration struct {
 	HideLeadingStatus bool
 	HideUpdatedAt     bool
 	HideDefaultBadges bool
-	RefreshAfterMs    int
 }
 
 // SessionRowDecoration 按优先级顺序查找匹配目标 sessionID 的有效 session_mark 侧栏行装饰快照。
@@ -154,7 +153,6 @@ func (st *State) SessionMarkFingerprint() uint64 {
 		writeBool(sm.HideLeadingStatus)
 		writeBool(sm.HideUpdatedAt)
 		writeBool(sm.HideDefaultBadges)
-		writeU64(uint64(sm.RefreshAfterMs))
 	}
 	if count == 0 {
 		return 0
@@ -193,7 +191,6 @@ func buildSessionRowDecoration(owner string, sm *uischema.SessionMarkSpec) Sessi
 		HideLeadingStatus: sm.HideLeadingStatus,
 		HideUpdatedAt:     sm.HideUpdatedAt,
 		HideDefaultBadges: sm.HideDefaultBadges,
-		RefreshAfterMs:    sm.RefreshAfterMs,
 	}
 }
 

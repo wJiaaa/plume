@@ -61,6 +61,23 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 	if err != nil {
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode capability request")
 	}
+	budgetMs := capabilityBudget(capability, action)
+	// sendRequest 优先采用调用方的 deadline，长上下文也必须受补全硬顶约束。
+	if capability == pluginapi.CapModelComplete {
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) > time.Duration(budgetMs)*time.Millisecond {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, time.Duration(budgetMs)*time.Millisecond)
+			defer cancel()
+		}
+	}
+	respBody, err := h.peer.sendRequest(ctx, pluginapi.OpCapabilityRequest, reqBody, budgetMs)
+	if err != nil {
+		return pluginapi.CapabilityResult{}, err
+	}
+	return pluginapi.DecodeCapabilityResult(respBody)
+}
+
+func capabilityBudget(capability pluginapi.Capability, action string) int {
 	budgetMs := defaultCapabilityBudget
 	switch capability {
 	case pluginapi.CapHumanRequest, pluginapi.CapScreenCapture:
@@ -72,8 +89,9 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 		}
 	case pluginapi.CapApprovalRequest, pluginapi.CapApprovalAskLayer:
 		budgetMs = defaultApprovalRequestBudget
+	case pluginapi.CapModelComplete:
+		return pluginapi.MaxModelCompleteTimeoutMs
 	case pluginapi.CapModelImage,
-		pluginapi.CapModelComplete,
 		pluginapi.CapProcessExec,
 		pluginapi.CapProcessEscalate,
 		pluginapi.CapNetFetch,
@@ -89,19 +107,15 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 			budgetMs = 60000
 		}
 	case pluginapi.CapBrowser:
-		// 因为 open 与 act(eval) 需等待人工审批或长步骤导航，screenshot/settings 需等待截图或 Chrome 同步，所以分配长超时预算。
+		// 因为 open 与 act(eval) 需等待人工审批或长步骤导航，screenshot 需等待截图完成，所以分配长超时预算。
 		switch action {
 		case pluginapi.WebBrowserActionOpen, pluginapi.WebBrowserActionAct:
 			budgetMs = defaultApprovalRequestBudget
-		case pluginapi.WebBrowserActionScreenshot, pluginapi.WebBrowserActionSettings:
+		case pluginapi.WebBrowserActionScreenshot:
 			budgetMs = 60000
 		}
 	}
-	respBody, err := h.peer.sendRequest(ctx, pluginapi.OpCapabilityRequest, reqBody, budgetMs)
-	if err != nil {
-		return pluginapi.CapabilityResult{}, err
-	}
-	return pluginapi.DecodeCapabilityResult(respBody)
+	return budgetMs
 }
 
 // ToolProgress 向宿主发送 tool.progress 流式进度通知，供宿主向前端展示实时阶段与进度。

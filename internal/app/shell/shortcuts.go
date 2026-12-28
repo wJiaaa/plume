@@ -152,6 +152,10 @@ func (a *app) registerGlobalShortcuts() {
 		runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.panels.frame, state.PanelGit) })
 	})
 	bindPanelToggle(ui.Cmd, ui.KeyJ, state.PanelTasks)
+	bindPanelToggle(ui.Cmd|ui.Shift, ui.KeyB, state.PanelBrowser)
+	if runtime.GOOS != "darwin" {
+		bindPanelToggle(ui.Ctrl|ui.Shift, ui.KeyB, state.PanelBrowser)
+	}
 
 	// 会话内容查找与终端查找焦点仲裁：
 	// macOS ⌘F / 其他平台 Ctrl+F 焦点在右侧面板内时优先交由终端查找或放行面板内编辑器/网页查找，

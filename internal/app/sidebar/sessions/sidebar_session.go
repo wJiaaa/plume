@@ -161,8 +161,8 @@ func (a *view) hasRunningSessionOrSubsessions(id string) bool {
 	if a.app.IsRunning(id) {
 		return true
 	}
-	if a.app.RT != nil && a.app.RT.Collab != nil && a.app.RT.Collab.ChildTasks() != nil {
-		if pending, _ := a.app.RT.Collab.ChildTasks().PendingSummary(id); pending > 0 {
+	if a.app.RT != nil && a.app.RT.Collab != nil {
+		if pending, _ := a.app.RT.Collab.Tasks().PendingSummary(id); pending > 0 {
 			return true
 		}
 	}

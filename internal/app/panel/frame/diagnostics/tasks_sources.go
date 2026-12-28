@@ -3,6 +3,7 @@
 package diagnostics
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -35,16 +37,6 @@ const (
 	SubagentStopped = statediag.SubagentStopped
 )
 
-// ChildTaskSnapshot 描述来自 ChildTaskTracker 的只读子任务摘要。
-type ChildTaskSnapshot struct {
-	ID          string
-	ChildID     string
-	Title       string
-	Instruction string
-	Status      string
-	UpdatedAt   time.Time
-}
-
 // SubagentSessionSnapshot 描述会话库中历史子智能体会话的只读摘要。
 type SubagentSessionSnapshot struct {
 	ID        string
@@ -54,39 +46,30 @@ type SubagentSessionSnapshot struct {
 	UpdatedAt int64
 }
 
-// BuildSubagentItems 合并活跃 ChildTasks 与历史子智能体会话并去重生成面板卡片条目。
-func BuildSubagentItems(tasks []ChildTaskSnapshot, sessions []SubagentSessionSnapshot) []SubagentItem {
+// BuildSubagentItems 合并任务账本快照与历史子智能体会话并去重生成面板卡片条目。
+func BuildSubagentItems(tasks []delivery.TaskRecord, sessions []SubagentSessionSnapshot) []SubagentItem {
 	var out []SubagentItem
-	seenTask := make(map[string]bool, len(tasks))
-	seenChild := make(map[string]bool, len(tasks))
+	seen := make(map[string]bool, len(tasks))
 	for _, tk := range tasks {
 		if tk.ID == "" {
 			continue
 		}
-		seenTask[tk.ID] = true
-		if tk.ChildID != "" {
-			seenChild[tk.ChildID] = true
+		seen[tk.ID] = true
+		seen[tk.ChildSessionID] = true
+		title := cmp.Or(strings.TrimSpace(tk.Description), strings.TrimSpace(tk.Agent), strings.TrimSpace(tk.Prompt), tk.ID)
+		item := SubagentItem{ID: tk.ID, Title: title, State: SubagentTaskState(tk.State)}
+		if start := cmp.Or(tk.StartedAt, tk.CreatedAt); start > 0 {
+			ts := time.UnixMilli(start)
+			item.StartedAt = &ts
 		}
-		title := strings.TrimSpace(tk.Title)
-		if title == "" {
-			title = strings.TrimSpace(tk.Instruction)
-		}
-		if title == "" {
-			title = tk.ID
-		}
-		item := SubagentItem{ID: tk.ID, Title: title, State: MapChildTaskState(tk.Status)}
-		if !tk.UpdatedAt.IsZero() {
-			ts := tk.UpdatedAt
-			if item.Active() {
-				item.StartedAt = &ts
-			} else {
-				item.FinishedAt = &ts
-			}
+		if end := cmp.Or(tk.FinishedAt, tk.UpdatedAt); !item.Active() && end > 0 {
+			ts := time.UnixMilli(end)
+			item.FinishedAt = &ts
 		}
 		out = append(out, item)
 	}
 	for _, s := range sessions {
-		if s.ID == "" || seenTask[s.ID] || seenChild[s.ID] {
+		if s.ID == "" || seen[s.ID] {
 			continue
 		}
 		st := SubagentDone
@@ -105,22 +88,6 @@ func BuildSubagentItems(tasks []ChildTaskSnapshot, sessions []SubagentSessionSna
 		out = append(out, item)
 	}
 	return out
-}
-
-// MapChildTaskState 将 ChildTask 状态字符串归一化为面板 SubagentTaskState。
-func MapChildTaskState(raw string) SubagentTaskState {
-	switch raw {
-	case "queued":
-		return SubagentQueued
-	case "running":
-		return SubagentRunning
-	case "done":
-		return SubagentDone
-	case "failed":
-		return SubagentFailed
-	default:
-		return SubagentStopped
-	}
 }
 
 // JobSource 是汇总多个会话的后台任务时能筛的一个来源：一位成员，或一个项目（Project 为真）；SessionIDs 是它包含的会话。

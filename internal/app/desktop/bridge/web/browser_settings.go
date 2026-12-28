@@ -3,7 +3,7 @@
 package web
 
 import (
-	"errors"
+	"log"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -18,8 +18,6 @@ import (
 const (
 	browserSettingsFileName = "browser.json"
 	defaultSearchEngineID   = browserdata.DefaultSearchEngineID
-	customSearchEngineID    = browserdata.CustomSearchEngineID
-	defaultCustomSearchTmpl = browserdata.DefaultCustomSearchTmpl
 )
 
 // BrowserSettings 复用 browserdata 权威持久化配置结构定义。
@@ -27,8 +25,6 @@ type BrowserSettings = browserdata.BrowserSettings
 
 // DefaultBrowserSettings 返回初始默认浏览器设置。
 func DefaultBrowserSettings() BrowserSettings { return browserdata.DefaultBrowserSettings() }
-
-func cloneBrowserSettings(src BrowserSettings) BrowserSettings { return src.Clone() }
 
 // BrowserSettingsStore 提供无互斥锁、线程安全的 browser.json 读写与变更通知。
 type BrowserSettingsStore struct {
@@ -129,7 +125,7 @@ func (s *BrowserSettingsStore) Get() BrowserSettings {
 	if ptr == nil {
 		return DefaultBrowserSettings()
 	}
-	return cloneBrowserSettings(*ptr)
+	return ptr.Clone()
 }
 
 // Reload 经统一 jsonstore 从磁盘加载配置；遇到损坏文件自动隔离为 .corrupt-*.bak 并保留 LoadErr。
@@ -151,19 +147,35 @@ func (s *BrowserSettingsStore) Reload() error {
 	return nil
 }
 
-// Update 串行化修改配置并经同一 jsonstore 原子落盘，成功后更新内存并清除历史加载错误。
+// Update 串行化修改配置并经同一 jsonstore 原子落盘，成功后更新内存、清理被替换/删除的起始页孤儿资产并清除历史加载错误。
 func (s *BrowserSettingsStore) Update(fn func(*BrowserSettings)) (BrowserSettings, error) {
+	return s.UpdateChecked(func(ds *BrowserSettings) error {
+		if fn != nil {
+			fn(ds)
+		}
+		return nil
+	})
+}
+
+// UpdateChecked 在校验回调返回 nil 时原子落盘新配置并同步清理孤儿起始页资产；校验失败时中止写盘。
+func (s *BrowserSettingsStore) UpdateChecked(fn func(*BrowserSettings) error) (BrowserSettings, error) {
 	if s == nil {
 		st := DefaultBrowserSettings()
 		if fn != nil {
-			fn(&st)
+			if err := fn(&st); err != nil {
+				return st.Normalize(), err
+			}
 		}
 		return st.Normalize(), nil
 	}
 	s.ioSem <- struct{}{}
-	next := s.Get()
+	prev := s.Get()
+	next := prev.Clone()
 	if fn != nil {
-		fn(&next)
+		if err := fn(&next); err != nil {
+			<-s.ioSem
+			return prev, err
+		}
 	}
 	next = next.Normalize()
 	if s.store != nil {
@@ -174,40 +186,55 @@ func (s *BrowserSettingsStore) Update(fn func(*BrowserSettings)) (BrowserSetting
 		s.loadErr.Store(nil)
 		s.loadErrNotified.Store(false)
 	}
-	stored := cloneBrowserSettings(next)
+	stored := next.Clone()
 	s.cur.Store(&stored)
 	<-s.ioSem
+	s.cleanupOrphanAssets(prev.StartPage, next.StartPage)
 	if cbPtr := s.onChange.Load(); cbPtr != nil && *cbPtr != nil {
 		(*cbPtr)(next)
 	}
 	return next, nil
 }
 
-// SaveStartPageApp 新增或更新起始页快速导航应用并原子落盘。
-func (s *BrowserSettingsStore) SaveStartPageApp(app StartPageApp) (StartPageApp, BrowserSettings, error) {
-	if _, _, err := browserdata.UpsertStartPageApp(nil, app); err != nil {
-		return StartPageApp{}, s.Get(), err
+func (s *BrowserSettingsStore) cleanupOrphanAssets(prev, next StartPageConfig) {
+	if s == nil || s.path == "" {
+		return
 	}
+	err := browserdata.CleanupOrphanStartPageAssets(s.StartPageAssetDir("bg"), s.StartPageAssetDir("icons"), prev, next)
+	if err != nil {
+		log.Printf("browser: cleanup orphan startpage assets: %v", err)
+	}
+}
+
+// SaveStartPageApp 新增或更新起始页统一收藏/快捷导航应用并原子落盘。
+func (s *BrowserSettingsStore) SaveStartPageApp(app StartPageApp) (StartPageApp, BrowserSettings, error) {
 	var saved StartPageApp
-	st, err := s.Update(func(ds *BrowserSettings) {
-		ds.StartPage.AppsInitialized = true
-		if up, nextApps, uErr := browserdata.UpsertStartPageApp(ds.StartPage.Apps, app); uErr == nil {
-			saved = up
-			ds.StartPage.Apps = nextApps
-		}
+	st, err := s.UpdateChecked(func(ds *BrowserSettings) error {
+		var uErr error
+		saved, uErr = ds.SaveStartPageApp(app)
+		return uErr
 	})
 	return saved, st, err
 }
 
-// DeleteStartPageApp 按 ID 删除起始页快速导航应用并原子落盘。
+// ToggleBookmark 一键收藏或取消收藏指定网址至 browser.json 单轨起始页列表并原子落盘。
+func (s *BrowserSettingsStore) ToggleBookmark(title, rawURL string) (bool, StartPageApp, BrowserSettings, error) {
+	var added bool
+	var changed StartPageApp
+	st, err := s.UpdateChecked(func(ds *BrowserSettings) error {
+		var tErr error
+		added, changed, tErr = ds.ToggleBookmark(title, rawURL)
+		return tErr
+	})
+	return added, changed, st, err
+}
+
+// DeleteStartPageApp 按 ID 删除起始页快捷导航应用并原子落盘。
 func (s *BrowserSettingsStore) DeleteStartPageApp(id string) (BrowserSettings, error) {
 	if strings.TrimSpace(id) == "" {
 		return s.Get(), nil
 	}
-	return s.Update(func(ds *BrowserSettings) {
-		ds.StartPage.AppsInitialized = true
-		ds.StartPage.Apps = browserdata.DeleteStartPageAppFromSlice(ds.StartPage.Apps, id)
-	})
+	return s.Update(func(ds *BrowserSettings) { ds.DeleteStartPageApp(id) })
 }
 
 // ReorderStartPageApps 将指定 ID 的应用移动到目标索引位置并原子落盘。
@@ -215,9 +242,7 @@ func (s *BrowserSettingsStore) ReorderStartPageApps(fromID, toID string) (Browse
 	if strings.TrimSpace(fromID) == "" || strings.TrimSpace(toID) == "" || fromID == toID {
 		return s.Get(), nil
 	}
-	return s.Update(func(ds *BrowserSettings) {
-		ds.StartPage.Apps = browserdata.ReorderStartPageAppsInSlice(ds.StartPage.Apps, fromID, toID)
-	})
+	return s.Update(func(ds *BrowserSettings) { ds.ReorderStartPageApps(fromID, toID) })
 }
 
 // UpdateStartPageBackground 原子更新起始页背景与虚化设置。
@@ -238,39 +263,32 @@ func (s *BrowserSettingsStore) SetSearchEngine(engineID string) (BrowserSettings
 
 // AddCustomSearchEngine 新增自定义搜索引擎并可选切换为当前引擎。
 func (s *BrowserSettingsStore) AddCustomSearchEngine(name, template string, activate bool) (SearchEnginePreset, BrowserSettings, error) {
-	cleanName := browserdata.ClampRunes(strings.TrimSpace(name), 32)
-	cleanTmpl, err := browserdata.NormalizeSearchTemplate(template)
-	if cleanName == "" || err != nil {
-		return SearchEnginePreset{}, s.Get(), errors.New("browser: invalid custom search engine")
-	}
-	created := SearchEnginePreset{ID: "eng-" + browserdata.RandomHex(5), Name: cleanName, Template: cleanTmpl}
-	st, saveErr := s.Update(func(ds *BrowserSettings) {
-		ds.CustomSearchEngines = append(ds.CustomSearchEngines, created)
-		if activate {
-			ds.SearchEngine = created.ID
-		}
+	var created SearchEnginePreset
+	st, err := s.UpdateChecked(func(ds *BrowserSettings) error {
+		var addErr error
+		created, addErr = ds.AddCustomSearchEngine(name, template, activate)
+		return addErr
 	})
-	return created, st, saveErr
+	return created, st, err
+}
+
+// UpdateCustomSearchEngine 修改已有自定义搜索引擎的名称与模板并原子落盘。
+func (s *BrowserSettingsStore) UpdateCustomSearchEngine(id, name, template string) (SearchEnginePreset, BrowserSettings, error) {
+	var updated SearchEnginePreset
+	st, err := s.UpdateChecked(func(ds *BrowserSettings) error {
+		var upErr error
+		updated, upErr = ds.UpdateCustomSearchEngine(id, name, template)
+		return upErr
+	})
+	return updated, st, err
 }
 
 // RemoveCustomSearchEngine 删除自定义搜索引擎；若正好为当前引擎则自动回退默认必应。
 func (s *BrowserSettingsStore) RemoveCustomSearchEngine(id string) (BrowserSettings, error) {
-	target := strings.ToLower(strings.TrimSpace(id))
-	if target == "" {
+	if strings.TrimSpace(id) == "" {
 		return s.Get(), nil
 	}
-	return s.Update(func(ds *BrowserSettings) {
-		kept := ds.CustomSearchEngines[:0]
-		for _, eng := range ds.CustomSearchEngines {
-			if eng.ID != target {
-				kept = append(kept, eng)
-			}
-		}
-		ds.CustomSearchEngines = kept
-		if ds.SearchEngine == target {
-			ds.SearchEngine = defaultSearchEngineID
-		}
-	})
+	return s.Update(func(ds *BrowserSettings) { ds.RemoveCustomSearchEngine(id) })
 }
 
 // StartPageAssetDir 返回起始页本地图片资产目录（<dataDir>/plugins-data/plume.browser/startpage/<kind>）。
@@ -286,9 +304,14 @@ func (s *BrowserSettingsStore) StartPageAssetDir(kind string) string {
 	return filepath.Join(filepath.Dir(p), "startpage", sub)
 }
 
-// SaveStartPageAsset 将用户上传或抓取的图片字节安全原子写入对应起始页资产目录并返回安全文件名。
-func (s *BrowserSettingsStore) SaveStartPageAsset(kind, ext string, data []byte) (string, error) {
-	return browserdata.SaveStartPageAssetToDir(s.StartPageAssetDir(kind), kind, ext, data)
+// SaveStartPageAsset 将用户上传或抓取的图片字节安全原子写入对应起始页资产目录，可选同步清理被替换旧文件。
+func (s *BrowserSettingsStore) SaveStartPageAsset(kind, ext string, data []byte, replaceFiles ...string) (string, error) {
+	return browserdata.SaveStartPageAssetToDir(s.StartPageAssetDir(kind), kind, ext, data, replaceFiles...)
+}
+
+// DeleteStartPageAsset 安全删除起始页资产目录中的指定文件。
+func (s *BrowserSettingsStore) DeleteStartPageAsset(kind, fileName string) error {
+	return browserdata.DeleteStartPageAssetFromDir(s.StartPageAssetDir(kind), fileName)
 }
 
 // ReadStartPageAsset 从起始页本地资产目录安全读取图片字节（严格防路径穿越与软链逃逸）。
@@ -369,11 +392,7 @@ func (m *BrowserManager) SweepIdleTabs() int {
 	return len(evicted)
 }
 
-func (m *BrowserManager) evictExcessTabsLocked(
-	st *browserManagerState,
-	now time.Time,
-	keepSID, keepTabID string,
-) ([]evictedTabHandle, time.Time) {
+func (m *BrowserManager) evictExcessTabsLocked(st *browserManagerState, now time.Time, keepSID, keepTabID string) ([]evictedTabHandle, time.Time) {
 	evicted := evictExcessSessionsLocked(st, keepSID, keepTabID)
 	maxHidden, idleTTL := m.SleepLimits()
 	candidates := collectSleepCandidates(st, now, maxHidden, keepSID, keepTabID, true)
@@ -387,21 +406,12 @@ func (m *BrowserManager) evictExcessTabsLocked(
 	return evicted, nextDue
 }
 
-func collectSleepCandidates(
-	st *browserManagerState,
-	now time.Time,
-	maxHidden int,
-	keepSID, keepTabID string,
-	stampZeroSeen bool,
-) []browserdata.SleepTabCandidate {
+func collectSleepCandidates(st *browserManagerState, now time.Time, maxHidden int, keepSID, keepTabID string, stampZeroSeen bool) []browserdata.SleepTabCandidate {
 	visibleTabs := collectVisibleTabsLocked(st)
 	var candidates []browserdata.SleepTabCandidate
 	for sid, pool := range st.sessions {
 		for _, t := range pool.tabs {
-			if isTabSleepExempt(st, sid, t, visibleTabs) {
-				continue
-			}
-			if maxHidden == 0 && sid == keepSID && t.id == keepTabID {
+			if isTabSleepExempt(st, sid, t, visibleTabs) || (maxHidden == 0 && sid == keepSID && t.id == keepTabID) {
 				continue
 			}
 			seen := t.seenAt
@@ -462,16 +472,8 @@ func isHandlePlayingAudio(h BrowserPageHandle) bool {
 	return ok && mp != nil && mp.IsAudible() && !mp.IsAudioMuted()
 }
 
-func isTabSleepExempt(
-	st *browserManagerState,
-	sid string,
-	t *managedTab,
-	visibleTabs map[browserdata.SleepTabKey]struct{},
-) bool {
-	if t == nil || !t.loaded || t.handle == nil || t.creating {
-		return true
-	}
-	if st.turnActive[sid] || len(t.leases) > 0 {
+func isTabSleepExempt(st *browserManagerState, sid string, t *managedTab, visibleTabs map[browserdata.SleepTabKey]struct{}) bool {
+	if t == nil || !t.loaded || t.handle == nil || t.creating || st.turnActive[sid] || len(t.leases) > 0 {
 		return true
 	}
 	if _, vis := visibleTabs[browserdata.SleepTabKey{SessionID: sid, TabID: t.id}]; vis {
@@ -480,12 +482,7 @@ func isTabSleepExempt(
 	return isHandlePlayingAudio(t.handle) || hasPendingSecurityPrompt(t.handle)
 }
 
-func (m *BrowserManager) applySurfaceVisibilityLocked(
-	next *browserManagerState,
-	sid, surf string,
-	visible bool,
-	now time.Time,
-) ([]evictedTabHandle, time.Time, bool) {
+func (m *BrowserManager) applySurfaceVisibilityLocked(next *browserManagerState, sid, surf string, visible bool, now time.Time) ([]evictedTabHandle, time.Time, bool) {
 	pool := next.sessions[sid]
 	if pool == nil {
 		if !visible {

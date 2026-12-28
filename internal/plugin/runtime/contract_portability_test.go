@@ -1,5 +1,5 @@
 // contract_portability_test.go 通过仓库外独立 Go 模块零源码改写编译与真实外部独立子进程，
-// 验证 ops/sessioncards 在内置 InMemoryTransport 和外部 ProcessLauncher 双传输下的完全行为等价，
+// 验证 collab/sessions 在内置 InMemoryTransport 和外部 ProcessLauncher 双传输下的完全行为等价，
 // 以及外置空入口大页与废弃 host_native/nativeView 清单的严格拒载。
 package pluginruntime
 
@@ -21,15 +21,16 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/uischema"
 
-	"plume/internal/plugin/builtin/ops/sessioncards"
+	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	pluginhost "plume/internal/plugin/host"
 	pluginlauncher "plume/internal/plugin/launcher"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
 const (
-	portableSessionCardsID     = "official.session-status-cards"
+	portableSessionsID         = "official.sessions"
 	portableLegacyNoEntryID    = "official.legacy-noentry"
 	portableLegacyHostNativeID = "official.legacy-hostnative"
 	portableLegacyNativeViewID = "official.legacy-nativeview"
@@ -273,12 +274,13 @@ func assertForgedBuiltinNamespaceRejected(t *testing.T, rt *Runtime, spoofID str
 	}
 }
 
-type sessionCardsFlowResult struct {
-	approval  pluginsurface.SessionRowDecoration
-	completed pluginsurface.SessionRowDecoration
+type sessionsPortabilityResult struct {
+	initialSettings uischema.Document
+	englishSettings uischema.Document
+	inspectOutput   string
 }
 
-func runSessionCardsPortabilityFlow(
+func runSessionsPortabilityFlow(
 	t *testing.T,
 	ctx context.Context,
 	rt *Runtime,
@@ -286,7 +288,7 @@ func runSessionCardsPortabilityFlow(
 	wantOrigin pluginhost.PluginOrigin,
 	surfaceMu *sync.Mutex,
 	surfaceState *pluginsurface.State,
-) sessionCardsFlowResult {
+) sessionsPortabilityResult {
 	t.Helper()
 
 	assertCatalogPhaseReady(t, rt, pluginID, wantOrigin)
@@ -304,214 +306,89 @@ func runSessionCardsPortabilityFlow(
 		}
 	}
 
-	// 等待插件完成 OnStarted 并发布初始 native_settings，确保 readyCh 已关闭。
+	readSettings := func() (pluginsurface.Surface, bool) {
+		surfaceMu.Lock()
+		defer surfaceMu.Unlock()
+		list := surfaceState.NativeSettingsFor(pluginID)
+		if len(list) == 0 {
+			return pluginsurface.Surface{}, false
+		}
+		return list[0], true
+	}
+
+	// 1. 等待插件完成 OnStarted 并发布初始 native_settings 文档。
+	var initialSurf pluginsurface.Surface
 	e2eWaitUntil(t, 5*time.Second, pluginID+" initial native_settings published", func() bool {
-		surfaceMu.Lock()
-		defer surfaceMu.Unlock()
-		return len(surfaceState.NativeSettingsFor(pluginID)) > 0
-	})
-
-	const sid = "sess-portability-cards"
-	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
-	tWait := t0.Add(time.Minute + 43*time.Second)
-	tWaitRepeat := tWait.Add(50 * time.Second)
-	tResume := tWait.Add(60 * time.Second)
-	tDone := t0.Add(2*time.Minute + 27*time.Second)
-
-	readDec := func() (pluginsurface.SessionRowDecoration, bool) {
-		surfaceMu.Lock()
-		defer surfaceMu.Unlock()
-		return surfaceState.SessionRowDecoration(sid)
-	}
-
-	// 1. 投递 turn.started，并经同步 MountUI 屏障确保该事件在后续 session.status 前落定。
-	turnStartRaw, _ := json.Marshal(pluginapi.TurnStartedPayload{
-		TurnID:      "turn-cards-1",
-		TimestampMs: t0.UnixMilli(),
-	})
-	rt.PublishLifecycle(ctx, pluginapi.HookEvent{
-		Name:      pluginapi.EventTurnStarted,
-		SessionID: sid,
-		TurnID:    "turn-cards-1",
-		Payload:   turnStartRaw,
-	})
-	_, _, err := rt.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
-		Kind:      pluginapi.UISlotNativeSettings,
-		SurfaceID: "settings",
-		SlotID:    "settings",
-	})
-	e2eMust(t, err, pluginID+" mount sync after turn.started")
-
-	// 2. 投递 session.live(waiting_approval, waitingCount=1)：核验琥珀色 ToneWarning + 冻结耗时胶囊 01:43 + circle-help 尾部图标。
-	e2eMust(t, rt.EmitSessionLiveTo(pluginID, pluginapi.SessionLiveFrame{
-		SessionID:    sid,
-		Seq:          1,
-		Phase:        pluginapi.LivePhaseWaitingApproval,
-		Running:      true,
-		WaitingCount: 1,
-		StartedAtMs:  t0.UnixMilli(),
-		ObservedAtMs: tWait.UnixMilli(),
-	}), pluginID+" emit waiting_approval live frame")
-	var approvalDec pluginsurface.SessionRowDecoration
-	e2eWaitUntil(t, 5*time.Second, pluginID+" waiting approval decoration", func() bool {
-		dec, ok := readDec()
-		if !ok || !dec.Active || dec.Tone != pluginsurface.ToneWarning || dec.PillText != "01:43" {
+		surf, ok := readSettings()
+		if !ok || surf.Document.ID != collabsessions.SettingsSlotID || len(surf.Document.Nodes) == 0 {
 			return false
 		}
-		approvalDec = dec
+		initialSurf = surf
 		return true
 	})
-	if approvalDec.Owner != pluginID ||
-		!approvalDec.HasPill ||
-		approvalDec.PillIcon != "" ||
-		!approvalDec.PillMono ||
-		approvalDec.PillTooltip == "" ||
-		approvalDec.TrailingIcon != "circle-help" ||
-		approvalDec.TrailingTooltip == "" ||
-		!approvalDec.HideLeadingStatus ||
-		!approvalDec.HideUpdatedAt {
-		t.Fatalf("%s unexpected approval SessionRowDecoration: %+v", pluginID, approvalDec)
-	}
 
-	// 再次推送推进 50 秒的 waitingCount=1 状态，核验耗时胶囊仍冻结在 01:43。
-	e2eMust(t, rt.EmitSessionLiveTo(pluginID, pluginapi.SessionLiveFrame{
-		SessionID:    sid,
-		Seq:          2,
-		Phase:        pluginapi.LivePhaseWaitingApproval,
-		Running:      true,
-		WaitingCount: 1,
-		StartedAtMs:  t0.UnixMilli(),
-		ObservedAtMs: tWaitRepeat.UnixMilli(),
-	}), pluginID+" emit repeat waiting_approval live frame")
-	_, _, err = rt.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
+	// 2. 挂载 native_settings 并校验重发文档有效。
+	_, mountGen, err := rt.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
 		Kind:      pluginapi.UISlotNativeSettings,
-		SurfaceID: "settings",
-		SlotID:    "settings",
+		SurfaceID: collabsessions.SettingsSlotID,
+		SlotID:    collabsessions.SettingsSlotID,
+		MountSeq:  1,
 	})
-	e2eMust(t, err, pluginID+" mount sync after frozen repeat")
-	if frozenDec, ok := readDec(); !ok || frozenDec != approvalDec {
-		t.Fatalf("%s frozen approval decoration changed: ok=%v got=%+v want=%+v", pluginID, ok, frozenDec, approvalDec)
-	}
+	e2eMust(t, err, pluginID+" mount native_settings")
 
-	// 3. 投递 session.live(waitingCount=0) 解除待审批并确认旧琥珀框清除，随后投递带精确起止时间的完成态 session.live 帧。
-	e2eMust(t, rt.EmitSessionLiveTo(pluginID, pluginapi.SessionLiveFrame{
-		SessionID:    sid,
-		TurnID:       "turn-cards-1",
-		Seq:          3,
-		Phase:        pluginapi.LivePhaseThinking,
-		Running:      true,
-		WaitingCount: 0,
-		StartedAtMs:  t0.UnixMilli(),
-		ObservedAtMs: tResume.UnixMilli(),
-	}), pluginID+" emit resumed live frame")
-	e2eWaitUntil(t, 5*time.Second, pluginID+" clear approval decoration on resume", func() bool {
-		_, ok := readDec()
-		return !ok
-	})
-
-	e2eMust(t, rt.EmitSessionLiveTo(pluginID, pluginapi.SessionLiveFrame{
-		SessionID:    sid,
-		TurnID:       "turn-cards-1",
-		Seq:          4,
-		Phase:        pluginapi.LivePhaseIdle,
-		Running:      false,
-		Done:         true,
-		StartedAtMs:  t0.UnixMilli(),
-		FinishedAtMs: tDone.UnixMilli(),
-		ObservedAtMs: tDone.UnixMilli(),
-	}), pluginID+" emit completed live frame")
-	var completedDec pluginsurface.SessionRowDecoration
-	e2eWaitUntil(t, 5*time.Second, pluginID+" completed green decoration", func() bool {
-		dec, ok := readDec()
-		if !ok || !dec.Active || dec.Tone != pluginsurface.ToneSuccess || dec.PillText != "02:27" {
+	// 3. 切换语言至 en，验证 native_settings 本地化重发布在双传输下完全一致。
+	prevRev := initialSurf.Revision
+	rt.SetLocale("en")
+	var englishSurf pluginsurface.Surface
+	e2eWaitUntil(t, 5*time.Second, pluginID+" localized en native_settings published", func() bool {
+		surf, ok := readSettings()
+		if !ok || surf.Revision <= prevRev || surf.Document.Title == initialSurf.Document.Title {
 			return false
 		}
-		completedDec = dec
+		englishSurf = surf
 		return true
 	})
-	if completedDec.Owner != pluginID ||
-		!completedDec.HasPill ||
-		completedDec.PillIcon != "check" ||
-		!completedDec.PillMono ||
-		completedDec.PillTooltip == "" ||
-		completedDec.TrailingIcon != "" ||
-		completedDec.TrailingTooltip != "" ||
-		!completedDec.HideLeadingStatus ||
-		!completedDec.HideUpdatedAt {
-		t.Fatalf("%s unexpected completed SessionRowDecoration: %+v", pluginID, completedDec)
+
+	// 4. 通过 CommandHub 执行清单命令，核验双传输返回完全一致的摘要文本。
+	resp, found, err := rt.CommandHub().Execute(ctx, collabsessions.InspectStatusCommandName, "", "", "")
+	e2eMust(t, err, pluginID+" execute "+collabsessions.InspectStatusCommandName)
+	if !found || !resp.Handled || !strings.Contains(resp.Output, "Session Messaging:") {
+		t.Fatalf("%s unexpected command result: found=%v resp=%+v", pluginID, found, resp)
 	}
 
-	// 4. 投递 session.opened，核验完成态绿色装饰立即清除。
-	rt.PublishLifecycle(ctx, pluginapi.HookEvent{
-		Name:      pluginapi.EventSessionOpened,
-		SessionID: sid,
-	})
-	e2eWaitUntil(t, 5*time.Second, pluginID+" clear decoration on session.opened", func() bool {
-		_, ok := readDec()
-		return !ok
-	})
+	e2eMust(t, rt.UnmountUI(ctx, pluginID, mountGen, pluginapi.UIUnmountBody{
+		SurfaceID: collabsessions.SettingsSlotID,
+		MountSeq:  1,
+	}), pluginID+" unmount native_settings")
 
-	// 5. 额外验证标准强类型 turn.started + turn.finished（无遗留 timestampMs 载荷）同样可经 hook.event 驱动完成态绿卡。
-	turn2StartRaw, _ := json.Marshal(pluginapi.TurnStartedPayload{
-		TurnID:      "turn-cards-2",
-		TimestampMs: time.Now().Add(-3 * time.Second).UnixMilli(),
-	})
-	rt.PublishLifecycle(ctx, pluginapi.HookEvent{
-		Name:      pluginapi.EventTurnStarted,
-		SessionID: sid,
-		TurnID:    "turn-cards-2",
-		Payload:   turn2StartRaw,
-	})
-	turn2DoneRaw, _ := json.Marshal(pluginapi.TurnFinishedPayload{
-		StopReason: "done",
-	})
-	rt.PublishLifecycle(ctx, pluginapi.HookEvent{
-		Name:      pluginapi.EventTurnFinished,
-		SessionID: sid,
-		TurnID:    "turn-cards-2",
-		Outcome:   pluginapi.OutcomeCompleted,
-		Payload:   turn2DoneRaw,
-	})
-	e2eWaitUntil(t, 5*time.Second, pluginID+" completed green decoration via turn.finished", func() bool {
-		dec, ok := readDec()
-		return ok && dec.Active && dec.Tone == pluginsurface.ToneSuccess && dec.HasPill && dec.PillIcon == "check"
-	})
-	rt.PublishLifecycle(ctx, pluginapi.HookEvent{
-		Name:      pluginapi.EventSessionOpened,
-		SessionID: sid,
-	})
-	e2eWaitUntil(t, 5*time.Second, pluginID+" clear turn.finished decoration on session.opened", func() bool {
-		_, ok := readDec()
-		return !ok
-	})
-
-	return sessionCardsFlowResult{
-		approval:  approvalDec,
-		completed: completedDec,
+	return sessionsPortabilityResult{
+		initialSettings: initialSurf.Document,
+		englishSettings: englishSurf.Document,
+		inspectOutput:   resp.Output,
 	}
 }
 
-func TestContractPortabilitySessionCards(t *testing.T) {
+func TestContractPortabilitySessions(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "")
 	ctx := context.Background()
 	repoRoot := portabilityRepoRoot(t)
 
-	// 1. 在仓库外独立 Go 模块零改写编译 ops/sessioncards 为外部二进制（仅依赖 github.com/wJiaaa/plume/pkg）。
-	sessionCardsMainSrc := `package main
+	// 1. 在仓库外独立 Go 模块零改写编译 collab/sessions 为外部二进制（仅依赖 github.com/wJiaaa/plume/pkg）。
+	sessionsMainSrc := `package main
 
 import (
 	"context"
 	"os"
 
-	"example.com/portable-sessioncards/sessioncards"
+	"example.com/portable-sessions/sessions"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 func main() {
-	srv, _ := sessioncards.NewServer(pluginapi.Identity{
-		ID:      "official.session-status-cards",
+	srv, _ := sessions.NewServer(pluginapi.Identity{
+		ID:      "official.sessions",
 		Version: "1.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -521,10 +398,10 @@ func main() {
 	binBytes, binSHA := buildOutOfRepoPortablePlugin(
 		t,
 		repoRoot,
-		"example.com/portable-sessioncards",
-		"sessioncards",
-		"internal/plugin/builtin/ops/sessioncards",
-		sessionCardsMainSrc,
+		"example.com/portable-sessions",
+		"sessions",
+		"internal/plugin/builtin/collab/sessions",
+		sessionsMainSrc,
 	)
 
 	// 2. 运行内置 InMemoryTransport 路径（注入 DenyProcessLauncher 证明零外部子进程）。
@@ -541,19 +418,19 @@ func main() {
 	t.Cleanup(func() { _ = builtinRT.Close(context.Background()) })
 	builtinRT.Attach(builtinSurf.SetSurfaces)
 
-	builtinManifest, builtinRunStream := sessioncards.ContractSpec(pluginapi.Identity{
-		ID:      sessioncards.PluginID,
+	builtinManifest, builtinRunStream := collabsessions.ContractSpec(pluginapi.Identity{
+		ID:      collabsessions.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	e2eMust(t, builtinRT.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinManifest,
 		RunStream: builtinRunStream,
-	}), "register builtin sessioncards")
-	e2eMust(t, builtinRT.RefreshAndSync(ctx), "builtin sessioncards RefreshAndSync")
+	}), "register builtin sessions")
+	e2eMust(t, builtinRT.RefreshAndSync(ctx), "builtin sessions RefreshAndSync")
 
-	builtinRes := runSessionCardsPortabilityFlow(
-		t, ctx, builtinRT, sessioncards.PluginID, pluginhost.OriginBuiltin, &builtinSurfMu, builtinSurf,
+	builtinRes := runSessionsPortabilityFlow(
+		t, ctx, builtinRT, collabsessions.PluginID, pluginhost.OriginBuiltin, &builtinSurfMu, builtinSurf,
 	)
 
 	// 3. 运行外部发现 + 真实 OS SandboxLauncher 路径，同时验证伪造 plume.* 命名空间仍被拦截。
@@ -564,18 +441,18 @@ func main() {
 	extPluginsDir := filepath.Join(extDataDir, "plugins")
 	extStagingDir := filepath.Join(extDataDir, ".plugin-staging")
 
-	_, extManifest := sessioncards.NewServer(pluginapi.Identity{
-		ID:      portableSessionCardsID,
+	_, extManifest := collabsessions.NewServer(pluginapi.Identity{
+		ID:      portableSessionsID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	installSignedExternalPlugin(t, extPluginsDir, extManifest, binBytes, binSHA, nil, priv)
 
-	// 故意以合法 Ed25519 签名安装伪造 plume.session-status-cards，验证外部发现保留命名空间红线不退让。
-	_, spoofManifest := sessioncards.NewServer(pluginapi.Identity{
-		ID:      sessioncards.PluginID,
+	// 故意以合法 Ed25519 签名安装伪造 plume.sessions，验证外部发现保留命名空间红线不退让。
+	_, spoofManifest := collabsessions.NewServer(pluginapi.Identity{
+		ID:      collabsessions.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	installForgedBuiltinNamespacePlugin(t, extPluginsDir, spoofManifest, binBytes, binSHA, nil, priv)
 
@@ -606,28 +483,26 @@ func main() {
 		sandboxLauncher.assertZeroResidual(t)
 	})
 	extRT.Attach(extSurf.SetSurfaces)
-	e2eMust(t, extRT.RefreshAndSync(ctx), "external sessioncards RefreshAndSync")
-	assertForgedBuiltinNamespaceRejected(t, extRT, sessioncards.PluginID)
+	e2eMust(t, extRT.RefreshAndSync(ctx), "external sessions RefreshAndSync")
+	assertForgedBuiltinNamespaceRejected(t, extRT, collabsessions.PluginID)
 
-	extRes := runSessionCardsPortabilityFlow(
-		t, ctx, extRT, portableSessionCardsID, pluginhost.OriginMarket, &extSurfMu, extSurf,
+	extRes := runSessionsPortabilityFlow(
+		t, ctx, extRT, portableSessionsID, pluginhost.OriginMarket, &extSurfMu, extSurf,
 	)
 
-	// 4. 逐字段比对内置与外部双传输产出的 SessionRowDecoration（仅 Owner 按发行身份不同）。
-	builtinApproval := builtinRes.approval
-	extApproval := extRes.approval
-	builtinApproval.Owner = ""
-	extApproval.Owner = ""
-	if builtinApproval != extApproval {
-		t.Fatalf("approval SessionRowDecoration mismatch across transports:\nbuiltin = %+v\nexternal= %+v", builtinRes.approval, extRes.approval)
+	// 4. 逐字段比对内置与外部双传输产出的声明式设置文档与命令回执。
+	bInit, _ := json.Marshal(builtinRes.initialSettings)
+	eInit, _ := json.Marshal(extRes.initialSettings)
+	if string(bInit) != string(eInit) {
+		t.Fatalf("initial native_settings document mismatch across transports:\nbuiltin = %s\nexternal= %s", bInit, eInit)
 	}
-
-	builtinCompleted := builtinRes.completed
-	extCompleted := extRes.completed
-	builtinCompleted.Owner = ""
-	extCompleted.Owner = ""
-	if builtinCompleted != extCompleted {
-		t.Fatalf("completed SessionRowDecoration mismatch across transports:\nbuiltin = %+v\nexternal= %+v", builtinRes.completed, extRes.completed)
+	bEn, _ := json.Marshal(builtinRes.englishSettings)
+	eEn, _ := json.Marshal(extRes.englishSettings)
+	if string(bEn) != string(eEn) {
+		t.Fatalf("english native_settings document mismatch across transports:\nbuiltin = %s\nexternal= %s", bEn, eEn)
+	}
+	if builtinRes.inspectOutput != extRes.inspectOutput {
+		t.Fatalf("command output mismatch across transports:\nbuiltin = %q\nexternal= %q", builtinRes.inspectOutput, extRes.inspectOutput)
 	}
 }
 

@@ -9,6 +9,13 @@ import (
 	"time"
 )
 
+func upsertTask(t *testing.T, ledger *TaskLedger, rec TaskRecord) {
+	t.Helper()
+	if err := ledger.Upsert(rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCoordinatorInitSharedLedgerAndClock(t *testing.T) {
 	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	clk := func() time.Time { return now }
@@ -19,7 +26,7 @@ func TestCoordinatorInitSharedLedgerAndClock(t *testing.T) {
 	if coord.IsClosed() {
 		t.Fatal("新建 Coordinator 不应处于已关闭状态")
 	}
-	if coord.Hub() == nil || coord.Causes() == nil || coord.Ledger() == nil || coord.SpawnedReports() == nil || coord.ChildTasks() == nil {
+	if coord.Hub() == nil || coord.Causes() == nil || coord.Ledger() == nil || coord.SpawnedReports() == nil || coord.Tasks() == nil {
 		t.Fatal("Coordinator 五个协作子组件均应完成非空初始化")
 	}
 
@@ -91,19 +98,19 @@ func TestCoordinatorSessionLifecycleAndPendingSummary(t *testing.T) {
 	coord := NewCoordinator(CoordinatorOptions{})
 	defer coord.Close()
 
-	coord.ChildTasks().Enqueue(ChildTask{
-		ID:       "task-1",
-		ParentID: "parent-1",
-		ChildID:  "child-1",
-		Title:    "运行单元测试",
-		Status:   ChildTaskRunning,
+	upsertTask(t, coord.Tasks(), TaskRecord{
+		ID:              "task-1",
+		ParentSessionID: "parent-1",
+		ChildSessionID:  "child-1",
+		Description:     "运行单元测试",
+		State:           TaskRunning,
 	})
-	coord.ChildTasks().Enqueue(ChildTask{
-		ID:       "task-2",
-		ParentID: "parent-1",
-		ChildID:  "child-2",
-		Title:    "生成构建报告",
-		Status:   ChildTaskQueued,
+	upsertTask(t, coord.Tasks(), TaskRecord{
+		ID:              "task-2",
+		ParentSessionID: "parent-1",
+		ChildSessionID:  "child-2",
+		Description:     "生成构建报告",
+		State:           TaskQueued,
 	})
 	coord.SpawnedReports().RegisterSibling("parent-1", "child-1", "worker-1")
 	coord.SpawnedReports().CarryWake("child-1")
@@ -138,8 +145,8 @@ func TestCoordinatorSessionLifecycleAndPendingSummary(t *testing.T) {
 	if _, ok := coord.Causes().Current("parent-1"); ok {
 		t.Fatal("OnSessionDeleted 应清理 TurnCauses")
 	}
-	if len(coord.ChildTasks().ListForParent("parent-1")) != 0 {
-		t.Fatal("OnSessionDeleted 应清理 ChildTasks")
+	if len(coord.Tasks().ListForParent("parent-1")) != 0 {
+		t.Fatal("OnSessionDeleted 应清理 TaskLedger")
 	}
 	if len(coord.SpawnedReports().SiblingWaitState(context.Background(), "parent-1").Active) != 0 {
 		t.Fatal("OnSessionDeleted 应清理 SpawnedReports 的兄弟记录")
@@ -157,7 +164,11 @@ func TestCoordinatorOnSessionArchived(t *testing.T) {
 		Text:          "归档前未读来信",
 	}, LetterQueued, "")
 
+	upsertTask(t, coord.Tasks(), TaskRecord{ID: "arch", ParentSessionID: "sess-arch", State: TaskRunning})
 	closed := coord.OnSessionArchived("sess-arch")
+	if rec, ok := coord.Tasks().Get("arch"); !ok || rec.State != TaskStopped || rec.StopReason != TaskStopParentStopped {
+		t.Fatalf("归档后应保留停止记录，got=%+v", rec)
+	}
 	if len(closed) != 1 || closed[0].Fate != LetterClosed || closed[0].Reason != "session_archived" {
 		t.Fatalf("OnSessionArchived 应按 session_archived 结清未读来信，got=%+v", closed)
 	}
@@ -188,12 +199,14 @@ func TestCoordinatorConcurrentAccessAndIdempotentClose(t *testing.T) {
 				ToSessionID:   sid,
 				Text:          "hi",
 			}, LetterQueued, "")
-			coord.ChildTasks().Enqueue(ChildTask{
-				ID:       fmt.Sprintf("ct-%d", idx),
-				ParentID: sid,
-				ChildID:  fmt.Sprintf("child-%d", idx),
-				Title:    "子任务",
-			})
+			if err := coord.Tasks().Upsert(TaskRecord{
+				ID:              fmt.Sprintf("ct-%d", idx),
+				ParentSessionID: sid,
+				ChildSessionID:  fmt.Sprintf("child-%d", idx),
+				Description:     "子任务",
+			}); err != nil && err != ErrTaskLedgerClosed {
+				t.Error(err)
+			}
 			_, _ = coord.PendingSummary(sid)
 			coord.OnSessionStopped(sid)
 			coord.FinishTurn(context.Background(), FinishedTurn{SessionID: sid, TurnID: tid, Outcome: "cancelled"})
@@ -241,7 +254,7 @@ func TestCoordinatorConcurrentAccessAndIdempotentClose(t *testing.T) {
 	}
 }
 
-func TestCoordinatorTasksAndOnSessionTruncated(t *testing.T) {
+func TestCoordinatorLedgerAndOnSessionTruncated(t *testing.T) {
 	now := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
 	coord := NewCoordinator(CoordinatorOptions{Clock: func() time.Time { return now }})
 	defer coord.Close()
@@ -254,15 +267,15 @@ func TestCoordinatorTasksAndOnSessionTruncated(t *testing.T) {
 		cancelledIDs = append(cancelledIDs, rec.ID+":"+rec.StopReason)
 	})
 
-	// 同 ID 同时存在于 ChildTasks 与 Tasks 时按 ID 去重；provider_native 排除于 PendingSummary。
-	coord.ChildTasks().Enqueue(ChildTask{
-		ID: "shared-1", ParentID: "p1", ChildID: "c1", Title: "代码检查", Status: ChildTaskRunning,
+	// 同一任务重复登记时按 ID 去重；provider_native 排除于 PendingSummary。
+	upsertTask(t, coord.Tasks(), TaskRecord{
+		ID: "shared-1", ParentSessionID: "p1", ChildSessionID: "c1", Description: "代码检查", State: TaskRunning,
 	})
-	_ = coord.Tasks().Upsert(TaskRecord{
+	upsertTask(t, coord.Tasks(), TaskRecord{
 		ID: "shared-1", ParentSessionID: "p1", ChildSessionID: "c1",
 		Origin: TaskOriginLocal, Agent: "review", Description: "代码检查", State: TaskRunning,
 	})
-	_ = coord.Tasks().Upsert(TaskRecord{
+	upsertTask(t, coord.Tasks(), TaskRecord{
 		ID: "ledger-only-1", ParentSessionID: "p1", ChildSessionID: "c2",
 		Origin: TaskOriginLocal, Agent: "explore", Description: "扫描依赖", State: TaskQueued,
 	})
@@ -276,11 +289,11 @@ func TestCoordinatorTasksAndOnSessionTruncated(t *testing.T) {
 	}
 
 	cnt, summary := coord.PendingSummary("p1")
-	if cnt != 2 || summary == "" {
+	if cnt != 2 || summary != "@review · 代码检查, @explore · 扫描依赖" {
 		t.Fatalf("PendingSummary 应去重且排除 provider_native，期望 2，实际=(%d,%q)", cnt, summary)
 	}
 
-	// OnSessionTruncated 级联取消 TaskLedger（含原生任务）与 ChildTaskTracker。
+	// OnSessionTruncated 级联取消 全部任务（含原生任务）。
 	truncated := coord.OnSessionTruncated("p1")
 	if len(truncated) != 3 {
 		t.Fatalf("OnSessionTruncated 应取消全部 3 条活跃任务，got=%d", len(truncated))
@@ -293,8 +306,8 @@ func TestCoordinatorTasksAndOnSessionTruncated(t *testing.T) {
 			t.Fatalf("truncated task 状态异常: %+v", rec)
 		}
 	}
-	if ct, ok := coord.ChildTasks().Get("shared-1"); !ok || ct.Status != ChildTaskCancelled || ct.CancelledBy != "parent_truncated" {
-		t.Fatalf("ChildTaskTracker 应同步级联取消为 parent_truncated，got=(%+v,%v)", ct, ok)
+	if ct, ok := coord.Tasks().Get("shared-1"); !ok || ct.State != TaskStopped || ct.StopReason != "parent_truncated" {
+		t.Fatalf("TaskLedger 应同步级联取消为 parent_truncated，got=(%+v,%v)", ct, ok)
 	}
 	if cntAfter, _ := coord.PendingSummary("p1"); cntAfter != 0 {
 		t.Fatalf("截断后 PendingSummary 应归零，got=%d", cntAfter)
@@ -315,16 +328,16 @@ func TestCoordinatorActiveParentIDs(t *testing.T) {
 		t.Fatalf("empty coordinator ActiveParentIDs = %v, want empty", got)
 	}
 
-	coord.ChildTasks().Enqueue(ChildTask{ID: "ct-run", ParentID: "p-child-run", ChildID: "c1", Status: ChildTaskRunning})
-	coord.ChildTasks().Enqueue(ChildTask{ID: "ct-done", ParentID: "p-child-done", ChildID: "c2", Status: ChildTaskDone})
+	upsertTask(t, coord.Tasks(), TaskRecord{ID: "ct-run", ParentSessionID: "p-child-run", ChildSessionID: "c1", State: TaskRunning})
+	upsertTask(t, coord.Tasks(), TaskRecord{ID: "ct-done", ParentSessionID: "p-child-done", ChildSessionID: "c2", State: TaskDone})
 
-	coord.Tasks().Upsert(TaskRecord{
+	upsertTask(t, coord.Tasks(), TaskRecord{
 		ID: "tl-active", ParentSessionID: "p-ledger-active", Origin: TaskOriginLocal, State: TaskQueued,
 	})
-	coord.Tasks().Upsert(TaskRecord{
+	upsertTask(t, coord.Tasks(), TaskRecord{
 		ID: "tl-native", ParentSessionID: "p-native-only", Origin: TaskOriginProviderNative, State: TaskRunning,
 	})
-	coord.Tasks().Upsert(TaskRecord{
+	upsertTask(t, coord.Tasks(), TaskRecord{
 		ID: "tl-done", ParentSessionID: "p-ledger-done", Origin: TaskOriginLocal, State: TaskDone,
 	})
 

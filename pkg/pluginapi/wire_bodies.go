@@ -179,6 +179,9 @@ func DecodeToolProgress(raw json.RawMessage) (ToolProgress, error) {
 
 // DecodeToolsSync 严格解码 tools.sync 动态工具列表通知载荷。
 func DecodeToolsSync(raw json.RawMessage) (ToolsSyncBody, error) {
+	if len(raw) > MaxPayloadBytes {
+		return ToolsSyncBody{}, NewError(CodeInvalidArgument, "tools.sync payload exceeds 256 KiB")
+	}
 	root, err := parseWireObject(raw, CodeInvalidArgument, "tools.sync", []string{"tools"}, nil)
 	if err != nil {
 		return ToolsSyncBody{}, err
@@ -354,6 +357,9 @@ func DecodeHookInterceptResponse(raw json.RawMessage) (HookInterceptResponse, er
 	}
 	return res, nil
 }
+
+// MaxModelCompleteTimeoutMs 是 SDK 和宿主共同执行的文本补全墙钟上限（两分钟）。
+const MaxModelCompleteTimeoutMs = 120000
 
 // DecodeCapabilityRequest 严格解码 v2 capability.request 载荷。
 func DecodeCapabilityRequest(raw json.RawMessage) (CapabilityRequest, error) {

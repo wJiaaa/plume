@@ -113,8 +113,8 @@ func (a *app) wireHosts() {
 	s.Host.ClosePluginFooterPopover = func() { a.extUI.DismissFooterPopover() }
 	a.wireSettingsHosts()
 	a.wirePanelHosts()
+	a.wireWebRuntime()
 	a.bindRailPanelScopeHooks()
-	a.wireWebHost()
 	a.wireSidebarHosts()
 	a.turns.BindSessionSync()
 	s.Host.OnSessionChanged = a.onActiveSessionChanged
@@ -213,11 +213,9 @@ func (a *app) wireControllerDeps() {
 		OnSessionPeerInboundChanged: a.collab.RejudgeSessionOnUI,
 		PublishLifecycleHook:        a.publishLifecycle,
 		PublishSessionDeletedHook:   a.publishSessionDeleted,
-		OnSessionDeletedNotify: func(sid string) {
-			a.web.OnSessionDeleted(sid)
-		},
-		RunWorktreeInit:  bind2R2(s, turnhost.RunWorktreeInitForSession),
-		AppVersionString: bind0R(s, deskupdater.AppVersionString),
+		OnSessionDeletedNotify:      a.onWebSessionDeleted,
+		RunWorktreeInit:             bind2R2(s, turnhost.RunWorktreeInitForSession),
+		AppVersionString:            bind0R(s, deskupdater.AppVersionString),
 		PluginCatalogSnapshot: func() []sessionctl.DiagnosticPluginInfo {
 			rt := a.pluginRT.Load()
 			if rt == nil {
@@ -253,14 +251,14 @@ func (a *app) wireControllerDeps() {
 		Worktree:                    a.sessions.Worktree,
 		RunWorktreeInit:             bind2R2(s, turnhost.RunWorktreeInitForSession),
 		OnWorktreeCWDChanged:        a.sessions.OnWorktreeCWDChanged,
-		HasPluginSlashCommand:       cmds.HasSlashCommand,
-		ExecutePluginSlashCommand:   cmds.ExecuteSlashCommand,
+		HasPluginSlashCommand:       a.hasMergedSlashCommand,
+		ExecutePluginSlashCommand:   a.executeMergedSlashCommand,
 		HasPluginDollarCommand:      cmds.HasDollarCommand,
 		ExecutePluginDollarCommand:  cmds.ExecuteDollarCommand,
 		OnSessionOpened:             a.sessions.PublishSessionOpened,
-		AdoptDraftPanel:             a.web.AdoptDraftPanel,
+		AdoptDraftPanel:             a.adoptWebDraftPanel,
 		SnapshotWorkspacePanelState: a.snapshotWorkspacePanelState,
-		SnapshotBrowserPanelContext: a.web.SnapshotBrowserPanelContext,
+		SnapshotBrowserPanelContext: a.snapshotBrowserPanelContext,
 		ResolveComposerModelPricing: bind1HR(s, &a.settings.providers, setproviders.ResolveComposerModelPricing),
 		NotifyPopoutWindows:         a.notifyPopoutWindows,
 		OnTurnStarted:               a.publishTurnStarted,

@@ -212,6 +212,13 @@ func (p *browserPage) Favicon() *ui.Bitmap {
 	return p.loadState().favicon
 }
 
+func firstNonEmptyString(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return strings.TrimSpace(a)
+	}
+	return strings.TrimSpace(b)
+}
+
 func pageOriginKey(rawURL string) string { return browserdata.PageOriginKey(rawURL, LocalScheme) }
 
 func decodeFaviconDataURL(raw string) *ui.Bitmap {
@@ -243,7 +250,7 @@ func (p *browserPage) schedulePageMetaAndFaviconSync() {
 		defer cancel()
 
 		tryOnce := func() bool {
-			if p.metaSyncGen.Load() != gen {
+			if p.closed.Load() || p.metaSyncGen.Load() != gen {
 				return true
 			}
 			evalCtx, evalCancel := context.WithTimeout(ctx, 800*time.Millisecond)
@@ -272,6 +279,8 @@ func (p *browserPage) schedulePageMetaAndFaviconSync() {
 		defer ticker.Stop()
 		for range 10 {
 			select {
+			case <-p.stopCh:
+				return
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
@@ -312,26 +321,20 @@ func (p *browserPage) pumpLockPush() {
 		return
 	}
 	go func() {
-		defer p.lockPushBusy.Store(false)
 		for {
-			if p.IsClosed() {
-				p.lockPushPending.Store(nil)
-				return
-			}
 			next := p.lockPushPending.Swap(nil)
 			if next == nil {
-				return
-			}
-			pg := p.wv.Page()
-			if pg == nil {
-				return
+				// 先释放再复查，接住最后一次取空后因忙碌而未能启动推送的写入。
+				p.lockPushBusy.Store(false)
+				if p.lockPushPending.Load() == nil || !p.lockPushBusy.CompareAndSwap(false, true) {
+					return
+				}
+				continue
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-			_, _ = pg.EvalContext(ctx, *next)
+			// 页面关闭或导航可打断本次推送，加载完成会重新同步当前锁态。
+			_, _ = p.eval(ctx, *next)
 			cancel()
-			if p.lockPushPending.Load() == nil {
-				return
-			}
 		}
 	}()
 }
@@ -523,19 +526,23 @@ func (p *browserPage) evalAsyncWithTimeout(code string, timeout time.Duration) {
 	}()
 }
 
-func (p *browserPage) evalJSON(ctx context.Context, code string, dst any) (bool, error) {
-	if p == nil {
-		return false, ErrDriverUnavailable
+func (p *browserPage) eval(ctx context.Context, code string) (any, error) {
+	if p.IsClosed() {
+		return nil, ErrDriverUnavailable
 	}
 	fn := p.evalFn
 	if fn == nil {
 		pg := p.activePage()
 		if pg == nil {
-			return false, ErrDriverUnavailable
+			return nil, ErrDriverUnavailable
 		}
 		fn = pg.EvalContext
 	}
-	val, err := fn(ctx, code)
+	return fn(ctx, code)
+}
+
+func (p *browserPage) evalJSON(ctx context.Context, code string, dst any) (bool, error) {
+	val, err := p.eval(ctx, code)
 	if err != nil {
 		return false, err
 	}
@@ -596,22 +603,7 @@ func (p *browserPage) syncPageRoute(pg *mygo.Page, rawTitle string) bool {
 	return p.handleRouteUpdate(liveURL, title, &back, &fwd)
 }
 
-func (p *browserPage) handleRouteBridgePayload(raw string) bool {
-	var msg struct {
-		URL   string `json:"url"`
-		Title string `json:"title"`
-	}
-	if json.Unmarshal([]byte(strings.TrimSpace(raw)), &msg) != nil {
-		return false
-	}
-	u := strings.TrimSpace(msg.URL)
-	if isBlankOrUncommittedURL(u) || strings.HasPrefix(u, LocalScheme+"://") {
-		return false
-	}
-	return p.handleRouteUpdate(u, msg.Title, nil, nil)
-}
-
-// handleRouteUpdate 统一接收来自 SPA 路由消息、快照/探针或实时 WebView URL 的地址与标题变更，
+// handleRouteUpdate 统一接收来自 SPA 路由轮询、快照/探针或实时 WebView URL 的地址与标题变更，
 // 过滤空白与 plume-local 地址并在状态真实变化时通知地址栏刷新。
 func (p *browserPage) handleRouteUpdate(rawURL, rawTitle string, back, fwd *bool) bool {
 	if p == nil || p.closed.Load() {

@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -14,15 +15,25 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	deskbridge "plume/internal/app/desktop/bridge"
+	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/desktop/bridge/web/chromesync"
+	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
+	webtools "plume/internal/app/desktop/bridge/web/tools"
 	deskonboarding "plume/internal/app/desktop/onboarding"
 	deskwin "plume/internal/app/desktop/windows"
+	panelbrowser "plume/internal/app/panel/browser"
+	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/ota"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -331,5 +342,267 @@ func envTruthyShell(raw string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func (a *app) wireWebRuntime() {
+	a.webSettingsRev = ui.NewSignal(uint64(0))
+	a.webExternal = &deskWebExternalBackend{app: a}
+	a.webPanelCtrl = panelctrl.New(panelctrl.Deps{
+		PanelCtrl:        a.panelCtrl,
+		SessionStore:     a.RT.Data.Store,
+		BrowserPanelKind: state.PanelBrowser,
+		PreviewPanelKind: state.PanelWebPreview,
+		LifeCtx:          a.lifecycleCtx,
+		Spawn:            a.RT.Spawn,
+		PostUI:           a.RT.PostUI,
+		CallUI:           a.RT.CallUI,
+		ActiveSessionID:  a.ActiveSessionID,
+		ResolveSessionCWD: func(sid string) string {
+			return a.resolveSessionCWDSafe(a.lifecycleCtx(), sid)
+		},
+		IsSessionReadOnly:  a.isSessionReadOnly,
+		SendSessionMessage: a.sendNativeWebSessionMessage,
+		WriteClipboardPNG:  a.writeClipboardPNG,
+		HasWindowFocused:   a.hasAnyWindowFocused,
+		ModalBackdrop: func(popout bool) ui.Reader[bool] {
+			if popout {
+				return ui.NewSignal(false)
+			}
+			return ui.NewMemo(a.watchModalBackdropOpen)
+		},
+		NotifyPanelMeta: func() { a.PanelSignals().BumpTabMeta() },
+		OpenBrowserTab: func(scope statewf.PanelOwnerKey, background bool) (statewf.PanelTabRef, bool) {
+			return a.panelCtrl.Open(panelframe.OpenRequest{
+				Kind:       state.PanelBrowser,
+				Scope:      scope,
+				Title:      locales.In("").BrowserPanelTitle(),
+				Icon:       icons.Compass,
+				Multiple:   true,
+				OpenPanel:  !background,
+				Background: background,
+			})
+		},
+		FocusBrowserTab: func(tabID int) bool { return a.panelCtrl.RevealOrFocusTab(tabID) },
+		PopoutPanelTab:  func(tabID int) { deskwin.PopoutPanelTab(&a.App, &a.desktop.windows, tabID) },
+		OpenBackgroundTab: func(kind state.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey) {
+			_, _ = a.panelCtrl.Open(panelframe.OpenRequest{Kind: kind, Title: title, Icon: icon, Background: true, Scope: scope})
+		},
+		OpenPreviewPanel: a.openNativeWebPreviewPanel,
+		OnNewBlankTab: func(_ string, _ string) {
+			if ref, ok := a.panelCtrl.ActiveTab(); ok && ref.Kind == string(state.PanelBrowser) {
+				panelbrowser.OpenNewBlankTab(&a.panels.browser, ref.ID)
+			}
+		},
+	})
+	homeDir, _ := os.UserHomeDir()
+	a.webTools = webtools.New(webtools.Options{
+		DataDir:        a.DataDir,
+		HomeDir:        homeDir,
+		BrowserLease:   a.webPanelCtrl.BrowserLease,
+		PreviewLease:   a.webPanelCtrl.PreviewLease,
+		BrowserEnabled: a.webPanelCtrl.BrowserEnabled,
+		PreviewEnabled: a.webPanelCtrl.PreviewEnabled,
+		ResolveSurfaceID: func(_ string) string {
+			if ref, ok := a.panelCtrl.ActiveTab(); ok && ref.Kind == string(state.PanelBrowser) {
+				return a.webPanelCtrl.BrowserSurfaceID(ref.ID)
+			}
+			if ids := a.panelCtrl.MainTabIDsByKind(state.PanelBrowser); len(ids) > 0 {
+				return a.webPanelCtrl.BrowserSurfaceID(ids[len(ids)-1])
+			}
+			return string(state.PanelBrowser)
+		},
+		ResolveSessionCWD: func(sid string) string {
+			return a.resolveSessionCWDSafe(a.lifecycleCtx(), sid)
+		},
+		OnStopInspectForAgent: a.webPanelCtrl.StopInspectForAgent,
+		OnRevealBrowserPanel:  func(sid string) { a.RT.PostUI(func() { a.webPanelCtrl.RevealBrowserPanelPolite(sid) }) },
+		OnOpenBrowserSettings: func() { a.RT.PostUI(func() { a.OpenSettings(state.SecBrowser) }) },
+		OnOpenPreviewPanel:    func(sid, snapID string) { a.RT.PostUI(func() { a.openNativeWebPreviewPanel(sid, snapID) }) },
+		OnBrowserMutated:      func(sid, tabID string) { a.webPanelCtrl.NotifyBrowserPageMeta(sid, tabID) },
+		OnPreviewMutated:      func(_, _ string) { a.webPanelCtrl.NotifyPreview() },
+		OnPendingChanged:      func(_ string) { a.webPanelCtrl.NotifyLocal() },
+	})
+	a.webPanelCtrl.SetBrowserEnabled(a.Prefs.PluginEnabled(panelbrowser.PluginID, true))
+	a.webPanelCtrl.SetPreviewEnabled(a.Prefs.PluginEnabled(panelwebpreview.PluginID, true))
+	a.webTools.SetBrowserEnabled(a.Prefs.PluginEnabled(panelbrowser.PluginID, true))
+	a.webTools.SetPreviewEnabled(a.Prefs.PluginEnabled(panelwebpreview.PluginID, true))
+	a.wireNativeWebPanelHosts()
+}
+
+func (a *app) ensureWebService() *deskweb.Service {
+	return a.ensureWebServiceWithDriver(nil)
+}
+
+func (a *app) ensureWebServiceWithDriver(drv deskweb.PageDriver) *deskweb.Service {
+	if a == nil || a.closing.Load() {
+		return nil
+	}
+	if svc := a.webSvc.Load(); svc != nil {
+		return svc
+	}
+	svc := deskweb.NewService(deskweb.ServiceOptions{
+		DataDir:             a.DataDir,
+		LifeCtx:             a.lifecycleCtx,
+		MainWindow:          a.mainWin.Load,
+		PageDriver:          drv,
+		HasAnyWindowFocused: a.hasAnyWindowFocused,
+		ResolveSessionCWD:   a.SessionCWD,
+		ActiveSessionID:     a.ActiveSessionID,
+		IsSessionReadOnly:   a.isSessionReadOnly,
+		SendSessionMessage:  a.sendNativeWebSessionMessage,
+		OpenExternalURL:     a.actions.DefaultOpenExternalURL,
+		WriteClipboardImage: a.writeClipboardPNG,
+		CallUI:              a.RT.CallUI,
+		PostUI:              a.RT.PostUI,
+		OnPreviewChange: func(_, _ string) {
+			if a.webPanelCtrl != nil {
+				a.webPanelCtrl.NotifyPreview()
+			}
+		},
+		OnPreviewPublished: func(_ deskweb.PreviewSnapshot) {
+			if a.webPanelCtrl != nil {
+				a.webPanelCtrl.NotifyPreview()
+			}
+		},
+		OnBrowserChange: func() {
+			if a.webPanelCtrl != nil {
+				a.webPanelCtrl.NotifyBrowserPageMeta("", "")
+			}
+		},
+		OnBrowserPageMeta: func(sid, tabID string) {
+			if a.webPanelCtrl != nil {
+				a.webPanelCtrl.NotifyBrowserPageMeta(sid, tabID)
+			}
+		},
+		OnBrowserPopupLogin: func(_, _ string, _ deskweb.PopupLoginResult) {
+			if a.webPanelCtrl != nil {
+				a.webPanelCtrl.NotifyLocal()
+			}
+		},
+		OnBrowserRevealPanel: func(sid string) {
+			if a.RT != nil && a.webPanelCtrl != nil {
+				a.RT.PostUI(func() { a.webPanelCtrl.RevealBrowserPanelPolite(sid) })
+			}
+		},
+		OnChromeSyncStatus: func(_ chromesync.ChromeSyncStatus) { a.bumpWebSettingsRev() },
+	})
+	if !a.webSvc.CompareAndSwap(nil, svc) {
+		svc.Close()
+		return a.webSvc.Load()
+	}
+	if a.closing.Load() {
+		if swapped := a.webSvc.Swap(nil); swapped != nil {
+			swapped.Close()
+		}
+		return nil
+	}
+	svc.BrowserManager().SetSessionPoolResolver(func(sid string) (string, deskweb.AgentActor) {
+		return panelctrl.ResolveBrowserWorkspacePool(a.RT.Data.Store, sid)
+	})
+	svc.BrowserSettings().SetOnChange(func(_ deskweb.BrowserSettings) {
+		if a.webPanelCtrl != nil {
+			a.webPanelCtrl.NotifyLocal()
+		}
+		a.bumpWebSettingsRev()
+	})
+	if a.webPanelCtrl != nil {
+		a.webPanelCtrl.BindService(svc)
+	}
+	if a.webTools != nil {
+		a.webTools.BindService(svc)
+	}
+	deskweb.BindActiveService(svc)
+	a.syncBrowserSearchRunner()
+	if reconcile := svc.ReconcileChromeSyncOnStartup(); reconcile != nil && a.RT != nil {
+		a.RT.Spawn(func() { _ = reconcile(a.lifecycleCtx()) })
+	}
+	return svc
+}
+
+func (a *app) attachWebRuntimeStore(store *session.Store) func() {
+	if a == nil {
+		return func() {}
+	}
+	if prev := a.detachWebStore.Swap(nil); prev != nil && *prev != nil {
+		(*prev)()
+	}
+	a.syncBrowserSearchRunner()
+	if store == nil {
+		return func() {}
+	}
+	var unsubbed atomic.Bool
+	rawUnsub := store.OnDeleted(func(sessionID string) { a.onWebSessionDeleted(sessionID) })
+	unsubOnce := func() {
+		if unsubbed.CompareAndSwap(false, true) && rawUnsub != nil {
+			rawUnsub()
+		}
+	}
+	var detachFn func()
+	detachFn = func() {
+		a.detachWebStore.CompareAndSwap(&detachFn, nil)
+		unsubOnce()
+	}
+	a.detachWebStore.Store(&detachFn)
+	return detachFn
+}
+
+func (a *app) closeWebRuntime() {
+	if a == nil {
+		return
+	}
+	if prev := a.detachWebStore.Swap(nil); prev != nil && *prev != nil {
+		(*prev)()
+	}
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.ExtBundle != nil {
+		if a.RT.Ext.ExtBundle.SearchEngine != nil {
+			a.RT.Ext.ExtBundle.SearchEngine.SetBrowserBackend(nil)
+		}
+		if a.RT.Ext.ExtBundle.Fetcher != nil {
+			a.RT.Ext.ExtBundle.Fetcher.SetBrowserRenderer(nil)
+		}
+	}
+	if a.webPanelCtrl != nil {
+		a.webPanelCtrl.Close()
+	}
+	if svc := a.webSvc.Swap(nil); svc != nil {
+		svc.Close()
+	}
+}
+
+func (a *app) freezeBrowserTabsPersistence() {
+	if a == nil {
+		return
+	}
+	if svc := a.webSvc.Load(); svc != nil && svc.BrowserManager() != nil {
+		svc.BrowserManager().FlushAndStopTabsPersistence()
+	}
+}
+
+func (a *app) syncBrowserSearchRunner() {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.ExtBundle == nil {
+		return
+	}
+	enabled := a.webPanelCtrl != nil && a.webPanelCtrl.BrowserEnabled()
+	svc := a.webSvc.Load()
+	if svc == nil || !enabled {
+		if a.RT.Ext.ExtBundle.SearchEngine != nil {
+			a.RT.Ext.ExtBundle.SearchEngine.SetBrowserBackend(nil)
+		}
+		if a.RT.Ext.ExtBundle.Fetcher != nil {
+			a.RT.Ext.ExtBundle.Fetcher.SetBrowserRenderer(nil)
+		}
+		if svc != nil {
+			svc.SearchRunner().SetEnabled(false)
+		}
+		return
+	}
+	runner := svc.SearchRunner()
+	runner.SetEnabled(true)
+	if a.RT.Ext.ExtBundle.SearchEngine != nil {
+		a.RT.Ext.ExtBundle.SearchEngine.SetBrowserBackend(runner)
+	}
+	if a.RT.Ext.ExtBundle.Fetcher != nil {
+		a.RT.Ext.ExtBundle.Fetcher.SetBrowserRenderer(runner)
 	}
 }

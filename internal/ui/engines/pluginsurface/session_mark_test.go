@@ -43,7 +43,6 @@ func TestSessionRowDecorationSingleTrackSpecContract(t *testing.T) {
 					HideLeadingStatus: true,
 					HideUpdatedAt:     true,
 					HideDefaultBadges: true,
-					RefreshAfterMs:    1000,
 				},
 			},
 		},
@@ -108,8 +107,7 @@ func TestSessionRowDecorationSingleTrackSpecContract(t *testing.T) {
 		!waitDec.HasPill || waitDec.PillText != "01:43" || waitDec.PillIcon != "clock" ||
 		waitDec.PillTooltip != "等待审批" || !waitDec.PillMono ||
 		waitDec.TrailingIcon != "circle-help" || waitDec.TrailingTooltip != "需要人工确认" ||
-		!waitDec.HideLeadingStatus || !waitDec.HideUpdatedAt || !waitDec.HideDefaultBadges ||
-		waitDec.RefreshAfterMs != 1000 {
+		!waitDec.HideLeadingStatus || !waitDec.HideUpdatedAt || !waitDec.HideDefaultBadges {
 		t.Fatalf("unexpected spec decoration: %+v", waitDec)
 	}
 

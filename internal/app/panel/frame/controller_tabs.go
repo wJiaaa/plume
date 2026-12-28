@@ -115,6 +115,9 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 		}
 		mountSeq = c.nextMountSeqValue()
 		meta.MountSeq = mountSeq
+	} else if c.tracksPanelMountSeq(kind) {
+		mountSeq = c.nextMountSeqValue()
+		meta.MountSeq = mountSeq
 	}
 	c.tabShell[tabID] = meta
 
@@ -310,7 +313,7 @@ func (c *Controller) Close(tabID int, force bool) bool {
 	isActiveScope := sid == c.activeScope.SessionID
 	keepGhost := !isDetached && isActiveScope && layout.Open && len(layout.Tabs) == 1 &&
 		!c.app.ReduceMotion() && c.panelHandle.Valid() && c.panelHandle.Bounds().W >= 1 &&
-		isBuiltinPanelKind(state.PanelTabKind(ref.Kind))
+		isNonWebViewBuiltinKind(state.PanelTabKind(ref.Kind))
 
 	c.flushClosingGhost()
 	c.setTabVisible(ref, false)
@@ -603,10 +606,10 @@ func (c *Controller) updateTabShellMeta(tabID int, title string, icon *ui.SVG) {
 
 func (c *Controller) resolveKindMultiplicity(kind state.PanelTabKind, reqMultiple bool) (bool, statepluginsSpec, bool) {
 	switch kind {
-	case state.PanelTerminal, state.PanelPreview:
+	case state.PanelTerminal, state.PanelPreview, state.PanelBrowser:
 		return true, statepluginsSpec{}, false
 	case state.PanelStart, state.PanelFiles, state.PanelGit, state.PanelPlan, state.PanelReview,
-		state.PanelTasks:
+		state.PanelTasks, state.PanelWebPreview:
 		return false, statepluginsSpec{}, false
 	default:
 		spec, ok := c.findPluginPanelSpec(string(kind), locales.In(locales.ActiveLocale()))

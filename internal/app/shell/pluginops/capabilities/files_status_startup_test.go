@@ -206,7 +206,7 @@ func makeObserverTestStream(frames chan<- pluginapi.SessionLiveFrame, starts *at
 				}
 				resp, _ := json.Marshal(pluginapi.HelloResponse{
 					PluginID: req.PluginID, PluginVersion: req.PluginVersion, ManifestSHA256: req.ManifestSHA256,
-					Selected: pluginapi.Version{Major: 2, Minor: 13}, Nonce: req.Nonce, Concurrency: req.Concurrency,
+					Selected: pluginapi.Version{Major: 2, Minor: 14}, Nonce: req.Nonce, Concurrency: req.Concurrency,
 				})
 				if werr := pluginapi.WriteFrame(out, pluginapi.Envelope{
 					V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: resp,
@@ -255,7 +255,7 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 			ID:              "plume.cap-obs-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Cap Obs Probe",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Observe:         pluginapi.StewardObserveAll,
@@ -349,7 +349,7 @@ func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *
 			ID:              "plume.cap-obs-ondemand",
 			Version:         "1.0.0",
 			DisplayName:     "Cap Obs OnDemand",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Observe:         pluginapi.StewardObserveAll,

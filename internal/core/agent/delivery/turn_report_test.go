@@ -465,7 +465,7 @@ func TestSiblingBatchDeferTimeoutAndImmediateReleaseOnApproval(t *testing.T) {
 	}
 }
 
-func TestCarryWakeDefersReportUntilChildTasksFinish(t *testing.T) {
+func TestCarryWakeDefersReportUntilChildrenFinish(t *testing.T) {
 	ctx := context.Background()
 	store := openTestSessionStore(t)
 	origin, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "需求主会话"})
@@ -507,13 +507,11 @@ func TestCarryWakeDefersReportUntilChildTasksFinish(t *testing.T) {
 
 	// 第 1 轮（CauseLaunch）：派生会话派出了子任务，结束时 PendingSummary > 0 -> 暂缓回传并置 CarryWake。
 	coord.BeginTurn(spawned.ID, "t-launch", TurnCause{By: CauseLaunch, SourceID: origin.ID})
-	coord.ChildTasks().Enqueue(ChildTask{
-		ID:       "ct-sub-1",
-		ParentID: spawned.ID,
-		ChildID:  "sub-child-1",
-		Title:    "扫描依赖图",
-		Status:   ChildTaskRunning,
-	})
+	child := TaskRecord{
+		ID: "ct-sub-1", ParentSessionID: spawned.ID, ChildSessionID: "sub-child-1",
+		Description: "扫描依赖图", State: TaskRunning,
+	}
+	upsertTask(t, coord.Tasks(), child)
 	res1 := coord.FinishTurn(ctx, FinishedTurn{
 		SessionID: spawned.ID,
 		TurnID:    "t-launch",
@@ -529,7 +527,9 @@ func TestCarryWakeDefersReportUntilChildTasksFinish(t *testing.T) {
 	}
 
 	// 子任务归来完成，派生会话开启收尾轮（CauseReport，非 CauseLaunch 也未读 origin 来信）。
-	if _, ok := coord.ChildTasks().Complete("ct-sub-1"); !ok {
+	child.State = TaskDone
+	upsertTask(t, coord.Tasks(), child)
+	if got, ok := coord.Tasks().Get(child.ID); !ok || got.State != TaskDone {
 		t.Fatal("子任务应成功标记完成")
 	}
 	coord.BeginTurn(spawned.ID, "t-final", TurnCause{By: CauseReport, SourceID: "sub-child-1"})

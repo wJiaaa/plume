@@ -1,5 +1,4 @@
-// sidebar_row_style.go 将 PluginSurfaceStore 中的 session_mark 侧栏行装饰快照按当前主题色板动态映射为行底色、描边、语义计时胶囊与尾部图标，
-// 同时承载会话状态点渲染与未发送草稿标识。
+// sidebar_row_style.go 合并原生卡片与外部 session_mark，按主题渲染会话行、状态点和尾标。
 package rail
 
 import (
@@ -10,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/sidebar/rail/sessioncards"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -57,8 +57,71 @@ func (a *view) computeStatusMarkKey(summary session.Summary, locale string) stat
 	return k
 }
 
-func sidebarRowTitleColor(_ pluginsurface.SessionRowDecoration, p theme.Palette) s.Color {
-	return p.Ink
+type rowDecorations struct {
+	primary pluginsurface.SessionRowDecoration
+	extra   pluginsurface.SessionRowDecoration
+}
+
+func (a *view) sessionRowDecorations(id string, c *ui.Context) rowDecorations {
+	_ = a.app.SidebarSignals().WatchSessions()
+	var card sessioncards.Decoration
+	if read := a.host.SessionCardDecoration; read != nil {
+		card = read(id, a.app.Prefs.SessionCardsShowTimer(), a.app.Prefs.SessionCardsClearDoneOnView())
+		if card.Status == sessioncards.WaitingApproval {
+			tip := locales.In(c.Locale()).SidebarStatusApproval()
+			return rowDecorations{primary: pluginsurface.SessionRowDecoration{
+				Active: true, Tone: pluginsurface.ToneWarning,
+				HasPill: card.PillText != "", PillText: card.PillText, PillMono: true, PillTooltip: tip,
+				TrailingIcon: "circle-help", TrailingTooltip: tip,
+				HideLeadingStatus: true, HideUpdatedAt: true,
+			}}
+		}
+		// 运行中保留宿主呼吸或旋转指示器，不订阅外部行装饰。
+		if card.Status == sessioncards.Running {
+			return rowDecorations{}
+		}
+	}
+
+	_ = a.app.PluginsSignals().WatchSessionMark()
+	var mark pluginsurface.SessionRowDecoration
+	if store := a.app.PluginSurfaces; store != nil {
+		_ = store.Rev()
+		mark, _ = store.SessionRowDecoration(id)
+	}
+	if mark.Active || card.Status != 0 {
+		// 热停用后仍须保护宿主状态点，包括隐藏子会话冒泡的审批与运行状态。
+		status := sidebarsess.SessionStatusRollup(a.app, a.host.Sessions, id)
+		switch status.Mark {
+		case sidebarsess.GroupMarkApproval:
+			mark.HideLeadingStatus = false
+			return rowDecorations{primary: mark}
+		case sidebarsess.GroupMarkRunning:
+			return rowDecorations{}
+		}
+	}
+	if card.Status != sessioncards.Done && card.Status != sessioncards.DoneViewed {
+		return rowDecorations{primary: mark}
+	}
+
+	// 完成态独占绿框和首个胶囊。外部胶囊和尾标保留自己的色调、提示与徽章隐藏策略。
+	m := locales.In(c.Locale())
+	tip := m.SidebarStatusDoneUnread()
+	if card.Status == sessioncards.DoneViewed {
+		tip = m.SessionCardsDone()
+	}
+	done := pluginsurface.SessionRowDecoration{
+		Active: true, Tone: pluginsurface.ToneSuccess,
+		HasPill: true, PillIcon: "check", PillText: card.PillText, PillMono: true, PillTooltip: tip,
+		HideLeadingStatus: true, HideUpdatedAt: true, HideDefaultBadges: mark.HideDefaultBadges,
+	}
+	if mark.Active && !mark.HasPill && mark.TrailingIcon == "" {
+		// 仅声明行色时，用同色图标保留外部标记。
+		mark.TrailingIcon = "puzzle"
+		if mark.TrailingTooltip == "" {
+			mark.TrailingTooltip = mark.Owner
+		}
+	}
+	return rowDecorations{primary: done, extra: mark}
 }
 
 type sessionRowToneStyle struct {
@@ -170,36 +233,34 @@ func resolveSessionMarkIcon(name string) *ui.SVG {
 }
 
 type sidebarTrailKey struct {
-	sel        bool
-	col        bool
-	showDraft  bool
-	showAge    bool
-	reduced    bool
-	widgetTick uint64
-	foldedSig  uint64
-	pillSig    uint64
-	badgesSig  uint64
-	boundProj  string
-	locale     string
+	sel         bool
+	col         bool
+	showDraft   bool
+	showAge     bool
+	reduced     bool
+	decorations rowDecorations
+	foldedSig   uint64
+	badgesSig   uint64
+	boundProj   string
+	locale      string
 }
 
 func (a *view) computeSidebarTrailKey(
 	summary session.Summary,
 	opts sessionRowOpts,
 	selected, collapsed bool,
-	dec pluginsurface.SessionRowDecoration,
+	decorations rowDecorations,
 	reduced bool,
-	widgetTick uint64,
 	locale string,
 ) sidebarTrailKey {
 	m := locales.In(locale)
 	k := sidebarTrailKey{
-		sel:        selected,
-		col:        collapsed,
-		showDraft:  !selected && a.app.HasSessionDraft(summary.ID),
-		reduced:    reduced,
-		widgetTick: widgetTick,
-		locale:     locale,
+		sel:         selected,
+		col:         collapsed,
+		showDraft:   !selected && a.app.HasSessionDraft(summary.ID),
+		reduced:     reduced,
+		decorations: decorations,
+		locale:      locale,
 	}
 	// 仅在行折叠时才需汇总子会话徽章，避免未折叠行无谓触发树索引查询。
 	if collapsed && opts.childrenFn != nil {
@@ -215,20 +276,7 @@ func (a *view) computeSidebarTrailKey(
 			k.foldedSig = h
 		}
 	}
-	if dec.Active {
-		h := uint64(14695981039346656037)
-		h = kit.FnvMixString(h, string(dec.Tone))
-		h = kit.FnvMixBool(h, dec.HasPill)
-		h = kit.FnvMixString(h, dec.PillText)
-		h = kit.FnvMixString(h, dec.PillIcon)
-		h = kit.FnvMixString(h, dec.PillTooltip)
-		h = kit.FnvMixBool(h, dec.PillMono)
-		h = kit.FnvMixString(h, dec.TrailingIcon)
-		h = kit.FnvMixString(h, dec.TrailingTooltip)
-		h = kit.FnvMixBool(h, dec.HideDefaultBadges)
-		h = kit.FnvMixBool(h, dec.HideUpdatedAt)
-		k.pillSig = h
-	}
+	dec := decorations.primary
 	if (!dec.Active || !dec.HideDefaultBadges) && a.host.SidebarBadges != nil {
 		if badges := a.host.SidebarBadges(sidebarsess.SidebarSessionReq(a.app, summary, false), m); len(badges) > 0 {
 			h := uint64(14695981039346656037)
@@ -253,7 +301,7 @@ func (a *view) computeSidebarTrailKey(
 
 func (a *view) buildSidebarRowTrailing(
 	c *ui.Context, rowKey string, summary session.Summary, opts sessionRowOpts,
-	selected, collapsed bool, dec pluginsurface.SessionRowDecoration, reduced bool,
+	selected, collapsed bool, decorations rowDecorations, reduced bool,
 	fixedNow time.Time, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
 	if opts.childrenFn != nil && collapsed {
@@ -261,8 +309,12 @@ func (a *view) buildSidebarRowTrailing(
 			sidebarsess.BuildThreadFoldedBadge(a.app, a.host.Sessions, children, reduced)
 		}
 	}
+	dec := decorations.primary
 	if dec.Active && dec.HasPill {
 		buildSidebarRowPill(rowKey, dec, r)
+	}
+	if decorations.extra.HasPill {
+		buildSidebarRowPill(rowKey+"-external", decorations.extra, r)
 	}
 	if (!dec.Active || !dec.HideDefaultBadges) && a.host.SidebarBadges != nil {
 		if badges := a.host.SidebarBadges(sidebarsess.SidebarSessionReq(a.app, summary, false), m); len(badges) > 0 {
@@ -271,6 +323,9 @@ func (a *view) buildSidebarRowTrailing(
 	}
 	if dec.Active && dec.TrailingIcon != "" {
 		buildSidebarRowTrailingIcon(rowKey, dec, r)
+	}
+	if decorations.extra.TrailingIcon != "" {
+		buildSidebarRowTrailingIcon(rowKey+"-external", decorations.extra, r)
 	}
 	if opts.sourceKind == "group" {
 		if projName := sidebarsess.ProjectNameForSession(a.app, summary); projName != "" {

@@ -27,16 +27,16 @@ lint: ## 若本机已安装 golangci-lint 则执行静态规则扫描
 check-size: ## 检查生产 Go 文件 650 行全仓零豁免硬红线
 	bash scripts/ci/check-file-size.sh
 
-check-layout: ## 检查薄根入口、目录扇出 ≤ 7 与全仓单包 ≤ 20 生产文件红线（ADR-0005）
+check-layout: ## 检查薄根入口、目录扇出与单包生产文件数（默认上限分别为 7 和 20，ADR-0005）
 	bash scripts/ci/check-package-layout.sh
 
-check-readability: ## 检查全仓代码可读性、反恶意压行与测试命名 6 条 AST 红线（R1–R6，全仓零豁免）
+check-readability: ## 检查反压行、生产文件与测试命名、函数复杂度、嵌套深度与有效行数（R1–R7，全仓硬上限与增量检查）
 	bash scripts/ci/check-code-readability.sh
 
-check-ui-composition: ## 检查 UI/UX 组合规范 7 条 AST 红线（U1–U7，全仓零豁免）
+check-ui-composition: ## 检查 internal/ 手写生产代码的 UI 组合规范（U1–U7）
 	bash scripts/ci/check-ui-composition.sh
 
-check-backend-contracts: ## 检查后端内核、统一数据层与纯血 MyGo 1.0 单轨契约 7 条 AST 红线（B1–B7，全仓零豁免）
+check-backend-contracts: ## 检查 pkg/ 与 internal/ 的单轨契约、存储与写入错误处理、包注释、本地化和响应式色板（B1–B8）
 	bash scripts/ci/check-backend-contracts.sh
 
 check-sdk: ## 运行离线 Go module proxy 冷构建与 12 项仓库外依赖反例门禁（并发）
@@ -74,7 +74,7 @@ check-gates: ## 分波限流执行格式、vet、i18n、依赖白名单、主题
 	if [ "$$rc" -eq 0 ]; then echo "OK  全部静态门禁校验通过"; fi; \
 	exit $$rc
 
-check-fast: ## 日常默认轻量门禁（目标 2-8s：格式 + 全部 9 项静态/AST 红线 + 全仓 mygo vet & i18n + 改动子包增量单测）
+check-fast: ## 日常轻量门禁（目标 2-8s，格式 + 提交前 9 项静态/AST 门禁 + 内置视图绑定 + 全仓 mygo vet & i18n + 改动子包增量单测）
 	bash scripts/ci/check-fast.sh
 
 race-changed: ## 日常按需定向竞态校验（仅对本次改动涉及子包限流跑 -race）

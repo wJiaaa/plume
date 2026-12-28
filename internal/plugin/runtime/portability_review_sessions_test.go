@@ -458,7 +458,7 @@ func main() {
 	srv, _ := sessions.NewServer(pluginapi.Identity{
 		ID:      "plume.sessions",
 		Version: "1.1.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -529,7 +529,7 @@ func main() {
 	_, spoofManifest := sessions.NewServer(pluginapi.Identity{
 		ID:      portableSpoofCollabID,
 		Version: "1.1.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	spoofManifest, spoofUI := attachPortableStubHTMLSlots(spoofManifest)
 	installOfficialSignedPlumePlugin(t, pluginsDir, spoofManifest, sessionsBin, sessionsSHA, spoofUI, portableCollabThirdPartyKeyID, thirdPartyPriv)
@@ -572,7 +572,7 @@ func main() {
 	builtinSessionsManifest, builtinSessionsRun := sessions.ContractSpec(pluginapi.Identity{
 		ID:      sessions.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinSessionsManifest,
@@ -594,7 +594,7 @@ func main() {
 	_, thirdPartySessionsV2 := sessions.NewServer(pluginapi.Identity{
 		ID:      sessions.PluginID,
 		Version: "2.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	thirdPartySessionsV2, thirdPartySessionsUI := attachPortableStubHTMLSlots(thirdPartySessionsV2)
 	installOfficialSignedPlumePlugin(t, pluginsDir, thirdPartySessionsV2, sessionsBin, sessionsSHA, thirdPartySessionsUI, portableCollabThirdPartyKeyID, thirdPartyPriv)
@@ -608,7 +608,7 @@ func main() {
 	_, rawOfficialSessionsV11 := sessions.NewServer(pluginapi.Identity{
 		ID:      sessions.PluginID,
 		Version: "1.1.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_14Range,
 	})
 	officialSessionsV11, officialSessionsUI := attachPortableStubHTMLSlots(rawOfficialSessionsV11)
 	if officialSessionsUI != nil {

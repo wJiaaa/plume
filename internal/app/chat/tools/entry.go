@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmd "plume/internal/app/chat/markdown"
+	"plume/internal/app/chat/tools/webcards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -427,6 +428,39 @@ func formatSubagentToolLabel(m locales.Messages, tc *state.ToolCallEntry, runnin
 	default:
 		return ToolCallLabel{}, false
 	}
+}
+
+// MatchPreviewToolCard 报告工具调用卡片请求是否属于已启用的原生交互网页预览工具（preview）。
+func MatchPreviewToolCard(req stateplugins.ToolCardReq, enabled bool) bool {
+	return enabled && strings.EqualFold(strings.TrimSpace(req.ToolName), "preview")
+}
+
+// BuildPreviewToolCard 在对话流内渲染原生交互网页预览工具卡片，复用 chat/tools/webcards 纯值契约。
+func BuildPreviewToolCard(req stateplugins.ToolCardReq, host webcards.Host) {
+	width := req.Width
+	if width <= 0 {
+		width = 640
+	}
+	spec := webcards.CardSpec{
+		PaneID:     req.PaneID,
+		SessionID:  req.SessionID,
+		CallID:     req.CallID,
+		WindowID:   req.WindowID,
+		Popout:     req.Popout,
+		Width:      ui.NewSignal(width),
+		Shown:      ui.NewSignal(true),
+		ToolName:   req.ToolName,
+		Summary:    req.Summary,
+		Result:     req.Result,
+		Partial:    req.Partial,
+		Pending:    req.Pending,
+		Done:       req.Done,
+		IsError:    req.IsError,
+		Input:      req.Input,
+		DetailsRaw: req.Details,
+		Details:    webcards.ParseCardDetails(req.Details),
+	}
+	webcards.BuildCard(spec, host)
 }
 
 type askStepDraft struct {

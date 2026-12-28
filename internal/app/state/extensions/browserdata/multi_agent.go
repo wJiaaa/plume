@@ -225,19 +225,6 @@ func ComputeTabLockFromLeases(tabID string, leases map[string]*AgentLease, reaso
 	}
 }
 
-// OtherAgentOwnsTab 判断给定租约表中是否已有其他 Agent 持有该标签页。
-func OtherAgentOwnsTab(leases map[string]*AgentLease, agentID string) bool {
-	if len(leases) == 0 {
-		return false
-	}
-	for id := range leases {
-		if id != agentID {
-			return true
-		}
-	}
-	return false
-}
-
 // ViewportFitLayout 描述固定视口在给定面板尺寸下的 Fit-to-Panel 渲染几何与有效缩放倍率。
 type ViewportFitLayout struct {
 	WidthFill     bool

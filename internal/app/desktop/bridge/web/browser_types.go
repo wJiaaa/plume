@@ -212,7 +212,6 @@ func newBrowserManagerState() *browserManagerState {
 	return &browserManagerState{
 		sessions: map[string]*sessionPool{}, turnActive: map[string]bool{}, agentLocks: map[string]AgentLockState{},
 		approvedOrigins: map[string]map[string]struct{}{}, approvedFiles: map[string]map[string]struct{}{},
-		approvedEvalOrigins: map[string]map[string]struct{}{},
 	}
 }
 
@@ -229,7 +228,6 @@ func (s *browserManagerState) clone() *browserManagerState {
 		epoch: s.epoch, sessions: make(map[string]*sessionPool, len(s.sessions)),
 		turnActive: maps.Clone(s.turnActive), agentLocks: maps.Clone(s.agentLocks),
 		approvedOrigins: cloneNestedSet(s.approvedOrigins), approvedFiles: cloneNestedSet(s.approvedFiles),
-		approvedEvalOrigins: cloneNestedSet(s.approvedEvalOrigins),
 	}
 	for sid, pool := range s.sessions {
 		if pool != nil {

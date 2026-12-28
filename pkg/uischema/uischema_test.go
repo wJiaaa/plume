@@ -345,8 +345,7 @@ func TestSessionMarkSpecDecodeCloneAndValidation(t *testing.T) {
 			"trailingTooltip": "等待审批确认",
 			"hideLeadingStatus": true,
 			"hideUpdatedAt": true,
-			"hideDefaultBadges": true,
-			"refreshAfterMs": 1000
+			"hideDefaultBadges": true
 		}
 	}`
 	doc, err := DecodeDocument([]byte(raw))
@@ -356,8 +355,7 @@ func TestSessionMarkSpecDecodeCloneAndValidation(t *testing.T) {
 	if doc.SessionMark == nil || doc.SessionMark.Tone != ToneWarning || doc.SessionMark.PillText != "01:43" ||
 		doc.SessionMark.PillIcon != "check" || doc.SessionMark.PillTooltip != "等待审批" || !doc.SessionMark.PillMono ||
 		doc.SessionMark.TrailingIcon != "circle-help" || doc.SessionMark.TrailingTooltip != "等待审批确认" ||
-		!doc.SessionMark.HideLeadingStatus || !doc.SessionMark.HideUpdatedAt || !doc.SessionMark.HideDefaultBadges ||
-		doc.SessionMark.RefreshAfterMs != 1000 {
+		!doc.SessionMark.HideLeadingStatus || !doc.SessionMark.HideUpdatedAt || !doc.SessionMark.HideDefaultBadges {
 		t.Fatalf("unexpected decoded sessionMark: %+v", doc.SessionMark)
 	}
 
@@ -368,10 +366,9 @@ func TestSessionMarkSpecDecodeCloneAndValidation(t *testing.T) {
 		t.Fatal("Document.Clone must deep-copy SessionMark pointer")
 	}
 
-	// 边界值 refreshAfterMs = 0 与 MaxSessionMarkRefreshMs 均合法，空 sessionMark 对象也可通过非空校验。
+	// 空 sessionMark 对象也可通过非空校验。
 	for _, bound := range []string{
-		`{"schemaVersion":2,"slot":"session_mark","id":"row:s-min","sessionMark":{"refreshAfterMs":0}}`,
-		`{"schemaVersion":2,"slot":"session_mark","id":"row:s-max","sessionMark":{"tone":"success","refreshAfterMs":86400000}}`,
+		`{"schemaVersion":2,"slot":"session_mark","id":"row:s-min","sessionMark":{}}`,
 		`{"schemaVersion":2,"slot":"session_mark","id":"mark_plain","sessionMark":{}}`,
 	} {
 		if _, err := DecodeDocument([]byte(bound)); err != nil {
@@ -379,7 +376,7 @@ func TestSessionMarkSpecDecodeCloneAndValidation(t *testing.T) {
 		}
 	}
 
-	// 2. 拒绝非法槽位、null、未知字段、非法枚举/图标/字符与越界 refreshAfterMs。
+	// 2. 拒绝非法槽位、null、未知字段、非法枚举/图标/字符与已删除的 refreshAfterMs。
 	badCases := []struct {
 		name string
 		raw  string
@@ -401,9 +398,7 @@ func TestSessionMarkSpecDecodeCloneAndValidation(t *testing.T) {
 		{"pill_tooltip_too_long", `{"schemaVersion":2,"slot":"session_mark","id":"row:s1","sessionMark":{"pillTooltip":"` + strings.Repeat("x", MaxTooltipRunes+1) + `"}}`},
 		{"invalid_trailing_icon", `{"schemaVersion":2,"slot":"session_mark","id":"row:s1","sessionMark":{"trailingIcon":"../evil"}}`},
 		{"trailing_tooltip_too_long", `{"schemaVersion":2,"slot":"session_mark","id":"row:s1","sessionMark":{"trailingTooltip":"` + strings.Repeat("x", MaxTooltipRunes+1) + `"}}`},
-		{"negative_refresh_ms", `{"schemaVersion":2,"slot":"session_mark","id":"row:s1","sessionMark":{"refreshAfterMs":-1}}`},
-		{"overflow_refresh_ms", `{"schemaVersion":2,"slot":"session_mark","id":"row:s1","sessionMark":{"refreshAfterMs":86400001}}`},
-		{"float_refresh_ms", `{"schemaVersion":2,"slot":"session_mark","id":"row:s1","sessionMark":{"refreshAfterMs":12.5}}`},
+		{"removed_refresh_ms", `{"schemaVersion":2,"slot":"session_mark","id":"row:s1","sessionMark":{"refreshAfterMs":1000}}`},
 		{"non_bool_pill_mono", `{"schemaVersion":2,"slot":"session_mark","id":"row:s1","sessionMark":{"pillMono":"yes"}}`},
 	}
 	for _, tc := range badCases {
@@ -423,14 +418,6 @@ func TestSessionMarkSpecDecodeCloneAndValidation(t *testing.T) {
 		SessionMark:   &SessionMarkSpec{Tone: ToneInfo},
 	}).Validate(); err == nil {
 		t.Fatal("expected struct with SessionMark on non-session_mark slot to fail Validate")
-	}
-	if err := (Document{
-		SchemaVersion: SchemaVersion,
-		Slot:          SlotSessionMark,
-		ID:            "row:s1",
-		SessionMark:   &SessionMarkSpec{RefreshAfterMs: MaxSessionMarkRefreshMs + 1},
-	}).Validate(); err == nil {
-		t.Fatal("expected struct with out-of-range RefreshAfterMs to fail Validate")
 	}
 	if err := (Document{
 		SchemaVersion: SchemaVersion,

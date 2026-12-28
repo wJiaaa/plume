@@ -78,10 +78,10 @@ func collectNodeTexts(nodes []uischema.Node) []string {
 
 func TestManifestDefaultsCapabilitiesSlotsAndExternalPortability(t *testing.T) {
 	srv, m := NewServer(pluginapi.Identity{})
-	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != pluginapi.V2_13Range {
+	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != pluginapi.V2_14Range {
 		t.Fatalf("unexpected default identity: %+v", srv.Identity())
 	}
-	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin || m.API != pluginapi.V2_13Range {
+	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin || m.API != pluginapi.V2_14Range {
 		t.Fatalf("unexpected manifest header: %+v", m)
 	}
 	if !IsSessionTool(ToolListSessions) || !IsSessionTool(ToolReadSession) || !IsSessionTool(ToolSendMessage) || IsSessionTool("bash") {

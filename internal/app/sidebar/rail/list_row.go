@@ -137,7 +137,7 @@ func buildListRowBody(
 				ui.DynamicOn(title, func(t string) {
 					anim.PlumeScrollTextWithClear(
 						spec.Key+"-title", t, 14, theme.WeightRegular,
-						func() s.Color { return sidebarRowTitleColor(pluginsurface.SessionRowDecoration{}, r.Get()) },
+						func() s.Color { return r.Get().Ink },
 						hovered.Get, hovered.Get, reserve-6, false,
 					)
 				})

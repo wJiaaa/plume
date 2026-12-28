@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -31,8 +30,6 @@ import (
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	webbrowser "plume/internal/plugin/builtin/web/browser"
-	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/host/capgate"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -62,7 +59,7 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 			ID:              pid,
 			DisplayName:     "Mount Gen Probe",
 			Version:         "1.0.0",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots:         []pluginapi.UISlotDecl{{ID: "panel", Kind: pluginapi.UISlotPanel, Title: "Panel"}},
@@ -366,7 +363,7 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 				ready[e.ID] = true
 			}
 		}
-		return ready["plume.session-status-cards"] && ready["plume.sessions"]
+		return ready["plume.sessions"]
 	})
 
 	cat := h.app.actions.PluginCatalog(locales.In("zh-Hans"))
@@ -590,7 +587,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "StartPane FingerPrint Probe",
 			Description:     "Test StartPaneFingerprint domain notification",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapUIPublish}},
@@ -601,7 +598,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, in io.Reader, out io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: startItemPluginID, Version: "1.0.0", API: pluginapi.V2_13Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: startItemPluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
 			_ = srv.OnStarted(func(startedCtx context.Context, host *pluginsdk.Host) {
 				go func() {
 					select {
@@ -635,10 +632,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 		"plume.side-chat",
 		"plume.spawn-session",
 		"plume.subagents",
-		"plume.session-status-cards",
 		"plume.festival",
-		"plume.browser",
-		"plume.preview",
 		"plume.bots",
 	}
 	h.applyUntil("全部自启内置插件就绪", func() bool {
@@ -718,7 +712,7 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 			ID:              "plume.turn-finished-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Turn Finished Probe",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Events:          []pluginapi.EventHook{pluginapi.EventTurnStarted, pluginapi.EventTurnFinished},
@@ -833,7 +827,7 @@ func TestMapPluginOverviewPreservesDesiredEnabledAndPhase(t *testing.T) {
 		Version:         "1.0.0",
 		DisplayName:     "Faulty Worker",
 		Description:     "验证隔离受阻外部插件的目录投影字段透传",
-		API:             pluginapi.V2_13Range,
+		API:             pluginapi.V2_14Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{
@@ -911,150 +905,11 @@ func TestBootstrapBuiltinPluginsAndValidateBindings(t *testing.T) {
 	}
 }
 
-func TestWebHostNativeEventDirectedDeliveryI32(t *testing.T) {
-	h := newHarness(t)
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
-	t.Cleanup(mgr.Close)
-	h.app.pluginUIMgr = mgr
-	h.app.web.BindPluginUIManager(mgr)
-
-	var (
-		mu       sync.Mutex
-		panelEvs []string
-		setEvs   []string
-		prvEvs   []string
-	)
-	if err := mgr.RegisterNativeView(pluginui.NativeViewKey{
-		PluginID: webbrowser.PluginID, Slot: pluginapi.UISlotPanel, SlotID: webbrowser.PanelSlotID,
-	}, func(v pluginsurface.View) {
-		v.Subscribe(func(topic string, _ json.RawMessage) {
-			mu.Lock()
-			panelEvs = append(panelEvs, topic)
-			mu.Unlock()
-		})
-	}); err != nil {
-		t.Fatalf("register browser panel: %v", err)
-	}
-	if err := mgr.RegisterNativeView(pluginui.NativeViewKey{
-		PluginID: webbrowser.PluginID, Slot: pluginapi.UISlotNativeSettings, SlotID: webbrowser.SettingsSlotID,
-	}, func(v pluginsurface.View) {
-		v.Subscribe(func(topic string, _ json.RawMessage) {
-			mu.Lock()
-			setEvs = append(setEvs, topic)
-			mu.Unlock()
-		})
-	}); err != nil {
-		t.Fatalf("register browser settings: %v", err)
-	}
-	if err := mgr.RegisterNativeView(pluginui.NativeViewKey{
-		PluginID: webpreview.PluginID, Slot: pluginapi.UISlotPanel, SlotID: webpreview.PanelSlotID,
-	}, func(v pluginsurface.View) {
-		v.Subscribe(func(topic string, _ json.RawMessage) {
-			mu.Lock()
-			prvEvs = append(prvEvs, topic)
-			mu.Unlock()
-		})
-	}); err != nil {
-		t.Fatalf("register preview panel: %v", err)
-	}
-
-	// 1. 未挂载前投递事件不得缓存。
-	h.app.web.DispatchWebHostNativeEvent(webbrowser.PluginID, "sess-a", webbrowser.PanelSlotID, "web_surface.updated", map[string]any{"refresh": true})
-
-	// 2. 通过 ExternalUIAdapter 在真实无头渲染帧中挂载 3 个表面（browser-panel@sess-a / browser-settings / preview-panel@sess-b）。
-	ext := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
-		Manager: mgr,
-		CatalogFn: func() []pluginui.ExternalSlotEntry {
-			return []pluginui.ExternalSlotEntry{
-				{PluginID: webbrowser.PluginID, Origin: "builtin", DisplayName: "Browser", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: webbrowser.PanelSlotID}},
-				{PluginID: webbrowser.PluginID, Origin: "builtin", DisplayName: "Browser", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotNativeSettings, ID: webbrowser.SettingsSlotID}},
-				{PluginID: webpreview.PluginID, Origin: "builtin", DisplayName: "Preview", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: webpreview.PanelSlotID}},
-			}
-		},
-	})
-	panelKind := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
-	prvKind := "ext:" + webpreview.PluginID + ":" + webpreview.PanelSlotID
-	render := func() {
-		ext.BuildPanelBody(stateplugins.PanelBodyReq{Kind: panelKind, SessionID: "sess-a", Shown: true, PanelW: 600, PanelH: 400})
-		ext.BuildPluginSettingsBody(webbrowser.PluginID)
-		ext.BuildPanelBody(stateplugins.PanelBodyReq{Kind: prvKind, SessionID: "sess-b", Shown: true, PanelW: 600, PanelH: 400})
-	}
-	tt := ui.NewTester(render, 800, 600)
-	defer tt.Close()
-	tt.Frame()
-
-	// 验证未挂载前投递的事件未被缓存。
-	mu.Lock()
-	cachedBefore := len(panelEvs) + len(setEvs) + len(prvEvs)
-	mu.Unlock()
-	if cachedBefore != 0 {
-		t.Fatalf("未挂载前投递的宿主事件绝不可缓存，实际收到=%d", cachedBefore)
-	}
-	if got := len(mgr.ActiveNativeSurfaces(webbrowser.PluginID)); got != 2 {
-		t.Fatalf("预期 plume.browser 活跃原生表面数为 2，实际=%d", got)
-	}
-	if mgr.DispatchHostNativeViewEvent("ext:plume.browser:unmounted", webbrowser.PanelSlotID, "web_surface.updated", json.RawMessage(`{}`)) {
-		t.Fatal("未挂载表面 DispatchHostNativeViewEvent 必须返回 false 且不缓存")
-	}
-
-	// 3. 定向投递：跨会话 sess-other 过滤不送达；匹配 sess-a + browser-panel 仅送达 browser-panel，不误投 settings/preview。
-	h.app.web.DispatchWebHostNativeEvent(webbrowser.PluginID, "sess-other", webbrowser.PanelSlotID, "web_surface.updated", map[string]any{"refresh": true})
-	h.app.web.DispatchWebHostNativeEvent(webbrowser.PluginID, "sess-a", webbrowser.PanelSlotID, "web_surface.updated", map[string]any{"refresh": true})
-	h.app.web.DispatchWebHostNativeEvent(webbrowser.PluginID, "sess-a", webbrowser.PanelSlotID, "web_surface.popup_closed", map[string]any{"sessionId": "sess-a", "wallCleared": true, "refresh": true})
-	tt.Frame()
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(panelEvs) != 2 || panelEvs[0] != "web_surface.updated" || panelEvs[1] != "web_surface.popup_closed" {
-		t.Fatalf("目标表面 browser-panel@sess-a 应精准收到 updated 与 popup_closed，实际=%v", panelEvs)
-	}
-	if len(setEvs) != 0 || len(prvEvs) != 0 {
-		t.Fatalf("非目标槽位/插件严禁收到误投事件，set=%v prv=%v", setEvs, prvEvs)
-	}
-}
-
-func TestApplyWebSurfaceActionEffects(t *testing.T) {
-	h := newHarness(t)
-	s1 := seedTestSession(t, h, "Web 副作用目标会话", nil)
-	h.app.sessions.OpenSession(s1.ID)
-	h.settle()
-
-	var openedURL string
-	h.app.actions.SetOpenExternal(func(raw string) error {
-		openedURL = raw
-		return nil
-	})
-
-	// 1. DraftText 回填 + OpenURL 受控外链打开 + open_settings 跳转浏览器设置。
-	h.app.web.ApplyWebSurfaceActionEffects(s1.ID, "browser", "open_settings", pluginapi.WebSurfaceActionResponse{
-		OK:        true,
-		DraftText: "来自浏览器的选区摘要",
-		OpenURL:   "https://example.com/docs",
-	})
-	if !strings.Contains(h.app.Composer.Input, "来自浏览器的选区摘要") {
-		t.Fatalf("ApplyWebSurfaceActionEffects 应回填草稿文本，实际=%q", h.app.Composer.Input)
-	}
-	if openedURL != "https://example.com/docs" {
-		t.Fatalf("ApplyWebSurfaceActionEffects 应打开受控外链，实际=%q", openedURL)
-	}
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecBrowser {
-		t.Fatalf("open_settings 应打开 SecBrowser 设置页，实际 open=%v section=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
-	}
-
-	// 2. 非 browser 模式（如 preview）触发 open_settings 必须显式回退至 SecPlugins，不得落入无效设置章节。
-	h.app.CloseSettings()
-	h.app.web.ApplyWebSurfaceActionEffects(s1.ID, "preview", "open_settings", pluginapi.WebSurfaceActionResponse{OK: true})
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecPlugins {
-		t.Fatalf("preview open_settings 必须回退至 SecPlugins，实际 open=%v section=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
-	}
-}
-
 func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	h := newHarness(t)
 	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	h.app.pluginUIMgr = mgr
-	h.app.web.BindPluginUIManager(mgr)
 	h.app.extUI = pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
 		Manager: mgr,
 		CatalogFn: func() []pluginui.ExternalSlotEntry {
@@ -1160,7 +1015,6 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	h.app.pluginUIMgr = mgr
-	h.app.web.BindPluginUIManager(mgr)
 	h.app.extUI = pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
 		Manager: mgr,
 		CatalogFn: func() []pluginui.ExternalSlotEntry {
@@ -1170,8 +1024,8 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Title: "Image"},
 				},
 				{
-					PluginID: webbrowser.PluginID, Origin: "builtin", DisplayName: "Browser", Generation: "g1",
-					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: webbrowser.PanelSlotID, Title: "Browser"},
+					PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "Side Chat", Generation: "g1",
+					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "Side Chat"},
 				},
 				{
 					PluginID: "ext.evil", Origin: "external", DisplayName: "Evil", Generation: "g1",
@@ -1240,10 +1094,10 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	}
 	h.app.LeavePluginRailPage()
 
-	// 3. ResolvePanelKind：拒绝跨插件 ext:<other>:<slot>、核心面板名与未注册字符串，仅放行本插件注册槽位。
+	// 3. ResolvePanelKind：拒绝跨插件 ext:<other>:<slot>、核心面板名（含 browser/web-preview）与未注册字符串，仅放行本插件注册槽位。
 	for _, bad := range []string{
-		"ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID,
-		"terminal", "files", "git", "tasks", "trace", "unregistered",
+		stateprefs.CanonicalPanelKindSideChat,
+		"browser", "web-preview", "terminal", "files", "git", "tasks", "trace", "unregistered",
 	} {
 		if got := h.app.actions.ResolvePanelKind("ext.evil", bad); got != "" {
 			t.Fatalf("ResolvePanelKind(ext.evil, %q) 必须拒绝返回空，实际=%q", bad, got)
@@ -1257,22 +1111,28 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	}
 
 	// 4. HostActionOpenPanel 与 ClosePanel 跨插件隔离验证。
-	browserKind := state.PanelTabKind("ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID)
-	panelframe.LaunchPanelKind(&h.app.panels.frame, browserKind)
-	if len(h.app.panelCtrl.MainTabIDsByKind(browserKind)) != 1 {
-		t.Fatal("应先打开浏览器面板用于关闭隔离测试")
+	sHijack := seedTestSession(t, h, "跨插件面板隔离会话", nil)
+	h.app.sessions.OpenSession(sHijack.ID)
+	waitSessionLoaded(t, h, sHijack.ID)
+	sideChatKind := state.PanelTabKind(stateprefs.CanonicalPanelKindSideChat)
+	panelframe.LaunchPanelKind(&h.app.panels.frame, sideChatKind)
+	if len(h.app.panelCtrl.MainTabIDsByKind(sideChatKind)) != 1 {
+		t.Fatal("应先打开侧聊面板用于关闭隔离测试")
 	}
-	h.app.actions.ClosePanel("ext.evil", string(browserKind), nil)
+	h.app.actions.ClosePanel("ext.evil", string(sideChatKind), nil)
 	h.app.actions.ClosePanel("ext.evil", "", nil)
-	if len(h.app.panelCtrl.MainTabIDsByKind(browserKind)) != 1 {
-		t.Fatal("其他插件不得经 ClosePanel 关闭浏览器面板标签")
+	if len(h.app.panelCtrl.MainTabIDsByKind(sideChatKind)) != 1 {
+		t.Fatal("其他插件不得经 ClosePanel 关闭其他插件的面板标签")
 	}
 
-	if err := runHostOpenWithPayload("ext.evil", string(browserKind), nil); err == nil {
-		t.Fatal("HostActionOpenPanel 跨插件打开浏览器面板必须返回错误")
+	if err := runHostOpenWithPayload("ext.evil", string(sideChatKind), nil); err == nil {
+		t.Fatal("HostActionOpenPanel 跨插件打开其他插件面板必须返回错误")
 	}
 	if err := runHostOpenWithPayload("ext.evil", "terminal", nil); err == nil {
 		t.Fatal("HostActionOpenPanel 越权打开核心 terminal 面板必须返回错误")
+	}
+	if err := runHostOpenWithPayload("ext.evil", string(state.PanelBrowser), nil); err == nil {
+		t.Fatal("HostActionOpenPanel 越权打开原生 browser 面板必须返回错误")
 	}
 }
 
@@ -1297,7 +1157,7 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 			ID:              "plume.rail-meter-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Rail Meter Probe",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapUIPublish}},

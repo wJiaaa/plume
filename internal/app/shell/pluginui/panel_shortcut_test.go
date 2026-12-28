@@ -259,16 +259,6 @@ func TestCompilePanelSpecsExternalShortcutAndBuiltinPreservation(t *testing.T) {
 				Title: "子代理",
 			},
 		},
-		{
-			PluginID:    "plume.browser",
-			Origin:      "builtin",
-			DisplayName: "Browser",
-			Slot: pluginapi.UISlotDecl{
-				Kind:  pluginapi.UISlotPanel,
-				ID:    "browser-panel",
-				Title: "浏览器",
-			},
-		},
 	}
 
 	zhSpecs, enSpecs, _ := compilePanelSpecs(entries)
@@ -276,13 +266,11 @@ func TestCompilePanelSpecsExternalShortcutAndBuiltinPreservation(t *testing.T) {
 	wantTraceHint := "Ctrl+L"
 	wantSideHint := "Ctrl+Alt+S"
 	wantSubHint := "Ctrl+Alt+U"
-	wantBrowserHint := "Ctrl+Shift+B"
 	if runtime.GOOS == "darwin" {
 		wantMod = ui.Cmd
 		wantTraceHint = "⌘L"
 		wantSideHint = "⌥⌘S"
 		wantSubHint = "⌥⌘U"
-		wantBrowserHint = "⌘⇧B"
 	}
 
 	indexByKind := func(specs []stateplugins.PluginPanelSpec) map[string]stateplugins.PluginPanelSpec {
@@ -317,11 +305,6 @@ func TestCompilePanelSpecsExternalShortcutAndBuiltinPreservation(t *testing.T) {
 		subSpec := byKind[stateprefs.CanonicalPanelKindSubagents]
 		if subSpec.ShortcutMods != wantMod|ui.Alt || subSpec.ShortcutKey != ui.KeyU || subSpec.TailKey != ui.KeyU || subSpec.ShortcutHint != wantSubHint {
 			t.Fatalf("[%s] builtin subagents metadata mismatch: %+v", lang, subSpec)
-		}
-
-		browserSpec := byKind[canonicalPanelKindBrowser]
-		if browserSpec.ShortcutMods != wantMod|ui.Shift || browserSpec.ShortcutKey != ui.KeyB || browserSpec.TailKey != ui.KeyB || browserSpec.ShortcutHint != wantBrowserHint {
-			t.Fatalf("[%s] builtin browser metadata mismatch: %+v", lang, browserSpec)
 		}
 	}
 }

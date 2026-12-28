@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	mcpstore "plume/internal/core/agent/runtime/mcp/store"
-	webbrowser "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/plugin/host/capgate"
 )
 
@@ -100,7 +100,7 @@ func makeMinimalInProcStream() func(ctx context.Context, in io.Reader, out io.Wr
 				if derr != nil {
 					return derr
 				}
-				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_13Range)
+				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_14Range)
 				if nerr != nil {
 					return nerr
 				}
@@ -165,7 +165,7 @@ func TestBuiltinContractHostServicesTransportAndCleanup(t *testing.T) {
 			ID:              "plume.fixture",
 			Version:         "1.0.0",
 			DisplayName:     "Builtin Fixture",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Inject:          []string{"plume.plan", "plume.mcp"},
@@ -261,7 +261,7 @@ func TestBuiltinContractHostServicesTransportAndCleanup(t *testing.T) {
 	}
 }
 
-func TestLocaleInProcessBrowserColdStartAndReopen(t *testing.T) {
+func TestLocaleInProcessPluginColdStartAndReopen(t *testing.T) {
 	ctx := context.Background()
 	rt := New(t.TempDir(), nil)
 	t.Cleanup(func() {
@@ -273,7 +273,27 @@ func TestLocaleInProcessBrowserColdStartAndReopen(t *testing.T) {
 	if got := rt.Host().CurrentLocale(); got != pluginapi.LocaleEn {
 		t.Errorf("切语返回时启动配置仍为 %q", got)
 	}
-	manifest, run := webbrowser.ContractSpec(pluginapi.Identity{ID: webbrowser.PluginID, Version: "1.0.0"})
+	manifest := pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              "plume.locale.fixture",
+		Version:         "1.0.0",
+		DisplayName:     "Locale Fixture",
+		API:             pluginapi.V2_14Range,
+		Runtime:         pluginapi.RuntimeNativeBin,
+		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+		Commands:        []pluginapi.CommandDecl{{Name: "open", Title: "Open", Description: "Open fixture command"}},
+	}
+	run := func(runCtx context.Context, in io.Reader, out io.Writer) error {
+		srv := pluginsdk.New(pluginapi.Identity{ID: manifest.ID, Version: manifest.Version})
+		_ = srv.OnCommandList(func(_ context.Context, h *pluginsdk.Host) ([]pluginapi.CommandDecl, error) {
+			title := "打开示例"
+			if h.Locale() == pluginapi.LocaleEn {
+				title = "Open Fixture"
+			}
+			return []pluginapi.CommandDecl{{Name: "open", Title: title, Description: "Open fixture command"}}, nil
+		})
+		return srv.RunStream(runCtx, in, out)
+	}
 	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{Manifest: manifest, RunStream: run}); err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +303,7 @@ func TestLocaleInProcessBrowserColdStartAndReopen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(list.Commands) == 0 || list.Commands[0].Title != "Open Browser" {
+		if len(list.Commands) == 0 || list.Commands[0].Title != "Open Fixture" {
 			t.Fatalf("首次查询未收到英文命令: %+v", list.Commands)
 		}
 	}

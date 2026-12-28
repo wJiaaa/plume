@@ -23,15 +23,13 @@ PLUGINOPS_LEAVES = frozenset({
     "pluginops/capabilities",
     "pluginops/actions",
     "pluginops/collab",
-    "pluginops/web",
 })
 PLUGINOPS_LEAF_PKGS = frozenset(f"plume/internal/app/shell/{rel}" for rel in PLUGINOPS_LEAVES)
-# 实施方案规定的 15 条 Shell 同域有向边（相对 plume/internal/app/shell，已清退 pluginops/ssh）。
+# 实施方案规定的 11 条 Shell 同域有向边（相对 plume/internal/app/shell，已清退 pluginops/ssh 与 pluginops/web）。
 PLUGINOPS_REQUIRED_EDGES: tuple[tuple[str, str], ...] = (
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/capabilities"),
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/actions"),
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/collab"),
-    ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/web"),
     ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/turnhost"),
     ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/turnhost/sessionops"),
     ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/pluginui"),
@@ -40,9 +38,6 @@ PLUGINOPS_REQUIRED_EDGES: tuple[tuple[str, str], ...] = (
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/sessionctl"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnctl"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnhost"),
-    ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/pluginui"),
-    ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/turnhost"),
-    ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/turnhost/sessionops"),
 )
 
 SDK_PKGS = frozenset({
@@ -91,9 +86,6 @@ APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset({
     "plume/internal/plugin/builtin/collab/subagents",
     "plume/internal/plugin/builtin/ops/festival",
     "plume/internal/plugin/builtin/ops/image",
-    "plume/internal/plugin/builtin/ops/sessioncards",
-    "plume/internal/plugin/builtin/web/browser",
-    "plume/internal/plugin/builtin/web/preview",
 })
 
 BIZ_DOMAINS = frozenset({"panel", "settings", "desktop", "sidebar", "chat"})
@@ -498,14 +490,13 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/spawnsession"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/subagents"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/browser"),
     ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/sidechat"),
     ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/subagents"),
     ("plume/internal/app/desktop/bridge", "plume/internal/plugin/runtime"),
     ("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"),
 })
 
-# 四个 pluginops/* 叶子的最小跨域目标域集合（严格收窄于根包 app/shell，禁止继承五大垂直业务域全量导入权）。
+# 三个 pluginops/* 叶子的最小跨域目标域集合（严格收窄于根包 app/shell，禁止继承五大垂直业务域全量导入权）。
 PLUGINOPS_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
     "pluginops/capabilities": frozenset({
         "infra",
@@ -533,20 +524,9 @@ PLUGINOPS_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
         "app/state",
         "app/state/*",
     }) | CORE_DOMAINS,
-    "pluginops/web": frozenset({
-        "infra",
-        "ui",
-        "core/session",
-        "core/workspace",
-        "core/commands",
-        "pkg:pluginapi",
-        "pkg:uischema",
-        "plugin/runtime",
-        "app/state",
-    }),
 }
 
-# 四个 pluginops/* 叶子按最小需要放行的精确跨域包白名单（绝不放开整个垂直业务域或全量 builtin）。
+# 三个 pluginops/* 叶子按最小需要放行的精确跨域包白名单（绝不放开整个垂直业务域或全量 builtin）。
 PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
     "pluginops/capabilities": frozenset(),
     "pluginops/actions": frozenset({
@@ -564,19 +544,6 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
         "plume/internal/plugin/builtin/collab/sidechat",
         "plume/internal/plugin/builtin/collab/spawnsession",
         "plume/internal/plugin/builtin/collab/subagents",
-    }),
-    "pluginops/web": frozenset({
-        "plume/internal/app/desktop/bridge/web",
-        "plume/internal/app/desktop/bridge/web/chromesync",
-        "plume/internal/plugin/builtin/web/browser",
-        "plume/internal/plugin/builtin/web/preview",
-        "plume/internal/app/pluginviews/web/browser",
-        "plume/internal/app/pluginviews/web/preview",
-        "plume/internal/app/state/extensions/browserdata",
-        "plume/internal/app/state/extensions/plugins",
-        "plume/internal/app/state/kit",
-        "plume/internal/app/state/prefs",
-        "plume/internal/app/state/workflow",
     }),
 }
 
@@ -675,7 +642,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "transcript": frozenset({"composer", "running", "tools", "markdown", "transcript/cards"}),
         "composer": frozenset({"running", "tools", "modelmenu", "transcript/cards"}),
         "running": frozenset({"tools", "modelmenu"}),
-        "tools": frozenset({"markdown"}),
+        "tools": frozenset({"markdown", "tools/webcards"}),
         "markdown": frozenset({"filelink"}),
     },
     "app/desktop": {
@@ -685,9 +652,11 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "annotate": frozenset({"media"}),
         "bridge/web": frozenset({"bridge/web/chromesync"}),
         "bridge/web/chromesync": frozenset(),
+        "bridge/web/panelctrl": frozenset({"bridge/web"}),
+        "bridge/web/tools": frozenset({"bridge/web"}),
     },
     "app/panel": {
-        "frame": frozenset({"files", "git", "plan", "preview", "terminal", "frame/*"}),
+        "frame": frozenset({"browser", "files", "git", "plan", "preview", "terminal", "webpreview", "frame/*"}),
     },
     "app/settings": {
         "dialog": frozenset({"dialog/*", "models", "providers", "appearance", "storage", "commands"}),
@@ -705,7 +674,6 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "pluginops/actions",
             "pluginops/capabilities",
             "pluginops/collab",
-            "pluginops/web",
             "pluginui",
             "screenhost",
             "sessionctl",
@@ -716,7 +684,6 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "pluginops/capabilities": frozenset({"turnhost", "turnhost/sessionops"}),
         "pluginops/actions": frozenset({"pluginui", "turnhost", "turnhost/sessionops"}),
         "pluginops/collab": frozenset({"sessionctl", "turnctl", "turnhost"}),
-        "pluginops/web": frozenset({"pluginui", "turnhost", "turnhost/sessionops"}),
         "pluginui": frozenset({"pluginui/nativeslots", "pluginui/tsxhost"}),
         "pluginui/tsxhost": frozenset({
             "pluginui/tsxhost/basic",

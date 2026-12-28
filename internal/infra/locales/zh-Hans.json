@@ -6524,7 +6524,8 @@
   "sessionCardsPluginDesc": "为待审批会话展示琥珀色描边卡片与定格计时胶囊、为已完成会话展示绿色卡片与耗时胶囊，运行中保持原生样式。",
   "sessionCardsSettingsSection": "侧栏会话卡片",
   "sessionCardsShowTimerTitle": "显示耗时胶囊",
-  "sessionCardsShowTimerDetail": "在待审批与已完成卡片中显示本轮耗时胶囊（MM:SS）",
+  "sessionCardsShowTimerDetail": "等待审批时显示定格的耗时，回合完成后显示总耗时。",
+  "sessionCardsDone": "已完成",
   "sessionCardsClearOnViewTitle": "查看会话后清除完成绿框",
   "sessionCardsClearOnViewDetail": "关闭后，刚完成的会话在下次发送前会继续保留绿色完成卡片",
   "railMeterMoreStatus": "更多状态",
@@ -7634,9 +7635,72 @@
   "extConnectorExternalNotice": "该连接器由外部资源库只读托管，仅支持管理下方单工具「始终允许」权限。",
   "extConnectorPluginNotice": "该连接器由插件 .mcp.json 声明，可启停、填写变量并管理下方单工具「始终允许」权限。",
   "extConnectorTrustROHint": "开启后，带只读注解且非破坏性的工具在非严格审批模式下免逐次确认。",
-  "extConnectorNoTools": "当前未暴露任何工具（请先连接服务器）。",
-  "extConnectorToolDestructive": "破坏性",
-  "extConnectorToolReadOnly": "只读注解",
+  "extConnectorNoTools": "暂无可用工具",
+  "extConnectorToolDestructive": "高风险",
+  "extConnectorToolReadOnly": "只读",
+  "extConnectorGroupWrite": "变更",
+  "extConnectorToolsSubtitle": "开启后调用时免逐次确认",
+  "extConnectorToolSwitchAria": "免确认 {name}",
+  "@extConnectorToolSwitchAria": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extConnectorToolsCount": "工具 {count}",
+  "@extConnectorToolsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "extConnectorApprovalProgress": "审批 {allowed}/{total}",
+  "@extConnectorApprovalProgress": {
+    "placeholders": {
+      "allowed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "extConnectorToolsUnconnected": "未连接",
+  "extConnectorToolsSearch": "搜索工具…",
+  "extConnectorToolsEmptyFilter": "没有匹配的工具",
+  "extConnectorBatchAllowAll": "打开全部",
+  "extConnectorBatchAllowRO": "放行只读",
+  "extConnectorBatchReset": "关闭全部",
+  "extConnectorDangerConfirmTitle": "允许高风险工具免确认？",
+  "extConnectorDangerConfirmAllTitle": "允许全部工具免确认？",
+  "extConnectorDangerConfirmAllDetail": "包含 {count} 个高风险工具，开启后调用将不再逐次确认。",
+  "@extConnectorDangerConfirmAllDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "extConnectorDangerConfirmAction": "仍然开启",
+  "extConnectorToolsReconnecting": "连接恢复中，暂不可修改审批",
+  "extConnectorBatchAllowedNotice": "已放行 {count} 项",
+  "@extConnectorBatchAllowedNotice": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "extConnectorBatchResetNotice": "已重置 {count} 项",
+  "@extConnectorBatchResetNotice": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "memSwitchAria": "开关：{title}",
   "extMarketOfflineCached": "无法连接在线目录，当前显示已缓存条目：{reason}",
   "@extMarketOfflineCached": {
@@ -10026,5 +10090,70 @@
   "chatFindPlaceholder": "在当前会话中查找…",
   "chatFindPrev": "上一个匹配",
   "chatFindNext": "下一个匹配",
-  "chatFindClose": "关闭查找"
+  "chatFindClose": "关闭查找",
+  "previewWebFocusPanel": "聚焦面板",
+  "previewWebClose": "关闭预览",
+  "previewWebSwitchSnapshot": "切换预览",
+  "previewWebTweakFailed": "参数应用失败，已恢复原值：{reason}",
+  "@previewWebTweakFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "browserStartSaveFailed": "保存起始页更改失败：{reason}",
+  "@browserStartSaveFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "browserStartDeleteFavoriteDetail": "此操作会从浏览器起始页和收藏夹中移除该快捷网址。",
+  "browserSettingsCustomEnginesTitle": "自定义搜索引擎",
+  "browserSettingsCustomEnginesDesc": "添加、编辑或删除自定义搜索引擎，并与浏览器起始页实时同步。",
+  "browserSettingsCustomEnginesEmpty": "暂无自定义搜索引擎",
+  "browserSettingsEngineAdd": "添加搜索引擎",
+  "browserSettingsEngineEdit": "编辑搜索引擎",
+  "browserSettingsEngineDelete": "删除搜索引擎",
+  "browserCmdURLOrQueryHint": "[网址或关键词]",
+  "browserCmdOpenDesc": "在内置浏览器中打开网址、本地 HTML 文件或搜索",
+  "browserCmdNewTabDesc": "在内置浏览器中新建标签页",
+  "browserCmdDevToolsDesc": "切换当前内置浏览器标签页的开发者工具",
+  "browserCmdSettingsDesc": "打开内置浏览器设置页",
+  "browserCmdModuleDisabled": "内置浏览器模块已停用。",
+  "browserCmdDevToolsToggled": "已切换浏览器开发者工具。",
+  "browserCmdSettingsOpened": "已打开浏览器设置。",
+  "browserCmdPanelOpened": "已展开内置浏览器面板。",
+  "browserCmdNewTabOpened": "已新建浏览器标签页。",
+  "browserCmdOpenedPage": "已在内置浏览器打开：{target}",
+  "@browserCmdOpenedPage": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "browserCmdDriverUnavailable": "内置浏览器 WebView 驱动不可用。",
+  "browserCmdInvalidAddress": "无效的网址或本地 HTML 路径，请检查后重试。",
+  "browserCmdInvalidLocalHTML": "仅支持打开已存在的本机单个 .html 或 .htm 文件。",
+  "browserCmdPathTraversal": "路径包含非法目录穿越，已拦截。",
+  "browserCmdSensitivePath": "该本机路径位于受保护或敏感目录，内置浏览器已拦截。",
+  "browserCmdTabLimitReached": "当前会话已达到 {max} 个标签页上限，请先关闭部分标签页。",
+  "@browserCmdTabLimitReached": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "browserCmdOpenFailed": "打开页面失败：{reason}",
+  "@browserCmdOpenFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  }
 }

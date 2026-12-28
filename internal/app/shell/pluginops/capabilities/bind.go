@@ -133,6 +133,9 @@ func BuildCapextDeps(opts BindOptions) (capext.Deps, error) {
 		deps.ModelOps = opts.Desktop
 		deps.DefaultModelOps = opts.Desktop
 		deps.ChangesOps = opts.Desktop
+		if deps.WebHost == nil {
+			deps.WebHost = opts.Desktop.WebHost()
+		}
 	}
 	if opts.Steward != nil {
 		deps.StewardOps = opts.Steward

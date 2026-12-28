@@ -2,6 +2,7 @@
 package turnctl
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -453,12 +454,26 @@ func cloneOutcomeReply(in *session.RecordOutcomeReply) *session.RecordOutcomeRep
 }
 
 func queuedTurnMeta(item session.QueueItem) (turnLaunchMeta, delivery.TurnCause) {
+	cause := delivery.TurnCause{By: delivery.CauseRuntime, SourceID: item.ChildID, PluginID: item.FromPlugin}
+	if item.Delivery != nil {
+		cause.SourceID = cmp.Or(cause.SourceID, item.Delivery.SourceSession)
+		cause.PluginID = cmp.Or(cause.PluginID, item.Delivery.FromPlugin)
+	}
+	switch {
+	case item.Origin == "peer":
+		cause.By = delivery.CausePeer
+	case cause.SourceID != "", item.Origin == "child", item.Origin == "subagent",
+		delivery.IsBackgroundDeliveryRecord(session.Record{Origin: item.Origin, Delivery: item.Delivery}):
+		cause.By = delivery.CauseReport
+	case cause.PluginID == "" && (item.Origin == "" || item.Origin == "user"):
+		cause.By = delivery.CauseHuman
+	}
 	return turnLaunchMeta{
 		origin:       item.Origin,
-		fromPlugin:   item.FromPlugin,
+		fromPlugin:   cause.PluginID,
 		displayText:  item.DisplayText,
 		outcomeReply: cloneOutcomeReply(item.OutcomeReply),
-	}, delivery.TurnCause{By: delivery.CauseHuman}
+	}, cause
 }
 
 // PumpIdleQueueHead 在目标会话空闲时按 FIFO 队首顺序消费下一项排队任务（不抢占队首、不将子会话交办误记为人类触发，且在 StartTurn 拒启时不丢弃队列项）。
@@ -472,7 +487,13 @@ func (t *Controller) PumpIdleQueueHead(view *state.SessionView) (string, bool) {
 		return "", false
 	}
 	next := view.Queue[0]
-	if !t.startQueuedTurn(view, next, model) {
+	start := func() bool { return t.startQueuedTurn(view, next, model) }
+	_, cause := queuedTurnMeta(next)
+	if !cause.IsHuman() {
+		if a.RT.Collab == nil || !a.RT.Collab.TryQueueWake(view.Id, start) {
+			return "", false
+		}
+	} else if !start() {
 		return "", false
 	}
 	return next.ID, true

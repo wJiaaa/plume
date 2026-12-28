@@ -1,4 +1,4 @@
-// store_general.go 提供 prefs.Store 全部 39 项通用、模型、侧栏、面板、环境卡、插件与工作树偏好的读写及派生访问器。
+// store_general.go 提供 prefs.Store 通用、模型、侧栏、面板、环境卡、插件与工作树偏好的读写及派生访问器。
 package prefs
 
 import (
@@ -41,6 +41,8 @@ func (s *Store) loadGeneral(p Preferences) {
 	s.preferredEditor.set(p.PreferredEditor)
 	s.collapseProjectOnArchive.set(p.CollapseProjectOnArchive)
 	s.sessionGroupsEnabled.setPtr(p.SessionGroupsEnabled)
+	s.sessionCardsShowTimer.set(p.SessionCardsShowTimer)
+	s.sessionCardsClearDoneOnView.set(p.SessionCardsClearDoneOnView)
 	s.environmentCard.setPtr(p.EnvironmentCard)
 	s.startPane.setPtr(p.StartPane)
 	s.SetPlugins(p.Plugins)
@@ -85,6 +87,8 @@ func (s *Store) snapshotGeneral(p *Preferences) {
 	p.PreferredEditor = s.preferredEditor.peek()
 	p.ChatSplitRatio = s.chatSplitRatio.peek()
 	p.SessionGroupsEnabled = s.sessionGroupsEnabled.peekPtr()
+	p.SessionCardsShowTimer = s.sessionCardsShowTimer.peek()
+	p.SessionCardsClearDoneOnView = s.sessionCardsClearDoneOnView.peek()
 	p.MarketAutoUpdate = s.marketAutoUpdate.peekPtr()
 	p.EnvironmentCard = s.environmentCard.peekPtr()
 	p.StartPane = s.startPane.peekPtr()
@@ -174,6 +178,18 @@ func (s *Store) OnboardingCompleted() bool              { return s.onboardingCom
 func (s *Store) SetOnboardingCompleted(v bool)          { s.onboardingCompleted.set(v) }
 func (s *Store) FoxIntroCompleted() bool                { return s.foxIntroCompleted.get() }
 func (s *Store) SetFoxIntroCompleted(v bool)            { s.foxIntroCompleted.set(v) }
+
+// SessionCardsShowTimer 订阅待审批和完成卡片的耗时显示偏好。
+func (s *Store) SessionCardsShowTimer() bool { return s.sessionCardsShowTimer.get() }
+
+// SetSessionCardsShowTimer 设置是否显示卡片耗时。
+func (s *Store) SetSessionCardsShowTimer(on bool) { s.sessionCardsShowTimer.set(on) }
+
+// SessionCardsClearDoneOnView 订阅查看会话后清除完成提示的偏好。
+func (s *Store) SessionCardsClearDoneOnView() bool { return s.sessionCardsClearDoneOnView.get() }
+
+// SetSessionCardsClearDoneOnView 设置查看后是否清除完成提示。
+func (s *Store) SetSessionCardsClearDoneOnView(on bool) { s.sessionCardsClearDoneOnView.set(on) }
 
 // 兼容 Preferences 全部既有通用、功能开关与策略派生方法。
 

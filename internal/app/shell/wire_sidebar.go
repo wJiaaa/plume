@@ -11,10 +11,12 @@ import (
 	panelfiles "plume/internal/app/panel/files"
 	panelgit "plume/internal/app/panel/git"
 	setdialog "plume/internal/app/settings/dialog"
+	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
+	"plume/internal/app/sidebar/rail/sessioncards"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
@@ -39,10 +41,13 @@ func (a *app) wireSidebarHosts() {
 		SidebarMenuItems: func(req stateplugins.SidebarSessionReq, m locales.Messages) []stateplugins.SidebarMenuItem {
 			return a.extUI.SessionMenuItems(req, m)
 		},
-		OpenSessionWindow: func(sid string) { deskwin.OpenSessionWindow(s, &a.desktop.windows, sid) },
+		OpenSessionWindow: func(sid string) {
+			a.recordSessionCardViewed(sid)
+			deskwin.OpenSessionWindow(s, &a.desktop.windows, sid)
+		},
 		OpenSplitSession: func(sid string) {
-			if a.stage != nil {
-				a.stage.OpenSplit(sid)
+			if a.stage != nil && a.stage.OpenSplit(sid) {
+				a.recordSessionCardViewed(sid)
 			}
 		},
 		ReloadSessions:           a.sessions.ReloadSessions,
@@ -90,11 +95,17 @@ func (a *app) wireSidebarHosts() {
 		IsSessionHighlightedInSidebar: bind1R(s, deskwin.IsSessionHighlightedInSidebar),
 		OpenPluginSettings:            bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
 		OpenSession:                   a.sessions.OpenSession,
-		Worktree:                      a.worktreeCoord,
-		SessionWorktreeMark:           a.worktreeCoord.SessionMark,
-		StepHistory:                   a.sessions.StepHistory,
-		ToggleCmdK:                    bind0(s, deskoverlays.ToggleCmdK),
-		ToggleSidebarClean:            bind0(s, deskbridge.ToggleSidebarClean),
-		UnreadNotificationCount:       func() int { return deskoverlays.UnreadNotificationCount(s, &a.desktop.overlays) },
+		SessionCardDecoration: func(sessionID string, showTimer, clearDoneOnView bool) sessioncards.Decoration {
+			if !a.Prefs.PluginEnabled(setsessioncards.PluginID, true) {
+				return sessioncards.Decoration{}
+			}
+			return a.sessionCards.DecorationFor(sessionID, showTimer, clearDoneOnView)
+		},
+		Worktree:                a.worktreeCoord,
+		SessionWorktreeMark:     a.worktreeCoord.SessionMark,
+		StepHistory:             a.sessions.StepHistory,
+		ToggleCmdK:              bind0(s, deskoverlays.ToggleCmdK),
+		ToggleSidebarClean:      bind0(s, deskbridge.ToggleSidebarClean),
+		UnreadNotificationCount: func() int { return deskoverlays.UnreadNotificationCount(s, &a.desktop.overlays) },
 	}
 }

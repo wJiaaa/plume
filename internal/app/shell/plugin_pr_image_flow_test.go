@@ -148,6 +148,7 @@ func buildPlan08CapextDeps(t *testing.T, h *harness, pluginRT *pluginruntime.Run
 		FormatModels:       setproviders.FormatCapextModels,
 		ResolveTurnModel:   func(want string) (agent.Model, string) { return setproviders.ResolveTurnModel(&h.app.App, want) },
 		RunTextCompletion:  setproviders.RunTextCompletion,
+		ExternalWeb:        h.app.webExternal,
 	})
 	capDeps, err := capabilities.BuildCapextDeps(capabilities.BindOptions{
 		Backend: backend,
@@ -156,7 +157,6 @@ func buildPlan08CapextDeps(t *testing.T, h *harness, pluginRT *pluginruntime.Run
 		ExtraDeps: func(deps *capext.Deps) error {
 			deps.DesktopOps = h.app.screenHost
 			h.app.collab.BindCapextDeps(deps, h.store)
-			deps.WebHost = h.app.web
 			return nil
 		},
 	})
@@ -487,7 +487,7 @@ func TestTSXMediaBridgeResolveAnnotateLineageAndScreenHostUpsert(t *testing.T) {
 				ID:              galleryPID,
 				Version:         "1.0.0",
 				DisplayName:     "Gallery Test",
-				API:             pluginapi.V2_13Range,
+				API:             pluginapi.V2_14Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 				Capabilities: []pluginapi.CapabilityGrant{
@@ -500,7 +500,7 @@ func TestTSXMediaBridgeResolveAnnotateLineageAndScreenHostUpsert(t *testing.T) {
 				}},
 			},
 			RunStream: func(rCtx context.Context, r io.Reader, w io.Writer) error {
-				srv := pluginsdk.New(pluginapi.Identity{ID: galleryPID, Version: "1.0.0", API: pluginapi.V2_13Range})
+				srv := pluginsdk.New(pluginapi.Identity{ID: galleryPID, Version: "1.0.0", API: pluginapi.V2_14Range})
 				return srv.RunStream(rCtx, r, w)
 			},
 		},
@@ -510,12 +510,12 @@ func TestTSXMediaBridgeResolveAnnotateLineageAndScreenHostUpsert(t *testing.T) {
 				ID:              noPermPID,
 				Version:         "1.0.0",
 				DisplayName:     "No Media Perm",
-				API:             pluginapi.V2_13Range,
+				API:             pluginapi.V2_14Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			},
 			RunStream: func(rCtx context.Context, r io.Reader, w io.Writer) error {
-				srv := pluginsdk.New(pluginapi.Identity{ID: noPermPID, Version: "1.0.0", API: pluginapi.V2_13Range})
+				srv := pluginsdk.New(pluginapi.Identity{ID: noPermPID, Version: "1.0.0", API: pluginapi.V2_14Range})
 				return srv.RunStream(rCtx, r, w)
 			},
 		},

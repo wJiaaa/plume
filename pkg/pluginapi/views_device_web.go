@@ -1,5 +1,5 @@
-// views_device_web.go 定义 web.preview 受控能力枚举与动作名、web_surface
-// 通用 ui.rpc 方法、预览与表面脱敏 DTO 及快照 ID、状态 JSON、调参 12×12×12 与 URL/文本边界校验。
+// views_device_web.go 定义 web.preview 受控能力枚举与 8 项纯净制品动作、
+// 预览脱敏 DTO 及快照 ID、状态 JSON、调参 12×12×12 与 URL/文本边界校验。
 package pluginapi
 
 import (
@@ -13,7 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 )
 
-// CapWebPreview 与预览/web_surface 常量定义能力位、预览动作名、通用 RPC 方法及核心安全上限。
+// CapWebPreview 与预览常量定义能力位、8 项预览动作名及核心安全上限。
 const (
 	CapWebPreview                 Capability = "web.preview"
 	WebPreviewActionCreate                   = "create"
@@ -24,11 +24,6 @@ const (
 	WebPreviewActionDrainDirty               = "drain_dirty"
 	WebPreviewActionControl                  = "control"
 	WebPreviewActionDeleteSession            = "delete_session"
-	WebSurfaceRPCState                       = "web_surface.state"
-	WebSurfaceRPCAction                      = "web_surface.action"
-	WebSurfaceRPCSyncMount                   = "web_surface.sync_mount"
-	WebSurfaceRPCTweaks                      = "web_surface.tweaks"
-	WebSurfaceRPCNavigate                    = "web_surface.navigate"
 	MaxWebPreviewSnapshotIDLen               = 64
 	MaxWebPreviewStateBytes                  = 16 * 1024
 	MaxWebPreviewTweakLimit                  = 12
@@ -178,99 +173,6 @@ type (
 	// WebPreviewDeleteSessionRequest 描述级联清理指定会话全部交互网页快照的请求载荷。
 	WebPreviewDeleteSessionRequest struct {
 		SessionID string `json:"sessionId"`
-	}
-	// WebSurfaceApprovalView 描述 web_surface 通用视图中待确认审批或验证墙条目的脱敏视图。
-	WebSurfaceApprovalView struct {
-		ApprovalID  string `json:"approvalId"`
-		Kind        string `json:"kind"`
-		Title       string `json:"title"`
-		Summary     string `json:"summary,omitempty"`
-		Origin      string `json:"origin,omitempty"`
-		AllowAlways bool   `json:"allowAlways,omitempty"`
-		CreatedAt   int64  `json:"createdAt,omitempty"`
-	}
-	// WebSurfaceStateRequest 描述 web_surface.state 通用脱敏视图状态拉取请求载荷。
-	WebSurfaceStateRequest struct {
-		ResourceID string `json:"resourceId,omitempty"`
-		MountSeq   uint64 `json:"mountSeq,omitempty"`
-		Offset     int    `json:"offset,omitempty"`
-		Limit      int    `json:"limit,omitempty"`
-	}
-	// WebSurfaceStateResponse 描述 web_surface.state 返回的预览制品、标签、审批与运行状态汇总。
-	WebSurfaceStateResponse struct {
-		Mode          string                     `json:"mode"`
-		MountSeq      uint64                     `json:"mountSeq,omitempty"`
-		ActiveID      string                     `json:"activeId,omitempty"`
-		Artifacts     []PreviewArtifactView      `json:"artifacts"`
-		Tabs          []BrowserTabView           `json:"tabs"`
-		Approvals     []WebSurfaceApprovalView   `json:"approvals"`
-		AgentLock     *BrowserAgentLockView      `json:"agentLock,omitempty"`
-		Inspect       *BrowserInspectCaptureView `json:"inspect,omitempty"`
-		Wall          *BrowserWallInfo           `json:"wall,omitempty"`
-		InspectActive bool                       `json:"inspectActive,omitempty"`
-		TweakOpen     bool                       `json:"tweakOpen,omitempty"`
-		TweakDirty    bool                       `json:"tweakDirty,omitempty"`
-		ReadOnly      bool                       `json:"readOnly,omitempty"`
-		Blurred       bool                       `json:"blurred,omitempty"`
-		Notice        string                     `json:"notice,omitempty"`
-	}
-	// WebSurfaceActionRequest 描述 web_surface.action 通用受控视图动作请求载荷。
-	WebSurfaceActionRequest struct {
-		ActionID     string            `json:"actionId"`
-		ResourceID   string            `json:"resourceId,omitempty"`
-		MountSeq     uint64            `json:"mountSeq,omitempty"`
-		Text         string            `json:"text,omitempty"`
-		GestureToken string            `json:"gestureToken,omitempty"`
-		Params       map[string]string `json:"params,omitempty"`
-	}
-	// WebSurfaceActionResponse 描述 web_surface.* 写动作与导航变更的标准确认响应载荷。
-	WebSurfaceActionResponse struct {
-		OK              bool     `json:"ok"`
-		Message         string   `json:"message,omitempty"`
-		Refresh         bool     `json:"refresh,omitempty"`
-		ActiveID        string   `json:"activeId,omitempty"`
-		OpenURL         string   `json:"openUrl,omitempty"`
-		OpenSessionID   string   `json:"openSessionId,omitempty"`
-		DraftText       string   `json:"draftText,omitempty"`
-		AppendDraft     bool     `json:"appendDraft,omitempty"`
-		AttachMediaRefs []string `json:"attachMediaRefs,omitempty"`
-	}
-	// WebSurfaceSyncMountRequest 描述 web_surface.sync_mount 挂载、移窗与可见性同步请求载荷。
-	WebSurfaceSyncMountRequest struct {
-		ResourceID string `json:"resourceId,omitempty"`
-		MountSeq   uint64 `json:"mountSeq"`
-		WindowID   string `json:"windowId,omitempty"`
-		Popout     bool   `json:"popout,omitempty"`
-		IsPanel    bool   `json:"isPanel,omitempty"`
-		Visible    bool   `json:"visible,omitempty"`
-		Focused    bool   `json:"focused,omitempty"`
-		Width      int    `json:"width,omitempty"`
-		Height     int    `json:"height,omitempty"`
-	}
-	// WebSurfaceSyncMountResponse 描述 web_surface.sync_mount 确认与最新 MountSeq 响应载荷。
-	WebSurfaceSyncMountResponse struct {
-		OK           bool   `json:"ok"`
-		MountSeq     uint64 `json:"mountSeq"`
-		ResourceID   string `json:"resourceId,omitempty"`
-		ReloadNeeded bool   `json:"reloadNeeded,omitempty"`
-		Message      string `json:"message,omitempty"`
-	}
-	// WebSurfaceTweaksRequest 描述 web_surface.tweaks 实时参数调节、重置与发送修改请求载荷。
-	WebSurfaceTweaksRequest struct {
-		ResourceID string         `json:"resourceId"`
-		MountSeq   uint64         `json:"mountSeq,omitempty"`
-		Values     map[string]any `json:"values,omitempty"`
-		Reset      bool           `json:"reset,omitempty"`
-		Send       bool           `json:"send,omitempty"`
-	}
-	// WebSurfaceNavigateRequest 描述 web_surface.navigate 地址栏导航、搜索与标签切换请求载荷。
-	WebSurfaceNavigateRequest struct {
-		ResourceID string `json:"resourceId,omitempty"`
-		MountSeq   uint64 `json:"mountSeq,omitempty"`
-		Op         string `json:"op"`
-		URL        string `json:"url,omitempty"`
-		Query      string `json:"query,omitempty"`
-		NewTab     bool   `json:"newTab,omitempty"`
 	}
 )
 
@@ -540,75 +442,3 @@ func (r WebPreviewControlRequest) Validate() error {
 
 // Validate 校验清理会话预览快照请求的 sessionId 合法性。
 func (r WebPreviewDeleteSessionRequest) Validate() error { return viewID(r.SessionID) }
-
-// Validate 校验 web_surface 审批/墙提示视图的身份与文案边界。
-func (a WebSurfaceApprovalView) Validate() error {
-	okKind := slices.Contains([]string{"navigation", "eval", "local_file", "wall", "custom"}, a.Kind)
-	okText := manifestcheck.IsValidDisplayText(a.Title, 1, 256) &&
-		manifestcheck.IsOptDisplayText(a.Summary, 512) && manifestcheck.IsOptDisplayText(a.Origin, MaxViewURLLen)
-	okMeta := manifestcheck.IsValidOpaqueRef(a.ApprovalID) && manifestcheck.IsSafeNonNegInt64(a.CreatedAt, MaxSafeInt)
-	return viewOK(okMeta && okKind && okText, "bad approval")
-}
-
-// Validate 校验 web_surface.state 请求的资源 ID、MountSeq 与分页边界。
-func (r WebSurfaceStateRequest) Validate() error {
-	ok := isOptID(r.ResourceID) && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && ValidateViewPage(r.Offset, r.Limit) == nil
-	return viewOK(ok, "bad surface state")
-}
-
-// Validate 校验 web_surface.state 汇总响应的全部嵌套脱敏子结构。
-func (r WebSurfaceStateResponse) Validate() error {
-	okMode := slices.Contains([]string{"preview", "browser", "generic"}, r.Mode)
-	var v viewCheck
-	v.ok(okMode && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && isOptID(r.ActiveID) && manifestcheck.IsOptDisplayText(r.Notice, 256), "bad surface resp")
-	v.sub(r.AgentLock != nil, r.AgentLock)
-	v.sub(r.Inspect != nil, r.Inspect)
-	v.sub(r.Wall != nil, r.Wall)
-	checkViewSlice(&v, r.Artifacts, MaxViewListLimit)
-	checkViewSlice(&v, r.Tabs, MaxWebBrowserTabs)
-	checkViewSlice(&v, r.Approvals, MaxViewListLimit)
-	return v.err
-}
-
-// Validate 校验 web_surface.action 请求的动作 ID、资源 ID、MountSeq 与参数边界。
-func (r WebSurfaceActionRequest) Validate() error {
-	okReq := manifestcheck.IsValidOpaqueRef(r.ActionID) && isOptID(r.ResourceID) &&
-		manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) &&
-		isOptText(r.Text, MaxViewTextBytes) && isOptID(r.GestureToken)
-	v := viewCheck{err: viewOK(okReq, "bad surface action")}
-	v.meta(r.Params)
-	return v.err
-}
-
-// Validate 校验 web_surface.* 标准动作确认响应的链接、草稿与媒体附件边界。
-func (r WebSurfaceActionResponse) Validate() error {
-	return validateActionResp(r.Message, "", r.DraftText, r.OpenURL, r.OpenSessionID, r.ActiveID, "", "", r.AttachMediaRefs)
-}
-
-// Validate 校验 web_surface.sync_mount 请求的资源、窗口、MountSeq 与尺寸边界。
-func (r WebSurfaceSyncMountRequest) Validate() error {
-	okIDs := isOptID(r.ResourceID) && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && isOptID(r.WindowID)
-	return viewOK(okIDs && isWebDims(r.Width, r.Height), "bad sync mount")
-}
-
-// Validate 校验 web_surface.sync_mount 响应的 MountSeq、资源 ID 与消息边界。
-func (r WebSurfaceSyncMountResponse) Validate() error {
-	ok := manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && isOptID(r.ResourceID) && manifestcheck.IsOptDisplayText(r.Message, 256)
-	return viewOK(ok, "bad sync resp")
-}
-
-// Validate 校验 web_surface.tweaks 请求的快照 ID、MountSeq 与参数值映射。
-func (r WebSurfaceTweaksRequest) Validate() error {
-	ok := IsValidWebPreviewSnapshotID(r.ResourceID) && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && isWebTweakMap(r.Values)
-	return viewOK(ok, "bad surface tweaks")
-}
-
-// Validate 校验 web_surface.navigate 请求的导航操作、目标地址与搜索词边界。
-func (r WebSurfaceNavigateRequest) Validate() error {
-	okOp := slices.Contains([]string{
-		"goto", "search", "back", "forward", "reload", "stop", "new_tab", "switch_tab", "close_tab",
-	}, r.Op)
-	okURL := (r.Op != "goto" && r.URL == "") || isWebURL(r.URL, true)
-	okQ := (r.Op != "search" && manifestcheck.IsOptDisplayText(r.Query, 1024)) || manifestcheck.IsValidDisplayText(r.Query, 1, 1024)
-	return viewOK(isOptID(r.ResourceID) && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && okOp && okURL && okQ, "bad navigate")
-}

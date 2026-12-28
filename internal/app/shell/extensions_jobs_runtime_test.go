@@ -302,7 +302,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "市场开关演示插件",
 			Description:     "验证插件市场详情页启停开关接线与状态同步",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_14Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 		},

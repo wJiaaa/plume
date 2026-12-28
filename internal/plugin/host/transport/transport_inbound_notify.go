@@ -3,10 +3,12 @@ package transport
 
 import (
 	"encoding/json"
+	"log"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
+	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/host/uibatch"
 )
 
@@ -34,10 +36,7 @@ func (t *HostTransport) handlePluginNotify(env pluginapi.Envelope) error {
 		return nil
 
 	case pluginapi.OpToolsSync:
-		body, err := pluginapi.DecodeToolsSync(env.Body)
-		if err == nil && t.cb.OnToolsSync != nil {
-			t.cb.OnToolsSync(body.Tools)
-		}
+		t.handleToolsSync(env.Body)
 		return nil
 
 	case pluginapi.OpProviderChanged:
@@ -64,6 +63,25 @@ func (t *HostTransport) handlePluginNotify(env pluginapi.Envelope) error {
 
 	default:
 		return pluginapi.NewError(pluginapi.CodeProtocolError, "unexpected notify op from plugin")
+	}
+}
+
+func (t *HostTransport) handleToolsSync(raw json.RawMessage) {
+	caller := t.callerIdentity()
+	gate, _ := t.cb.CapabilityRouter.(*capgate.Gate)
+	if err := gate.AllowToolsSync(caller); err != nil {
+		// 通知没有响应帧，拒绝时只审计身份和原因，避免把载荷写入日志或中断其他请求。
+		if denial, ok := err.(*pluginapi.Error); ok && denial.Code == pluginapi.CodePermissionDenied {
+			if t.cb.OnCapabilityDeny != nil {
+				t.cb.OnCapabilityDeny()
+			}
+			log.Printf("plugin host tools.sync [%s]: %v", caller.PluginID, err)
+		}
+		return
+	}
+	body, err := pluginapi.DecodeToolsSync(raw)
+	if err == nil && t.cb.OnToolsSync != nil {
+		t.cb.OnToolsSync(body.Tools)
 	}
 }
 

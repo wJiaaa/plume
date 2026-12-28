@@ -189,6 +189,8 @@ func (c *Controller) launchPanelKind(kind state.PanelTabKind) {
 		return
 	}
 	switch kind {
+	case state.PanelBrowser:
+		_, _ = c.Open(OpenRequest{Kind: state.PanelBrowser, Multiple: true, OpenPanel: true})
 	case state.PanelFiles:
 		files.OpenFilesPanel(c.app, c.host.Files)
 	case state.PanelGit:
@@ -197,6 +199,8 @@ func (c *Controller) launchPanelKind(kind state.PanelTabKind) {
 		c.addTerminalTab()
 	case state.PanelTasks:
 		c.openTasksPanel("")
+	case state.PanelWebPreview:
+		_, _ = c.Open(OpenRequest{Kind: state.PanelWebPreview, OpenPanel: true})
 	default:
 		if !isBuiltinPanelKind(kind) {
 			c.launchPluginPanelKind(kind)
@@ -244,12 +248,31 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 		return
 	}
 	switch kind {
+	case state.PanelBrowser:
+		layout := c.ensureHydratedLayout(c.activeScope)
+		for i := len(layout.Tabs) - 1; i >= 0; i-- {
+			if layout.Tabs[i].Kind == string(state.PanelBrowser) {
+				c.openAndSelectTab(layout.Tabs[i].ID, true)
+				return
+			}
+		}
+		for _, id := range c.sortedDetachedIDs() {
+			dt := c.detached[id]
+			if dt != nil && dt.Ref.Kind == string(state.PanelBrowser) && dt.OriginOwner.SessionID == c.activeScope.SessionID {
+				if c.RevealOrFocusTab(id) {
+					return
+				}
+			}
+		}
+		_, _ = c.Open(OpenRequest{Kind: state.PanelBrowser, Multiple: true, OpenPanel: true})
 	case state.PanelFiles:
 		files.OpenFilesPanel(c.app, c.host.Files)
 	case state.PanelGit:
 		git.OpenGitPanel(c.app, c.host.Git)
 	case state.PanelTasks:
 		c.openTasksPanel("")
+	case state.PanelWebPreview:
+		_, _ = c.Open(OpenRequest{Kind: state.PanelWebPreview, OpenPanel: true})
 	case state.PanelTerminal:
 		layout := c.ensureHydratedLayout(c.activeScope)
 		for i := len(layout.Tabs) - 1; i >= 0; i-- {
@@ -261,23 +284,6 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 		c.addTerminalTab()
 	default:
 		if !isBuiltinPanelKind(kind) {
-			if kind == state.PanelTabKind("ext:plume.browser:browser-panel") {
-				layout := c.ensureHydratedLayout(c.activeScope)
-				for i := len(layout.Tabs) - 1; i >= 0; i-- {
-					if layout.Tabs[i].Kind == string(kind) {
-						c.openAndSelectTab(layout.Tabs[i].ID, true)
-						return
-					}
-				}
-				for _, id := range c.sortedDetachedIDs() {
-					dt := c.detached[id]
-					if dt != nil && dt.Ref.Kind == string(kind) && dt.OriginOwner.SessionID == c.activeScope.SessionID {
-						if c.RevealOrFocusTab(id) {
-							return
-						}
-					}
-				}
-			}
 			c.launchPluginPanelKind(kind)
 		}
 	}

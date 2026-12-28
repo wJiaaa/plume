@@ -84,10 +84,6 @@ func TestBrowserGuardRejectsBlankAndUncommittedAsApprovableSite(t *testing.T) {
 		if mgr.IsOriginApproved("s-guard", blank) {
 			t.Fatalf("ApproveOrigin 不得收录空白地址 %q", blank)
 		}
-		mgr.ApproveEvalOrigin("s-guard", blank)
-		if mgr.IsEvalApproved("s-guard", blank) {
-			t.Fatalf("ApproveEvalOrigin 不得收录空白地址 %q", blank)
-		}
 	}
 
 	// 2. 正常 http/https 站点保持原有规范 origin 审批语义。
@@ -151,21 +147,7 @@ func TestBrowserSPARouteSyncURLAndReadSnapshot(t *testing.T) {
 		}
 	}
 
-	// 2. handleRouteBridgePayload 过滤空白并去重推送 OnBrowserPageMeta。
-	if bp.handleRouteBridgePayload(`{"url":"about:blank","title":"Blank"}`) {
-		t.Fatal("空白路由消息不应触发更新")
-	}
-	if !bp.handleRouteBridgePayload(`{"url":"https://flows.example.com/issues/88","title":"任务 #88"}`) {
-		t.Fatal("有效 SPA 路由消息应触发状态更新")
-	}
-	if bp.loadState().lastURL != "https://flows.example.com/issues/88" || bp.Title() != "任务 #88" || len(metaEvents) != 1 {
-		t.Fatalf("路由消息未同步刷新元数据：url=%q title=%q events=%v", bp.loadState().lastURL, bp.Title(), metaEvents)
-	}
-	if bp.handleRouteBridgePayload(`{"url":"https://flows.example.com/issues/88","title":"任务 #88"}`) || len(metaEvents) != 1 {
-		t.Fatalf("重复 SPA 路由消息应幂等去重：events=%v", metaEvents)
-	}
-
-	// 3. ReadSnapshot 从页面 JS 读到新 location.href 时必须回写 lastURL 并通知刷新地址栏。
+	// 2. ReadSnapshot 从页面 JS 读到新 location.href 时必须回写 lastURL 并通知刷新地址栏。
 	liveURL.Store("")
 	bp.evalFn = func(_ context.Context, _ string) (any, error) {
 		return `{"url":"https://flows.example.com/board/sprint-3","title":"迭代看板","text":"hello","totalChars":5}`, nil
@@ -177,7 +159,7 @@ func TestBrowserSPARouteSyncURLAndReadSnapshot(t *testing.T) {
 	if snap.URL != "https://flows.example.com/board/sprint-3" || bp.loadState().lastURL != "https://flows.example.com/board/sprint-3" {
 		t.Fatalf("ReadSnapshot 未回写 SPA 地址：snap=%q cached=%q", snap.URL, bp.loadState().lastURL)
 	}
-	if len(metaEvents) != 2 {
+	if len(metaEvents) != 1 {
 		t.Fatalf("ReadSnapshot 发现新 URL 时必须通知刷新地址栏，events=%v", metaEvents)
 	}
 
@@ -251,7 +233,6 @@ func TestPreloadScriptSPARouteHooksAndMacScrollbarGuard(t *testing.T) {
 		`"popstate"`,
 		`"hashchange"`,
 		"__plumeReadRouteState",
-		"__plumeReportRoute",
 		"isBlankRouteURL",
 		"isMacPlatform",
 		"PLUME_SCROLLBAR_ROOT_CSS",
@@ -294,5 +275,37 @@ func TestSearchRunnerEngineIdentityDistinguishesNamedCustomEngineFromBing(t *tes
 	}
 	if gotName := runner.EngineName(); gotName != "Kagi" {
 		t.Fatalf("runner.EngineName() = %q, want Kagi (must not fall back to Bing)", gotName)
+	}
+}
+
+func TestSensitiveLocalPathsAcrossPlatforms(t *testing.T) {
+	for _, path := range []string{
+		`D:\WINDOWS\System32\config\SAM`,
+		`D:\Profile\AppData\Local\Microsoft\Edge\User Data\Default\Cookies`,
+		`D:\Profile\AppData\Roaming\Mozilla\Firefox\Profiles\demo\logins.json`,
+		"D:/Profile/AppData/Local/Mozilla/Firefox/Profiles/demo",
+		"D:/Profile/AppData/Roaming/Microsoft/Credentials/example",
+		"D:/Profile/AppData/Local/Microsoft/Vault",
+		"D:/Profile/AppData/Roaming/Microsoft/Protect/demo",
+		"D:/Profile/AppData/Local/Google/Chrome/User Data",
+		"/work/demo/.ssh/example", "/work/demo/Library/Keychains/demo", "/etc/example",
+	} {
+		if !IsSensitiveLocalPath(path, "/work/demo", "") {
+			t.Errorf("敏感路径被放行 %q", path)
+		}
+	}
+	for _, path := range []string{"D:/Windows/System32/configure/demo", "D:/Profile/AppData/Local/Temp/report.html", "/work/demo/docs/report.html"} {
+		if IsSensitiveLocalPath(path, "/work/demo", "") {
+			t.Errorf("误拦普通路径 %q", path)
+		}
+	}
+}
+
+func TestEvalApprovalDoesNotChangeHostPermissions(t *testing.T) {
+	mgr := NewBrowserManager(nil, newFakePageDriver(), nil)
+	before := mgr.loadState()
+	mgr.ApproveByKind("demo", "https://example.com", "eval", PolicyOptions{})
+	if mgr.loadState() != before {
+		t.Fatal("按次脚本授权不应修改宿主会话权限")
 	}
 }

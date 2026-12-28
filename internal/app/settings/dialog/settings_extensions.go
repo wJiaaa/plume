@@ -1,9 +1,7 @@
-// settings_extensions.go 承载 Phase 6 设置子页（网页搜索、长期记忆与插件详情/外部插件页）的宿主接线。
+// settings_extensions.go 承载设置子页（网页搜索、长期记忆与插件详情/外部插件页）的宿主接线。
 package dialog
 
 import (
-	"cmp"
-	"context"
 	"errors"
 	"strings"
 
@@ -14,8 +12,6 @@ import (
 	memset "plume/internal/app/settings/dialog/memory"
 	pluginsview "plume/internal/app/settings/dialog/plugins"
 	searchset "plume/internal/app/settings/dialog/searchindex"
-	usageset "plume/internal/app/settings/dialog/usage"
-	worktreeset "plume/internal/app/settings/dialog/worktree"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -43,7 +39,7 @@ func (a *view) pluginCatalog(locale string) []stateplugins.PluginOverview {
 }
 
 func (a *view) hasPluginSettings(pluginID string) bool {
-	if pluginID == usageset.PluginID || pluginID == worktreeset.PluginID {
+	if a.nativeSettingsBuilder(pluginID) != nil {
 		return true
 	}
 	if p := a.pluginSlots(); p != nil && p.HasSettings != nil && pluginID != "" {
@@ -53,12 +49,8 @@ func (a *view) hasPluginSettings(pluginID string) bool {
 }
 
 func (a *view) buildPluginSettingsBody(pluginID string) bool {
-	if pluginID == usageset.PluginID {
-		usageset.BuildPage(a.usageSettingsState(), a.usageSettingsHost())
-		return true
-	}
-	if pluginID == worktreeset.PluginID {
-		worktreeset.BuildPage(a.worktreeSettingsState(), a.worktreeSettingsHost())
+	if build := a.nativeSettingsBuilder(pluginID); build != nil {
+		build()
 		return true
 	}
 	p := a.pluginSlots()
@@ -67,177 +59,6 @@ func (a *view) buildPluginSettingsBody(pluginID string) bool {
 	}
 	p.BuildSettings(pluginID)
 	return true
-}
-
-func (a *view) worktreeSettingsState() *worktreeset.State {
-	return a.host.worktreeState()
-}
-
-func (a *view) worktreeSettingsHost() worktreeset.Host {
-	h := worktreeset.Host{
-		BaseCtx: func() context.Context {
-			if a.app.RT != nil && a.app.RT.LifeCtx != nil {
-				return a.app.RT.LifeCtx
-			}
-			return context.Background()
-		},
-		Shown: func() bool {
-			if !a.app.Settings.WatchOpen() {
-				return false
-			}
-			sec := a.app.Settings.WatchSection()
-			if sec == state.SecWorktree {
-				return true
-			}
-			if sec == state.SecPlugins {
-				_ = a.app.Settings.WatchPluginDetailRev()
-				return a.pluginsState().SelectedPluginID == worktreeset.PluginID
-			}
-			return false
-		},
-		WatchWorkspaceRev: a.app.Workspace.WatchWorkspaceRev,
-		ProjectNames: func() map[string]string {
-			out := make(map[string]string, len(a.app.Projects))
-			for _, pr := range a.app.Projects {
-				if pr.ID != "" {
-					out[pr.ID] = pr.Name
-				}
-			}
-			return out
-		},
-		PickRootDir: func(done func(string, error)) {
-			a.pickDirForSettings(cmp.Or(strings.TrimSpace(locales.WtSettingsRootChoose()), "Select Directory"), done)
-		},
-		NotifyToast: func(level, title, body string) {
-			a.app.PushToast(ui.Toast{Title: title, Description: body, Type: level})
-		},
-		RunAsync: func(work func() error, onDone func(error)) {
-			if work == nil {
-				return
-			}
-			// 无活跃 UI 调度器（如无头单测）时同步内联；生产环境经 RT.Spawn 后台执行并经 RT.Dispatch 回流主线程。
-			if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
-				err := work()
-				if onDone != nil {
-					onDone(err)
-				}
-				return
-			}
-			rt := a.app.RT
-			rt.Spawn(func() {
-				err := work()
-				if onDone != nil {
-					rt.Dispatch(func() { onDone(err) })
-				}
-			})
-		},
-	}
-	if a.host != nil {
-		h.Worktree = a.host.Worktree
-		h.ActiveSessionIDs = a.host.ActiveWorktreeSessionIDs
-		h.IsSessionRunning = a.host.IsWorktreeSessionRunning
-		h.RevealRoot = a.host.RevealWorktreeRoot
-		h.OnMutated = a.host.OnWorktreeMutated
-	}
-	return h
-}
-
-func (a *view) pickDirForSettings(title string, done func(string, error)) {
-	if done == nil {
-		return
-	}
-	dlg := a.app.Host.OpenDirDialog
-	if dlg == nil {
-		err := errors.New("directory dialog unavailable")
-		a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-		done("", err)
-		return
-	}
-	open := func() (string, error) {
-		paths, err := dlg(mygo.OpenDialogOptions{Title: title, Directory: true})
-		if err != nil || len(paths) == 0 {
-			return "", err
-		}
-		return strings.TrimSpace(paths[0]), nil
-	}
-	if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
-		picked, err := open()
-		if err != nil {
-			a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-		}
-		done(picked, err)
-		return
-	}
-	rt := a.app.RT
-	app := a.app
-	rt.Spawn(func() {
-		picked, err := open()
-		rt.Dispatch(func() {
-			if err != nil {
-				app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-			}
-			done(picked, err)
-		})
-	})
-}
-
-func (a *view) usageSettingsState() *usageset.State {
-	return a.host.usageState()
-}
-
-func (a *view) usageSettingsHost() usageset.Host {
-	h := usageset.Host{
-		BaseCtx: func() context.Context {
-			if a.app.RT != nil && a.app.RT.LifeCtx != nil {
-				return a.app.RT.LifeCtx
-			}
-			return context.Background()
-		},
-		Shown: func() bool {
-			if !a.app.Settings.WatchOpen() {
-				return false
-			}
-			sec := a.app.Settings.WatchSection()
-			if sec == state.SecUsage {
-				return true
-			}
-			if sec == state.SecPlugins {
-				_ = a.app.Settings.WatchPluginDetailRev()
-				return a.pluginsState().SelectedPluginID == usageset.PluginID
-			}
-			return false
-		},
-		NotifyToast: func(level, title, body string) {
-			a.app.PushToast(ui.Toast{Title: title, Description: body, Type: level})
-		},
-		PickExportDir: func(done func(string, error)) {
-			a.pickDirForSettings(cmp.Or(strings.TrimSpace(locales.UsageExportCSV()), "Select Directory"), done)
-		},
-		RunAsync: func(work func() error, onDone func(error)) {
-			if work == nil {
-				return
-			}
-			// 无活跃 UI 调度器（如无头单测）时同步内联；生产环境经 RT.Spawn 后台执行并经 RT.Dispatch 回流主线程。
-			if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
-				err := work()
-				if onDone != nil {
-					onDone(err)
-				}
-				return
-			}
-			rt := a.app.RT
-			rt.Spawn(func() {
-				err := work()
-				if onDone != nil {
-					rt.Dispatch(func() { onDone(err) })
-				}
-			})
-		},
-	}
-	if a.app.RT != nil && a.app.RT.Data != nil {
-		h.Store = a.app.RT.Data.Store
-	}
-	return h
 }
 
 func (a *view) webSearchState() *searchset.WebSearchState {
@@ -258,12 +79,7 @@ func (a *view) deactivateExtSettings() {
 	if a.host.memory != nil {
 		a.host.memory.ResetOverlays()
 	}
-	if a.host.usage != nil {
-		a.host.usage.ResetOverlays()
-	}
-	if a.host.worktree != nil {
-		a.host.worktree.ResetOverlays()
-	}
+	a.resetNativeSettingsOverlays()
 }
 
 func (a *view) hasExtSettingsChildOverlay() bool {
@@ -278,20 +94,9 @@ func (a *view) hasExtSettingsChildOverlayFor(sec state.SettingsSectionID, blocki
 		return a.webSearchState().HasChildOverlay()
 	case state.SecMemory:
 		return a.memorySettingsState().HasChildOverlay()
-	case state.SecUsage:
-		return !blockingOnly && a.usageSettingsState().HasChildOverlay()
-	case state.SecWorktree:
-		return a.worktreeSettingsState().HasChildOverlay()
 	default:
-		if sec == state.SecPlugins {
-			_ = a.app.Settings.WatchPluginDetailRev()
-			sel := a.pluginsState().SelectedPluginID
-			if !blockingOnly && sel == usageset.PluginID && a.usageSettingsState().HasChildOverlay() {
-				return true
-			}
-			if sel == worktreeset.PluginID && a.worktreeSettingsState().HasChildOverlay() {
-				return true
-			}
+		if a.hasNativeSettingsOverlay(sec, blockingOnly) {
+			return true
 		}
 		if pid, ok := pluginIDForSettingsSection(sec); ok {
 			if p := a.pluginSlots(); p != nil {
@@ -312,8 +117,6 @@ func pluginIDForSettingsSection(sec state.SettingsSectionID) (string, bool) {
 	switch sec {
 	case state.SecAgents:
 		return "plume.subagents", true
-	case state.SecBrowser:
-		return "plume.browser", true
 	case state.SecPlugins:
 		return "", true
 	default:
@@ -339,6 +142,27 @@ func (a *view) webSearchSettingsHost() searchset.WebSearchHost {
 	return h
 }
 
+func (a *view) runSettingsAsync(work func() error, onDone func(error)) {
+	if work == nil {
+		return
+	}
+	// 无活跃 UI 调度器（如无头测试或 RT 未初始化）时同步内联；生产环境经 RT.Spawn 在后台执行设置操作并经 RT.Dispatch 回流主线程。
+	if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
+		err := work()
+		if onDone != nil {
+			onDone(err)
+		}
+		return
+	}
+	rt := a.app.RT
+	rt.Spawn(func() {
+		err := work()
+		if onDone != nil {
+			rt.Dispatch(func() { onDone(err) })
+		}
+	})
+}
+
 func (a *view) memorySettingsHost() memset.Host {
 	projects := make([]memset.ProjectChoice, 0, len(a.app.Projects))
 	for _, pr := range a.app.Projects {
@@ -360,26 +184,7 @@ func (a *view) memorySettingsHost() memset.Host {
 			mst := a.memorySettingsState()
 			a.app.Settings.SetMemorySettings(mst.Settings.SummarizeModel, mst.Settings.ProjectEnabled && mst.Settings.AutoSummarizeEnabled)
 		},
-		RunAsync: func(work func() error, onDone func(error)) {
-			if work == nil {
-				return
-			}
-			// 无活跃 UI 调度器（如无头测试或 RT 未初始化）时同步内联；生产环境经 RT.Spawn 在后台执行磁盘清空并经 RT.Dispatch 回流主线程。
-			if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
-				err := work()
-				if onDone != nil {
-					onDone(err)
-				}
-				return
-			}
-			rt := a.app.RT
-			rt.Spawn(func() {
-				err := work()
-				if onDone != nil {
-					rt.Dispatch(func() { onDone(err) })
-				}
-			})
-		},
+		RunAsync: a.runSettingsAsync,
 	}
 	if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil {
 		h.Store = a.app.RT.Ext.ExtBundle.Memory
@@ -398,13 +203,10 @@ func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID) {
 		a.buildPluginsSettingsPage()
 	case state.SecAgents:
 		a.buildPluginDrivenSettingsPage("plume.subagents", locales.SettingsNavAgents, locales.SettingsAgentsIntro, locales.SettingsAgentsPluginDisabled, icons.Bot, true)
-	case state.SecWorktree:
-		a.buildPluginDrivenSettingsPage(worktreeset.PluginID, locales.SettingsNavWorktree, locales.SettingsWorktreeIntro, locales.SettingsPluginDisabledGeneric, icons.GitFork, true)
-	case state.SecBrowser:
-		a.buildPluginDrivenSettingsPage("plume.browser", locales.SettingsNavBrowser, locales.SettingsBrowserIntro, locales.SettingsPluginDisabledGeneric, icons.Compass, true)
-	case state.SecUsage:
-		a.buildPluginDrivenSettingsPage(usageset.PluginID, locales.SettingsNavUsage, locales.SettingsUsageIntro, locales.SettingsPluginDisabledGeneric, icons.BarChart3, true)
 	default:
+		if a.buildNativeSettingsSection(sec) {
+			return
+		}
 		if pluginID, ok := strings.CutPrefix(string(sec), externalSettingsSectionPrefix); ok && pluginID != "" {
 			icon := icons.Puzzle
 			if entry, found := a.findExternalSettingsNavEntry("", pluginID); found && entry.Icon != nil {

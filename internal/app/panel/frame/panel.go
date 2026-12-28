@@ -9,11 +9,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/panel/files"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/terminal"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -42,16 +44,22 @@ func (e panelCatalogEntry) isAvailable(ctx stateplugins.PanelAvailabilityContext
 
 // listedPanelCatalog 返回开始页与「+」菜单中列出的面板定义，顺序与文案对齐旧 Plume。
 func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
+	return listedPanelCatalogFor(nil, m)
+}
+
+func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry {
 	mac := runtime.GOOS == "darwin"
 	gitHint := "Ctrl+Shift+R"
 	filesHint := "Ctrl+P"
 	termHint := "Ctrl+`"
 	tasksHint := "Ctrl+J"
+	browserHint := "Ctrl+Shift+B"
 	if mac {
 		gitHint = "⌘⇧R"
 		filesHint = "⌘P"
 		termHint = "⌃`"
 		tasksHint = "⌘J"
+		browserHint = "⌘⇧B"
 	}
 	return []panelCatalogEntry{
 		{
@@ -95,6 +103,28 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			multiple:     false,
 			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session || ctx.ScopeSessions },
 		},
+		{
+			kind:         state.PanelBrowser,
+			title:        m.BrowserPanelTitle(),
+			description:  m.BrowserPluginDesc(),
+			icon:         icons.Compass,
+			shortcutHint: browserHint,
+			tailKey:      ui.KeyB,
+			multiple:     true,
+			available: func(stateplugins.PanelAvailabilityContext) bool {
+				return a == nil || a.Prefs.PluginEnabled(panelbrowser.PluginID, true)
+			},
+		},
+		{
+			kind:        state.PanelWebPreview,
+			title:       m.PreviewWebPanelTitle(),
+			description: m.PreviewWebPanelDesc(),
+			icon:        icons.LayoutGrid,
+			multiple:    false,
+			available: func(stateplugins.PanelAvailabilityContext) bool {
+				return a == nil || a.Prefs.PluginEnabled(panelwebpreview.PluginID, true)
+			},
+		},
 	}
 }
 
@@ -103,6 +133,15 @@ func (c *Controller) TabLabelFor(ref statewf.PanelTabRef, m locales.Messages) st
 	switch state.PanelTabKind(ref.Kind) {
 	case state.PanelStart:
 		return m.PanelStartTab()
+	case state.PanelBrowser:
+		if meta, ok := c.panelTabMeta(ref, m); ok && strings.TrimSpace(meta.Title) != "" {
+			return strings.TrimSpace(meta.Title)
+		}
+		var bh *panelbrowser.Host
+		if c != nil && c.host != nil {
+			bh = c.host.Browser
+		}
+		return panelbrowser.TabLabel(bh, ref, m)
 	case state.PanelFiles:
 		return m.MenuProjectFiles()
 	case state.PanelPreview, state.PanelReview:
@@ -111,6 +150,12 @@ func (c *Controller) TabLabelFor(ref statewf.PanelTabRef, m locales.Messages) st
 			ph = c.host.Preview
 		}
 		return preview.TabLabel(ph, ref, m)
+	case state.PanelWebPreview:
+		var wph *panelwebpreview.Host
+		if c != nil && c.host != nil {
+			wph = c.host.WebPreview
+		}
+		return panelwebpreview.TabLabel(wph, ref, m)
 	case state.PanelGit:
 		return "Git"
 	case state.PanelPlan:
@@ -137,6 +182,8 @@ func (c *Controller) TabIconFor(ref statewf.PanelTabRef) *ui.SVG {
 	switch state.PanelTabKind(ref.Kind) {
 	case state.PanelStart:
 		return icons.Compass
+	case state.PanelBrowser:
+		return panelbrowser.TabIcon()
 	case state.PanelFiles:
 		return icons.Folder
 	case state.PanelPreview, state.PanelReview:
@@ -145,6 +192,8 @@ func (c *Controller) TabIconFor(ref statewf.PanelTabRef) *ui.SVG {
 			ph = c.host.Preview
 		}
 		return preview.TabIcon(ph, ref)
+	case state.PanelWebPreview:
+		return panelwebpreview.TabIcon()
 	case state.PanelGit:
 		return icons.GitBranch
 	case state.PanelPlan:
@@ -163,6 +212,17 @@ func (c *Controller) TabTooltipFor(ref statewf.PanelTabRef, m locales.Messages) 
 	switch state.PanelTabKind(ref.Kind) {
 	case state.PanelStart:
 		return ""
+	case state.PanelBrowser:
+		if meta, ok := c.panelTabMeta(ref, m); ok {
+			if tip := strings.TrimSpace(meta.Tooltip); tip != "" {
+				return tip
+			}
+		}
+		var bh *panelbrowser.Host
+		if c != nil && c.host != nil {
+			bh = c.host.Browser
+		}
+		return panelbrowser.TabTooltip(bh, ref, m)
 	case state.PanelFiles:
 		var fh *files.Host
 		if c != nil && c.host != nil {
@@ -175,6 +235,12 @@ func (c *Controller) TabTooltipFor(ref statewf.PanelTabRef, m locales.Messages) 
 			ph = c.host.Preview
 		}
 		return preview.TabTooltip(ph, ref, m)
+	case state.PanelWebPreview:
+		var wph *panelwebpreview.Host
+		if c != nil && c.host != nil {
+			wph = c.host.WebPreview
+		}
+		return panelwebpreview.TabLabel(wph, ref, m)
 	case state.PanelGit:
 		var gh *git.Host
 		if c != nil && c.host != nil {
@@ -476,7 +542,7 @@ func matchesActiveKey(ref statewf.PanelTabRef, explicitKey, kindStr, wantActiveK
 }
 
 func isMultiInstanceBuiltinKind(kind state.PanelTabKind) bool {
-	return kind == state.PanelTerminal || kind == state.PanelPreview
+	return kind == state.PanelTerminal || kind == state.PanelPreview || kind == state.PanelBrowser
 }
 
 // RebindTabKey 将指定停靠或弹出标签的稳定 Key 原地更新为 newKey（若不与同作用域已有标签冲突），
@@ -512,7 +578,8 @@ func (c *Controller) RebindTabKey(tabID int, newKey string) bool {
 }
 
 func (c *Controller) findReusableDetachedTab(sid, kindStr, explicitKey string, multiple bool) *detachedTab {
-	if c == nil || len(c.detached) == 0 || !c.isContractPluginKind(state.PanelTabKind(kindStr)) {
+	kind := state.PanelTabKind(kindStr)
+	if c == nil || len(c.detached) == 0 || (!c.isContractPluginKind(kind) && kind != state.PanelWebPreview) {
 		return nil
 	}
 	if explicitKey != "" {

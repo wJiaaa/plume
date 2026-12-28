@@ -155,7 +155,7 @@ func ValidateLocalHTMLReopen(realPath string, opts PolicyOptions) error {
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
-	if isSensitiveLocalPath(clean, home, opts.DataDir) {
+	if IsSensitiveLocalPath(clean, home, opts.DataDir) {
 		return ErrSensitivePath
 	}
 	if strings.TrimSpace(opts.CWD) != "" || len(opts.ExtraRoots) > 0 {
@@ -337,12 +337,16 @@ func hasRawTraversalSegment(p string) bool {
 	return false
 }
 
-func isSensitiveLocalPath(realPath, homeDir, dataDir string) bool {
+// IsSensitiveLocalPath 校验系统、凭据、浏览器配置与应用私有路径，供本地页面和截图共用。
+func IsSensitiveLocalPath(realPath, homeDir, dataDir string) bool {
+	normalize := func(p string) string {
+		return strings.TrimRight(strings.ToLower(strings.ReplaceAll(p, `\`, "/")), "/")
+	}
 	canonTarget := workspace.CanonicalizePath(realPath)
 	if workspace.IsSecretPath(canonTarget) {
 		return true
 	}
-	slashed := strings.ToLower(filepath.ToSlash(canonTarget))
+	slashed := normalize(canonTarget) + "/"
 	for _, pfx := range []string{
 		"/etc/", "/private/etc/", "/var/db/", "/private/var/db/",
 		"/system/", "/library/keychains/", "/proc/", "/sys/", "/dev/",
@@ -351,13 +355,23 @@ func isSensitiveLocalPath(realPath, homeDir, dataDir string) bool {
 			return true
 		}
 	}
+	// Windows 配置可能位于其他用户目录或重定向盘，按完整路径段匹配。
+	for _, dir := range []string{
+		"/windows/system32/config/", "/appdata/local/google/chrome/", "/appdata/local/chromium/",
+		"/appdata/local/microsoft/edge/", "/appdata/local/mozilla/firefox/", "/appdata/roaming/mozilla/firefox/",
+		"/microsoft/credentials/", "/microsoft/vault/", "/microsoft/protect/", "/microsoft/crypto/",
+	} {
+		if strings.Contains(slashed, dir) {
+			return true
+		}
+	}
 	if strings.TrimSpace(homeDir) != "" {
-		h := strings.TrimRight(strings.ToLower(filepath.ToSlash(workspace.CanonicalizePath(homeDir))), "/")
+		h := normalize(workspace.CanonicalizePath(homeDir))
 		for _, sub := range []string{
 			"/.ssh/", "/.aws/", "/.gnupg/", "/.kube/", "/.config/gcloud/",
 			"/.config/google-chrome/", "/.config/chromium/",
 			"/library/keychains/", "/library/application support/google/chrome/",
-			"/library/cookies/", "/library/safari/", "/appdata/local/google/chrome/",
+			"/library/cookies/", "/library/safari/",
 		} {
 			if strings.HasPrefix(slashed, h+sub) {
 				return true
@@ -461,15 +475,6 @@ func isCanonicalMirrorOrigin(fromOrigin, toOrigin string) bool {
 		return true
 	}
 	return toScheme == "https" && sameWikipediaLangHost(fromHost, toHost)
-}
-
-func isBingOfficialHost(host string) bool {
-	switch host {
-	case "bing.com", "www.bing.com", "cn.bing.com", "global.bing.com":
-		return true
-	default:
-		return false
-	}
 }
 
 func sameWikipediaLangHost(a, b string) bool {

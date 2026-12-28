@@ -448,6 +448,8 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 			wantBodyText = m.UsageRange7D()
 		case "plume.worktree":
 			wantBodyText = m.WtSettingsRootLabel()
+		case "plume.browser":
+			wantBodyText = m.BrowserSettingsDefaultOpenTitle()
 		}
 
 		t.Run(tc.name+"/host_enabled", func(t *testing.T) {
@@ -723,7 +725,6 @@ func TestPluginNativeSettingsChildOverlayGuardBlocksSettingsClose(t *testing.T) 
 		wantPID string
 	}{
 		{sec: state.SecAgents, wantPID: "plume.subagents"},
-		{sec: state.SecBrowser, wantPID: "plume.browser"},
 		{sec: state.SecPlugins, wantPID: ""},
 		{sec: state.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom"), wantPID: "vendor.custom"},
 	}

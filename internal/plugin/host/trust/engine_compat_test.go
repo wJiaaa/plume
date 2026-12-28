@@ -109,7 +109,7 @@ func TestExternalEnginePluginRequiresAPI23(t *testing.T) {
 
 	// 2. 升级至 v2.12 的外部引擎插件放行；非引擎插件在 VerifyForOrigin 阶段仍按清单语义校验。
 	okEngDir := filepath.Join(marketRoot, "com.plumeai.v212eng")
-	okEngRaw := writeEngineManifestPluginDir(t, okEngDir, "com.plumeai.v212eng", pluginapi.V2_13Range, engines)
+	okEngRaw := writeEngineManifestPluginDir(t, okEngDir, "com.plumeai.v212eng", pluginapi.V2_14Range, engines)
 	okEngSig, err := SignManifest(okEngRaw, "k-official", officialPriv)
 	if err != nil {
 		t.Fatal(err)

@@ -215,35 +215,6 @@ func isValidSkinTokenKey(s string) bool {
 	return true
 }
 
-func isValidFileExt(s string) bool {
-	if len(s) < 2 || len(s) > 17 || s[0] != '.' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
-			return false
-		}
-	}
-	return true
-}
-
-func isValidCodeLang(s string) bool {
-	if len(s) == 0 || len(s) > 32 {
-		return false
-	}
-	if !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9')) {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '+' || c == '#') {
-			return false
-		}
-	}
-	return true
-}
-
 func isValidBoundedText(s string, maxRunes int, allowNewlineTab bool) bool {
 	if !utf8.ValidString(s) {
 		return false
@@ -256,32 +227,4 @@ func isValidBoundedText(s string, maxRunes int, allowNewlineTab bool) bool {
 		n++
 	}
 	return n <= maxRunes
-}
-
-// isValidUIEntryPath 校验 HTML 视图入口是否为安全相对路径（形如 ui/index.html 或 ui/sub/panel.html）。
-func isValidUIEntryPath(p string) bool {
-	if len(p) < len("ui/a.htm") || len(p) > 256 || !utf8.ValidString(p) {
-		return false
-	}
-	if !strings.HasPrefix(p, "ui/") || strings.HasSuffix(p, "/") {
-		return false
-	}
-	if !strings.HasSuffix(p, ".html") && !strings.HasSuffix(p, ".htm") {
-		return false
-	}
-	parts := strings.Split(p, "/")
-	for _, seg := range parts {
-		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
-			return false
-		}
-		for i := 0; i < len(seg); i++ {
-			c := seg[i]
-			ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-				(c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
-			if !ok {
-				return false
-			}
-		}
-	}
-	return true
 }

@@ -23,7 +23,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = defaultPluginVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_13Range
+		id.API = pluginapi.V2_14Range
 	}
 	return id
 }

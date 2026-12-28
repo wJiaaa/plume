@@ -25,7 +25,6 @@ import (
 	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
-	webbrowser "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -96,16 +95,7 @@ func (a *app) view() {
 	a.BindWindowAppearance(palRes)
 
 	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !mainWin.WatchOnboardingOpen() })
-	firstFlushPanel := true
-	ui.Watch(func() [2]uint64 {
-		return [2]uint64{a.PanelSignals().WatchFrame(), a.PluginsSignals().WatchCatalog()}
-	}, func(_, _ [2]uint64) {
-		if firstFlushPanel {
-			firstFlushPanel = false
-			return
-		}
-		panelframe.FlushPendingPanelHeaderActions(&a.panels.frame)
-	})
+	a.mountMainViewWatchers()
 	modalsMemo := ui.NewMemo(a.watchMainModalState)
 	ui.Effect(func() {
 		modals := modalsMemo.Get()
@@ -631,8 +621,8 @@ func (a *app) panelTabMeta(tabID int, kind string, m locales.Messages) (stateplu
 	if kind == prefs.CanonicalPanelKindSubagents && a.actions.IsPluginEnabled(collabsubagents.PluginID) {
 		return turnhost.SubagentPanelTabMeta(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID, m), true
 	}
-	if a.web != nil && kind == a.web.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID) && a.actions.IsPluginEnabled(webbrowser.PluginID) {
-		return a.web.BrowserPanelTabMeta(tabID, m), true
+	if a.webPanelCtrl != nil && kind == string(state.PanelBrowser) && a.webPanelCtrl.BrowserEnabled() {
+		return a.webPanelCtrl.BrowserPanelTabMeta(tabID, m), true
 	}
 	if a.extUI != nil {
 		return a.extUI.PanelTabMeta(tabID, kind)

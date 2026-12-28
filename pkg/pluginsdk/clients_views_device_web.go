@@ -1,12 +1,9 @@
 // clients_views_device_web.go 定义 web.preview 与 web.browser 受控能力强类型客户端
-// WebPreviewClient / WebBrowserClient 以及 web_surface 原生视图 ui.rpc 分发器 DispatchWebSurfaceRPC。
+// WebPreviewClient / WebBrowserClient。
 package pluginsdk
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
@@ -48,7 +45,7 @@ func (c *WebPreviewClient) WithSession(sessionID string) *WebPreviewClient {
 	return &cp
 }
 
-// WebBrowserClient 封装 web.browser 全部 7 项受控能力动作的强类型脱敏调用，并在收发两端校验契约边界。
+// WebBrowserClient 封装 web.browser 全部 5 项纯净自动化能力动作的强类型脱敏调用，并在收发两端校验契约边界。
 type WebBrowserClient struct {
 	host      *Host
 	callID    string
@@ -165,24 +162,6 @@ func normalizeWebBrowserAct(out *pluginapi.WebBrowserActResponse) {
 func normalizeWebBrowserTabs(out *pluginapi.WebBrowserTabsResponse) {
 	if out.Tabs == nil {
 		out.Tabs = []pluginapi.BrowserTabView{}
-	}
-}
-
-func normalizeWebBrowserSettings(out *pluginapi.WebBrowserSettingsResponse) {
-	if out.Settings.ChromeProfiles == nil {
-		out.Settings.ChromeProfiles = []pluginapi.BrowserChromeProfileView{}
-	}
-}
-
-func normalizeWebSurfaceState(out *pluginapi.WebSurfaceStateResponse) {
-	if out.Artifacts == nil {
-		out.Artifacts = []pluginapi.PreviewArtifactView{}
-	}
-	if out.Tabs == nil {
-		out.Tabs = []pluginapi.BrowserTabView{}
-	}
-	if out.Approvals == nil {
-		out.Approvals = []pluginapi.WebSurfaceApprovalView{}
 	}
 }
 
@@ -328,103 +307,4 @@ func (c *WebBrowserClient) Screenshot(
 	return callWebCap[pluginapi.WebBrowserScreenshotRequest, pluginapi.WebBrowserScreenshotResponse](
 		ctx, h, pluginapi.CapBrowser, pluginapi.WebBrowserActionScreenshot, cid, sid, req, nil,
 	)
-}
-
-// Settings 读写受控浏览器配置与触发脱敏 Chrome Cookie 同步（web.browser/settings）。
-func (c *WebBrowserClient) Settings(
-	ctx context.Context,
-	req pluginapi.WebBrowserSettingsRequest,
-) (pluginapi.WebBrowserSettingsResponse, error) {
-	h, cid, sid := c.hostRef()
-	return callWebCap(ctx, h, pluginapi.CapBrowser, pluginapi.WebBrowserActionSettings, cid, sid, req, normalizeWebBrowserSettings)
-}
-
-// LinkRoute 执行应用内链接路由策略判定（内置浏览器打开、外部打开或拦截）（web.browser/link_route）。
-func (c *WebBrowserClient) LinkRoute(
-	ctx context.Context,
-	req pluginapi.WebBrowserLinkRouteRequest,
-) (pluginapi.WebBrowserLinkRouteResponse, error) {
-	h, cid, sid := c.hostRef()
-	return callWebCap[pluginapi.WebBrowserLinkRouteRequest, pluginapi.WebBrowserLinkRouteResponse](
-		ctx, h, pluginapi.CapBrowser, pluginapi.WebBrowserActionLinkRoute, cid, sid, req, nil,
-	)
-}
-
-// WebSurfaceRPCHandlers 汇总 web_surface 通用原生视图的全部 5 类强类型 ui.rpc 处理器。
-type WebSurfaceRPCHandlers struct {
-	State     func(context.Context, pluginapi.WebSurfaceStateRequest, *Host) (pluginapi.WebSurfaceStateResponse, error)
-	Action    func(context.Context, pluginapi.WebSurfaceActionRequest, *Host) (pluginapi.WebSurfaceActionResponse, error)
-	SyncMount func(context.Context, pluginapi.WebSurfaceSyncMountRequest, *Host) (pluginapi.WebSurfaceSyncMountResponse, error)
-	Tweaks    func(context.Context, pluginapi.WebSurfaceTweaksRequest, *Host) (pluginapi.WebSurfaceActionResponse, error)
-	Navigate  func(context.Context, pluginapi.WebSurfaceNavigateRequest, *Host) (pluginapi.WebSurfaceActionResponse, error)
-}
-
-// DispatchWebSurfaceRPC 按 method 分发 web_surface.* ui.rpc 请求并校验请求与响应边界。
-// 命中 5 类标准方法时返回 handled=true；未命中时返回 handled=false 供调用方继续路由其余方法。
-func DispatchWebSurfaceRPC(
-	ctx context.Context,
-	req pluginapi.UIRPCRequest,
-	host *Host,
-	h WebSurfaceRPCHandlers,
-) (pluginapi.UIRPCResponse, bool, error) {
-	switch req.Method {
-	case pluginapi.WebSurfaceRPCState:
-		return dispatchWebSurfaceRPC(ctx, req, host, h.State, normalizeWebSurfaceState)
-	case pluginapi.WebSurfaceRPCAction:
-		return dispatchWebSurfaceRPC(ctx, req, host, h.Action, nil)
-	case pluginapi.WebSurfaceRPCSyncMount:
-		return dispatchWebSurfaceRPC(ctx, req, host, h.SyncMount, nil)
-	case pluginapi.WebSurfaceRPCTweaks:
-		return dispatchWebSurfaceRPC(ctx, req, host, h.Tweaks, nil)
-	case pluginapi.WebSurfaceRPCNavigate:
-		return dispatchWebSurfaceRPC(ctx, req, host, h.Navigate, nil)
-	default:
-		return pluginapi.UIRPCResponse{}, false, nil
-	}
-}
-
-func dispatchWebSurfaceRPC[Req viewValidatable, Resp viewValidatable](
-	ctx context.Context,
-	req pluginapi.UIRPCRequest,
-	host *Host,
-	fn func(context.Context, Req, *Host) (Resp, error),
-	normalize func(*Resp),
-) (pluginapi.UIRPCResponse, bool, error) {
-	if fn == nil {
-		return pluginapi.UIRPCResponse{}, true, pluginapi.NewError(
-			pluginapi.CodeUnsupported,
-			fmt.Sprintf("ui.rpc method %q handler is not registered", req.Method),
-		)
-	}
-	var in Req
-	trimmed := bytes.TrimSpace(req.Args)
-	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-		if err := decodeStrictStruct(trimmed, &in); err != nil {
-			return pluginapi.UIRPCResponse{}, true, pluginapi.NewError(
-				pluginapi.CodeInvalidArgument,
-				fmt.Sprintf("invalid %s args: %s", req.Method, err.Error()),
-			)
-		}
-	}
-	if err := in.Validate(); err != nil {
-		return pluginapi.UIRPCResponse{}, true, err
-	}
-	out, err := fn(ctx, in, host)
-	if err != nil {
-		return pluginapi.UIRPCResponse{}, true, err
-	}
-	if normalize != nil {
-		normalize(&out)
-	}
-	if err := out.Validate(); err != nil {
-		return pluginapi.UIRPCResponse{}, true, pluginapi.NewError(pluginapi.CodeInvalidResult, err.Error())
-	}
-	raw, err := json.Marshal(out)
-	if err != nil {
-		return pluginapi.UIRPCResponse{}, true, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode ui.rpc response")
-	}
-	if len(raw) > pluginapi.MaxPayloadBytes {
-		return pluginapi.UIRPCResponse{}, true, pluginapi.NewError(pluginapi.CodeInvalidResult, "ui.rpc response exceeds 256 KiB payload limit")
-	}
-	return pluginapi.UIRPCResponse{Result: raw}, true, nil
 }

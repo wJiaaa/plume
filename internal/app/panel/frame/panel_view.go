@@ -2,17 +2,20 @@
 package frame
 
 import (
+	"fmt"
 	"math"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	panelbrowser "plume/internal/app/panel/browser"
 	panelfiles "plume/internal/app/panel/files"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/terminal"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
@@ -269,7 +272,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 				if !ok {
 					return [2]bool{false, true}
 				}
-				return [2]bool{c.isFluidMediaTab(tab), isBuiltinPanelKind(state.PanelTabKind(tab.Kind))}
+				return [2]bool{c.isFluidMediaTab(tab), isNonWebViewBuiltinKind(state.PanelTabKind(tab.Kind))}
 			})
 			body := ui.Column().Key("panel-body").Style(
 				s.Height(s.Fill), s.Background(s.Palette.Background),
@@ -316,8 +319,8 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 						panelReveal.Reset()
 						return
 					}
-					// 终端、预览及外部插件原生宿主视图直接切换，避免对其叠加 Pose 变换影响原生嵌入层。
-					if next.kind == state.PanelTerminal || next.kind == state.PanelPreview || !isBuiltinPanelKind(next.kind) {
+					// 终端、预览、内嵌 WebView 及外部插件原生宿主视图直接切换，避免对其叠加 Pose 变换影响原生嵌入层。
+					if next.kind == state.PanelTerminal || next.kind == state.PanelPreview || !isNonWebViewBuiltinKind(next.kind) {
 						panelReveal.Reset()
 						return
 					}
@@ -466,10 +469,25 @@ func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, 
 	switch state.PanelTabKind(ref.Kind) {
 	case state.PanelStart:
 		c.buildPanelStartPane(ref)
+	case state.PanelBrowser:
+		c.buildEmbeddedWebPane(ref, "panel-browser-host", bodyW, func(shown ui.Reader[bool], width, height ui.Reader[float32]) {
+			panelbrowser.BuildBrowserPane(c.app, c.host.Browser, ref, panelbrowser.PaneOptions{
+				Shown:  shown,
+				Width:  width,
+				Height: height,
+			})
+		})
 	case state.PanelFiles:
 		panelfiles.BuildFilesPane(c.app, c.host.Files, ref)
 	case state.PanelPreview:
 		preview.BuildPreviewPane(c.app, c.host.Preview, ref)
+	case state.PanelWebPreview:
+		c.buildEmbeddedWebPane(ref, "panel-webpreview-host", bodyW, func(shown ui.Reader[bool], width, _ ui.Reader[float32]) {
+			panelwebpreview.BuildWebPreviewPane(c.app, c.host.WebPreview, ref, panelwebpreview.PaneOptions{
+				Shown: shown,
+				Width: width,
+			})
+		})
 	case state.PanelGit:
 		git.BuildGitPane(c.app, c.host.Git, ref)
 	case state.PanelReview:
@@ -483,6 +501,58 @@ func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, 
 	default:
 		c.buildPluginPanelTabContent(ref, bodyW)
 	}
+}
+
+func (c *Controller) buildEmbeddedWebPane(
+	ref statewf.PanelTabRef,
+	keyPrefix string,
+	bodyW func() float32,
+	render func(shown ui.Reader[bool], width, height ui.Reader[float32]),
+) {
+	popout := c.HasPopoutTab(ref.ID)
+	host := ui.Column().Key(fmt.Sprintf("%s-%d", keyPrefix, ref.ID)).Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
+	)
+	hostSize := host.Size()
+	winSizeSig := ui.Current().Size()
+	shownMemo := ui.NewMemo(func() bool {
+		_ = c.app.PanelSignals().WatchFrame()
+		curWin := c.app.CurrentWindow()
+		return popout || c.IsPanelOpen() || (curWin != nil && curWin.RenderPane != nil)
+	})
+	widthMemo := ui.NewMemo(func() float32 {
+		if w := hostSize.Get().Width; w > 0 {
+			return w
+		}
+		if bodyW != nil && !popout {
+			if w := bodyW(); w > 0 {
+				return w
+			}
+		}
+		if popout {
+			return winSizeSig.Get().Width
+		}
+		if c.panelLastBodyW > 0 {
+			return c.panelLastBodyW
+		}
+		return state.NormalizePanelWidth(c.app.Prefs.PanelWidth())
+	})
+	heightMemo := ui.NewMemo(func() float32 {
+		if h := hostSize.Get().Height; h > 0 {
+			return h
+		}
+		winH := winSizeSig.Get().Height
+		if popout {
+			return max(float32(0), winH-40)
+		}
+		if winH > kit.MainToolbarHeight+kit.CardInset*2 {
+			return winH - kit.MainToolbarHeight - kit.CardInset*2
+		}
+		return 0
+	})
+	host.Children(func() {
+		render(shownMemo, widthMemo, heightMemo)
+	})
 }
 
 // handlePanelChromeDrop 处理落点在面板顶栏、边沿留白或只读子会话面板内的外部文件拖放：

@@ -53,8 +53,6 @@ const (
 	// MinPriority 与 MaxPriority 限定轻槽位排序优先级的合法区间。
 	MinPriority = -10000
 	MaxPriority = 10000
-	// MaxSessionMarkRefreshMs 限定 session_mark 声明式行装饰自动刷新间隔上限（24 小时）。
-	MaxSessionMarkRefreshMs = 86400000
 )
 
 // Tone 表示文本、徽章、提示块、键值对与进度条的语义色等级。
@@ -154,7 +152,6 @@ type SessionMarkSpec struct {
 	HideLeadingStatus bool   `json:"hideLeadingStatus,omitempty"`
 	HideUpdatedAt     bool   `json:"hideUpdatedAt,omitempty"`
 	HideDefaultBadges bool   `json:"hideDefaultBadges,omitempty"`
-	RefreshAfterMs    int    `json:"refreshAfterMs,omitempty"`
 }
 
 // Clone 返回 SessionMarkSpec 的值拷贝副本。

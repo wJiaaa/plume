@@ -1,4 +1,4 @@
-// builtin_manifest_presentation_test.go 锁定 10 个纯契约内置插件清单分类/图标以及原生内置模块（plume.usage、plume.worktree）的目录展示。
+// builtin_manifest_presentation_test.go 锁定 7 个纯契约内置插件清单分类/图标以及原生内置模块（plume.usage、plume.worktree、plume.session-status-cards、plume.browser、plume.preview）的目录展示。
 package shell
 
 import (
@@ -19,16 +19,13 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		category pluginapi.PluginCategory
 		icon     string
 	}{
-		"plume.session-status-cards": {pluginapi.CategoryAppearance, "sparkles"},
-		"plume.festival":             {pluginapi.CategoryAppearance, "calendar"},
-		"plume.sessions":             {pluginapi.CategoryCollaboration, "messages-square"},
-		"plume.spawn-session":        {pluginapi.CategoryCollaboration, "git-fork"},
-		"plume.side-chat":            {pluginapi.CategoryCollaboration, "messages-square"},
-		"plume.subagents":            {pluginapi.CategoryCollaboration, "bot"},
-		"plume.image":                {pluginapi.CategoryWorkspace, "images"},
-		"plume.preview":              {pluginapi.CategoryWorkspace, "layout-grid"},
-		"plume.browser":              {pluginapi.CategoryWorkspace, "globe"},
-		"plume.bots":                 {pluginapi.CategoryCollaboration, "orbit"},
+		"plume.festival":      {pluginapi.CategoryAppearance, "calendar"},
+		"plume.sessions":      {pluginapi.CategoryCollaboration, "messages-square"},
+		"plume.spawn-session": {pluginapi.CategoryCollaboration, "git-fork"},
+		"plume.side-chat":     {pluginapi.CategoryCollaboration, "messages-square"},
+		"plume.subagents":     {pluginapi.CategoryCollaboration, "bot"},
+		"plume.image":         {pluginapi.CategoryWorkspace, "images"},
+		"plume.bots":          {pluginapi.CategoryCollaboration, "orbit"},
 	}
 	seen := 0
 	for _, e := range pluginRT.CatalogSnapshot() {
@@ -50,16 +47,26 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 	if seen != len(wantMeta) {
 		t.Fatalf("内置纯契约插件数 = %d，期望 %d", seen, len(wantMeta))
 	}
+	wantNative := map[string]struct {
+		category    stateplugins.PluginCategory
+		hasSettings bool
+	}{
+		"plume.usage":                {stateplugins.CategoryWorkspace, true},
+		"plume.worktree":             {stateplugins.CategoryWorkspace, true},
+		"plume.session-status-cards": {stateplugins.CategoryAppearance, true},
+		"plume.browser":              {stateplugins.CategoryWorkspace, true},
+		"plume.preview":              {stateplugins.CategoryWorkspace, false},
+	}
 	foundNative := map[string]bool{}
 	for _, ov := range h.app.actions.PluginCatalog(locales.In("zh-Hans")) {
-		if ov.ID == "plume.usage" || ov.ID == "plume.worktree" {
+		if want, ok := wantNative[ov.ID]; ok {
 			foundNative[ov.ID] = true
-			if ov.Source != stateplugins.SourceBuiltin || ov.Category != stateplugins.CategoryWorkspace || ov.Icon == nil {
+			if ov.Source != stateplugins.SourceBuiltin || ov.Category != want.category || ov.Icon == nil || ov.HasSettings != want.hasSettings {
 				t.Fatalf("原生内置模块 %s 目录元数据异常: %+v", ov.ID, ov)
 			}
 		}
 	}
-	for _, id := range []string{"plume.usage", "plume.worktree"} {
+	for id := range wantNative {
 		if !foundNative[id] {
 			t.Fatalf("PluginCatalog 缺少原生内置模块 %s", id)
 		}
@@ -107,15 +114,11 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		}
 	}
 	checkPanels("zh-Hans", map[string]entryCopy{
-		"ext:plume.side-chat:side-chat":   {"侧边聊天", "侧边聊天"},
-		"ext:plume.subagents:subagents":   {"子智能体", "子智能体"},
-		"ext:plume.preview:preview-panel": {"交互预览", "在右侧面板查看并交互式调试回复内的网页"},
-		"ext:plume.browser:browser-panel": {"浏览器", "在工作区旁打开网页与本地 HTML 文档"},
+		"ext:plume.side-chat:side-chat": {"侧边聊天", "侧边聊天"},
+		"ext:plume.subagents:subagents": {"子智能体", "子智能体"},
 	})
 	checkPanels("en", map[string]entryCopy{
-		"ext:plume.side-chat:side-chat":   {"Side Chat", "Side Chat"},
-		"ext:plume.subagents:subagents":   {"Subagents", "Subagents"},
-		"ext:plume.preview:preview-panel": {"Web Preview", "Inspect and interact with reply previews in the right panel"},
-		"ext:plume.browser:browser-panel": {"Browser", "Open web pages and local HTML documents beside your chat"},
+		"ext:plume.side-chat:side-chat": {"Side Chat", "Side Chat"},
+		"ext:plume.subagents:subagents": {"Subagents", "Subagents"},
 	})
 }

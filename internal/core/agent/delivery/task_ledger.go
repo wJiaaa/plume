@@ -300,6 +300,25 @@ func (l *TaskLedger) UpsertMemory(rec TaskRecord) error {
 	return l.upsert(rec, false)
 }
 
+// 仅 BeginResume 可重新激活终态任务，防止迟到的流式更新复活已取消的子会话。
+func (l *TaskLedger) prepareUpsertLocked(rec *TaskRecord) error {
+	if l.closed {
+		return ErrTaskLedgerClosed
+	}
+	old := l.tasks[rec.ID]
+	if old.State.IsTerminal() && rec.State.IsActive() {
+		return errors.New("task ledger: resume required for terminal task")
+	}
+	rec.UpdatedAt = l.nowMsLocked()
+	if rec.CreatedAt == 0 {
+		rec.CreatedAt = old.CreatedAt
+		if rec.CreatedAt <= 0 {
+			rec.CreatedAt = rec.UpdatedAt
+		}
+	}
+	return nil
+}
+
 func (l *TaskLedger) upsert(rec TaskRecord, flush bool) error {
 	if l == nil {
 		return errors.New("task ledger: nil ledger")
@@ -311,20 +330,11 @@ func (l *TaskLedger) upsert(rec TaskRecord, flush bool) error {
 	if !flush {
 		// 纯内存高频更新路径不获取 writeMu，避免与后台 SQLite 刷盘争锁阻塞。
 		l.mu.Lock()
-		if l.closed {
+		if err := l.prepareUpsertLocked(&rec); err != nil {
 			l.mu.Unlock()
-			return ErrTaskLedgerClosed
+			return err
 		}
-		now := l.nowMsLocked()
 		old, exists := l.tasks[rec.ID]
-		if rec.CreatedAt == 0 {
-			if exists && old.CreatedAt > 0 {
-				rec.CreatedAt = old.CreatedAt
-			} else {
-				rec.CreatedAt = now
-			}
-		}
-		rec.UpdatedAt = now
 		stored := rec.Clone()
 		if !exists {
 			l.order = append(l.order, stored.ID)
@@ -342,23 +352,13 @@ func (l *TaskLedger) upsert(rec TaskRecord, flush bool) error {
 
 	l.writeMu.Lock()
 	l.mu.RLock()
-	if l.closed {
-		l.mu.RUnlock()
-		l.writeMu.Unlock()
-		return ErrTaskLedgerClosed
-	}
-	now := l.nowMsLocked()
-	old, exists := l.tasks[rec.ID]
+	err := l.prepareUpsertLocked(&rec)
+	old := l.tasks[rec.ID]
 	l.mu.RUnlock()
-
-	if rec.CreatedAt == 0 {
-		if exists && old.CreatedAt > 0 {
-			rec.CreatedAt = old.CreatedAt
-		} else {
-			rec.CreatedAt = now
-		}
+	if err != nil {
+		l.writeMu.Unlock()
+		return err
 	}
-	rec.UpdatedAt = now
 	stored := rec.Clone()
 
 	// 在 writeMu 串行保护下、但在 mu 锁外执行单行 UPSERT，失败时不污染内存与版本号且绝不阻塞主线程读。

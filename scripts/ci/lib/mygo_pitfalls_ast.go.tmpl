@@ -1122,7 +1122,7 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 	isVibrancyWinFile := rel == "internal/app/desktop/bridge/vibrancy_windows.go"
 	isVibrancyPlanFile := rel == "internal/app/desktop/bridge/vibrancy.go"
 	isAppearanceThemeFile := rel == "internal/app/settings/appearance/settings_appearance_theme.go"
-	isViewportStackFile := rel == "internal/app/shell/pluginops/web/viewport_stack.go"
+	isViewportStackFile := rel == "internal/app/desktop/bridge/web/panelctrl/viewport_stack.go"
 
 	add := func(pos token.Pos, msg string) {
 		out = append(out, violation{

@@ -109,7 +109,7 @@ func checkSessionScopedAccess(cap pluginapi.Capability, rawScope, rawAction stri
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("unsupported sessions.write scope %q", rawScope))
 		}
 		switch action {
-		case "stop", "archive":
+		case "stop", "archive", "set_peer_inbound":
 			return nil
 		}
 	case pluginapi.CapSessionsSubsession:
@@ -316,6 +316,9 @@ type QuotaLimiter struct {
 	mu            sync.Mutex
 	buckets       map[string][]time.Time
 	streamBuckets map[string][]time.Time
+	syncBuckets   map[string][]time.Time
+	modelBuckets  map[string][]time.Time
+	modelActive   map[string]int
 }
 
 // NewQuotaLimiter 按给定配置构造每插件滑动窗口限流器，非正配置回退为默认 60 req / 1s。
@@ -334,6 +337,9 @@ func NewQuotaLimiter(cfg QuotaConfig) *QuotaLimiter {
 		now:           time.Now,
 		buckets:       make(map[string][]time.Time),
 		streamBuckets: make(map[string][]time.Time),
+		syncBuckets:   make(map[string][]time.Time),
+		modelBuckets:  make(map[string][]time.Time),
+		modelActive:   make(map[string]int),
 	}
 }
 
@@ -350,24 +356,47 @@ func (l *QuotaLimiter) Allow(pluginID string) error {
 	return l.allowLocked(l.buckets, pluginID, l.maxRequests)
 }
 
-// AllowCapability 按能力与动作选择限流桶：process.stdio/write 走独立高吞吐流式桶（默认 600 req/s，按配置等比缩放），其余能力沿用普通配额桶。
+// AllowCapability 将流式写、目录更新及付费补全分桶，避免耗尽普通请求的配额。
 func (l *QuotaLimiter) AllowCapability(pluginID string, cap pluginapi.Capability, action string) error {
 	if l == nil {
 		return nil
 	}
-	if cap == pluginapi.CapProcessStdio && action == "write" {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch cap {
+	case pluginapi.CapToolsSync:
+		// 目录重建持有全局写锁，每个插件每窗口最多更新四次。
+		return l.allowLocked(l.syncBuckets, pluginID, min(l.maxRequests, 4))
+	case pluginapi.CapModelComplete:
+		return l.allowLocked(l.modelBuckets, pluginID, min(l.maxRequests, 4))
+	case pluginapi.CapProcessStdio:
+		if action == "write" {
+			limit := l.maxRequests * processStdioWriteQuotaMultiplier
+			if limit <= 0 || limit < l.maxRequests {
+				limit = DefaultQuotaMaxRequests * processStdioWriteQuotaMultiplier
+			}
+			return l.allowLocked(l.streamBuckets, pluginID, limit)
+		}
+	}
+	return l.allowLocked(l.buckets, pluginID, l.maxRequests)
+}
+
+// 长补全可跨越多个限流窗口，每插件最多保留两个在途请求，退出处理器时归还。
+func (l *QuotaLimiter) acquireModel(pluginID string) (func(), error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.modelActive[pluginID] >= 2 {
+		return nil, pluginapi.NewRetryableError(pluginapi.CodeQuotaExceeded, "model.complete concurrency limit exceeded", 1000)
+	}
+	l.modelActive[pluginID]++
+	return func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if l.streamBuckets == nil {
-			l.streamBuckets = make(map[string][]time.Time)
+		l.modelActive[pluginID]--
+		if l.modelActive[pluginID] == 0 {
+			delete(l.modelActive, pluginID)
 		}
-		limit := l.maxRequests * processStdioWriteQuotaMultiplier
-		if limit <= 0 || limit < l.maxRequests {
-			limit = DefaultQuotaMaxRequests * processStdioWriteQuotaMultiplier
-		}
-		return l.allowLocked(l.streamBuckets, pluginID, limit)
-	}
-	return l.Allow(pluginID)
+	}, nil
 }
 
 func (l *QuotaLimiter) allowLocked(buckets map[string][]time.Time, pluginID string, limit int) error {
@@ -405,7 +434,7 @@ func (l *QuotaLimiter) allowLocked(buckets map[string][]time.Time, pluginID stri
 	return nil
 }
 
-// Reset 清除指定插件的限流滑动窗口计数状态（含普通桶与流式写桶）。
+// Reset 清除指定插件的限流滑动窗口计数状态，不提前释放仍在执行的补全槽位。
 func (l *QuotaLimiter) Reset(pluginID string) {
 	if l == nil {
 		return
@@ -413,5 +442,7 @@ func (l *QuotaLimiter) Reset(pluginID string) {
 	l.mu.Lock()
 	delete(l.buckets, pluginID)
 	delete(l.streamBuckets, pluginID)
+	delete(l.modelBuckets, pluginID)
+	delete(l.syncBuckets, pluginID)
 	l.mu.Unlock()
 }

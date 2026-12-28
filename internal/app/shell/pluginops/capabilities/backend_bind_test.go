@@ -431,6 +431,40 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 	if _, err := desktop.CompactSession(ctx, "s1", "short"); err != nil || compactedSID != "s1" {
 		t.Fatalf("CompactSession failed: compacted=%q err=%v", compactedSID, err)
 	}
+	assertDesktopModelAndLiveStatus(t, desktop, app)
+
+	// 4. LaunchSession + queryOrOpenPlan。
+	launched, err := desktop.LaunchSession(ctx, json.RawMessage(`{"Title":"desk-s","Prompt":"hello"}`))
+	if err != nil || reloaded != 1 {
+		t.Fatalf("Desktop.LaunchSession failed: reloaded=%d err=%v", reloaded, err)
+	}
+	sid := launched.(session.Summary).ID
+	details, _ := json.Marshal(workflow.PlanDetails{PlanID: "p2", Title: "Desk Plan", Plan: "# Desk", Status: "approved"})
+	if err := store.Append(ctx, sid, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "tool_result", Name: "submit_plan", ToolUseID: "c2", Details: details}},
+	}); err != nil {
+		t.Fatalf("append plan: %v", err)
+	}
+	rawPlan, err := desktop.queryOrOpenPlan(ctx, "p", sid, true)
+	if err != nil || openedPlan != sid+":Desk Plan" || !strings.Contains(string(rawPlan), `"opened":true`) {
+		t.Fatalf("queryOrOpenPlan failed: opened=%q raw=%s err=%v", openedPlan, rawPlan, err)
+	}
+
+	// 5. UIDispatchErr 区分已取消 ctx 与无调度器。
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := UIDispatchErr(cancelCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("UIDispatchErr(canceled) got %v, want context.Canceled", err)
+	}
+	if err := UIDispatchErr(context.Background()); err == nil || !strings.Contains(err.Error(), "ui dispatch unavailable") {
+		t.Fatalf("UIDispatchErr(bg) got %v", err)
+	}
+}
+
+func assertDesktopModelAndLiveStatus(t *testing.T, desktop *Desktop, app *state.App) {
+	t.Helper()
+	ctx := context.Background()
 	projs, err := desktop.ListProjects(ctx)
 	if err != nil || len(projs.([]project.Project)) != 1 {
 		t.Fatalf("ListProjects failed: %+v err=%v", projs, err)
@@ -461,33 +495,6 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 		t.Fatal("OnLetterSent must bump session MessagesRev for both peer sessions")
 	}
 
-	// 4. LaunchSession + queryOrOpenPlan。
-	launched, err := desktop.LaunchSession(ctx, json.RawMessage(`{"Title":"desk-s","Prompt":"hello"}`))
-	if err != nil || reloaded != 1 {
-		t.Fatalf("Desktop.LaunchSession failed: reloaded=%d err=%v", reloaded, err)
-	}
-	sid := launched.(session.Summary).ID
-	details, _ := json.Marshal(workflow.PlanDetails{PlanID: "p2", Title: "Desk Plan", Plan: "# Desk", Status: "approved"})
-	if err := store.Append(ctx, sid, llm.Message{
-		Role:    llm.RoleUser,
-		Content: []llm.Content{{Type: "tool_result", Name: "submit_plan", ToolUseID: "c2", Details: details}},
-	}); err != nil {
-		t.Fatalf("append plan: %v", err)
-	}
-	rawPlan, err := desktop.queryOrOpenPlan(ctx, "p", sid, true)
-	if err != nil || openedPlan != sid+":Desk Plan" || !strings.Contains(string(rawPlan), `"opened":true`) {
-		t.Fatalf("queryOrOpenPlan failed: opened=%q raw=%s err=%v", openedPlan, rawPlan, err)
-	}
-
-	// 5. UIDispatchErr 区分已取消 ctx 与无调度器。
-	cancelCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	if err := UIDispatchErr(cancelCtx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("UIDispatchErr(canceled) got %v, want context.Canceled", err)
-	}
-	if err := UIDispatchErr(context.Background()); err == nil || !strings.Contains(err.Error(), "ui dispatch unavailable") {
-		t.Fatalf("UIDispatchErr(bg) got %v", err)
-	}
 }
 
 func TestGitOpsStatusLogDiff(t *testing.T) {

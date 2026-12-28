@@ -4,12 +4,16 @@ package web
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 )
+
+// ErrPreviewBusy 表示同一预览槽正在创建，调用方可稍后重试。
+var ErrPreviewBusy = errors.New("preview: surface creation in progress, retry later")
 
 // ActivateInChat 激活对话流卡片 WebView（超出 4 槽上限时按 LRU 拍静帧并销毁最久未用 WebView）。
 func (h *PreviewHost) ActivateInChat(ctx context.Context, lease Lease, sessionID, surfaceID, snapID string) (PageHandle, error) {
@@ -101,15 +105,33 @@ func (h *PreviewHost) activateSurface(
 	}
 	h.destroyHandle(oldPanel)
 	h.destroyHandle(oldSlotHandle)
-	if existing != nil || !needCreate {
+	if existing != nil {
 		return existing, nil
+	}
+	if !needCreate {
+		return nil, ErrPreviewBusy
 	}
 
 	binding := PageBinding{
 		Lease: normLease, SessionID: sid, ResourceID: id, SurfaceID: surf, MountSeq: mountSeq,
 	}
 	wv, err := h.createSandboxedHandle(ctx, binding, false, factory, nil)
+	if !h.commitSurface(binding, isPanel, cardSeq, createGen, wv) {
+		h.destroyHandle(wv)
+		if err != nil {
+			return nil, err
+		}
+		if wv == nil {
+			return nil, ErrDriverUnavailable
+		}
+		return nil, ErrLeaseRevoked
+	}
+	return wv, nil
+}
 
+// 慢建页期间卡片可能已被释放或换窗，只有仍属本次挂载的句柄才能进入保活池。
+func (h *PreviewHost) commitSurface(binding PageBinding, isPanel bool, cardSeq, createGen uint64, wv PageHandle) bool {
+	id := binding.ResourceID
 	var (
 		keep    bool
 		evicted []evictedPreviewHandle
@@ -124,8 +146,8 @@ func (h *PreviewHost) activateSurface(
 		sl := rt.slot(isPanel)
 		sl.creating = false
 		modeOK := (isPanel && rt.movedToPanel) || (!isPanel && rt.activeInChat && !rt.movedToPanel)
-		alive := err == nil && wv != nil && !next.disposed && next.gen == createGen &&
-			h.svc.IsLeaseActive(normLease) && h.svc.CurrentSurfaceMountSeq(normLease, surf) == mountSeq
+		alive := wv != nil && !wv.IsDestroyed() && !next.disposed && next.gen == createGen &&
+			h.svc.CurrentSurfaceMountSeq(binding.Lease, binding.SurfaceID) == binding.MountSeq
 		keep = alive && modeOK && (sl.wv == nil || sl.wv.IsDestroyed())
 		if keep {
 			next.touchSeq++
@@ -139,12 +161,8 @@ func (h *PreviewHost) activateSurface(
 		}
 		return true
 	})
-	if !keep {
-		h.destroyHandle(wv)
-		return nil, err
-	}
 	h.captureAndDestroyEvicted(evicted)
-	return wv, nil
+	return keep
 }
 
 func evictExcessPreviewPoolLocked(st *previewHostState, isPanel bool, keepID string) []evictedPreviewHandle {

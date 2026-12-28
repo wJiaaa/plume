@@ -1,6 +1,6 @@
 // builtin_views_bindings_test.go 验证 T03 内置插件原生视图静态绑定全集与负例拒载：
-// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 10 份内置清单
-// 与 17 项静态原生键一一对应，并逐项拒绝缺失、重复、错来源、未知槽位、孤儿键与双生产者。
+// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 7 份内置清单
+// 与 13 项静态原生键一一对应，并逐项拒绝缺失、重复、错来源、未知槽位、孤儿键与双生产者。
 package shell
 
 import (
@@ -23,21 +23,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// expectedBuiltinPluginIDs 列出全部 10 个内置纯契约插件标识（ops/usage 与 vcs/worktree 已收归本体原生模块）。
+// expectedBuiltinPluginIDs 列出全部 7 个内置纯契约插件标识（ops/usage、vcs/worktree、ops/sessioncards、web/browser 与 web/preview 已收归本体原生模块）。
 var expectedBuiltinPluginIDs = []string{
 	"plume.bots",
-	"plume.browser",
 	"plume.festival",
 	"plume.image",
-	"plume.preview",
-	"plume.session-status-cards",
 	"plume.sessions",
 	"plume.side-chat",
 	"plume.spawn-session",
 	"plume.subagents",
 }
 
-// expected19BuiltinNativeKeys 列出全部 17 项内置原生视图静态键（ops/usage 与 vcs/worktree 已收归本体，不含已退役的 V05 sessions 与已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery 与 V19–V20 ssh）。
+// expected19BuiltinNativeKeys 列出全部 13 项内置原生视图静态键（ops/usage、vcs/worktree、web/browser 与 web/preview 已收归本体）。
 var expected19BuiltinNativeKeys = []struct {
 	code string
 	key  pluginui.NativeViewKey
@@ -53,10 +50,6 @@ var expected19BuiltinNativeKeys = []struct {
 	{"V13b", pluginui.NativeViewKey{PluginID: "plume.subagents", Slot: pluginapi.UISlotAgentDelivery, SlotID: "subagent-delivery"}},
 	{"V14", pluginui.NativeViewKey{PluginID: "plume.subagents", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings"}},
 	{"V18", pluginui.NativeViewKey{PluginID: "plume.image", Slot: pluginapi.UISlotToolCard, SlotID: "image-card"}},
-	{"V21", pluginui.NativeViewKey{PluginID: "plume.preview", Slot: pluginapi.UISlotToolCard, SlotID: "preview-card"}},
-	{"V22", pluginui.NativeViewKey{PluginID: "plume.preview", Slot: pluginapi.UISlotPanel, SlotID: "preview-panel"}},
-	{"V23", pluginui.NativeViewKey{PluginID: "plume.browser", Slot: pluginapi.UISlotPanel, SlotID: "browser-panel"}},
-	{"V24", pluginui.NativeViewKey{PluginID: "plume.browser", Slot: pluginapi.UISlotNativeSettings, SlotID: "browser-settings"}},
 	{"V26", pluginui.NativeViewKey{PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots"}},
 	{"V27", pluginui.NativeViewKey{PluginID: "plume.bots", Slot: pluginapi.UISlotPageSidebar, SlotID: "bots-sidebar"}},
 }
@@ -108,11 +101,11 @@ func newBuiltinPluginsHarness(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	return h, pluginRT
 }
 
-// TestBuiltinViewBindings 按 T03 验收规程对 10 个内置契约清单与 17 项静态原生视图绑定执行真实主壳装配及全套负例校验。
+// TestBuiltinViewBindings 按 T03 验收规程对 9 个内置契约清单与 17 项静态原生视图绑定执行真实主壳装配及全套负例校验。
 func TestBuiltinViewBindings(t *testing.T) {
 	h, pluginRT := newBuiltinPluginsHarness(t)
 
-	// 1. 核验真实 CatalogSnapshot 恰好发现 10 个 OriginBuiltin 契约插件且全部处于启用可发现状态。
+	// 1. 核验真实 CatalogSnapshot 恰好发现 9 个 OriginBuiltin 契约插件且全部处于启用可发现状态。
 	snap := pluginRT.CatalogSnapshot()
 	var builtinIDs []string
 	for _, entry := range snap {
@@ -158,8 +151,8 @@ func TestBuiltinViewBindings(t *testing.T) {
 			t.Fatalf("保留声明式/命令槽位 %s/%s/%s 不应注册为原生视图键", key.PluginID, key.Slot, key.SlotID)
 		}
 	}
-	if len(catalogNativeCount) != 17 {
-		t.Fatalf("期望在真实内置清单中命中 17 项静态原生键，实际=%d", len(catalogNativeCount))
+	if len(catalogNativeCount) != 13 {
+		t.Fatalf("期望在真实内置清单中命中 13 项静态原生键，实际=%d", len(catalogNativeCount))
 	}
 	for _, item := range expected19BuiltinNativeKeys {
 		if cnt := catalogNativeCount[item.key]; cnt != 1 {

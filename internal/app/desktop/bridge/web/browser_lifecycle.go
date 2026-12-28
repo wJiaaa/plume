@@ -165,7 +165,6 @@ func (m *BrowserManager) OnSessionDeleted(sessionID string) {
 		delete(next.agentLocks, sid)
 		delete(next.approvedOrigins, sid)
 		delete(next.approvedFiles, sid)
-		delete(next.approvedEvalOrigins, sid)
 		pool := next.sessions[sid]
 		delete(next.sessions, sid)
 		if pool != nil {
@@ -209,7 +208,6 @@ func (m *BrowserManager) CloseAll() {
 		next.agentLocks = map[string]AgentLockState{}
 		next.approvedOrigins = map[string]map[string]struct{}{}
 		next.approvedFiles = map[string]map[string]struct{}{}
-		next.approvedEvalOrigins = map[string]map[string]struct{}{}
 		return true
 	})
 	if m.svc != nil {
@@ -544,9 +542,7 @@ func (m *BrowserManager) MigrateSession(fromSID, toSID string) bool {
 	m.mutate(func(next *browserManagerState) bool {
 		changed, handles = false, handles[:0]
 		if fromPool := next.sessions[fromID]; fromPool != nil {
-			if len(fromPool.tabs) > 0 {
-				changed = true
-			}
+			changed = len(fromPool.tabs) > 0
 			handles = mergeMigratedPool(next, fromPool, toID, m.touchSeq.Add(1))
 			delete(next.sessions, fromID)
 		}
@@ -554,9 +550,6 @@ func (m *BrowserManager) MigrateSession(fromSID, toSID string) bool {
 			changed = true
 		}
 		if mergeStringSetMap(next.approvedFiles, fromID, toID) {
-			changed = true
-		}
-		if mergeStringSetMap(next.approvedEvalOrigins, fromID, toID) {
 			changed = true
 		}
 		if next.turnActive[fromID] {
@@ -570,9 +563,6 @@ func (m *BrowserManager) MigrateSession(fromSID, toSID string) bool {
 			}
 			delete(next.agentLocks, fromID)
 			changed = true
-		}
-		if changed {
-			next.epoch++
 		}
 		return changed
 	})
@@ -601,6 +591,13 @@ func (m *BrowserManager) MigrateSession(fromSID, toSID string) bool {
 }
 
 func mergeMigratedPool(next *browserManagerState, fromPool *sessionPool, toID string, touch int64) []BrowserPageHandle {
+	// 源请求只会向旧会话提交并关闭自己的通道，迁入的标签必须能立即重新建页。
+	for _, t := range fromPool.tabs {
+		if t.creating {
+			t.gen++
+			t.creating, t.createDone = false, nil
+		}
+	}
 	var handles []BrowserPageHandle
 	if toPool := next.sessions[toID]; toPool == nil {
 		fromPool.sessionID, fromPool.lastTouched, fromPool.restoredOnly = toID, touch, false
@@ -619,6 +616,10 @@ func mergeMigratedPool(next *browserManagerState, fromPool *sessionPool, toID st
 	existingIDs := make(map[string]struct{}, len(toPool.tabs))
 	for _, t := range toPool.tabs {
 		existingIDs[t.id] = struct{}{}
+		// 目标池在途建页按已有标签代际重试，其他会话继续提交。
+		if t.creating {
+			t.gen++
+		}
 	}
 	for _, t := range fromPool.tabs {
 		if _, dup := existingIDs[t.id]; dup || len(toPool.tabs) >= MaxTabsPerSession {

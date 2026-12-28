@@ -78,7 +78,7 @@ func (l *v21MockLauncher) Launch(_ context.Context, img VerifiedImage, _ LaunchP
 	peerAPI := l.peerAPIByPlugin[img.PluginID]
 	l.mu.Unlock()
 	if peerAPI.Major == 0 {
-		peerAPI = pluginapi.V2_13Range
+		peerAPI = pluginapi.V2_14Range
 	}
 	go l.serveChild(child, img, peerAPI)
 	return child, nil
@@ -233,7 +233,7 @@ func TestCatalogExposesClonedEnginesAndProcessStdioBinaries(t *testing.T) {
 
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "demo.engine"), pluginapi.Manifest{
 		ID: "demo.engine", Version: "1.0.0",
-		API:         pluginapi.V2_13Range,
+		API:         pluginapi.V2_14Range,
 		DisplayName: "Demo Engine Plugin",
 		Engines:     []pluginapi.EngineDecl{{ID: "demo-eng", DisplayName: "Demo Engine", Description: "External runner"}},
 		Capabilities: []pluginapi.CapabilityGrant{
@@ -287,23 +287,23 @@ func TestDefaultHostAPINegotiatesV20AndV21Plugins(t *testing.T) {
 		Tools: []pluginapi.ToolDef{{Name: "ping", Description: "ping", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 	}, "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "demo.v212tool"), pluginapi.Manifest{
-		ID: "demo.v212tool", Version: "1.0.0", API: pluginapi.V2_13Range, DisplayName: "Tool V2.12",
+		ID: "demo.v212tool", Version: "1.0.0", API: pluginapi.V2_14Range, DisplayName: "Tool V2.12",
 		Tools: []pluginapi.ToolDef{{Name: "ping", Description: "ping", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 	}, "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "demo.v212eng"), pluginapi.Manifest{
 		ID: "demo.v212eng", Version: "1.0.0",
-		API: pluginapi.V2_13Range, DisplayName: "Engine V2.12",
+		API: pluginapi.V2_14Range, DisplayName: "Engine V2.12",
 		Engines: []pluginapi.EngineDecl{{ID: "eng-v212", DisplayName: "Engine 2.12"}},
 	}, "k1", priv)
 
 	launcher := newV21MockLauncher()
-	launcher.peerAPIByPlugin["demo.v212tool"] = pluginapi.V2_13Range
-	launcher.peerAPIByPlugin["demo.v212eng"] = pluginapi.V2_13Range
+	launcher.peerAPIByPlugin["demo.v212tool"] = pluginapi.V2_14Range
+	launcher.peerAPIByPlugin["demo.v212eng"] = pluginapi.V2_14Range
 	launcher.onEngineModels = func(_ VerifiedImage, _ pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, *pluginapi.Error) {
 		return pluginapi.EngineModelsResponse{Models: []pluginapi.EngineModel{{EngineID: "eng-v212", ModelID: "m1", Name: "Model 1"}}}, nil
 	}
 
-	// HostAPI 留空，验证默认收紧为 V2_13Range：旧 2.12 插件返回 CodeIncompatible 拒载，v2.13 工具与引擎插件均正常协商 2.13。
+	// HostAPI 留空，验证默认收紧为 V2_14Range：旧 2.12 插件返回 CodeIncompatible 拒载，v2.13 工具与引擎插件均正常协商 2.13。
 	host := New(Config{
 		DataDir:     dataDir,
 		TrustPolicy: TrustPolicy{Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"demo."}}}},
@@ -332,11 +332,11 @@ func TestDefaultHostAPINegotiatesV20AndV21Plugins(t *testing.T) {
 	if err != nil || len(models.Models) != 1 || models.Models[0].ModelID != "m1" {
 		t.Fatalf("v2.12 ListEngineModels failed: models=%+v err=%v", models, err)
 	}
-	if vTool, ok := launcher.selectedVersion("demo.v212tool"); !ok || vTool != (pluginapi.Version{Major: 2, Minor: 13}) {
-		t.Fatalf("demo.v212tool negotiated = %v (ok=%v), want 2.13", vTool, ok)
+	if vTool, ok := launcher.selectedVersion("demo.v212tool"); !ok || vTool != (pluginapi.Version{Major: 2, Minor: 14}) {
+		t.Fatalf("demo.v212tool negotiated = %v (ok=%v), want 2.14", vTool, ok)
 	}
-	if vEng, ok := launcher.selectedVersion("demo.v212eng"); !ok || vEng != (pluginapi.Version{Major: 2, Minor: 13}) {
-		t.Fatalf("demo.v212eng negotiated = %v (ok=%v), want 2.13", vEng, ok)
+	if vEng, ok := launcher.selectedVersion("demo.v212eng"); !ok || vEng != (pluginapi.Version{Major: 2, Minor: 14}) {
+		t.Fatalf("demo.v212eng negotiated = %v (ok=%v), want 2.14", vEng, ok)
 	}
 }
 
@@ -346,11 +346,11 @@ func TestHostEngineDelegatesAndNonBlockingSteer(t *testing.T) {
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "demo.plain"), pluginapi.Manifest{
-		ID: "demo.plain", Version: "1.0.0", API: pluginapi.V2_13Range, DisplayName: "Plain Tool Plugin",
+		ID: "demo.plain", Version: "1.0.0", API: pluginapi.V2_14Range, DisplayName: "Plain Tool Plugin",
 		Tools: []pluginapi.ToolDef{{Name: "echo", Description: "echo", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 	}, "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "demo.eng"), pluginapi.Manifest{
-		ID: "demo.eng", Version: "1.0.0", API: pluginapi.V2_13Range, DisplayName: "Single-Slot Engine",
+		ID: "demo.eng", Version: "1.0.0", API: pluginapi.V2_14Range, DisplayName: "Single-Slot Engine",
 		Engines: []pluginapi.EngineDecl{{ID: "runner", DisplayName: "Runner"}},
 		Limits:  &pluginapi.ResourceLimits{MaxToolConcurrency: 1},
 	}, "k1", priv)
@@ -516,7 +516,7 @@ func TestOnInstanceStoppedFiresOnceAcrossCrashDisableAndHostClose(t *testing.T) 
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "demo.life"), pluginapi.Manifest{
-		ID: "demo.life", Version: "1.0.0", API: pluginapi.V2_13Range, DisplayName: "Lifecycle Plugin",
+		ID: "demo.life", Version: "1.0.0", API: pluginapi.V2_14Range, DisplayName: "Lifecycle Plugin",
 		Engines: []pluginapi.EngineDecl{{ID: "eng", DisplayName: "Eng"}},
 	}, "k1", priv)
 

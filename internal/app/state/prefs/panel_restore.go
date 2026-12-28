@@ -207,7 +207,7 @@ func inferPanelTabOwner(kind string) string {
 		return strings.TrimSpace(pluginID)
 	}
 	switch kind {
-	case "files", "git", "terminal", "preview", "plan", "review", "tasks":
+	case "files", "git", "terminal", "preview", "plan", "review", "tasks", "browser", "web-preview":
 		return BuiltinPanelOwner
 	default:
 		return ""

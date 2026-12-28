@@ -77,7 +77,7 @@ func CollectAllSections(
 		collectUploadsSection(cwd, scratchRoot, h.uploadImages, h.uploadFiles, cb),
 		collectSkillsUsedSection(a.Composer.Ac.Skills, h.skillNames, cb),
 	}
-	return mergePluginStartPaneItems(a, sections, sid, cwd, scratchRoot, plug.HasLiveBrowserLinks, cb)
+	return mergePluginStartPaneItems(a, sections, sid, cwd, scratchRoot, cb)
 }
 
 func collectSubagentsSection(sessions []session.Summary, loading func(string) bool, sid string, tasks []state.StartPaneSubagentItem, cb CollectCallbacks) SectionSnapshot {

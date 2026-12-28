@@ -1,4 +1,4 @@
-// store_test.go 验证 prefs.Store 全 74 字段往返保真、nil 与显式默认值区分、零值惰性响应式、深拷贝隔离与判等去重契约。
+// store_test.go 验证 prefs.Store 全字段往返保真、nil 与显式默认值区分、零值惰性响应式、深拷贝隔离与判等去重契约。
 package prefs
 
 import (
@@ -138,6 +138,10 @@ func fullNonZeroSentinelPreferences() Preferences {
 		PreferredEditor:          "zed",
 		CollapseProjectOnArchive: true,
 		SessionGroupsEnabled:     BoolPtr(false),
+
+		SessionCardsShowTimer:       true,
+		SessionCardsClearDoneOnView: true,
+
 		EnvironmentCard: &envview.Prefs{
 			Open:      true,
 			Hidden:    []string{"openIn"},
@@ -181,7 +185,7 @@ func TestPrefsStoreSnapshotRoundTrip(t *testing.T) {
 	// 反射守卫：确保 Preferences 全部字段均已构造非零哨兵值，未来新增字段时立即暴露漏覆盖。
 	rv := reflect.ValueOf(in)
 	rt := rv.Type()
-	const expectedFieldCount = 76
+	const expectedFieldCount = 78
 	if rt.NumField() != expectedFieldCount {
 		t.Fatalf("Preferences 字段数变更：%d != %d，请同步更新 prefs.Store 与哨兵用例", rt.NumField(), expectedFieldCount)
 	}
@@ -479,5 +483,49 @@ func TestPrefsStorePointerReceiversAndMethodParity(t *testing.T) {
 	// 红线 3（P25）：严禁存在单参 SetMotion 方法。
 	if _, forbidden := storePtrType.MethodByName("SetMotion"); forbidden {
 		t.Fatalf("违反 P25 红线：*Store 不得命名 SetMotion 方法")
+	}
+}
+
+func TestSessionCardsDefaultsAndPersistence(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		raw              string
+		timer, clearDone bool
+	}{
+		{"", true, true},
+		{"{}", true, true},
+		{`{"sessionCardsShowTimer":false}`, false, true},
+		{`{"sessionCardsClearDoneOnView":false}`, true, false},
+	} {
+		if tc.raw != "" {
+			if err := WritePreferences(dir, []byte(tc.raw)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, err := LoadPreferences(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := NewStore(p)
+		if store.SessionCardsShowTimer() != tc.timer || store.SessionCardsClearDoneOnView() != tc.clearDone {
+			t.Fatalf("偏好 %q 缺省值或显式关闭未生效", tc.raw)
+		}
+
+		store.SetSessionCardsShowTimer(!tc.timer)
+		store.SetSessionCardsClearDoneOnView(!tc.clearDone)
+		data, err := json.Marshal(store.Snapshot())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WritePreferences(dir, data); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := LoadPreferences(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.SessionCardsShowTimer == tc.timer || saved.SessionCardsClearDoneOnView == tc.clearDone {
+			t.Fatalf("偏好 %q 翻转后未正确持久化", tc.raw)
+		}
 	}
 }

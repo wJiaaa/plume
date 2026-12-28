@@ -19,12 +19,10 @@ import (
 func isCoreFlatPanelKind(kind state.PanelTabKind) bool {
 	switch kind {
 	case state.PanelGit, state.PanelFiles, state.PanelTerminal, state.PanelTasks,
-		state.PanelTabKind("browser"), state.PanelTabKind("side-chat"),
-		state.PanelTabKind("subagents"), state.PanelTabKind("preview"),
+		state.PanelBrowser, state.PanelWebPreview, state.PanelPreview,
+		state.PanelTabKind("side-chat"), state.PanelTabKind("subagents"),
 		state.PanelTabKind(stateprefs.CanonicalPanelKindSideChat),
-		state.PanelTabKind(stateprefs.CanonicalPanelKindSubagents),
-		state.PanelTabKind("ext:plume.browser:browser-panel"),
-		state.PanelTabKind("ext:plume.preview:preview-panel"):
+		state.PanelTabKind(stateprefs.CanonicalPanelKindSubagents):
 		return true
 	default:
 		return false
@@ -305,7 +303,7 @@ func (c *Controller) prepareStartPaneView(
 				c.host.OpenBrowserOmnibox(sid, cwd, raw)
 				return
 			}
-			c.launchPanelKind(state.PanelTabKind("browser"))
+			c.launchPanelKind(state.PanelBrowser)
 		},
 		OpenPluginMarket: c.host.OpenPluginMarket,
 	}
