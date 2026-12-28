@@ -508,8 +508,7 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 			syncInputSig()
 		},
 		OnKey: func(key ui.Key, mods ui.Modifiers) bool {
-			if pc.cp.IsPopout() && mods == ui.Cmd && (key == ui.KeyBracketLeft || key == ui.KeyBracketRight) {
-				// 独立会话窗无主窗历史栈，阻止 Cmd+[/] 越权切换主窗历史或落入缩进。
+			if a.handlePopoutComposerShortcut(pc, key, mods) {
 				return true
 			}
 			if a.host.HandleGlobalKey != nil && a.host.HandleGlobalKey(mods, key) {

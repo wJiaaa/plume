@@ -191,18 +191,23 @@ func (st *viewState) preSyncCustomTableCells(r *blockRow, j int) {
 	}
 }
 
-func (st *viewState) syncCustomTableCells(r *blockRow, b *parser.Block) bool {
-	if len(r.customCells) == 0 {
-		return false
-	}
-	watchText := st.needTextResolverWatch()
+func (st *viewState) customTableNeedsSync(r *blockRow, b *parser.Block) (bool, uint64, uint64) {
 	endOff := max(b.End-1, b.Start)
 	beyondSettled := st.settledBefore == 0 || endOff >= st.settledBefore
 	tableFading := r.tableCellsFading ||
 		(st.fade != nil && beyondSettled && st.fade(endOff) < 1) ||
 		(st.streamEffect != nil && beyondSettled && !st.streamEffect(endOff, st.th.Text, st.th.FontSize).Settled)
 	curThemeRev := st.themeRev()
-	needSync := tableFading || r.themeRev != curThemeRev
+	curSearchRev := st.searchRev()
+	return tableFading || r.themeRev != curThemeRev || r.searchRev != curSearchRev, curThemeRev, curSearchRev
+}
+
+func (st *viewState) syncCustomTableCells(r *blockRow, b *parser.Block) bool {
+	if len(r.customCells) == 0 {
+		return false
+	}
+	watchText := st.needTextResolverWatch()
+	needSync, curThemeRev, curSearchRev := st.customTableNeedsSync(r, b)
 	stillFading := false
 	linkChanged := false
 	for _, cr := range r.customCells {
@@ -235,6 +240,7 @@ func (st *viewState) syncCustomTableCells(r *blockRow, b *parser.Block) bool {
 	if needSync {
 		r.tableCellsFading = stillFading
 		r.themeRev = curThemeRev
+		r.searchRev = curSearchRev
 	}
 	return linkChanged
 }
@@ -401,14 +407,23 @@ func RenderCell(cell int, header bool, align style.Alignment, wrap bool) ui.Elem
 			st.cur.tableHasImages = true
 		}
 	}
-	if st.themeTick != nil {
+	if st.themeTick != nil || st.searchTick != nil {
 		first := true
-		ui.Watch(st.themeTick.Get, func(rev, prev uint64) {
+		ui.Watch(func() [2]uint64 {
+			var tv, sv uint64
+			if st.themeTick != nil {
+				tv = st.themeTick.Get()
+			}
+			if st.searchTick != nil {
+				sv = st.searchTick.Get()
+			}
+			return [2]uint64{tv, sv}
+		}, func(cur, prev [2]uint64) {
 			if first {
 				first = false
 				return
 			}
-			if rev != prev && cell >= 0 && cell < st.doc.Len() {
+			if cur != prev && cell >= 0 && cell < st.doc.Len() {
 				st.syncPara(cr, cell, cellSpanStyle(st, header))
 			}
 		})

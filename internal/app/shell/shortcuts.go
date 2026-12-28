@@ -153,27 +153,18 @@ func (a *app) registerGlobalShortcuts() {
 	})
 	bindPanelToggle(ui.Cmd, ui.KeyJ, state.PanelTasks)
 
-	// 终端搜索：仅当终端面板打开且当前标签页为终端、无遮罩时挂载，避免抢占编辑器/网页查找。
+	// 会话内容查找与终端查找焦点仲裁：
+	// macOS ⌘F / 其他平台 Ctrl+F 焦点在右侧面板内时优先交由终端查找或放行面板内编辑器/网页查找，
+	// 焦点在对话区或输入框时打开当前激活聊天窗格的会话查找条；非 macOS 保留 Ctrl+Shift+F 直达终端查找。
 	ui.Show(func() bool {
 		modal := a.watchModalBackdropOpen()
 		_ = a.WatchStageNav()
-		pSig := a.PanelSignals()
-		_, _ = pSig.WatchFrame(), pSig.WatchTerminal()
-		if modal || a.AgentRuntime.SidebarNav.IsExtensions() || mainWin.ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
-			return false
-		}
-		ref, ok := a.panelCtrl.ActiveTab()
-		return ok && ref.Kind == string(state.PanelTerminal) && panelterminal.HasLiveTerminal(&a.panels.terminal, ref.ID)
+		return !modal && !a.AgentRuntime.SidebarNav.IsExtensions() && mainWin.ActivePluginRailPage == ""
 	}, func() {
-		mods := ui.Cmd
+		ui.Shortcut(ui.Cmd, ui.KeyF, func() { _ = a.triggerFindShortcut() })
 		if runtime.GOOS != "darwin" {
-			mods = ui.Ctrl | ui.Shift
+			ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyF, func() { _ = a.triggerTerminalFindShortcut() })
 		}
-		ui.Shortcut(mods, ui.KeyF, func() {
-			if ref, ok := a.panelCtrl.ActiveTab(); ok && ref.Kind == string(state.PanelTerminal) && panelterminal.HasLiveTerminal(&a.panels.terminal, ref.ID) {
-				panelterminal.OpenSearch(&a.App, &a.panels.terminal, ref.ID)
-			}
-		})
 	})
 
 	extSearchFocused := func() bool {
@@ -248,13 +239,15 @@ func (a *app) registerGlobalShortcuts() {
 		_ = a.Composer.ComposerSignals().WatchDraftRev()
 		if cp := a.ActivePane(); cp != nil {
 			_ = cp.EnsureComposer().ComposerSignals().WatchDraftRev()
+			_ = cp.EnsureFind().WatchRev()
 		}
 		if overlayOpen {
 			return false
 		}
 		inExt, inPlugin := a.AgentRuntime.SidebarNav.IsExtensions(), mainWin.ActivePluginRailPage != ""
 		railCanLeave := inPlugin && (a.extUI == nil || !a.extUI.RailPageConsumesEscape(mainWin.ActivePluginRailPage))
-		return a.SessionList.Shortcuts.HasAnyEditMode() || railCanLeave || inExt ||
+		findOpen := !inExt && !inPlugin && a.ActivePane() != nil && a.ActivePane().EnsureFind().IsOpen()
+		return a.SessionList.Shortcuts.HasAnyEditMode() || railCanLeave || inExt || findOpen ||
 			(!inExt && !inPlugin && a.panelCtrl.IsPanelOpen() && a.panelCtrl.IsMaximized()) ||
 			(!inExt && !inPlugin && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App))
 	}, func() {
@@ -277,6 +270,8 @@ func (a *app) registerGlobalShortcuts() {
 					return
 				}
 				stepBackFromStandalone()
+			case !panelframe.PanelFocusWithin(&a.panels.frame) && a.ActivePane() != nil && a.ActivePane().EnsureFind().IsOpen():
+				a.ClosePaneFind(a.ActivePane())
 			case a.panelCtrl.IsPanelOpen() && a.panelCtrl.IsMaximized() && !panelframe.PanelConsumesEscapeWithHost(&a.panels.frame):
 				panelframe.SetPanelMaximized(&a.panels.frame, false)
 			case !panelframe.PanelFocusWithin(&a.panels.frame) && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App):
@@ -312,6 +307,31 @@ func (a *app) triggerToggleSidebarShortcut() {
 	if !a.mainModalState().HasBackdrop() {
 		deskbridge.ToggleSidebarClean(&a.App)
 	}
+}
+
+func (a *app) triggerTerminalFindShortcut() bool {
+	if a.hasModalBackdropOpen() || a.AgentRuntime.SidebarNav.IsExtensions() || a.MainWindow().ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
+		return false
+	}
+	ref, ok := a.panelCtrl.ActiveTab()
+	if !ok || ref.Kind != string(state.PanelTerminal) || !panelterminal.HasLiveTerminal(&a.panels.terminal, ref.ID) {
+		return false
+	}
+	panelterminal.OpenSearch(&a.App, &a.panels.terminal, ref.ID)
+	return true
+}
+
+func (a *app) triggerFindShortcut() bool {
+	if a.hasModalBackdropOpen() || a.AgentRuntime.SidebarNav.IsExtensions() || a.MainWindow().ActivePluginRailPage != "" {
+		return false
+	}
+	if a.panelCtrl.IsPanelOpen() && panelframe.PanelFocusWithin(&a.panels.frame) {
+		return a.triggerTerminalFindShortcut()
+	}
+	if a.OpenPaneFind(a.ActivePane()) {
+		return true
+	}
+	return a.triggerTerminalFindShortcut()
 }
 
 type externalPanelShortcutBinding struct {
@@ -416,6 +436,8 @@ func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) boo
 		case ui.KeyK:
 			a.triggerCmdKShortcut()
 			return true
+		case ui.KeyF:
+			return a.triggerFindShortcut()
 		case ui.KeyBracketLeft, ui.KeyBracketRight:
 			if runtime.GOOS == "darwin" && !a.hasAnyOverlayOpen() && mainWin.ActivePluginRailPage == "" && !panelframe.PanelFocusWithin(&a.panels.frame) {
 				delta := 1

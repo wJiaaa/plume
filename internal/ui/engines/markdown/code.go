@@ -60,7 +60,7 @@ type codeState struct {
 	ends                            []uint64
 	toks                            [][]editor.Token
 	chunks                          []*codeChunk
-	plain                           bool
+	plain, hadSearchHit             bool
 	docVersion                      uint64
 	blockStart, blockEnd, lineCache int
 	list                            *ui.Signal[[]*codeChunk]
@@ -114,7 +114,17 @@ func (st *viewState) syncCode(r *blockRow, j int) {
 			ch.ok = false
 		}
 	}
-	sameRange := !langChanged && !themeChanged && cs.docVersion != 0 && cs.blockStart == b.Start && cs.blockEnd == b.End && cs.lineCache == n
+	curSearchRev := st.searchRev()
+	searchChanged := r.searchRev != curSearchRev
+	if searchChanged {
+		r.searchRev = curSearchRev
+		if cs.hadSearchHit || codeLinesHaveMatch(cs.lines, st.search.Query) {
+			for _, ch := range cs.chunks {
+				ch.ok = false
+			}
+		}
+	}
+	sameRange := !langChanged && !themeChanged && !searchChanged && cs.docVersion != 0 && cs.blockStart == b.Start && cs.blockEnd == b.End && cs.lineCache == n
 	if sameRange && cs.open.Peek() == b.Open && st.fade == nil && !anyChunkDirty(cs.chunks) {
 		return
 	}
@@ -139,7 +149,7 @@ func (st *viewState) highlight(cs *codeState, i, n int) {
 	d, b := st.doc, st.doc.Block(i)
 	wantChunks := max((n+chunkLines-1)/chunkLines, 1)
 	if cs.docVersion != 0 && cs.blockStart == b.Start && cs.blockEnd == b.End && cs.lineCache == n && len(cs.chunks) == wantChunks {
-		st.rebuildDirtyCodeChunks(cs, n)
+		st.rebuildDirtyCodeChunks(cs, i, n)
 		return
 	}
 	src := d.Source()
@@ -201,19 +211,26 @@ func (st *viewState) highlight(cs *codeState, i, n int) {
 	}
 	cs.docVersion = max(st.docVersion, 1)
 	cs.blockStart, cs.blockEnd, cs.lineCache = b.Start, b.End, n
-	st.rebuildDirtyCodeChunks(cs, n)
+	st.rebuildDirtyCodeChunks(cs, i, n)
 	if !slices.Equal(cs.list.Peek(), cs.chunks) {
 		cs.list.Set(slices.Clone(cs.chunks))
 	}
 }
 
-func (st *viewState) rebuildDirtyCodeChunks(cs *codeState, n int) {
+func (st *viewState) rebuildDirtyCodeChunks(cs *codeState, blockIdx, n int) {
 	ct := st.th.CodeColors
 	fallback := ct.Text
 	if !fallback.IsSet() {
 		fallback = st.th.Text
 	}
 	fade := st.fade
+	hl := st.search
+	isActiveBlock := hl.Query != "" && hl.ActiveBlockIdx == blockIdx
+	var qRunes []rune
+	if hl.Query != "" {
+		qRunes = lowerRunes(hl.Query)
+	}
+	anySearchHit := false
 	for k, ch := range cs.chunks {
 		if ch.ok && !ch.fading && (fade == nil || !chunkFading(cs.lines, cs.offs, cs.pads, chunkLines, k, n, fade)) {
 			continue
@@ -221,34 +238,24 @@ func (st *viewState) rebuildDirtyCodeChunks(cs *codeState, n int) {
 		first, last := k*chunkLines, min((k+1)*chunkLines, n)
 		buf := make([]ui.Span, 0, codeChunkSpanCap(cs, first, last))
 		fading := false
+		lineOccBase := 0
+		if len(qRunes) > 0 && first > 0 {
+			lineOccBase = countCodeMatchesBeforeLine(cs.lines, first, qRunes)
+		}
 		for l := first; l < last; l++ {
 			if l > first {
 				buf = append(buf, ui.Span{Text: "\n"})
 			}
-			line, off, pad := cs.lines[l], cs.offs[l], cs.pads[l]
-			start := 0
-			if !cs.plain && l < len(cs.toks) {
-				for _, t := range cs.toks[l] {
-					if end := min(t.End, len(line)); end > start {
-						tokCol := ct.TokenColor(t.Kind)
-						spStyle := style.TextColor(tokCol)
-						if ts := ct.Tokens[t.Kind]; ts.Bold {
-							spStyle = style.Of(spStyle, style.FontWeight(style.Semibold))
-						} else if ts.Italic {
-							spStyle = style.Of(spStyle, style.Italic(true))
-						}
-						var f bool
-						buf, f = appendCodeSpan(buf, ui.Span{Text: line[start:end], Style: spStyle}, off, start, pad, fade, tokCol)
-						fading = fading || f
-					}
-					start = max(start, min(t.End, len(line)))
+			lineBuf := st.buildCodeLineSpans(cs, l, ct, fade, fallback, &fading)
+			if hl.Query != "" {
+				var nextOcc int
+				lineBuf, nextOcc = highlightCodeLineSpans(lineBuf, cs.lines[l], lineOccBase, hl, isActiveBlock)
+				if nextOcc > lineOccBase {
+					anySearchHit = true
 				}
+				lineOccBase = nextOcc
 			}
-			if start < len(line) {
-				var f bool
-				buf, f = appendCodeSpan(buf, ui.Span{Text: line[start:], Style: style.TextColor(ct.Text)}, off, start, pad, fade, fallback)
-				fading = fading || f
-			}
+			buf = append(buf, lineBuf...)
 		}
 		if len(buf) == 0 {
 			buf = append(buf, ui.Span{Text: " "})
@@ -256,6 +263,42 @@ func (st *viewState) rebuildDirtyCodeChunks(cs *codeState, n int) {
 		ch.n, ch.fading, ch.ok = last-first, fading, !fading
 		ch.spans.Set(buf)
 	}
+	if hl.Query == "" {
+		cs.hadSearchHit = false
+	} else if anySearchHit {
+		cs.hadSearchHit = true
+	}
+}
+
+func (st *viewState) buildCodeLineSpans(
+	cs *codeState, l int, ct *editor.Theme, fade func(int) float32, fallback style.Color, fading *bool,
+) []ui.Span {
+	line, off, pad := cs.lines[l], cs.offs[l], cs.pads[l]
+	var lineBuf []ui.Span
+	start := 0
+	if !cs.plain && l < len(cs.toks) {
+		for _, t := range cs.toks[l] {
+			if end := min(t.End, len(line)); end > start {
+				tokCol := ct.TokenColor(t.Kind)
+				spStyle := style.TextColor(tokCol)
+				if ts := ct.Tokens[t.Kind]; ts.Bold {
+					spStyle = style.Of(spStyle, style.FontWeight(style.Semibold))
+				} else if ts.Italic {
+					spStyle = style.Of(spStyle, style.Italic(true))
+				}
+				var f bool
+				lineBuf, f = appendCodeSpan(lineBuf, ui.Span{Text: line[start:end], Style: spStyle}, off, start, pad, fade, tokCol)
+				*fading = *fading || f
+			}
+			start = max(start, min(t.End, len(line)))
+		}
+	}
+	if start < len(line) {
+		var f bool
+		lineBuf, f = appendCodeSpan(lineBuf, ui.Span{Text: line[start:], Style: style.TextColor(ct.Text)}, off, start, pad, fade, fallback)
+		*fading = *fading || f
+	}
+	return lineBuf
 }
 
 func codeChunkSpanCap(cs *codeState, first, last int) int {

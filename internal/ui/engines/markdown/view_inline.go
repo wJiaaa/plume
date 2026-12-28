@@ -76,11 +76,17 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	resRev, resScope, resTracked := st.curResolveRev, st.curResolveScope, st.curResolveTracked
 	resolveFresh := resTracked && r.resolveRev == resRev && r.resolveScope == resScope && st.curResolvers == r.para.Resolvers
 	curThemeRev := st.themeRev()
-	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && r.themeRev == curThemeRev &&
+	curSearchRev := st.searchRev()
+	baseFresh := r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && r.themeRev == curThemeRev &&
 		(!r.para.QueriedImage || r.imageRev == imgRev) &&
 		(!r.para.QueriedLinkIcon || r.linkIconRev == iconRev) &&
 		r.para.Strip == st.o.StripEmoji && r.para.HardBreaks == st.o.HardBreaks && !r.para.Fading && !fading && !b.Healed() &&
-		(resolveFresh && st.o.LinkColor == nil || st.sameResolved(j, r)) {
+		(resolveFresh && st.o.LinkColor == nil || st.sameResolved(j, r))
+	if baseFresh {
+		if r.searchRev != curSearchRev {
+			r.searchRev = curSearchRev
+			st.syncPieces(r, j)
+		}
 		st.syncParagraphStreamOverlay(r, false, st.streamOverlayCfg, st.streamOverlayDark)
 		return false
 	}
@@ -89,6 +95,7 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	r.imageRev = imgRev
 	r.linkIconRev = iconRev
 	r.themeRev = curThemeRev
+	r.searchRev = curSearchRev
 	r.resolveRev, r.resolveScope, r.base, r.built = resRev, resScope, base, true
 	sb := &st.sb
 	sb.Doc, sb.Theme, sb.Block = d, &st.th, j
@@ -212,6 +219,9 @@ func (st *viewState) buildPieceSpecs(p *para, j int) []pieceSpec {
 		pc := &p.Pieces[k]
 		baseKind, link, spanList := st.pieceLinkMeta(inlines, pc)
 		specs, objIdx = appendSplitPieceSpecs(specs, spanList, p.Objects, objIdx, baseKind, link)
+	}
+	if st.search.Query != "" {
+		specs = highlightPieceSpecs(specs, st.search, st.search.ActiveBlockIdx == j)
 	}
 	return specs
 }

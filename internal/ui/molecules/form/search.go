@@ -1,12 +1,15 @@
-// search.go 提供卡片式搜索框（SearchBox）与浮层顶部 34px 无内框搜索栏（PopoverSearchBar）。
+// search.go 提供卡片式搜索框（SearchBox）、浮层顶部 34px 搜索栏（PopoverSearchBar）与悬浮查找条（FindBar）。
 package form
 
 import (
+	"fmt"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -217,4 +220,185 @@ func PopoverSearchBar(spec PopoverSearchSpec) {
 			})
 		})
 	})
+}
+
+// FindBarSpec 描述悬浮式内容查找条（输入框 + 匹配计数 + 上/下一个 + 关闭）的交互与外观契约。
+type FindBarSpec struct {
+	BarKey      string
+	InputKey    string
+	PrevKey     string
+	NextKey     string
+	CloseKey    string
+	Query       *ui.Signal[string]
+	Ref         *ui.Element
+	Placeholder func() string
+	PrevLabel   func() string
+	NextLabel   func() string
+	CloseLabel  func() string
+	Count       func() (current, total int) // 1-based current 与命中总数 total（total == 0 时 current 为 0）
+	ShiftHeld   func() bool                 // 可选兜底：当键盘事件仅触发 Enter 时感知窗口 Shift 按下态
+	AutoFocus   bool
+	OnChange    func(string)
+	OnPrev      func()
+	OnNext      func()
+	OnClose     func()
+}
+
+// FindBar 渲染符合 Satin 规范的悬浮内容查找条，内置 Enter/Shift+Enter、Cmd/Ctrl+G 导航与 Esc 关闭。
+func FindBar(spec FindBarSpec) ui.Element {
+	r := theme.Reader()
+	query := spec.Query
+	if query == nil {
+		query = ui.NewSignal("")
+	}
+	readCount := spec.Count
+	if readCount == nil {
+		readCount = func() (int, int) { return 0, 0 }
+	}
+	hasMatches := func() bool {
+		_, total := readCount()
+		return total > 0
+	}
+	bar := ui.Row().Key(spec.BarKey).Style(
+		s.Height(36), s.Align(s.Center), s.Gap(theme.Space4),
+		s.Padding(4, 6, 4, 10), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard),
+				s.Background(cur.Float),
+				s.BorderColor(cur.LineFloat),
+				theme.DialogShadowAttr(cur.DarkMix),
+			)
+		}),
+		theme.MotionAttr(motion.PopoverSpec()),
+	)
+	bar.Children(func() {
+		ui.Icon(icons.Search).Style(
+			s.Width(13), s.Height(13), s.NoShrink(true),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+		)
+		ti := ui.TextInputBase(query).Search()
+		if spec.Placeholder != nil {
+			ti.Placeholder(spec.Placeholder).Label(spec.Placeholder)
+		} else {
+			ti.Placeholder("").Label("")
+		}
+		if spec.OnChange != nil {
+			ti.OnChange(func() { spec.OnChange(query.Peek()) })
+		}
+		ti.OnTextKey(func(k ui.TextKey) bool {
+			return handleFindBarTextKey(k, spec)
+		})
+		in := ti.Key(spec.InputKey).Style(
+			s.FontSize(theme.FontControl), s.Grow(1), s.MinWidth(0),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
+			}),
+		).ContextMenu(theme.EditContextMenu)
+		if spec.Ref != nil {
+			in.Ref(spec.Ref)
+		}
+		if spec.AutoFocus {
+			in.AutoFocus()
+		}
+
+		ui.Show(func() bool { return query.Get() != "" }, func() {
+			ui.Text(func() string {
+				cur, total := readCount()
+				return fmt.Sprintf("%d / %d", cur, total)
+			}).Style(
+				s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true),
+				s.Padding(0, 4),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					if _, total := readCount(); total == 0 {
+						return cur.Danger.Alpha(theme.Lerp(0.82, 0.90, cur.DarkMix))
+					}
+					return cur.InkFaint
+				})),
+			)
+		})
+
+		ui.Box().Style(
+			s.Width(1), s.Height(16), s.NoShrink(true),
+			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+		)
+
+		radius := r.Peek().RSM
+		action.IconButton(action.IconSpec{
+			Key:          spec.PrevKey,
+			Icon:         icons.ChevronUp,
+			Label:        spec.PrevLabel,
+			TooltipBelow: true,
+			Size:         24,
+			IconSize:     13,
+			Radius:       radius,
+			ShrinkZero:   true,
+			Disabled:     func() bool { return !hasMatches() },
+			OnClick:      spec.OnPrev,
+		})
+		action.IconButton(action.IconSpec{
+			Key:          spec.NextKey,
+			Icon:         icons.ChevronDown,
+			Label:        spec.NextLabel,
+			TooltipBelow: true,
+			Size:         24,
+			IconSize:     13,
+			Radius:       radius,
+			ShrinkZero:   true,
+			Disabled:     func() bool { return !hasMatches() },
+			OnClick:      spec.OnNext,
+		})
+		action.IconButton(action.IconSpec{
+			Key:          spec.CloseKey,
+			Icon:         icons.Close,
+			Label:        spec.CloseLabel,
+			TooltipBelow: true,
+			Size:         24,
+			IconSize:     13,
+			Radius:       radius,
+			ShrinkZero:   true,
+			OnClick:      spec.OnClose,
+		})
+	})
+	return bar
+}
+
+func handleFindBarTextKey(k ui.TextKey, spec FindBarSpec) bool {
+	switch k.Key {
+	case ui.KeyEnter:
+		isShift := k.Mods == ui.Shift || (k.Mods == 0 && spec.ShiftHeld != nil && spec.ShiftHeld())
+		if isShift {
+			if spec.OnPrev != nil {
+				spec.OnPrev()
+			}
+			return true
+		}
+		if k.Mods == 0 {
+			if spec.OnNext != nil {
+				spec.OnNext()
+			}
+			return true
+		}
+	case ui.KeyG:
+		if k.Mods == ui.Cmd|ui.Shift {
+			if spec.OnPrev != nil {
+				spec.OnPrev()
+			}
+			return true
+		}
+		if k.Mods == ui.Cmd {
+			if spec.OnNext != nil {
+				spec.OnNext()
+			}
+			return true
+		}
+	case ui.KeyEscape:
+		if k.Mods == 0 {
+			if spec.OnClose != nil {
+				spec.OnClose()
+			}
+			return true
+		}
+	}
+	return false
 }

@@ -93,6 +93,7 @@ func (a *view) optionsForPane(target *state.ChatPane, p theme.Palette, cwd strin
 		Images:         a.sharedImageCacheFor(target, kind),
 	}
 	a.bindMarkdownOptions(opts, cwd, target.SessionID, target.ID, target.IsChild(), msgID, kind)
+	attachPaneSearchHighlight(opts, target, msgID, kind, theme.Reader())
 	return opts
 }
 

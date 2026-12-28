@@ -60,7 +60,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			resizeAnchor, readRed, func() uint64 { return followReleaseGen }, turnTracker,
 		)
 		autoPager.notePendingJumpIfAny()
-		applyTranscriptWindowPendingScroll(vp, sn.items, func() uint64 { return followReleaseGen })
+		applyTranscriptWindowPendingScroll(vp, sn.listItems, func() uint64 { return followReleaseGen })
 		a.syncVisiblePluginCardsForSnap(cp, sid, view, listEl, sn.items, sn.turnAnchorIdx)
 	}, nil)
 	ui.AfterFrame(func() {
@@ -424,8 +424,16 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				}
 			}
 			vp.ListEl = listEl
+			find := cp.EnsureFind()
+			find.SelectHostHandle = selectHost
 			ui.OnCleanup(func() {
 				chatmd.ReleaseInlineVideosForPane(a.host.Markdown, paneID(cp))
+				if find.SelectHostHandle == selectHost {
+					find.SelectHostHandle = ui.Element{}
+				}
+				if sid != "" && cp.SessionID != sid {
+					find.Close()
+				}
 				if vp.ListEl == listEl {
 					vp.ListEl = nil
 					vp.OnHold = nil
@@ -460,6 +468,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				func() float32 { return transcriptScrollbarBottomInset(floatingComposer, dockHSig.Get()) + 2 })
 			bottom := floatingDockBottom(floatingComposer, dockHSig, 12, 16)
 			a.buildTranscriptLoadingEarlierPill(cp, autoPager.loadingEarlier, readRed, pal, readDockW)
+			a.buildChatFindOverlayFor(view, cp, vp, snapMemo.Get, readDockW, listW.Get, bumpWindow, readMsgs)
 			a.buildBackToLatestButton(cp, vp, listEl, readContentBelow, snapMemo.Get, bumpWindow, readRed, readMsgs, pal, readDockW, bottom)
 			if !isChild {
 				a.buildTranscriptFloatEnvCard(view, cp, floatingComposer, dockHSig, listW)

@@ -10018,5 +10018,10 @@
       }
     }
   },
-  "askUserSomethingElse": "其他想法…"
+  "askUserSomethingElse": "其他想法…",
+  "menuFindInChat": "查找会话内容…",
+  "chatFindPlaceholder": "在当前会话中查找…",
+  "chatFindPrev": "上一个匹配",
+  "chatFindNext": "下一个匹配",
+  "chatFindClose": "关闭查找"
 }

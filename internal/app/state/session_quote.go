@@ -133,6 +133,36 @@ func (a *App) HoldTranscriptFor(cp *ChatPane, view *SessionView, now time.Time, 
 	}
 }
 
+// OpenPaneFind 打开或重新聚焦目标聊天窗格的会话内容查找条；当前窗格无可搜消息时返回 false。
+func (a *App) OpenPaneFind(cp *ChatPane) bool {
+	if a == nil {
+		return false
+	}
+	if cp == nil {
+		cp = a.ActivePane()
+	}
+	if cp == nil {
+		return false
+	}
+	sv := a.ViewForPane(cp)
+	if sv == nil || sv.Loading || len(sv.Messages) == 0 {
+		return false
+	}
+	cp.EnsureFind().OpenFromSelection()
+	return true
+}
+
+// ClosePaneFind 关闭目标聊天窗格的会话内容查找条并清空高亮，返回是否实际关闭。
+func (a *App) ClosePaneFind(cp *ChatPane) bool {
+	if cp == nil && a != nil {
+		cp = a.ActivePane()
+	}
+	if cp == nil {
+		return false
+	}
+	return cp.EnsureFind().Close()
+}
+
 // RecordUnreadIfAwayForSession 同时对主视口与正在展示该会话的独立会话窗视口记录离底未读计数。
 func (a *App) RecordUnreadIfAwayForSession(view *SessionView) {
 	if view == nil {

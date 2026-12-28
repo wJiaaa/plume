@@ -48562,3 +48562,63 @@ func AskUserSomethingElse() string {
 func (msgs Messages) AskUserSomethingElse() string {
 	return Catalog.Format(msgs.locale, "askUserSomethingElse", nil)
 }
+
+// MenuFindInChat says "查找会话内容…"
+// in the language the app shows.
+func MenuFindInChat() string {
+	return Catalog.Say("menuFindInChat", nil)
+}
+
+// MenuFindInChat says "查找会话内容…"
+// in the language of msgs.
+func (msgs Messages) MenuFindInChat() string {
+	return Catalog.Format(msgs.locale, "menuFindInChat", nil)
+}
+
+// ChatFindPlaceholder says "在当前会话中查找…"
+// in the language the app shows.
+func ChatFindPlaceholder() string {
+	return Catalog.Say("chatFindPlaceholder", nil)
+}
+
+// ChatFindPlaceholder says "在当前会话中查找…"
+// in the language of msgs.
+func (msgs Messages) ChatFindPlaceholder() string {
+	return Catalog.Format(msgs.locale, "chatFindPlaceholder", nil)
+}
+
+// ChatFindPrev says "上一个匹配"
+// in the language the app shows.
+func ChatFindPrev() string {
+	return Catalog.Say("chatFindPrev", nil)
+}
+
+// ChatFindPrev says "上一个匹配"
+// in the language of msgs.
+func (msgs Messages) ChatFindPrev() string {
+	return Catalog.Format(msgs.locale, "chatFindPrev", nil)
+}
+
+// ChatFindNext says "下一个匹配"
+// in the language the app shows.
+func ChatFindNext() string {
+	return Catalog.Say("chatFindNext", nil)
+}
+
+// ChatFindNext says "下一个匹配"
+// in the language of msgs.
+func (msgs Messages) ChatFindNext() string {
+	return Catalog.Format(msgs.locale, "chatFindNext", nil)
+}
+
+// ChatFindClose says "关闭查找"
+// in the language the app shows.
+func ChatFindClose() string {
+	return Catalog.Say("chatFindClose", nil)
+}
+
+// ChatFindClose says "关闭查找"
+// in the language of msgs.
+func (msgs Messages) ChatFindClose() string {
+	return Catalog.Format(msgs.locale, "chatFindClose", nil)
+}

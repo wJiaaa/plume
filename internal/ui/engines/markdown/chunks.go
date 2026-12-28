@@ -277,6 +277,7 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 	st.snapshotResolvers()
 	st.followResolvers()
 	st.bindThemeUpdates()
+	st.bindSearchUpdates()
 
 	hasImages := chunkContainsImages(prep.doc, ch.BlockIndices)
 	ui.Watch(func() chunkInput {

@@ -109,19 +109,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 				{Role: mygo.RoleClose},
 			},
 		},
-		&mygo.MenuItem{
-			Label: m.MenuEdit(),
-			Submenu: []*mygo.MenuItem{
-				{Role: mygo.RoleUndo},
-				{Role: mygo.RoleRedo},
-				mygo.Separator(),
-				{Role: mygo.RoleCut},
-				{Role: mygo.RoleCopy},
-				{Role: mygo.RolePaste},
-				{Role: mygo.RoleDelete},
-				{Role: mygo.RoleSelectAll},
-			},
-		},
+		buildEditMenu(m, window, a, v, showMain),
 		&mygo.MenuItem{
 			Label: m.MenuView(),
 			Submenu: []*mygo.MenuItem{
@@ -218,4 +206,38 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 		},
 	)
 	return mygo.NewMenu(top)
+}
+
+func buildEditMenu(m locales.Messages, window *mygo.Window, a *state.App, v *view, showMain func()) *mygo.MenuItem {
+	return &mygo.MenuItem{
+		Label: m.MenuEdit(),
+		Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleUndo},
+			{Role: mygo.RoleRedo},
+			mygo.Separator(),
+			{Role: mygo.RoleCut},
+			{Role: mygo.RoleCopy},
+			{Role: mygo.RolePaste},
+			{Role: mygo.RoleDelete},
+			{Role: mygo.RoleSelectAll},
+			mygo.Separator(),
+			{
+				Label: m.MenuFindInChat(),
+				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+					window.Update(func() {
+						if v.mainModalState().HasBackdrop() {
+							showMain()
+							return
+						}
+						a.AgentRuntime.LeaveExtensions()
+						a.LeavePluginRailPage()
+						a.SyncStageNav()
+						a.SidebarSignals().BumpShortcuts()
+						a.OpenPaneFind(a.ActivePane())
+						showMain()
+					})
+				},
+			},
+		},
+	}
 }

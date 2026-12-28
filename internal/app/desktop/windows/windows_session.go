@@ -362,7 +362,25 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 		}, maxSig)
 	})
 	overlays.BuildSessionWindowOverlays(a.app, a.host.Overlays, swScope, ps)
+	a.registerPopoutFindShortcuts(swScope, cp)
 	ui.DynamicOn(headerHFn, func(h float32) {
 		overlays.BuildToastViewportAt(a.app, h+8)
+	})
+}
+
+func (a *view) registerPopoutFindShortcuts(swScope *state.WindowScope, cp *state.ChatPane) {
+	ui.Show(func() bool {
+		return !a.app.WatchPopoutModalOpen(swScope.WindowID)
+	}, func() {
+		ui.Shortcut(ui.Cmd, ui.KeyF, func() { _ = a.app.OpenPaneFind(cp) })
+	})
+	ui.Show(func() bool {
+		if a.app.WatchPopoutModalOpen(swScope.WindowID) {
+			return false
+		}
+		_ = cp.EnsureFind().WatchRev()
+		return cp.EnsureFind().IsOpen()
+	}, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() { _ = a.app.ClosePaneFind(cp) })
 	})
 }

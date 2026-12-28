@@ -374,6 +374,19 @@ func (a *view) buildUserBubbleBodyFor(
 	}
 	foldable := estLines > bubbleFoldAt
 	expandedSig := ui.NewSignal(m.BubbleExpanded)
+	if foldable && cp != nil {
+		find := cp.EnsureFind()
+		firstFindWatch := true
+		ui.Watch(find.WatchRev, func(_, _ uint64) {
+			if firstFindWatch {
+				firstFindWatch = false
+				return
+			}
+			if m.BubbleExpanded && !expandedSig.Peek() {
+				expandedSig.Set(true)
+			}
+		})
+	}
 	foldedFn := func() bool { return foldable && !expandedSig.Get() }
 
 	bubbleCol := ui.Column().Style(

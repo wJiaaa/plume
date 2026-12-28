@@ -56,6 +56,7 @@ type ChatPane struct {
 	PaneRect                  ui.Rect
 	TitleMenuHandle           ui.Element
 	Composer                  *ComposerUIState
+	Find                      *ChatFindState
 	Child                     ChildHooks
 	CollapsedApprovalID       string
 	ModelBtnHandle            ui.Element
@@ -121,7 +122,19 @@ func NewChatPaneWithComposer(id string, mode PaneMode, kind PaneKind, comp *Comp
 		Mode:       mode,
 		HistoryIdx: -1,
 		Composer:   comp,
+		Find:       NewChatFindState(),
 	}
+}
+
+// EnsureFind 保障窗格持有非空 ChatFindState（兼容手写零值 ChatPane 字面量的测试边界）。
+func (p *ChatPane) EnsureFind() *ChatFindState {
+	if p == nil {
+		return nil
+	}
+	if p.Find == nil {
+		p.Find = NewChatFindState()
+	}
+	return p.Find
 }
 
 // EnsureComposer 保障窗格持有非空 ComposerUIState（兼容手写零值 ChatPane 字面量的测试边界）。
@@ -381,6 +394,7 @@ func (m *Manager) ClosePane(id string) bool {
 			m.Primary.HistoryIdx = promoted.HistoryIdx
 			m.Primary.CollapsedApprovalID = promoted.CollapsedApprovalID
 			m.Primary.Composer.CopyInteractiveStateFrom(promoted.EnsureComposer())
+			m.Primary.EnsureFind().CopyFrom(promoted.Find)
 			m.Primary.ID = PrimaryID
 			m.Primary.Kind = PanePrimary
 			m.Secondary = nil
@@ -410,6 +424,7 @@ func (m *Manager) Swap() bool {
 		m.Primary.HistoryIdx, m.Secondary.HistoryIdx = m.Secondary.HistoryIdx, m.Primary.HistoryIdx
 		m.Primary.CollapsedApprovalID, m.Secondary.CollapsedApprovalID = m.Secondary.CollapsedApprovalID, m.Primary.CollapsedApprovalID
 		SwapInteractiveState(m.Primary.EnsureComposer(), m.Secondary.EnsureComposer())
+		SwapChatFindState(m.Primary.EnsureFind(), m.Secondary.EnsureFind())
 		m.Primary.ID, m.Primary.Kind = PrimaryID, PanePrimary
 		m.Secondary.ID, m.Secondary.Kind = SecondaryID, PaneSplit
 	} else {

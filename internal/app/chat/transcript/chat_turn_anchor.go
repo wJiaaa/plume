@@ -1,4 +1,4 @@
-// chat_turn_anchor.go 实现发送消息后的活跃回合单行最小高计算、平滑推顶滑行与上滚裁切回收。
+// chat_turn_anchor.go 实现发送消息后的活跃回合单行最小高计算、平滑推顶滑行、上滚裁切回收与会话内查找定位。
 package transcript
 
 import (
@@ -8,10 +8,15 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	chatmd "plume/internal/app/chat/markdown"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/molecules/form"
 )
 
 const (
@@ -368,6 +373,268 @@ func buildAnchoredTurnRow(
 		})
 		inner.Children(func() {
 			ui.For(boundItemsMemo.Get, func(sub state.TranscriptItem) string { return sub.Key }, renderContentRow)
+		})
+	})
+}
+
+func (a *view) scanChatFindMatches(view *state.SessionView, cp *pane.ChatPane, query string, msgs locales.Messages) []pane.ChatFindMatch {
+	if view == nil || query == "" {
+		return nil
+	}
+	isChild := cp != nil && cp.IsChild()
+	stripFollowup := !isChild && a.app.NativeUIEnabled()
+	if stripFollowup {
+		if sid := paneSessionID(cp, view); sid != "" {
+			if sum, ok := a.app.FindSession(sid); ok && sum.IsChild() {
+				stripFollowup = false
+			}
+		}
+	}
+	var replyTransform func(string) string
+	if a.app.PluginRules.HasReplyTransforms() {
+		replyTransform = a.app.PluginRules.ApplyReplyTransforms
+	}
+	resolveSess := a.resolveBubbleSessionFor(msgs)
+	return chatmd.ScanSessionMessagesForFind(chatmd.FindScanSpec{
+		Messages:       view.Messages,
+		Query:          query,
+		StripFollowup:  stripFollowup,
+		ReplyTransform: replyTransform,
+		IsRegularUser:  isRegularUserMsg,
+		IsHiddenDelivery: func(m *state.ChatMessage) bool {
+			if cards.IsBackgroundCommandDelivery(m) {
+				return true
+			}
+			return (m.Delivery != nil || cards.IsSpawnedReportDelivery(m)) && !isRelayUserBubble(m)
+		},
+		IsSuppressedReply: func(m *state.ChatMessage) bool {
+			return isChildSuppressedReply(view, cp, m)
+		},
+		UserSpokenText: func(m *state.ChatMessage) string {
+			disp := m.DisplayText
+			if cp != nil && cp.Child.UserText != nil {
+				disp = paneUserText(cp, m)
+			}
+			return kit.ResolveSentBubbleWithSessions(m.Text, disp, m.Images, m.FileRefs, msgs, resolveSess).Spoken
+		},
+	})
+}
+
+func (a *view) jumpToChatFindMatch(
+	view *state.SessionView,
+	vp *state.TranscriptViewport,
+	match pane.ChatFindMatch,
+	sn transcriptSnap,
+	bumpWindow func(),
+) {
+	if vp == nil {
+		return
+	}
+	if match.IsUser && view != nil {
+		for _, m := range view.Messages {
+			if m != nil && m.Id == match.MsgID {
+				m.BubbleExpanded = true
+				break
+			}
+		}
+	}
+	vp.Returning = false
+	freezeTurnAnchorOnUserScroll(vp)
+	if vp.ListEl != nil {
+		vp.ListEl.HoldPlace()
+	}
+	if idx := findTranscriptRowIndex(sn, match); idx >= 0 {
+		vp.PendingJumpMsgID = 0
+		vp.PendingAnchorKey = ""
+		if vp.ListEl != nil {
+			vp.ListEl.ScrollTo(idx, s.Center)
+		}
+		return
+	}
+	if len(sn.roundWeights) > 0 {
+		vp.Window.RevealForWeights(match.RoundIdx, sn.roundWeights)
+	} else {
+		vp.Window.Reveal(match.RoundIdx, sn.totalRounds)
+	}
+	vp.PendingJumpMsgID = 0
+	vp.PendingAnchorKey = match.ItemKey
+	if bumpWindow != nil {
+		bumpWindow()
+	}
+}
+
+func findTranscriptRowIndex(sn transcriptSnap, match pane.ChatFindMatch) int {
+	for idx, it := range sn.listItems {
+		if it.Key == match.ItemKey {
+			return idx
+		}
+	}
+	if sn.turnAnchorMsgID > 0 && sn.turnAnchorIdx >= 0 && sn.turnAnchorIdx < len(sn.listItems) {
+		for _, it := range sn.anchoredItems {
+			if it.Key == match.ItemKey {
+				return sn.turnAnchorIdx
+			}
+		}
+	}
+	for idx, it := range sn.listItems {
+		if it.Msg != nil && it.Msg.Id == match.MsgID && ((match.IsUser && it.Kind == state.ItemUser) || (!match.IsUser && it.Kind == state.ItemReply)) {
+			return idx
+		}
+	}
+	return -1
+}
+
+func (a *view) buildChatFindOverlayFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	vp *state.TranscriptViewport,
+	readSnap func() transcriptSnap,
+	readDockW func() float32,
+	readListW func() float32,
+	bumpWindow func(),
+	readMsgs func() locales.Messages,
+) {
+	if cp == nil {
+		return
+	}
+	find := cp.EnsureFind()
+	ui.Show(func() bool {
+		_ = find.WatchRev()
+		return find.IsOpen()
+	}, func() {
+		a.buildChatFindBarMounted(view, cp, vp, find, readSnap, readDockW, readListW, bumpWindow, readMsgs)
+	})
+}
+
+func (a *view) buildChatFindBarMounted(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	vp *state.TranscriptViewport,
+	find *pane.ChatFindState,
+	readSnap func() transcriptSnap,
+	readDockW func() float32,
+	readListW func() float32,
+	bumpWindow func(),
+	readMsgs func() locales.Messages,
+) {
+	c := ui.Current()
+	sid := paneSessionID(cp, view)
+	querySig := ui.NewSignal(find.Query)
+	lastQuery := ""
+	lastMsgSig := uint64(0)
+	scanned := false
+
+	focusInput := func() {
+		find.FocusPending = false
+		find.SelectAllPending = false
+		c.Post(func() {
+			if find.IsOpen() && find.InputHandle.Valid() {
+				find.InputHandle.Focus()
+			}
+		})
+	}
+	syncMatches := func(q string, scrollToActive bool) {
+		matches := a.scanChatFindMatches(view, cp, q, ui.Untrack(readMsgs))
+		find.SetMatches(matches, scrollToActive)
+		if scrollToActive {
+			if act, ok := find.ActiveMatch(); ok {
+				a.jumpToChatFindMatch(view, vp, act, ui.Untrack(readSnap), bumpWindow)
+			}
+		}
+	}
+	stepMatch := func(delta int) {
+		if act, ok := find.Step(delta); ok {
+			a.jumpToChatFindMatch(view, vp, act, ui.Untrack(readSnap), bumpWindow)
+		}
+	}
+	// 挂载首帧经 c.Post 延迟聚焦与初始扫描，避免在构建体内直接写信号触发 OwnedWrites。
+	c.Post(func() {
+		if !find.IsOpen() {
+			return
+		}
+		if find.FocusPending {
+			focusInput()
+		}
+		if !scanned {
+			scanned = true
+			lastQuery = find.Query
+			lastMsgSig = chatmd.ChatFindMessagesSig(view)
+			if find.Query != "" {
+				syncMatches(find.Query, true)
+			}
+		}
+	})
+
+	firstWatch := true
+	ui.Watch(func() [2]uint64 {
+		var msgRev uint64
+		if sig := a.app.ViewSignal(sid, view); sig != nil {
+			msgRev = sig.WatchMessages()
+		}
+		return [2]uint64{find.WatchRev(), msgRev}
+	}, func(_, _ [2]uint64) {
+		if firstWatch {
+			firstWatch = false
+			return
+		}
+		if !find.IsOpen() {
+			return
+		}
+		if find.Query != querySig.Peek() {
+			querySig.Set(find.Query)
+		}
+		if find.FocusPending {
+			focusInput()
+		}
+		curMsgSig := chatmd.ChatFindMessagesSig(view)
+		if !scanned || find.Query != lastQuery || curMsgSig != lastMsgSig {
+			queryChanged := !scanned || find.Query != lastQuery
+			scanned, lastQuery, lastMsgSig = true, find.Query, curMsgSig
+			syncMatches(find.Query, queryChanged)
+		}
+	})
+
+	ui.Box().Key(paneScopedKey(cp, "chat-find-host")).Style(
+		s.Position(s.Absolute),
+		s.Top(10),
+		s.Right(func() s.Length { return s.Px(safeDockWidth(readDockW) + 14) }),
+		s.Width(func() s.Length {
+			avail := max(float32(220), readListW()-safeDockWidth(readDockW)-28)
+			return s.Px(min(float32(332), avail))
+		}),
+		s.ZIndex(36),
+	).Children(func() {
+		form.FindBar(form.FindBarSpec{
+			BarKey:      paneScopedKey(cp, "chat-find-bar"),
+			InputKey:    paneScopedKey(cp, "chat-find-input"),
+			PrevKey:     paneScopedKey(cp, "chat-find-prev"),
+			NextKey:     paneScopedKey(cp, "chat-find-next"),
+			CloseKey:    paneScopedKey(cp, "chat-find-close"),
+			Query:       querySig,
+			Ref:         &find.InputHandle,
+			Placeholder: locales.ChatFindPlaceholder,
+			PrevLabel:   locales.ChatFindPrev,
+			NextLabel:   locales.ChatFindNext,
+			CloseLabel:  locales.ChatFindClose,
+			AutoFocus:   true,
+			Count: func() (int, int) {
+				_ = find.WatchRev()
+				total := len(find.Matches)
+				if total == 0 {
+					return 0, 0
+				}
+				return find.ActiveIdx + 1, total
+			},
+			ShiftHeld: func() bool {
+				if win := a.app.CurrentWindow(); win != nil {
+					return win.ShiftHeld
+				}
+				return false
+			},
+			OnChange: func(v string) { find.SetQuery(v) },
+			OnPrev:   func() { stepMatch(-1) },
+			OnNext:   func() { stepMatch(+1) },
+			OnClose:  func() { find.Close() },
 		})
 	})
 }

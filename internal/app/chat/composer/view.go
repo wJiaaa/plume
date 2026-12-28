@@ -10,6 +10,20 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func (a *view) handlePopoutComposerShortcut(pc paneComposer, key ui.Key, mods ui.Modifiers) bool {
+	if pc.cp == nil || !pc.cp.IsPopout() || mods != ui.Cmd {
+		return false
+	}
+	if key == ui.KeyBracketLeft || key == ui.KeyBracketRight {
+		// 独立会话窗无主窗历史栈，阻止 Cmd+[/] 越权切换主窗历史或落入缩进。
+		return true
+	}
+	if key == ui.KeyF && !a.app.HasPopoutModalOpen(pc.cp.ID) {
+		return a.app.OpenPaneFind(pc.cp)
+	}
+	return false
+}
+
 type view struct {
 	app  *state.App
 	host *Host

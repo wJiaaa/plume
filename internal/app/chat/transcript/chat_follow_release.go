@@ -73,7 +73,10 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 		vp.PendingAnchorKey, vp.PendingScrollToEnd = "", false
 		for idx, it := range items {
 			if it.Key == targetKey {
-				jumpTo(idx)
+				if vp.ListEl != nil {
+					vp.ListEl.HoldPlace()
+					vp.ListEl.ScrollTo(idx, s.Center)
+				}
 				return
 			}
 		}

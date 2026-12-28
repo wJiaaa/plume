@@ -456,6 +456,10 @@ func (st *viewState) headingNamed(name string) int {
 }
 
 func (st *viewState) scrollToBlock(i int) {
+	st.scrollToBlockAligned(i, style.Start)
+}
+
+func (st *viewState) scrollToBlockAligned(i int, align style.Alignment) {
 	r := st.rowOfBlock(st.root, i)
 	if r == nil {
 		r = st.rowOfBlock(st.footnotes, i)
@@ -463,15 +467,23 @@ func (st *viewState) scrollToBlock(i int) {
 	if r == nil {
 		return
 	}
-	if !r.el.Valid() {
+	target := r.el
+	if !target.Valid() {
+		target = r.textEl
+	}
+	if !target.Valid() {
 		st.c.After(0, func() {
-			if r.el.Valid() {
-				r.el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Start})
+			el := r.el
+			if !el.Valid() {
+				el = r.textEl
+			}
+			if el.Valid() {
+				el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: align})
 			}
 		})
 		return
 	}
-	r.el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Start})
+	target.ScrollIntoView(ui.ScrollIntoViewOptions{Align: align})
 }
 
 func (st *viewState) rowOfBlock(r *blockRow, i int) *blockRow {
@@ -483,7 +495,17 @@ func (st *viewState) rowOfBlock(r *blockRow, i int) *blockRow {
 			return k
 		}
 		if k.i < i && i < st.doc.Block(k.i).Next {
-			return st.rowOfBlock(k, i)
+			for _, cell := range k.customCells {
+				if cell != nil && cell.i == i {
+					return cell
+				}
+			}
+			if found := st.rowOfBlock(k, i); found != nil {
+				return found
+			}
+			if k.key.kind == parser.Table {
+				return k
+			}
 		}
 	}
 	return nil

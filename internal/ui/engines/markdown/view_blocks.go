@@ -49,42 +49,42 @@ type tableCellOverlayStyle struct {
 }
 
 type blockRow struct {
-	key                                         blockKey
-	i, pass, end, mergedEnd                     int
-	look                                        blockLook
-	lookSig                                     *ui.Signal[blockLook]
-	fixed                                       bool
-	width                                       *ui.Signal[float32]
-	rev                                         uint32
-	taskRev                                     uint32
-	taskEnd                                     int
-	imageRev, linkIconRev, resolveRev, themeRev uint64
-	resolveScope                                string
-	base                                        spanStyle
-	built                                       bool
-	para                                        para
-	pieces                                      *ui.Signal[[]*pieceRow]
-	plain, label, text                          *ui.Signal[string]
-	labelText                                   string
-	textEl, el                                  ui.Element
-	cellStyle                                   tableCellOverlayStyle
-	overlay                                     *streamOverlayState
-	kids                                        *ui.Signal[[]*blockRow]
-	kidMap                                      map[blockKey]*blockRow
-	marker                                      itemMarker
-	number, ver                                 *ui.Signal[int]
-	task                                        *ui.Signal[parser.Task]
-	listOrderedStart, listOrderedCount          int
-	listOrderedMarker                           byte
-	code                                        *codeState
-	tab                                         *tableState
-	imgs                                        *ui.Signal[[]imageRef]
-	tableLinkVer                                uint64
-	hookSeen                                    [6]uint64
-	hookState                                   uint8
-	customCells                                 []*blockRow
-	tableCellsFading                            bool
-	tableHasImages                              bool
+	key                                                    blockKey
+	i, pass, end, mergedEnd                                int
+	look                                                   blockLook
+	lookSig                                                *ui.Signal[blockLook]
+	fixed                                                  bool
+	width                                                  *ui.Signal[float32]
+	rev                                                    uint32
+	taskRev                                                uint32
+	taskEnd                                                int
+	imageRev, linkIconRev, resolveRev, themeRev, searchRev uint64
+	resolveScope                                           string
+	base                                                   spanStyle
+	built                                                  bool
+	para                                                   para
+	pieces                                                 *ui.Signal[[]*pieceRow]
+	plain, label, text                                     *ui.Signal[string]
+	labelText                                              string
+	textEl, el                                             ui.Element
+	cellStyle                                              tableCellOverlayStyle
+	overlay                                                *streamOverlayState
+	kids                                                   *ui.Signal[[]*blockRow]
+	kidMap                                                 map[blockKey]*blockRow
+	marker                                                 itemMarker
+	number, ver                                            *ui.Signal[int]
+	task                                                   *ui.Signal[parser.Task]
+	listOrderedStart, listOrderedCount                     int
+	listOrderedMarker                                      byte
+	code                                                   *codeState
+	tab                                                    *tableState
+	imgs                                                   *ui.Signal[[]imageRef]
+	tableLinkVer                                           uint64
+	hookSeen                                               [6]uint64
+	hookState                                              uint8
+	customCells                                            []*blockRow
+	tableCellsFading                                       bool
+	tableHasImages                                         bool
 }
 
 func newRow(k blockKey) *blockRow {

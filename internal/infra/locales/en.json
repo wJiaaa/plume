@@ -4425,5 +4425,10 @@
   "askUserAwayPill": "Needs your input",
   "planAwayPill": "Plan awaiting approval",
   "askUserSelectedCount": "{count} selected",
-  "askUserSomethingElse": "Something else"
+  "askUserSomethingElse": "Something else",
+  "menuFindInChat": "Find in Conversation…",
+  "chatFindPlaceholder": "Find in conversation…",
+  "chatFindPrev": "Previous match",
+  "chatFindNext": "Next match",
+  "chatFindClose": "Close find"
 }

@@ -149,6 +149,9 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 			firstApprovalHostWatch = false
 			return
 		}
+		if !inChat {
+			cp.EnsureFind().Close()
+		}
 		cp.SetApprovalHost(inChat, inChat)
 	})
 	ui.OnCleanup(func() {
