@@ -17,12 +17,13 @@ const (
 
 // RowWarmerSpec 描述提前搭建所需的列表信息；所有函数都在主线程调用。
 type RowWarmerSpec[T any, K comparable] struct {
-	List  *ui.ListElement[T, K]
-	Items func() []T
-	Key   func(T) K
-	Hold  func(T) bool // 建好后是否一直保留；返回 false 的行只量一次高度
-	Idle  func() bool  // 响应式读取：此刻没有滚动、拖动或流式输出
-	More  func() bool  // 可选：附近的行都已搭好时载入更多行，报告是否载入了
+	List   *ui.ListElement[T, K]
+	Scroll *ui.ScrollState // 列表的滚动位置，用来判断用户是否正在滚动
+	Items  func() []T
+	Key    func(T) K
+	Hold   func(T) bool // 建好后是否一直保留；返回 false 的行只量一次高度
+	Idle   func() bool  // 响应式读取：此刻没有拖动或流式输出；滚动由 Scroll 判断
+	More   func() bool  // 可选：附近的行都已搭好时载入更多行，报告是否载入了
 }
 
 // RowWarmer 记录哪些行已搭好；列表按它给出的下标保留视口外的行。仅在主线程访问。
@@ -34,6 +35,7 @@ type RowWarmer[T any, K comparable] struct {
 	kept    []int
 	cancel  func()
 	width   float32
+	movedAt time.Time // 用户最近一次滚动的时刻
 }
 
 // NewRowWarmer 为列表接上提前搭建，须在列表所在组件的构建期调用。
@@ -49,6 +51,16 @@ func NewRowWarmer[T any, K comparable](spec RowWarmerSpec[T, K]) *RowWarmer[T, K
 		w.forgetGone()
 		if cur.idle {
 			w.schedule(rowWarmQuiet)
+		}
+	})
+	// ScrollState.Scrolling 只认程序发起的滚动动画，滚轮和触控板要看位置：上方的行量准后 Y 与 MaxY 同步变化，
+	// 其余的 Y 变化都是有人在滚。
+	type place struct{ y, maxY float32 }
+	ui.Watch(func() place { return place{y: spec.Scroll.Y(), maxY: spec.Scroll.MaxY()} }, func(cur, prev place) {
+		const still = 0.5
+		dy, grew := float64(cur.y-prev.y), float64(cur.maxY-prev.maxY)
+		if math.Abs(dy) > still && math.Abs(dy-grew) > still {
+			w.movedAt = w.c.Now()
 		}
 	})
 	ui.OnCleanup(w.stop)
@@ -83,6 +95,10 @@ func (w *RowWarmer[T, K]) stop() {
 func (w *RowWarmer[T, K]) schedule(after time.Duration) {
 	w.cancel = w.c.After(after, func() {
 		w.cancel = nil
+		if quiet := w.c.Now().Sub(w.movedAt); quiet < rowWarmQuiet {
+			w.schedule(rowWarmQuiet - quiet)
+			return
+		}
 		if w.next() {
 			w.schedule(rowWarmStep)
 		}

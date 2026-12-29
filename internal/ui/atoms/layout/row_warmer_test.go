@@ -42,8 +42,8 @@ func mountWarmList(t *testing.T, rows int, hold func(int) bool) *warmHarness {
 			}).Overscan(2).FollowEnd().Style(s.Width(s.Fill), s.Height(s.Fill))
 			h.list.TrackScroll(h.st).Scrollbars(false)
 			NewRowWarmer(RowWarmerSpec[int, int]{
-				List: h.list, Items: func() []int { return items }, Key: func(i int) int { return i }, Hold: hold,
-				Idle: func() bool { return h.idle.Get() && !h.st.Scrolling() },
+				List: h.list, Scroll: h.st, Items: func() []int { return items }, Key: func(i int) int { return i }, Hold: hold,
+				Idle: func() bool { return h.idle.Get() },
 			})
 			AttachNativeListPhysics("warm", wrap, h.list.Element, h.st, NativeScrollOptions{})
 		})
@@ -145,5 +145,33 @@ func TestRowsNotHeldAreOnlyMeasured(t *testing.T) {
 	}
 	if _, ok := h.Find("ROW-41"); ok {
 		t.Fatal("不保留的行量完高度就应卸下")
+	}
+}
+
+func TestUserScrollingPausesPreparation(t *testing.T) {
+	h := mountWarmList(t, 120, always)
+	at := ui.Point{X: 200, Y: 160}
+	near := func() int { // 视口上方第三行起，只可能是预搭出来的
+		first, _ := h.list.Visible()
+		n := 0
+		for i := range h.built {
+			if i < first-rowWarmBeside {
+				n++
+			}
+		}
+		return n
+	}
+	for f := range 60 { // 连续滚动近一秒，远超停下后的等待时间
+		h.Scroll(at, 0, -12)
+		h.Advance(16 * time.Millisecond)
+		if n := near(); n > 0 {
+			t.Fatalf("第 %d 帧还在滚动就预搭了 %d 行", f, n)
+		}
+	}
+	for range 60 {
+		h.Advance(16 * time.Millisecond)
+	}
+	if n := near(); n < 10 {
+		t.Fatalf("停下近一秒应已继续预搭，实际 %d 行", n)
 	}
 }

@@ -631,7 +631,7 @@ func newTranscriptWarmer(
 	scrollSt *ui.ScrollState, dragging *ui.Signal[bool], snap *ui.Memo[transcriptSnap], pager *transcriptAutoPager,
 ) *layout.RowWarmer[state.TranscriptItem, string] {
 	return layout.NewRowWarmer(layout.RowWarmerSpec[state.TranscriptItem, string]{
-		List: listEl, Items: items, Key: func(it state.TranscriptItem) string { return it.Key },
+		List: listEl, Scroll: scrollSt, Items: items, Key: func(it state.TranscriptItem) string { return it.Key },
 		Hold: func(it state.TranscriptItem) bool {
 			if it.Kind == state.ItemAnchoredTurn {
 				return ui.Untrack(snap.Get).holdsTurn(it.Turn)
@@ -641,7 +641,7 @@ func newTranscriptWarmer(
 		Idle: func() bool {
 			// 刚发出的回合还钉在原位时先不搭，滚动位置保持不变；用户往上翻后再开始。
 			pinned := vp.TurnAnchor.MsgID > 0 && !vp.TurnAnchor.Frozen
-			return !scrollSt.Scrolling() && !dragging.Get() && !snap.Get().tail.Running && !pinned
+			return !dragging.Get() && !snap.Get().tail.Running && !pinned
 		},
 		More: func() bool { return pager.loadAhead(ui.Untrack(snap.Get)) },
 	})
