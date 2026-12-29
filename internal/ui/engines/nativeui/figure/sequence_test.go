@@ -84,3 +84,17 @@ func TestLongNamesTurnBarsSideways(t *testing.T) {
 		t.Error("短名称应保持竖向")
 	}
 }
+
+func TestGroupedDraftIsNotDrawnAsSequence(t *testing.T) {
+	d := handshake(2, true, "请求", "响应")
+	if !d.Unfold(true).Sequence {
+		t.Fatal("声明为时序图时应边写边画")
+	}
+	d.Blocks[0].Group, d.Blocks[1].Group = "接入层", "数据层"
+	if d.Unfold(true).Sequence {
+		t.Fatal("模块分了层的图途中不应画成时序图")
+	}
+	if !d.Settle(true).Sequence {
+		t.Fatal("写完后有来有回的仍是时序图")
+	}
+}

@@ -56,8 +56,9 @@ func (c *chart) draw(p *ui.Painter, r ui.Rect) {
 			for i, b := range c.d.Blocks {
 				show[i] = c.flow.Grown(b.ID, 0, 0)
 			}
-			c.drawLinks(p, pal, f)
-			for i, box := range c.glide(c.d.Blocks, f) {
+			boxes := c.glide(c.d.Blocks, f)
+			c.drawLinks(p, pal, f, boxes)
+			for i, box := range boxes {
 				paintBlock(p, pal, c.d.Blocks[i], f.texts[i], box, blockLook{
 					lit: c.lit[i].Peek(), hot: c.hot[i].Peek(), show: show[i], hover: c.hover == i,
 				})
@@ -91,7 +92,8 @@ func (c *chart) idleLit() float32 {
 	return theme.Lerp(1, dimLit, most)
 }
 
-func (c *chart) drawLinks(p *ui.Painter, pal theme.Palette, f *fitted) {
+// drawLinks 画出全部连线与名称；boxes 是各模块此刻的位置，重新排版时连线两端跟着模块走，不会先到新位置等着。
+func (c *chart) drawLinks(p *ui.Painter, pal theme.Palette, f *fitted, boxes []ui.Rect) {
 	base := pal.Shell.Mix(pal.Ink, theme.Lerp(0.42, 0.5, pal.DarkMix))
 	accent := ReadableOn(pal.Accent, pal.Shell, 3)
 	order := make([]int, len(c.d.Links))
@@ -115,6 +117,11 @@ func (c *chart) drawLinks(p *ui.Painter, pal theme.Palette, f *fitted) {
 	for i := range grown {
 		grown[i] = c.flow.Grown("\x00link", i, flowMove)
 	}
+	routes, shifts := make([]route, len(f.routes)), make([][2]float32, len(f.routes))
+	for i, l := range c.d.Links {
+		from, to := offCenter(boxes[l.From], f.boxes[l.From]), offCenter(boxes[l.To], f.boxes[l.To])
+		routes[i], shifts[i] = f.routes[i].follow(from, to), [2]float32{(from[0] + to[0]) / 2, (from[1] + to[1]) / 2}
+	}
 	pen := &canvas{p: p, pal: pal}
 	for _, i := range order {
 		hot, lit, newest := c.linkState(i)
@@ -122,11 +129,11 @@ func (c *chart) drawLinks(p *ui.Painter, pal theme.Palette, f *fitted) {
 		col := pal.Shell.Mix(base.Mix(accent, hot), lit)
 		width := linkWidth + 0.5*hot
 		if newest && c.walk.Peek() < 1 {
-			f.strokeLink(pen, f.routes[i], linkWidth, pal.Shell.Mix(base, lit), 1, c.d.Links[i].Dash)
-			f.strokeLink(pen, f.routes[i], width, col, c.walk.Peek(), c.d.Links[i].Dash)
+			f.strokeLink(pen, routes[i], linkWidth, pal.Shell.Mix(base, lit), 1, c.d.Links[i].Dash)
+			f.strokeLink(pen, routes[i], width, col, c.walk.Peek(), c.d.Links[i].Dash)
 			continue
 		}
-		f.strokeLink(pen, f.routes[i], width, col, grown[i], c.d.Links[i].Dash)
+		f.strokeLink(pen, routes[i], width, col, grown[i], c.d.Links[i].Dash)
 	}
 	if f.labels == nil {
 		f.labels = f.placeLabels(c.labelSizes(), f.left)
@@ -139,9 +146,35 @@ func (c *chart) drawLinks(p *ui.Painter, pal theme.Palette, f *fitted) {
 		hot, lit, _ := c.linkState(i)
 		lay := c.linkText(l.Label)
 		spot := f.labels[i]
+		spot.X, spot.Y = spot.X+shifts[i][0], spot.Y+shifts[i][1]
 		p.Fill(spot, pal.Shell.Alpha(show), 4)
 		p.Text(lay, spot.X+4, spot.Y, pal.Shell.Mix(pal.InkMuted.Mix(ReadableOn(pal.Accent, pal.Shell, 4.5), hot), max(lit, 0.45)).Alpha(show))
 	}
+}
+
+// offCenter 返回 now 的中心离 rest 的中心多远；换算坐标留下的浮点误差不算，到位后与成品逐像素一致。
+func offCenter(now, rest ui.Rect) [2]float32 {
+	const still = 0.05
+	a, b := now.Center(), rest.Center()
+	off := [2]float32{a.X - b.X, a.Y - b.Y}
+	if absf(off[0]) < still && absf(off[1]) < still {
+		return [2]float32{}
+	}
+	return off
+}
+
+// follow 返回两端各自挪开 from 与 to 之后的连线，中间的转折点按先后次序过渡。
+func (r route) follow(from, to [2]float32) route {
+	if len(r.pts) < 2 || from == to && from == [2]float32{} {
+		return r
+	}
+	pts := make([][2]float32, len(r.pts))
+	for i, pt := range r.pts {
+		k := float32(i) / float32(len(r.pts)-1)
+		pts[i] = [2]float32{pt[0] + theme.Lerp(from[0], to[0], k), pt[1] + theme.Lerp(from[1], to[1], k)}
+	}
+	r.pts = pts
+	return r
 }
 
 // strokeLink 画出连线的前 part 部分；画完整条时在末端加箭头。

@@ -229,3 +229,24 @@ func TestEvenlyFindsNarrowestBoxQuickly(t *testing.T) {
 		}
 	}
 }
+
+func TestLinksStayAttachedWhileBlocksMove(t *testing.T) {
+	rest := route{pts: [][2]float32{{10, 20}, {30, 60}, {50, 100}}}
+	if got := rest.follow([2]float32{}, [2]float32{}); &got.pts[0] != &rest.pts[0] {
+		t.Fatal("模块没动时应直接用排好的连线")
+	}
+	got := rest.follow([2]float32{-8, 4}, [2]float32{20, -30})
+	want := [][2]float32{{2, 24}, {36, 47}, {70, 70}}
+	for i := range want {
+		if got.pts[i] != want[i] {
+			t.Fatalf("第 %d 个点应随模块移到 %v，实际 %v", i, want[i], got.pts[i])
+		}
+	}
+	if rest.pts[0] != [2]float32{10, 20} {
+		t.Fatal("排好的连线不应被改动")
+	}
+	from := offCenter(ui.Rect{X: 12, Y: 5, W: 40, H: 20}, ui.Rect{X: 2, Y: 5, W: 40, H: 30})
+	if from != [2]float32{10, -5} {
+		t.Fatalf("中心偏移应为 (10,-5)，实际 %v", from)
+	}
+}

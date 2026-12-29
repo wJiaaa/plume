@@ -86,9 +86,9 @@ func NewDiagram(blocks []Block, links []RawLink) (Diagram, []string) {
 }
 
 // Unfold 处理还没写完的图：声明为时序图时，消息从上往下依次增加、位置不再变动，写出一条就能画一条；
-// 其他图要等连线都写完才能排版，先当作普通图。
+// 其他图要等连线都写完才能排版，先当作普通图。模块分成几组的多半是错标成时序图的架构图，写完就会改排法，途中也不按时序图画。
 func (d Diagram) Unfold(sequence bool) Diagram {
-	d.Sequence = sequence && len(d.Links) > 0 && len(d.Blocks) > 1
+	d.Sequence = sequence && len(d.Links) > 0 && len(d.Blocks) > 1 && len(d.groups()) < 2
 	return d
 }
 
