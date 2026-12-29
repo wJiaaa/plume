@@ -23,6 +23,7 @@ const engineObsFinishLimit = 10 * time.Second
 type pendingFileWrite struct {
 	snap    filechanges.PreWriteSnapshot
 	state   pluginapi.EngineFilePreImageState
+	diffOld string
 	unknown bool
 }
 
@@ -285,7 +286,7 @@ func (o *FileObserver) RecordFileWillWrite(ev pluginapi.EngineTurnEvent) {
 	if snap.Before != nil {
 		o.pendingPreBytes += int64(len(*snap.Before))
 	}
-	o.pendingFileWrites[key] = pendingFileWrite{snap: snap, state: ev.PreImageState}
+	o.pendingFileWrites[key] = pendingFileWrite{snap: snap, state: ev.PreImageState, diffOld: ev.DiffOld}
 }
 
 // RecordFileChanged 处理 v2.2 file_changed 事件，严格区分 missing/empty/present/deleted/unknown 五态；
@@ -382,8 +383,15 @@ func (o *FileObserver) recordEventChange(
 		}
 		return filechanges.CommitObservedToolWrite(o.fcMgr, o.sessionID, o.cwd, o.dataDir, pending.snap, o.lastAfterStatByPath)
 	}
+	effDiffOld := diffOld
+	if effDiffOld == "" && hasPending && !pending.unknown {
+		effDiffOld = pending.diffOld
+	}
 	if hasPending && !pending.unknown && state == "" {
-		return filechanges.CommitObservedToolWrite(o.fcMgr, o.sessionID, o.cwd, o.dataDir, pending.snap, o.lastAfterStatByPath)
+		if ref := filechanges.CommitObservedToolWrite(o.fcMgr, o.sessionID, o.cwd, o.dataDir, pending.snap, o.lastAfterStatByPath); ref != nil {
+			return ref
+		}
+		return RecordNonGitEngineDiffWithStats(o.fcMgr, o.sessionID, o.cwd, o.dataDir, rawPath, effDiffOld, diffNew, o.lastAfterStatByPath)
 	}
 	if warn := validateEngineSnapshotPath(o.cwd, o.dataDir, rawPath, canon); warn != "" {
 		return &llm.FileChangeRef{Warning: warn}
@@ -396,59 +404,77 @@ func (o *FileObserver) recordEventChange(
 	hasValidPendingSnap := hasPending && !pending.unknown && pending.snap.Warning == "" && pending.snap.CanonPath != ""
 	switch state {
 	case pluginapi.EngineFilePreImageMissing:
-		if hasValidPendingSnap {
-			after, warn := readVerifiedDiskContent(canon, "", false)
-			if warn != "" {
-				return &llm.FileChangeRef{Warning: warn}
-			}
-			return o.commitNonGitWrite(canon, statKey, nil, nil, after)
-		}
-		after, warn := readVerifiedAfter(canon, diffNew)
-		if warn != "" {
-			return &llm.FileChangeRef{Warning: warn}
-		}
-		return o.commitNonGitWrite(canon, statKey, nil, nil, after)
+		return o.recordMissingOrEmptyChange(canon, statKey, nil, nil, diffNew, hasValidPendingSnap)
 	case pluginapi.EngineFilePreImageEmpty:
-		if hasValidPendingSnap {
-			after, warn := readVerifiedDiskContent(canon, "", false)
-			if warn != "" {
-				return &llm.FileChangeRef{Warning: warn}
-			}
-			empty := ""
-			return o.commitNonGitWrite(canon, statKey, &empty, beforeStat, after)
-		}
-		after, warn := readVerifiedAfter(canon, diffNew)
-		if warn != "" {
-			return &llm.FileChangeRef{Warning: warn}
-		}
 		empty := ""
-		return o.commitNonGitWrite(canon, statKey, &empty, beforeStat, after)
+		return o.recordMissingOrEmptyChange(canon, statKey, &empty, beforeStat, diffNew, hasValidPendingSnap)
 	case pluginapi.EngineFilePreImageDeleted:
-		return o.recordDeletedOrEmptiedChange(canon, statKey, disp, diffOld, diffNew, beforeStat, pending, hasPending)
+		return o.recordDeletedOrEmptiedChange(canon, statKey, disp, effDiffOld, diffNew, beforeStat, pending, hasPending)
 	case pluginapi.EngineFilePreImagePresent:
-		// 已有宿主写前磁盘快照（≤ 2 MiB）时优先直接与当前磁盘核验提交，
-		// 避免 256 KiB Diff 截断或局部片段 Diff 反杀本可精确还原的有效快照。
-		if hasPending && !pending.unknown {
-			return filechanges.CommitObservedToolWrite(o.fcMgr, o.sessionID, o.cwd, o.dataDir, pending.snap, o.lastAfterStatByPath)
-		}
-		if diffOld == "" {
-			return &llm.FileChangeRef{Warning: fmt.Sprintf("%s 缺少写前内容，不支持自动快照撤回", disp)}
-		}
-		if warn := validateDiffText(diffOld); warn != "" {
-			return &llm.FileChangeRef{Warning: warn}
-		}
-		after, warn := readVerifiedAfter(canon, diffNew)
-		if warn != "" {
-			return &llm.FileChangeRef{Warning: warn}
-		}
-		oldCopy := diffOld
-		return o.commitNonGitWrite(canon, statKey, &oldCopy, beforeStat, after)
+		return o.recordPresentChange(canon, statKey, disp, effDiffOld, diffNew, pending, hasPending)
 	default:
 		if hasValidPendingSnap {
-			return filechanges.CommitObservedToolWrite(o.fcMgr, o.sessionID, o.cwd, o.dataDir, pending.snap, o.lastAfterStatByPath)
+			if ref := filechanges.CommitObservedToolWrite(o.fcMgr, o.sessionID, o.cwd, o.dataDir, pending.snap, o.lastAfterStatByPath); ref != nil {
+				return ref
+			}
 		}
-		return RecordNonGitEngineDiffWithStats(o.fcMgr, o.sessionID, o.cwd, o.dataDir, rawPath, diffOld, diffNew, o.lastAfterStatByPath)
+		return RecordNonGitEngineDiffWithStats(o.fcMgr, o.sessionID, o.cwd, o.dataDir, rawPath, effDiffOld, diffNew, o.lastAfterStatByPath)
 	}
+}
+
+func (o *FileObserver) recordMissingOrEmptyChange(
+	canon, statKey string,
+	before *string,
+	beforeStat *filechanges.FileIdentity,
+	diffNew string,
+	hasValidPendingSnap bool,
+) *llm.FileChangeRef {
+	if hasValidPendingSnap {
+		after, warn := readVerifiedDiskContent(canon, "", false)
+		if warn != "" {
+			return &llm.FileChangeRef{Warning: warn}
+		}
+		return o.commitNonGitWrite(canon, statKey, before, beforeStat, after)
+	}
+	after, warn := readVerifiedAfter(canon, diffNew)
+	if warn != "" {
+		return &llm.FileChangeRef{Warning: warn}
+	}
+	return o.commitNonGitWrite(canon, statKey, before, beforeStat, after)
+}
+
+func (o *FileObserver) recordPresentChange(
+	canon, statKey, disp, diffOld, diffNew string,
+	pending pendingFileWrite, hasPending bool,
+) *llm.FileChangeRef {
+	// 已有宿主写前磁盘快照（≤ 2 MiB）时优先直接与当前磁盘核验提交，
+	// 避免 256 KiB Diff 截断或局部片段 Diff 反杀本可精确还原的有效快照；
+	// 仅当写前事件晚于写盘到达导致 CommitObservedToolWrite 判无变化返回 nil 时，才按严格校验回落至插件 DiffOld。
+	hasUsablePending := hasPending && !pending.unknown
+	if hasUsablePending {
+		if ref := filechanges.CommitObservedToolWrite(o.fcMgr, o.sessionID, o.cwd, o.dataDir, pending.snap, o.lastAfterStatByPath); ref != nil {
+			return ref
+		}
+		if diffOld == "" || (diffNew != "" && diffOld == diffNew) {
+			return nil
+		}
+	}
+	if diffOld == "" {
+		return &llm.FileChangeRef{Warning: fmt.Sprintf("%s 缺少写前内容，不支持自动快照撤回", disp)}
+	}
+	if warn := validateDiffText(diffOld); warn != "" {
+		return &llm.FileChangeRef{Warning: warn}
+	}
+	after, warn := readVerifiedAfter(canon, diffNew)
+	if warn != "" {
+		return &llm.FileChangeRef{Warning: warn}
+	}
+	if diffOld == after {
+		return nil
+	}
+	// 因为回落路径说明 pending.snap 未能反映真实写前态，所以仅复用链上 lastAfterStatByPath 作为 beforeStat，避免污染连续撤回校验。
+	oldCopy := diffOld
+	return o.commitNonGitWrite(canon, statKey, &oldCopy, o.lastAfterStatByPath[statKey], after)
 }
 
 func (o *FileObserver) recordDeletedOrEmptiedChange(
@@ -458,7 +484,8 @@ func (o *FileObserver) recordDeletedOrEmptiedChange(
 ) *llm.FileChangeRef {
 	var beforePtr *string
 	switch {
-	case hasPending && !pending.unknown && pending.snap.Before != nil:
+	// 文件被清空后再收到 file_will_write 时 pending.snap.Before 会读到空串；此时若插件提供了非空 diffOld，优先回落到 diffOld。
+	case hasPending && !pending.unknown && pending.snap.Before != nil && (*pending.snap.Before != "" || diffOld == ""):
 		cp := *pending.snap.Before
 		beforePtr = &cp
 	case diffOld != "":
@@ -467,6 +494,7 @@ func (o *FileObserver) recordDeletedOrEmptiedChange(
 		}
 		cp := diffOld
 		beforePtr = &cp
+		beforeStat = o.lastAfterStatByPath[statKey]
 	case hasPending && !pending.unknown && pending.state == pluginapi.EngineFilePreImageEmpty:
 		empty := ""
 		beforePtr = &empty

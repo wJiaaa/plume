@@ -286,3 +286,175 @@ func TestTurnAccInterruptedHalfJSONToolDeltaPersistsAtomically(t *testing.T) {
 		t.Fatalf("expected paired interrupted tool_result, got %+v", recs[1].Message.Content)
 	}
 }
+
+func TestFileObserverV22PreWriteRaceFallbackToDiffOld(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("present_raced_will_write_falls_back_to_file_changed_diff_old_and_chains_undo", func(t *testing.T) {
+		ws, dataDir := t.TempDir(), t.TempDir()
+		target := filepath.Join(ws, "raced.txt")
+		if err := os.WriteFile(target, []byte("v1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fcMgr := filechanges.NewManager(dataDir)
+		obs, err := BeginFileObservation(ctx, fcMgr, agent.TurnRequest{
+			SessionID: "s-race-present", Scope: workspace.Scope{CWD: ws, DataDir: dataDir},
+		}, false, dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer obs.Close()
+
+		// 第一次写入已落盘，宿主才收到 file_will_write（读盘读到 v2），随后 file_changed 携带完整 DiffOld/DiffNew。
+		if err := os.WriteFile(target, []byte("v2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		obs.RecordFileWillWrite(pluginapi.EngineTurnEvent{
+			Kind: "file_will_write", ToolCallID: "tc-1", DiffPath: "raced.txt",
+			PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+		obs.RecordFileChanged(pluginapi.EngineTurnEvent{
+			Kind: "file_changed", ToolCallID: "tc-1", DiffPath: "raced.txt",
+			DiffOld: "v1\n", DiffNew: "v2\n", PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+
+		// 第二次连续写入同样竞态晚到：验证 beforeStat 走链上 lastAfterStatByPath，连续撤回不报交错冲突。
+		if err := os.WriteFile(target, []byte("v3\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		obs.RecordFileWillWrite(pluginapi.EngineTurnEvent{
+			Kind: "file_will_write", ToolCallID: "tc-2", DiffPath: "raced.txt",
+			PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+		obs.RecordFileChanged(pluginapi.EngineTurnEvent{
+			Kind: "file_changed", ToolCallID: "tc-2", DiffPath: "raced.txt",
+			DiffOld: "v2\n", DiffNew: "v3\n", PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+
+		ref := obs.Finish(ctx)
+		obs.Close()
+		if ref == nil || len(ref.IDs) != 2 || ref.Warning != "" {
+			t.Fatalf("expected 2 recovered snapshots without warning, got %+v", ref)
+		}
+		if _, err := fcMgr.UndoFiles("s-race-present", ws, ref.IDs, nil); err != nil {
+			t.Fatalf("chained UndoFiles failed: %v", err)
+		}
+		if got, err := os.ReadFile(target); err != nil || string(got) != "v1\n" {
+			t.Fatalf("chained undo must restore v1, got=%q err=%v", string(got), err)
+		}
+	})
+
+	t.Run("will_write_diff_old_recovers_when_file_changed_omits_diff_old", func(t *testing.T) {
+		ws, dataDir := t.TempDir(), t.TempDir()
+		target := filepath.Join(ws, "pi_style.txt")
+		if err := os.WriteFile(target, []byte("after-pi\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fcMgr := filechanges.NewManager(dataDir)
+		obs, err := BeginFileObservation(ctx, fcMgr, agent.TurnRequest{
+			SessionID: "s-race-pi", Scope: workspace.Scope{CWD: ws, DataDir: dataDir},
+		}, false, dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer obs.Close()
+
+		obs.RecordFileWillWrite(pluginapi.EngineTurnEvent{
+			Kind: "file_will_write", ToolCallID: "tc-pi", DiffPath: "pi_style.txt",
+			DiffOld: "before-pi\n", PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+		obs.RecordFileChanged(pluginapi.EngineTurnEvent{
+			Kind: "file_changed", ToolCallID: "tc-pi", DiffPath: "pi_style.txt",
+			DiffNew: "after-pi\n", PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+		ref := obs.Finish(ctx)
+		obs.Close()
+		if ref == nil || len(ref.IDs) != 1 || ref.Warning != "" {
+			t.Fatalf("expected 1 snapshot recovered from file_will_write.DiffOld, got %+v", ref)
+		}
+		if _, err := fcMgr.UndoFiles("s-race-pi", ws, ref.IDs, nil); err != nil {
+			t.Fatalf("UndoFiles failed: %v", err)
+		}
+		if got, err := os.ReadFile(target); err != nil || string(got) != "before-pi\n" {
+			t.Fatalf("undo must restore before-pi, got=%q err=%v", string(got), err)
+		}
+	})
+
+	t.Run("emptied_raced_will_write_falls_back_to_diff_old", func(t *testing.T) {
+		ws, dataDir := t.TempDir(), t.TempDir()
+		target := filepath.Join(ws, "emptied.txt")
+		if err := os.WriteFile(target, []byte(""), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fcMgr := filechanges.NewManager(dataDir)
+		obs, err := BeginFileObservation(ctx, fcMgr, agent.TurnRequest{
+			SessionID: "s-race-empty", Scope: workspace.Scope{CWD: ws, DataDir: dataDir},
+		}, false, dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer obs.Close()
+
+		obs.RecordFileWillWrite(pluginapi.EngineTurnEvent{
+			Kind: "file_will_write", ToolCallID: "tc-empty", DiffPath: "emptied.txt",
+			PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+		obs.RecordFileChanged(pluginapi.EngineTurnEvent{
+			Kind: "file_changed", ToolCallID: "tc-empty", DiffPath: "emptied.txt",
+			DiffOld: "original-before-empty\n", PreImageState: pluginapi.EngineFilePreImageDeleted,
+		})
+		ref := obs.Finish(ctx)
+		obs.Close()
+		if ref == nil || len(ref.IDs) != 1 || ref.Warning != "" {
+			t.Fatalf("expected 1 snapshot for raced emptied file, got %+v", ref)
+		}
+		if _, err := fcMgr.UndoFiles("s-race-empty", ws, ref.IDs, nil); err != nil {
+			t.Fatalf("UndoFiles failed: %v", err)
+		}
+		if got, err := os.ReadFile(target); err != nil || string(got) != "original-before-empty\n" {
+			t.Fatalf("undo must restore original content, got=%q err=%v", string(got), err)
+		}
+	})
+
+	t.Run("raced_partial_hunk_rejected_and_noop_ignored", func(t *testing.T) {
+		ws, dataDir := t.TempDir(), t.TempDir()
+		partial := filepath.Join(ws, "partial.txt")
+		noop := filepath.Join(ws, "noop.txt")
+		if err := os.WriteFile(partial, []byte("header\nline-new\nfooter\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(noop, []byte("same\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fcMgr := filechanges.NewManager(dataDir)
+		obs, err := BeginFileObservation(ctx, fcMgr, agent.TurnRequest{
+			SessionID: "s-race-guard", Scope: workspace.Scope{CWD: ws, DataDir: dataDir},
+		}, false, dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer obs.Close()
+
+		obs.RecordFileWillWrite(pluginapi.EngineTurnEvent{
+			Kind: "file_will_write", ToolCallID: "tc-partial", DiffPath: "partial.txt",
+			PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+		obs.RecordFileChanged(pluginapi.EngineTurnEvent{
+			Kind: "file_changed", ToolCallID: "tc-partial", DiffPath: "partial.txt",
+			DiffOld: "line-old", DiffNew: "line-new", PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+		obs.RecordFileWillWrite(pluginapi.EngineTurnEvent{
+			Kind: "file_will_write", ToolCallID: "tc-noop", DiffPath: "noop.txt",
+			PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+		obs.RecordFileChanged(pluginapi.EngineTurnEvent{
+			Kind: "file_changed", ToolCallID: "tc-noop", DiffPath: "noop.txt",
+			DiffOld: "same\n", DiffNew: "same\n", PreImageState: pluginapi.EngineFilePreImagePresent,
+		})
+		ref := obs.Finish(ctx)
+		obs.Close()
+		if ref == nil || len(ref.IDs) != 0 || !strings.Contains(ref.Warning, "不符") {
+			t.Fatalf("raced partial hunk must warn with 0 snapshots and noop must not record, got %+v", ref)
+		}
+	})
+}
