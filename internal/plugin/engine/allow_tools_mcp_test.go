@@ -253,7 +253,7 @@ func postEngineMCP(t *testing.T, srv pluginapi.EngineMCPServer, body map[string]
 }
 
 func TestExternalEnginePlanUnlockAndAllowToolsInteraction(t *testing.T) {
-	t.Run("same-turn Plan unlock permits write tool in allowTools while keeping excluded write tool blocked", func(t *testing.T) {
+	t.Run("planning round stays read-only after submit_plan and writable continuation enforces allowTools", func(t *testing.T) {
 		reg := agent.NewRegistry()
 		reg.RegisterTool(&engineAllowStubTool{name: "alpha_read", readOnly: true})
 		reg.RegisterTool(&engineAllowStubTool{
@@ -290,16 +290,34 @@ func TestExternalEnginePlanUnlockAndAllowToolsInteraction(t *testing.T) {
 				t.Fatalf("expected 1 bound MCP server, got %d", len(req.MCPServers))
 			}
 			mcpEP := req.MCPServers[0]
-			// 仅在第一轮 Plan 只读回合内测试同回合解锁；若进入自动可写续跑回合则直接收尾。
 			if req.Continue {
+				// 第二轮可写续跑回合：allowTools 放行的 allowed_write 开放可执行；excluded_write 仍被阻断。
+				rpcErr, _, contTools := postEngineMCP(t, mcpEP, map[string]any{"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
+				if rpcErr || !slices.Contains(contTools, "allowed_write") || slices.Contains(contTools, "excluded_write") {
+					t.Fatalf("continuation tools/list must expose allowed_write and exclude excluded_write, got err=%v tools=%v", rpcErr, contTools)
+				}
+				rpcErr, callErr, _ := postEngineMCP(t, mcpEP, map[string]any{
+					"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+					"params": map[string]any{"name": "allowed_write", "arguments": map[string]any{}},
+				})
+				if rpcErr || callErr {
+					t.Fatalf("allowed_write in allowTools must succeed in continuation round: rpcErr=%v callErr=%v", rpcErr, callErr)
+				}
+				rpcErr, callErr, _ = postEngineMCP(t, mcpEP, map[string]any{
+					"jsonrpc": "2.0", "id": 12, "method": "tools/call",
+					"params": map[string]any{"name": "excluded_write", "arguments": map[string]any{}},
+				})
+				if !rpcErr && !callErr {
+					t.Fatal("excluded_write outside allowTools must remain blocked in continuation round")
+				}
 				onEvent(pluginapi.EngineTurnEvent{Kind: "text", Text: "continued"})
 				return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 			}
 
-			// 1. 批准 Plan 前：受 effReadOnly 动态保护，tools/list 不含写工具，调用 allowed_write 被拒。
+			// 1. 规划回合批准 Plan 前：受 effReadOnly 保护，tools/list 不含写工具，调用 allowed_write 被拒。
 			rpcErr, _, beforeTools := postEngineMCP(t, mcpEP, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 			if rpcErr || slices.Contains(beforeTools, "allowed_write") || slices.Contains(beforeTools, "excluded_write") {
-				t.Fatalf("pre-unlock tools/list must hide write tools, got err=%v tools=%v", rpcErr, beforeTools)
+				t.Fatalf("pre-approval tools/list must hide write tools, got err=%v tools=%v", rpcErr, beforeTools)
 			}
 			rpcErr, callErr, _ := postEngineMCP(t, mcpEP, map[string]any{
 				"jsonrpc": "2.0", "id": 2, "method": "tools/call",
@@ -309,7 +327,7 @@ func TestExternalEnginePlanUnlockAndAllowToolsInteraction(t *testing.T) {
 				t.Fatal("allowed_write must stay blocked before submit_plan approval")
 			}
 
-			// 2. 同回合调用 submit_plan 触发 Plan 动态解锁。
+			// 2. 规划回合调用 submit_plan 触发同会话批准。
 			rpcErr, callErr, _ = postEngineMCP(t, mcpEP, map[string]any{
 				"jsonrpc": "2.0", "id": 3, "method": "tools/call",
 				"params": map[string]any{"name": "submit_plan", "arguments": map[string]any{}},
@@ -318,24 +336,17 @@ func TestExternalEnginePlanUnlockAndAllowToolsInteraction(t *testing.T) {
 				t.Fatalf("submit_plan failed: rpcErr=%v callErr=%v", rpcErr, callErr)
 			}
 
-			// 3. Plan 解锁后：allowTools 放行的 allowed_write 立即解锁可执行；allowTools 排除的 excluded_write 仍被阻断。
+			// 3. 仍在规划回合内（尚未进入可写续跑与 FileObserver）：写工具必须继续隐藏并被拒。
 			rpcErr, _, afterTools := postEngineMCP(t, mcpEP, map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
-			if rpcErr || !slices.Contains(afterTools, "allowed_write") || slices.Contains(afterTools, "excluded_write") {
-				t.Fatalf("post-unlock tools/list must expose allowed_write and exclude excluded_write, got err=%v tools=%v", rpcErr, afterTools)
+			if rpcErr || slices.Contains(afterTools, "allowed_write") || slices.Contains(afterTools, "excluded_write") {
+				t.Fatalf("planning round must keep write tools hidden until continuation round, got err=%v tools=%v", rpcErr, afterTools)
 			}
 			rpcErr, callErr, _ = postEngineMCP(t, mcpEP, map[string]any{
 				"jsonrpc": "2.0", "id": 5, "method": "tools/call",
 				"params": map[string]any{"name": "allowed_write", "arguments": map[string]any{}},
 			})
-			if rpcErr || callErr {
-				t.Fatalf("allowed_write in allowTools must succeed after same-turn Plan unlock: rpcErr=%v callErr=%v", rpcErr, callErr)
-			}
-			rpcErr, callErr, _ = postEngineMCP(t, mcpEP, map[string]any{
-				"jsonrpc": "2.0", "id": 6, "method": "tools/call",
-				"params": map[string]any{"name": "excluded_write", "arguments": map[string]any{}},
-			})
 			if !rpcErr && !callErr {
-				t.Fatal("excluded_write outside allowTools must remain blocked even after Plan unlock")
+				t.Fatal("allowed_write must remain blocked during planning round before continuation rebind")
 			}
 
 			onEvent(pluginapi.EngineTurnEvent{Kind: "text", Text: "plan-ok"})
@@ -368,8 +379,11 @@ func TestExternalEnginePlanUnlockAndAllowToolsInteraction(t *testing.T) {
 		if sawTurnIDs[1] == "" || sawTurnIDs[1] == "turn-plan-99" {
 			t.Fatalf("expected fresh non-empty continuation TurnID in round 2, got %q", sawTurnIDs[1])
 		}
-		if !slices.Contains(sawToolNamesByRound[0], "allowed_write") {
-			t.Fatalf("Plan mode allowTools baseline must include post-unlock write candidate, got %v", sawToolNamesByRound[0])
+		if slices.Contains(sawToolNamesByRound[0], "allowed_write") {
+			t.Fatalf("planning round baseline must stay strictly read-only without write tools, got %v", sawToolNamesByRound[0])
+		}
+		if !slices.Contains(sawToolNamesByRound[1], "allowed_write") {
+			t.Fatalf("writable continuation round baseline must include allowed_write, got %v", sawToolNamesByRound[1])
 		}
 	})
 

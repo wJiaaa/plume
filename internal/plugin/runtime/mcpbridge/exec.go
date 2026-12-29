@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync/atomic"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/guard"
@@ -22,13 +21,10 @@ type activeTurn struct {
 	initialEffReadOnly bool
 	planMode           bool
 	unattended         bool
-	// planUnlocked 与 planAutoPerm 由 OnPlanApproved 原子置位，避免多协程并发改写共享 *agent.ToolContext。
-	planUnlocked    atomic.Bool
-	planAutoPerm    atomic.Bool
-	nativeTools     []string
-	allowedTools    map[string]struct{}
-	hasAllowedTools bool
-	toolGens        map[string]uint64
+	nativeTools        []string
+	allowedTools       map[string]struct{}
+	hasAllowedTools    bool
+	toolGens           map[string]uint64
 	// toolCtx 是 BindTurn 时冻结的只读模板副本，发布后绝不原地改写其字段。
 	toolCtx     *agent.ToolContext
 	toolSession *ToolSession
@@ -45,9 +41,6 @@ func (t *activeTurn) syncToolCodec(defs []llm.ToolDefinition) *llm.ToolNameCodec
 
 func (t *activeTurn) effectiveReadOnly() bool {
 	if t == nil {
-		return false
-	}
-	if t.planUnlocked.Load() {
 		return false
 	}
 	return t.initialEffReadOnly

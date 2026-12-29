@@ -368,11 +368,10 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	// 使回合级 allowTools 交集收紧在 tools/list、tools/call、工具名称编解码与系统提示词中严格保持单一事实源。
 	var hostToolNames []string
 	if e.Capabilities().MCPBridge && k != nil && k.Registry() != nil {
-		allowToolsBaselineReadOnly := effReadOnly && !planMode
 		hostDefs := mcpbridge.CollectAllowedToolsWithOptions(k.Registry(), req.SessionID, mcpbridge.ToolFilterOptions{
 			Base:        k.SessionToolFilter(),
 			IsTopLevel:  isTopLevel,
-			ReadOnly:    allowToolsBaselineReadOnly,
+			ReadOnly:    effReadOnly,
 			PlanMode:    planMode,
 			NativeTools: e.cfg.NativeTools,
 		})

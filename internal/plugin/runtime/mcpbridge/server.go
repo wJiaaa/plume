@@ -176,8 +176,8 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	}
 	turnCtx, turnCancel := context.WithCancel(context.Background())
 	prev := route.active
-	// 冻结只读 activeTurn 与内部 ToolContext 模板副本；同会话批准 Plan 时仅通过 atomic.Bool 切换解锁态，
-	// 彻底消除并发 HTTP 请求及 capimpl 共享 *agent.ToolContext 的数据竞态。
+	// 冻结只读 activeTurn 与内部 ToolContext 模板副本；规划回合内即便同会话批准 Plan 也不原地解锁写工具，
+	// 写权限与 FileObserver 由上层引擎收敛本回合后开启可写续跑回合统一重绑。
 	toolGens := make(map[string]uint64, len(defs))
 	if reg != nil {
 		for _, d := range defs {
@@ -213,17 +213,6 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 		tcSnap := *b.ToolCtx
 		if b.ReadOnly {
 			tcSnap.EffectiveReadOnly = true
-		}
-		prevApproved := tcSnap.OnPlanApproved
-		allowAutoUpgrade := !tcSnap.PermissionTightened && !tcSnap.DisableStandingGrants
-		tcSnap.OnPlanApproved = func(enableAuto bool) {
-			nextActive.planUnlocked.Store(true)
-			if enableAuto && allowAutoUpgrade {
-				nextActive.planAutoPerm.Store(true)
-			}
-			if prevApproved != nil {
-				prevApproved(enableAuto)
-			}
 		}
 		nextActive.toolCtx = &tcSnap
 	}
