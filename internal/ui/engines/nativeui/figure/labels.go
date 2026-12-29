@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -97,9 +98,8 @@ func (c *canvas) layoutLabel(text string, size float32, weight s.Weight) labelLa
 	return out
 }
 
-// paintLabel 绘制一段标注；backed 为真时先垫一层底色，避免压在线条上看不清。图形画到一半时名称才开始淡入。
-func (c *canvas) paintLabel(lay labelLayout, x, y float32, col s.Color, backed bool) {
-	show := max(0, 1-2*c.rest)
+// paintLabel 绘制一段标注；show 为显示程度，backed 为真时先垫一层底色，避免压在线条上看不清。
+func (c *canvas) paintLabel(lay labelLayout, x, y float32, col s.Color, show float32, backed bool) {
 	if show <= 0 {
 		return
 	}
@@ -113,9 +113,9 @@ func (c *canvas) paintLabel(lay labelLayout, x, y float32, col s.Color, backed b
 	}
 }
 
-func (c *canvas) queueLabel(lay labelLayout, col s.Color, spots [][2]float32) {
+func (c *canvas) queueLabel(lay labelLayout, col s.Color, anchor [2]float32, spots [][2]float32) {
 	if len(lay.runs) > 0 && len(spots) > 0 {
-		c.labels = append(c.labels, queuedLabel{lay: lay, col: col, spots: spots})
+		c.labels = append(c.labels, queuedLabel{lay: lay, col: col, anchor: anchor, spots: spots})
 	}
 }
 
@@ -158,59 +158,165 @@ func (c *canvas) flushLabels() {
 			ticks = append(ticks, ui.Rect{X: l.spots[0][0], Y: l.spots[0][1], W: l.lay.w, H: l.lay.h})
 		}
 	}
+	at, show := make([]ui.Rect, len(c.labels)), make([]float32, len(c.labels))
 	for _, tick := range []bool{false, true} {
-		for _, l := range c.labels {
+		for i, l := range c.labels {
 			if l.tick == tick {
-				c.placeLabel(l, ticks)
+				at[i], show[i] = c.placeLabel(l, ticks)
+			}
+		}
+	}
+	for _, tick := range []bool{true, false} { // 刻度画在下面，淡出途中不会盖住经过它的名称
+		for i, l := range c.labels {
+			if l.tick == tick {
+				c.paintLabel(l.lay, at[i].X, at[i].Y, l.col, show[i]*max(0, 1-2*l.rest), true) // 图形画到一半时名称才开始淡入
 			}
 		}
 	}
 	c.labels = nil
 }
 
-func (c *canvas) placeLabel(l queuedLabel, ticks []ui.Rect) {
-	best, bestCost := ui.Rect{}, float32(math.MaxFloat32)
-	for rank, spot := range l.spots {
-		r := ui.Rect{X: spot[0], Y: spot[1], W: l.lay.w, H: l.lay.h}
-		if !l.tick {
-			r = c.clampLabel(r)
-		}
-		cost := float32(rank) + (absf(r.X-spot[0])+absf(r.Y-spot[1]))*0.5
-		for _, t := range c.taken {
-			cost += overlapArea(r, t) * 4
-		}
-		for _, o := range c.obstacles {
-			if !l.free || !o.hollow {
-				cost += overlapArea(r, o.rect)
-			}
-		}
-		for _, pt := range c.traces {
-			if pt[0] >= r.X-2 && pt[0] <= r.X+r.W+2 && pt[1] >= r.Y && pt[1] <= r.Y+r.H {
-				cost += 12
-			}
-		}
-		if !l.tick {
-			for _, t := range ticks {
-				cost += overlapArea(r, t) * 0.4
-			}
-		}
-		if cost < bestCost {
-			best, bestCost = r, cost
+// placeLabel 为一个标注选定位置，返回此刻画在哪里、显示多少。
+func (c *canvas) placeLabel(l queuedLabel, ticks []ui.Rect) (ui.Rect, float32) {
+	pick, least := 0, float32(math.MaxFloat32)
+	for i := range l.spots {
+		if cost := c.spotCost(l, i, ticks); cost < least {
+			pick, least = i, cost
 		}
 	}
-	if l.tick && slices.ContainsFunc(c.taken, func(t ui.Rect) bool { return overlapArea(best, t) > 4 }) {
-		return
+	stay := c.seats.stay(l)
+	if stay >= 0 && (l.tick && c.seats.steady || c.spotCost(l, stay, ticks) <= least+stayMargin) {
+		pick = stay
 	}
-	c.taken = append(c.taken, best)
-	if l.owner > 0 {
+	at, show := c.spotRect(l, pick), float32(1)
+	if l.tick && (slices.ContainsFunc(c.taken, func(t ui.Rect) bool { return overlapArea(at, t) > 4 }) ||
+		slices.ContainsFunc(c.obstacles, func(o obstacle) bool { return o.dot && overlapArea(at, o.rect) > 4 })) {
+		show = 0
+	} else {
+		c.taken = append(c.taken, at)
+	}
+	if l.owner > 0 && c.flow.arriving() {
 		// 后来的图形会让先放好的名称换位置，生成过程中要滑过去而不是跳过去。
-		dx, dy := float64(best.X-c.clip.X), float64(best.Y-c.clip.Y)
-		best.X = c.clip.X + float32(c.flow.Steer(labelX, l.owner, dx, dx))
-		best.Y = c.clip.Y + float32(c.flow.Steer(labelY, l.owner, dy, dy))
+		dx, dy := float64(at.X-c.clip.X), float64(at.Y-c.clip.Y)
+		c.seats.sit(l, pick, [2]float32{}, show, true)
+		at.X = c.clip.X + float32(c.flow.Steer(labelX, l.owner, dx, dx))
+		at.Y = c.clip.Y + float32(c.flow.Steer(labelY, l.owner, dy, dy))
+		return at, show
 	}
-	c.rest = l.rest
-	c.paintLabel(l.lay, best.X, best.Y, l.col, true)
-	c.rest = 0
+	var from [2]float32
+	if stay >= 0 {
+		old := c.spotRect(l, stay)
+		from = [2]float32{old.X - at.X, old.Y - at.Y}
+	}
+	off, show := c.seats.sit(l, pick, from, show, c.reduced)
+	at.X, at.Y = at.X+off[0], at.Y+off[1]
+	return at, show
+}
+
+// spotRect 是标注放在第 i 个候选位置时占的区域。
+func (c *canvas) spotRect(l queuedLabel, i int) ui.Rect {
+	r := ui.Rect{X: l.spots[i][0], Y: l.spots[i][1], W: l.lay.w, H: l.lay.h}
+	if l.tick {
+		return r
+	}
+	return c.clampLabel(r)
+}
+
+// spotCost 评估第 i 个候选位置有多挤：越靠后越不理想，压住文字、物体和线条都要加价。
+func (c *canvas) spotCost(l queuedLabel, i int, ticks []ui.Rect) float32 {
+	r := c.spotRect(l, i)
+	cost := float32(i) + (absf(r.X-l.spots[i][0])+absf(r.Y-l.spots[i][1]))*0.5
+	for _, t := range c.taken {
+		cost += overlapArea(r, t) * 4
+	}
+	for _, o := range c.obstacles {
+		if !l.free || !o.hollow {
+			cost += overlapArea(r, o.rect)
+		}
+	}
+	for _, pt := range c.traces {
+		if pt[0] >= r.X-2 && pt[0] <= r.X+r.W+2 && pt[1] >= r.Y && pt[1] <= r.Y+r.H {
+			cost += 12
+		}
+	}
+	if !l.tick {
+		for _, t := range ticks {
+			cost += overlapArea(r, t) * 0.4
+		}
+	}
+	return cost
+}
+
+const stayMargin = float32(300) // 别处要比原位空出这么多才换过去；再低就会在两处之间来回换
+
+// seats 记住各标注停在哪里。拖动和播放时图形每帧都在动，标注要贴着自己的图形走：原来的位置还过得去就不换；非换不可时，挪一点就滑过去，挪得远就在新位置淡入。
+// 空指针表示不记，每次都取最空的位置。
+type seats struct {
+	held   map[string]*seat
+	last   time.Time
+	turn   int
+	steady bool // 图形正在连着变化：刻度留在原位，不给经过的线条让来让去
+	moving bool
+}
+
+type seat struct {
+	off  [2]float32 // 所选候选位置相对图形的偏移
+	x, y spring     // 画出的位置离所选位置还有多远
+	show spring
+	turn int
+}
+
+// begin 开始新的一帧：推进还没滑到位的标注，忘掉上一帧没出现的。
+func (m *seats) begin(now time.Time) {
+	dt := min(0.05, max(0, now.Sub(m.last).Seconds()))
+	m.last, m.moving = now, false
+	for key, at := range m.held {
+		if at.turn < m.turn {
+			delete(m.held, key)
+			continue
+		}
+		for _, v := range []*spring{&at.x, &at.y, &at.show} {
+			v.step(dt)
+		}
+	}
+	m.turn++
+}
+
+// stay 返回与上一帧所停位置对应的候选序号：候选的先后次序会随图形转动而变，因此按离图形的偏移认；没有记录时为 -1。
+func (m *seats) stay(l queuedLabel) int {
+	if m == nil || m.held[l.key] == nil {
+		return -1
+	}
+	was, best, gap := m.held[l.key].off, -1, float32(math.MaxFloat32)
+	for i, spot := range l.spots {
+		if d := distance(was, [2]float32{spot[0] - l.anchor[0], spot[1] - l.anchor[1]}); d < gap {
+			best, gap = i, d
+		}
+	}
+	return best
+}
+
+// sit 记下标注停在第 i 个候选位置，返回此刻画出的位置离它多远、显示多少；from 是原位置离它多远，atOnce 为真时直接到位。
+func (m *seats) sit(l queuedLabel, i int, from [2]float32, show float32, atOnce bool) ([2]float32, float32) {
+	if m == nil || l.key == "" {
+		return [2]float32{}, show
+	}
+	at := m.held[l.key]
+	if at == nil || atOnce {
+		at = &seat{show: resting(float64(show))}
+		m.held[l.key] = at
+	}
+	at.off, at.turn = [2]float32{l.spots[i][0] - l.anchor[0], l.spots[i][1] - l.anchor[1]}, m.turn
+	if distance(from, [2]float32{}) > l.lay.h { // 换到远处时在新位置淡入，滑过去会从别的名称上经过
+		at.x, at.y, at.show, from = spring{}, spring{}, spring{}, [2]float32{}
+	}
+	at.x.at, at.y.at, at.show.to = at.x.at+float64(from[0]), at.y.at+float64(from[1]), float64(show)
+	if math.Abs(at.x.at)+math.Abs(at.y.at) < 0.2 && math.Abs(at.show.at-at.show.to) < 0.01 {
+		at.x, at.y, at.show = spring{}, spring{}, resting(at.show.to)
+	} else {
+		m.moving = true
+	}
+	return [2]float32{float32(at.x.at), float32(at.y.at)}, float32(max(0, min(1, at.show.at)))
 }
 
 func (c *canvas) clampLabel(r ui.Rect) ui.Rect {
@@ -269,7 +375,7 @@ func (c *canvas) labelCurve(sh Shape, dom Range, _ s.Color) {
 		spots = append(spots, over, under)
 	}
 	if len(spots) > 0 {
-		c.queueLabel(lay, c.ink(sh.Color, 4.5), spots)
+		c.queueLabel(lay, c.ink(sh.Color, 4.5), [2]float32{}, spots)
 	}
 }
 
@@ -307,5 +413,5 @@ func (c *canvas) labelSegment(sh Shape) {
 			spots = append(spots, [2]float32{tipX - lay.w/2, tipY - lay.h/2})
 		}
 	}
-	c.queueLabel(lay, c.ink(sh.Color, 4.5), spots)
+	c.queueLabel(lay, c.ink(sh.Color, 4.5), [2]float32{(x0 + x1) / 2, (y0 + y1) / 2}, spots)
 }

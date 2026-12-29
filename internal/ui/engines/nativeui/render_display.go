@@ -107,7 +107,8 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	lblFn := func() string { return propString(readNode().Props, "label", "title") }
 	textFn := func() statText { return statTextOf(readNode().Props) }
-	valFn := func() string { return minusSign(textFn().value) }
+	var places figure.Decimals
+	valFn := func() string { return minusSign(places.Hold(textFn().value)) }
 	deltaFn := func() string { return textFn().note }
 
 	box := ui.Column().Key(r.nodeKey(n, "stat")).Style(s.MinWidth(0), s.Gap(theme.Space2))
@@ -123,11 +124,13 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 	default:
 		box.Style(s.Width(s.Fill))
 	}
+	longest := float32(0) // 只增不减，拖动时字号不来回跳
 	fontFn := func() float32 {
 		if fit != nil {
 			return fit().font
 		}
-		return soloStatFont(textEms(valFn()), 320)
+		longest = max(longest, textEms(valFn()))
+		return soloStatFont(longest, 320)
 	}
 	r.applyEnter(box, n)
 	box.Children(func() {
@@ -140,10 +143,18 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 		})
 		ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6), s.Wrap(true), s.MinWidth(0)).Children(func() {
 			ui.DynamicOn(fontFn, func(size float32) {
+				c, font := ui.Current(), []s.Attr{s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum")}
+				face, widest := s.Of(append([]s.Attr{s.FontSize(size)}, font...)...), float32(0)
 				figure.Morph(figure.MorphSpec{
 					Key: r.nodeKey(n, "stat-value"), Text: valFn, Size: size, Ink: func(cur theme.Palette) s.Color { return cur.Ink },
-					Font: []s.Attr{s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum")}, Still: r.unfinished, Selectable: true,
-				})
+					Font: font, Still: r.still, Selectable: true,
+				}).Style(s.MinWidth(func() float32 {
+					if deltaFn() == "" {
+						return 0
+					}
+					widest = max(widest, c.ShapeText(valFn(), face, 0).Width) // 只增不减，位数变化时旁边的变化量不跟着移位
+					return widest
+				}))
 			})
 			colFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
 				text := textFn()
@@ -356,6 +367,8 @@ func (r *renderCtx) renderProgress(n *ResolvedNode) {
 	curTone := ui.Untrack(toneFn)
 	animGen := 0
 	var bar ui.Element
+	var pace figure.Pace
+	c := ui.Current()
 
 	firstPS := true
 	ui.Watch(targetFn, func(next, _ progressState) {
@@ -365,7 +378,7 @@ func (r *renderCtx) renderProgress(n *ResolvedNode) {
 		}
 		animGen++
 		gen := animGen
-		if ui.Untrack(isReduced) || next == curPS {
+		if pace.Rapid(c.Now()) || ui.Untrack(r.still) || ui.Untrack(isReduced) || next == curPS {
 			curPS = next
 			if bar.Valid() {
 				bar.Repaint()
@@ -432,7 +445,7 @@ func (r *renderCtx) renderProgress(n *ResolvedNode) {
 				figure.Morph(figure.MorphSpec{
 					Key: r.nodeKey(n, "progress-value"), Text: func() string { return fmt.Sprintf("%d%%", progressPercent(targetFn())) },
 					Size: theme.FontCaption, Ink: func(cur theme.Palette) s.Color { return cur.InkMuted },
-					Font: []s.Attr{s.FontFeatures("tnum")}, Still: r.unfinished, End: true,
+					Font: []s.Attr{s.FontFeatures("tnum")}, Still: r.still, End: true,
 				}).Style(s.NoShrink(true))
 			})
 		})

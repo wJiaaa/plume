@@ -62,6 +62,8 @@ type Spec struct {
 	InitialTime float64
 	OnTime      func(t float64)
 	OnDrag      func(values map[string]float64, done bool)
+	OnGrab      func(held bool) // 图中的点被按住或松开
+	Held        func() bool     // 是否正拖着影响这张图的控件或点；此时视野只放不收
 }
 
 // stage 持有一张图挂载期间的画面、映射与交互状态，仅在主线程访问。
@@ -76,6 +78,9 @@ type stage struct {
 	playing *ui.Signal[bool]
 	playGen int
 	drag    int
+	grab    Vec // 按下时指针离点心多远；拖动中保持不变，点不会跳到指针下面
+	pace    Pace
+	seats   *seats
 	hot     *ui.Signal[int]
 	size    *ui.Signal[canvasSize]
 	flow    *Flow
@@ -97,10 +102,10 @@ func (z canvasSize) at(width float32) float32 {
 // View 渲染一张图；带时长的图在画布下方附带播放按钮与可拖动时间轴。
 func View(spec Spec) ui.Element {
 	st := &stage{
-		spec: spec, pal: theme.Reader(), drag: -1, flow: NewFlow(spec.Arriving),
+		spec: spec, pal: theme.Reader(), drag: -1, flow: NewFlow(spec.Arriving), seats: &seats{held: map[string]*seat{}},
 		time: ui.NewSignal(max(0, spec.InitialTime)), playing: ui.NewSignal(false), hot: ui.NewSignal(-1),
 	}
-	st.load(ui.Untrack(spec.Program))
+	st.load(ui.Untrack(spec.Program), false)
 	st.size = ui.NewSignal(st.canvasSize())
 
 	box := ui.Column().Key(spec.Key).Style(s.Gap(theme.Space4), s.MinWidth(0))
@@ -130,13 +135,19 @@ func View(spec Spec) ui.Element {
 }
 
 // load 切换到新的画面描述，并以整个时间段推导稳定范围，避免播放中镜头跳动。
-func (st *stage) load(prog *Program) {
+// steady 表示画面正随手连着变：视野只放不收，否则自动取的范围跟着图形走，看上去是坐标在动、图形没动。
+func (st *stage) load(prog *Program, steady bool) {
+	st.seats.steady = steady
 	st.prog = prog
 	if prog == nil || prog.Scene == nil {
 		st.scene = Scene{}
 		return
 	}
-	st.x, st.y, _ = FitRanges(SampleFrames(prog))
+	x, y, _ := FitRanges(SampleFrames(prog))
+	if steady && st.x.Set && st.y.Set {
+		x, y = x.include(st.x.Min).include(st.x.Max), y.include(st.y.Min).include(st.y.Max)
+	}
+	st.x, st.y = x, y
 	was := st.scene.Shapes
 	st.refresh()
 	st.flow.follow(was, st.scene.Shapes)
@@ -248,13 +259,14 @@ func (st *stage) mountCanvas() {
 	}
 	st.sizeCanvas()
 	theme.RepaintOn(st.el, st.pal)
-	first := true
+	c, first := ui.Current(), true
 	ui.Watch(st.spec.Program, func(next, _ *Program) {
 		if first {
 			first = false
 			return
 		}
-		st.load(next)
+		rapid := st.pace.Rapid(c.Now())
+		st.load(next, !st.flow.arriving() && (rapid || st.spec.Held != nil && ui.Untrack(st.spec.Held)))
 		st.size.Set(st.canvasSize())
 	})
 	firstTime := true
@@ -269,10 +281,11 @@ func (st *stage) mountCanvas() {
 		st.refresh()
 	})
 	st.el.Draw(func(painter *ui.Painter, rect ui.Rect) {
+		st.seats.begin(painter.Now())
 		st.flow.Paint(painter, func() {
 			m, area := st.glide(rect)
 			c := &canvas{
-				p: painter, pal: st.pal.Peek(), m: m, clip: rect, area: area, flow: st.flow,
+				p: painter, pal: st.pal.Peek(), m: m, clip: rect, area: area, flow: st.flow, seats: st.seats,
 				time:      st.time.Peek(),
 				playing:   st.playing.Peek(),
 				reduced:   painter.ReduceMotion() || st.pal.Peek().Reduced,
@@ -283,6 +296,9 @@ func (st *stage) mountCanvas() {
 				c.drawProbe(st.scene, rect.X+st.probeX)
 			}
 		})
+		if st.seats.moving {
+			painter.AnimationFrame()
+		}
 	})
 	st.bindPointer()
 }
@@ -374,6 +390,11 @@ func (st *stage) bindPointer() {
 			}
 			st.drag = st.hitHandle(e.X, e.Y)
 			st.setHot(st.drag)
+			if m, ok := st.localMapper(); ok && st.drag >= 0 {
+				at, hand := st.scene.Shapes[st.drag].Points[0], m.Value(e.X, e.Y)
+				st.grab = Vec{X: at.X - hand.X, Y: at.Y - hand.Y}
+				st.hold(true)
+			}
 		case ui.PointerMove:
 			if st.drag >= 0 {
 				st.dragTo(e.X, e.Y, false)
@@ -388,12 +409,18 @@ func (st *stage) bindPointer() {
 					st.dragTo(e.X, e.Y, true)
 				}
 				st.drag = -1
+				st.hold(false)
 			}
 		}
 	}).OnHover(func(in bool) {
 		if !in && st.drag < 0 {
 			st.setHot(-1)
 			st.setProbe(false, 0)
+		}
+	})
+	ui.OnCleanup(func() {
+		if st.drag >= 0 {
+			st.hold(false)
 		}
 	})
 	st.el.OnKey(st.handleKey)
@@ -406,14 +433,20 @@ func (st *stage) bindPointer() {
 	}
 }
 
+func (st *stage) hold(held bool) {
+	if st.spec.OnGrab != nil {
+		st.spec.OnGrab(held)
+	}
+}
+
 func (st *stage) dragTo(x, y float32, done bool) {
 	m, ok := st.localMapper()
 	if !ok || st.drag >= len(st.scene.Shapes) || st.spec.OnDrag == nil {
 		return
 	}
 	target := m.Value(x, y)
-	target.X = max(m.x.Min, min(m.x.Max, target.X))
-	target.Y = max(m.y.Min, min(m.y.Max, target.Y))
+	target.X = max(m.x.Min, min(m.x.Max, target.X+st.grab.X))
+	target.Y = max(m.y.Min, min(m.y.Max, target.Y+st.grab.Y))
 	st.spec.OnDrag(DragValues(st.scene.Shapes[st.drag].Drag, target), done)
 }
 
@@ -461,7 +494,7 @@ func (c *canvas) drawProbe(sc Scene, px float32) {
 	}
 	at := c.m.Value(px, c.area.Y).X
 	c.strokeRun([]Vec{{at, c.m.y.Min}, {at, c.m.y.Max}}, 1, c.pal.InkFaint, true)
-	for _, sh := range sc.Shapes {
+	for i, sh := range sc.Shapes {
 		if sh.Kind != KindCurve || sh.Fn == nil || (sh.Domain.Set && (at < sh.Domain.Min || at > sh.Domain.Max)) {
 			continue
 		}
@@ -470,6 +503,7 @@ func (c *canvas) drawProbe(sc Scene, px float32) {
 			continue
 		}
 		c.drawPoint(Shape{Kind: KindPoint, Points: []Vec{v}, Color: sh.Color, Label: "(" + readout(v.X) + ", " + readout(v.Y) + ")"}, -1)
+		c.labels[len(c.labels)-1].key = "probe" + strconv.Itoa(i)
 	}
 	c.flushLabels()
 }

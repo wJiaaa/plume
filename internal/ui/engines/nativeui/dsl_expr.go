@@ -609,3 +609,35 @@ func (e *exprParser) parseBracketed(open byte) (any, error) {
 	}
 	return v, nil
 }
+
+// plainNumber 把小数写成文字：六位以内的小数原样写出；算出来的长尾小数按大小收敛，拖动时位数不会忽长忽短。
+func plainNumber(v float64) string {
+	for _, try := range []struct {
+		v    float64
+		keep int
+	}{{v, 6}, {roundSignificant(v, 12), 3}} { // 第二次是去掉 399.59999999999997 这类误差后再看
+		raw := strconv.FormatFloat(try.v, 'f', -1, 64)
+		if _, frac, _ := strings.Cut(raw, "."); len(frac) <= try.keep {
+			return raw
+		}
+	}
+	switch size := math.Abs(v); {
+	case size >= 1000:
+		v = roundTo(v, 0)
+	case size >= 100:
+		v = roundTo(v, 1)
+	case size >= 1:
+		v = roundTo(v, 2)
+	default:
+		v = roundSignificant(v, 3)
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func roundSignificant(v float64, digits int) float64 {
+	out, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', digits, 64), 64)
+	if err != nil {
+		return v
+	}
+	return out
+}

@@ -4,6 +4,7 @@ package figure
 import (
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -24,20 +25,22 @@ const (
 )
 
 type queuedLabel struct {
-	lay   labelLayout
-	col   s.Color
-	spots [][2]float32
-	body  bool // 物体名称：与相邻物体的名称先左右让开，再参与避让
-	free  bool // 单独写的文字：可以写在方块等物体里面，不必让开它们
-	tick  bool // 坐标刻度：最后放，和别的文字撞上时不写
-	owner int  // 所属图形的序号加一；0 为坐标轴等固定文字
-	rest  float32
+	lay    labelLayout
+	col    s.Color
+	spots  [][2]float32
+	anchor [2]float32 // 所标图形此刻的位置，标注贴着它走
+	key    string     // 前后两帧认出同一个标注；为空时不记
+	body   bool       // 物体名称：与相邻物体的名称先左右让开，再参与避让
+	free   bool       // 单独写的文字：可以写在方块等物体里面，不必让开它们
+	tick   bool       // 坐标刻度：最后放，和别的文字撞上时不写
+	owner  int        // 所属图形的序号加一；0 为坐标轴等固定文字
+	rest   float32
 }
 
-// obstacle 是标注要让开的区域；hollow 为方块、球、小车等内部可以写字的物体。
+// obstacle 是标注要让开的区域；hollow 为方块、球、小车等内部可以写字的物体，dot 为单独的点，刻度压住它时不写。
 type obstacle struct {
-	rect   ui.Rect
-	hollow bool
+	rect        ui.Rect
+	hollow, dot bool
 }
 
 // canvas 保存一帧绘制所需的画笔、映射、色板与已占用的标注区域。
@@ -56,6 +59,7 @@ type canvas struct {
 	obstacles []obstacle
 	traces    [][2]float32 // 曲线与线段经过的像素点，标注会尽量绕开
 	flow      *Flow
+	seats     *seats
 	grown     []float32 // 各图形画出了多少
 	rest      float32   // 当前图形还有多少没画出来：0 为完整，接近 1 为刚开始画
 }
@@ -152,7 +156,7 @@ func (c *canvas) reveal(sh Shape, idx int) {
 	first := len(c.labels)
 	c.drawShape(sh, idx)
 	for i := first; i < len(c.labels); i++ {
-		c.labels[i].owner, c.labels[i].rest = idx+1, c.rest
+		c.labels[i].owner, c.labels[i].rest, c.labels[i].key = idx+1, c.rest, "shape"+strconv.Itoa(idx)
 	}
 	c.rest = 0
 }
@@ -181,7 +185,7 @@ func (c *canvas) drawShape(sh Shape, idx int) {
 		}
 		x, y := c.m.At(sh.Points[0])
 		lay := c.layoutLabel(sh.Label, labelSize, theme.WeightRegular)
-		c.labels = append(c.labels, queuedLabel{lay: lay, col: c.ink(sh.Color, 4.5), free: true, spots: freeSpots(x, y, lay)})
+		c.labels = append(c.labels, queuedLabel{lay: lay, col: c.ink(sh.Color, 4.5), free: true, anchor: [2]float32{x, y}, spots: freeSpots(x, y, lay)})
 	}
 }
 
@@ -227,7 +231,7 @@ func (c *canvas) drawAxes(sc Scene) {
 		if !below {
 			y = ay - 5 - lay.h
 		}
-		c.labels = append(c.labels, queuedLabel{lay: lay, col: c.pal.InkMuted, tick: true, spots: tickSpots(x, y, lay.w)})
+		c.labels = append(c.labels, queuedLabel{lay: lay, col: c.pal.InkMuted, tick: true, key: "x" + t.Text, spots: tickSpots(x, y, lay.w)})
 	}
 	leftRoom := ax-28 > c.clip.X
 	for _, t := range ys {
@@ -237,19 +241,21 @@ func (c *canvas) drawAxes(sc Scene) {
 		}
 		c.p.Line(ax-3, y, ax+3, y, 1.2, col)
 		lay := c.layoutLabel(t.Text, tickSize, theme.WeightRegular)
-		x := ax + 6
+		near, far := ax+6, ax-6-lay.w
 		if leftRoom {
-			x = ax - 6 - lay.w
+			near, far = far, near
 		}
-		c.labels = append(c.labels, queuedLabel{lay: lay, col: c.pal.InkMuted, tick: true, spots: [][2]float32{{x, y - lay.h/2}}})
+		c.labels = append(c.labels, queuedLabel{lay: lay, col: c.pal.InkMuted, tick: true, key: "y" + t.Text, spots: [][2]float32{
+			{near, y - lay.h/2}, {near, y - lay.h - 1}, {near, y + 1}, {far, y - lay.h/2},
+		}})
 	}
 	if sc.XLabel != "" {
 		lay := c.layoutLabel(sc.XLabel, labelSize, theme.WeightRegular)
-		c.queueLabel(lay, c.pal.InkMuted, [][2]float32{{right - lay.w - 2, ay - lay.h - 6}, {right - lay.w - 2, ay + 8}})
+		c.queueLabel(lay, c.pal.InkMuted, [2]float32{}, [][2]float32{{right - lay.w - 2, ay - lay.h - 6}, {right - lay.w - 2, ay + 8}})
 	}
 	if sc.YLabel != "" {
 		lay := c.layoutLabel(sc.YLabel, labelSize, theme.WeightRegular)
-		c.queueLabel(lay, c.pal.InkMuted, [][2]float32{{ax + 8, top}, {ax - lay.w - 8, top}})
+		c.queueLabel(lay, c.pal.InkMuted, [2]float32{}, [][2]float32{{ax + 8, top}, {ax - lay.w - 8, top}})
 	}
 }
 
@@ -497,13 +503,13 @@ func (c *canvas) drawPoint(sh Shape, idx int) {
 		disc((r+1.5)*grown, c.pal.Shell)
 		disc(r*grown, col)
 	}
-	c.obstacles = append(c.obstacles, obstacle{rect: ui.Rect{X: x - r - 2, Y: y - r - 2, W: 2*r + 4, H: 2*r + 4}})
+	c.obstacles = append(c.obstacles, obstacle{rect: ui.Rect{X: x - r - 2, Y: y - r - 2, W: 2*r + 4, H: 2*r + 4}, dot: true})
 	if sh.Label == "" {
 		return
 	}
 	lay := c.layoutLabel(sh.Label, labelSize, s.Medium)
 	gap := r + 6
-	c.queueLabel(lay, c.ink(sh.Color, 4.5), [][2]float32{
+	c.queueLabel(lay, c.ink(sh.Color, 4.5), [2]float32{x, y}, [][2]float32{
 		{x + gap, y - lay.h - 2},
 		{x - gap - lay.w, y - lay.h - 2},
 		{x - lay.w/2, y - gap - lay.h},
@@ -532,9 +538,10 @@ func (c *canvas) drawCircle(sh Shape) {
 		path.Dash(0, 6, 5)
 	}
 	c.stroke(&path, c.strokeWidth(sh, defaultStroke), col)
+	c.traces = appendTrace(c.traces, ringPoints(cx, cy, r))
 	if sh.Label != "" {
 		lay := c.layoutLabel(sh.Label, labelSize, s.Medium)
-		c.queueLabel(lay, c.ink(sh.Color, 4.5), [][2]float32{{cx - lay.w/2, cy - r - lay.h - 6}, {cx - lay.w/2, cy + r + 6}})
+		c.queueLabel(lay, c.ink(sh.Color, 4.5), [2]float32{cx, cy}, [][2]float32{{cx - lay.w/2, cy - r - lay.h - 6}, {cx - lay.w/2, cy + r + 6}})
 	}
 }
 
@@ -565,7 +572,18 @@ func (c *canvas) drawArc(sh Shape) {
 	cx, cy := c.m.At(center)
 	reach := c.m.lenX(sh.R) + 6 + max(lay.w, lay.h)/2
 	x, y := cx+float32(cos)*reach, cy-float32(sin)*reach
-	c.queueLabel(lay, c.ink(sh.Color, 4.5), [][2]float32{{x - lay.w/2, y - lay.h/2}})
+	c.queueLabel(lay, c.ink(sh.Color, 4.5), [2]float32{x, y}, [][2]float32{{x - lay.w/2, y - lay.h/2}})
+}
+
+// ringPoints 沿圆周取点，首尾相接。
+func ringPoints(cx, cy, r float32) [][2]float32 {
+	const parts = 48
+	out := make([][2]float32, parts+1)
+	for i := range out {
+		sin, cos := math.Sincos(2 * math.Pi * float64(i) / parts)
+		out[i] = [2]float32{cx + r*float32(cos), cy + r*float32(sin)}
+	}
+	return out
 }
 
 func (c *canvas) drawPolygon(sh Shape) {
@@ -591,6 +609,6 @@ func (c *canvas) drawPolygon(sh Shape) {
 		}
 		lay := c.layoutLabel(sh.Label, labelSize, s.Medium)
 		n := float32(len(px))
-		c.queueLabel(lay, c.ink(sh.Color, 4.5), [][2]float32{{cx/n - lay.w/2, cy/n - lay.h/2}})
+		c.queueLabel(lay, c.ink(sh.Color, 4.5), [2]float32{cx / n, cy / n}, [][2]float32{{cx/n - lay.w/2, cy/n - lay.h/2}})
 	}
 }

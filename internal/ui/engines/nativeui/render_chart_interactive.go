@@ -69,6 +69,18 @@ func chartValueText(v float64, unit string) string {
 	return formatUnitValue(formatGroupedNumber(roundTo(v, 4), 0, false), unit)
 }
 
+// ringText 排出圆环中间的数字；放不下时缩小字号，不压到圆环上。
+func ringText(painter *ui.Painter, text string, room float32) *ui.TextLayout {
+	size := float32(theme.FontControl)
+	for {
+		lay := painter.ShapeText(text, s.Of(s.FontSize(size), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum")), 0)
+		if lay.Width <= room || size <= 8 {
+			return lay
+		}
+		size = max(8, min(size-0.5, size*room/lay.Width))
+	}
+}
+
 // pieColorOrder 是扇区取色的次序：相邻两块、以及首尾两块的颜色都明显不同。
 var pieColorOrder = [8]int{0, 5, 1, 3, 6, 2, 7, 4}
 
@@ -568,7 +580,7 @@ func renderPieChartNative(
 					subStr = string([]rune(subStr)[:6]) + "…"
 				}
 			}
-			valLay := painter.ShapeText(valStr, s.Of(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum")), 0)
+			valLay := ringText(painter, valStr, 2*inner-theme.Space12)
 			if subStr == "" {
 				painter.Text(valLay, cx-valLay.Width/2, cy-valLay.Height/2, cur.Ink)
 				return

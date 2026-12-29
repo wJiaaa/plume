@@ -55,6 +55,9 @@ func NewFlow(live func() bool) *Flow {
 	return &Flow{live: live, drifts: map[flowKey]*drift{}, born: map[flowKey]time.Time{}}
 }
 
+// arriving 报告内容是否还在到达。
+func (f *Flow) arriving() bool { return f != nil && ui.Untrack(f.live) }
+
 // Paint 包住一次绘制：先记下这一帧的时间，画完后若还有东西在动就请求下一帧。
 func (f *Flow) Paint(p *ui.Painter, draw func()) {
 	if f == nil {

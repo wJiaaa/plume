@@ -296,7 +296,7 @@ func writeFormattedAny(b *strings.Builder, v any, budget *evalBudget) error {
 		} else if math.Trunc(x) == x && math.Abs(x) < 1e15 {
 			b.WriteString(strconv.FormatInt(int64(x), 10))
 		} else {
-			b.WriteString(strconv.FormatFloat(x, 'f', -1, 64))
+			b.WriteString(plainNumber(x))
 		}
 		return nil
 	case int:

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,46 @@ func (h *blockHarness) click(t *testing.T, label string) {
 	h.Frame()
 }
 
+// menu 在内容上点右键并选一项；item 为空时只返回菜单文字。
+func (h *blockHarness) menu(t *testing.T, on, item string) []string {
+	t.Helper()
+	if err := h.RightClick(on); err != nil {
+		t.Fatalf("右键 %q 失败：%v", on, err)
+	}
+	h.Advance(300 * time.Millisecond)
+	h.Frame()
+	items := h.Texts()
+	if item == "" {
+		h.Key(0, ui.KeyEscape)
+	} else if err := h.Click(item); err != nil {
+		t.Fatalf("选择 %q 失败：%v，菜单=%q", item, err, items)
+	}
+	h.Advance(300 * time.Millisecond)
+	h.Frame()
+	return items
+}
+
+// 正文里的智能界面不带任何悬停按钮，上方也不留空白；操作都在右键菜单里。
+func TestInlineBlockHasNoFloatingButtons(t *testing.T) {
+	h := mountBlockReply(t, quizReply)
+	title, ok := h.Find("函数小测")
+	lead, ok2 := h.Find("先做两题：")
+	if !ok || !ok2 {
+		t.Fatalf("内容没有画出来：%q", h.Texts())
+	}
+	h.MoveTo(ui.Point{X: title.X + 40, Y: title.Y + 60})
+	h.Advance(600 * time.Millisecond)
+	h.Frame()
+	for _, label := range []string{"复制图片", "在侧栏打开", "更多"} {
+		if _, found := h.AccessByRole(ui.RoleButton, label); found {
+			t.Fatalf("悬停后不应出现按钮 %q", label)
+		}
+	}
+	if gap := title.Y - (lead.Y + lead.H); gap > 30 {
+		t.Fatalf("标题与上一段正文相距 %.0f，不应再预留按钮的位置", gap)
+	}
+}
+
 func TestInlineBlockRendersCodeAndFormulaInQuiz(t *testing.T) {
 	h := mountBlockReply(t, quizReply)
 	for _, txt := range h.Texts() {
@@ -85,7 +126,7 @@ func TestInlineBlockRendersCodeAndFormulaInQuiz(t *testing.T) {
 func TestInlineBlockCopiesImageAndText(t *testing.T) {
 	h := mountBlockReply(t, quizReply)
 	h.click(t, "object")
-	h.click(t, "复制图片")
+	h.menu(t, "函数小测", "复制图片")
 	for deadline := time.Now().Add(5 * time.Second); h.image == nil && time.Now().Before(deadline); {
 		h.Advance(10 * time.Millisecond)
 		h.Frame()
@@ -97,8 +138,7 @@ func TestInlineBlockCopiesImageAndText(t *testing.T) {
 	if b := img.Bounds(); b.Dx() < 1400 || b.Dy() < 400 {
 		t.Fatalf("图片应包含完整内容并保持清晰：%v", b)
 	}
-	h.click(t, "更多")
-	h.click(t, "复制文字")
+	h.menu(t, "函数小测", "复制文字")
 	if !strings.Contains(h.text, "- [x] B. object") {
 		t.Fatalf("复制的文字应带上作答：%q", h.text)
 	}
@@ -106,14 +146,11 @@ func TestInlineBlockCopiesImageAndText(t *testing.T) {
 
 func TestInlineBlockStartOverOnlyAfterTouched(t *testing.T) {
 	h := mountBlockReply(t, quizReply)
-	h.click(t, "更多")
-	if h.HasText("重新开始") {
-		t.Fatal("没有操作过时不应出现「重新开始」")
+	if items := h.menu(t, "函数小测", ""); !slices.Contains(items, "复制图片") || slices.Contains(items, "重新开始") {
+		t.Fatalf("右键菜单应能复制图片，没有操作过时不应出现「重新开始」：%q", items)
 	}
-	h.click(t, "更多")
 	h.click(t, "object")
-	h.click(t, "更多")
-	h.click(t, "重新开始")
+	h.menu(t, "函数小测", "重新开始")
 	if h.HasText("历史原因，得到 object。") {
 		t.Fatalf("重新开始后应清空作答：%q", h.Texts())
 	}
@@ -122,7 +159,7 @@ func TestInlineBlockStartOverOnlyAfterTouched(t *testing.T) {
 func TestInlineBlockSharesProgressWithPanel(t *testing.T) {
 	h := mountBlockReply(t, quizReply)
 	h.click(t, "object")
-	h.click(t, "在侧栏打开")
+	h.menu(t, "函数小测", "在侧栏打开")
 	if h.panelBuild == nil || h.panelTitle != "函数小测" || h.panelID == "" {
 		t.Fatalf("应带标题在侧栏打开：id=%q title=%q", h.panelID, h.panelTitle)
 	}

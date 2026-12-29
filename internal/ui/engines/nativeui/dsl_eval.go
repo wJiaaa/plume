@@ -382,10 +382,7 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 			}
 			continue
 		}
-		if n.Type == CompTable && (k == "rows" || k == "columns") {
-			val = ec.fillCells(val, scope)
-		}
-		rn.Props[k] = val
+		rn.Props[k] = ec.settleValue(n.Type, k, pv, val, scope)
 	}
 	return rn, nil
 }

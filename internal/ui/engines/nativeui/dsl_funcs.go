@@ -362,7 +362,7 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 			}
 			return formatGroupedNumber(v, clampDigits(arg1), true), nil
 		}
-		return formatGroupedNumber(v, 0, false), nil
+		return formatGroupedNumber(roundTo(v, 4), 0, false), nil // 写成文字后还可能接着算，多留两位
 	case "abs":
 		v, err := toFloatWithBudget(a0, budget)
 		return math.Abs(v), err
@@ -505,7 +505,7 @@ func formatGroupedNumber(v float64, digits int, hasDigits bool) string {
 	} else if math.Trunc(v) == v && math.Abs(v) < 1e15 {
 		raw = strconv.FormatInt(int64(v), 10)
 	} else {
-		raw = strconv.FormatFloat(v, 'f', -1, 64)
+		raw = plainNumber(v)
 	}
 	sign := ""
 	if strings.HasPrefix(raw, "-") {

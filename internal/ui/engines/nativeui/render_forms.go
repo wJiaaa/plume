@@ -565,7 +565,7 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 				figure.Morph(figure.MorphSpec{
 					Key: key + "-value", Text: func() string { return formatUnitValue(minusSign(sliderText(valSig.Get(), sk.step)), unitFn()) },
 					Size: theme.FontSmall, Ink: func(cur theme.Palette) s.Color { return cur.Ink },
-					Font: []s.Attr{s.FontFeatures("tnum")}, Still: r.unfinished, End: true,
+					Font: []s.Attr{s.FontFeatures("tnum")}, Still: r.still, End: true,
 				}).Style(s.NoShrink(true))
 			})
 
@@ -579,13 +579,14 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 			track := ui.SliderBase(valSig, sk.minV, sk.maxV, ui.SliderOptions{Step: sk.step}).
 				Key(key + "-track").Style(trackAttrs...).Label(lblFn).Disabled(sk.disabled)
 			ctrl := form.AttachSliderInteraction(track, form.SliderInteractionConfig{
-				Value:      valSig,
-				Min:        sk.minV,
-				Max:        sk.maxV,
-				Step:       sk.step,
-				InsetLeft:  theme.Space8,
-				InsetRight: theme.Space8,
-				Disabled:   sk.disabled,
+				Value:       valSig,
+				Min:         sk.minV,
+				Max:         sk.maxV,
+				Step:        sk.step,
+				InsetLeft:   theme.Space8,
+				InsetRight:  theme.Space8,
+				Disabled:    sk.disabled,
+				OnDragState: r.state.SetHeld,
 				OnPreview: func(v float64) {
 					next := clampStep(v, sk.minV, sk.maxV, sk.step)
 					r.state.SetValue(sk.name, next)

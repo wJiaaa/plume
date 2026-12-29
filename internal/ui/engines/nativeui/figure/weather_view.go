@@ -73,6 +73,7 @@ type weatherView struct {
 	at     *ui.Memo[stop]
 	hours  ui.Element
 	drag   bool
+	scrub  bool // 正按住逐时曲线来回移动，读数直接跟手
 	before bool // 最近一次是往回看，换字从上方落下
 	flow   *Flow
 	ticks  hourTicks
@@ -176,7 +177,7 @@ func (v *weatherView) hero() {
 					Morph(MorphSpec{
 						Key: v.spec.Key + "-" + name, Text: text, Size: size, Ink: ink,
 						Font:   append([]s.Attr{s.LineHeight(1.5)}, font...),
-						Before: func() bool { return v.before },
+						Before: func() bool { return v.before }, Still: func() bool { return v.scrub },
 					})
 				})
 			}
@@ -279,11 +280,12 @@ func (v *weatherView) hourly() {
 			}
 		case ui.PointerMove:
 			if v.drag {
+				v.scrub = true
 				v.pick(e.X, false)
 			}
 		case ui.PointerRelease, ui.PointerCancel:
 			if v.drag {
-				v.drag = false
+				v.drag, v.scrub = false, false
 				v.pick(e.X, true)
 			}
 		}

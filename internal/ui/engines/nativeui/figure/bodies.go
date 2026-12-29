@@ -124,10 +124,10 @@ func (c *canvas) drawBody(sh Shape) {
 	lay := c.layoutLabel(sh.Label, labelSize, s.Medium)
 	inside := sh.Body == BodyBox || sh.Body == BodyBall || sh.Body == BodyCart
 	if inside && lay.w+8 <= r.W && lay.h <= r.H {
-		c.paintLabel(lay, r.X+(r.W-lay.w)/2, r.Y+(r.H-lay.h)/2, c.ink(sh.Color, 4.5), false)
+		c.paintLabel(lay, r.X+(r.W-lay.w)/2, r.Y+(r.H-lay.h)/2, c.ink(sh.Color, 4.5), max(0, 1-2*c.rest), false)
 		return
 	}
-	c.labels = append(c.labels, queuedLabel{lay: lay, col: c.ink(sh.Color, 4.5), body: true, spots: [][2]float32{
+	c.labels = append(c.labels, queuedLabel{lay: lay, col: c.ink(sh.Color, 4.5), body: true, anchor: [2]float32{r.X, r.Y}, spots: [][2]float32{
 		{r.X + (r.W-lay.w)/2, r.Y - lay.h - 6},
 		{r.X + r.W + 8, r.Y + (r.H-lay.h)/2},
 		{r.X - lay.w - 8, r.Y + (r.H-lay.h)/2},

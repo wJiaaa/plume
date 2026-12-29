@@ -612,3 +612,23 @@ func isASCIIAlpha(b byte) bool {
 func isOpenTagPrefix(rest string) bool {
 	return rest == "<" || rest == "</" || rest == "<!" || rest == "<!-"
 }
+
+// settleValue 收尾已算出的属性值：补全表格里还带花括号的单元格，去掉不是变化量的 delta。
+func (ec *evalContext) settleValue(typ, key string, pv PropValue, val any, scope map[string]any) any {
+	switch {
+	case typ == CompTable && (key == "rows" || key == "columns"):
+		return ec.fillCells(val, scope)
+	case typ == CompStat && (key == "delta" || key == "change") && ec.bareInput(pv):
+		if _, number := val.(float64); number {
+			return nil
+		}
+	}
+	return val
+}
+
+// bareInput 报告属性是否只写了一个输入变量，如 delta={a}：那是用户正在调的数本身，不是变化量，显示成「+171」只会让人误会。
+func (ec *evalContext) bareInput(pv PropValue) bool {
+	name := strings.TrimSpace(pv.Expr)
+	_, input := ec.defaults[name]
+	return pv.IsEx && (input || ec.declared[name] || ec.stateVars[name]) && !ec.calcNames[name]
+}

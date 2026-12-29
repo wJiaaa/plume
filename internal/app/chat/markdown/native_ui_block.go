@@ -1,4 +1,4 @@
-// native_ui_block.go 把回复里的 ```ui 内容接成嵌入正文的智能界面：保存作答与参数、提供悬停操作，并可在侧栏继续同一份内容。
+// native_ui_block.go 把回复里的 ```ui 内容接成嵌入正文的智能界面：保存作答与参数，右键可复制，也可在侧栏继续同一份内容。
 package markdown
 
 import (
@@ -20,7 +20,6 @@ import (
 	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/engines/nativeui/quiz"
 	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -120,37 +119,40 @@ func (a *view) buildNativeUIBlock(
 	})
 }
 
-// mountInline 在正文中渲染内容并挂上悬停操作。
+// mountInline 在正文中渲染内容；画面上不放按钮，复制、侧栏打开与重新开始收在右键菜单里。
 func (b *nativeBlock) mountInline(key, paneKey string) {
-	m := locales.In(b.locale)
 	c := ui.Current()
 	pal := theme.Reader()
-	var body ui.Element
-	actions := []overlay.InlineAction{{
-		Key: "copy", Icon: icons.Image, Label: m.ChatAttachmentMenuCopyImage, DoneLabel: m.CommonCopied,
-		Run: func(done func(bool)) { b.copyImage(c, body, paneKey, pal, done) },
-	}}
+	body := ui.Column().Key(key+"-body").Style(s.Width(s.Fill), s.MinWidth(0))
+	body.ContextMenu(func(menu *ui.Menu) {
+		theme.StylePopoverMenu(menu)
+		if !ui.Untrack(b.open) {
+			b.addMenuItems(menu, func() { b.copyImage(c, body, paneKey, pal) })
+			menu.Separator()
+		}
+		menu.EditItems()
+	})
+	body.Children(func() { b.render(key, paneKey) })
+}
+
+func (b *nativeBlock) addMenuItems(menu *ui.Menu, copyImage func()) {
+	m := locales.In(b.locale)
+	menu.Item(m.ChatAttachmentMenuCopyImage()).OnClick(copyImage)
+	menu.Item(m.RichUiCopyText()).OnClick(func() {
+		if write := b.view.app.Host.WriteClipboardText; write != nil {
+			write(nativeui.RenderBlockForCopy(b.code(), b.state))
+		}
+	})
 	if b.view.host.OpenBlockInPanel != nil {
-		actions = append(actions, overlay.InlineAction{
-			Key: "panel", Icon: icons.Columns, Label: m.RichUiOpenInPanel, Run: func(func(bool)) { b.openInPanel(m) },
+		menu.Item(m.RichUiOpenInPanel()).OnClick(func() { b.openInPanel(m) })
+	}
+	if ui.Untrack(b.state.Touched) {
+		menu.Item(m.RichUiStartOver()).OnClick(func() {
+			if b.state.ResetValues() {
+				b.saveState(b.state.MarshalState())
+			}
 		})
 	}
-	body = overlay.InlineFrame(overlay.InlineFrameSpec{
-		Key: key, Ready: func() bool { return !b.open() }, Actions: actions, MoreLabel: m.CommonMore,
-		More: []overlay.InlineMenuItem{
-			{Key: "text", Icon: icons.Copy, Title: m.RichUiCopyText, Run: func() {
-				if write := b.view.app.Host.WriteClipboardText; write != nil {
-					write(nativeui.RenderBlockForCopy(b.code(), b.state))
-				}
-			}},
-			{Key: "reset", Icon: icons.RotateCcw, Title: m.RichUiStartOver, Shown: b.state.Touched, Run: func() {
-				if b.state.ResetValues() {
-					b.saveState(b.state.MarshalState())
-				}
-			}},
-		},
-		Body: func() { b.render(key, paneKey) },
-	})
 }
 
 func (b *nativeBlock) render(key, paneKey string) {
@@ -191,12 +193,11 @@ func (b *nativeBlock) openInPanel(m locales.Messages) {
 	})
 }
 
-// copyImage 按当前宽度、主题与操作状态离屏重画一遍并写入剪贴板，因此不会带上按钮，也不受窗口可见区域限制。
-func (b *nativeBlock) copyImage(c *ui.Context, body ui.Element, paneKey string, reader ui.Reader[theme.Palette], done func(bool)) {
+// copyImage 按当前宽度、主题与操作状态离屏重画一遍并写入剪贴板，因此不受窗口可见区域限制。
+func (b *nativeBlock) copyImage(c *ui.Context, body ui.Element, paneKey string, reader ui.Reader[theme.Palette]) {
 	write := b.view.app.Host.WriteClipboardImage
 	bounds := body.Bounds()
 	if write == nil || bounds.W <= 0 || bounds.H <= 0 {
-		done(false)
 		return
 	}
 	src, pal := b.code(), reader.Peek()
@@ -223,7 +224,6 @@ func (b *nativeBlock) copyImage(c *ui.Context, body ui.Element, paneKey string, 
 			if err != nil {
 				b.view.app.PushToast(ui.Toast{Title: locales.In(b.locale).RichUiCopyImageFailed(), Type: "error"})
 			}
-			done(err == nil)
 		})
 	}()
 }

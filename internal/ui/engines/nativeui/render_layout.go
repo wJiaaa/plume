@@ -30,8 +30,8 @@ type renderCtx struct {
 	seq         int
 }
 
-// unfinished 报告内容是否还不能操作（生成中或只读）；此时数字直接换，不做过渡。
-func (r *renderCtx) unfinished() bool { return !r.isInteractive() }
+// still 报告数字和进度条是否应直接换、不做过渡：内容还不能操作（生成中或只读），或用户正拖着控件。
+func (r *renderCtx) still() bool { return !r.isInteractive() || r.state.Held() }
 
 func (r *renderCtx) isInteractive() bool {
 	if r.live != nil {

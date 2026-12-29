@@ -18,7 +18,7 @@ When to draw: something changes, moves, has parts that affect each other, or is 
 ## 2. Display Components
 - `<Text size="xs|sm|md|lg" tone="default|muted|accent|success|warning|danger" bold="false" mono="false">...</Text>`
 - `<Heading level="1|2|3">...</Heading>`
-- `<Stat label="Latency" value="42" unit="ms" delta="-5ms" tone="success" />`
+- `<Stat label="Latency" value="42" unit="ms" delta="-5ms" tone="success" />`: `delta` is a real before/after change. Leave it out otherwise, and never put an input value there.
 - `<Badge label="Ready" tone="neutral|info|success|warning|danger" dot="true" />`
 - `<Formula tex="y = A\\sin(\\omega x)" />`: A formula on its own line; `tex` may be an expression that joins text and values.
 - `<Callout title="Note" tone="info|success|warning|danger">...</Callout>`

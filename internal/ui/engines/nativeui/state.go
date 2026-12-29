@@ -96,6 +96,7 @@ type BlockState struct {
 	Dirty          bool                         `json:"-"`                        // 是否已发生用户真实交互（区分默认值填充）
 	choices        map[string][]string          // 当前源码的单选控件选项，供按钮动作判断字母答案
 	defaults       map[string]any               // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
+	held           bool                         // 用户正按住滑块或图中的点拖动，仅主线程访问
 	mu             sync.Mutex
 	figureTime     map[string]float64        // 图 -> 停留的时刻；对话与侧栏共用，不落盘
 	panes          map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
@@ -123,6 +124,16 @@ func (s *BlockState) SetFigureTime(path string, at float64) {
 		s.figureTime = map[string]float64{}
 	}
 	s.figureTime[path] = at
+}
+
+// Held 报告用户是否正按住滑块或图中的点；为真时读数、进度条和图形直接跟手，不做过渡。
+func (s *BlockState) Held() bool { return s != nil && s.held }
+
+// SetHeld 记录用户按住或松开了滑块、图中的点。
+func (s *BlockState) SetHeld(held bool) {
+	if s != nil {
+		s.held = held
+	}
 }
 
 // Transient 返回指定窗格（paneKey）对应的隔离瞬态状态，避免主窗与分屏/独立窗互串。

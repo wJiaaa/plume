@@ -461,14 +461,16 @@ func (r *renderCtx) renderFigure(n *ResolvedNode) {
 				r.persist()
 			}
 		},
+		OnGrab: r.state.SetHeld,
+		Held:   r.state.Held,
 	})
 	r.applyEnter(el, n)
 }
 
-// figureHeight 返回图的高度；等比例的实物图受高度限制最明显，没写高度时给高一些，图形才不会缩成一小团。
+// figureHeight 返回图的高度；等比例的图大小由高度决定，没写高度时给高一些，图形和名称才不会挤成一小团。
 func figureHeight(props map[string]any, scene figure.Scene) float32 {
 	usual := figure.DefaultHeight
-	if scene.Equal && !scene.Axes {
+	if scene.Equal {
 		usual = solidFigureHeight
 	}
 	return float32(propFloat(props, float64(usual), "height"))

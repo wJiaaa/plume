@@ -26,7 +26,40 @@ const (
 	rollPace  = 18.0                   // 滚动快慢；临界阻尼，不会冲过头再弹回
 	rollPitch = float32(0.56)          // 上下相邻两个数字的距离，占字号的比例
 	rollFade  = 0.86                   // 离开多远完全看不见，以相邻两个数字的距离为 1
+
+	rapidGap = 160 * time.Millisecond // 两次变化隔得比这还近就算连着在变
 )
+
+// Pace 分辨一次性的变化和连着在变：拖动、按住方向键、播放时隔几帧就变一次，显示必须直接跟上，过渡只会让它落在手的后面。
+type Pace struct{ last time.Time }
+
+// Rapid 记下此刻的一次变化，并报告它是否紧接着上一次。
+func (p *Pace) Rapid(now time.Time) bool {
+	rapid := !p.last.IsZero() && now.Sub(p.last) < rapidGap
+	p.last = now
+	return rapid
+}
+
+// Decimals 记住一个读数出现过几位小数（最多记两位），之后位数不足时补零：拖动经过 36 时写成 36.0，后面的单位不会左右跳。
+type Decimals struct{ most int }
+
+// Hold 返回补齐位数后的文字；开头不是数字时原样返回。
+func (d *Decimals) Hold(text string) string {
+	at := numeral.FindStringSubmatchIndex(text)
+	if at == nil || at[0] > 0 {
+		return text
+	}
+	frac := max(0, at[7]-at[6]-1)
+	d.most = max(d.most, min(2, frac))
+	if frac >= d.most {
+		return text
+	}
+	pad := strings.Repeat("0", d.most-frac)
+	if frac == 0 {
+		pad = "." + pad
+	}
+	return text[:at[1]] + pad + text[at[1]:]
+}
 
 // MorphSpec 描述一段会平滑过渡的文字；靠左排，放不下时换行。
 type MorphSpec struct {
@@ -36,7 +69,7 @@ type MorphSpec struct {
 	Size       float32
 	Ink        func(theme.Palette) s.Color
 	Before     func() bool // 往回看时新字从上方落下；为空时总从下方升起
-	Still      func() bool // 为真时直接换，如内容还在生成；为空时总是过渡
+	Still      func() bool // 为真时直接换，如内容还在生成、正被拖动；为空时只在连着变化时直接换
 	NumberOnly bool        // 只有数字变化才过渡，其余直接换
 	End        bool        // 靠右对齐：位数变化时右边不动
 	Selectable bool
@@ -64,6 +97,7 @@ type morph struct {
 	gone  []departing
 	wheel []slot // 逐位滚动中的各格；为空表示不在滚动
 	last  time.Time
+	pace  Pace
 }
 
 // Morph 渲染一段会平滑过渡的文字。停下时就是普通文字，过渡途中由盖在上面的一层代画，读屏始终读到最新内容。
@@ -95,7 +129,7 @@ func Morph(spec MorphSpec) ui.Element {
 		if next == m.text { // 挂载时的首次回调
 			return
 		}
-		plain := still.Peek() || spec.Still != nil && ui.Untrack(spec.Still)
+		plain := m.pace.Rapid(c.Now()) || still.Peek() || spec.Still != nil && ui.Untrack(spec.Still)
 		if plain || !m.change(next, c.Now(), moving.Peek() >= 1, func(text string) *ui.TextLayout { return c.ShapeText(text, m.font, 0) }) {
 			m.text = next
 			moving.Jump(1)
