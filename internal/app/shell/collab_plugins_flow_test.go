@@ -56,6 +56,8 @@ func attachContractPluginsForCollabE2E(t *testing.T, h *harness) *pluginruntime.
 			ready["plume.browser"] && ready["plume.preview"] && ready["plume.session-status-cards"]
 	})
 	drainHarnessUpdates(h)
+	// 正式启动先接插件再画界面；这里界面已经画好，插件若赶在目录监听接上前就绪便没有通知，补一次。
+	h.app.PluginsSignals().BumpCatalog()
 	return pluginRT
 }
 

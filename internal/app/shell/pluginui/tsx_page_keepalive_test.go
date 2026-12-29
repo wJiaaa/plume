@@ -178,10 +178,29 @@ export default function KeepAliveSidebar() {
 	waitForTestText(t, tt, "page-draft:1:vis:true")
 	waitForTestText(t, tt, "sb-filter:pinned")
 
+	// 先等首次可见上报送达：各次 rpc 互不排队，紧接着切离时两次上报可能乱序。
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		visRPCMu.Lock()
+		gotTrue := len(visHistory) > 0 && visHistory[len(visHistory)-1]
+		visRPCMu.Unlock()
+		if gotTrue {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	visRPCMu.Lock()
+	reportedVisible := len(visHistory) > 0 && visHistory[len(visHistory)-1]
+	visRPCMu.Unlock()
+	if !reportedVisible {
+		t.Fatalf("expected surfaceVisible=true reported after mount, history=%v", visHistory)
+	}
+
 	// 切离独立页：页面与侧栏应转入隐藏态，surfaceVisible 切为 false，且不触发 UnmountUI。
 	activePage.Set("")
 	tt.Frame()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
 		visRPCMu.Lock()
