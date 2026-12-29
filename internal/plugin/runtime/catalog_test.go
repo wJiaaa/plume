@@ -480,22 +480,22 @@ func TestPublishLifecycleBoundedNonBlockingAndSyncFallback(t *testing.T) {
 	// 1. 有界通道已满时非阻塞丢弃，且取消 baseCtx 后彻底停止投递。
 	rt := NewWithConfig(pluginhost.Config{DataDir: dataDir, Launcher: noopAvailableLauncher{}}, nil)
 	defer rt.Close(context.Background())
-	rt.hookOnce.Do(func() {
-		rt.hookCh = make(chan queuedHookEvent, 1)
+	rt.lifecycle.hookOnce.Do(func() {
+		rt.lifecycle.hookCh = make(chan queuedHookEvent, 1)
 	})
 	rt.PublishLifecycle(context.Background(), pluginapi.HookEvent{Name: pluginapi.EventSessionOpened, EventID: "ev-1", SessionID: "s1"})
 	rt.PublishLifecycle(context.Background(), pluginapi.HookEvent{Name: pluginapi.EventSessionOpened, EventID: "ev-2", SessionID: "s1"})
-	if len(rt.hookCh) != 1 {
-		t.Fatalf("expected bounded hook queue len=1, got %d", len(rt.hookCh))
+	if len(rt.lifecycle.hookCh) != 1 {
+		t.Fatalf("expected bounded hook queue len=1, got %d", len(rt.lifecycle.hookCh))
 	}
-	gotQueued := <-rt.hookCh
+	gotQueued := <-rt.lifecycle.hookCh
 	if gotQueued.ev.EventID != "ev-1" {
 		t.Fatalf("expected first event retained in bounded queue, got %+v", gotQueued)
 	}
-	rt.baseCancel()
+	rt.lifecycle.baseCancel()
 	rt.PublishLifecycle(context.Background(), pluginapi.HookEvent{Name: pluginapi.EventSessionOpened, EventID: "ev-after-cancel", SessionID: "s1"})
-	if len(rt.hookCh) != 0 {
-		t.Fatalf("expected no enqueue after baseCtx cancel, got len=%d", len(rt.hookCh))
+	if len(rt.lifecycle.hookCh) != 0 {
+		t.Fatalf("expected no enqueue after baseCtx cancel, got len=%d", len(rt.lifecycle.hookCh))
 	}
 
 	// 2. baseCtx == nil 时同步投递 Host.Emit。
@@ -514,8 +514,9 @@ func TestPublishLifecycleBoundedNonBlockingAndSyncFallback(t *testing.T) {
 	if _, err := syncRT.Host().Call(context.Background(), "vendor.hook-sink/ping", json.RawMessage(`{}`)); err != nil {
 		t.Fatalf("wake sink failed: %v", err)
 	}
-	syncRT.baseCancel()
-	syncRT.baseCtx = nil
+	syncRT.lifecycle.baseCancel()
+	syncRT.lifecycle.serviceLifecycleWG.Wait()
+	syncRT.lifecycle.baseCtx = nil
 	syncRT.PublishLifecycle(context.Background(), pluginapi.HookEvent{
 		Name:      pluginapi.EventSessionOpened,
 		EventID:   "ev-sync-1",

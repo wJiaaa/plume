@@ -1,4 +1,5 @@
-// state_resources.go 实现默认 capext.ResourceBridge 委托、清单 resources 自动注册/注销与双向 state.sync 状态同步通道。
+// state_resources.go 实现会话桥接状态（sessionBridgeState）、默认 capext.ResourceBridge 委托、
+// 清单 resources 自动注册/注销、会话归属与删前快照缓存以及双向 state.sync 状态同步通道。
 package pluginruntime
 
 import (
@@ -9,19 +10,52 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/core/session"
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/agentbridge"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
 const (
 	stateSyncSendTimeout = 3 * time.Second
 	shortcutWakeTimeout  = 15 * time.Second
 )
+
+// sessionBridgeState 封装会话归属/删前快照/遥测序号缓存、清单资源路由、媒体解析与 UI/状态同步桥接钩子。
+type sessionBridgeState struct {
+	// manifestResMu 串行化清单声明 scheme:// 资源向能力路由器的注册与注销，严格位于 mu 之外。
+	manifestResMu sync.Mutex
+
+	mu                        sync.RWMutex
+	resourceRouterBound       bool
+	manifestResources         map[string]map[string]string
+	setSurfaces               func([]pluginsurface.Surface)
+	htmlStateSyncCb           func(pluginID, topic string, payload any)
+	hostActionGestureVerifier func(pluginID, generation, surfaceID, actionID, targetID, token string) bool
+	shortcutGestureIssuer     func(pluginID, actionID string) string
+	onActionResult            func(owner, generation, surfaceID, sessionID, docID string, revision uint64, success bool)
+	uiBridge                  uiBridgeCallbacks
+	stateSyncFn               func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
+	sessionOwnerFn            func(ctx context.Context, sessionID string) string
+	mediaRefResolver          agentbridge.MediaRefResolver
+
+	onTermStreamClosed atomic.Pointer[func(pluginID, streamID string)]
+	ownedSessCache     sync.Map // sessionID(string) -> persisted Summary.Owner (pluginID)
+	creatorWakeTargets sync.Map // sessionID(string) -> non-owned creator pluginID (wake only, never grants owned read)
+	deletedSnapCache   sync.Map // sessionID(string) -> deletedSessionCacheEntry
+	recoveredTurnAcks  sync.Map // "sid\x00tid\x00pid" -> struct{}
+	telemetrySeq       sync.Map // sessionID(string) -> *sessionTelemetrySeq
+	sessionStore       atomic.Pointer[session.Store]
+	stateSyncSeq       atomic.Uint64
+}
 
 type stateSyncSender interface {
 	SendStateSync(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
@@ -79,19 +113,19 @@ func (rt *Runtime) syncManifestResources(cat pluginhost.Catalog) []syncDeferredE
 	if rt == nil || rt.capRouter == nil {
 		return nil
 	}
-	rt.manifestResMu.Lock()
-	defer rt.manifestResMu.Unlock()
+	rt.sessions.manifestResMu.Lock()
+	defer rt.sessions.manifestResMu.Unlock()
 
-	rt.mu.Lock()
-	if !rt.resourceRouterBound {
-		rt.mu.Unlock()
+	rt.sessions.mu.Lock()
+	if !rt.sessions.resourceRouterBound {
+		rt.sessions.mu.Unlock()
 		return nil
 	}
-	prev := make(map[string]map[string]string, len(rt.manifestResources))
-	for pid, schemes := range rt.manifestResources {
+	prev := make(map[string]map[string]string, len(rt.sessions.manifestResources))
+	for pid, schemes := range rt.sessions.manifestResources {
 		prev[pid] = maps.Clone(schemes)
 	}
-	rt.mu.Unlock()
+	rt.sessions.mu.Unlock()
 
 	desired := make(map[string]map[string]string)
 	for _, p := range cat.Plugins {
@@ -149,11 +183,11 @@ func (rt *Runtime) syncManifestResources(cat pluginhost.Catalog) []syncDeferredE
 		}
 	}
 
-	rt.mu.Lock()
-	if rt.resourceRouterBound {
-		rt.manifestResources = prev
+	rt.sessions.mu.Lock()
+	if rt.sessions.resourceRouterBound {
+		rt.sessions.manifestResources = prev
 	}
-	rt.mu.Unlock()
+	rt.sessions.mu.Unlock()
 	return deferredErrs
 }
 
@@ -213,18 +247,14 @@ func (rt *Runtime) onCapStateChanged(pluginID, scope, sessionID, key string) {
 	}
 	sid := strings.TrimSpace(sessionID)
 	k := strings.TrimSpace(key)
-	rev := rt.stateSyncSeq.Add(1)
+	rev := rt.sessions.stateSyncSeq.Add(1)
 
-	rt.mu.Lock()
-	if rt.IsClosed() {
-		rt.mu.Unlock()
+	if !rt.lifecycle.tryAddStateSyncWorker() {
 		return
 	}
-	rt.stateSyncWG.Add(1)
-	rt.mu.Unlock()
 
 	go func() {
-		defer rt.stateSyncWG.Done()
+		defer rt.lifecycle.stateSyncWG.Done()
 		if parent.Err() != nil {
 			return
 		}
@@ -316,9 +346,9 @@ func (rt *Runtime) readStateSyncKey(ctx context.Context, pluginID, wireScope, se
 }
 
 func (rt *Runtime) sendStateSyncToPlugin(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error {
-	rt.mu.RLock()
-	customFn := rt.stateSyncFn
-	rt.mu.RUnlock()
+	rt.sessions.mu.RLock()
+	customFn := rt.sessions.stateSyncFn
+	rt.sessions.mu.RUnlock()
 	if customFn != nil {
 		return customFn(ctx, pluginID, body)
 	}
@@ -330,7 +360,7 @@ func (rt *Runtime) sendStateSyncToPlugin(ctx context.Context, pluginID string, b
 
 // SetLocale 同步更新插件启动语言，已运行实例由宿主在后台合并通知。
 func (rt *Runtime) SetLocale(locale string) {
-	if rt == nil || rt.host == nil || rt.closing.Load() {
+	if rt == nil || rt.host == nil || rt.lifecycle.closing.Load() {
 		return
 	}
 	rt.host.SetLocale(rt.workerBaseCtx(), locale)
@@ -341,9 +371,9 @@ func (rt *Runtime) SetShortcutGestureIssuer(fn func(pluginID, actionID string) s
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.shortcutGestureIssuer = fn
-	rt.mu.Unlock()
+	rt.sessions.mu.Lock()
+	rt.sessions.shortcutGestureIssuer = fn
+	rt.sessions.mu.Unlock()
 }
 
 // EnsurePluginReady 按需唤醒指定已启用外部插件并完成握手，供首次热键引导等宿主场景复用。
@@ -371,23 +401,19 @@ func (rt *Runtime) SendShortcutTriggered(pluginID string, ev pluginapi.ShortcutT
 		return
 	}
 	pid := strings.TrimSpace(pluginID)
-	rt.mu.Lock()
-	if rt.closing.Load() || rt.IsClosed() {
-		rt.mu.Unlock()
+	if !rt.lifecycle.tryAddServiceWorker() {
 		return
 	}
-	rt.serviceLifecycleWG.Add(1)
-	rt.mu.Unlock()
 
 	parent := rt.workerBaseCtx()
 	go func() {
-		defer rt.serviceLifecycleWG.Done()
+		defer rt.lifecycle.serviceLifecycleWG.Done()
 		ctx, cancel := context.WithTimeout(parent, shortcutWakeTimeout)
 		defer cancel()
 
-		rt.mu.RLock()
-		gestureIssuer := rt.shortcutGestureIssuer
-		rt.mu.RUnlock()
+		rt.sessions.mu.RLock()
+		gestureIssuer := rt.sessions.shortcutGestureIssuer
+		rt.sessions.mu.RUnlock()
 
 		if !rt.IsPluginEnabled(pid) {
 			return
@@ -410,7 +436,7 @@ func (rt *Runtime) SendShortcutTriggered(pluginID string, ev pluginapi.ShortcutT
 		}
 		cb := pluginapi.HostCallbackRequest{
 			Name:    pluginapi.CallbackShortcutTriggered,
-			EventID: fmt.Sprintf("shortcut-%d", rt.hookSeq.Add(1)),
+			EventID: fmt.Sprintf("shortcut-%d", rt.lifecycle.hookSeq.Add(1)),
 			Payload: raw,
 		}
 		if err := sender.DeliverCallback(ctx, pid, cb); err != nil {
@@ -452,12 +478,148 @@ func (rt *Runtime) dispatchHTMLStateSync(pluginID, topic string, payload any) {
 	if rt == nil {
 		return
 	}
-	rt.mu.RLock()
-	fn := rt.htmlStateSyncCb
-	rt.mu.RUnlock()
+	rt.sessions.mu.RLock()
+	fn := rt.sessions.htmlStateSyncCb
+	rt.sessions.mu.RUnlock()
 	if fn != nil {
 		fn(pluginID, topic, payload)
 	}
+}
+
+// lookupTrustedSessionOwner 仅查询持久化可信会话归属（Summary.Owner），绝不回退至创建者或通知发布者。
+func (rt *Runtime) lookupTrustedSessionOwner(ctx context.Context, sessionID string) string {
+	if rt == nil {
+		return ""
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return ""
+	}
+	rt.sessions.mu.RLock()
+	fn := rt.sessions.sessionOwnerFn
+	rt.sessions.mu.RUnlock()
+	if fn != nil {
+		if owner := strings.TrimSpace(fn(ctx, sid)); owner != "" {
+			return owner
+		}
+	}
+	return rt.cachedTrustedOwner(sid)
+}
+
+func (rt *Runtime) cachedTrustedOwner(sid string) string {
+	if v, ok := rt.sessions.ownedSessCache.Load(sid); ok {
+		if s, okStr := v.(string); okStr {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+func (rt *Runtime) cachedCreatorWakeTarget(sid string) string {
+	if v, ok := rt.sessions.creatorWakeTargets.Load(sid); ok {
+		if s, okStr := v.(string); okStr {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+// resolveWakeTargets 构造纯业务唤醒目标列表（绝不反向授予 sessions.read(scope=owned) 数据读取权限）。
+func (rt *Runtime) resolveWakeTargets(ev pluginapi.HookEvent, trustedOwner, extraCreator string) []string {
+	sid := strings.TrimSpace(ev.SessionID)
+	if sid == "" {
+		return nil
+	}
+	switch ev.Name {
+	case pluginapi.EventTurnFinished, pluginapi.EventSessionOpened, pluginapi.EventSessionDeleted:
+	default:
+		return nil
+	}
+	var out []string
+	addTarget := func(pid string) {
+		pid = strings.TrimSpace(pid)
+		if pid == "" || slices.Contains(out, pid) {
+			return
+		}
+		out = append(out, pid)
+	}
+	addTarget(trustedOwner)
+	addTarget(extraCreator)
+	addTarget(rt.cachedCreatorWakeTarget(sid))
+	if rt.notifs != nil && (ev.Name == pluginapi.EventSessionOpened || ev.Name == pluginapi.EventSessionDeleted) {
+		for _, pid := range rt.notifs.FindPluginsBySession(sid) {
+			addTarget(pid)
+		}
+	}
+	return out
+}
+
+func (rt *Runtime) recordDeletedSessionSnapshots(snaps []capext.DeletedSessionSnapshot, deletedIDs []string) {
+	if rt == nil {
+		return
+	}
+	recorded := make(map[string]struct{}, len(snaps)+len(deletedIDs))
+	storeSnap := func(sid, owner, cwd string) {
+		sid = strings.TrimSpace(sid)
+		if sid == "" {
+			return
+		}
+		recorded[sid] = struct{}{}
+		owner = strings.TrimSpace(owner)
+		if owner == "" {
+			owner = rt.cachedTrustedOwner(sid)
+		}
+		wakeCreator := rt.cachedCreatorWakeTarget(sid)
+		rt.storeDeletedSnapBounded(sid, deletedSessionCacheEntry{
+			owner:       owner,
+			cwd:         strings.TrimSpace(cwd),
+			wakeCreator: wakeCreator,
+		})
+		rt.sessions.ownedSessCache.Delete(sid)
+		rt.sessions.creatorWakeTargets.Delete(sid)
+		if rt.liveHub != nil {
+			rt.liveHub.DeleteSession(sid)
+		}
+	}
+	for _, s := range snaps {
+		storeSnap(s.SessionID, s.Owner, s.CWD)
+	}
+	for _, id := range deletedIDs {
+		sid := strings.TrimSpace(id)
+		if _, done := recorded[sid]; !done {
+			storeSnap(sid, "", "")
+		}
+	}
+}
+
+func (rt *Runtime) storeDeletedSnapBounded(sid string, entry deletedSessionCacheEntry) {
+	count := 0
+	rt.sessions.deletedSnapCache.Range(func(_, _ any) bool {
+		count++
+		return count < maxDeletedSnapCacheItems
+	})
+	if count >= maxDeletedSnapCacheItems {
+		rt.sessions.deletedSnapCache.Range(func(k, _ any) bool {
+			rt.sessions.deletedSnapCache.Delete(k)
+			return false
+		})
+	}
+	rt.sessions.deletedSnapCache.Store(sid, entry)
+}
+
+func (rt *Runtime) popDeletedSessionSnapshot(sid string) deletedSessionCacheEntry {
+	if v, ok := rt.sessions.deletedSnapCache.LoadAndDelete(sid); ok {
+		if entry, okEntry := v.(deletedSessionCacheEntry); okEntry {
+			return entry
+		}
+	}
+	return deletedSessionCacheEntry{}
+}
+
+func (rt *Runtime) clearSessionEventCaches(sid string) {
+	rt.sessions.ownedSessCache.Delete(sid)
+	rt.sessions.creatorWakeTargets.Delete(sid)
+	rt.sessions.telemetrySeq.Delete(sid)
 }
 
 // ReadPluginStoreKey 从指定插件的持久 KV 存储（store.json）读取单个键值，委托给能力路由器执行路径校验与文件锁保护。

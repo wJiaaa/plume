@@ -1,5 +1,5 @@
-// panel_scope.go 提供外部 TSX 独立页的 PlumeHost.setPanelScope 作用域规范化与生命周期同步，
-// 以及 page_header 槽位专用的 40px 顶行容器构建与加载失败自动隐藏控制。
+// panel_scope.go 提供外部 TSX 独立页的 PlumeHost.setPanelScope 作用域规范化与生命周期同步、
+// page_header 40px 顶行容器构建，以及表面浮层/模态计数与跨窗口归属查询。
 package tsxhost
 
 import (
@@ -46,7 +46,7 @@ type PanelScopeSpec struct {
 // SetPanelScope 供外部 TSX 独立页（含配套 page_header/page_sidebar）声明或清零右侧面板借用作用域；
 // 非独立页槽位及隐藏态保活页的写入会被静默拒绝，且所有变更经 uiCtx.Post 切出构建期以避免 OwnedWrites。
 func (b *pluginHostBridge) SetPanelScope(scope *PanelScopeSpec) {
-	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.SetPanelScope == nil {
+	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.Lifecycle.SetPanelScope == nil {
 		return
 	}
 	pageID := b.rec.panelScopePageID()
@@ -60,7 +60,7 @@ func (b *pluginHostBridge) SetPanelScope(scope *PanelScopeSpec) {
 	seq := b.rec.panelScopeSeq.Add(1)
 	b.rec.hasPanelScope.Store(norm != nil)
 	rec := b.rec
-	fn := b.host.SetPanelScope
+	fn := b.host.Lifecycle.SetPanelScope
 	pid := rec.spec.PluginID
 	sid := rec.spec.SurfaceID
 	apply := func() {
@@ -95,7 +95,7 @@ func (rec *surfaceRecord) panelScopePageID() string {
 }
 
 func (rec *surfaceRecord) clearPanelScope(host *Host, deferred bool) {
-	if rec == nil || host == nil || host.SetPanelScope == nil {
+	if rec == nil || host == nil || host.Lifecycle.SetPanelScope == nil {
 		return
 	}
 	seq := rec.panelScopeSeq.Add(1)
@@ -106,7 +106,7 @@ func (rec *surfaceRecord) clearPanelScope(host *Host, deferred bool) {
 	if pageID == "" {
 		return
 	}
-	fn := host.SetPanelScope
+	fn := host.Lifecycle.SetPanelScope
 	pid := rec.spec.PluginID
 	sid := rec.spec.SurfaceID
 	clearFn := func() {
@@ -235,4 +235,95 @@ func containsControlRune(str string) bool {
 		}
 	}
 	return false
+}
+
+func (rec *surfaceRecord) storeWindowOwnership(windowID string, popout bool) {
+	if rec == nil {
+		return
+	}
+	clean := strings.TrimSpace(windowID)
+	rec.windowIDAtomic.Store(&clean)
+	rec.popoutAtomic.Store(popout)
+}
+
+func (rec *surfaceRecord) currentWindowOwnership() (string, bool) {
+	if rec == nil {
+		return "", false
+	}
+	winID := strings.TrimSpace(rec.spec.WindowID)
+	if ptr := rec.windowIDAtomic.Load(); ptr != nil {
+		winID = *ptr
+	}
+	return winID, rec.popoutAtomic.Load()
+}
+
+// SurfaceWindowOwnership 无锁返回活跃 TSX 表面的归属窗口 ID 与弹出窗标记，供模态遮挡与关闭确认按窗口隔离。
+func (c *Controller) SurfaceWindowOwnership(surfaceID string) (windowID string, popout, ok bool) {
+	if c == nil {
+		return "", false, false
+	}
+	snap := c.liveSurfaces.Load()
+	if snap == nil {
+		return "", false, false
+	}
+	rec, found := (*snap)[strings.TrimSpace(surfaceID)]
+	if !found || rec == nil || rec.closed.Load() {
+		return "", false, false
+	}
+	winID, isPopout := rec.currentWindowOwnership()
+	return winID, isPopout, true
+}
+
+func (rec *surfaceRecord) enterOverlay(host *Host) {
+	if rec == nil || rec.closed.Load() {
+		return
+	}
+	if rec.openOverlays.Add(1) == 1 && host != nil && host.Lifecycle.SetSurfaceOverlayOpen != nil {
+		host.Lifecycle.SetSurfaceOverlayOpen(rec.spec.SurfaceID, true)
+	}
+}
+
+func (rec *surfaceRecord) leaveOverlay(host *Host) {
+	if rec == nil {
+		return
+	}
+	for {
+		cur := rec.openOverlays.Load()
+		if cur <= 0 {
+			return
+		}
+		if rec.openOverlays.CompareAndSwap(cur, cur-1) {
+			if cur == 1 && host != nil && host.Lifecycle.SetSurfaceOverlayOpen != nil {
+				host.Lifecycle.SetSurfaceOverlayOpen(rec.spec.SurfaceID, false)
+			}
+			return
+		}
+	}
+}
+
+func (rec *surfaceRecord) enterModal(host *Host) {
+	if rec == nil || rec.closed.Load() {
+		return
+	}
+	if rec.openModals.Add(1) == 1 && host != nil && host.Lifecycle.SetSurfaceModalOpen != nil {
+		host.Lifecycle.SetSurfaceModalOpen(rec.spec.SurfaceID, true)
+	}
+}
+
+func (rec *surfaceRecord) leaveModal(host *Host) {
+	if rec == nil {
+		return
+	}
+	for {
+		cur := rec.openModals.Load()
+		if cur <= 0 {
+			return
+		}
+		if rec.openModals.CompareAndSwap(cur, cur-1) {
+			if cur == 1 && host != nil && host.Lifecycle.SetSurfaceModalOpen != nil {
+				host.Lifecycle.SetSurfaceModalOpen(rec.spec.SurfaceID, false)
+			}
+			return
+		}
+	}
 }

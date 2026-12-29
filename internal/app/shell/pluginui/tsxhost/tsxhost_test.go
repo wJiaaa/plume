@@ -91,30 +91,32 @@ export default function Panel() {
 	var seq atomic.Uint64
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			if pluginID == "com.plumeai.daily-quote" {
-				return uiDir, "gen-1", assets, true
-			}
-			return "", "", nil, false
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				if pluginID == "com.plumeai.daily-quote" {
+					return uiDir, "gen-1", assets, true
+				}
+				return "", "", nil, false
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				mountCalls.Add(1)
+				return nil, "inst-gen-1", nil
+			},
+			UnmountUI: func(_ context.Context, _ string, _ string, _ pluginapi.UIUnmountBody) error {
+				unmountCalls.Add(1)
+				return nil
+			},
+			InvokeUIRPC: func(_ context.Context, _ string, instGen string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				if instGen != "inst-gen-1" || mountSeq == 0 || req.Method != "quote.next" {
+					t.Errorf("unexpected rpc args: gen=%q seq=%d req=%+v", instGen, mountSeq, req)
+				}
+				rpcCalls.Add(1)
+				return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"text":"Stay hungry, stay foolish."}`)}, nil
+			},
+			Notify: func(_, _, _ string) { notifyCount.Add(1) },
+			Locale: func() string { return "zh-Hans" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			mountCalls.Add(1)
-			return nil, "inst-gen-1", nil
-		},
-		UnmountUI: func(_ context.Context, _ string, _ string, _ pluginapi.UIUnmountBody) error {
-			unmountCalls.Add(1)
-			return nil
-		},
-		InvokeUIRPC: func(_ context.Context, _ string, instGen string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			if instGen != "inst-gen-1" || mountSeq == 0 || req.Method != "quote.next" {
-				t.Errorf("unexpected rpc args: gen=%q seq=%d req=%+v", instGen, mountSeq, req)
-			}
-			rpcCalls.Add(1)
-			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"text":"Stay hungry, stay foolish."}`)}, nil
-		},
-		Notify: func(_, _, _ string) { notifyCount.Add(1) },
-		Locale: func() string { return "zh-Hans" },
 	})
 	defer ctrl.Close()
 
@@ -193,10 +195,12 @@ export default function Panel() {
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"Panel.tsx": src})
 	var seq atomic.Uint64
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.thirdparty.community"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.thirdparty.community"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
 	})
 	defer ctrl.Close()
 	spec := MountSpec{
@@ -266,26 +270,28 @@ export default function Settings() {
 	showSig := ui.NewSignal(true)
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.test"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.test"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				time.Sleep(25 * time.Millisecond)
+				mountCalls.Add(1)
+				if curGen.Load() == 1 {
+					return nil, "inst:com.plumeai.test:1", nil
+				}
+				return nil, "inst:com.plumeai.test:2", nil
+			},
+			UnmountUI: func(_ context.Context, _ string, _ string, _ pluginapi.UIUnmountBody) error {
+				unmountCalls.Add(1)
+				return nil
+			},
+			InvokeUIRPC: func(_ context.Context, _ string, instGen string, _ uint64, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"gen":"` + instGen + `"}`)}, nil
+			},
+			Locale: locSig.Get,
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			time.Sleep(25 * time.Millisecond)
-			mountCalls.Add(1)
-			if curGen.Load() == 1 {
-				return nil, "inst:com.plumeai.test:1", nil
-			}
-			return nil, "inst:com.plumeai.test:2", nil
-		},
-		UnmountUI: func(_ context.Context, _ string, _ string, _ pluginapi.UIUnmountBody) error {
-			unmountCalls.Add(1)
-			return nil
-		},
-		InvokeUIRPC: func(_ context.Context, _ string, instGen string, _ uint64, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"gen":"` + instGen + `"}`)}, nil
-		},
-		Locale: locSig.Get,
 	})
 	defer ctrl.Close()
 
@@ -468,50 +474,54 @@ export default function ModalView() {
 	var seq atomic.Uint64
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.skin-studio"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.skin-studio"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				var body map[string]any
+				if err := json.Unmarshal(req.Args, &body); err != nil {
+					return pluginapi.UIRPCResponse{}, err
+				}
+				tok, _ := body["gestureToken"].(string)
+				if tok == "" || body["surfaceId"] != req.SurfaceID {
+					t.Errorf("missing gestureToken/surfaceId in rpc args: %s", string(req.Args))
+				}
+				return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"token":"` + tok + `"}`)}, nil
+			},
+			IssueGesture: func(pluginID, instanceGen, surfaceID, actionID, _ string) string {
+				if pluginID != "com.plumeai.skin-studio" || instanceGen != "inst-1" || actionID != "studio.apply" {
+					t.Errorf("unexpected gesture mint params: %s %s %s %s", pluginID, instanceGen, surfaceID, actionID)
+				}
+				return "gest-tok-42"
+			},
+			CloseModal: func(pluginID, slotID string) {
+				if pluginID == "com.plumeai.skin-studio" && slotID == "studio" {
+					modalClosed.Add(1)
+				}
+			},
+			OnModalStyleChanged: func(_ string) {
+				styleChanged.Add(1)
+			},
+			Locale: func() string { return "en" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
+		Media: MediaHost{
+			ImportImage: func(_ string, _ string, _ string, _ []string, deliver func(FileImportResult)) {
+				imgRev.Set(imgRev.Peek() + 1)
+				deliver(FileImportResult{Status: "ok", ImageRef: "bg-opaque-01.png", FileName: "wall.png"})
+			},
+			ResolveImageRef: func(_ string, ref string, maxSide int) (*ui.Bitmap, bool) {
+				if ref == "bg-opaque-01.png" && maxSide == 96 {
+					return bmp, true
+				}
+				return nil, false
+			},
+			ImageReadyRev: imgRev.Get,
 		},
-		InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			var body map[string]any
-			if err := json.Unmarshal(req.Args, &body); err != nil {
-				return pluginapi.UIRPCResponse{}, err
-			}
-			tok, _ := body["gestureToken"].(string)
-			if tok == "" || body["surfaceId"] != req.SurfaceID {
-				t.Errorf("missing gestureToken/surfaceId in rpc args: %s", string(req.Args))
-			}
-			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"token":"` + tok + `"}`)}, nil
-		},
-		IssueGesture: func(pluginID, instanceGen, surfaceID, actionID, _ string) string {
-			if pluginID != "com.plumeai.skin-studio" || instanceGen != "inst-1" || actionID != "studio.apply" {
-				t.Errorf("unexpected gesture mint params: %s %s %s %s", pluginID, instanceGen, surfaceID, actionID)
-			}
-			return "gest-tok-42"
-		},
-		CloseModal: func(pluginID, slotID string) {
-			if pluginID == "com.plumeai.skin-studio" && slotID == "studio" {
-				modalClosed.Add(1)
-			}
-		},
-		ImportImage: func(_ string, _ string, _ string, _ []string, deliver func(FileImportResult)) {
-			imgRev.Set(imgRev.Peek() + 1)
-			deliver(FileImportResult{Status: "ok", ImageRef: "bg-opaque-01.png", FileName: "wall.png"})
-		},
-		ResolveImageRef: func(_ string, ref string, maxSide int) (*ui.Bitmap, bool) {
-			if ref == "bg-opaque-01.png" && maxSide == 96 {
-				return bmp, true
-			}
-			return nil, false
-		},
-		ImageReadyRev: imgRev.Get,
-		OnModalStyleChanged: func(_ string) {
-			styleChanged.Add(1)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -646,33 +656,35 @@ export default function PageView() {
 	var ctrl *Controller
 
 	ctrl = New(Host{
-		StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pid == pluginID
-		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, pid string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			tag := fmt.Sprintf("inst:%s:%d", pid, curGen.Load())
-			mountedSeqByKey.Store(tag+"\x00"+req.SurfaceID, req.MountSeq)
-			return nil, tag, nil
-		},
-		InvokeUIRPC: func(_ context.Context, pid, instGen string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			activeTag := fmt.Sprintf("inst:%s:%d", pid, curGen.Load())
-			if instGen != activeTag {
-				return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance generation is no longer active")
-			}
-			if req.Method == "pr.select" {
-				if rawSeq, ok := mountedSeqByKey.Load(activeTag + "\x00" + pageSID); ok {
-					if pageSeq, _ := rawSeq.(uint64); pageSeq > 0 {
-						ctrl.DispatchPublishEvent(pid, activeTag, pluginapi.UIPublishBody{
-							SurfaceID: pageSID,
-							Event:     "pr.selected",
-							MountSeq:  pageSeq,
-							Payload:   json.RawMessage(`{"itemId":"pr-42"}`),
-						})
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pid == pluginID
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, pid string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				tag := fmt.Sprintf("inst:%s:%d", pid, curGen.Load())
+				mountedSeqByKey.Store(tag+"\x00"+req.SurfaceID, req.MountSeq)
+				return nil, tag, nil
+			},
+			InvokeUIRPC: func(_ context.Context, pid, instGen string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				activeTag := fmt.Sprintf("inst:%s:%d", pid, curGen.Load())
+				if instGen != activeTag {
+					return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance generation is no longer active")
+				}
+				if req.Method == "pr.select" {
+					if rawSeq, ok := mountedSeqByKey.Load(activeTag + "\x00" + pageSID); ok {
+						if pageSeq, _ := rawSeq.(uint64); pageSeq > 0 {
+							ctrl.DispatchPublishEvent(pid, activeTag, pluginapi.UIPublishBody{
+								SurfaceID: pageSID,
+								Event:     "pr.selected",
+								MountSeq:  pageSeq,
+								Payload:   json.RawMessage(`{"itemId":"pr-42"}`),
+							})
+						}
 					}
 				}
-			}
-			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"gen":"` + instGen + `"}`)}, nil
+				return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"gen":"` + instGen + `"}`)}, nil
+			},
 		},
 	})
 	defer ctrl.Close()

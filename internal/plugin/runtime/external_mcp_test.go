@@ -31,9 +31,9 @@ func TestExternalMCPSyncAuthorizationValidationAndLifecycle(t *testing.T) {
 	})
 
 	const pid = "com.example.external-mcp"
-	rt.mu.Lock()
-	rt.activePlugins = map[string]struct{}{pid: {}}
-	rt.mu.Unlock()
+	rt.catalog.mu.Lock()
+	rt.catalog.activePlugins = map[string]struct{}{pid: {}}
+	rt.catalog.mu.Unlock()
 
 	enabledFalse := false
 	syncPayload, err := json.Marshal(pluginapi.MCPSyncRequest{
@@ -76,8 +76,8 @@ func TestExternalMCPSyncAuthorizationValidationAndLifecycle(t *testing.T) {
 	}
 
 	// 2. 经显式授权且绑定运行实例租约后，强类型 sync 成功并规范化为 ManagedByExternal。
-	if _, ok := rt.acquireLease(pid, 7); !ok {
-		t.Fatal("acquireLease failed")
+	if _, ok := rt.leases.acquire(pid, 7); !ok {
+		t.Fatal("leases.acquire failed")
 	}
 	granted := ungranted
 	granted.InstanceGen = 7

@@ -144,7 +144,7 @@ func (c *Controller) syncReusedSurfaceContext(cur *surfaceRecord, spec MountSpec
 		}
 	}
 	if cur.spec.SlotKind == pluginapi.UISlotToolCard {
-		cur.pushToolCardUpdate(spec.InitialContext, c.host.MountUI != nil)
+		cur.pushToolCardUpdate(spec.InitialContext, c.host.Lifecycle.MountUI != nil)
 		return
 	}
 	nextCtx := bytes.TrimSpace(spec.InitialContext)
@@ -175,7 +175,7 @@ func (c *Controller) UpdateToolCardContext(surfaceID string, raw json.RawMessage
 	if !ok || rec == nil || rec.closed.Load() || rec.spec.SlotKind != pluginapi.UISlotToolCard {
 		return false, false
 	}
-	return true, rec.pushToolCardUpdate(raw, c.host.MountUI != nil)
+	return true, rec.pushToolCardUpdate(raw, c.host.Lifecycle.MountUI != nil)
 }
 
 // DispatchHostEvent 按槽位类型、可选插件 ID 与可选会话 ID 向匹配的活跃外部 TSX 表面推送通用宿主事件
@@ -197,7 +197,7 @@ func (c *Controller) DispatchHostEvent(
 	}
 	pid := strings.TrimSpace(pluginID)
 	sid := strings.TrimSpace(sessionID)
-	hasMountUI := c.host.MountUI != nil
+	hasMountUI := c.host.Lifecycle.MountUI != nil
 	decoded := decodeHostEventPayload(payload)
 	sent := 0
 	for _, rec := range *snap {

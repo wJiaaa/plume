@@ -232,51 +232,57 @@ export default function WorkbenchShowcase() {
 	var gotPane ChatPaneOptions
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-wb", assets, pluginID == "com.example.wb"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-wb", assets, pluginID == "com.example.wb"
+			},
+			OnError: func(_ string, err error) {
+				t.Errorf("unexpected tsx runtime error: %v", err)
+			},
+			Locale: func() string { return "en" },
 		},
-		CopyText: func(_ context.Context, _, text string) error {
-			mu.Lock()
-			copiedText = text
-			mu.Unlock()
-			return nil
+		Interaction: InteractionHost{
+			CopyText: func(_ context.Context, _, text string) error {
+				mu.Lock()
+				copiedText = text
+				mu.Unlock()
+				return nil
+			},
+			BuildListRow: func(spec pluginsurface.ListRowSpec) {
+				mu.Lock()
+				listRowCalls++
+				gotListRow = spec
+				mu.Unlock()
+				ui.Text("ListRow:" + spec.Title())
+			},
 		},
-		BuildListRow: func(spec pluginsurface.ListRowSpec) {
-			mu.Lock()
-			listRowCalls++
-			gotListRow = spec
-			mu.Unlock()
-			ui.Text("ListRow:" + spec.Title())
+		Chat: ChatEmbedHost{
+			BuildRequests: func(_, _ string, opts RequestsOptions) {
+				mu.Lock()
+				gotReq = opts
+				mu.Unlock()
+				ui.Text("ReqHookMounted")
+			},
+			BuildMarkdown: func(_, _ string, opts MarkdownOptions) bool {
+				mu.Lock()
+				gotMD = opts
+				mu.Unlock()
+				ui.Text("MDHook:" + opts.Source())
+				return true
+			},
+			BuildChatPane: func(_, _ string, opts ChatPaneOptions) {
+				mu.Lock()
+				gotPane = opts
+				mu.Unlock()
+				ui.Text("PaneHook:" + opts.PaneID)
+				if opts.EmptySlot != nil {
+					opts.EmptySlot()
+				}
+				if opts.AboveComposerSlot != nil {
+					opts.AboveComposerSlot()
+				}
+			},
 		},
-		BuildRequests: func(_, _ string, opts RequestsOptions) {
-			mu.Lock()
-			gotReq = opts
-			mu.Unlock()
-			ui.Text("ReqHookMounted")
-		},
-		BuildMarkdown: func(_, _ string, opts MarkdownOptions) bool {
-			mu.Lock()
-			gotMD = opts
-			mu.Unlock()
-			ui.Text("MDHook:" + opts.Source())
-			return true
-		},
-		BuildChatPane: func(_, _ string, opts ChatPaneOptions) {
-			mu.Lock()
-			gotPane = opts
-			mu.Unlock()
-			ui.Text("PaneHook:" + opts.PaneID)
-			if opts.EmptySlot != nil {
-				opts.EmptySlot()
-			}
-			if opts.AboveComposerSlot != nil {
-				opts.AboveComposerSlot()
-			}
-		},
-		OnError: func(_ string, err error) {
-			t.Errorf("unexpected tsx runtime error: %v", err)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -391,11 +397,13 @@ func TestAssetImageDecodeWhitelistSecurityAndPluginIsolation(t *testing.T) {
 	}
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			if pluginID == "com.example.a" {
-				return uiDir, "gen-a", assetsA, true
-			}
-			return "", "", nil, false
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				if pluginID == "com.example.a" {
+					return uiDir, "gen-a", assetsA, true
+				}
+				return "", "", nil, false
+			},
 		},
 	})
 	defer ctrl.Close()
@@ -504,19 +512,21 @@ export default function ReceiverView() {
 	})
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			switch pluginID {
-			case "com.example.a":
-				return dirA, "gen-a", assetsA, true
-			case "com.example.b":
-				return dirB, "gen-b", assetsB, true
-			default:
-				return "", "", nil, false
-			}
-		},
-		Locale: func() string { return "en" },
-		OnError: func(_ string, err error) {
-			t.Errorf("unexpected tsx runtime error: %v", err)
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				switch pluginID {
+				case "com.example.a":
+					return dirA, "gen-a", assetsA, true
+				case "com.example.b":
+					return dirB, "gen-b", assetsB, true
+				default:
+					return "", "", nil, false
+				}
+			},
+			Locale: func() string { return "en" },
+			OnError: func(_ string, err error) {
+				t.Errorf("unexpected tsx runtime error: %v", err)
+			},
 		},
 	})
 	defer ctrl.Close()

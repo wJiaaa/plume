@@ -86,16 +86,18 @@ export default function ScrollFollowDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"ScrollFollowDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-scroll", assets, pluginID == "com.example.trace"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-scroll", assets, pluginID == "com.example.trace"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-scroll", nil
+			},
+			OnError: func(_ string, err error) {
+				t.Errorf("unexpected tsx runtime error: %v", err)
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-scroll", nil
-		},
-		OnError: func(_ string, err error) {
-			t.Errorf("unexpected tsx runtime error: %v", err)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -291,34 +293,36 @@ export default function PopoverDemo() {
 	var seq atomic.Uint64
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-pop", assets, pluginID == "com.example.trace"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-pop", assets, pluginID == "com.example.trace"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-pop", nil
+			},
+			IssueGesture: func(_, _, _, _, _ string) string { return "tok-pop" },
+			InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				var body struct {
+					Token string `json:"gestureToken"`
+				}
+				_ = json.Unmarshal(req.Args, &body)
+				if body.Token == "" {
+					return pluginapi.UIRPCResponse{}, context.Canceled
+				}
+				return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+			},
+			SetSurfaceOverlayOpen: func(_ string, open bool) {
+				overlayOpen.Store(open)
+				if open {
+					overlayEnters.Add(1)
+				}
+			},
+			OnError: func(_ string, err error) {
+				t.Errorf("unexpected tsx runtime error: %v", err)
+			},
+			Locale: func() string { return "en" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-pop", nil
-		},
-		IssueGesture: func(_, _, _, _, _ string) string { return "tok-pop" },
-		InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			var body struct {
-				Token string `json:"gestureToken"`
-			}
-			_ = json.Unmarshal(req.Args, &body)
-			if body.Token == "" {
-				return pluginapi.UIRPCResponse{}, context.Canceled
-			}
-			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
-		},
-		SetSurfaceOverlayOpen: func(_ string, open bool) {
-			overlayOpen.Store(open)
-			if open {
-				overlayEnters.Add(1)
-			}
-		},
-		OnError: func(_ string, err error) {
-			t.Errorf("unexpected tsx runtime error: %v", err)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -530,17 +534,19 @@ export default function ToolbarSplitDemo() {
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"ToolbarSplitDemo.tsx": src})
 	var seq atomic.Uint64
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-tb", assets, pluginID == "com.example.tb"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-tb", assets, pluginID == "com.example.tb"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-tb", nil
+			},
+			OnError: func(_ string, err error) {
+				t.Errorf("unexpected tsx runtime error: %v", err)
+			},
+			Locale: func() string { return "en" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-tb", nil
-		},
-		OnError: func(_ string, err error) {
-			t.Errorf("unexpected tsx runtime error: %v", err)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 

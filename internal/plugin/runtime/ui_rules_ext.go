@@ -36,9 +36,9 @@ func attachManifestRules[T any](
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
+	rt.sessions.mu.Lock()
 	s.setter = fn
-	rt.mu.Unlock()
+	rt.sessions.mu.Unlock()
 	if fn == nil || rt.host == nil {
 		return
 	}
@@ -97,9 +97,9 @@ func collectManifestRuleSync[T any](
 	if pid == "" {
 		return nil, nil
 	}
-	rt.mu.RLock()
+	rt.sessions.mu.RLock()
 	setter := s.setter
-	rt.mu.RUnlock()
+	rt.sessions.mu.RUnlock()
 	if setter == nil {
 		return nil, nil
 	}
@@ -108,7 +108,7 @@ func collectManifestRuleSync[T any](
 	if active {
 		items, errs = extract(slots)
 	}
-	rt.mu.Lock()
+	rt.sessions.mu.Lock()
 	_, hadOwner := s.owners[pid]
 	if len(items) > 0 {
 		if s.owners == nil {
@@ -118,7 +118,7 @@ func collectManifestRuleSync[T any](
 	} else {
 		delete(s.owners, pid)
 	}
-	rt.mu.Unlock()
+	rt.sessions.mu.Unlock()
 	// 因为先前未持有规则且本次仍为空，所以跳过空派发，避免热启停时为全部无规则插件刷出冗余 UI 通知。
 	if !hadOwner && len(items) == 0 {
 		return nil, errs
@@ -132,7 +132,7 @@ func collectManifestRulePrune[T any](rt *Runtime, s *manifestRuleSyncer[T], seen
 	if rt == nil {
 		return nil
 	}
-	rt.mu.Lock()
+	rt.sessions.mu.Lock()
 	setter := s.setter
 	var stale []string
 	for id := range s.owners {
@@ -141,7 +141,7 @@ func collectManifestRulePrune[T any](rt *Runtime, s *manifestRuleSyncer[T], seen
 			delete(s.owners, id)
 		}
 	}
-	rt.mu.Unlock()
+	rt.sessions.mu.Unlock()
 	if setter == nil || len(stale) == 0 {
 		return nil
 	}
@@ -155,31 +155,31 @@ func collectManifestRulePrune[T any](rt *Runtime, s *manifestRuleSyncer[T], seen
 // AttachSkinManifests 绑定外部插件零 IPC 主题皮肤清单的同步目标（通常接入 skinstudio.Store.SetExternalSkins）。
 // 传入非 nil 回调时立即同步一次当前已验证目录的全部 skin 声明。
 func (rt *Runtime) AttachSkinManifests(fn func(owner string, skins []uischema.SkinManifest)) {
-	attachManifestRules(rt, &rt.uiBridge.skins, fn, rt.extractSkinManifests)
+	attachManifestRules(rt, &rt.sessions.uiBridge.skins, fn, rt.extractSkinManifests)
 }
 
 // AttachReplyTransformRules 绑定外部插件零 IPC 回复文本改写规则的同步目标（通常接入 plugin/runtime/rules.Store.SetReplyTransformRules）。
 // 传入非 nil 回调时立即同步一次当前已验证目录的全部 reply_transform 规则。
 func (rt *Runtime) AttachReplyTransformRules(fn func(owner string, rules []uischema.ReplyTransformRule)) {
-	attachManifestRules(rt, &rt.uiBridge.replyTransforms, fn, rt.extractReplyTransformRules)
+	attachManifestRules(rt, &rt.sessions.uiBridge.replyTransforms, fn, rt.extractReplyTransformRules)
 }
 
 func (rt *Runtime) syncSkinManifests(pluginID string, active bool, slots []pluginapi.UISlotDecl, deferred *syncDeferredWork) {
-	cb, errs := collectManifestRuleSync(rt, &rt.uiBridge.skins, pluginID, active, slots, rt.extractSkinManifests)
+	cb, errs := collectManifestRuleSync(rt, &rt.sessions.uiBridge.skins, pluginID, active, slots, rt.extractSkinManifests)
 	appendManifestRuleSync(deferred, cb, errs)
 }
 
 func (rt *Runtime) pruneRemovedSkinOwners(seenIDs map[string]struct{}, deferred *syncDeferredWork) {
-	appendManifestRuleSync(deferred, collectManifestRulePrune(rt, &rt.uiBridge.skins, seenIDs), nil)
+	appendManifestRuleSync(deferred, collectManifestRulePrune(rt, &rt.sessions.uiBridge.skins, seenIDs), nil)
 }
 
 func (rt *Runtime) syncReplyTransformRules(pluginID string, active bool, slots []pluginapi.UISlotDecl, deferred *syncDeferredWork) {
-	cb, errs := collectManifestRuleSync(rt, &rt.uiBridge.replyTransforms, pluginID, active, slots, rt.extractReplyTransformRules)
+	cb, errs := collectManifestRuleSync(rt, &rt.sessions.uiBridge.replyTransforms, pluginID, active, slots, rt.extractReplyTransformRules)
 	appendManifestRuleSync(deferred, cb, errs)
 }
 
 func (rt *Runtime) pruneRemovedReplyTransformOwners(seenIDs map[string]struct{}, deferred *syncDeferredWork) {
-	appendManifestRuleSync(deferred, collectManifestRulePrune(rt, &rt.uiBridge.replyTransforms, seenIDs), nil)
+	appendManifestRuleSync(deferred, collectManifestRulePrune(rt, &rt.sessions.uiBridge.replyTransforms, seenIDs), nil)
 }
 
 func (rt *Runtime) extractSkinManifests(slots []pluginapi.UISlotDecl) ([]uischema.SkinManifest, []syncDeferredError) {
@@ -419,9 +419,9 @@ func sameCachedSlotEntry(a, b cachedSlotEntry) bool {
 
 func (rt *Runtime) deliverSnapshot(docs []pluginhost.PublishedDocument) {
 	rt.recordCachedSlotDocs(docs)
-	rt.mu.RLock()
-	setter := rt.setSurfaces
-	rt.mu.RUnlock()
+	rt.sessions.mu.RLock()
+	setter := rt.sessions.setSurfaces
+	rt.sessions.mu.RUnlock()
 	if setter == nil {
 		return
 	}

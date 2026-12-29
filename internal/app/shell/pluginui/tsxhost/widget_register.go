@@ -88,16 +88,16 @@ func resolveWidgetImageRef(host *Host, ctrl *Controller, pid, ref string, maxSid
 			return nil, false
 		}
 	}
-	if host == nil || host.ResolveImageRef == nil {
+	if host == nil || host.Media.ResolveImageRef == nil {
 		return nil, false
 	}
-	return host.ResolveImageRef(pid, ref, maxSide)
+	return host.Media.ResolveImageRef(pid, ref, maxSide)
 }
 
 func combinedImageReadyRev(host *Host, ctrl *Controller) uint64 {
 	var rev uint64
-	if host != nil && host.ImageReadyRev != nil {
-		rev += host.ImageReadyRev()
+	if host != nil && host.Media.ImageReadyRev != nil {
+		rev += host.Media.ImageReadyRev()
 	}
 	if ctrl != nil {
 		rev += ctrl.assetImages.readyRev()
@@ -106,10 +106,10 @@ func combinedImageReadyRev(host *Host, ctrl *Controller) uint64 {
 }
 
 func copyWidgetTextAsync(host *Host, pluginID, text string) {
-	if host == nil || host.CopyText == nil || len(text) > MaxClipboardCopyBytes {
+	if host == nil || host.Interaction.CopyText == nil || len(text) > MaxClipboardCopyBytes {
 		return
 	}
-	copyFn := host.CopyText
+	copyFn := host.Interaction.CopyText
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -144,18 +144,18 @@ func buildBasicHooks(host *Host, rec *surfaceRecord, w widgetHookCtx) basic.Hook
 		OpenLink:         func(dest string) { openMarkdownLink(host, rec, dest) },
 	}
 	if host != nil {
-		if host.BuildMarkdown != nil {
+		if host.Chat.BuildMarkdown != nil {
 			out.BuildMarkdown = func(opts basic.MarkdownOptions) bool {
-				return host.BuildMarkdown(w.pluginID, w.surfaceID, opts)
+				return host.Chat.BuildMarkdown(w.pluginID, w.surfaceID, opts)
 			}
 		}
-		if host.OpenMarkdownImage != nil {
+		if host.Interaction.OpenMarkdownImage != nil {
 			out.OpenImage = func(url, alt string) {
 				_ = rec.consumeTrustedInput()
-				host.OpenMarkdownImage(url, alt)
+				host.Interaction.OpenMarkdownImage(url, alt)
 			}
 		}
-		out.BuildBackToBottom = host.BuildBackToBottom
+		out.BuildBackToBottom = host.Chat.BuildBackToBottom
 	}
 	return out
 }
@@ -175,7 +175,7 @@ func buildFormHooks(host *Host, w widgetHookCtx) form.Hooks {
 		ImageReadyRev:    w.imageReadyRev,
 	}
 	if host != nil {
-		out.ModelCatalog = host.ModelCatalog
+		out.ModelCatalog = host.Chat.ModelCatalog
 	}
 	return out
 }
@@ -211,8 +211,8 @@ func buildMediaHooks(host *Host, rec *surfaceRecord, w widgetHookCtx) media.Hook
 		},
 	}
 	if host != nil {
-		out.BuildAttachmentStrip = host.BuildAttachmentStrip
-		out.BuildSentAttachments = host.BuildSentAttachments
+		out.BuildAttachmentStrip = host.Chat.BuildAttachmentStrip
+		out.BuildSentAttachments = host.Chat.BuildSentAttachments
 	}
 	return out
 }
@@ -226,15 +226,15 @@ func buildEmbeddedHooks(host *Host, rec *surfaceRecord, w widgetHookCtx) embedde
 		MarkTrustedInput: w.markTrusted,
 	}
 	if host != nil {
-		out.BuildChatPane = host.BuildChatPane
-		out.ReleaseChatPane = host.ReleaseChatPane
-		out.BuildRequests = host.BuildRequests
-		out.BuildTurnTools = host.BuildTurnTools
-		out.BuildListRow = host.BuildListRow
-		out.BuildTerminal = host.BuildTerminal
-		out.SetTerminalFont = host.SetTerminalFont
-		out.SetTerminalTheme = host.SetTerminalTheme
-		out.EditorTheme = host.EditorTheme
+		out.BuildChatPane = host.Chat.BuildChatPane
+		out.ReleaseChatPane = host.Chat.ReleaseChatPane
+		out.BuildRequests = host.Chat.BuildRequests
+		out.BuildTurnTools = host.Chat.BuildTurnTools
+		out.BuildListRow = host.Interaction.BuildListRow
+		out.BuildTerminal = host.Terminal.BuildTerminal
+		out.SetTerminalFont = host.Terminal.SetTerminalFont
+		out.SetTerminalTheme = host.Terminal.SetTerminalTheme
+		out.EditorTheme = host.Interaction.EditorTheme
 	}
 	return out
 }

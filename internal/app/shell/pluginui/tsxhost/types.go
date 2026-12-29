@@ -127,8 +127,8 @@ type OpenURLFunc func(
 	forceExternal bool,
 ) error
 
-// Host 封装 tsxhost 依赖的最小宿主窄回调集合（主 UI 线程装配，零互斥锁、零反向依赖）。
-type Host struct {
+// SurfaceLifecycleHost 封装外部 TSX 表面生命周期、受控资产暂存、手势签发、浮层/模态态与全局宿主服务回调。
+type SurfaceLifecycleHost struct {
 	StagedUIAssets        func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
 	AllocateMountSeq      func() uint64
 	MountUI               func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
@@ -139,46 +139,71 @@ type Host struct {
 	ClearSurfaceGestures  func(surfaceID string)
 	SetSurfaceOverlayOpen func(surfaceID string, open bool)
 	SetSurfaceModalOpen   func(surfaceID string, open bool)
-	ResolveRequest        ResolveRequestFunc
-	OpenURL               OpenURLFunc
 	CloseModal            func(pluginID, slotID string)
+	OnModalStyleChanged   func(surfaceID string)
+	CloseSidebarDrawer    func()
+	SetPanelScope         func(pluginID, pageID, surfaceID string, scope *PanelScopeSpec)
+	Locale                func() string
+	Notify                func(pluginID, message, tone string)
+	OnConsole             func(pluginID, level, message string)
+	OnError               func(pluginID string, err error)
+}
+
+// InteractionHost 封装外部 TSX 视图的用户交互、外链/会话导航、工作区上下文与通用视图原语回调。
+type InteractionHost struct {
+	ResolveRequest    ResolveRequestFunc
+	OpenURL           OpenURLFunc
+	CopyText          func(ctx context.Context, pluginID, text string) error
+	OpenSessionLink   func(sessionID string)
+	OpenMarkdownImage func(url, alt string)
+	FontSize          func() float32
+	PermissionMode    func() string
+	Projects          func() []HostProjectInfo
+	EditorTheme       func(theme.Palette) *editor.Theme
+	BuildListRow      func(spec pluginsurface.ListRowSpec)
+}
+
+// MediaHost 封装外部 TSX 视图的受控图片导入/解析、媒体批注以及系统文件与拖放路径授权回调。
+type MediaHost struct {
 	ImportImage           func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult))
 	ResolveImageRef       func(pluginID, imageRef string, maxSide int) (*ui.Bitmap, bool)
 	ImageReadyRev         func() uint64
 	AnnotateMedia         func(pluginID, generation, surfaceID, sessionID, mediaRef string, deliver func(MediaAnnotateResult))
-	CopyText              func(ctx context.Context, pluginID, text string) error
 	PickPaths             func(pluginID, generation, surfaceID string, opts PathPickOptions, deliver func(PathPickResult))
 	AuthorizeDroppedFiles func(pluginID, generation, surfaceID string, paths []string, deliver func(PathPickResult))
-	BuildChatPane         func(pluginID, surfaceID string, opts ChatPaneOptions)
-	SendChatPanePrompt    func(pluginID, surfaceID, sessionID, text string) bool
-	DraftChatPanePrompt   func(pluginID, surfaceID, sessionID, text string) bool
-	ReleaseChatPane       func(pluginID, surfaceID, paneID string)
-	ReleaseChatSurface    func(pluginID, surfaceID string)
-	BuildRequests         func(pluginID, surfaceID string, opts RequestsOptions)
-	BuildTurnTools        func(pluginID, surfaceID string, opts TurnToolsOptions)
-	ModelCatalog          func() ModelCatalogSnapshot
-	BuildAttachmentStrip  func(pluginID, surfaceID, key string, paths func() []string, onRemove func(string)) bool
-	BuildSentAttachments  func(pluginID, surfaceID, key, sessionID string, paths []string) bool
-	BuildBackToBottom     func(key string, scroll *ui.ScrollState, unread func() bool, onReturn func()) bool
-	BuildMarkdown         func(pluginID, surfaceID string, opts MarkdownOptions) bool
-	BuildListRow          func(spec pluginsurface.ListRowSpec)
-	FontSize              func() float32
-	PermissionMode        func() string
-	Projects              func() []HostProjectInfo
-	OpenSessionLink       func(sessionID string)
-	OpenMarkdownImage     func(url, alt string)
-	BuildTerminal         func(pluginID, surfaceID, streamID string, fontSize float32)
-	SetTerminalFont       func(pluginID, streamID string, fontSize float32)
-	SetTerminalTheme      func(pluginID, streamID, themeJSON string)
-	CaptureTerminalTail   func(pluginID, streamID string, maxLines int) (string, error)
-	EditorTheme           func(theme.Palette) *editor.Theme
-	CloseSidebarDrawer    func()
-	SetPanelScope         func(pluginID, pageID, surfaceID string, scope *PanelScopeSpec)
-	OnModalStyleChanged   func(surfaceID string)
-	Notify                func(pluginID, message, tone string)
-	Locale                func() string
-	OnConsole             func(pluginID, level, message string)
-	OnError               func(pluginID string, err error)
+}
+
+// ChatEmbedHost 封装外部 TSX 视图嵌入受控专属会话聊天窗格、请求卡、回合工具流与 Markdown/附件原语回调。
+type ChatEmbedHost struct {
+	BuildChatPane        func(pluginID, surfaceID string, opts ChatPaneOptions)
+	SendChatPanePrompt   func(pluginID, surfaceID, sessionID, text string) bool
+	DraftChatPanePrompt  func(pluginID, surfaceID, sessionID, text string) bool
+	ReleaseChatPane      func(pluginID, surfaceID, paneID string)
+	ReleaseChatSurface   func(pluginID, surfaceID string)
+	BuildRequests        func(pluginID, surfaceID string, opts RequestsOptions)
+	BuildTurnTools       func(pluginID, surfaceID string, opts TurnToolsOptions)
+	ModelCatalog         func() ModelCatalogSnapshot
+	BuildAttachmentStrip func(pluginID, surfaceID, key string, paths func() []string, onRemove func(string)) bool
+	BuildSentAttachments func(pluginID, surfaceID, key, sessionID string, paths []string) bool
+	BuildBackToBottom    func(key string, scroll *ui.ScrollState, unread func() bool, onReturn func()) bool
+	BuildMarkdown        func(pluginID, surfaceID string, opts MarkdownOptions) bool
+}
+
+// TerminalHost 封装外部 TSX 视图嵌入受控流式原生终端的挂载、字号/配色热更新与脱敏截尾回调。
+type TerminalHost struct {
+	BuildTerminal       func(pluginID, surfaceID, streamID string, fontSize float32)
+	SetTerminalFont     func(pluginID, streamID string, fontSize float32)
+	SetTerminalTheme    func(pluginID, streamID, themeJSON string)
+	CaptureTerminalTail func(pluginID, streamID string, maxLines int) (string, error)
+}
+
+// Host 封装 tsxhost 依赖的 5 个语义子契约集合（值字段，主 UI 线程装配，零互斥锁、零反向依赖）。
+type Host struct {
+	Lifecycle   SurfaceLifecycleHost
+	Interaction InteractionHost
+	Media       MediaHost
+	Chat        ChatEmbedHost
+	Terminal    TerminalHost
 }
 
 // MountSpec 描述一次外部插件 TSX 视图槽位的完整挂载参数。

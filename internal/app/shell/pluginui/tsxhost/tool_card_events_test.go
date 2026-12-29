@@ -59,15 +59,17 @@ export default function LiveToolCard() {
 	var seq atomic.Uint64
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-card-1", assets, pluginID == "com.acme.toolcard"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-card-1", assets, pluginID == "com.acme.toolcard"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				mountCalls.Add(1)
+				return nil, "inst:com.acme.toolcard:1", nil
+			},
+			Locale: func() string { return "zh-Hans" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			mountCalls.Add(1)
-			return nil, "inst:com.acme.toolcard:1", nil
-		},
-		Locale: func() string { return "zh-Hans" },
 	})
 	defer ctrl.Close()
 
@@ -207,20 +209,22 @@ export default function CoalescedToolCard() {
 	var seq atomic.Uint64
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-cold", assets, pluginID == "com.acme.cold"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-cold", assets, pluginID == "com.acme.cold"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				select {
+				case <-mountEntered:
+				default:
+					close(mountEntered)
+				}
+				<-releaseMount
+				return json.RawMessage(`{"ready":true}`), "inst:com.acme.cold:1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			select {
-			case <-mountEntered:
-			default:
-				close(mountEntered)
-			}
-			<-releaseMount
-			return json.RawMessage(`{"ready":true}`), "inst:com.acme.cold:1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 

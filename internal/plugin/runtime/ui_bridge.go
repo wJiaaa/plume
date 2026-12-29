@@ -1,4 +1,5 @@
-// ui_bridge.go 桥接桌面壳层与插件运行时的零 IPC 工具行规则同步、HostAction 转换、供应商变更通知与强类型会话实时运行态入口。
+// ui_bridge.go 桥接桌面壳层与插件运行时的零 IPC 工具行规则同步、HostAction 转换、统一手势核验、
+// 暂存 uiAssets 防穿越安全读取、供应商变更通知与强类型会话实时运行态入口。
 package pluginruntime
 
 import (
@@ -7,12 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/core/appearance/background"
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/runtime/capext"
 )
@@ -90,9 +95,9 @@ func (rt *Runtime) OnAction(owner, generation, surfaceID, sessionID string, even
 }
 
 func (rt *Runtime) verifyHostActionGesture(ctx context.Context, pluginID string, req pluginapi.UIHostActionRequest, act uischema.HostAction) error {
-	rt.mu.RLock()
-	verifier := rt.hostActionGestureVerifier
-	rt.mu.RUnlock()
+	rt.sessions.mu.RLock()
+	verifier := rt.sessions.hostActionGestureVerifier
+	rt.sessions.mu.RUnlock()
 	if verifier == nil {
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("host action %q gesture verifier not configured", act.Kind))
 	}
@@ -108,7 +113,7 @@ func (rt *Runtime) verifyHostActionGesture(ctx context.Context, pluginID string,
 // AttachToolLineRules 绑定零 IPC 工具行摘要规则同步目标（通常接入 plugin/runtime/rules.Store.SetToolLineRules）。
 // 传入非 nil 回调时立即同步一次当前已验证目录的全部 tool_line 规则。
 func (rt *Runtime) AttachToolLineRules(fn func(owner string, rules []uischema.ToolLineRule)) {
-	attachManifestRules(rt, &rt.uiBridge.toolLines, fn, rt.extractToolLineRules)
+	attachManifestRules(rt, &rt.sessions.uiBridge.toolLines, fn, rt.extractToolLineRules)
 }
 
 // SetHostActionBridge 以 uischema.HostAction 契约桥接外部插件 ui.host_action 请求，执行严格解码与校验后转发至桌面壳层。
@@ -139,9 +144,9 @@ func (rt *Runtime) SetProvidersChangedCallback(fn func(pluginID string)) {
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.uiBridge.onProvidersChanged = fn
-	rt.mu.Unlock()
+	rt.sessions.mu.Lock()
+	rt.sessions.uiBridge.onProvidersChanged = fn
+	rt.sessions.mu.Unlock()
 }
 
 // SetEngineCommandsChangedCallback 绑定外部引擎按工作目录斜杠命令缓存就绪后的轻量刷新回调。
@@ -149,9 +154,9 @@ func (rt *Runtime) SetEngineCommandsChangedCallback(fn func(pluginID string)) {
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.uiBridge.onEngineCommandsChanged = fn
-	rt.mu.Unlock()
+	rt.sessions.mu.Lock()
+	rt.sessions.uiBridge.onEngineCommandsChanged = fn
+	rt.sessions.mu.Unlock()
 }
 
 // HasReadyLiveObservers 快速判断当前是否存在至少一个已 Ready 且通过授权的 session.live 观察者。
@@ -188,9 +193,9 @@ func (rt *Runtime) notifyProvidersChanged(pluginID string) {
 	if rt == nil || rt.IsClosed() {
 		return
 	}
-	rt.mu.RLock()
-	fn := rt.uiBridge.onProvidersChanged
-	rt.mu.RUnlock()
+	rt.sessions.mu.RLock()
+	fn := rt.sessions.uiBridge.onProvidersChanged
+	rt.sessions.mu.RUnlock()
 	if fn != nil && !rt.IsClosed() {
 		fn(pluginID)
 	}
@@ -200,16 +205,16 @@ func (rt *Runtime) notifyEngineCommandsChanged(pluginID string) {
 	if rt == nil {
 		return
 	}
-	rt.mu.RLock()
-	fn := rt.uiBridge.onEngineCommandsChanged
-	rt.mu.RUnlock()
+	rt.sessions.mu.RLock()
+	fn := rt.sessions.uiBridge.onEngineCommandsChanged
+	rt.sessions.mu.RUnlock()
 	if fn != nil {
 		fn(pluginID)
 	}
 }
 
 func (rt *Runtime) syncToolLineRules(pluginID string, active bool, slots []pluginapi.UISlotDecl, deferred *syncDeferredWork) {
-	cb, errs := collectManifestRuleSync(rt, &rt.uiBridge.toolLines, pluginID, active, slots, rt.extractToolLineRules)
+	cb, errs := collectManifestRuleSync(rt, &rt.sessions.uiBridge.toolLines, pluginID, active, slots, rt.extractToolLineRules)
 	appendManifestRuleSync(deferred, cb, errs)
 }
 
@@ -253,7 +258,7 @@ func (rt *Runtime) extractToolLineRules(slots []pluginapi.UISlotDecl) ([]uischem
 }
 
 func (rt *Runtime) pruneRemovedToolLineOwners(seenIDs map[string]struct{}, deferred *syncDeferredWork) {
-	appendManifestRuleSync(deferred, collectManifestRulePrune(rt, &rt.uiBridge.toolLines, seenIDs), nil)
+	appendManifestRuleSync(deferred, collectManifestRulePrune(rt, &rt.sessions.uiBridge.toolLines, seenIDs), nil)
 }
 
 func decodeHostActionRequest(req pluginapi.UIHostActionRequest) (uischema.HostAction, error) {
@@ -304,4 +309,128 @@ func decodeHostActionRequest(req pluginapi.UIHostActionRequest) (uischema.HostAc
 		return uischema.HostAction{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error())
 	}
 	return act, nil
+}
+
+// PluginOwnedRoots 返回指定插件经宿主分配的自有持久化数据目录与当前活跃实例隔离临时目录，供 files.export/save_as 精确放行。
+func (rt *Runtime) PluginOwnedRoots(pluginID string) []string {
+	if rt == nil {
+		return nil
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" || pid == "." || pid == ".." || strings.ContainsAny(pid, `/\`) {
+		return nil
+	}
+	if rt.host != nil {
+		if dirs := rt.host.PluginOwnedDirs(pid); len(dirs) > 0 {
+			return dirs
+		}
+	}
+	if dir := strings.TrimSpace(rt.dataDir); dir != "" {
+		return []string{filepath.Join(dir, "plugin-data", pid)}
+	}
+	return nil
+}
+
+// VerifyGesture 复用宿主 pluginui.Manager 注入的单次消费手势登记表核验敏感操作手势令牌。
+func (rt *Runtime) VerifyGesture(pluginID, generation, surfaceID, actionKind, targetID, token string) bool {
+	if rt == nil {
+		return false
+	}
+	rt.sessions.mu.RLock()
+	verifier := rt.sessions.hostActionGestureVerifier
+	rt.sessions.mu.RUnlock()
+	if verifier == nil {
+		return false
+	}
+	tok := strings.TrimSpace(token)
+	if tok == "" {
+		return false
+	}
+	return verifier(
+		strings.TrimSpace(pluginID),
+		strings.TrimSpace(generation),
+		strings.TrimSpace(surfaceID),
+		strings.TrimSpace(actionKind),
+		strings.TrimSpace(targetID),
+		tok,
+	)
+}
+
+func (rt *Runtime) resolveStagedAppearanceAssetPath(pluginID, assetPath string) (string, error) {
+	if rt == nil || rt.host == nil {
+		return "", pluginapi.NewError(pluginapi.CodeNotFound, "plugin runtime unavailable")
+	}
+	cleanAsset := strings.TrimSpace(assetPath)
+	if !pluginapi.IsSafeRelativePath(cleanAsset) || !strings.HasPrefix(cleanAsset, "ui/") {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsafe staged assetPath %q", assetPath))
+	}
+	stagedDir, _, assets, ok := rt.host.StagedUIAssets(strings.TrimSpace(pluginID))
+	if !ok || strings.TrimSpace(stagedDir) == "" {
+		return "", pluginapi.NewError(pluginapi.CodeNotFound, "staged uiAssets not available for plugin")
+	}
+	declared := false
+	for _, a := range assets {
+		if a.Path == cleanAsset {
+			declared = true
+			break
+		}
+	}
+	if !declared {
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("assetPath %q is not declared in manifest uiAssets", cleanAsset))
+	}
+	cleanRoot := filepath.Clean(stagedDir)
+	relUnderUI := strings.TrimPrefix(cleanAsset, "ui/")
+	if relUnderUI == "" {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsafe staged assetPath %q", assetPath))
+	}
+	fullPath := filepath.Clean(filepath.Join(cleanRoot, filepath.FromSlash(relUnderUI)))
+	rel, err := filepath.Rel(cleanRoot, fullPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "staged assetPath escapes staging root")
+	}
+	realRoot, err := filepath.EvalSymlinks(cleanRoot)
+	if err != nil {
+		return "", pluginapi.NewError(pluginapi.CodeNotFound, "staging root unavailable")
+	}
+	realParent, err := filepath.EvalSymlinks(filepath.Dir(fullPath))
+	if err != nil {
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "staged asset parent path invalid")
+	}
+	parentRel, err := filepath.Rel(filepath.Clean(realRoot), filepath.Clean(realParent))
+	if err != nil || parentRel == ".." || strings.HasPrefix(parentRel, ".."+string(filepath.Separator)) {
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "staged asset parent escapes staging root via symlink")
+	}
+	return fullPath, nil
+}
+
+// readStagedAppearanceAsset 仅允许读取已登记在清单 uiAssets 白名单且经宿主 SHA-256 校验暂存的常规文件，
+// 严格拒绝路径穿越、软链逃逸与超限大文件。
+func (rt *Runtime) readStagedAppearanceAsset(pluginID, assetPath string) ([]byte, error) {
+	fullPath, err := rt.resolveStagedAppearanceAssetPath(pluginID, assetPath)
+	if err != nil {
+		return nil, err
+	}
+	linfo, err := os.Lstat(fullPath)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "staged asset file not found")
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "staged asset must be a regular non-symlink file")
+	}
+	if linfo.Size() <= 0 || linfo.Size() > background.MaxGlobalFileBytes {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "staged asset size out of allowed image bounds")
+	}
+	f, err := os.Open(fullPath)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "failed to open staged asset")
+	}
+	defer func() { _ = f.Close() }() // 只读文件关闭错误不影响已读内容
+	raw, err := io.ReadAll(io.LimitReader(f, background.MaxGlobalFileBytes+1))
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to read staged asset")
+	}
+	if int64(len(raw)) > background.MaxGlobalFileBytes {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "staged asset exceeds 20 MiB limit")
+	}
+	return raw, nil
 }

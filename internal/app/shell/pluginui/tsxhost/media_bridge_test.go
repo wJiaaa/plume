@@ -103,38 +103,42 @@ export default function MediaImageRefDemo() {
 	var seq atomic.Uint64
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.gallery"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.gallery"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			Locale:           func() string { return "zh-Hans" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		ResolveImageRef: func(pluginID, ref string, maxSide int) (*ui.Bitmap, bool) {
-			if pluginID != "com.plumeai.gallery" {
+		Media: MediaHost{
+			ResolveImageRef: func(pluginID, ref string, maxSide int) (*ui.Bitmap, bool) {
+				if pluginID != "com.plumeai.gallery" {
+					return nil, false
+				}
+				callsMu.Lock()
+				calls = append(calls, resolveCall{ref: ref, maxSide: maxSide})
+				callsMu.Unlock()
+				switch ref {
+				case "media://_imagegen/tile.png":
+					if maxSide == 240 {
+						return tileGreen, true
+					}
+				case "media://_imagegen/hero.png":
+					if maxSide == 0 && heroFullReady.Load() {
+						return heroRed, true
+					}
+					if maxSide == 800 {
+						return thumbBlue, true
+					}
+				case "media://_screencap/thumb.png":
+					if maxSide == 256 {
+						return tileGreen, true
+					}
+				}
 				return nil, false
-			}
-			callsMu.Lock()
-			calls = append(calls, resolveCall{ref: ref, maxSide: maxSide})
-			callsMu.Unlock()
-			switch ref {
-			case "media://_imagegen/tile.png":
-				if maxSide == 240 {
-					return tileGreen, true
-				}
-			case "media://_imagegen/hero.png":
-				if maxSide == 0 && heroFullReady.Load() {
-					return heroRed, true
-				}
-				if maxSide == 800 {
-					return thumbBlue, true
-				}
-			case "media://_screencap/thumb.png":
-				if maxSide == 256 {
-					return tileGreen, true
-				}
-			}
-			return nil, false
+			},
+			ImageReadyRev: imageRevSig.Get,
 		},
-		ImageReadyRev: imageRevSig.Get,
-		Locale:        func() string { return "zh-Hans" },
 	})
 	defer ctrl.Close()
 

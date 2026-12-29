@@ -1,4 +1,4 @@
-// lease.go 实现按 (pluginID, instanceGen) 绑定的运行实例级租约 PluginLease，
+// lease.go 实现按 (pluginID, instanceGen) 绑定的运行实例级租约 PluginLease 与封装租约表 leaseTable，
 // 负责在实例停止时按登记逆序锁外幂等撤销运行期动态资源，同时严守静态 Manifest 声明与持久化授权不被误清。
 package pluginruntime
 
@@ -8,11 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
-	"github.com/wJiaaa/plume/pkg/pluginapi"
-
-	pluginhost "plume/internal/plugin/host"
-	"plume/internal/plugin/runtime/agentbridge"
 )
 
 const maxRevokedLeasesPerPlugin = 512
@@ -130,14 +125,127 @@ func (l *PluginLease) Revoked() bool {
 	return l.revoked
 }
 
+// leaseTable 封装按 (pluginID, instanceGen) 索引的活跃运行实例租约表、已撤销代际有界记录及专属互斥锁。
+type leaseTable struct {
+	mu      sync.Mutex
+	leases  map[LeaseKey]*PluginLease
+	revoked map[string]map[uint64]struct{}
+}
+
+func (t *leaseTable) acquire(pluginID string, instanceGen uint64) (*PluginLease, bool) {
+	key := LeaseKey{PluginID: pluginID, InstanceGen: instanceGen}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.isRevokedLocked(pluginID, instanceGen) {
+		return nil, false
+	}
+	if t.leases == nil {
+		t.leases = make(map[LeaseKey]*PluginLease)
+	}
+	lease := t.leases[key]
+	if lease == nil {
+		lease = NewPluginLease(pluginID, instanceGen)
+		t.leases[key] = lease
+	}
+	return lease, true
+}
+
+func (t *leaseTable) isRevoked(pluginID string, instanceGen uint64) bool {
+	if instanceGen == 0 {
+		return false
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.isRevokedLocked(pid, instanceGen)
+}
+
+func (t *leaseTable) isRevokedLocked(pluginID string, instanceGen uint64) bool {
+	if gens := t.revoked[pluginID]; gens != nil {
+		_, revoked := gens[instanceGen]
+		return revoked
+	}
+	return false
+}
+
+// lockIfActive 在 instanceGen > 0 时持锁校验该实例代际尚未撤销，并返回对应的解锁函数供调用方在提交完成后释放。
+func (t *leaseTable) lockIfActive(pluginID string, instanceGen uint64) (unlock func(), active bool) {
+	if instanceGen == 0 {
+		return func() {}, true
+	}
+	t.mu.Lock()
+	if t.isRevokedLocked(pluginID, instanceGen) {
+		t.mu.Unlock()
+		return nil, false
+	}
+	return t.mu.Unlock, true
+}
+
+func (t *leaseTable) markRevokedLocked(pluginID string, instanceGen uint64) (alreadyRevoked bool) {
+	if t.revoked == nil {
+		t.revoked = make(map[string]map[uint64]struct{})
+	}
+	gens := t.revoked[pluginID]
+	if gens == nil {
+		gens = make(map[uint64]struct{})
+		t.revoked[pluginID] = gens
+	}
+	if _, exists := gens[instanceGen]; exists {
+		return true
+	}
+	if len(gens) >= maxRevokedLeasesPerPlugin {
+		// 仅淘汰最老的一半已停止代际，保留近期代际防止迟到回调重入。
+		sorted := make([]uint64, 0, len(gens))
+		for g := range gens {
+			sorted = append(sorted, g)
+		}
+		slices.Sort(sorted)
+		for _, oldGen := range sorted[:len(sorted)/2] {
+			delete(gens, oldGen)
+		}
+	}
+	gens[instanceGen] = struct{}{}
+	return false
+}
+
+func (t *leaseTable) takeForStop(pluginID string, instanceGen uint64) (lease *PluginLease, alreadyRevoked bool) {
+	key := LeaseKey{PluginID: pluginID, InstanceGen: instanceGen}
+	t.mu.Lock()
+	alreadyRevoked = t.markRevokedLocked(pluginID, instanceGen)
+	lease = t.leases[key]
+	delete(t.leases, key)
+	t.mu.Unlock()
+	return lease, alreadyRevoked
+}
+
+func (t *leaseTable) closeAll() {
+	t.mu.Lock()
+	remaining := make([]*PluginLease, 0, len(t.leases))
+	for key, lease := range t.leases {
+		t.markRevokedLocked(key.PluginID, key.InstanceGen)
+		if lease != nil {
+			remaining = append(remaining, lease)
+		}
+		delete(t.leases, key)
+	}
+	t.mu.Unlock()
+
+	for _, lease := range remaining {
+		lease.Revoke()
+	}
+}
+
 // SetOnInstanceStoppedCallback 注册插件运行实例停止（空闲退出、崩溃或热换代）时的单调数值代际回调。
 func (rt *Runtime) SetOnInstanceStoppedCallback(fn func(pluginID string, instanceGen uint64)) {
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.onInstanceStopped = fn
-	rt.mu.Unlock()
+	rt.lifecycle.mu.Lock()
+	rt.lifecycle.onInstanceStopped = fn
+	rt.lifecycle.mu.Unlock()
 }
 
 // ParseInstanceGenTag 严格解析宿主实例代际标签（"inst:<pluginID>:<gen>"），拒绝跨插件标签与零代际。
@@ -178,10 +286,7 @@ func (rt *Runtime) MatchInstanceGenTag(pluginID, tag string) (uint64, bool) {
 // RegisterInstanceCleanup 为指定运行实例代际按非空 name 去重登记动态资源清理闭包（如全局热键、贴图、检视轮询与设备租约）。
 // 当 instanceGen == 0 时自动查询宿主当前活跃实例代际；若无活跃代际或目标代际已停止撤销则返回 false 且不悬挂泄漏。
 func (rt *Runtime) RegisterInstanceCleanup(pluginID string, instanceGen uint64, name string, cleanup func()) bool {
-	if rt == nil || cleanup == nil {
-		return false
-	}
-	if rt.baseCtx != nil && rt.baseCtx.Err() != nil {
+	if rt == nil || cleanup == nil || rt.IsClosed() {
 		return false
 	}
 	pid := strings.TrimSpace(pluginID)
@@ -198,7 +303,7 @@ func (rt *Runtime) RegisterInstanceCleanup(pluginID string, instanceGen uint64, 
 		}
 		instanceGen = curGen
 	}
-	lease, ok := rt.acquireLease(pid, instanceGen)
+	lease, ok := rt.leases.acquire(pid, instanceGen)
 	if !ok {
 		return false
 	}
@@ -206,87 +311,25 @@ func (rt *Runtime) RegisterInstanceCleanup(pluginID string, instanceGen uint64, 
 }
 
 func (rt *Runtime) registerLeaseCleanupUnique(pluginID string, instanceGen uint64, name string, cleanup func()) bool {
-	if rt == nil || cleanup == nil || instanceGen == 0 {
-		return false
-	}
-	if rt.baseCtx != nil && rt.baseCtx.Err() != nil {
+	if rt == nil || cleanup == nil || instanceGen == 0 || rt.IsClosed() {
 		return false
 	}
 	pid := strings.TrimSpace(pluginID)
 	if pid == "" {
 		return false
 	}
-	lease, ok := rt.acquireLease(pid, instanceGen)
+	lease, ok := rt.leases.acquire(pid, instanceGen)
 	if !ok {
 		return false
 	}
 	return lease.registerUnique(name, cleanup)
 }
 
-func (rt *Runtime) acquireLease(pluginID string, instanceGen uint64) (*PluginLease, bool) {
-	key := LeaseKey{PluginID: pluginID, InstanceGen: instanceGen}
-	rt.leaseMu.Lock()
-	defer rt.leaseMu.Unlock()
-	if rt.isLeaseRevokedLocked(pluginID, instanceGen) {
-		return nil, false
-	}
-	if rt.leases == nil {
-		rt.leases = make(map[LeaseKey]*PluginLease)
-	}
-	lease := rt.leases[key]
-	if lease == nil {
-		lease = NewPluginLease(pluginID, instanceGen)
-		rt.leases[key] = lease
-	}
-	return lease, true
-}
-
 func (rt *Runtime) isLeaseRevoked(pluginID string, instanceGen uint64) bool {
-	if rt == nil || instanceGen == 0 {
+	if rt == nil {
 		return false
 	}
-	pid := strings.TrimSpace(pluginID)
-	if pid == "" {
-		return false
-	}
-	rt.leaseMu.Lock()
-	defer rt.leaseMu.Unlock()
-	return rt.isLeaseRevokedLocked(pid, instanceGen)
-}
-
-func (rt *Runtime) isLeaseRevokedLocked(pluginID string, instanceGen uint64) bool {
-	if gens := rt.revokedLeases[pluginID]; gens != nil {
-		_, revoked := gens[instanceGen]
-		return revoked
-	}
-	return false
-}
-
-func (rt *Runtime) markLeaseRevokedLocked(pluginID string, instanceGen uint64) (alreadyRevoked bool) {
-	if rt.revokedLeases == nil {
-		rt.revokedLeases = make(map[string]map[uint64]struct{})
-	}
-	gens := rt.revokedLeases[pluginID]
-	if gens == nil {
-		gens = make(map[uint64]struct{})
-		rt.revokedLeases[pluginID] = gens
-	}
-	if _, exists := gens[instanceGen]; exists {
-		return true
-	}
-	if len(gens) >= maxRevokedLeasesPerPlugin {
-		// 仅淘汰最老的一半已停止代际，保留近期代际防止迟到回调重入。
-		sorted := make([]uint64, 0, len(gens))
-		for g := range gens {
-			sorted = append(sorted, g)
-		}
-		slices.Sort(sorted)
-		for _, oldGen := range sorted[:len(sorted)/2] {
-			delete(gens, oldGen)
-		}
-	}
-	gens[instanceGen] = struct{}{}
-	return false
+	return rt.leases.isRevoked(pluginID, instanceGen)
 }
 
 // handleInstanceStopped 响应宿主单调数值代际实例停止通知：
@@ -299,14 +342,8 @@ func (rt *Runtime) handleInstanceStopped(pluginID string, instanceGen uint64) {
 	if pid == "" {
 		return
 	}
-	key := LeaseKey{PluginID: pid, InstanceGen: instanceGen}
 
-	rt.leaseMu.Lock()
-	alreadyRevoked := rt.markLeaseRevokedLocked(pid, instanceGen)
-	lease := rt.leases[key]
-	delete(rt.leases, key)
-	rt.leaseMu.Unlock()
-
+	lease, alreadyRevoked := rt.leases.takeForStop(pid, instanceGen)
 	if alreadyRevoked && lease == nil {
 		return
 	}
@@ -332,17 +369,17 @@ func (rt *Runtime) handleInstanceStopped(pluginID string, instanceGen uint64) {
 	}
 
 	// 2b. 推进 agent.Registry 中的插件实例代际，确保旧实例停止/重启后残留的延迟工具引用立即失效。
-	rt.toolsSyncMu.Lock()
-	rt.mu.RLock()
-	br := rt.agentBridge
-	rt.mu.RUnlock()
+	rt.toolSync.toolsSyncMu.Lock()
+	rt.toolSync.mu.RLock()
+	br := rt.toolSync.agentBridge
+	rt.toolSync.mu.RUnlock()
 	rt.bumpBridgeInstanceGenLocked(br, pid)
-	rt.toolsSyncMu.Unlock()
+	rt.toolSync.toolsSyncMu.Unlock()
 
 	// 3. 最后锁外通知上层壳层实例停止回调。
-	rt.mu.RLock()
-	onStopped := rt.onInstanceStopped
-	rt.mu.RUnlock()
+	rt.lifecycle.mu.RLock()
+	onStopped := rt.lifecycle.onInstanceStopped
+	rt.lifecycle.mu.RUnlock()
 	if onStopped != nil {
 		onStopped(pid, instanceGen)
 	}
@@ -352,292 +389,5 @@ func (rt *Runtime) closeAllLeases() {
 	if rt == nil {
 		return
 	}
-	rt.leaseMu.Lock()
-	remaining := make([]*PluginLease, 0, len(rt.leases))
-	for key, lease := range rt.leases {
-		rt.markLeaseRevokedLocked(key.PluginID, key.InstanceGen)
-		if lease != nil {
-			remaining = append(remaining, lease)
-		}
-		delete(rt.leases, key)
-	}
-	rt.leaseMu.Unlock()
-
-	for _, lease := range remaining {
-		lease.Revoke()
-	}
-}
-
-type manifestToolsSnapshot struct {
-	generation string
-	defs       []pluginapi.ToolDef
-}
-
-func cloneRuntimeToolDefs(defs []pluginapi.ToolDef) []pluginapi.ToolDef {
-	if len(defs) == 0 {
-		return nil
-	}
-	out := make([]pluginapi.ToolDef, len(defs))
-	for i, d := range defs {
-		cp := d
-		cp.Aliases = slices.Clone(d.Aliases)
-		if len(d.InputSchema) > 0 {
-			cp.InputSchema = append([]byte(nil), d.InputSchema...)
-		}
-		out[i] = cp
-	}
-	return out
-}
-
-func (rt *Runtime) syncPluginBridgeTools(p pluginhost.PluginEntry, active bool, br *agentbridge.Bridge) {
-	if rt == nil {
-		return
-	}
-	pid := strings.TrimSpace(p.ID)
-	if pid == "" {
-		return
-	}
-
-	// 严格遵循单向锁序 toolsSyncMu -> rt.mu -> br.mu，持锁期间绝不调用 rt.host.*。
-	rt.toolsSyncMu.Lock()
-	defer rt.toolsSyncMu.Unlock()
-
-	toolsToSync := p.ToolDefs
-	generationChanged := false
-	rt.mu.Lock()
-	if active {
-		if rt.manifestTools == nil {
-			rt.manifestTools = make(map[string]manifestToolsSnapshot)
-		}
-		existing, hasCached := rt.manifestTools[pid]
-		// 安装代际切换时必须立即清除旧代际动态工具缓存，杜绝退休旧实例的动态工具在新代际二次对账时复活。
-		if hasCached && existing.generation != p.Generation {
-			generationChanged = true
-			delete(rt.dynamicToolGen, pid)
-			delete(rt.dynamicToolSeq, pid)
-			delete(rt.dynamicToolDefs, pid)
-		}
-		// 因为动态 tools.sync 可能覆盖目录快照里的 ToolDefs，所以同一 Generation 仅在无动态工具或首次同步时刷新静态基线。
-		if !hasCached || existing.generation != p.Generation || rt.dynamicToolGen[pid] == 0 {
-			rt.manifestTools[pid] = manifestToolsSnapshot{
-				generation: p.Generation,
-				defs:       cloneRuntimeToolDefs(p.ToolDefs),
-			}
-		}
-		// 同 Generation 插件已有运行实例推送的动态工具时，沿用最新动态工具集，避免旧目录快照交错回滚覆盖。
-		if rt.dynamicToolGen[pid] > 0 && (!hasCached || existing.generation == p.Generation) {
-			if dynDefs, hasDyn := rt.dynamicToolDefs[pid]; hasDyn {
-				toolsToSync = cloneRuntimeToolDefs(dynDefs)
-			}
-		}
-	} else {
-		delete(rt.dynamicToolGen, pid)
-		delete(rt.dynamicToolSeq, pid)
-		delete(rt.dynamicToolDefs, pid)
-	}
-	rt.mu.Unlock()
-
-	if br == nil {
-		return
-	}
-	if active {
-		br.SyncPluginTools(pid, toolsToSync)
-		br.SetPluginEnabled(pid, true)
-		if generationChanged {
-			rt.bumpBridgeInstanceGenLocked(br, pid)
-		}
-		return
-	}
-	br.RemovePluginTools(pid)
-	br.SetPluginEnabled(pid, false)
-	rt.bumpBridgeInstanceGenLocked(br, pid)
-}
-
-func (rt *Runtime) prunePluginBridgeTools(pluginID string, br *agentbridge.Bridge) {
-	if rt == nil {
-		return
-	}
-	pid := strings.TrimSpace(pluginID)
-	if pid == "" {
-		return
-	}
-
-	// 严格遵循单向锁序 toolsSyncMu -> rt.mu -> br.mu，避免卸载清理与并发 tools.sync 交错写 br。
-	rt.toolsSyncMu.Lock()
-	defer rt.toolsSyncMu.Unlock()
-
-	rt.mu.Lock()
-	delete(rt.dynamicToolGen, pid)
-	delete(rt.dynamicToolSeq, pid)
-	delete(rt.dynamicToolDefs, pid)
-	delete(rt.manifestTools, pid)
-	rt.mu.Unlock()
-
-	if br != nil {
-		br.RemovePluginTools(pid)
-		br.SetPluginEnabled(pid, false)
-		rt.bumpBridgeInstanceGenLocked(br, pid)
-	}
-}
-
-// handleToolsSync 响应宿主带单调数值代际与同步序号的 tools.sync 通知：
-// 在 toolsSyncMu 串行边界内先校验租约、代际与同代序号，先绑定 PluginLease 再更新 agentBridge，
-// 防止迟到旧代际、同代乱序包覆写新工具或同代停止竞态导致动态工具残留。
-func (rt *Runtime) handleToolsSync(pluginID string, instanceGen, syncSeq uint64, tools []pluginapi.ToolDef) {
-	if rt == nil || instanceGen == 0 {
-		return
-	}
-	pid := strings.TrimSpace(pluginID)
-	if pid == "" {
-		return
-	}
-	// 生产路径携带 syncSeq > 0，在获取 toolsSyncMu 之前核验当前宿主活跃实例代际，拒绝已退休旧实例的迟到回调。
-	if syncSeq > 0 && rt.host != nil {
-		if activeGen, running := rt.host.InstanceGen(pid); !running || activeGen != instanceGen {
-			return
-		}
-	}
-
-	// 严格遵循单向锁序 toolsSyncMu -> leaseMu -> rt.mu -> br.mu，持锁期间绝不调用 rt.host.*。
-	rt.toolsSyncMu.Lock()
-	defer rt.toolsSyncMu.Unlock()
-
-	if rt.isLeaseRevoked(pid, instanceGen) {
-		return
-	}
-
-	rt.mu.RLock()
-	curGen := rt.dynamicToolGen[pid]
-	curSeq := rt.dynamicToolSeq[pid]
-	rt.mu.RUnlock()
-	if instanceGen < curGen || (instanceGen == curGen && syncSeq > 0 && syncSeq <= curSeq) {
-		return
-	}
-
-	// 先在租约中登记撤销闭包，若目标实例恰好已撤销则直接中止，绝不写入 dynamicToolGen 或 agentBridge。
-	if !rt.registerLeaseCleanupUnique(pid, instanceGen, "tools.sync", func() {
-		rt.restoreStaticToolsForInstance(pid, instanceGen)
-	}) {
-		return
-	}
-
-	cloned := cloneRuntimeToolDefs(tools)
-	rt.mu.Lock()
-	if rt.dynamicToolGen == nil {
-		rt.dynamicToolGen = make(map[string]uint64)
-	}
-	if rt.dynamicToolSeq == nil {
-		rt.dynamicToolSeq = make(map[string]uint64)
-	}
-	if rt.dynamicToolDefs == nil {
-		rt.dynamicToolDefs = make(map[string][]pluginapi.ToolDef)
-	}
-	rt.dynamicToolGen[pid] = instanceGen
-	rt.dynamicToolSeq[pid] = syncSeq
-	rt.dynamicToolDefs[pid] = cloned
-	br := rt.agentBridge
-	rt.mu.Unlock()
-
-	if br != nil {
-		br.SyncPluginTools(pid, cloned)
-		rt.syncBridgeInstanceGenLocked(br, pid, instanceGen)
-	}
-}
-
-// syncBridgeInstanceGenLocked 在 toolsSyncMu 保护下将插件实例代际单调同步至 agent.Registry，
-// 若外部 instanceGen 高于已同步水位则直接对齐，否则原子递增防止同代二次 tools.sync 或重启后回退。
-func (rt *Runtime) syncBridgeInstanceGenLocked(br *agentbridge.Bridge, pid string, instanceGen uint64) {
-	if br == nil || pid == "" {
-		return
-	}
-	rt.mu.Lock()
-	if rt.syncedToolGen == nil {
-		rt.syncedToolGen = make(map[string]uint64)
-	}
-	cur := rt.syncedToolGen[pid]
-	if instanceGen > cur {
-		rt.syncedToolGen[pid] = instanceGen
-		rt.mu.Unlock()
-		br.SetPluginInstanceGen(pid, instanceGen)
-		return
-	}
-	rt.mu.Unlock()
-	rt.bumpBridgeInstanceGenLocked(br, pid)
-}
-
-func (rt *Runtime) bumpBridgeInstanceGenLocked(br *agentbridge.Bridge, pid string) {
-	if br == nil || pid == "" {
-		return
-	}
-	next := br.BumpPluginInstanceGen(pid)
-	rt.mu.Lock()
-	if rt.syncedToolGen == nil {
-		rt.syncedToolGen = make(map[string]uint64)
-	}
-	if next > rt.syncedToolGen[pid] {
-		rt.syncedToolGen[pid] = next
-	}
-	rt.mu.Unlock()
-}
-
-func (rt *Runtime) restoreStaticToolsForInstance(pluginID string, stoppedGen uint64) {
-	if rt == nil || stoppedGen == 0 {
-		return
-	}
-	pid := strings.TrimSpace(pluginID)
-	if pid == "" {
-		return
-	}
-
-	// 先在锁外查询宿主最新目录快照，严格避免持 toolsSyncMu 时重入 rt.host 内部锁。
-	var (
-		stillActive   bool
-		entryGen      string
-		entryToolDefs []pluginapi.ToolDef
-	)
-	if rt.host != nil {
-		cat := rt.host.List()
-		for i := range cat.Plugins {
-			if cat.Plugins[i].ID == pid {
-				p := cat.Plugins[i]
-				stillActive = p.Status == pluginhost.StatusEnabled && !p.UserDisabled
-				entryGen = p.Generation
-				entryToolDefs = p.ToolDefs
-				break
-			}
-		}
-	}
-
-	rt.toolsSyncMu.Lock()
-	defer rt.toolsSyncMu.Unlock()
-
-	rt.mu.Lock()
-	// 仅当当前动态工具归属仍精确等于 stoppedGen 时才执行恢复，绝不误删更新代际已推送的动态工具。
-	if rt.dynamicToolGen[pid] != stoppedGen {
-		rt.mu.Unlock()
-		return
-	}
-	delete(rt.dynamicToolGen, pid)
-	delete(rt.dynamicToolSeq, pid)
-	delete(rt.dynamicToolDefs, pid)
-	br := rt.agentBridge
-	cached, hasCached := rt.manifestTools[pid]
-	_, runtimeActive := rt.activePlugins[pid]
-	rt.mu.Unlock()
-
-	if br == nil {
-		return
-	}
-	if rt.host == nil {
-		stillActive = runtimeActive
-	}
-	if stillActive {
-		staticDefs := entryToolDefs
-		if hasCached && (rt.host == nil || cached.generation == entryGen) {
-			staticDefs = cached.defs
-		}
-		br.SyncPluginTools(pid, staticDefs)
-		return
-	}
-	br.RemovePluginTools(pid)
+	rt.leases.closeAll()
 }

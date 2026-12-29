@@ -57,19 +57,19 @@ func (rt *Runtime) ExternalMCPOffers() []mcpstore.ServerOffer {
 	if rt == nil {
 		return nil
 	}
-	rt.mu.RLock()
-	defer rt.mu.RUnlock()
-	if len(rt.externalMCP) == 0 {
+	rt.toolSync.mu.RLock()
+	defer rt.toolSync.mu.RUnlock()
+	if len(rt.toolSync.externalMCP) == 0 {
 		return nil
 	}
-	keys := make([]string, 0, len(rt.externalMCP))
-	for pid := range rt.externalMCP {
+	keys := make([]string, 0, len(rt.toolSync.externalMCP))
+	for pid := range rt.toolSync.externalMCP {
 		keys = append(keys, pid)
 	}
 	sort.Strings(keys)
 	out := make([]mcpstore.ServerOffer, 0, len(keys))
 	for _, pid := range keys {
-		offer := rt.externalMCP[pid].offer
+		offer := rt.toolSync.externalMCP[pid].offer
 		srvs := make([]mcpstore.ServerConfig, len(offer.Servers))
 		for i, srv := range offer.Servers {
 			srvs[i] = srv.Clone()
@@ -105,10 +105,10 @@ func (rt *Runtime) callExternalMCPSync(
 	}
 
 	if gen > 0 {
-		rt.mu.RLock()
-		_, enabled := rt.activePlugins[pid]
-		existing, hasExisting := rt.externalMCP[pid]
-		rt.mu.RUnlock()
+		enabled := rt.IsPluginEnabled(pid)
+		rt.toolSync.mu.RLock()
+		existing, hasExisting := rt.toolSync.externalMCP[pid]
+		rt.toolSync.mu.RUnlock()
 		if !enabled {
 			return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "connector owner is disabled")
 		}
@@ -123,37 +123,42 @@ func (rt *Runtime) callExternalMCPSync(
 		}
 	}
 
-	lockedLease := gen > 0
-	if lockedLease {
-		// 遵循单向锁序 leaseMu -> rt.mu，确认租约未撤销的同时原子提交写入。
-		rt.leaseMu.Lock()
-		if rt.isLeaseRevokedLocked(pid, gen) {
-			rt.leaseMu.Unlock()
-			return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance already stopped")
-		}
+	changed, err := rt.commitExternalMCP(pid, label, gen, servers)
+	if err != nil {
+		return pluginapi.ServiceCallResponse{}, err
 	}
-	rt.mu.Lock()
-	_, enabled := rt.activePlugins[pid]
-	if !enabled {
-		rt.mu.Unlock()
-		if lockedLease {
-			rt.leaseMu.Unlock()
-		}
-		return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "connector owner is disabled")
+	if changed != nil {
+		changed()
 	}
+	raw, err := json.Marshal(map[string]any{"ok": true})
+	return pluginapi.ServiceCallResponse{Data: raw}, err
+}
+
+func (rt *Runtime) commitExternalMCP(pid, label string, gen uint64, servers []mcpstore.ServerConfig) (func(), error) {
+	// 遵循单向锁序 leases.mu -> catalog.mu -> toolSync.mu，确认租约未撤销的同时原子提交写入。
+	unlockLease, active := rt.leases.lockIfActive(pid, gen)
+	if !active {
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance already stopped")
+	}
+	defer unlockLease()
+
+	rt.catalog.mu.RLock()
+	defer rt.catalog.mu.RUnlock()
+	if _, enabled := rt.catalog.activePlugins[pid]; !enabled {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "connector owner is disabled")
+	}
+
+	rt.toolSync.mu.Lock()
+	defer rt.toolSync.mu.Unlock()
 	if gen > 0 {
-		if existing, ok := rt.externalMCP[pid]; ok && existing.instanceGen > gen {
-			rt.mu.Unlock()
-			if lockedLease {
-				rt.leaseMu.Unlock()
-			}
-			return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance superseded")
+		if existing, ok := rt.toolSync.externalMCP[pid]; ok && existing.instanceGen > gen {
+			return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance superseded")
 		}
 	}
-	if rt.externalMCP == nil {
-		rt.externalMCP = make(map[string]externalMCPEntry)
+	if rt.toolSync.externalMCP == nil {
+		rt.toolSync.externalMCP = make(map[string]externalMCPEntry)
 	}
-	rt.externalMCP[pid] = externalMCPEntry{
+	rt.toolSync.externalMCP[pid] = externalMCPEntry{
 		offer: mcpstore.ServerOffer{
 			Owner:   pid,
 			Label:   label,
@@ -161,16 +166,7 @@ func (rt *Runtime) callExternalMCPSync(
 		},
 		instanceGen: gen,
 	}
-	changed := rt.hostServices.Changed
-	rt.mu.Unlock()
-	if lockedLease {
-		rt.leaseMu.Unlock()
-	}
-	if changed != nil {
-		changed()
-	}
-	raw, err := json.Marshal(map[string]any{"ok": true})
-	return pluginapi.ServiceCallResponse{Data: raw}, err
+	return rt.toolSync.hostServices.Changed, nil
 }
 
 func convertExternalMCPSpecs(owner, label string, specs []pluginapi.MCPServerSpec) ([]mcpstore.ServerConfig, error) {
@@ -258,15 +254,15 @@ func (rt *Runtime) clearExternalMCPForInstance(pluginID string, instanceGen uint
 	if rt == nil || instanceGen == 0 {
 		return
 	}
-	rt.mu.Lock()
-	entry, ok := rt.externalMCP[pluginID]
+	rt.toolSync.mu.Lock()
+	entry, ok := rt.toolSync.externalMCP[pluginID]
 	removed := false
 	if ok && entry.instanceGen == instanceGen {
-		delete(rt.externalMCP, pluginID)
+		delete(rt.toolSync.externalMCP, pluginID)
 		removed = true
 	}
-	changed := rt.hostServices.Changed
-	rt.mu.Unlock()
+	changed := rt.toolSync.hostServices.Changed
+	rt.toolSync.mu.Unlock()
 	if removed && changed != nil {
 		changed()
 	}
@@ -276,26 +272,26 @@ func (rt *Runtime) handleExternalMCPGrantChanged(pluginID string, granted bool) 
 	if rt == nil || granted {
 		return
 	}
-	rt.mu.Lock()
-	_, had := rt.externalMCP[pluginID]
-	delete(rt.externalMCP, pluginID)
-	changed := rt.hostServices.Changed
-	rt.mu.Unlock()
+	rt.toolSync.mu.Lock()
+	_, had := rt.toolSync.externalMCP[pluginID]
+	delete(rt.toolSync.externalMCP, pluginID)
+	changed := rt.toolSync.hostServices.Changed
+	rt.toolSync.mu.Unlock()
 	if had && changed != nil {
 		changed()
 	}
 }
 
 func (rt *Runtime) clearDynamicMCP(pluginID string) func() {
-	rt.mu.Lock()
-	had := len(rt.dynamicMCP[pluginID]) > 0
-	delete(rt.dynamicMCP, pluginID)
-	if _, ok := rt.externalMCP[pluginID]; ok {
+	rt.toolSync.mu.Lock()
+	had := len(rt.toolSync.dynamicMCP[pluginID]) > 0
+	delete(rt.toolSync.dynamicMCP, pluginID)
+	if _, ok := rt.toolSync.externalMCP[pluginID]; ok {
 		had = true
-		delete(rt.externalMCP, pluginID)
+		delete(rt.toolSync.externalMCP, pluginID)
 	}
-	changed := rt.hostServices.Changed
-	rt.mu.Unlock()
+	changed := rt.toolSync.hostServices.Changed
+	rt.toolSync.mu.Unlock()
 	if had {
 		return changed
 	}
@@ -306,19 +302,19 @@ func (rt *Runtime) clearDynamicMCPForInstanceEntry(pluginID string, instanceGen 
 	if rt == nil || instanceGen == 0 {
 		return
 	}
-	rt.mu.Lock()
-	entries := rt.dynamicMCP[pluginID]
+	rt.toolSync.mu.Lock()
+	entries := rt.toolSync.dynamicMCP[pluginID]
 	entry, ok := entries[name]
 	removed := false
 	if ok && entry.instanceGen == instanceGen {
 		delete(entries, name)
 		if len(entries) == 0 {
-			delete(rt.dynamicMCP, pluginID)
+			delete(rt.toolSync.dynamicMCP, pluginID)
 		}
 		removed = true
 	}
-	changed := rt.hostServices.Changed
-	rt.mu.Unlock()
+	changed := rt.toolSync.hostServices.Changed
+	rt.toolSync.mu.Unlock()
 	if removed && changed != nil {
 		changed()
 	}
@@ -328,8 +324,8 @@ func (rt *Runtime) clearDynamicMCPForInstance(pluginID string, instanceGen uint6
 	if rt == nil || instanceGen == 0 {
 		return
 	}
-	rt.mu.Lock()
-	entries := rt.dynamicMCP[pluginID]
+	rt.toolSync.mu.Lock()
+	entries := rt.toolSync.dynamicMCP[pluginID]
 	removed := false
 	for name, entry := range entries {
 		if entry.instanceGen == instanceGen {
@@ -338,14 +334,14 @@ func (rt *Runtime) clearDynamicMCPForInstance(pluginID string, instanceGen uint6
 		}
 	}
 	if removed && len(entries) == 0 {
-		delete(rt.dynamicMCP, pluginID)
+		delete(rt.toolSync.dynamicMCP, pluginID)
 	}
-	if extEntry, ok := rt.externalMCP[pluginID]; ok && extEntry.instanceGen == instanceGen {
-		delete(rt.externalMCP, pluginID)
+	if extEntry, ok := rt.toolSync.externalMCP[pluginID]; ok && extEntry.instanceGen == instanceGen {
+		delete(rt.toolSync.externalMCP, pluginID)
 		removed = true
 	}
-	changed := rt.hostServices.Changed
-	rt.mu.Unlock()
+	changed := rt.toolSync.hostServices.Changed
+	rt.toolSync.mu.Unlock()
 	if removed && changed != nil {
 		changed()
 	}

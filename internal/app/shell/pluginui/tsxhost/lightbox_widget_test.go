@@ -101,26 +101,30 @@ export default function LightboxDemo() {
 
 	var overlayOpen atomic.Bool
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.lbdemo"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.lbdemo"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			SetSurfaceOverlayOpen: func(_ string, open bool) {
+				overlayOpen.Store(open)
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
+		Media: MediaHost{
+			ResolveImageRef: func(_ string, ref string, _ int) (*ui.Bitmap, bool) {
+				switch ref {
+				case "media://_imagegen/one.png":
+					return redBmp, true
+				case "media://_imagegen/two.png":
+					return blueBmp, true
+				default:
+					return nil, false
+				}
+			},
 		},
-		ResolveImageRef: func(_ string, ref string, _ int) (*ui.Bitmap, bool) {
-			switch ref {
-			case "media://_imagegen/one.png":
-				return redBmp, true
-			case "media://_imagegen/two.png":
-				return blueBmp, true
-			default:
-				return nil, false
-			}
-		},
-		SetSurfaceOverlayOpen: func(_ string, open bool) {
-			overlayOpen.Store(open)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 

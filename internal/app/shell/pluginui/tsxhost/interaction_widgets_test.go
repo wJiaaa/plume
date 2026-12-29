@@ -66,19 +66,21 @@ export default function ContextMenuDemo() {
 	var overlayOpen atomic.Bool
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-ctx", assets, pluginID == "com.example.ops"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-ctx", assets, pluginID == "com.example.ops"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-ctx", nil
+			},
+			SetSurfaceOverlayOpen: func(_ string, open bool) {
+				overlayOpen.Store(open)
+				if open {
+					overlayCount.Add(1)
+				}
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-ctx", nil
-		},
-		SetSurfaceOverlayOpen: func(_ string, open bool) {
-			overlayOpen.Store(open)
-			if open {
-				overlayCount.Add(1)
-			}
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -171,13 +173,15 @@ export default function KeyScopeDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"KeyScopeDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-key", assets, pluginID == "com.example.ops"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-key", assets, pluginID == "com.example.ops"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-key", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-key", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -246,16 +250,18 @@ export default function AmbientSignalsDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"AmbientSignalsDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-amb", assets, pluginID == "com.example.ops"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-amb", assets, pluginID == "com.example.ops"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-amb", nil
+			},
+			OnError: func(_ string, err error) {
+				t.Errorf("unexpected tsx runtime error: %v", err)
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-amb", nil
-		},
-		OnError: func(_ string, err error) {
-			t.Errorf("unexpected tsx runtime error: %v", err)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 

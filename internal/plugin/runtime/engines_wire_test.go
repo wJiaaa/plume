@@ -673,14 +673,14 @@ func TestEngineWiringCapExtAgentsInjectionAndPerPluginSessionStoreClear(t *testi
 
 	var synced []string
 	var syncMu sync.Mutex
-	rt.mu.Lock()
-	rt.stateSyncFn = func(_ context.Context, pid string, body pluginapi.StateSyncBody) error {
+	rt.sessions.mu.Lock()
+	rt.sessions.stateSyncFn = func(_ context.Context, pid string, body pluginapi.StateSyncBody) error {
 		syncMu.Lock()
 		synced = append(synced, pid+":"+body.Scope+":"+body.SessionID)
 		syncMu.Unlock()
 		return nil
 	}
-	rt.mu.Unlock()
+	rt.sessions.mu.Unlock()
 
 	e2eMust(t, rt.ClearPluginSessionStoreForPlugin(context.Background(), pluginID, sid), "ClearPluginSessionStoreForPlugin")
 	if _, err := os.Stat(p1File); !os.IsNotExist(err) {

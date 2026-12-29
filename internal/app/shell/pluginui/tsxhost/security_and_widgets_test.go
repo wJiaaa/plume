@@ -120,8 +120,10 @@ func TestSecurityGuardBlocksForbiddenImportsAndSkipsNonScriptAssets(t *testing.T
 	// MYGO_TSX_BYTECODE 非空时必须在 ensureSurface 入口直接拒载，防止绕过 stagedMemFS 哈希校验。
 	t.Setenv("MYGO_TSX_BYTECODE", "/tmp/hijack.moebc")
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.acme.envguard"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.acme.envguard"
+			},
 		},
 	})
 	defer ctrl.Close()
@@ -181,20 +183,22 @@ export default function PassiveCard() {
 	var consoleLogs []string
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.acme.passive"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.acme.passive"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				mountDone.Store(true)
+				return json.RawMessage(`{"banner":"ready-from-mount"}`), "inst-7", nil
+			},
+			OnConsole: func(pluginID, level, msg string) {
+				consoleMu.Lock()
+				consoleLogs = append(consoleLogs, pluginID+":"+level+":"+msg)
+				consoleMu.Unlock()
+			},
+			Locale: func() string { return "zh-Hans" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			mountDone.Store(true)
-			return json.RawMessage(`{"banner":"ready-from-mount"}`), "inst-7", nil
-		},
-		OnConsole: func(pluginID, level, msg string) {
-			consoleMu.Lock()
-			consoleLogs = append(consoleLogs, pluginID+":"+level+":"+msg)
-			consoleMu.Unlock()
-		},
-		Locale: func() string { return "zh-Hans" },
 	})
 	defer ctrl.Close()
 
@@ -341,29 +345,33 @@ export default function SecurityView() {
 	var seq atomic.Uint64
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.acme.sec"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.acme.sec"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+			},
+			IssueTSXGesture: func(_, _, _ string, mountSeq uint64, _, _ string) (string, error) {
+				if mountSeq == 0 {
+					return "", errors.New("missing mountSeq")
+				}
+				return "0123456789abcdef0123456789abcdef", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
+		Interaction: InteractionHost{
+			OpenURL: func(_ context.Context, _, _, _ string, _ uint64, rawURL, _ string, forceExternal bool) error {
+				openedMu.Lock()
+				openedCalls = append(openedCalls, openedCall{url: rawURL, forceExternal: forceExternal})
+				openedMu.Unlock()
+				return nil
+			},
 		},
-		InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
-		},
-		IssueTSXGesture: func(_, _, _ string, mountSeq uint64, _, _ string) (string, error) {
-			if mountSeq == 0 {
-				return "", errors.New("missing mountSeq")
-			}
-			return "0123456789abcdef0123456789abcdef", nil
-		},
-		OpenURL: func(_ context.Context, _, _, _ string, _ uint64, rawURL, _ string, forceExternal bool) error {
-			openedMu.Lock()
-			openedCalls = append(openedCalls, openedCall{url: rawURL, forceExternal: forceExternal})
-			openedMu.Unlock()
-			return nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -534,10 +542,12 @@ export default function Showcase() {
 	locSig := ui.NewSignal("zh-Hans")
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.acme.show"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.acme.show"
+			},
+			Locale: locSig.Get,
 		},
-		Locale: locSig.Get,
 	})
 	defer ctrl.Close()
 
@@ -654,12 +664,14 @@ export default function Page() {
 	})
 	var mountCalls atomic.Int32
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, true
-		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			mountCalls.Add(1)
-			return json.RawMessage(`{"banner":"ready-v1"}`), "inst-1", nil
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, true
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				mountCalls.Add(1)
+				return json.RawMessage(`{"banner":"ready-v1"}`), "inst-1", nil
+			},
 		},
 	})
 	defer ctrl.Close()
@@ -810,13 +822,15 @@ export default function GradientDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"GradientDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.grad"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.grad"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -884,13 +898,15 @@ export default function IconTintDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"IconTintDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.icontint"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.icontint"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 

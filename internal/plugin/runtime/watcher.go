@@ -67,7 +67,7 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 		return
 	}
 	if ctx == nil {
-		ctx = rt.baseCtx
+		ctx = rt.lifecycle.baseCtx
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -75,8 +75,8 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 	// 将外部 ctx 与 Runtime 自身 baseCtx 绑定，确保独立调用 Runtime.Close 必定终止全部 watcher 协程。
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	var stopAfter func() bool
-	if rt.baseCtx != nil {
-		stopAfter = context.AfterFunc(rt.baseCtx, cancelWatch)
+	if rt.lifecycle.baseCtx != nil {
+		stopAfter = context.AfterFunc(rt.lifecycle.baseCtx, cancelWatch)
 	}
 
 	seen := make(map[string]struct{}, len(dirs))

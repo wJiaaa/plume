@@ -121,6 +121,9 @@ RETIRED_FORBIDDEN_FILES = {
     ),
 }
 MAX_PKG_PROD_FILES = 20
+# pkg/pluginapi 公共契约包扩张冻结上限（只降不升，严禁突破）：
+# 任何新增公共能力或协议字段须先证明跨 ≥ 2 个独立外部插件的通用复用价值，单插件专属逻辑走私有 ui.rpc（见 spec/domain/plugin-system.md）。
+MAX_PLUGINAPI_PROD_FILES = 17
 # internal/app/state 根包封闭生产文件白名单（精确 18 个核心协调文件；自动排除 _test.go 与生成文件）。
 # 删除已有文件自由通过，严禁未经架构评审新增不在清单内的生产 .go 文件。
 ALLOWED_STATE_ROOT_FILES = frozenset({
@@ -343,6 +346,12 @@ def check_layout(root: str) -> tuple[list[str], dict[str, int]]:
         errors.append("未在 internal/app/shell 找到桌面应用主壳生产 Go 文件")
 
     for rel_dir, count in sorted(pkg_counts.items()):
+        if rel_dir == "pkg/pluginapi" and count > MAX_PLUGINAPI_PROD_FILES:
+            errors.append(
+                f"pkg/pluginapi 生产 Go 文件数 {count} 超过协议扩张冻结上限 {MAX_PLUGINAPI_PROD_FILES}（只降不升）；"
+                "新增公共契约前须先证明跨 ≥ 2 个独立外部插件的通用复用价值，单插件专属交互须留在本插件私有 ui.rpc（见 spec/domain/plugin-system.md）"
+            )
+            continue
         if count > MAX_PKG_PROD_FILES:
             errors.append(
                 f"{rel_dir} 生产 Go 文件数 {count} 超过原子单包硬上限 {MAX_PKG_PROD_FILES}（ADR-0005），请按内聚子职责拆包"

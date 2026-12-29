@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -13,6 +15,35 @@ import (
 )
 
 const hookForwardQueueSize = 256
+
+// catalogState 封装外部插件目录活跃集、启停事务、全量对账锁、目录事件屏蔽窗口与版本/首扫状态。
+type catalogState struct {
+	// toggleMu 串行化外部用户启停事务（SetPluginEnabled），位于 syncMu 之外，防止快速停用/重启用交错覆写偏好或误清资源。
+	toggleMu sync.Mutex
+
+	// syncMu 串行化全量子系统与目录对账，严格位于 toolSync.toolsSyncMu 之前；持锁期间绝不调用宿主 RPC 或派发外部回调。
+	syncMu sync.Mutex
+
+	mu                   sync.RWMutex
+	activePlugins        map[string]struct{}
+	enabledOrder         map[string]uint64
+	enableSeq            uint64
+	stateEpoch           map[string]uint64
+	toggleSeq            map[string]uint64
+	knownPlugins         map[string]struct{}
+	mountSeqFn           func() uint64
+	onPluginDisabled     func(PluginDisabledEvent)
+	onPluginStateChanged func(pluginID string, enabled bool)
+	onCatalogChanged     func()
+
+	// suppressMu 为叶锁，仅保护屏蔽计数与待补发脏标志，绝不持锁调用外部逻辑或获取其他锁。
+	suppressMu             sync.Mutex
+	suppressHostCatalog    int32
+	suppressedCatalogDirty bool
+
+	version            atomic.Uint64
+	initialRefreshDone atomic.Bool
+}
 
 // DeletedSessionSnapshot 描述会话删库提交前捕获的可信归属与工作目录快照，供删后异步事件授权与唤醒使用。
 type DeletedSessionSnapshot struct {
@@ -77,7 +108,7 @@ func (rt *Runtime) CatalogVersion() uint64 {
 	if rt == nil {
 		return 0
 	}
-	ver := rt.catalogVersion.Load()
+	ver := rt.catalog.version.Load()
 	if rt.host != nil {
 		ver += rt.host.SnapshotSeq()
 	}
@@ -93,9 +124,9 @@ func (rt *Runtime) IsPluginEnabled(pluginID string) bool {
 	if pid == "" {
 		return false
 	}
-	rt.mu.RLock()
-	_, ok := rt.activePlugins[pid]
-	rt.mu.RUnlock()
+	rt.catalog.mu.RLock()
+	_, ok := rt.catalog.activePlugins[pid]
+	rt.catalog.mu.RUnlock()
 	return ok
 }
 
@@ -117,9 +148,9 @@ func (rt *Runtime) PluginStateEpoch(pluginID string) uint64 {
 	if pid == "" {
 		return 0
 	}
-	rt.mu.RLock()
-	epoch := rt.stateEpoch[pid]
-	rt.mu.RUnlock()
+	rt.catalog.mu.RLock()
+	epoch := rt.catalog.stateEpoch[pid]
+	rt.catalog.mu.RUnlock()
 	return epoch
 }
 
@@ -128,9 +159,9 @@ func (rt *Runtime) SetMountSeqProvider(fn func() uint64) {
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.mountSeqFn = fn
-	rt.mu.Unlock()
+	rt.catalog.mu.Lock()
+	rt.catalog.mountSeqFn = fn
+	rt.catalog.mu.Unlock()
 }
 
 // SetOnPluginDisabledCallback 绑定插件停用、撤销信任、热重载消失或卸载时的清理回调（携带同步采样水位，供壳层精准清理）。
@@ -138,9 +169,9 @@ func (rt *Runtime) SetOnPluginDisabledCallback(fn func(PluginDisabledEvent)) {
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.onPluginDisabled = fn
-	rt.mu.Unlock()
+	rt.catalog.mu.Lock()
+	rt.catalog.onPluginDisabled = fn
+	rt.catalog.mu.Unlock()
 }
 
 // SetOnPluginStateChangedCallback 绑定 SetPluginEnabled 完成宿主启停与子系统同步后的状态变更回调（锁外调用，供主壳持久化偏好并刷新局部信号）。
@@ -148,9 +179,9 @@ func (rt *Runtime) SetOnPluginStateChangedCallback(fn func(pluginID string, enab
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.onPluginStateChanged = fn
-	rt.mu.Unlock()
+	rt.catalog.mu.Lock()
+	rt.catalog.onPluginStateChanged = fn
+	rt.catalog.mu.Unlock()
 }
 
 // SetOnCatalogChangedCallback 绑定目录变化完成 syncSubsystems 或宿主阶段跃迁后的通知回调（供壳层刷新命令/提及与 UI 槽位缓存）。
@@ -158,19 +189,19 @@ func (rt *Runtime) SetOnCatalogChangedCallback(fn func()) {
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.onCatalogChanged = fn
-	rt.mu.Unlock()
+	rt.catalog.mu.Lock()
+	rt.catalog.onCatalogChanged = fn
+	rt.catalog.mu.Unlock()
 }
 
 func (rt *Runtime) notifyCatalogChanged() {
 	if rt == nil || rt.IsClosed() {
 		return
 	}
-	rt.catalogVersion.Add(1)
-	rt.mu.RLock()
-	onChanged := rt.onCatalogChanged
-	rt.mu.RUnlock()
+	rt.catalog.version.Add(1)
+	rt.catalog.mu.RLock()
+	onChanged := rt.catalog.onCatalogChanged
+	rt.catalog.mu.RUnlock()
 	if onChanged != nil && !rt.IsClosed() {
 		onChanged()
 	}
@@ -208,12 +239,12 @@ func (rt *Runtime) CatalogSnapshot() []PluginEntry {
 			}
 		}
 	}
-	rt.mu.RLock()
-	enabledOrder := make(map[string]uint64, len(rt.enabledOrder))
-	for k, v := range rt.enabledOrder {
+	rt.catalog.mu.RLock()
+	enabledOrder := make(map[string]uint64, len(rt.catalog.enabledOrder))
+	for k, v := range rt.catalog.enabledOrder {
 		enabledOrder[k] = v
 	}
-	rt.mu.RUnlock()
+	rt.catalog.mu.RUnlock()
 	for _, p := range cat.Plugins {
 		name := strings.TrimSpace(p.DisplayName)
 		if name == "" {
@@ -334,15 +365,15 @@ func mapExternalPhase(p pluginhost.PluginEntry, status string) string {
 }
 
 // PublishLifecycle 将类型化生命周期事件经校验与默认值补全后有界异步转发至宿主 Host.EmitHook。
-// 绝不阻塞调用方，且绝不向实时运行态通道镜像双投递；当 rt.baseCtx 为 nil 时改为同步投递。
+// 绝不阻塞调用方，且绝不向实时运行态通道镜像双投递；当 baseCtx 为 nil 时改为同步投递。
 func (rt *Runtime) PublishLifecycle(ctx context.Context, ev pluginapi.HookEvent) {
-	if rt == nil || rt.host == nil || rt.closing.Load() {
+	if rt == nil || rt.host == nil || rt.lifecycle.closing.Load() {
 		return
 	}
 	if ctx != nil && ctx.Err() != nil {
 		return
 	}
-	if rt.baseCtx != nil && rt.baseCtx.Err() != nil {
+	if rt.IsClosed() {
 		return
 	}
 	ev.Name = pluginapi.EventHook(strings.TrimSpace(string(ev.Name)))
@@ -352,7 +383,7 @@ func (rt *Runtime) PublishLifecycle(ctx context.Context, ev pluginapi.HookEvent)
 	}
 	ev.EventID = strings.TrimSpace(ev.EventID)
 	if ev.EventID == "" {
-		ev.EventID = fmt.Sprintf("rt-%d", rt.hookSeq.Add(1))
+		ev.EventID = fmt.Sprintf("rt-%d", rt.lifecycle.hookSeq.Add(1))
 	}
 	ev.TurnID = strings.TrimSpace(ev.TurnID)
 	ev.Outcome = pluginapi.HookOutcome(strings.TrimSpace(string(ev.Outcome)))
@@ -398,13 +429,13 @@ func (rt *Runtime) PublishLifecycle(ctx context.Context, ev pluginapi.HookEvent)
 // PublishSessionDeleted 使用删库提交前捕获的可信归属与路径快照发布 session.deleted 生命周期事件，
 // 确保删库后的异步事件授权与唤醒无需回查已删除记录或猜测归属。
 func (rt *Runtime) PublishSessionDeleted(ctx context.Context, snap DeletedSessionSnapshot) {
-	if rt == nil || rt.host == nil || rt.closing.Load() {
+	if rt == nil || rt.host == nil || rt.lifecycle.closing.Load() {
 		return
 	}
 	if ctx != nil && ctx.Err() != nil {
 		return
 	}
-	if rt.baseCtx != nil && rt.baseCtx.Err() != nil {
+	if rt.IsClosed() {
 		return
 	}
 	sid := strings.TrimSpace(snap.SessionID)
@@ -431,7 +462,7 @@ func (rt *Runtime) PublishSessionDeleted(ctx context.Context, snap DeletedSessio
 	}
 	ev := pluginapi.HookEvent{
 		Name:      pluginapi.EventSessionDeleted,
-		EventID:   fmt.Sprintf("rt-%d", rt.hookSeq.Add(1)),
+		EventID:   fmt.Sprintf("rt-%d", rt.lifecycle.hookSeq.Add(1)),
 		SessionID: sid,
 		Payload:   payload,
 	}
@@ -452,7 +483,7 @@ func (rt *Runtime) PublishSessionDeleted(ctx context.Context, snap DeletedSessio
 }
 
 func (rt *Runtime) enqueueOrEmitHook(ctx context.Context, item queuedHookEvent) {
-	if rt.baseCtx == nil {
+	if rt.lifecycle.baseCtx == nil {
 		if !item.ownerResolved {
 			item.trustedOwner = rt.lookupTrustedSessionOwner(ctx, item.ev.SessionID)
 			item.wakeTargets = rt.resolveWakeTargets(item.ev, item.trustedOwner, "")
@@ -461,13 +492,13 @@ func (rt *Runtime) enqueueOrEmitHook(ctx context.Context, item queuedHookEvent) 
 		return
 	}
 	rt.ensureHookWorker()
-	if rt.hookCh == nil {
+	if rt.lifecycle.hookCh == nil {
 		return
 	}
 	select {
-	case <-rt.baseCtx.Done():
+	case <-rt.lifecycle.baseCtx.Done():
 		return
-	case rt.hookCh <- item:
+	case rt.lifecycle.hookCh <- item:
 	default:
 		// 转发队列已满时按有界策略丢弃，绝不阻塞 UI 线程或事件广播者。
 	}
@@ -480,7 +511,7 @@ func (rt *Runtime) DeliverRecoveredTurn(
 	sessionID, turnID string,
 	payload pluginapi.TurnRecoveredPayload,
 ) bool {
-	if rt == nil || rt.host == nil || rt.closing.Load() {
+	if rt == nil || rt.host == nil || rt.lifecycle.closing.Load() {
 		return false
 	}
 	sid := strings.TrimSpace(sessionID)
@@ -513,7 +544,7 @@ func (rt *Runtime) DeliverRecoveredTurn(
 	allOK := true
 	for _, pid := range subs {
 		ackKey := sid + "\x00" + tid + "\x00" + pid
-		if _, alreadyAcked := rt.recoveredTurnAcks.Load(ackKey); alreadyAcked {
+		if _, alreadyAcked := rt.sessions.recoveredTurnAcks.Load(ackKey); alreadyAcked {
 			continue
 		}
 		callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -523,39 +554,39 @@ func (rt *Runtime) DeliverRecoveredTurn(
 			allOK = false
 			continue
 		}
-		rt.recoveredTurnAcks.Store(ackKey, struct{}{})
+		rt.sessions.recoveredTurnAcks.Store(ackKey, struct{}{})
 	}
 	if allOK {
 		for _, pid := range subs {
-			rt.recoveredTurnAcks.Delete(sid + "\x00" + tid + "\x00" + pid)
+			rt.sessions.recoveredTurnAcks.Delete(sid + "\x00" + tid + "\x00" + pid)
 		}
 	}
 	return allOK
 }
 
 func (rt *Runtime) ensureHookWorker() {
-	rt.hookOnce.Do(func() {
-		rt.mu.Lock()
-		if rt.closing.Load() || rt.IsClosed() {
-			rt.mu.Unlock()
+	rt.lifecycle.hookOnce.Do(func() {
+		rt.lifecycle.mu.Lock()
+		if rt.lifecycle.closing.Load() || rt.IsClosed() {
+			rt.lifecycle.mu.Unlock()
 			return
 		}
 		ch := make(chan queuedHookEvent, hookForwardQueueSize)
-		rt.hookCh = ch
-		rt.hookWG.Add(1)
-		rt.mu.Unlock()
+		rt.lifecycle.hookCh = ch
+		rt.lifecycle.hookWG.Add(1)
+		rt.lifecycle.mu.Unlock()
 		go func() {
-			defer rt.hookWG.Done()
+			defer rt.lifecycle.hookWG.Done()
 			for {
 				select {
-				case <-rt.baseCtx.Done():
+				case <-rt.lifecycle.baseCtx.Done():
 					return
 				case item := <-ch:
-					if rt.baseCtx.Err() != nil || rt.closing.Load() {
+					if rt.lifecycle.baseCtx.Err() != nil || rt.lifecycle.closing.Load() {
 						return
 					}
 					if !item.ownerResolved {
-						item.trustedOwner = rt.lookupTrustedSessionOwner(rt.baseCtx, item.ev.SessionID)
+						item.trustedOwner = rt.lookupTrustedSessionOwner(rt.lifecycle.baseCtx, item.ev.SessionID)
 						item.wakeTargets = rt.resolveWakeTargets(item.ev, item.trustedOwner, "")
 					}
 					rt.host.EmitHook(item.ev, item.trustedOwner, item.wakeTargets)

@@ -44,15 +44,15 @@ Plume 采用外部插件纯契约 v2（Go 原生单轨、双层 UI、四通道�
 
 ### 4. 分层依赖边界
 
-- 独立契约子模块 `pkg/`（`pluginapi`、`uischema`、`pluginsdk/{.,plugintest}`、`internal/*`，当前 **`v2.15`**）必须保持纯 Go 标准库、零第三方、零 cgo、无 `replace`/`tool`；已物理清除单插件 `pkg/pluginapi/views_device.go`、`parent.enqueue`、`ChildSession*` 视图 DTO 与退役槽位，`pkg/pluginapi` 生产文件冻结 `≤ 17`（只降不升）。
-- **单插件私有交互走插件私有 `ui.rpc`，公共契约严格守住跨 `≥ 2` 插件准入门槛**：仅单一插件使用的探测、配置预填或私有表单动作（如某外部市场插件的私有连接探测与界面偏好读写）统一通过该插件自带的 `ui.rpc` 承接，严禁在 `pkg/pluginapi`、`pkg/uischema` 或通用动作字段（如 `DraftText`）里为单插件塞入私有字段或 JSON 偷渡；新增公共能力或协议字段须先证明跨 `≥ 2` 个不同插件的通用复用价值。
+- 独立契约子模块 `pkg/`（`pluginapi`、`uischema`、`pluginsdk/{.,plugintest}`、`internal/*`，当前 **`v2.15`**）必须保持纯 Go 标准库、零第三方、零 cgo、无 `replace`/`tool`；已物理清除单插件 `pkg/pluginapi/views_device.go`、`parent.enqueue`、`ChildSession*` 视图 DTO 与退役槽位，`pkg/pluginapi` 生产文件冻结上限 **`≤ 17`**（由 `scripts/ci/lib/check_package_layout.py` 的 `MAX_PLUGINAPI_PROD_FILES = 17` 机械硬拦截，只降不升）。
+- **单插件私有交互走插件私有 `ui.rpc`，公共契约严格守住跨 `≥ 2` 独立外部插件前置准入门槛**：仅单一插件使用的探测、配置预填或私有表单动作（如某外部市场插件的私有连接探测与界面偏好读写）统一通过该插件自带的 `ui.rpc` 承接，严禁在 `pkg/pluginapi`、`pkg/uischema` 或通用动作字段（如 `DraftText`）里为单插件塞入私有字段或 JSON 偷渡；任何新增公共能力、协议字段或突破冻结上限的提案，必须先在设计评审中举证跨 **`≥ 2` 个不同独立外部插件**的真实通用复用价值并获明确批准。
 - `internal/plugin/host/**` 严禁引用 `mygo/ui`、`internal/core/agent`、`internal/core/session`、`internal/app/**` 或 `pkg/pluginsdk`。
 - `internal/app/**` 与根包严禁直引 `internal/plugin/host`、`pkg/pluginsdk` 或 `internal/plugin/cli`，外部插件统一经 `internal/plugin/runtime` 装配；桌面普通与 `-tags=e2e` 构建在三端均严禁直接或传递引入 `github.com/evanw/esbuild`。
 - `internal/app/pluginviews/**` 与 `internal/plugin/builtin/ops/**` 已彻底物理退役（0 内置原生视图、0 内置契约插件，`APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS = frozenset()`），与历史退役目录 `internal/app/shell/builtin`、`internal/app/state/extensions/views` 及退役文件 `wire_builtin_views.go`、`builtin_contract.go`、`native_views*.go`、`native_deps.go` 等一并由 `scripts/ci/check_builtin_views.py`、`scripts/ci/lib/check_imports.py` 与 `scripts/ci/lib/check_package_layout.py` 多重永久阻断回潮；同时 `check_builtin_views.py` 机械守卫全仓非 `*_test.go` 生产代码零调用进程内测试夹具入口（`RegisterTestInProcessPlugin` / `TestInProcessPluginSpec` / `RegisterInProcessPlugin` / `InProcessPluginSpec`）且禁止定义文件引入 `testing` 包。
 
 ## 检查点
 
-- 改动 `pkg/` 或 `internal/plugin/` 后已验证离线冷构建与外部反例门禁：`make check-sdk`。
+- 改动 `pkg/` 或 `internal/plugin/` 后已验证离线冷构建与外部反例门禁：`make check-sdk`，且核验 `pkg/pluginapi` 未突破 `MAX_PLUGINAPI_PROD_FILES = 17` 冻结上限及 `≥ 2` 独立外部插件通用复用前置门槛（`make check-layout`）。
 - 改动插件宿主、槽位或防回流边界后，确认 0 内置契约插件、0 内置原生视图、零退役符号/文件残留且进程内测试夹具零生产调用守卫全绿：`python3 scripts/ci/check_builtin_views.py`（改门禁脚本时同步跑 `--self-test`）。
 - 改动进程启动器、信任验签、能力网关、HTML/TSX Bridge 或 Steward 后，受影响子包 `make race-changed` 全绿，且否定测试（环境注入净化、进程树回收、跨页 403、坏签拒载、提权拦截）保持完整。
 - 校验命令：`make check-sdk`、`bash scripts/ci/check-imports.sh`、`python3 scripts/ci/check_builtin_views.py`、`make race-changed`。

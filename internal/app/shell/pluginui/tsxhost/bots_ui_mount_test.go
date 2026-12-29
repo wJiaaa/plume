@@ -119,79 +119,85 @@ func TestExternalBotsUICompileAndFirstFrameMount(t *testing.T) {
 
 	newBotsCtrl := func() *Controller {
 		return New(Host{
-			StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
-				return uiDir, "gen-bots", assets, pid == pluginID
-			},
-			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-				return nil, "inst-bots", nil
-			},
-			InvokeUIRPC: func(_ context.Context, _, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-				switch req.Method {
-				case "bots.list":
-					return pluginapi.UIRPCResponse{Result: botsListJSON}, nil
-				case "bots.groups.list":
-					return pluginapi.UIRPCResponse{Result: groupsListJSON}, nil
-				case "bots.group.messages":
-					return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"epoch":1,"replace":true,"messages":[]}`)}, nil
-				case "bots.group.state":
-					return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"epoch":1,"rounds":[],"active":false,"lives":{}}`)}, nil
-				case "bots.skills.draft":
-					return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"draft":null}`)}, nil
-				default:
-					return pluginapi.UIRPCResponse{Result: json.RawMessage(`{}`)}, nil
-				}
-			},
-			BuildListRow: func(spec pluginsurface.ListRowSpec) {
-				title := spec.Title()
-				mu.Lock()
-				listRows = append(listRows, title)
-				mu.Unlock()
-				el := ui.Text(func() string { return "Row:" + spec.Title() })
-				if spec.OnClick != nil {
-					el.OnClick(spec.OnClick)
-				}
-			},
-			BuildChatPane: func(_, _ string, opts ChatPaneOptions) {
-				mu.Lock()
-				chatPaneSessions = append(chatPaneSessions, opts.SessionID)
-				mu.Unlock()
-				ui.Text("BotChatPane:" + opts.SessionID)
-				if opts.AboveComposerSlot != nil {
-					opts.AboveComposerSlot()
-				}
-			},
-			BuildRequests: func(_, _ string, _ RequestsOptions) {
-				ui.Text("BotRequestsReady")
-			},
-			BuildMarkdown: func(_, _ string, opts MarkdownOptions) bool {
-				ui.Text(opts.Source())
-				return true
-			},
-			ModelCatalog: func() ModelCatalogSnapshot {
-				return ModelCatalogSnapshot{
-					DefaultModel: "gpt-5",
-					Models: []kit.ModelPickerOption{
-						{ID: "gpt-5", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
-					},
-				}
-			},
-			Projects: func() []HostProjectInfo {
-				return []HostProjectInfo{{ID: "p1", Name: "Plume", Path: "/workspace/plume"}}
-			},
-			FontSize:       func() float32 { return 14 },
-			PermissionMode: func() string { return "auto" },
-			Locale:         func() string { return "en" },
-			OnError: func(_ string, err error) {
-				mu.Lock()
-				runtimeErrs = append(runtimeErrs, err.Error())
-				mu.Unlock()
-			},
-			OnConsole: func(_, level, msg string) {
-				if level == "error" || strings.Contains(strings.ToLower(msg), "unknown component") {
+			Lifecycle: SurfaceLifecycleHost{
+				StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
+					return uiDir, "gen-bots", assets, pid == pluginID
+				},
+				MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+					return nil, "inst-bots", nil
+				},
+				InvokeUIRPC: func(_ context.Context, _, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+					switch req.Method {
+					case "bots.list":
+						return pluginapi.UIRPCResponse{Result: botsListJSON}, nil
+					case "bots.groups.list":
+						return pluginapi.UIRPCResponse{Result: groupsListJSON}, nil
+					case "bots.group.messages":
+						return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"epoch":1,"replace":true,"messages":[]}`)}, nil
+					case "bots.group.state":
+						return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"epoch":1,"rounds":[],"active":false,"lives":{}}`)}, nil
+					case "bots.skills.draft":
+						return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"draft":null}`)}, nil
+					default:
+						return pluginapi.UIRPCResponse{Result: json.RawMessage(`{}`)}, nil
+					}
+				},
+				Locale: func() string { return "en" },
+				OnError: func(_ string, err error) {
 					mu.Lock()
-					consoleErrs = append(consoleErrs, level+":"+msg)
+					runtimeErrs = append(runtimeErrs, err.Error())
 					mu.Unlock()
-				}
+				},
+				OnConsole: func(_, level, msg string) {
+					if level == "error" || strings.Contains(strings.ToLower(msg), "unknown component") {
+						mu.Lock()
+						consoleErrs = append(consoleErrs, level+":"+msg)
+						mu.Unlock()
+					}
+				},
+			},
+			Interaction: InteractionHost{
+				BuildListRow: func(spec pluginsurface.ListRowSpec) {
+					title := spec.Title()
+					mu.Lock()
+					listRows = append(listRows, title)
+					mu.Unlock()
+					el := ui.Text(func() string { return "Row:" + spec.Title() })
+					if spec.OnClick != nil {
+						el.OnClick(spec.OnClick)
+					}
+				},
+				Projects: func() []HostProjectInfo {
+					return []HostProjectInfo{{ID: "p1", Name: "Plume", Path: "/workspace/plume"}}
+				},
+				FontSize:       func() float32 { return 14 },
+				PermissionMode: func() string { return "auto" },
+			},
+			Chat: ChatEmbedHost{
+				BuildChatPane: func(_, _ string, opts ChatPaneOptions) {
+					mu.Lock()
+					chatPaneSessions = append(chatPaneSessions, opts.SessionID)
+					mu.Unlock()
+					ui.Text("BotChatPane:" + opts.SessionID)
+					if opts.AboveComposerSlot != nil {
+						opts.AboveComposerSlot()
+					}
+				},
+				BuildRequests: func(_, _ string, _ RequestsOptions) {
+					ui.Text("BotRequestsReady")
+				},
+				BuildMarkdown: func(_, _ string, opts MarkdownOptions) bool {
+					ui.Text(opts.Source())
+					return true
+				},
+				ModelCatalog: func() ModelCatalogSnapshot {
+					return ModelCatalogSnapshot{
+						DefaultModel: "gpt-5",
+						Models: []kit.ModelPickerOption{
+							{ID: "gpt-5", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
+						},
+					}
+				},
 			},
 		})
 	}

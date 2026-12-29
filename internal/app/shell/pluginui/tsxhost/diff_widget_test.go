@@ -58,17 +58,21 @@ export default function DiffSample() {
 	var drawerClosed atomic.Int32
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.diff"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.diff"
+			},
+			CloseSidebarDrawer: func() {
+				drawerClosed.Add(1)
+			},
+			Locale: func() string { return "en" },
 		},
-		EditorTheme: func(p theme.Palette) *editor.Theme {
-			editorThemeCalls.Add(1)
-			return nil
+		Interaction: InteractionHost{
+			EditorTheme: func(p theme.Palette) *editor.Theme {
+				editorThemeCalls.Add(1)
+				return nil
+			},
 		},
-		CloseSidebarDrawer: func() {
-			drawerClosed.Add(1)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -170,16 +174,18 @@ export default function DiffLocaleSample() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DiffLocaleSample.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.diff-locale"
-		},
-		Locale: func() string {
-			if c := ui.Current(); c != nil {
-				if loc := strings.TrimSpace(c.Locale()); loc != "" {
-					return loc
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.diff-locale"
+			},
+			Locale: func() string {
+				if c := ui.Current(); c != nil {
+					if loc := strings.TrimSpace(c.Locale()); loc != "" {
+						return loc
+					}
 				}
-			}
-			return "en"
+				return "en"
+			},
 		},
 	})
 	defer ctrl.Close()
@@ -268,10 +274,12 @@ export default function DiffMaxHeightSample() {
 
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DiffMaxHeightSample.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.diff-height"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.diff-height"
+			},
+			Locale: func() string { return "en" },
 		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -398,10 +406,12 @@ export default function DiffErrorSample() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DiffErrorSample.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.diff-err"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.diff-err"
+			},
+			Locale: func() string { return "en" },
 		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -636,10 +646,12 @@ export default function MultiFileDiffSample() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"MultiFileDiffSample.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.diff-mf"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.diff-mf"
+			},
+			Locale: func() string { return "en" },
 		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -787,10 +799,12 @@ export default function PrimitivesSample() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"PrimitivesSample.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.prim"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.prim"
+			},
+			Locale: func() string { return "en" },
 		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -920,10 +934,12 @@ export default function GitCopyDiffSample() {
 
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"GitCopyDiffSample.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.diff-copy"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.diff-copy"
+			},
+			Locale: func() string { return "en" },
 		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -1055,10 +1071,12 @@ export default function CopySource() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"CopySource.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.diff-copy"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.diff-copy"
+			},
+			Locale: func() string { return "en" },
 		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 	tt := mountInteractionTestSurface(t, ctrl, MountSpec{

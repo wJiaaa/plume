@@ -155,8 +155,8 @@ func (b *pluginHostBridge) Info() SurfaceInfo {
 	loc := "zh-Hans"
 	if b.rec.locale != nil {
 		loc = normalizeLocale(b.rec.locale.Peek())
-	} else if b.host != nil && b.host.Locale != nil {
-		loc = normalizeLocale(b.host.Locale())
+	} else if b.host != nil && b.host.Lifecycle.Locale != nil {
+		loc = normalizeLocale(b.host.Lifecycle.Locale())
 	}
 	return SurfaceInfo{
 		PluginID:   b.rec.spec.PluginID,
@@ -173,10 +173,10 @@ func (b *pluginHostBridge) Info() SurfaceInfo {
 // Notify 通过宿主统一轻提示通道向用户展示简短操作反馈。
 func (b *pluginHostBridge) Notify(message, tone string) {
 	msg := strings.TrimSpace(message)
-	if msg == "" || b.host == nil || b.host.Notify == nil {
+	if msg == "" || b.host == nil || b.host.Lifecycle.Notify == nil {
 		return
 	}
-	b.host.Notify(b.rec.spec.PluginID, msg, strings.TrimSpace(tone))
+	b.host.Lifecycle.Notify(b.rec.spec.PluginID, msg, strings.TrimSpace(tone))
 }
 
 // Controller 仅在主 UI 线程读写，零互斥锁管理所有外部 TSX 视图表面的挂载缓存与清理；
@@ -217,8 +217,8 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 	}
 	rec, err := c.ensureSurface(spec)
 	if err != nil {
-		if c.host.OnError != nil {
-			c.host.OnError(spec.PluginID, err)
+		if c.host.Lifecycle.OnError != nil {
+			c.host.Lifecycle.OnError(spec.PluginID, err)
 		}
 		if spec.UISlot != uischema.SlotPageHeader {
 			renderFallbackCard(spec, err.Error(), fillHeight)
@@ -253,7 +253,7 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 			return 0
 		})
 	})
-	rec.markViewMounted(c.host.MountUI != nil)
+	rec.markViewMounted(c.host.Lifecycle.MountUI != nil)
 }
 
 func (c *Controller) unmountSurfaceIfToken(surfaceID string, token uint64, reason string) {
@@ -440,10 +440,10 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	if os.Getenv("MYGO_TSX_BYTECODE") != "" {
 		return nil, errors.New("external tsx plugins are blocked while MYGO_TSX_BYTECODE is set")
 	}
-	if c.host.StagedUIAssets == nil {
+	if c.host.Lifecycle.StagedUIAssets == nil {
 		return nil, errors.New("staged uiAssets resolver unavailable")
 	}
-	stagedDir, stagedGen, assets, ok := c.host.StagedUIAssets(spec.PluginID)
+	stagedDir, stagedGen, assets, ok := c.host.Lifecycle.StagedUIAssets(spec.PluginID)
 	if !ok || strings.TrimSpace(stagedDir) == "" {
 		return nil, errors.New("staged uiAssets not ready for plugin")
 	}
@@ -485,8 +485,8 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	reducedSig := ui.NewSignal(reducedInitial)
 	themeSig := ui.NewSignal(themeTokensFromPalette(initialPal))
 	localeInitial := "zh-Hans"
-	if c.host.Locale != nil {
-		localeInitial = normalizeLocale(ui.Untrack(c.host.Locale))
+	if c.host.Lifecycle.Locale != nil {
+		localeInitial = normalizeLocale(ui.Untrack(c.host.Lifecycle.Locale))
 	}
 	localeSig := ui.NewSignal(localeInitial)
 	pointerInitial := ui.Untrack(func() bool {
@@ -513,8 +513,8 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	fontSizeSig, permModeSig := initExtraAmbientSignals(&c.host)
 
 	var createdSeq uint64 = 1
-	if c.host.AllocateMountSeq != nil {
-		if s := c.host.AllocateMountSeq(); s > 0 {
+	if c.host.Lifecycle.AllocateMountSeq != nil {
+		if s := c.host.Lifecycle.AllocateMountSeq(); s > 0 {
 			createdSeq = s
 		}
 	}
@@ -525,13 +525,13 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 		FS:          memFS,
 		Entry:       relEntry,
 		MemoryLimit: DefaultMemoryLimitBytes,
-		OnConsole:   makeSafeConsoleHandler(spec.PluginID, c.host.OnConsole),
+		OnConsole:   makeSafeConsoleHandler(spec.PluginID, c.host.Lifecycle.OnConsole),
 		OnError: func(runErr error) {
 			if spec.UISlot == uischema.SlotPageHeader && rec != nil {
 				rec.setMountFailed(true)
 			}
-			if c.host.OnError != nil {
-				c.host.OnError(spec.PluginID, runErr)
+			if c.host.Lifecycle.OnError != nil {
+				c.host.Lifecycle.OnError(spec.PluginID, runErr)
 			}
 		},
 	})
@@ -575,7 +575,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 
 	c.surfaces[key.surfaceID] = rec
 	c.publishLiveSnapshot()
-	if c.host.MountUI != nil {
+	if c.host.Lifecycle.MountUI != nil {
 		// 主动在受控生命周期上下文内触发后台 MountUI，确保无先行 RPC 的被动 TSX 表面也能接收后端 ui.publish 推送。
 		go rec.bridge.eagerMount()
 	}
@@ -590,26 +590,26 @@ func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {
 		rec.lifeCancel()
 	}
 	rec.clearPanelScope(&c.host, reason == "view_unmounted")
-	if rec.openModals.Swap(0) > 0 && c.host.SetSurfaceModalOpen != nil {
-		c.host.SetSurfaceModalOpen(rec.spec.SurfaceID, false)
+	if rec.openModals.Swap(0) > 0 && c.host.Lifecycle.SetSurfaceModalOpen != nil {
+		c.host.Lifecycle.SetSurfaceModalOpen(rec.spec.SurfaceID, false)
 	}
-	if rec.openOverlays.Swap(0) > 0 && c.host.SetSurfaceOverlayOpen != nil {
-		c.host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, false)
+	if rec.openOverlays.Swap(0) > 0 && c.host.Lifecycle.SetSurfaceOverlayOpen != nil {
+		c.host.Lifecycle.SetSurfaceOverlayOpen(rec.spec.SurfaceID, false)
 	}
-	if c.host.ClearSurfaceGestures != nil {
-		c.host.ClearSurfaceGestures(rec.spec.SurfaceID)
+	if c.host.Lifecycle.ClearSurfaceGestures != nil {
+		c.host.Lifecycle.ClearSurfaceGestures(rec.spec.SurfaceID)
 	}
-	if c.host.ReleaseChatSurface != nil {
-		c.host.ReleaseChatSurface(rec.spec.PluginID, rec.spec.SurfaceID)
+	if c.host.Chat.ReleaseChatSurface != nil {
+		c.host.Chat.ReleaseChatSurface(rec.spec.PluginID, rec.spec.SurfaceID)
 	}
 	if rec.app != nil {
 		rec.app.Close()
 	}
 	id := rec.identity.Load()
-	if id == nil || c.host.UnmountUI == nil {
+	if id == nil || c.host.Lifecycle.UnmountUI == nil {
 		return
 	}
-	unmountFn := c.host.UnmountUI
+	unmountFn := c.host.Lifecycle.UnmountUI
 	pluginID := rec.spec.PluginID
 	instGen := id.instanceGen
 	body := pluginapi.UIUnmountBody{

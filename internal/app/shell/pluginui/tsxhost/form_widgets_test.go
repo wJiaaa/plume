@@ -105,13 +105,15 @@ export default function FormShowcase() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"FormShowcase.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.form-test"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.form-test"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -249,13 +251,15 @@ export default function DialogAndCardDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DialogAndCardDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.dialog-test"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.dialog-test"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -372,13 +376,15 @@ export default function FormDialogDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"FormDialogDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.dlg-child"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.dlg-child"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -484,13 +490,15 @@ export default function MonoFieldsDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"MonoFieldsDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.mono-test"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.mono-test"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -580,16 +588,18 @@ export default function SelectOverlayDemo() {
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"SelectOverlayDemo.tsx": src})
 	var overlayEvents []bool
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.sel-overlay"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.sel-overlay"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			SetSurfaceOverlayOpen: func(_ string, open bool) {
+				overlayEvents = append(overlayEvents, open)
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		SetSurfaceOverlayOpen: func(_ string, open bool) {
-			overlayEvents = append(overlayEvents, open)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -668,13 +678,15 @@ export default function HooksModeDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"HooksModeDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.hooks-seg-test"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.hooks-seg-test"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "zh-Hans" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "zh-Hans" },
 	})
 	defer ctrl.Close()
 
@@ -753,8 +765,10 @@ export default function View() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"View.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(string) (string, string, []pluginapi.AssetDigest, bool) { return uiDir, "gen-1", assets, true },
-		Locale:         func() string { return "en" },
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(string) (string, string, []pluginapi.AssetDigest, bool) { return uiDir, "gen-1", assets, true },
+			Locale:         func() string { return "en" },
+		},
 	})
 	defer ctrl.Close()
 	tt := ui.NewTester(func() {
@@ -846,8 +860,10 @@ export default function ImportDialogView() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"ImportDialogView.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(string) (string, string, []pluginapi.AssetDigest, bool) { return uiDir, "gen-1", assets, true },
-		Locale:         func() string { return "zh-Hans" },
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(string) (string, string, []pluginapi.AssetDigest, bool) { return uiDir, "gen-1", assets, true },
+			Locale:         func() string { return "zh-Hans" },
+		},
 	})
 	defer ctrl.Close()
 
