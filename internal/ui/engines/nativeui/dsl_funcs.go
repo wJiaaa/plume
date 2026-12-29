@@ -141,7 +141,7 @@ func scanBalanced(src string, pos int, openCh, closeCh byte) (string, int, error
 			continue
 		}
 		switch ch {
-		case '"', '\'':
+		case '"', '\'', '`':
 			inQuote = ch
 		case openCh:
 			depth++
@@ -173,7 +173,7 @@ func scanCallArgEnd(src string, pos int) (int, error) {
 			continue
 		}
 		switch ch {
-		case '"', '\'':
+		case '"', '\'', '`':
 			inQuote = ch
 		case '(':
 			depthParen++

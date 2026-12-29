@@ -137,7 +137,9 @@ func (st *stage) load(prog *Program) {
 		return
 	}
 	st.x, st.y, _ = FitRanges(SampleFrames(prog))
+	was := st.scene.Shapes
 	st.refresh()
+	st.flow.follow(was, st.scene.Shapes)
 }
 
 // heightRatio 返回等比例图形的高宽比，让画布变窄时高度一起收，不在上下留空。

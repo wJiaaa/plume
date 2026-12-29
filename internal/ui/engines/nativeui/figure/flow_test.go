@@ -3,6 +3,7 @@ package figure
 
 import (
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -123,5 +124,47 @@ func TestPlaybackRestsWhileOutOfSight(t *testing.T) {
 	run(100)
 	if stopped != 1 {
 		t.Fatalf("滚回来应接着播完，停在 %.2f", stopped)
+	}
+}
+
+func TestFlowFollowsShapesAcrossDrafts(t *testing.T) {
+	live := true
+	f := flowAt(&live)
+	line := func(name string) Shape { return Shape{Kind: KindLine, Label: name, Color: "blue"} }
+	first := []Shape{{Kind: KindCircle}, line("高"), line("底"), {Kind: KindPoint}}
+	place := func(shapes []Shape, at map[string]float64) (grown []float32, spots map[string]float64) {
+		spots = map[string]float64{}
+		for i, sh := range shapes {
+			grown = append(grown, f.Grown(shapeBorn, i, 0))
+			if sh.Label != "" {
+				spots[sh.Label] = f.Steer(labelY, i+1, at[sh.Label], at[sh.Label])
+			}
+		}
+		return grown, spots
+	}
+	at := map[string]float64{"高": 10, "底": 90, "斜边": 50}
+	place(first, at)
+	f.now = f.now.Add(flowDraw + flowQueue)
+
+	added := []Shape{{Kind: KindCircle}, line("斜边"), line("高"), line("底"), {Kind: KindPoint}}
+	f.follow(first, added)
+	grown, spots := place(added, at)
+	if grown[1] != 0 {
+		t.Fatalf("补进来的线应从头画出，实际已画 %.2f", grown[1])
+	}
+	for _, i := range []int{0, 2, 3, 4} {
+		if grown[i] != 1 {
+			t.Fatalf("原有的第 %d 个图形被重画了：%.2f", i, grown[i])
+		}
+	}
+	if spots["高"] != 10 || spots["底"] != 90 {
+		t.Fatalf("原有名称不应移动：%v", spots)
+	}
+
+	f.now = f.now.Add(flowDraw + flowQueue)
+	removed := []Shape{{Kind: KindCircle}, line("底"), {Kind: KindPoint}}
+	f.follow(added, removed)
+	if grown, spots = place(removed, at); spots["底"] != 90 || slices.Min(grown) != 1 {
+		t.Fatalf("删掉一条后其余不应变化：%v %v", grown, spots)
 	}
 }

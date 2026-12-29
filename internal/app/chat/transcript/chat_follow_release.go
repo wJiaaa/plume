@@ -49,19 +49,19 @@ func firstVisibleTranscriptRound(items []state.TranscriptItem, firstVis int) int
 	}
 	return -1
 }
-func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []state.TranscriptItem, readReleaseGen ...func() uint64) {
+func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, sn transcriptSnap, readReleaseGen ...func() uint64) {
 	if vp == nil {
 		return
 	}
 	jumpTo := func(idx int) {
 		if vp.ListEl != nil {
 			vp.ListEl.HoldPlace()
-			vp.ListEl.ScrollTo(idx, s.Start)
+			vp.ListEl.ScrollTo(sn.rowOf(idx), s.Start)
 		}
 	}
 	if targetID := vp.PendingJumpMsgID; targetID != 0 {
 		vp.PendingJumpMsgID, vp.PendingScrollToEnd = 0, false
-		for idx, it := range items {
+		for idx, it := range sn.items {
 			if it.Kind == state.ItemUser && it.Msg != nil && it.Msg.Id == targetID {
 				vp.PendingAnchorKey, vp.Returning = "", false
 				jumpTo(idx)
@@ -72,11 +72,11 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 	}
 	if targetKey := vp.PendingAnchorKey; targetKey != "" {
 		vp.PendingAnchorKey, vp.PendingScrollToEnd = "", false
-		for idx, it := range items {
+		for idx, it := range sn.items {
 			if it.Key == targetKey {
 				if vp.ListEl != nil {
 					vp.ListEl.HoldPlace()
-					vp.ListEl.ScrollTo(idx, s.Center)
+					sn.scrollToItem(vp.ListEl, idx, s.Center)
 				}
 				return
 			}

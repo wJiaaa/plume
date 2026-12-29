@@ -346,7 +346,7 @@ func TestTranscriptWindowQuestionNavCrossWindowJump(t *testing.T) {
 	if ns != 0 || ne != 10 {
 		t.Fatalf("跨窗跳转后窗口应为 (0,10)，got (%d,%d)", ns, ne)
 	}
-	applyTranscriptWindowPendingScroll(vp, nextItems)
+	applyTranscriptWindowPendingScroll(vp, transcriptSnap{items: nextItems})
 	if vp.PendingJumpMsgID != 0 {
 		t.Fatal("applyTranscriptWindowPendingScroll 应消费并清零 PendingJumpMsgID")
 	}

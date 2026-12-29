@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -145,28 +146,82 @@ func TestInlineBlockSharesProgressWithPanel(t *testing.T) {
 	}
 }
 
-func TestInlineBlockHidesBrokenDraftOnceRedrawn(t *testing.T) {
-	broken := strings.Replace(quizReply, `answer="object"`, `answer="string"`, 1)
+// 写错的内容在重写好之前一直留着，写好后在原位置换成新的；两处共用同一份作答。
+func TestInlineBlockKeepsDraftUntilRedrawnInPlace(t *testing.T) {
+	broken := strings.Replace(strings.Replace(quizReply, `answer="object"`, `answer="string"`, 1), "函数小测", "旧版小测", 1)
 	redrawn := &state.ChatMessage{Id: 3, Seq: 6, Text: quizReply, Done: true}
 	cases := []struct {
-		name   string
-		reply  string
-		later  []*state.ChatMessage
-		hidden bool
+		name  string
+		reply string
+		later []*state.ChatMessage
+		title string
 	}{
-		{"写错且已重画", broken, []*state.ChatMessage{redrawn}, true},
-		{"写错且正在重画", broken, []*state.ChatMessage{{Id: 3, Seq: -1}}, true},
-		{"写错但没有重画", broken, []*state.ChatMessage{{Id: 3, Seq: 6, Text: "好的", Done: true}}, false},
-		{"用户已发下一句", broken, []*state.ChatMessage{{Id: 3, Seq: 6, Mine: true, Done: true}, redrawn}, false},
-		{"没有写错", quizReply, []*state.ChatMessage{redrawn}, false},
+		{"已重写", broken, []*state.ChatMessage{redrawn}, "函数小测"},
+		{"正在重写", broken, []*state.ChatMessage{{Id: 3, Seq: -1, Text: quizReply[:strings.Index(quizReply, "</Quiz>")]}}, "旧版小测"},
+		{"没有重写", broken, []*state.ChatMessage{{Id: 3, Seq: 6, Text: "好的", Done: true}}, "旧版小测"},
+		{"重写到一半停下", broken, []*state.ChatMessage{{Id: 3, Seq: 6, Text: "```ui\n<Quiz title=\"", Done: true, Stopped: true}}, "旧版小测"},
+		{"用户已发下一句", broken, []*state.ChatMessage{{Id: 3, Seq: 6, Mine: true, Done: true}, redrawn}, "旧版小测"},
+		{"没有写错", strings.Replace(quizReply, "函数小测", "旧版小测", 1), []*state.ChatMessage{redrawn}, "旧版小测"},
 	}
 	for _, tc := range cases {
 		h := mountBlockReply(t, tc.reply, tc.later...)
-		if got := !h.HasText("函数小测"); got != tc.hidden {
-			t.Errorf("%s：隐藏=%v，期望 %v，texts=%q", tc.name, got, tc.hidden, h.Texts())
+		if !h.HasText(tc.title) || !h.HasText("做完告诉我。") {
+			t.Errorf("%s：原位置应显示 %q，texts=%q", tc.name, tc.title, h.Texts())
 		}
-		if !h.HasText("做完告诉我。") {
-			t.Errorf("%s：正文不应受影响：%q", tc.name, h.Texts())
+	}
+}
+
+func TestInlineBlockSwapsWithoutRebuildingUnchangedParts(t *testing.T) {
+	old := "```ui\n<State a={2}/>\n<Slider name=\"a\" label=\"系数\" min={0} max={9}/>\n<Gauge value={3}/>\n<Stat label=\"平方\" value={a*a}/>\n```"
+	h := mountBlockReply(t, old)
+	if h.HasText("说明") || !h.HasText("平方") {
+		t.Fatalf("前置：写错的那一处不显示，其余照常：%q", h.Texts())
+	}
+	var built []string
+	defer nativeui.SetNodeBuildObserverForTest(func(kind, path string) { built = append(built, kind+":"+path) })()
+	view := h.app.Views["sess"]
+	view.Messages = append(view.Messages, &state.ChatMessage{
+		Id: 3, Seq: 6, Done: true, Text: strings.Replace(old, "<Gauge value={3}/>", "<Text>说明</Text>", 1),
+	})
+	h.app.ViewSignal("sess", view).BumpMessages()
+	h.Advance(400 * time.Millisecond)
+	h.Frame()
+	if !h.HasText("说明") {
+		t.Fatalf("重写好的内容应出现在原位置：%q", h.Texts())
+	}
+	for _, b := range built {
+		if !strings.HasPrefix(b, "text:") {
+			t.Errorf("没有改动的部分不应重建：%v", built)
+			break
 		}
+	}
+	if view.NativeUI.Live["seq:6:idx:1"] == nil {
+		t.Fatal("换成重写稿后，作答与参数应记在重写稿名下")
+	}
+}
+
+func TestStripRedrawsHidesOnlyTheCorrection(t *testing.T) {
+	broken := &state.ChatMessage{Id: 1, Done: true, Text: "说明\n\n```ui\n<Text>好</Text>\n```\n\n```ui\n<Gauge value={3}/>\n```"}
+	const fixed = "```ui\n<Text>改好了</Text>\n```"
+	for _, tc := range []struct {
+		name, text, want string
+		done             bool
+	}{
+		{"只重写错的那块", fixed, "", true},
+		{"多出来的内容留在原处", fixed + "\n\n补充\n\n" + fixed + "\n\n" + fixed, "补充\n\n" + fixed + "\n\n" + fixed, true},
+		{"正在写", "```ui\n<Text>改", "", false},
+		{"刚写出围栏开头", "``", "", false},
+		{"刚写出围栏名字", "```u", "", false},
+		{"别的代码块不受影响", "```go\nx := 1\n```", "```go\nx := 1\n```", true},
+	} {
+		m := &state.ChatMessage{Id: 2, Done: tc.done, Text: tc.text}
+		if got := strings.TrimSpace(StripRedraws([]*state.ChatMessage{broken, m}, m, tc.text)); got != tc.want {
+			t.Errorf("%s：得到 %q，期望 %q", tc.name, got, tc.want)
+		}
+	}
+	good := &state.ChatMessage{Id: 1, Done: true, Text: "```ui\n<Text>好</Text>\n```"}
+	next := &state.ChatMessage{Id: 2, Done: true, Text: fixed}
+	if got := StripRedraws([]*state.ChatMessage{good, next}, next, fixed); got != fixed {
+		t.Errorf("前面没有写错时，新内容应照常显示：%q", got)
 	}
 }

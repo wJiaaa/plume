@@ -1,5 +1,5 @@
 // fallback.go 在整块智能界面解析或校验失败时安全提取可读文字与表格（上限 200 行），
-// 并渲染带默认收起「查看源码」折叠区的降级视图；属性值漏写括号、逗号、引号时的修补也在这里。
+// 并渲染带默认收起「查看源码」折叠区的降级视图；属性值漏写括号、逗号、引号时的修补，以及逐块检查一段回复也在这里。
 package nativeui
 
 import (
@@ -13,6 +13,35 @@ import (
 
 	"plume/internal/ui/tokens/theme"
 )
+
+// MarkdownBlock 是一段回复里的一块界面内容；Problems 与 Draws 只对写完的内容有意义。
+type MarkdownBlock struct {
+	Line     int // 围栏起始行号，与 markdown.CodeBlockView.SourceLine 一致
+	Body     string
+	Closed   bool
+	Problems []string // 必须由模型更正的问题
+	Draws    bool     // 能画出内容
+}
+
+// MarkdownBlocks 按出现顺序列出一段回复里的界面内容；check 为真时逐块检查写完的内容。
+func MarkdownBlocks(md string, check bool) []MarkdownBlock {
+	var out []MarkdownBlock
+	RewriteUIBlocks(md, func(line int, body string, closed bool) (string, bool) {
+		b := MarkdownBlock{Line: line, Body: body, Closed: closed}
+		if check && closed {
+			b.Problems, b.Draws = BlockProblems(body), CanDraw(body)
+		}
+		out = append(out, b)
+		return "", false
+	})
+	return out
+}
+
+// CanDraw 报告一块写完的内容能否画出来；画不出来时只能显示降级文字。
+func CanDraw(src string) bool {
+	roots, _, _, err := ResolveLenient(src, nil, false)
+	return err == nil && len(roots) > 0
+}
 
 // FallbackMaxLines 限制整块失败降级视图最多显示的文字与表格总行数。
 const FallbackMaxLines = 200

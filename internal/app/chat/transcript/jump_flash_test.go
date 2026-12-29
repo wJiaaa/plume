@@ -60,7 +60,7 @@ func TestJumpPendingScrollTriggersJumpFlash(t *testing.T) {
 	items := []state.TranscriptItem{
 		{Key: "u-19", Kind: state.ItemUser, Msg: &state.ChatMessage{Id: 19, Mine: true}},
 	}
-	applyTranscriptWindowPendingScroll(vp, items)
+	applyTranscriptWindowPendingScroll(vp, transcriptSnap{items: items})
 	if vp.PendingJumpMsgID != 0 {
 		t.Fatalf("跨窗跳转后应清零 PendingJumpMsgID，实际 %d", vp.PendingJumpMsgID)
 	}

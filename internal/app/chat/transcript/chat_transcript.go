@@ -60,8 +60,8 @@ func (a *view) bindTranscriptScrollAndMenu(
 			resizeAnchor, readRed, func() uint64 { return followReleaseGen }, turnTracker,
 		)
 		autoPager.notePendingJumpIfAny()
-		applyTranscriptWindowPendingScroll(vp, sn.listItems, func() uint64 { return followReleaseGen })
-		a.syncVisiblePluginCardsForSnap(cp, sid, view, listEl, sn.items, sn.turnAnchorIdx)
+		applyTranscriptWindowPendingScroll(vp, sn, func() uint64 { return followReleaseGen })
+		a.syncVisiblePluginCardsForSnap(cp, sid, view, listEl, sn)
 	}, nil)
 	ui.AfterFrame(func() {
 		if listEl.Valid() {
@@ -147,7 +147,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			vp.SetUnreadWhileAway(0)
 		}
 		autoPager.onScrollPosition(cur[0], prev[0], cur[1], sn)
-		if syncTranscriptWindowTrim(vp, sn.items, sn.startRound, sn.endRound, sn.totalRounds, sn.roundWeights, listEl.Bounds().H, dist, sn.holding) {
+		if syncTranscriptWindowTrim(vp, sn.listItems, sn.startRound, sn.endRound, sn.totalRounds, sn.roundWeights, listEl.Bounds().H, dist, sn.holding) {
 			c.Post(bumpWindow)
 		}
 	})
@@ -218,8 +218,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	wrap := ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 	wrapSize := wrap.Size()
 	turnTracker := newTurnAnchorTracker()
-	anchoredMsgID := 0
-	anchoredRowH, anchoredContentH := float32(0), float32(0)
+	rows := turnRows{}
 	dockHSig := cp.EnsureComposerDockH()
 	effDockH := a.smoothDockHeightFor(cp, floatingComposer, readRed)
 	snapMemo := ui.NewMemoFunc(func() transcriptSnap {
@@ -240,7 +239,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		if taskProjVerSig != nil {
 			_ = taskProjVerSig.Get()
 		}
-		var anchorIn turnAnchorInputs
+		anchorIn := turnAnchorInputs{rows: rows}
 		if vp != nil && vp.TurnAnchor.MsgID > 0 {
 			viewH := wrapSize.Get().Height
 			if viewH <= 0.5 {
@@ -249,17 +248,12 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			if viewH <= 0.5 {
 				viewH = cp.PaneRect.H
 			}
-			rowH, contentH := float32(0), float32(0)
-			if anchoredMsgID == vp.TurnAnchor.MsgID {
-				rowH, contentH = anchoredRowH, anchoredContentH
+			anchorIn.viewH = viewH
+			anchorIn.bottomInset = transcriptBottomPadding(floatingComposer, effDockH.Get(), dockHSig.Get(), viewH)
+			if row := rows[vp.TurnAnchor.MsgID]; row != nil {
+				anchorIn.anchoredRowH, anchorIn.anchoredContentH = row.rowH, row.contentH
 			}
-			anchorIn = turnAnchorInputs{
-				viewH:            viewH,
-				bottomInset:      transcriptBottomPadding(floatingComposer, effDockH.Get(), dockHSig.Get(), viewH),
-				anchoredRowH:     rowH,
-				anchoredContentH: contentH,
-				live:             (view != nil && view.Cancel != nil) || !lastReplyRevealed.Get(),
-			}
+			anchorIn.live = (view != nil && view.Cancel != nil) || !lastReplyRevealed.Get()
 		}
 		return a.computeTranscriptSnapWithCache(view, cp, vp, scrollSt, sid, sessionKey, isChild, c.Now(), slackMeasured, taskGroupCache, anchorIn)
 	}, nil)
@@ -337,7 +331,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			listItemsMemo := ui.NewMemoFunc(func() []state.TranscriptItem {
 				return visibleTranscriptListItems(snapMemo.Get().listItems, lastReplyRevealed.Get())
 			}, transcriptItemsEqual)
-			renderContentRow := func(it state.TranscriptItem) {
+			renderContentRow := func(it state.TranscriptItem) ui.Element {
 				topGap, rowTopGap, enterToolGroup := it.TopGap, it.TopGap, false
 				if it.Kind == state.ItemReply && it.ReplyDoc != nil && it.ReplyChunkIdx > 0 {
 					var mdTheme *markdown.Theme
@@ -371,6 +365,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						a.renderTranscriptRow(rowCtx, it, topGap, enterToolGroup)
 					})
 				})
+				return rowEl
 			}
 			listEl = ui.List(listItemsMemo.Get, func(it state.TranscriptItem) string { return it.Key }, func(it state.TranscriptItem, r ui.ListRow) {
 				resizeAnchor.TrackRow(r.Index, r.Element())
@@ -386,9 +381,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				if it.Kind == state.ItemAnchoredTurn {
 					rowKey := it.Key
 					buildAnchoredTurnRow(
-						c, vp, snapMemo,
-						&anchoredMsgID, &anchoredRowH, &anchoredContentH,
-						bumpWindow,
+						c, vp, snapMemo, it.Turn, rows, bumpWindow,
 						func(inner ui.Element) { contentTracker.trackRow(rowKey, inner) },
 						renderContentRow,
 					)

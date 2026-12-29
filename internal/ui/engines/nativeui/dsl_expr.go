@@ -328,6 +328,9 @@ func (e *exprParser) parsePrimary() (any, error) {
 		e.pos = next
 		return s, err
 	}
+	if ch == '`' {
+		return e.parseTemplate(false)
+	}
 	if ch >= '0' && ch <= '9' {
 		start := e.pos
 		for e.pos < len(e.src) && ((e.src[e.pos] >= '0' && e.src[e.pos] <= '9') || e.src[e.pos] == '.') {
@@ -347,6 +350,10 @@ func (e *exprParser) parsePrimary() (any, error) {
 			e.pos = start + dash
 			ident = ident[:dash]
 		}
+	}
+	if ident == "String" && strings.HasPrefix(e.src[e.pos:], ".raw`") {
+		e.pos += len(".raw")
+		return e.parseTemplate(true)
 	}
 	// 兼容 Math.sin(x) 写法：Math 不是变量时跳过前缀直接读取函数名。
 	if ident == "Math" && e.scope[ident] == nil && e.match(".") {

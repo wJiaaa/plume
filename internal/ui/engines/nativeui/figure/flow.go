@@ -2,6 +2,7 @@
 package figure
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -16,6 +17,13 @@ const (
 	flowDraw    = 460 * time.Millisecond // 画出一个图形的时间
 	flowStagger = 80 * time.Millisecond  // 同时到达的图形依次开始，相隔这么久
 	flowQueue   = 720 * time.Millisecond // 一次到达很多图形时，最多排这么久，其余一起开始
+)
+
+// 坐标系里各图形的记录名：画出进度，以及名称的横纵位置。
+const (
+	shapeBorn = "shape"
+	labelX    = "label-x"
+	labelY    = "label-y"
 )
 
 type flowKey struct {
@@ -114,6 +122,65 @@ func (f *Flow) Grown(name string, i int, wait time.Duration) float32 {
 	k := flowEase(f.now.Sub(start), flowDraw)
 	f.moving = f.moving || k < 1
 	return float32(k)
+}
+
+// follow 在画面换了一稿时把记录对到同一个图形上：中间补一条或删一条，其余图形不会被当成新的重画，名称也不会从别的图形那里滑过来。
+func (f *Flow) follow(was, now []Shape) {
+	if f == nil {
+		return
+	}
+	// 接在末尾新来的图形不用动：它们本来就没有记录。
+	pairs := slices.DeleteFunc(matchShapes(was, now), func(p [2]int) bool { return p[0] == p[1] || (p[0] < 0 && p[1] >= len(was)) })
+	if len(pairs) == 0 {
+		return
+	}
+	born, drifts := maps.Clone(f.born), maps.Clone(f.drifts)
+	for _, pair := range pairs {
+		carry(f.born, born, flowKey{shapeBorn, pair[1]}, flowKey{shapeBorn, pair[0]})
+		for _, name := range []string{labelX, labelY} {
+			carry(f.drifts, drifts, flowKey{name, pair[1] + 1}, flowKey{name, pair[0] + 1})
+		}
+	}
+}
+
+// carry 把旧记录里的一项放到新位置；旧记录里没有就清掉新位置上属于别人的那一项。
+func carry[V any](into, old map[flowKey]V, to, from flowKey) {
+	if v, known := old[from]; known {
+		into[to] = v
+	} else {
+		delete(into, to)
+	}
+}
+
+// matchShapes 为每个新图形找到上一稿里的同一个，返回（旧序号，新序号）；先找类别、名称和颜色都相同的，再按类别补齐，找不到的旧序号为 -1。
+func matchShapes(was, now []Shape) [][2]int {
+	used, pairs := make([]bool, len(was)), make([][2]int, len(now))
+	for i := range pairs {
+		pairs[i] = [2]int{-1, i}
+	}
+	for _, same := range []func(a, b Shape) bool{
+		func(a, b Shape) bool { return a.Kind == b.Kind && a.Label == b.Label && a.Color == b.Color },
+		func(a, b Shape) bool { return a.Kind == b.Kind },
+	} {
+		for i, sh := range now {
+			if pairs[i][0] >= 0 {
+				continue
+			}
+			if j := indexUnused(was, used, func(old Shape) bool { return same(old, sh) }); j >= 0 {
+				pairs[i][0], used[j] = j, true
+			}
+		}
+	}
+	return pairs
+}
+
+func indexUnused(list []Shape, used []bool, match func(Shape) bool) int {
+	for j, sh := range list {
+		if !used[j] && match(sh) {
+			return j
+		}
+	}
+	return -1
 }
 
 // Present 把第一次绘制时已有的 n 个图形记为早已画好，由调用方自己的出场动画负责；此后新到的才逐个画出。

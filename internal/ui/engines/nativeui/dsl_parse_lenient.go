@@ -489,7 +489,12 @@ func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 	node.OpenComplete = true
 	node.Complete = selfClose
 	if !isKnown {
-		p.diag(p.unknownTagCode(selfClose), fmt.Sprintf("unwrapped unknown component <%s>", tag))
+		code := p.unknownTagCode(selfClose)
+		p.diag(code, fmt.Sprintf("unwrapped unknown component <%s>", tag))
+		if code == "unknown_component" {
+			// 用不显示的空节点占住位置：重写好的内容换进来时，后面没改动的部分路径不变，不用重建。
+			p.attachNode(&Node{Type: CompCalc, Complete: true})
+		}
 		if !selfClose {
 			p.frames = append(p.frames, &lenientFrame{rawTag: tag, unknown: true})
 		}

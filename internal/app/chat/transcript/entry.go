@@ -470,8 +470,7 @@ func (a *view) syncVisiblePluginCardsForSnap(
 	sid string,
 	view *state.SessionView,
 	listEl *ui.ListElement[state.TranscriptItem, string],
-	items []state.TranscriptItem,
-	turnAnchorIdx int,
+	sn transcriptSnap,
 ) {
 	if a.host.SyncVisiblePluginCards == nil {
 		return
@@ -479,12 +478,10 @@ func (a *view) syncVisiblePluginCardsForSnap(
 	var vis VisiblePluginCards
 	first, last := listEl.Visible()
 	if last <= first {
-		first, last = 0, len(items)
-	} else if turnAnchorIdx > 0 && last > turnAnchorIdx {
-		last = len(items)
+		first, last = 0, len(sn.listItems)
 	}
-	for i := max(0, first); i < min(len(items), last); i++ {
-		recordVisiblePluginCardItem(items[i], sid, view, &vis)
+	for i := max(0, sn.itemOf(first)); i < min(len(sn.items), sn.itemOf(last)); i++ {
+		recordVisiblePluginCardItem(sn.items[i], sid, view, &vis)
 	}
 	a.host.SyncVisiblePluginCards(paneID(cp), sid, vis)
 }

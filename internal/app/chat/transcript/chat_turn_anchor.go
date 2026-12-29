@@ -31,6 +31,7 @@ type turnAnchorInputs struct {
 	anchoredRowH     float32
 	anchoredContentH float32
 	live             bool
+	rows             turnRows
 }
 
 type turnAnchorSnapResult struct {
@@ -55,9 +56,9 @@ func findTurnAnchorRowIndex(items []state.TranscriptItem, msgID int) int {
 	return -1
 }
 
-// reconcileTurnAnchorSnap 决定是否将活跃回合封装为单一 ItemAnchoredTurn 行及其最小高度：
+// reconcileTurnAnchorSnap 决定活跃回合所在的 ItemAnchoredTurn 行及其最小高度：
 // - 内容未超 targetSpace 时行高恒为 targetSpace，流式更新、工具组入场与尾槽消失对列表几何零扰动；
-// - 内容超过 targetSpace 后外层高度自动随内容增长并由原生 FollowEnd 无缝跟底，流式结束即拆回普通行；
+// - 内容超过 targetSpace 后外层高度自动随内容增长并由原生 FollowEnd 无缝跟底，流式结束即解除锚定（整行仍由 turnRows 留着）；
 // - 用户手动上滚后冻结并随滚离平滑收窄最小高，避免回底残余空白。
 func reconcileTurnAnchorSnap(
 	vp *state.TranscriptViewport,
@@ -314,44 +315,31 @@ func freezeTurnAnchorOnUserScroll(vp *state.TranscriptViewport) bool {
 	return true
 }
 
-// buildAnchoredTurnRow 将当前锚定回合的全部子项包在单一 MinHeight 容器行内渲染，
+// buildAnchoredTurnRow 将一个回合的全部子项包在单一 MinHeight 容器行内渲染，
 // 并仅在用户冻结上滚或内容已超目标净高时通知快照回收最小高，稳态与流式未满屏期间零额外刷新。
 func buildAnchoredTurnRow(
 	c *ui.Context,
 	vp *state.TranscriptViewport,
 	snapMemo *ui.Memo[transcriptSnap],
-	anchoredMsgID *int,
-	anchoredRowH, anchoredContentH *float32,
+	msgID int,
+	rows turnRows,
 	bumpWindow func(),
 	trackInner func(ui.Element),
-	renderContentRow func(state.TranscriptItem),
+	renderContentRow func(state.TranscriptItem) ui.Element,
 ) {
-	boundID := vp.TurnAnchor.MsgID
-	*anchoredMsgID, *anchoredRowH, *anchoredContentH = boundID, 0, 0
-	ui.OnCleanup(func() {
-		if *anchoredMsgID == boundID {
-			*anchoredMsgID, *anchoredRowH, *anchoredContentH = 0, 0, 0
-		}
-	})
-	// 仅在快照仍属于本回合 boundID 时透出子项，防止发送下一条消息切换锚定瞬间，
-	// 即将被卸载的旧 ItemAnchoredTurn 容器抢先幽灵挂载新气泡并消耗入场动效标记。
-	boundItemsMemo := ui.NewMemoFunc(func() []state.TranscriptItem {
-		sn := snapMemo.Get()
-		if sn.turnAnchorMsgID != boundID {
-			return nil
-		}
-		return sn.anchoredItems
-	}, transcriptItemsEqual)
+	row := rows.mount(msgID, ui.Untrack(snapMemo.Get).turn(msgID).lastRound, func() { c.Post(bumpWindow) })
+	boundItemsMemo := ui.NewMemoFunc(func() []state.TranscriptItem { return snapMemo.Get().turn(msgID).items }, transcriptItemsEqual)
 	outer := ui.Column().Style(
 		s.Width(s.Fill),
-		s.MinHeight(func() s.Length { return s.Px(snapMemo.Get().turnMinH) }),
+		s.MinHeight(func() s.Length {
+			if sn := snapMemo.Get(); sn.turnAnchorMsgID == msgID {
+				return s.Px(sn.turnMinH)
+			}
+			return s.Px(0)
+		}),
 	)
 	outerSz := outer.Size()
-	ui.Watch(func() float32 { return outerSz.Get().Height }, func(h, _ float32) {
-		if *anchoredMsgID == boundID {
-			*anchoredRowH = h
-		}
-	})
+	ui.Watch(func() float32 { return outerSz.Get().Height }, func(h, _ float32) { row.rowH = h })
 	outer.Children(func() {
 		inner := ui.Column().Style(s.Width(s.Fill))
 		if trackInner != nil {
@@ -360,19 +348,19 @@ func buildAnchoredTurnRow(
 		innerSz := inner.Size()
 		firstInner := true
 		ui.Watch(func() float32 { return innerSz.Get().Height }, func(h, _ float32) {
-			if *anchoredMsgID == boundID {
-				*anchoredContentH = h
-			}
+			row.contentH = h
 			if firstInner {
 				firstInner = false
 				return
 			}
-			if vp.TurnAnchor.MsgID == boundID && (vp.TurnAnchor.Frozen || (vp.TurnAnchor.MinHeight > 0.5 && h >= vp.TurnAnchor.MinHeight-0.5)) {
+			if vp.TurnAnchor.MsgID == msgID && (vp.TurnAnchor.Frozen || (vp.TurnAnchor.MinHeight > 0.5 && h >= vp.TurnAnchor.MinHeight-0.5)) {
 				c.Post(bumpWindow)
 			}
 		})
 		inner.Children(func() {
-			ui.For(boundItemsMemo.Get, func(sub state.TranscriptItem) string { return sub.Key }, renderContentRow)
+			ui.For(boundItemsMemo.Get, func(sub state.TranscriptItem) string { return sub.Key }, func(sub state.TranscriptItem) {
+				row.track(sub.Key, renderContentRow(sub))
+			})
 		})
 	})
 }
@@ -443,11 +431,11 @@ func (a *view) jumpToChatFindMatch(
 	if vp.ListEl != nil {
 		vp.ListEl.HoldPlace()
 	}
-	if idx := findTranscriptRowIndex(sn, match); idx >= 0 {
+	if idx := findTranscriptItemIndex(sn.items, match); idx >= 0 {
 		vp.PendingJumpMsgID = 0
 		vp.PendingAnchorKey = ""
 		if vp.ListEl != nil {
-			vp.ListEl.ScrollTo(idx, s.Center)
+			sn.scrollToItem(vp.ListEl, idx, s.Center)
 		}
 		return
 	}
@@ -463,20 +451,13 @@ func (a *view) jumpToChatFindMatch(
 	}
 }
 
-func findTranscriptRowIndex(sn transcriptSnap, match pane.ChatFindMatch) int {
-	for idx, it := range sn.listItems {
+func findTranscriptItemIndex(items []state.TranscriptItem, match pane.ChatFindMatch) int {
+	for idx, it := range items {
 		if it.Key == match.ItemKey {
 			return idx
 		}
 	}
-	if sn.turnAnchorMsgID > 0 && sn.turnAnchorIdx >= 0 && sn.turnAnchorIdx < len(sn.listItems) {
-		for _, it := range sn.anchoredItems {
-			if it.Key == match.ItemKey {
-				return sn.turnAnchorIdx
-			}
-		}
-	}
-	for idx, it := range sn.listItems {
+	for idx, it := range items {
 		if it.Msg != nil && it.Msg.Id == match.MsgID && ((match.IsUser && it.Kind == state.ItemUser) || (!match.IsUser && it.Kind == state.ItemReply)) {
 			return idx
 		}

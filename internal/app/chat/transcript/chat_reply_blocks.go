@@ -35,6 +35,9 @@ func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m 
 			out = workflow.ResolveReplyTail(out).DisplayText
 		}
 	}
+	if view != nil {
+		out = chatmd.StripRedraws(view.Messages, m, out)
+	}
 	if a != nil && a.app != nil {
 		out = a.app.PluginRules.ApplyReplyTransforms(out)
 	}

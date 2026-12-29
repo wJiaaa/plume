@@ -205,8 +205,8 @@ func (c *canvas) placeLabel(l queuedLabel, ticks []ui.Rect) {
 	if l.owner > 0 {
 		// 后来的图形会让先放好的名称换位置，生成过程中要滑过去而不是跳过去。
 		dx, dy := float64(best.X-c.clip.X), float64(best.Y-c.clip.Y)
-		best.X = c.clip.X + float32(c.flow.Steer("label-x", l.owner, dx, dx))
-		best.Y = c.clip.Y + float32(c.flow.Steer("label-y", l.owner, dy, dy))
+		best.X = c.clip.X + float32(c.flow.Steer(labelX, l.owner, dx, dx))
+		best.Y = c.clip.Y + float32(c.flow.Steer(labelY, l.owner, dy, dy))
 	}
 	c.rest = l.rest
 	c.paintLabel(l.lay, best.X, best.Y, l.col, true)

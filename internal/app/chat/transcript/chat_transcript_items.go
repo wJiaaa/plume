@@ -207,7 +207,7 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec as
 			flushTools()
 			b.items = appendReplyTranscriptItems(b.items, m, replyItemOpts{
 				TopGap: b.gapBefore(12), Turn: ec.turn, IsTurnTail: isNewest,
-				StripFollowup: b.opts.StripFollowup, ReplyTransform: b.opts.ReplyTransform,
+				StripFollowup: b.opts.StripFollowup, ReplyTransform: b.opts.ReplyTransform, Messages: b.messages,
 			})
 		}
 		if len(m.ToolCalls) > 0 {
@@ -618,8 +618,6 @@ func holdsTranscriptRow(it state.TranscriptItem) bool {
 		return it.Msg != nil && len(it.Msg.ToolImages) == 0 && !strings.Contains(it.Msg.Text, "![")
 	case state.ItemUser:
 		return it.Msg != nil && len(it.Msg.Images) == 0
-	case state.ItemAnchoredTurn:
-		return true // 正在输出的回合：上翻时继续留着，回来不必从头搭
 	}
 	return false
 }
@@ -630,7 +628,13 @@ func newTranscriptWarmer(
 	scrollSt *ui.ScrollState, dragging *ui.Signal[bool], snap *ui.Memo[transcriptSnap], pager *transcriptAutoPager,
 ) *layout.RowWarmer[state.TranscriptItem, string] {
 	return layout.NewRowWarmer(layout.RowWarmerSpec[state.TranscriptItem, string]{
-		List: listEl, Items: items, Key: func(it state.TranscriptItem) string { return it.Key }, Hold: holdsTranscriptRow,
+		List: listEl, Items: items, Key: func(it state.TranscriptItem) string { return it.Key },
+		Hold: func(it state.TranscriptItem) bool {
+			if it.Kind == state.ItemAnchoredTurn {
+				return ui.Untrack(snap.Get).holdsTurn(it.Turn)
+			}
+			return holdsTranscriptRow(it)
+		},
 		Idle: func() bool {
 			// 刚发出的回合还钉在原位时先不搭，滚动位置保持不变；用户往上翻后再开始。
 			pinned := vp.TurnAnchor.MsgID > 0 && !vp.TurnAnchor.Frozen

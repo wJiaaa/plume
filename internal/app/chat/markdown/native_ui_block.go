@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"image/png"
 	"math"
-	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -40,22 +39,25 @@ type nativeUIOuterKey struct {
 // nativeBlock 是一块智能界面的数据来源与归属；对话与侧栏各持一份，但共用同一个 BlockState。
 type nativeBlock struct {
 	view      *view
-	msgID     int
-	srcLine   int
+	shown     func() blockSlot // 这个位置此刻画的内容及其出处；写错的内容重写好以后，出处换成重写稿
 	sessionID string
 	sid       string
 	childMode bool
 	kind      OptionKind
 	locale    string
-	code      func() string
 	open      func() bool
 	state     *nativeui.BlockState
 
 	capturedEpoch uint64
 	epochLocked   bool
-	flushedSeqKey bool
+	flushedKey    string
 	reportedDiag  string
 }
+
+func (b *nativeBlock) code() string { return b.shown().body }
+
+// ref 返回当前内容的出处；搭建与事件里也会用到，因此不订阅，需要跟随变化的地方另读 shown。
+func (b *nativeBlock) ref() blockRef { return ui.Untrack(b.shown).last }
 
 type nativeBlockMeta struct {
 	interactive bool
@@ -83,8 +85,8 @@ func (a *view) buildNativeUIBlock(
 	})
 	ui.DynamicOn(outerMemo.Get, func(outer nativeUIOuterKey) {
 		b := &nativeBlock{
-			view: a, msgID: msgID, srcLine: srcLine, sessionID: sessionID, sid: strings.TrimSpace(sessionID),
-			childMode: childMode, kind: kind, locale: outer.locale, code: cb.Code, open: cb.Open,
+			view: a, sessionID: sessionID, sid: strings.TrimSpace(sessionID),
+			childMode: childMode, kind: kind, locale: outer.locale,
 		}
 		sv := a.resolveSessionView(sessionID)
 		if sv != nil && sv.Id != "" {
@@ -94,7 +96,17 @@ func (a *view) buildNativeUIBlock(
 			a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
 			return
 		}
-		b.state = resolveBlockState(sv, b.persistKey(findOwnerMessage(sv, msgID)))
+		home := blockRef{msgID: msgID, line: srcLine}
+		b.shown = ui.NewMemo(func() blockSlot {
+			own := blockSlot{home: home, last: home, body: cb.Code()}
+			if cb.Open() {
+				return own
+			}
+			return b.latestDraw(own)
+		}).Get
+		redrawing := ui.NewMemo(func() bool { return !cb.Open() && b.redrawing() })
+		b.open = func() bool { return cb.Open() || redrawing.Get() }
+		b.state = resolveBlockState(sv, b.persistKey(findOwnerMessage(sv, b.ref().msgID)))
 		a.ensureSessionNativeUIStatesLoaded(sv, b.sid)
 		initMeta := ui.Untrack(b.meta)
 		b.syncLifecycle(initMeta.open, initMeta.persistKey)
@@ -104,37 +116,8 @@ func (a *view) buildNativeUIBlock(
 		if sv != nil {
 			renderKey = fmt.Sprintf("nui-%s-%s-%d-%d", paneID, sv.UiKey(), msgID, srcLine)
 		}
-		replaced := ui.NewMemo(b.replaced)
-		ui.Show(func() bool { return !replaced.Get() }, func() { b.mountInline(renderKey, a.resolveNativeUIPaneKey(paneID)) })
+		b.mountInline(renderKey, a.resolveNativeUIPaneKey(paneID))
 	})
-}
-
-// replaced 报告这块写错的内容是否已由同一轮的下一步回复重画；重画开始后不再显示它，避免一错一对两份并排。
-func (b *nativeBlock) replaced() bool {
-	if b.open() {
-		return false
-	}
-	sv, _, _ := b.current()
-	if sig := b.view.app.ViewSignal(b.sid, sv); sig != nil {
-		_ = sig.WatchMessages()
-	}
-	sv, owner, _ := b.current()
-	if sv == nil || owner == nil || owner.Mine || !owner.Done || len(owner.ToolCalls) > 0 {
-		return false
-	}
-	at := slices.Index(sv.Messages, owner)
-	for _, m := range sv.Messages[at+1:] {
-		if m == nil {
-			continue
-		}
-		if m.Mine {
-			break
-		}
-		if !m.Done || strings.Contains(m.Text, "```ui") {
-			return len(nativeui.BlockProblems(b.code())) > 0
-		}
-	}
-	return false
 }
 
 // mountInline 在正文中渲染内容并挂上悬停操作。
@@ -193,15 +176,17 @@ func (b *nativeBlock) openInPanel(m locales.Messages) {
 	if title == "" {
 		title = m.RichUiPluginName()
 	}
-	id := fmt.Sprintf("ui:%s:%d:%d", b.sid, b.msgID, b.srcLine)
+	cur := b.shown()
+	id := fmt.Sprintf("ui:%s:%d:%d", b.sid, cur.last.msgID, cur.last.line)
 	b.view.host.OpenBlockInPanel(b.sid, id, title, func() {
 		sv := b.view.resolveSessionView(b.sessionID)
 		panel := &nativeBlock{
-			view: b.view, msgID: b.msgID, srcLine: b.srcLine, sessionID: b.sessionID, sid: b.sid, childMode: b.childMode,
-			kind: b.kind, locale: b.locale, code: func() string { return src }, open: func() bool { return false },
+			view: b.view, shown: func() blockSlot { return cur }, sessionID: b.sessionID, sid: b.sid, childMode: b.childMode,
+			kind: b.kind, locale: b.locale, open: func() bool { return false },
 		}
-		panel.state = resolveBlockState(sv, panel.persistKey(findOwnerMessage(sv, b.msgID)))
-		panel.syncLifecycle(false, panel.persistKey(findOwnerMessage(sv, b.msgID)))
+		key := panel.persistKey(findOwnerMessage(sv, cur.last.msgID))
+		panel.state = resolveBlockState(sv, key)
+		panel.syncLifecycle(false, key)
 		panel.render("nui-panel-"+id, blockPanelPane)
 	})
 }
@@ -279,11 +264,13 @@ func (b *nativeBlock) stewarded(sid string) bool {
 	return ok && strings.TrimSpace(sum.Steward) != ""
 }
 
-func (b *nativeBlock) messageKey() string { return fmt.Sprintf("msg:%d:idx:%d", b.msgID, b.srcLine) }
+func (b *nativeBlock) messageKey() string {
+	return fmt.Sprintf("msg:%d:idx:%d", b.ref().msgID, b.ref().line)
+}
 
 func (b *nativeBlock) persistKey(owner *state.ChatMessage) string {
 	if owner != nil && owner.Seq >= 0 {
-		return fmt.Sprintf("seq:%d:idx:%d", owner.Seq, b.srcLine)
+		return fmt.Sprintf("seq:%d:idx:%d", owner.Seq, b.ref().line)
 	}
 	return b.messageKey()
 }
@@ -295,17 +282,17 @@ func (b *nativeBlock) current() (*state.SessionView, *state.ChatMessage, string)
 	if sv != nil && sv.Id != "" {
 		sid = sv.Id
 	}
-	return sv, findOwnerMessage(sv, b.msgID), sid
+	return sv, findOwnerMessage(sv, b.ref().msgID), sid
 }
 
 func (b *nativeBlock) meta() nativeBlockMeta {
 	app := b.view.app
 	_ = app.PluginsSignals().WatchSteward()
-	_ = app.SidebarSignals().WatchSessions()
+	_, _ = app.SidebarSignals().WatchSessions(), b.shown()
 	sv, owner, sid := b.current()
 	hasStore := app.RT != nil && app.RT.Data != nil && app.RT.Data.Store != nil
 	needLoad := sv != nil && !sv.NativeUI.Loaded && hasStore
-	if owner == nil || !owner.Done || (owner.Seq < 0 && b.msgID > 0) || needLoad {
+	if owner == nil || !owner.Done || (owner.Seq < 0 && b.ref().msgID > 0) || needLoad {
 		_ = app.WatchViewsRev()
 		if sig := app.ViewSignal(b.sid, sv); sig != nil {
 			_, _ = sig.WatchMessages(), sig.WatchMeta()
@@ -331,7 +318,7 @@ func (b *nativeBlock) syncLifecycle(open bool, persistKey string) {
 		b.lockEpoch(sid)
 	}
 	msgKey := b.messageKey()
-	if persistKey == msgKey || b.msgID <= 0 || sv == nil {
+	if sv == nil {
 		return
 	}
 	if sv.NativeUI.Live == nil {
@@ -339,6 +326,9 @@ func (b *nativeBlock) syncLifecycle(open bool, persistKey string) {
 	}
 	if _, exists := sv.NativeUI.Live[persistKey]; !exists {
 		sv.NativeUI.Live[persistKey] = b.state
+	}
+	if persistKey == msgKey || b.ref().msgID <= 0 {
+		return
 	}
 	if sv.NativeUI.Live[msgKey] == b.state {
 		delete(sv.NativeUI.Live, msgKey)
@@ -349,10 +339,10 @@ func (b *nativeBlock) syncLifecycle(open bool, persistKey string) {
 		}
 		return
 	}
-	if b.flushedSeqKey {
+	if b.flushedKey == persistKey {
 		return
 	}
-	b.flushedSeqKey = true
+	b.flushedKey = persistKey
 	if raw := b.state.MarshalState(); len(raw) > 0 {
 		b.store(sv, sid, persistKey, raw)
 	}
@@ -386,7 +376,7 @@ func (b *nativeBlock) saveState(raw json.RawMessage) {
 	sv, owner, sid := b.current()
 	key := b.persistKey(owner)
 	// 无落库序号时仅暂存内存，待 Seq 回填迁移时由 syncLifecycle 补存一次。
-	if b.msgID > 0 && (owner == nil || owner.Seq < 0) {
+	if b.ref().msgID > 0 && (owner == nil || owner.Seq < 0) {
 		b.remember(sv, key, raw)
 		return
 	}
@@ -417,7 +407,7 @@ func (b *nativeBlock) reportDiagnostics(diags []nativeui.Diagnostic, failed bool
 	}
 	b.reportedDiag = merged
 	key := b.persistKey(owner)
-	if b.msgID > 0 {
+	if b.ref().msgID > 0 {
 		key = b.messageKey()
 	}
 	b.view.host.RecordNativeUIDiagnostic(sid, key, merged)

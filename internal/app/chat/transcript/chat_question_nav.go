@@ -186,6 +186,11 @@ func (a *view) buildQuestionNavFor(
 			return nil
 		}
 		if qs := collectNavQuestionsFor(readMsgs(), sn.items, view.Messages, a.resolveBubbleSessionFor(readMsgs())); len(qs) >= 2 {
+			for i := range qs {
+				if qs[i].itemIdx >= 0 {
+					qs[i].itemIdx = sn.rowOf(qs[i].itemIdx)
+				}
+			}
 			rewriteNavQuestionText(cp, qs, view.Messages, readMsgs())
 			return qs
 		}
@@ -228,7 +233,7 @@ func (a *view) buildQuestionNavFor(
 			if vp.ListEl != nil {
 				firstVis, _ = vp.ListEl.Visible()
 			}
-			visRound := firstVisibleTranscriptRound(sn.items, firstVis)
+			visRound := firstVisibleTranscriptRound(sn.listItems, firstVis)
 			if visRound < 0 {
 				visRound = sn.startRound
 			}

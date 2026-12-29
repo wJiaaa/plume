@@ -116,10 +116,7 @@ func (r *renderCtx) applyEnter(el ui.Element, n *ResolvedNode) {
 	if r.live == nil || n == nil || n.Path == "" {
 		return
 	}
-	seenKey := n.Path
-	if r.opts.Key != "" {
-		seenKey = r.opts.Key + "\x00" + n.Path
-	}
+	seenKey := r.opts.Key + "\x00" + nodeSlot{path: n.Path, typ: n.Type}.key() // 原位换成另一种内容时也要淡入
 	attachNodeEnterMotion(el, seenKey, r.transient(), r.reader(), r.opts.ReducedMotion || r.live.still)
 }
 

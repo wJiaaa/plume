@@ -87,12 +87,15 @@ func firstTitle(nodes []*ResolvedNode) string {
 // RenderMarkdownForCopyAtLine 扫描整段回复 Markdown，按 1-based 围栏起始行号取状态（与 markdown.CodeBlockView.SourceLine 对齐），
 // 将闭合的 ```ui 围栏块替换为可读文字与表格；未闭合或无法恢复的块原样保留源码，非 ui 围栏块不受影响。
 func RenderMarkdownForCopyAtLine(md string, stateForLine func(line int) *BlockState) string {
-	return rewriteUIBlocks(md, func(line int, body string) string {
+	return RewriteUIBlocks(md, func(line int, body string, closed bool) (string, bool) {
+		if !closed {
+			return "", false
+		}
 		var st *BlockState
 		if stateForLine != nil {
 			st = stateForLine(line)
 		}
-		return RenderBlockForCopy(body, st)
+		return RenderBlockForCopy(body, st), true
 	})
 }
 
@@ -163,15 +166,14 @@ func BlockProblems(src string) []string {
 // ReplyProblems 汇总一段回复中全部界面块需要更正的问题。
 func ReplyProblems(md string) []string {
 	var out []string
-	rewriteUIBlocks(md, func(_ int, body string) string {
-		out = append(out, BlockProblems(body)...)
-		return ""
-	})
+	for _, b := range MarkdownBlocks(md, true) {
+		out = append(out, b.Problems...)
+	}
 	return out
 }
 
-// rewriteUIBlocks 逐个把闭合的 ```ui 围栏换成 replace 的返回值，其余文字原样保留；line 为围栏起始行号（从 1 起）。
-func rewriteUIBlocks(md string, replace func(line int, body string) string) string {
+// RewriteUIBlocks 逐个把 ```ui 围栏换成 replace 的返回值，返回假时原样保留；line 为围栏起始行号（从 1 起），closed 报告围栏是否已写完。
+func RewriteUIBlocks(md string, replace func(line int, body string, closed bool) (string, bool)) string {
 	if !strings.Contains(md, "```") && !strings.Contains(md, "~~~") {
 		return md
 	}
@@ -211,18 +213,19 @@ func rewriteUIBlocks(md string, replace func(line int, body string) string) stri
 				break
 			}
 		}
-		if closeIdx < 0 {
-			out = append(out, rawLines[i:]...)
-			break
+		body, next := rawLines[i+1:], len(rawLines)
+		if closeIdx >= 0 {
+			body, next = rawLines[i+1:closeIdx], closeIdx+1
 		}
-		startLine := i + 1
+		text, ok := "", false
 		if lang == "ui" {
-			out = append(out, replace(startLine, strings.Join(rawLines[i+1:closeIdx], "\n")))
-			i = closeIdx + 1
-			continue
+			text, ok = replace(i+1, strings.Join(body, "\n"), closeIdx >= 0)
 		}
-		out = append(out, rawLines[i:closeIdx+1]...)
-		i = closeIdx + 1
+		if !ok {
+			text = strings.Join(rawLines[i:next], "\n")
+		}
+		out = append(out, text)
+		i = next
 	}
 	return strings.Join(out, "\n")
 }

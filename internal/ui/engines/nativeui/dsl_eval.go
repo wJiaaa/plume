@@ -15,6 +15,7 @@ type evalContext struct {
 	values         map[string]any
 	stateVars      map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
 	addedDef       bool
+	declared       map[string]bool // 本遍已声明过的变量名
 	calcNames      map[string]bool // 按变量名去重统计 <Calc> 声明，避免 <Each> 循环行重复计数
 	chartNames     map[string]bool // 记录已求值的命名图表，仅补进按钮 CalcScope，不写入表单值
 	selectedPoints map[string]int
@@ -415,6 +416,9 @@ func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
 		if isForbiddenPropName(k) {
 			return fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
 		}
+		if ec.declared[k] {
+			continue // 各页签重复声明同名变量时以第一次为准，否则滑块与算出来的数各用一个初值
+		}
 		val, soft, fatal := ec.evalBound(CompState, k, n.Props[k], scope)
 		if fatal != nil {
 			return fatal
@@ -428,6 +432,10 @@ func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
 		if ec.stateVars != nil {
 			ec.stateVars[k] = true
 		}
+		if ec.declared == nil {
+			ec.declared = map[string]bool{}
+		}
+		ec.declared[k] = true
 		ec.recordDefault(k, val)
 		if _, userSet := ec.values[k]; !userSet {
 			scope[k] = val

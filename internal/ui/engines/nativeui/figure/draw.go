@@ -129,7 +129,7 @@ func (c *canvas) drawScene(sc Scene) {
 		// 出场次序按书写的先后，不按下面的层次。
 		c.grown = make([]float32, len(sc.Shapes))
 		for i := range sc.Shapes {
-			c.grown[i] = c.flow.Grown("shape", i, 0)
+			c.grown[i] = c.flow.Grown(shapeBorn, i, 0)
 		}
 		// 先铺填充与物体，再画线条和点，避免箭头与可拖动点被遮住。
 		for _, layer := range [][]Kind{{KindPolygon, KindCircle, KindArc}, {KindBody}, {KindCurve, KindLine}, {KindArrow}, {KindPoint, KindLabel}} {

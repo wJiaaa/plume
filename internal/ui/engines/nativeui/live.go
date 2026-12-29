@@ -336,7 +336,7 @@ func RenderLive(
 			return
 		}
 		lt.still = false
-		if prev.open && !cur.open {
+		if !cur.open && (prev.open || cur.src != prev.src) {
 			lt.fresh = lt.clock.Now().Add(arrivalTail)
 		}
 		lt.apply(cur.src, cur.open, true)

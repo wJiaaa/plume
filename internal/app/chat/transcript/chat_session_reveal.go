@@ -1,7 +1,8 @@
-// chat_session_reveal.go 编排跨会话切换 ContentReveal、发送上顶错峰显影、边缘 GPU 羽化与播尾结算。
+// chat_session_reveal.go 编排跨会话切换 ContentReveal、发送上顶错峰显影、边缘 GPU 羽化与播尾结算，并决定哪些回合在列表里合成一行。
 package transcript
 
 import (
+	"fmt"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -137,6 +138,153 @@ func (t *transcriptContentBottomTracker) trackSlack(el ui.Element) {
 			t.slackEl = ui.Element{}
 		}
 	})
+}
+
+// turnRow 是一个以整行形式挂在列表里的回合。
+type turnRow struct {
+	rowH, contentH float32
+	lastRound      int                   // 输出期间并进本行的最后一轮；结束后新来的轮次不再并入
+	subs           map[string]ui.Element // 行内各条目的元素，供查找直接定位到条目
+}
+
+// turnRows 登记此刻以整行挂着的回合，仅在主线程访问。
+// 回合结束或发出下一条消息时仍按整行显示，等列表把这一行卸下才拆回逐条的行：
+// 当场拆开会换掉每一行的 key，读者正看着的图、滑块和题目都要重新创建，看起来就是闪一下。
+type turnRows map[int]*turnRow
+
+// mount 在整行构建时登记，卸下时注销并通知快照拆行。
+func (r turnRows) mount(msgID, lastRound int, onUnmount func()) *turnRow {
+	row := &turnRow{lastRound: lastRound, subs: map[string]ui.Element{}}
+	r[msgID] = row
+	ui.OnCleanup(func() {
+		if r[msgID] == row {
+			delete(r, msgID)
+			onUnmount()
+		}
+	})
+	return row
+}
+
+func (row *turnRow) track(key string, el ui.Element) {
+	row.subs[key] = el
+	ui.OnCleanup(func() {
+		if row.subs[key] == el {
+			delete(row.subs, key)
+		}
+	})
+}
+
+// turnSpan 是快照里合成一行的连续条目，起点为该回合的用户消息。
+type turnSpan struct {
+	msgID, start, lastRound int
+	items                   []state.TranscriptItem
+	row                     *turnRow
+}
+
+// spans 找出要合成一行的回合：正在输出的回合一直到末尾，其余已挂着的回合到自己的最后一轮为止。
+func (r turnRows) spans(items []state.TranscriptItem, activeIdx int) []turnSpan {
+	starts := func(i int) bool {
+		return i == activeIdx || (items[i].Kind == state.ItemUser && items[i].Msg != nil && r[items[i].Msg.Id] != nil)
+	}
+	var out []turnSpan
+	for i := 0; i < len(items); i++ {
+		if !starts(i) {
+			continue
+		}
+		sp := turnSpan{msgID: items[i].Msg.Id, start: i, lastRound: items[i].RoundIdx, row: r[items[i].Msg.Id]}
+		if sp.row != nil {
+			sp.lastRound = max(sp.lastRound, sp.row.lastRound)
+		}
+		end := i + 1
+		for ; end < len(items) && !starts(end) && (i == activeIdx || items[end].RoundIdx <= sp.lastRound); end++ {
+			sp.lastRound = max(sp.lastRound, items[end].RoundIdx)
+		}
+		if sp.row != nil {
+			sp.row.lastRound = sp.lastRound
+		}
+		sp.items = items[i:end:end]
+		out = append(out, sp)
+		i = end - 1
+	}
+	return out
+}
+
+func groupTurnRows(items []state.TranscriptItem, spans []turnSpan) []state.TranscriptItem {
+	if len(spans) == 0 {
+		return items
+	}
+	out, at := make([]state.TranscriptItem, 0, len(items)), 0
+	for _, sp := range spans {
+		out = append(out, items[at:sp.start]...)
+		out = append(out, state.TranscriptItem{
+			Kind: state.ItemAnchoredTurn, Key: fmt.Sprintf("turn-anchor-%d", sp.msgID),
+			Turn: sp.msgID, RoundIdx: sp.items[0].RoundIdx,
+		})
+		at = sp.start + len(sp.items)
+	}
+	return append(out, items[at:]...)
+}
+
+func (sn transcriptSnap) turn(msgID int) turnSpan {
+	for _, sp := range sn.turns {
+		if sp.msgID == msgID {
+			return sp
+		}
+	}
+	return turnSpan{}
+}
+
+// itemOf 返回列表第 row 行对应的第一个条目下标；整行回合占一行，却含多个条目。
+func (sn transcriptSnap) itemOf(row int) int {
+	for _, sp := range sn.turns {
+		if row <= sp.start {
+			break
+		}
+		row += len(sp.items) - 1
+	}
+	return row
+}
+
+// rowOf 是 itemOf 的反向换算：条目落在列表的第几行。
+func (sn transcriptSnap) rowOf(item int) int {
+	folded := 0
+	for _, sp := range sn.turns {
+		if item < sp.start {
+			break
+		}
+		if item < sp.start+len(sp.items) {
+			return sp.start - folded
+		}
+		folded += len(sp.items) - 1
+	}
+	return item - folded
+}
+
+// scrollToItem 把条目滚到指定位置；条目在整行回合中间时对准条目自己，而不是对准整行。
+func (sn transcriptSnap) scrollToItem(list *ui.ListElement[state.TranscriptItem, string], item int, align s.Alignment) {
+	for _, sp := range sn.turns {
+		if item <= sp.start || item >= sp.start+len(sp.items) || sp.row == nil {
+			continue
+		}
+		if el, ok := sp.row.subs[sp.items[item-sp.start].Key]; ok && el.Valid() {
+			el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: align})
+			return
+		}
+	}
+	list.ScrollTo(sn.rowOf(item), align)
+}
+
+// holdsTurn 报告整行回合滚出视口后是否保留；含图片或视频的已结束回合照旧卸载。
+func (sn transcriptSnap) holdsTurn(msgID int) bool {
+	if msgID == sn.turnAnchorMsgID {
+		return true // 正在输出的回合：上翻时继续留着，回来不必从头搭
+	}
+	for _, it := range sn.turn(msgID).items {
+		if (it.Kind == state.ItemReply || it.Kind == state.ItemUser) && !holdsTranscriptRow(it) {
+			return false
+		}
+	}
+	return true
 }
 
 func lastRealTranscriptItemIndex(items []state.TranscriptItem) int {

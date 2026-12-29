@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/nativeui"
 	"slices"
 	"strings"
 	"time"
@@ -108,6 +109,9 @@ type ChatMessage struct {
 	ReplyRevealedOnce bool
 	ReplyChunksText   string
 	ReplyChunks       *markdown.PreparedDocument
+	// UIBlocks 缓存已写完正文里的界面内容及其检查结果，UIBlocksText 为检查时的正文。
+	UIBlocks     []nativeui.MarkdownBlock
+	UIBlocksText string
 	// stopped、failed 说明回复怎么结束的，画在回复下面。
 	Stopped        bool
 	Failed         string

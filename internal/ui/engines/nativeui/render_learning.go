@@ -2,6 +2,7 @@
 package nativeui
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -461,4 +462,45 @@ func (ec *evalContext) fillFormula(typ, src string, scope map[string]any) string
 		}
 		return call
 	})
+}
+
+// parseTemplate 求值反引号文字：${算式} 换成算出来的数，其余反斜杠保留，\frac 这类公式命令不会丢；raw 为 String.raw 写法。
+func (e *exprParser) parseTemplate(raw bool) (any, error) {
+	if err := e.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { e.depth-- }()
+	var out strings.Builder
+	for e.pos++; e.pos < len(e.src); e.pos++ {
+		ch, next := e.src[e.pos], e.src[min(e.pos+1, len(e.src)-1)]
+		switch {
+		case ch == '`':
+			e.pos++
+			return out.String(), e.budget.spendBytes(out.Len())
+		case ch == '\\' && strings.IndexByte("`$\\", next) >= 0:
+			if raw && next == ch {
+				out.WriteByte(ch)
+			}
+			out.WriteByte(next)
+			e.pos++
+		case ch == '$' && next == '{':
+			inner, end, err := scanBalanced(e.src, e.pos+1, '{', '}')
+			if err != nil {
+				return nil, err
+			}
+			val, err := evalExprWithBudget(strings.TrimSpace(inner), e.scope, e.budget, e.depth)
+			if err != nil {
+				return nil, err
+			}
+			text, err := formatAnyWithBudget(tidyNumber(val), e.budget)
+			if err != nil {
+				return nil, err
+			}
+			out.WriteString(text)
+			e.pos = end - 1
+		default:
+			out.WriteByte(ch)
+		}
+	}
+	return nil, errors.New("unclosed string literal")
 }

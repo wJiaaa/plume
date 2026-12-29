@@ -204,6 +204,8 @@ func TestReplyProblemsSkipsWhatIsCorrectedAutomatically(t *testing.T) {
 		{"脚本地址要拦下", `<Text>[点我](javascript:alert(1))</Text>`, "unsafe_payload"},
 		{"带空格的脚本地址要拦下", `<Text label="javascript: alert(1)">a</Text>`, "unsafe_payload"},
 		{"卡片写在容器外面可自动收回", `<Flashcards name="v" title="动词"/><Flashcard front="食べる" sub="たべる" back="吃"/><Flashcard front="見る" sub="みる" back="看"/>`, ""},
+		{"公式里套算出来的数", "<State a={30}/><Formula tex={String.raw`\\sin^2 a = (\\text{${round(pow(sin(rad(a)),2)*100)/100}}) \\\\ \\text{it's ok}`}/>", ""},
+		{"反引号文字", "<State n={3}/><Text label={`共 ${n} 天`}>好</Text>", ""},
 		{"多写的属性可忽略", `<Text foo="1">好</Text>`, ""},
 		{"正常内容", `<Quiz><Question prompt="1+1" options={["2","3"]} answer="A"/></Quiz>`, ""},
 	}
@@ -377,5 +379,54 @@ func TestSlidersUpdateEveryNumberInCommonAsks(t *testing.T) {
 				t.Errorf("%s 改 %s 后应出现 %q，texts=%q", tc.sample, tc.name, want, tt.Texts())
 			}
 		}
+	}
+}
+
+func TestTemplateTextKeepsTeXAndFillsNumbers(t *testing.T) {
+	scope := map[string]any{"s": 0.7071, "name": "正弦"}
+	for src, want := range map[string]string{
+		"String.raw`\\sin a = \\text{${round(s*100)/100}}`": `\sin a = \text{0.71}`,
+		"String.raw`a \\\\ b`":                              `a \\ b`,
+		"`\\\\frac{1}{2} ${name}`":                          `\frac{1}{2} 正弦`,
+		"`价格 \\$5，it's {ok}`":                               "价格 $5，it's {ok}",
+		"`${s > 0.5 ? `大` : `小`}`":                          "大",
+		"`长度 ` + 3":                                         "长度 3",
+	} {
+		got, err := evalExprWithBudget(src, scope, newEvalBudget(MaxEvalSteps), 0)
+		if err != nil || got != want {
+			t.Errorf("%s = %q（%v），期望 %q", src, got, err, want)
+		}
+	}
+	for _, src := range []string{"`没写完", "`${1+}`", strings.Repeat("`${", 200)} {
+		if _, err := evalExprWithBudget(src, scope, newEvalBudget(MaxEvalSteps), 0); err == nil {
+			t.Errorf("%.20q 应报错", src)
+		}
+	}
+}
+
+// 两个页签各声明一次同名变量时，滑块、图形和算出来的数必须用同一个初值。
+func TestRepeatedStateUsesFirstValueEverywhere(t *testing.T) {
+	src := `<Tabs><Tab label="一"><State a={45}/><Stat label="x" value={a}/><Slider name="a" min={0} max={360}/></Tab>` +
+		`<Tab label="二"><State a={90} amp={2}/><Stat label="y" value={a+amp}/></Tab></Tabs>`
+	roots, defs, diags, err := ResolveLenient(src, nil, false)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("解析失败：%v %v", err, diags)
+	}
+	if defs["a"] != 45.0 || defs["amp"] != 2.0 {
+		t.Fatalf("默认值应取第一次声明：%v", defs)
+	}
+	var stats []any
+	var walk func([]*ResolvedNode)
+	walk = func(list []*ResolvedNode) {
+		for _, n := range list {
+			if n.Type == CompStat {
+				stats = append(stats, n.Props["value"])
+			}
+			walk(n.Children)
+		}
+	}
+	walk(roots)
+	if len(stats) != 2 || stats[0] != 45.0 || stats[1] != 47.0 {
+		t.Fatalf("算出来的数应与滑块一致：%v", stats)
 	}
 }
