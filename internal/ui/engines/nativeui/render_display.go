@@ -2,8 +2,10 @@
 package nativeui
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,34 +97,37 @@ func (r *renderCtx) renderHeading(n *ResolvedNode) {
 	r.applyEnter(el, n)
 }
 
+// statRowWidth 是数值并排时的起始宽度，窄窗里三个数值也能放在一行。
+const statRowWidth float32 = 88
+
 func (r *renderCtx) renderStat(n *ResolvedNode) {
 	recordNodeBuild("stat", n.Path)
 	pal := r.reader()
 	readNode := r.nodeReader(n)
 	lblFn := func() string { return propString(readNode().Props, "label", "title") }
-	valFn := func() string {
-		cur := readNode()
-		val := formatNumericText(propString(cur.Props, "value"))
-		if unit := propString(cur.Props, "unit"); unit != "" {
-			return formatUnitValue(val, unit)
-		}
-		return val
-	}
-	deltaFn := func() string { return propString(readNode().Props, "delta", "change") }
+	textFn := func() statText { return statTextOf(readNode().Props) }
+	valFn := func() string { return textFn().value }
+	deltaFn := func() string { return textFn().note }
 
-	box := ui.Column().Key(r.nodeKey(n, "stat")).Style(
-		s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space4),
-		s.BorderWidth(1),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			bg := cur.SettingsCard
-			border := cur.SettingsCardBorder
-			if r.inCard {
-				bg = cur.Ink.Alpha(theme.Lerp(0.025, 0.045, cur.DarkMix))
-				border = cur.LineSoft
+	box := ui.Column().Key(r.nodeKey(n, "stat")).Style(s.MinWidth(0), s.Gap(theme.Space2))
+	fit := r.statFit
+	switch {
+	case fit != nil && r.inRow:
+		box.Style(s.Basis(func() float32 { return max(statRowWidth, fit().width) }), s.Grow(func() float32 {
+			if fit().width > 0 {
+				return 0 // 每格已定宽，末行不足时也和上一行对齐
 			}
-			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border))
-		}),
-	)
+			return 1
+		}))
+	default:
+		box.Style(s.Width(s.Fill))
+	}
+	fontFn := func() float32 {
+		if fit != nil {
+			return fit().font
+		}
+		return soloStatFont(textEms(valFn()), 320)
+	}
 	r.applyEnter(box, n)
 	box.Children(func() {
 		ui.Show(func() bool { return lblFn() != "" }, func() {
@@ -134,24 +139,33 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 		})
 		ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6), s.Wrap(true), s.MinWidth(0)).Children(func() {
 			ui.Text(valFn).Style(
-				s.FontSize(theme.FontDisplay), s.FontWeight(theme.WeightSemibold),
+				s.FontSize(fontFn), s.FontWeight(theme.WeightSemibold),
 				s.FontFeatures("tnum"), s.MinWidth(0),
 				s.TextColor(s.Palette.Text),
 			).Selectable()
+			colFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+				text := textFn()
+				tone := cmp.Or(propString(readNode().Props, "tone"), text.tone)
+				switch {
+				case tone != "":
+				case text.trend > 0 || strings.HasPrefix(text.note, "+"):
+					return cur.Ok
+				case text.trend < 0 || strings.HasPrefix(text.note, "-"):
+					return cur.Danger
+				}
+				return toneTextColor(cur, tone, true)
+			})
+			ui.DynamicOn(func() int { return textFn().trend }, func(trend int) {
+				if trend == 0 {
+					return
+				}
+				arrow := icons.Send
+				if trend < 0 {
+					arrow = icons.ArrowDown
+				}
+				ui.Icon(arrow).Style(s.Width(13), s.Height(13), s.TextColor(colFn), s.NoShrink(true))
+			})
 			ui.Show(func() bool { return deltaFn() != "" }, func() {
-				colFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-					node := readNode()
-					tone := propString(node.Props, "tone")
-					delta := propString(node.Props, "delta", "change")
-					if tone == "" {
-						if strings.HasPrefix(delta, "+") {
-							return cur.Ok
-						} else if strings.HasPrefix(delta, "-") {
-							return cur.Danger
-						}
-					}
-					return toneTextColor(cur, tone, true)
-				})
 				ui.Text(deltaFn).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
 					s.FontFeatures("tnum"), s.TextColor(colFn),
@@ -186,7 +200,7 @@ func (r *renderCtx) renderBadge(n *ResolvedNode) {
 			dot:  propBool(cur.Props, "dot"),
 		}
 	}
-	wrap := ui.Box().Key(key + "-wrap")
+	wrap := ui.Row().Key(key + "-wrap").Style(s.Align(s.Center)) // 横向容器让标签保持自身宽度，不被竖排的父级拉满
 	r.applyEnter(wrap, n)
 	wrap.Children(func() {
 		ui.DynamicOn(keyFn, func(bk badgeStyleKey) {
@@ -227,28 +241,21 @@ func (r *renderCtx) renderCallout(n *ResolvedNode) {
 		return cur.Text
 	}
 	box := ui.Row().Key(r.nodeKey(n, "callout")).Style(
-		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space10),
-		s.Align(s.Start), s.BorderWidth(1),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			accent := toneAccentColor(cur, toneFn())
-			return s.Of(
-				s.Radius(cur.RBtn),
-				s.Background(accent.Alpha(theme.Lerp(0.08, 0.12, cur.DarkMix))),
-				s.BorderColor(accent.Alpha(theme.Lerp(0.22, 0.30, cur.DarkMix))),
-			)
-		}),
+		s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Start),
 	)
 	r.applyEnter(box, n)
 	box.Children(func() {
-		ui.DynamicOn(toneFn, func(tone string) {
-			recordNodeBuild("callout-icon", n.Path)
-			ui.Icon(calloutIcon(tone)).Style(
-				s.Width(15),
-				s.Height(15),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneAccentColor(cur, tone) })),
-				s.Margin(2, 0, 0, 0),
-				s.NoShrink(true),
-			)
+		// 图标与标题的第一行对齐，不随正文行数往下移。
+		ui.Column().Style(s.AlignSelf(s.Start), s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
+			ui.DynamicOn(toneFn, func(tone string) {
+				recordNodeBuild("callout-icon", n.Path)
+				ui.Icon(calloutIcon(tone)).Style(
+					s.Width(15),
+					s.Height(15),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneAccentColor(cur, tone) })),
+					s.NoShrink(true),
+				)
+			})
 		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			ui.Show(func() bool { return titleFn() != "" }, func() {
@@ -491,4 +498,133 @@ func parseBadgeTone(tone string) display.BadgeTone {
 	default:
 		return display.BadgeNeutral
 	}
+}
+
+// renderFormula 渲染块级公式；宿主未提供公式排版时以等宽文字显示原文。
+func (r *renderCtx) renderFormula(n *ResolvedNode) {
+	readNode := r.nodeReader(n)
+	texFn := func() string { return formulaTeX(readNode()) }
+	box := ui.Box().Key(r.nodeKey(n, "formula")).Style(s.Width(s.Fill), s.MinWidth(0))
+	r.applyEnter(box, n)
+	box.Children(func() {
+		ui.DynamicOn(texFn, func(tex string) {
+			if tex == "" {
+				return
+			}
+			if r.opts.RenderFormula != nil {
+				r.opts.RenderFormula(tex)
+				return
+			}
+			ui.Text(tex).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted)).Selectable()
+		})
+	})
+}
+
+// formulaTeX 取出公式节点的 TeX 源码，去掉模型多写的 $ 定界符。
+func formulaTeX(n *ResolvedNode) string {
+	tex := propString(n.Props, "tex", "text", "value")
+	if tex == "" {
+		tex = n.Text
+	}
+	return strings.Trim(restoreTeX(tex), "$ \n")
+}
+
+// restoreTeX 还原被字符串转义吃掉的公式命令，例如 \frac 写成 "\f"+"rac"、\theta 写成制表符加 heta。
+func restoreTeX(tex string) string {
+	if !strings.ContainsAny(tex, "\f\t\b\r\n") {
+		return tex
+	}
+	var b strings.Builder
+	for i := 0; i < len(tex); i++ {
+		letter := i+1 < len(tex) && isASCIIAlpha(tex[i+1])
+		cmd := map[byte]string{'\f': "\\f", '\t': "\\t", '\b': "\\b", '\r': "\\r", '\n': "\\n"}[tex[i]]
+		if cmd != "" && letter {
+			b.WriteString(cmd)
+			continue
+		}
+		b.WriteByte(tex[i])
+	}
+	return b.String()
+}
+
+// restoreInlineTeX 仅还原 $…$ 之间的公式命令，其余文字里的换行与制表符保持不变。
+func restoreInlineTeX(text string) string {
+	if !strings.Contains(text, "$") {
+		return text
+	}
+	parts := strings.Split(text, "$")
+	for i := 1; i < len(parts); i += 2 {
+		parts[i] = restoreTeX(parts[i])
+	}
+	return strings.Join(parts, "$")
+}
+
+func checkValueOn(state any, hasVal bool, valStr string) bool {
+	if !hasVal {
+		return toBool(state)
+	}
+	return slices.ContainsFunc(toSlice(state), func(it any) bool { return formatAny(it) == valStr })
+}
+
+// statFit 是一组并排数值共用的排法；width 为 0 表示不指定每格宽度。
+type statFit struct{ font, width float32 }
+
+func onlyStats(kids []*ResolvedNode) bool {
+	return len(kids) > 0 && !slices.ContainsFunc(kids, func(ch *ResolvedNode) bool { return ch == nil || ch.Type != CompStat })
+}
+
+// fitStats 按容器宽度和当前的数值决定共用的排法；数值会随生成和拖动变化，因此每次重新读取。
+func fitStats(kids func() []*ResolvedNode, box ui.Element, arrange func(width, ems float32, count int) statFit) func() statFit {
+	size := box.Size()
+	longest := float32(0) // 只增不减，拖动时字号不来回跳
+	return func() statFit {
+		all := kids()
+		width := size.Get().Width
+		if width <= 0 || !onlyStats(all) {
+			return statFit{font: theme.FontDisplay}
+		}
+		for _, kid := range all {
+			longest = max(longest, textEms(statTextOf(kid.Props).value))
+		}
+		return arrange(width, longest, len(all))
+	}
+}
+
+// arrangeStats 给一排数值选字号和每行个数：先保证数字和单位在同一行，再尽量少占行；四个放不下时排成两排两列。
+func arrangeStats(width, gap, ems float32, count int) statFit {
+	per := func(n int) float32 { return (width - gap*float32(n-1)) / float32(n) }
+	for n := count; n > 1; n-- {
+		if count == 4 && n == 3 {
+			continue
+		}
+		for _, font := range []float32{theme.FontDisplay, theme.FontH1} {
+			if per(n) >= max(statRowWidth, ems*font) {
+				return statFit{font: font, width: per(n) - 0.5}
+			}
+		}
+	}
+	return statFit{font: soloStatFont(ems, width), width: width}
+}
+
+// soloStatFont 是独占一行的数值的字号：写成一句话的数值用小一些的字。
+func soloStatFont(ems, width float32) float32 {
+	for _, font := range []float32{theme.FontDisplay, theme.FontH1} {
+		if ems*font <= width {
+			return font
+		}
+	}
+	return theme.FontH2
+}
+
+// timeTextWidth 估算时间文字所占的宽度：数字与标点约半个汉字宽。
+func timeTextWidth(text string) float32 {
+	wide := float32(8)
+	for _, r := range text {
+		if r < 0x2E80 {
+			wide += 6.6
+		} else {
+			wide += theme.FontCaption
+		}
+	}
+	return wide
 }

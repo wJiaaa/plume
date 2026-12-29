@@ -12,12 +12,17 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"io"
 	"maps"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo"
+
+	"plume/internal/app/desktop/bridge/web/pagekit"
 	"plume/internal/app/state/kit"
 )
 
@@ -198,14 +203,14 @@ func sanitizeCSPOrigin(origin string) string {
 	return orig
 }
 
-// InjectBridgeScript 将初始 plume.state 与 window.plume 沙箱垫片安全注入 HTML 头部。
-func InjectBridgeScript(rawHTML string, initialState json.RawMessage) string {
+// InjectBridgeScript 将基础样式、初始 plume.state 与 window.plume 沙箱垫片安全注入 HTML 头部；样式排在最前，网页自己的样式优先。
+func InjectBridgeScript(rawHTML string, initialState json.RawMessage, styleTag string) string {
 	trimmed := strings.TrimSpace(string(initialState))
 	stateLiteral := "{}"
 	if trimmed != "" && json.Valid([]byte(trimmed)) {
 		stateLiteral = strings.NewReplacer("</", `<\/`, "<!--", `<\!--`, "\u2028", `\u2028`, "\u2029", `\u2029`).Replace(trimmed)
 	}
-	inject := "<script>window.__PLUME_INITIAL_STATE__=" + stateLiteral + ";\n" + previewBridgeJS + "\n</script>"
+	inject := styleTag + "<script>window.__PLUME_INITIAL_STATE__=" + stateLiteral + ";\n" + previewBridgeJS + "\n</script>"
 	if pos, ok := kit.FindTagEndFoldASCII(rawHTML, "<head"); ok {
 		return rawHTML[:pos] + inject + rawHTML[pos:]
 	}
@@ -354,6 +359,7 @@ func (h *PreviewHost) CaptureFullPagePNG(ctx context.Context, lease Lease, snapI
 		defer h.destroyHandle(wv)
 	}
 	pngBytes, err := capturePreviewFullPage(ctx, wv)
+	pngBytes = pagekit.FlattenPNG(pngBytes, h.theme().Page)
 	// 因为静帧卡片临时离屏抓图在无头或隐藏环境下可能失败，所以非取消/非超限错误时安全回退缓存静帧 PNG。
 	if err != nil && ephemeral && ctx.Err() == nil &&
 		!errors.Is(err, ErrSnapshotTooTall) && !errors.Is(err, ErrSnapshotTooLarge) {
@@ -365,7 +371,7 @@ func (h *PreviewHost) CaptureFullPagePNG(ctx context.Context, lease Lease, snapI
 }
 
 func capturePreviewFullPage(ctx context.Context, wv PageHandle) ([]byte, error) {
-	val, err := wv.EvalContext(ctx, "window.__plumeMeasure ? window.__plumeMeasure() : ''")
+	val, err := wv.EvalContext(ctx, previewMeasureJS)
 	if err != nil {
 		return nil, err
 	}
@@ -505,4 +511,126 @@ func (h *PreviewHost) SetLastError(snapID, msg string) {
 // LastError 返回指定预览页最近一条运行期异常文本。
 func (h *PreviewHost) LastError(snapID string) string {
 	return h.loadState().cards[snapID].lastErr
+}
+
+// CheckWindow 是检查网页用的看不见的窗口；不需要改变宽度或没有独立窗口时，对应函数为 nil。
+type CheckWindow struct {
+	WebView *mygo.WebView
+	Resize  func(width int)
+	Close   func()
+}
+
+// CheckWebViewFactory 在看不见的窗口里按给定尺寸创建网页。
+type CheckWebViewFactory func(opts mygo.WebViewOptions, width, height int) (CheckWindow, error)
+
+const (
+	narrowCheckStep  = 30 * time.Millisecond
+	narrowCheckTries = 20
+)
+
+// narrowLayoutIssues 把检查窗口收到侧栏宽度再量一次，报告只在窄处出现的版面毛病；换不了宽度时不判断。
+func narrowLayoutIssues(ctx context.Context, wv PageHandle) []string {
+	h, ok := wv.(*realWVHandle)
+	if !ok || h.resize == nil {
+		return nil
+	}
+	h.resize(pagekit.NarrowWidth)
+	tick := time.NewTicker(narrowCheckStep)
+	defer tick.Stop()
+	for range narrowCheckTries {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+		val, err := wv.EvalContext(ctx, previewMeasureJS)
+		if err != nil {
+			return nil
+		}
+		if m, ok := pagekit.ParseMeasure(val); ok && m.ViewportWidth == pagekit.NarrowWidth {
+			return m.LayoutIssues()
+		}
+	}
+	return nil
+}
+
+// PageTheme 是正文中的网页跟随的配色，由宿主按当前主题给出。
+type PageTheme = pagekit.Theme
+
+// DefaultPageTheme 返回宿主还没给出主题时使用的浅色配色。
+func DefaultPageTheme() PageTheme { return pagekit.DefaultTheme() }
+
+func (s *Service) pageTheme() PageTheme {
+	if s != nil && s.opts.PreviewTheme != nil {
+		return s.opts.PreviewTheme()
+	}
+	return DefaultPageTheme()
+}
+
+type previewBridgeMessage struct {
+	Type    string          `json:"type"`
+	State   json.RawMessage `json:"state,omitempty"`
+	Schema  *TweakSchema    `json:"schema,omitempty"`
+	Text    string          `json:"text,omitempty"`
+	Message string          `json:"message,omitempty"`
+	Height  int             `json:"height,omitempty"`
+	Inside  bool            `json:"inside,omitempty"`
+}
+
+func handlePreviewBridgePost(w http.ResponseWriter, r *http.Request, svc *Service, snapID string, caller *mygo.Page) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBridgeRequestBytes+1))
+	if err != nil || len(raw) > maxBridgeRequestBytes {
+		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	var msg previewBridgeMessage
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	switch msg.Type {
+	case "state":
+		if err := svc.handleBridgeState(snapID, msg.State); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	case "tweak":
+		if msg.Schema == nil {
+			http.Error(w, "missing tweak schema", http.StatusBadRequest)
+			return
+		}
+		if err := svc.handleBridgeTweak(snapID, *msg.Schema); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	case "send":
+		if !svc.AuthorizePreviewCaller(snapID, caller, true) {
+			http.Error(w, ErrSendUntrusted.Error(), http.StatusForbidden)
+			return
+		}
+		if err := svc.handleBridgeSend(r.Context(), snapID, msg.Text); err != nil {
+			status := http.StatusForbidden
+			if errors.Is(err, ErrSendTooLong) {
+				status = http.StatusBadRequest
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+	case "error":
+		svc.handleBridgeError(snapID, msg.Message)
+	case "size":
+		svc.previewHost.recordPageHeight(snapID, caller, msg.Height)
+	case "hover":
+		svc.previewHost.reportPageHover(snapID, caller, msg.Inside)
+	default:
+		http.Error(w, "unknown bridge event", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, `{"ok":true}`)
 }

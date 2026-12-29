@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"plume/internal/app/desktop/bridge/web/pagekit"
 )
 
 // ActivateInChat 激活对话流卡片 WebView（超出 4 槽上限时按 LRU 拍静帧并销毁最久未用 WebView）。
@@ -108,7 +110,7 @@ func (h *PreviewHost) activateSurface(
 	binding := PageBinding{
 		Lease: normLease, SessionID: sid, ResourceID: id, SurfaceID: surf, MountSeq: mountSeq,
 	}
-	wv, err := h.createSandboxedHandle(ctx, binding, false, factory, nil)
+	wv, err := h.createSandboxedHandle(ctx, binding, false, !isPanel, factory, nil)
 
 	var (
 		keep    bool
@@ -144,6 +146,9 @@ func (h *PreviewHost) activateSurface(
 		return nil, err
 	}
 	h.captureAndDestroyEvicted(evicted)
+	for _, ev := range evicted {
+		h.notifyCard(ev.snapshotID)
+	}
 	return wv, nil
 }
 
@@ -288,7 +293,7 @@ func (h *PreviewHost) LiveHandle(snapID string) PageHandle {
 }
 
 func (h *PreviewHost) createSandboxedHandle(
-	ctx context.Context, binding PageBinding, isCheck bool, factory WebViewFactory, onFinishLoad chan<- struct{},
+	ctx context.Context, binding PageBinding, isCheck, inline bool, factory WebViewFactory, onFinishLoad chan<- struct{},
 ) (PageHandle, error) {
 	RegisterProtocols()
 	if h.svc == nil || h.svc.driver == nil {
@@ -297,7 +302,7 @@ func (h *PreviewHost) createSandboxedHandle(
 	var boundPage *mygo.Page
 	handle, err := h.svc.driver.NewPreviewPage(ctx, PageCreateRequest{
 		Binding: binding, SessionKind: SessionEphemeral, URL: SnapshotURL(binding.ResourceID),
-		DevTools: mygo.DevToolsDisabled, IsCheck: isCheck, Factory: factory, OnFinishLoad: onFinishLoad,
+		DevTools: mygo.DevToolsDisabled, IsCheck: isCheck, Inline: inline, Factory: factory, OnFinishLoad: onFinishLoad,
 		OnBeforeLoad: func(pg *mygo.Page) error {
 			boundPage = pg
 			h.BindPage(pg, binding, isCheck)
@@ -320,7 +325,7 @@ func (h *PreviewHost) createSandboxedHandleAndWait(
 	ctx context.Context, binding PageBinding, isCheck bool, factory WebViewFactory,
 ) (PageHandle, error) {
 	doneCh := make(chan struct{}, 1)
-	handle, err := h.createSandboxedHandle(ctx, binding, isCheck, factory, doneCh)
+	handle, err := h.createSandboxedHandle(ctx, binding, isCheck, false, factory, doneCh)
 	if err != nil || handle == nil {
 		return nil, err
 	}
@@ -509,4 +514,129 @@ func (h *PreviewHost) DisposeAll() {
 	for _, wv := range toClose {
 		h.destroyHandle(wv)
 	}
+}
+
+// PreviewPageEvent 是正文中的网页报回的变化：内容高度，或指针是否在其上方。
+type PreviewPageEvent struct {
+	Height   int
+	HasHover bool
+	Inside   bool
+}
+
+// newPreviewWebView 按用途创建网页：检查用的放进看不见的窗口，正文中的把滚轮交给对话。
+// 网页背后是窗口底色或系统材质，不是正文，因此底色一律铺成与正文相同的实色，不用透明网页。
+func (d *MyGoDriver) newPreviewWebView(req PageCreateRequest) (CheckWindow, error) {
+	opts := mygo.WebViewOptions{
+		BackgroundColor: d.pageColor(), ScrollToContainer: req.Inline,
+		Page: mygo.PageOptions{
+			Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true,
+		},
+	}
+	if req.IsCheck && d.svc != nil && d.svc.opts.NewCheckWebView != nil {
+		return d.svc.opts.NewCheckWebView(opts, pagekit.CheckWidth, pagekit.CheckHeight)
+	}
+	factory := req.Factory
+	if factory == nil && d.svc != nil {
+		factory = d.svc.opts.DefaultNewWebView
+	}
+	if factory == nil {
+		return CheckWindow{}, nil
+	}
+	wv, err := factory(opts)
+	return CheckWindow{WebView: wv}, err
+}
+
+func (d *MyGoDriver) pageColor() string { return d.svc.pageTheme().Page }
+
+func (h *PreviewHost) theme() pagekit.Theme { return h.svc.pageTheme() }
+
+// PageHTML 返回交给网页的完整文档；用户自己的网页文件只垫白底，不改它的字体和配色。
+func (h *PreviewHost) PageHTML(snap PreviewSnapshot, html string) string {
+	style := pagekit.PaperStyleTag()
+	if snap.SourceKind != SourceLocalPath {
+		style = h.theme().StyleTag(snapshotFollowsTheme(snap, html))
+	}
+	return InjectBridgeScript(html, snap.State, style)
+}
+
+func snapshotFollowsTheme(snap PreviewSnapshot, html string) bool {
+	if pagekit.FollowsTheme(html) {
+		return true
+	}
+	for _, body := range snap.Files {
+		if pagekit.FollowsTheme(body) {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplyTheme 让已经打开的网页换上当前主题。
+func (h *PreviewHost) ApplyTheme() {
+	theme := h.theme()
+	for id, rt := range h.loadState().cards {
+		snap, ok := h.svc.previewStore.Get(id)
+		if !ok || snap.SourceKind == SourceLocalPath {
+			continue
+		}
+		script := theme.ApplyScript(snapshotFollowsTheme(snap, snap.HTML))
+		for _, wv := range []PageHandle{rt.chat.wv, rt.panel.wv} {
+			if wv != nil && !wv.IsDestroyed() {
+				// 换肤失败只影响这一页的配色，下次打开会重新注入。
+				_, _ = wv.EvalContext(h.svc.lifeCtx, script)
+			}
+		}
+	}
+}
+
+func (h *PreviewHost) isInlinePage(caller *mygo.Page) bool {
+	info, ok := h.loadState().boundPages[caller]
+	if !ok || info.isCheck {
+		return false
+	}
+	key := surfaceKey{lease: info.binding.Lease, surfaceID: info.binding.SurfaceID}
+	return !h.svc.loadState().surfaces[key].isPanel
+}
+
+func (h *PreviewHost) recordPageHeight(snapID string, caller *mygo.Page, height int) {
+	fit := pagekit.InlineHeight(height)
+	if fit == 0 || !h.isInlinePage(caller) {
+		return
+	}
+	h.mutate(func(next *previewHostState) bool {
+		rt := next.ensureCard(snapID)
+		if rt.pageHeight == fit {
+			return false
+		}
+		rt.pageHeight = fit
+		next.cards[snapID] = rt
+		return true
+	})
+	h.emitPage(snapID, PreviewPageEvent{Height: fit})
+}
+
+func (h *PreviewHost) reportPageHover(snapID string, caller *mygo.Page, inside bool) {
+	if h.isInlinePage(caller) {
+		h.emitPage(snapID, PreviewPageEvent{HasHover: true, Inside: inside})
+	}
+}
+
+func (h *PreviewHost) emitPage(snapID string, ev PreviewPageEvent) {
+	if snap, ok := h.svc.previewStore.Get(snapID); ok && h.svc.opts.OnPreviewPage != nil {
+		h.svc.opts.OnPreviewPage(snap.SessionID, snapID, ev)
+	}
+}
+
+func (h *PreviewHost) notifyCard(snapID string) {
+	if snap, ok := h.svc.previewStore.Get(snapID); ok {
+		h.svc.previewStore.notifyChange(snap.SessionID, snapID)
+	}
+}
+
+// PageHeight 返回网页在正文中自报的内容高度，还没量到时为 0。
+func (h *PreviewHost) PageHeight(snapID string) int {
+	if h == nil {
+		return 0
+	}
+	return h.loadState().cards[strings.TrimSpace(snapID)].pageHeight
 }

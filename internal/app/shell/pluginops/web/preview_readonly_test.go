@@ -11,6 +11,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/core/commands"
@@ -309,5 +310,38 @@ func TestPreviewWritableLifecycleAndClipboardFailurePropagation(t *testing.T) {
 	listResp, err := host.PreviewList(ctx, lease, pluginapi.WebPreviewListRequest{SessionID: sess.ID})
 	if err != nil || listResp.Total != 0 {
 		t.Fatalf("PreviewList after delete want 0, got err=%v resp=%+v", err, listResp)
+	}
+}
+
+// 展示过的网页要能取回标题、文字和截图；没展示出来的不算。
+func TestPageCopyReturnsTextAndPicture(t *testing.T) {
+	ctx := context.Background()
+	app, rt, store, dataDir := newTestRuntimeWithStore(t, true)
+	host := New(Deps{App: app, RT: rt, DataDir: dataDir, Driver: newFakeWebDriver(t)})
+	t.Cleanup(host.Close)
+	sess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := host.EnsureService()
+	if _, err := svc.PreviewStore().Upsert(deskweb.PreviewSnapshot{ID: "snap-1", SessionID: sess.ID, Title: "首页", SourceKind: deskweb.SourceHTML, HTML: "<p>好</p>", Text: "早上七点"}); err != nil {
+		t.Fatal(err)
+	}
+	ref, _, _, err := host.savePNGMedia(ctx, sess.ID, mustTestPNG(t, 4, 4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, png, ok := host.PageCopy(ctx, sess.ID, json.RawMessage(`{"snapshotId":"snap-1","title":"首页","published":true,"screenshotRef":"`+ref+`"}`))
+	if !ok || text != "**首页**\n\n早上七点" || len(png) == 0 {
+		t.Fatalf("应取回标题、文字和截图：ok=%v text=%q png=%d", ok, text, len(png))
+	}
+	for name, details := range map[string]string{
+		"只检查没展示": `{"snapshotId":"snap-1","check":true,"published":false}`,
+		"其他工具":   `{"path":"a.go"}`,
+		"不是对象":   `[]`,
+	} {
+		if _, _, ok := host.PageCopy(ctx, sess.ID, json.RawMessage(details)); ok {
+			t.Errorf("%s：不应当作网页", name)
+		}
 	}
 }

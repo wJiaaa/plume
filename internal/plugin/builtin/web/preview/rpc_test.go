@@ -133,6 +133,16 @@ func TestPreviewToolCheckGatePublishAndStartPane(t *testing.T) {
 		t.Fatalf("unexpected direct publish details: %+v err=%v", directDet, err)
 	}
 
+	// 直接展示时检查没过：不展示，并把具体问题和截图一起交回模型。
+	directBad, err := h.CallTool(ToolName, map[string]any{"id": "direct-bad", "title": "Broken", "html": "<script>THROW_ERR</script>"})
+	if err != nil || !directBad.Result.IsError || len(directBad.Result.Images) != 1 || !strings.Contains(directBad.Result.Content, "ReferenceError: boom") {
+		t.Fatalf("direct publish of a broken page should return problems and a screenshot, err=%v res=%+v", err, directBad.Result)
+	}
+	var directBadDet CardDetails
+	if err := json.Unmarshal(directBad.Result.Details, &directBadDet); err != nil || directBadDet.Published || !directBadDet.Check {
+		t.Fatalf("unexpected details for a page that was not shown: %+v err=%v", directBadDet, err)
+	}
+
 	conflict, err := h.CallTool(ToolName, map[string]any{"html": "<p>a</p>", "path": "/tmp/a.html"})
 	if err != nil || !conflict.Result.IsError {
 		t.Fatalf("expected conflicting sources rejected, err=%v res=%+v", err, conflict.Result)
@@ -579,6 +589,9 @@ func TestPreviewInPanelStateReadOnlyAndTweakDirty(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("return_from_panel failed: %v", err)
 	}
+	waitForHostAction(t, h, "放回对话后关掉侧栏空页", func(act uischema.HostAction) bool {
+		return act.Kind == uischema.HostActionClosePanel && act.Target == PanelSlotID && act.Payload["force"] == true
+	})
 	stRaw2, err := h.CallUIRPC(pluginapi.UIRPCRequest{
 		SurfaceID: "card-surf", Method: pluginapi.WebSurfaceRPCState, SessionID: "sess-s35",
 		Args: json.RawMessage(`{"resourceId":"card-s35"}`),

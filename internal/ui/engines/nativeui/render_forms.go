@@ -1,8 +1,9 @@
-// render_forms.go 实现 Input、Select、Choice 与 Toggle 四类交互表单组件的 MyGo 1.0 信号驱动渲染。
+// render_forms.go 渲染 Input、Select、Choice、Toggle 与 Slider 五类表单组件，写回同名变量。
 package nativeui
 
 import (
 	"fmt"
+	"math"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -486,4 +487,141 @@ func (r *renderCtx) renderToggle(n *ResolvedNode) {
 			})
 		})
 	})
+}
+
+type sliderStructKey struct {
+	name     string
+	minV     float64
+	maxV     float64
+	step     float64
+	disabled bool
+}
+
+// renderSlider 基于 MyGo 1.0 原生 ui.SliderBase 实现步进连续滑杆；
+// 仅在 name/范围/步进/禁用变化时重建，标签与单位通过 nodeSig 绑定，拖拽 60 帧零重建。
+func (r *renderCtx) renderSlider(n *ResolvedNode) {
+	controlCursor := theme.ControlCursor()
+	pal := r.reader()
+	readNode := r.nodeReader(n)
+	key := r.nodeKey(n, "slider")
+	lblFn := func() string { return propString(readNode().Props, "label", "title") }
+	unitFn := func() string { return propString(readNode().Props, "unit") }
+	keyFn := func() sliderStructKey {
+		cur := readNode()
+		minV := propFloat(cur.Props, 0, "min")
+		maxV := propFloat(cur.Props, 100, "max")
+		if maxV <= minV {
+			maxV = minV + 100
+		}
+		step := propFloat(cur.Props, 1, "step")
+		if step <= 0 {
+			step = 1
+		}
+		return sliderStructKey{
+			name:     propString(cur.Props, "name", "id"),
+			minV:     minV,
+			maxV:     maxV,
+			step:     step,
+			disabled: !r.isInteractive() || propBool(cur.Props, "disabled"),
+		}
+	}
+
+	wrap := ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6))
+	r.applyEnter(wrap, n)
+	wrap.Children(func() {
+		ui.DynamicOn(keyFn, func(sk sliderStructKey) {
+			initNode := ui.Untrack(readNode)
+			recordNodeBuild("slider", initNode.Path)
+			def := sliderStart(initNode.Props, sk.minV, sk.maxV, sk.step)
+			cur := clampStep(toFloat(r.state.EnsureDefault(sk.name, def)), sk.minV, sk.maxV, 0)
+			valSig := ui.NewSignal(cur)
+			if sk.name != "" {
+				first := true
+				ui.Watch(func() float64 {
+					_ = r.state.Rev()
+					return clampStep(toFloat(r.state.Value(sk.name)), sk.minV, sk.maxV, 0)
+				}, func(next, _ float64) {
+					if first {
+						first = false
+						return
+					}
+					if valSig.Peek() != next {
+						valSig.Set(next)
+					}
+				})
+			}
+
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Show(func() bool { return lblFn() != "" }, func() {
+					ui.Text(lblFn).Style(
+						s.FontSize(theme.FontSmall),
+						s.FontWeight(theme.WeightMedium),
+						s.TextColor(s.Palette.TextMuted),
+					)
+				})
+				ui.Text(func() string { return formatUnitValue(formatGroupedNumber(valSig.Get(), 0, false), unitFn()) }).Style(
+					s.FontSize(theme.FontSmall), s.FontFeatures("tnum"),
+					s.TextColor(s.Palette.Text),
+				)
+			})
+
+			trackAttrs := []s.Attr{s.Width(s.Fill), s.Height(24), s.Padding(0, theme.Space8)}
+			if sk.disabled {
+				trackAttrs = append(trackAttrs, s.Opacity(0.45))
+			} else {
+				trackAttrs = append(trackAttrs, s.Cursor(controlCursor))
+			}
+
+			track := ui.SliderBase(valSig, sk.minV, sk.maxV, ui.SliderOptions{Step: sk.step}).
+				Key(key + "-track").Style(trackAttrs...).Label(lblFn).Disabled(sk.disabled)
+			ctrl := form.AttachSliderInteraction(track, form.SliderInteractionConfig{
+				Value:      valSig,
+				Min:        sk.minV,
+				Max:        sk.maxV,
+				Step:       sk.step,
+				InsetLeft:  theme.Space8,
+				InsetRight: theme.Space8,
+				Disabled:   sk.disabled,
+				OnPreview: func(v float64) {
+					next := clampStep(v, sk.minV, sk.maxV, sk.step)
+					r.state.SetValue(sk.name, next)
+				},
+				OnCommit: func(v float64) {
+					next := clampStep(v, sk.minV, sk.maxV, sk.step)
+					r.state.SetValue(sk.name, next)
+					r.persist()
+				},
+			})
+			theme.RepaintOn(track, pal)
+			track.Draw(func(painter *ui.Painter, rect ui.Rect) {
+				curPal := pal.Peek()
+				ratio := ctrl.VisualRatio()
+				rtl := ctrl.IsRTL()
+				tx, tw, cy := rect.X+theme.Space8, max(float32(1), rect.W-theme.Space16), rect.Y+rect.H/2
+				painter.Fill(ui.Rect{X: tx, Y: cy - 2, W: tw, H: 4}, curPal.Line, 2)
+				if rtl {
+					fillW := tw * ratio
+					painter.Fill(ui.Rect{X: tx + tw - fillW, Y: cy - 2, W: fillW, H: 4}, curPal.Accent, 2)
+					cx := tx + tw*(1-ratio)
+					form.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
+					return
+				}
+				painter.Fill(ui.Rect{X: tx, Y: cy - 2, W: tw * ratio, H: 4}, curPal.Accent, 2)
+				cx := tx + tw*ratio
+				form.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
+			})
+		})
+	})
+}
+
+func clampStep(val, minV, maxV, step float64) float64 {
+	if math.IsNaN(val) || math.IsInf(val, 0) {
+		val = minV
+	}
+	val = max(minV, min(maxV, val))
+	if step > 0 && !math.IsNaN(step) && !math.IsInf(step, 0) {
+		val = math.Round((minV+math.Round((val-minV)/step)*step)*1e6) / 1e6
+		val = max(minV, min(maxV, val))
+	}
+	return val
 }

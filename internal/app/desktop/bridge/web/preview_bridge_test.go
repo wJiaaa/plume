@@ -63,7 +63,7 @@ func TestInjectBridgeScriptTagScanCases(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := InjectBridgeScript(tc.rawHTML, initialState)
+			got := InjectBridgeScript(tc.rawHTML, initialState, "")
 			if tc.wantSubstring != "" && !strings.Contains(got, tc.wantSubstring) {
 				t.Fatalf("InjectBridgeScript 未在预期位置注入脚本：\nwant substring: %q\ngot prefix:     %q", tc.wantSubstring, got[:min(len(got), 240)])
 			}
@@ -149,7 +149,7 @@ func TestPreviewBridgeInjectEscapingTweakMergeAndScrollLimits(t *testing.T) {
 	// 1. Unicode 变长字符 'İ' + 大写 <HEAD> + 危险状态序列 </、<!--、U+2028、U+2029。
 	rawHTML := "<!-- İstanbul -->\n<HTML><HEAD lang=\"tr\"><title>İ</title></HEAD><body>ok</body></HTML>"
 	stateJSON := json.RawMessage(`{"x":"</script><!--` + "\u2028\u2029" + `"}`)
-	injected := InjectBridgeScript(rawHTML, stateJSON)
+	injected := InjectBridgeScript(rawHTML, stateJSON, "")
 	if !strings.Contains(injected, `<HEAD lang="tr"><script>window.__PLUME_INITIAL_STATE__=`) {
 		t.Fatalf("ASCII fold scan must insert accurately after <HEAD ...>, got %q", injected[:min(len(injected), 220)])
 	}
@@ -237,5 +237,61 @@ func TestPreviewBridgeInjectEscapingTweakMergeAndScrollLimits(t *testing.T) {
 	}
 	if strings.Contains(recBadID.Header().Get("Content-Security-Policy"), "evil") {
 		t.Fatalf("CSP header must never contain injected directive: %q", recBadID.Header().Get("Content-Security-Policy"))
+	}
+}
+
+func TestPreviewPageReportsHeightAndHoverOnlyFromReplyPage(t *testing.T) {
+	type report struct {
+		id string
+		ev PreviewPageEvent
+	}
+	var got []report
+	drv := newFakePageDriver()
+	svc := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: drv, OnPreviewPage: func(_, id string, ev PreviewPageEvent) {
+		got = append(got, report{id, ev})
+	}})
+	defer svc.Close()
+	BindActiveService(svc)
+	defer BindActiveService(nil)
+	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	svc.RegisterLease(lease)
+	host := svc.PreviewHost()
+	snap, _, err := host.CreateOrUpdate(context.Background(), lease, PreviewCreateRequest{ID: "snap-size", SessionID: "s1", Title: "Size", HTML: "<p>x</p>"})
+	if err != nil {
+		t.Fatalf("CreateOrUpdate: %v", err)
+	}
+	svc.SyncSurfaceMountSeq(lease, "card", false, 1, "win-main", false, nil)
+	svc.SyncSurfaceMountSeq(lease, "panel", true, 1, "win-main", false, nil)
+	post := func(h PageHandle, body string) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, PreviewScheme+"://"+snap.ID+"/__plume_bridge", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		PreviewHTTPHandler().ServeHTTP(rec, r.WithContext(WithCallerPage(r.Context(), h.Page())))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("post %s got %d", body, rec.Code)
+		}
+	}
+
+	card, err := host.ActivateInChat(context.Background(), lease, "s1", "card", snap.ID)
+	if err != nil {
+		t.Fatalf("ActivateInChat: %v", err)
+	}
+	post(card, `{"type":"size","height":412}`)
+	post(card, `{"type":"hover","inside":true}`)
+	if len(got) != 2 || got[0].id != snap.ID || got[0].ev.Height != 412 || !got[1].ev.HasHover || !got[1].ev.Inside {
+		t.Fatalf("正文中的网页应上报高度和悬停，实际=%+v", got)
+	}
+	if h := host.PageHeight(snap.ID); h != 412 {
+		t.Fatalf("PageHeight=%d，期望 412", h)
+	}
+
+	panel, err := host.MoveToPanel(context.Background(), lease, "s1", "panel", snap.ID)
+	if err != nil {
+		t.Fatalf("MoveToPanel: %v", err)
+	}
+	got = nil
+	post(panel, `{"type":"size","height":900}`)
+	if len(got) != 0 || host.PageHeight(snap.ID) != 412 {
+		t.Fatalf("侧栏里的网页不应改动正文高度：events=%+v height=%d", got, host.PageHeight(snap.ID))
 	}
 }

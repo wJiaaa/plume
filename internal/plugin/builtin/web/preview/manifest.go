@@ -52,11 +52,30 @@ var previewInputSchema = json.RawMessage(`{
 		},
 		"title": {
 			"type": "string",
-			"description": "Display title of the interactive card."
+			"description": "Short name of the content, in the user's language. It is not shown above the page."
 		},
 		"html": {
 			"type": "string",
 			"description": "Self-contained HTML source."
+		},
+		"designs": {
+			"type": "array",
+			"maxItems": 6,
+			"description": "Front-end design proposals to compare, instead of html. The app adds the switcher and the computer/phone width toggle; the chosen design comes back in plume.state.",
+			"items": {
+				"type": "object",
+				"properties": {
+					"name": {"type": "string", "description": "Short name shown on the switcher, in the user's language."},
+					"note": {"type": "string", "description": "One sentence: what this direction is good for."},
+					"html": {"type": "string", "description": "Complete standalone page with its own styles."}
+				},
+				"required": ["name", "html"]
+			}
+		},
+		"device": {
+			"type": "string",
+			"enum": ["computer", "phone"],
+			"description": "Only with designs, when the design exists for one kind of screen; omit it to offer both widths."
 		},
 		"files": {
 			"type": "object",
@@ -72,11 +91,11 @@ var previewInputSchema = json.RawMessage(`{
 		"height": {
 			"type": "integer",
 			"minimum": 0,
-			"description": "Preferred card height in pixels (clamped to 120..2400)."
+			"description": "Height in pixels before the page reports its own; usually omit it, the page grows with its content."
 		},
 		"check": {
 			"type": "boolean",
-			"description": "Run offscreen pre-check without publishing; returns screenshot, exceptions, console errors, and height."
+			"description": "Check only, without showing it to the user; returns a screenshot, layout problems, exceptions, console errors, and height."
 		},
 		"state": {
 			"type": "object",
@@ -94,62 +113,59 @@ type previewTexts struct {
 	checkFailedFmt     string
 	publishBlocked     string
 	publishedPrefix    string
-	msgActivated       string
 	msgDeactivated     string
-	msgMovedToPanel    string
-	msgReturnedToChat  string
 	msgTweaksReset     string
 	msgTweaksSent      string
 	msgCaptured        string
 	msgReloaded        string
 	msgClosed          string
 	tweakDraftHeader   string
+	computerWidth      string
+	phoneWidth         string
 	english            bool
 }
 
 func textsForLocale(locale string) previewTexts {
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(locale)), "en") {
 		return previewTexts{
-			displayName:        "Interactive Preview",
-			defaultTitle:       "Interactive Preview",
-			startPaneBadgePub:  "Preview",
+			displayName:        "Intelligent UI",
+			defaultTitle:       "Intelligent UI",
+			startPaneBadgePub:  "Intelligent UI",
 			startPaneBadgeDrft: "Draft",
-			checkPassedSummary: "Pre-check passed; ready to publish by id",
-			checkFailedFmt:     "Pre-check found %d error(s)",
-			publishBlocked:     "Blocked publish: snapshot has not passed check=true with zero errors",
-			publishedPrefix:    "Published interactive preview: ",
-			msgActivated:       "Preview activated",
-			msgDeactivated:     "Preview paused to poster",
-			msgMovedToPanel:    "Preview moved to panel",
-			msgReturnedToChat:  "Preview returned to chat",
+			checkPassedSummary: "Checked, no problems",
+			checkFailedFmt:     "%d problem(s) to fix",
+			publishBlocked:     "Not shown: the page still has problems to fix",
+			publishedPrefix:    "Shown: ",
+			msgDeactivated:     "Page closed, still picture shown",
 			msgTweaksReset:     "Parameters reset to defaults",
 			msgTweaksSent:      "Tweak changes sent to model",
 			msgCaptured:        "Full-page screenshot captured",
 			msgReloaded:        "Preview reloaded",
 			msgClosed:          "Preview view closed",
-			tweakDraftHeader:   "I adjusted parameters for interactive preview \"%s\" (%s). Please update the implementation accordingly:\n%s",
+			tweakDraftHeader:   "I adjusted parameters for \"%s\" (%s). Please update the implementation accordingly:\n%s",
+			computerWidth:      "Computer",
+			phoneWidth:         "Phone",
 			english:            true,
 		}
 	}
 	return previewTexts{
-		displayName:        "交互预览",
-		defaultTitle:       "交互预览",
-		startPaneBadgePub:  "交互预览",
+		displayName:        "智能界面",
+		defaultTitle:       "智能界面",
+		startPaneBadgePub:  "智能界面",
 		startPaneBadgeDrft: "草稿",
-		checkPassedSummary: "预检通过，可凭 ID 发布",
-		checkFailedFmt:     "预检发现 %d 处异常/错误",
-		publishBlocked:     "未通过无异常预检，禁止直接发布",
-		publishedPrefix:    "已发布交互网页：",
-		msgActivated:       "已激活交互预览",
-		msgDeactivated:     "已暂停为静帧预览",
-		msgMovedToPanel:    "已移入右侧预览面板",
-		msgReturnedToChat:  "已切回对话流静帧",
+		checkPassedSummary: "检查通过",
+		checkFailedFmt:     "有 %d 处要改",
+		publishBlocked:     "还有问题要改，暂不展示",
+		publishedPrefix:    "已展示：",
+		msgDeactivated:     "已收起为静态画面",
 		msgTweaksReset:     "已重置参数默认值",
 		msgTweaksSent:      "已将参数修改发送给模型",
 		msgCaptured:        "已生成整页截图",
-		msgReloaded:        "已刷新交互预览",
-		msgClosed:          "已关闭预览视图",
-		tweakDraftHeader:   "我调整了交互预览「%s」(%s) 的参数，请按这些参数更新实现：\n%s",
+		msgReloaded:        "已重新加载",
+		msgClosed:          "已关闭",
+		tweakDraftHeader:   "我调整了「%s」(%s) 的参数，请按这些参数更新实现：\n%s",
+		computerWidth:      "电脑",
+		phoneWidth:         "手机",
 		english:            false,
 	}
 }
@@ -179,8 +195,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		ManifestVersion: pluginapi.ManifestVersion,
 		ID:              id.ID,
 		Version:         id.Version,
-		DisplayName:     "交互预览",
-		Description:     "在回复卡片与右侧面板中安全运行交互式 HTML/JS/CSS 预览，支持离屏预检、实时旋钮调参、状态同步与整页截图。",
+		DisplayName:     "智能界面",
+		Description:     "智能界面需要自由排版时，在回答里直接画出可以操作的页面；也可以在侧栏里打开。",
 		Category:        pluginapi.CategoryWorkspace,
 		Icon:            "layout-grid",
 		API:             id.API,
@@ -206,8 +222,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Tools: []pluginapi.ToolDef{
 			{
 				Name:        ToolName,
-				Title:       "Interactive Preview",
-				Description: "Render an interactive HTML/JS/CSS preview card inside the reply. Call with check=true first to run an offscreen check (returns screenshot, runtime exceptions, console errors, and height). Once check=true passes with zero errors, call again with only id to publish.",
+				Title:       "Intelligent UI page",
+				Description: "Draw a self-contained HTML page as part of the reply, at the width of the text. Only for a page design, game or layout toy, or when the user asks for HTML; charts, figures, physics animations, diagrams, quizzes, exams, cards and calculators are ```ui blocks. The page is checked first: if it is blank, overflows, overlaps or throws, nothing is shown and you get the problems with a screenshot. For a complex page call with check=true, look at the screenshot, then publish with only id.",
 				ReadOnly:    false,
 				InputSchema: append(json.RawMessage(nil), previewInputSchema...),
 			},
@@ -227,7 +243,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			{
 				Kind:  pluginapi.UISlotToolCard,
 				ID:    CardSlotID,
-				Title: "交互预览",
+				Title: "智能界面",
 				Icon:  previewIconName,
 				Tools: []string{ToolName},
 				Order: previewSlotOrder,
@@ -235,18 +251,18 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			{
 				Kind:        pluginapi.UISlotPanel,
 				ID:          PanelSlotID,
-				Title:       "交互预览",
-				Description: "在右侧面板查看并交互式调试回复内的网页",
+				Title:       "智能界面",
+				Description: "在侧栏里继续操作回答中的图表、演示和页面",
 				Icon:        previewIconName,
 				Locales: map[string]pluginapi.UISlotText{
-					pluginapi.LocaleEn: {Title: "Web Preview", Description: "Inspect and interact with reply previews in the right panel"},
+					pluginapi.LocaleEn: {Title: "Intelligent UI", Description: "Keep working with charts, demos and pages from the reply in the side panel"},
 				},
 				Order: previewSlotOrder,
 			},
 			{
 				Kind:  pluginapi.UISlotStartPaneItem,
 				ID:    StartPaneSlotID,
-				Title: "交互预览",
+				Title: "智能界面",
 				Icon:  previewIconName,
 				Order: previewSlotOrder,
 			},

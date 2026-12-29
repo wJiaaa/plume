@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Parse 解析 ```ui 源码为 AST（尚未展开 Each 与校验动态门限），遇未知组件/脚本属性/语法破损立即返回错误。
@@ -21,8 +22,7 @@ func Parse(src string) (*Block, error) {
 	if trimmed == "" {
 		return nil, errors.New("empty_block: empty ui block")
 	}
-	low := strings.ToLower(trimmed)
-	if strings.Contains(low, "<script") || strings.Contains(low, "javascript:") || strings.Contains(low, "vbscript:") {
+	if executable(trimmed) {
 		return nil, errors.New("unsafe_payload: script or executable scheme is forbidden")
 	}
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
@@ -87,7 +87,7 @@ func jsonToNode(raw any, depth int) (*Node, error) {
 		typ, _ = m["component"].(string)
 	}
 	if !AllowedComponents[typ] {
-		return nil, fmt.Errorf("unknown_component: %q is not in the 22 allowed components", typ)
+		return nil, fmt.Errorf("unknown_component: %q is not an allowed component", typ)
 	}
 	n := &Node{Type: typ, Props: map[string]PropValue{}, Complete: true, OpenComplete: true}
 	if txt, ok := m["text"].(string); ok {
@@ -241,7 +241,7 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 	p.pos++ // skip '<'
 	tag := p.readIdent()
 	if !AllowedComponents[tag] {
-		return nil, fmt.Errorf("unknown_component: <%s> is not in the 22 allowed components", tag)
+		return nil, fmt.Errorf("unknown_component: <%s> is not an allowed component", tag)
 	}
 	node := &Node{Type: tag, Props: map[string]PropValue{}}
 	for {
@@ -334,16 +334,28 @@ func (p *tagParser) readIdent() string {
 
 func (p *tagParser) readIdentMax(maxBytes int) string {
 	start := p.pos
-	limit := min(len(p.src), start+maxBytes)
-	for p.pos < limit {
-		ch := p.src[p.pos]
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
-			p.pos++
+	p.pos = wordEnd(p.src, start, min(len(p.src), start+maxBytes), true)
+	return p.src[start:p.pos]
+}
+
+// wordEnd 返回从 pos 起的名称在何处结束，不越过 limit；各种语言的字母与数字都算，中文列名和变量名不必加引号。
+func wordEnd(src string, pos, limit int, dash bool) int {
+	for pos < limit {
+		ch := src[pos]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || (dash && ch == '-') {
+			pos++
 			continue
 		}
-		break
+		if ch < utf8.RuneSelf {
+			break
+		}
+		r, size := utf8.DecodeRuneInString(src[pos:limit])
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+			break
+		}
+		pos += size
 	}
-	return p.src[start:p.pos]
+	return pos
 }
 
 func (p *tagParser) parsePropValue() (PropValue, error) {
@@ -508,4 +520,118 @@ func decodeCompletedElem(seg string, budget *evalBudget) (any, bool) {
 		return val, true
 	}
 	return nil, false
+}
+
+// parseItems 读取以逗号分隔的各项，直到 end。
+func (e *exprParser) parseItems(end string) (any, error) {
+	out := make([]any, 0)
+	if e.match(end) {
+		return out, nil
+	}
+	for {
+		if len(out) >= maxLiteralEntries {
+			return nil, fmt.Errorf("expr_literal_limit: array exceeds %d items", maxLiteralEntries)
+		}
+		v, err := e.parseTernary()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+		if e.match(",") {
+			if e.match(end) {
+				break
+			}
+			continue
+		}
+		// 两个对象或两组坐标之间漏写逗号很常见，照样往下读。
+		if e.skipWS(); e.pos < len(e.src) && (e.src[e.pos] == '{' || e.src[e.pos] == '[') {
+			continue
+		}
+		if !e.match(end) {
+			return nil, fmt.Errorf("expected ',' or %q in list", end)
+		}
+		break
+	}
+	return out, nil
+}
+
+// parseBraced 读取不是对象的花括号：{0, 5} 是坐标，按数组读；算式外多套的一层 {a*2} 取里面的值。
+func (e *exprParser) parseBraced() (any, error) {
+	v, err := e.parseItems("}")
+	if list, ok := v.([]any); ok && err == nil && len(list) == 1 {
+		return list[0], nil
+	}
+	return v, err
+}
+
+func (e *exprParser) peekColon() bool {
+	e.skipWS()
+	return e.pos < len(e.src) && e.src[e.pos] == ':'
+}
+
+// keepName 记住 name 当前的取值，返回的函数把它恢复原样。
+func keepName(scope map[string]any, name string) func() {
+	prev, had := scope[name]
+	return func() {
+		if had {
+			scope[name] = prev
+		} else {
+			delete(scope, name)
+		}
+	}
+}
+
+// matchWord 匹配写成单词的运算符，如 not、and、or；后面还连着字母时不算。
+func (e *exprParser) matchWord(word string) bool {
+	e.skipWS()
+	if wordEnd(e.src, e.pos, len(e.src), false) != e.pos+len(word) || !strings.HasPrefix(e.src[e.pos:], word) {
+		return false
+	}
+	e.pos += len(word)
+	return true
+}
+
+// parseArgs 读取函数的参数，直到右括号。
+func (e *exprParser) parseArgs(fn string) ([]any, error) {
+	var args []any
+	if e.match(")") {
+		return nil, nil
+	}
+	for {
+		arg, err := e.parseTernary()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, arg)
+		if e.match(",") {
+			continue
+		}
+		if !e.match(")") {
+			return nil, fmt.Errorf("unclosed call %s(", fn)
+		}
+		return args, nil
+	}
+}
+
+// scriptMembers 是模型常按脚本语言写的成员，对应到等价的内置函数；空串表示原样返回。
+var scriptMembers = map[string]string{
+	"toFixed": "round", "toUpperCase": "upper", "toLowerCase": "lower", "toString": "", "toLocaleString": "",
+}
+
+// scriptMember 处理 x.toFixed(2)、list.length 这类写法；不属于这类时 ok 为 false。
+func (e *exprParser) scriptMember(cur any, field string) (v any, ok bool, err error) {
+	if _, isMap := cur.(map[string]any); field == "length" && !isMap {
+		v, err = applyWhitelistFunc("len", []any{cur}, e.budget)
+		return v, true, err
+	}
+	fn, known := scriptMembers[field]
+	if !known || !e.match("(") {
+		return nil, false, nil
+	}
+	args, err := e.parseArgs(field)
+	if err != nil || fn == "" {
+		return cur, true, err
+	}
+	v, err = applyWhitelistFunc(fn, append([]any{cur}, args...), e.budget)
+	return v, true, err
 }

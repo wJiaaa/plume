@@ -1,5 +1,5 @@
 // rpc.go 实现交互网页预览视图的 web_surface.{state,sync_mount,action} 异步 RPC 调度、
-// MountSeq 代际围栏、错误回滚以及 web_surface.{updated,tweaks_updated,captured} 订阅事件处理。
+// MountSeq 代际围栏、错误回滚以及 web_surface.{updated,captured} 订阅事件处理。
 package preview
 
 import (
@@ -127,6 +127,7 @@ func (sc *surfaceController) applyStateResponse(out pluginapi.WebSurfaceStateRes
 		out.ActiveID = sc.fixedSnapID
 	}
 	sc.lastState = out
+	sc.heightSig.Set(cardHeightOf(sc.activeArtifact()))
 	sc.clearError()
 	if sc.isPanel {
 		nextID := strings.TrimSpace(out.ActiveID)
@@ -138,51 +139,45 @@ func (sc *surfaceController) applyStateResponse(out pluginapi.WebSurfaceStateRes
 	}
 	if !sc.isPanel {
 		nowMoved := sc.isMovedToPanel()
-		if nowMoved {
+		if nowMoved || prevMoved {
+			// 进出侧栏时立刻贴合当前对话列宽，避免残留防抖旧宽。
 			sc.activeInChat = false
-			sc.pausedByBlur = false
-			sc.commitWidthImmediate(sc.peekWidth())
-		} else if prevMoved {
-			// 从右侧面板切回对话流静帧态时立刻贴合当前对话列宽，避免残留防抖旧宽。
-			sc.activeInChat = false
-			sc.pausedByBlur = false
 			sc.commitWidthImmediate(sc.peekWidth())
 		}
-	}
-	if art := sc.activeArtifact(); art != nil && art.Tweak != nil {
-		sc.captureTweakDefaults(art.SnapshotID, art.Tweak, false)
-		sc.syncTweakSignals(art.SnapshotID, art.Tweak, false)
-		if out.TweakDirty || art.TweakDirty {
-			sc.tweakDirtySig.Set(true)
+		if prevMoved && !nowMoved {
+			sc.placedOnce = false
 		}
-	} else if out.TweakDirty {
-		sc.tweakDirtySig.Set(true)
 	}
 	sc.bump()
 	if sc.isPanel {
 		sc.maybeAutoActivatePanel()
+	} else if !sc.placedOnce && !sc.isMovedToPanel() {
+		sc.placedOnce = true
+		sc.activateInPlace()
 	}
 }
 
-func (sc *surfaceController) sendAction(
-	actionID string,
-	snapID string,
+func (sc *surfaceController) sendAction(actionID, snapID string, params map[string]string, withGesture bool) {
+	sc.sendActionThen(actionID, snapID, params, withGesture, func(bool) {})
+}
+
+// sendActionThen 发出动作，并在结果确定后告诉调用方成没成。
+func (sc *surfaceController) sendActionThen(
+	actionID, snapID string,
 	params map[string]string,
 	withGesture bool,
+	finished func(ok bool),
 ) {
 	targetID := firstNonEmpty(snapID, sc.currentSnapID())
-	if targetID == "" {
-		return
-	}
-	if sc.busyAction == actionID && actionID != actionDeactivate {
+	if targetID == "" || sc.busyAction == actionID {
+		finished(false)
 		return
 	}
 	var gestureToken string
 	if withGesture {
 		// 需要真实手势令牌的敏感宿主动作严格 fail-closed：未注入、签发报错或空令牌均直接报错拦截，绝不发 RPC。
 		if sc.view.Gesture == nil {
-			sc.setErrorMessage("")
-			sc.bump()
+			sc.failAction("", finished)
 			return
 		}
 		gestureAction, gestureTarget := actionID, targetID
@@ -192,18 +187,15 @@ func (sc *surfaceController) sendAction(
 		}
 		tok, err := sc.view.Gesture(gestureAction, gestureTarget)
 		if err != nil {
-			sc.setErrorMessage(err.Error())
-			sc.bump()
+			sc.failAction(err.Error(), finished)
 			return
 		}
 		gestureToken = strings.TrimSpace(tok)
 		if gestureToken == "" {
-			sc.setErrorMessage("")
-			sc.bump()
+			sc.failAction("", finished)
 			return
 		}
 	}
-	fromBlur := actionID == actionDeactivate && sc.blurDeactPending
 	sc.busyAction = actionID
 	sc.bump()
 
@@ -219,76 +211,57 @@ func (sc *surfaceController) sendAction(
 			sc.busyAction = ""
 		}
 		if err != nil {
-			sc.revertFailedAction(actionID, fromBlur, params)
-			sc.setErrorMessage(err.Error())
-			sc.bump()
+			sc.failAction(err.Error(), finished)
 			return
 		}
 		var out pluginapi.WebSurfaceActionResponse
 		if len(bytes.TrimSpace(res)) > 0 {
 			if decErr := json.Unmarshal(res, &out); decErr != nil {
-				sc.revertFailedAction(actionID, fromBlur, params)
-				sc.setErrorMessage(decErr.Error())
-				sc.bump()
+				sc.failAction(decErr.Error(), finished)
 				return
 			}
 		} else {
 			out.OK = true
 		}
 		if !out.OK {
-			sc.revertFailedAction(actionID, fromBlur, params)
-			sc.setErrorMessage(out.Message)
-			sc.bump()
+			sc.failAction(out.Message, finished)
 			return
 		}
 		sc.clearError()
-		sc.applyActionSuccess(actionID, targetID, fromBlur, out)
+		sc.applyActionSuccess(actionID, targetID, out)
 		sc.bump()
+		finished(true)
 		if out.Refresh {
 			sc.loadState()
 		}
 	})
 }
 
-func (sc *surfaceController) revertFailedAction(actionID string, fromBlur bool, params map[string]string) {
-	if actionID == actionToggleTweaks {
-		if params != nil && params["open"] == "true" {
-			sc.lastState.TweakOpen = false
-		} else if params != nil && params["open"] == "false" {
-			sc.lastState.TweakOpen = true
-		}
-	}
-	if actionID == actionDeactivate && fromBlur {
-		sc.blurDeactPending = false
-	}
+func (sc *surfaceController) failAction(msg string, finished func(ok bool)) {
+	sc.setErrorMessage(msg)
+	sc.bump()
+	finished(false)
 }
 
 func (sc *surfaceController) applyActionSuccess(
 	actionID string,
 	targetID string,
-	fromBlur bool,
 	out pluginapi.WebSurfaceActionResponse,
 ) {
 	switch actionID {
 	case actionActivate:
 		if !sc.isPanel {
 			sc.activeInChat = true
-			sc.pausedByBlur = false
 			sc.setArtifactInPanel(targetID, false)
 		}
 	case actionDeactivate:
-		// 仅非失焦触发的停用才清除 activeInChat；因为广播可能先于 RPC 回包到达，所以仅在此回调中清零 blurDeactPending。
-		if !sc.isPanel && !fromBlur && !sc.blurDeactPending && !sc.pausedByBlur {
+		if !sc.isPanel {
 			sc.activeInChat = false
-		}
-		if fromBlur {
-			sc.blurDeactPending = false
 		}
 		sc.commitWidthImmediate(sc.peekWidth())
 	case actionMoveToPanel:
 		if !sc.isPanel {
 			sc.activeInChat = false
-			sc.pausedByBlur = false
 			sc.setArtifactInPanel(targetID, true)
 			sc.commitWidthImmediate(sc.peekWidth())
 		} else {
@@ -304,8 +277,7 @@ func (sc *surfaceController) applyActionSuccess(
 			sc.returnedToChat = true
 			sc.returnedSnapID = targetID
 		} else {
-			sc.activeInChat = false
-			sc.pausedByBlur = false
+			sc.resumeInChat()
 		}
 	case actionReload:
 		sc.viewportGen++
@@ -334,12 +306,21 @@ func (sc *surfaceController) setArtifactInPanel(snapID string, inPanel bool) {
 	}
 }
 
+func (sc *surfaceController) setArtifactHeight(snapID string, height int) {
+	for i := range sc.lastState.Artifacts {
+		if sc.lastState.Artifacts[i].SnapshotID == snapID {
+			sc.lastState.Artifacts[i].Height = height
+		}
+	}
+	sc.heightSig.Set(cardHeightOf(sc.activeArtifact()))
+}
+
 func (sc *surfaceController) handleEvent(topic string, payload json.RawMessage) {
 	if sc.disposed {
 		return
 	}
 	norm := strings.TrimSpace(topic)
-	if norm != eventSurfaceUpdated && norm != eventSurfaceTweaks && norm != eventSurfaceCapture {
+	if norm != eventSurfaceUpdated && norm != eventSurfaceCapture {
 		return
 	}
 	trimmed := bytes.TrimSpace(payload)
@@ -351,13 +332,11 @@ func (sc *surfaceController) handleEvent(topic string, payload json.RawMessage) 
 		SessionID  string                         `json:"sessionId"`
 		SnapshotID string                         `json:"snapshotId"`
 		Reason     string                         `json:"reason"`
-		TweakOpen  *bool                          `json:"tweakOpen"`
-		Reset      bool                           `json:"reset"`
-		Sent       bool                           `json:"sent"`
 		Refresh    bool                           `json:"refresh"`
 		Error      string                         `json:"error"`
 		Notice     string                         `json:"notice"`
-		Blurred    *bool                          `json:"blurred"`
+		Height     int                            `json:"height"`
+		Hovered    *bool                          `json:"hovered"`
 		Artifact   *pluginapi.PreviewArtifactView `json:"artifact"`
 		Artifacts  json.RawMessage                `json:"artifacts"`
 	}
@@ -393,11 +372,11 @@ func (sc *surfaceController) handleEvent(topic string, payload json.RawMessage) 
 	if ev.Artifact != nil {
 		sc.upsertArtifact(*ev.Artifact)
 	}
-	if ev.TweakOpen != nil {
-		sc.lastState.TweakOpen = *ev.TweakOpen
+	if ev.Hovered != nil {
+		sc.hoverSig.Set(*ev.Hovered)
 	}
-	if ev.Blurred != nil {
-		sc.lastState.Blurred = *ev.Blurred
+	if ev.Height > 0 && targetSnap != "" {
+		sc.setArtifactHeight(targetSnap, ev.Height)
 	}
 	if msg := strings.TrimSpace(ev.Error); msg != "" {
 		sc.setErrorMessage(msg)
@@ -410,7 +389,6 @@ func (sc *surfaceController) handleEvent(topic string, payload json.RawMessage) 
 	case actionMoveToPanel:
 		if !sc.isPanel {
 			sc.activeInChat = false
-			sc.pausedByBlur = false
 			sc.setArtifactInPanel(targetSnap, true)
 			sc.commitWidthImmediate(sc.peekWidth())
 		} else if targetSnap != "" {
@@ -425,18 +403,15 @@ func (sc *surfaceController) handleEvent(topic string, payload json.RawMessage) 
 			sc.returnedToChat = true
 			sc.returnedSnapID = targetSnap
 		} else {
-			sc.activeInChat = false
-			sc.pausedByBlur = false
+			sc.resumeInChat()
 		}
 	case actionActivate:
 		if !sc.isPanel {
 			sc.activeInChat = true
-			sc.pausedByBlur = false
 			sc.setArtifactInPanel(targetSnap, false)
 		}
 	case actionDeactivate:
-		// 不在广播事件中提前清零 blurDeactPending，避免真实后端先发事件再回 RPC 时误清 activeInChat。
-		if !sc.isPanel && !sc.blurDeactPending && !sc.pausedByBlur {
+		if !sc.isPanel {
 			sc.activeInChat = false
 		}
 	case actionClose:
@@ -444,21 +419,6 @@ func (sc *surfaceController) handleEvent(topic string, payload json.RawMessage) 
 		if sc.isPanel {
 			sc.returnedToChat = true
 			sc.returnedSnapID = targetSnap
-		}
-	}
-
-	if norm == eventSurfaceTweaks {
-		if ev.Reset {
-			sc.cancelTweakTimer()
-			clear(sc.tweakPending)
-			clear(sc.tweakValues)
-			sc.tweakDirtySig.Set(false)
-			if art := sc.activeArtifact(); art != nil && art.Tweak != nil {
-				sc.captureTweakDefaults(art.SnapshotID, art.Tweak, true)
-				sc.syncTweakSignals(art.SnapshotID, art.Tweak, true)
-			}
-		} else if ev.Sent {
-			sc.tweakDirtySig.Set(false)
 		}
 	}
 
@@ -479,9 +439,5 @@ func (sc *surfaceController) upsertArtifact(art pluginapi.PreviewArtifactView) {
 		sc.lastState.Artifacts[idx] = art
 	} else {
 		sc.lastState.Artifacts = append(sc.lastState.Artifacts, art)
-	}
-	if art.Tweak != nil {
-		sc.captureTweakDefaults(art.SnapshotID, art.Tweak, false)
-		sc.syncTweakSignals(art.SnapshotID, art.Tweak, false)
 	}
 }

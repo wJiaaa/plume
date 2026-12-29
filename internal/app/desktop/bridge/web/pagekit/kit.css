@@ -1,0 +1,24 @@
+:where(*,*::before,*::after){box-sizing:border-box}
+:where(h1,h2,h3,h4){margin:20px 0 8px;font-size:15px;font-weight:600;line-height:1.45}
+:where(p,ul,ol,table,pre){margin:0 0 12px}
+:where(ul,ol){padding-left:20px}
+:where(code,pre,kbd,samp){font-family:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+:where(pre){padding:10px 12px;border-radius:8px;background:var(--plume-surface);white-space:pre-wrap;overflow-wrap:anywhere}
+:where(button,select,textarea,input:not([type=range],[type=checkbox],[type=radio],[type=color])){min-height:30px;padding:4px 12px;border:1px solid var(--plume-line);border-radius:8px;background:transparent;font-size:13px;line-height:20px;white-space:nowrap}
+:where(textarea){white-space:pre-wrap}
+:where(button:not(:disabled):hover){background:var(--plume-surface)}
+:where(button[aria-pressed=true],button[aria-selected=true]),:where(button[aria-pressed=true],button[aria-selected=true]):hover{border-color:var(--plume-accent);background:color-mix(in srgb,var(--plume-accent) 12%,transparent)}
+:where(button.primary),:where(button.primary):hover{border-color:transparent;background:var(--plume-text);color:var(--plume-page)}
+:where(button:disabled){opacity:.45}
+:where(button,select,input,textarea,a,[tabindex]):focus-visible{outline:2px solid var(--plume-accent);outline-offset:1px}
+:where(input){accent-color:var(--plume-accent)}
+:where(input[type=range]){display:block;width:100%;margin:4px 0}
+:where(table){width:100%;border-collapse:collapse}
+:where(th,td){padding:8px 12px 8px 0;border-bottom:1px solid var(--plume-line);text-align:left;vertical-align:top}
+:where(th){color:var(--plume-muted);font-size:13px;font-weight:500}
+:where(.field){display:grid;gap:6px;margin:16px 0 0}
+:where(.field>label:first-child){color:var(--plume-muted);font-size:13px;line-height:20px}
+:where(.options){display:flex;flex-wrap:wrap;gap:6px}
+:where(.cols){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:0 24px}
+:where(body>:first-child){margin-top:0}
+:where(body>:last-child){margin-bottom:0}

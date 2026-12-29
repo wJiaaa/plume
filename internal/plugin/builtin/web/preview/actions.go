@@ -95,7 +95,7 @@ func (p *previewPlugin) runControlAction(
 		"artifact":   art,
 		"refresh":    true,
 	})
-	msg := txt.msgActivated
+	var msg string // 打开、移动后的画面就是结果，不另弹提示
 	switch op {
 	case actionDeactivate:
 		msg = txt.msgDeactivated
@@ -155,7 +155,6 @@ func (p *previewPlugin) runOpenPanelAction(
 	})
 	return pluginapi.WebSurfaceActionResponse{
 		OK:       true,
-		Message:  txt.msgMovedToPanel,
 		Refresh:  true,
 		ActiveID: snapID,
 	}, nil
@@ -188,6 +187,7 @@ func (p *previewPlugin) runReturnFromPanelAction(
 	}
 	p.mu.Unlock()
 	p.syncPanelTitle(ctx, host, "")
+	p.closePreviewPanel(ctx, host)
 	_ = p.broadcastSurfaceEvent(ctx, host, owner, eventSurfaceUpdated, map[string]any{
 		"reason":     actionReturnFromPanel,
 		"snapshotId": snapID,
@@ -196,7 +196,6 @@ func (p *previewPlugin) runReturnFromPanelAction(
 	})
 	return pluginapi.WebSurfaceActionResponse{
 		OK:       true,
-		Message:  txt.msgReturnedToChat,
 		Refresh:  true,
 		ActiveID: snapID,
 	}, nil
@@ -431,6 +430,15 @@ func (p *previewPlugin) openPreviewPanel(
 		Payload:      payload,
 		GestureToken: gestureToken,
 	})
+}
+
+// closePreviewPanel 在内容放回对话后关掉侧栏里的空页；关不掉时只是留下空页，不影响已经放回的内容。
+func (p *previewPlugin) closePreviewPanel(ctx context.Context, host *pluginsdk.Host) {
+	if targetHost := p.resolveHost(host); targetHost != nil {
+		_ = targetHost.HostAction(ctx, uischema.HostAction{
+			Kind: uischema.HostActionClosePanel, Target: PanelSlotID, Payload: map[string]any{"force": true},
+		})
+	}
 }
 
 func (p *previewPlugin) resolveStartPaneSnapshotID(sid, candidate string) string {

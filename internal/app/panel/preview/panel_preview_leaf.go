@@ -292,6 +292,9 @@ func TabLabel(h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
 		return m.DeliveryReviewTab()
 	}
 	if st := h.tabState(ref.ID); st != nil {
+		if st.Block != nil {
+			return st.Block.Title
+		}
 		if st.Path != "" {
 			return filepath.Base(st.Path)
 		}
@@ -311,6 +314,9 @@ func TabIcon(h *Host, ref statewf.PanelTabRef) *ui.SVG {
 		return icons.FileCode
 	}
 	if st := h.tabState(ref.ID); st != nil {
+		if st.Block != nil {
+			return icons.Shapes
+		}
 		name := ""
 		switch {
 		case st.Path != "":

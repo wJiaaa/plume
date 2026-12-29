@@ -155,6 +155,7 @@ type Hook struct {
 	AfterTool             func(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput) ToolOutput
 	AfterStepEnd          func(ctx context.Context, in StepEndInput) (StepEndResult, error)
 	BeforeCompact         func(ctx context.Context, in CompactInput) (CompactSuggestion, error)
+	NewReplyFilter        func() ReplyFilter // 每步回复新建一个正文过滤器，显示、草稿与存盘共用其输出；nil 或返回 nil 表示不改写
 }
 
 // AllowsHistoryForSession 判定该钩子是否具备读取目标会话历史消息的权限（严格遵守 sessions.read 的 scope="owned" 隔离）。

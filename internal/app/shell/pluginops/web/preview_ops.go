@@ -48,7 +48,7 @@ func (h *Host) PreviewCreate(
 	}
 	if checkRes != nil {
 		resp.OK = checkRes.OK()
-		resp.Exceptions = append([]string(nil), checkRes.Exceptions...)
+		resp.Exceptions = append(append([]string(nil), checkRes.Exceptions...), checkRes.LayoutIssues...)
 		resp.ConsoleErrors = append([]string(nil), checkRes.ConsoleErrors...)
 		resp.Width = checkRes.Width
 		if len(checkRes.ScreenshotPNG) > 0 {

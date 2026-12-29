@@ -122,6 +122,7 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 			return
 		}
 		lt.lastBlk = blk
+		lt.state.choices = blk.choices
 		lt.parseDiags = pDiags
 		lt.diags = pDiags
 	}
@@ -325,7 +326,7 @@ func RenderLive(
 			wrap := ui.Column().Key(opts.Key+"-root").Style(
 				s.Width(s.Fill),
 				s.MaxWidth(blockMaxWidth),
-				s.Margin(8, 0),
+				s.Margin(0, 0, theme.Space8, 0),
 				s.Gap(theme.Space10),
 			)
 			wrap.Children(func() {
@@ -349,12 +350,14 @@ func mountLiveChildren(
 ) {
 	sig := lt.kidsSig(parentPath)
 	childRC := &renderCtx{
-		pal:    rc.pal,
-		state:  rc.state,
-		opts:   rc.opts,
-		labels: rc.labels,
-		live:   lt,
-		inCard: rc.inCard,
+		pal:     rc.pal,
+		state:   rc.state,
+		opts:    rc.opts,
+		labels:  rc.labels,
+		live:    lt,
+		inRow:   rc.inRow,
+		inGrid:  rc.inGrid,
+		statFit: rc.statFit,
 	}
 	ui.For(sig.Get, nodeSlot.key, func(slot nodeSlot) {
 		nodeSig := lt.nodeSig(slot.path)
@@ -442,7 +445,8 @@ func equalResolvedNode(a, b *ResolvedNode) bool {
 		a.PartialData != b.PartialData || a.Synthetic != b.Synthetic || a.Error != b.Error {
 		return false
 	}
-	return equalAnyMap(a.Props, b.Props)
+	// 画面在任意时刻按最新变量求值，变量变化未必体现在属性上，因此按指针区分。
+	return a.Figure == b.Figure && equalAnyMap(a.Props, b.Props)
 }
 
 func equalAnyMap(a, b map[string]any) bool {

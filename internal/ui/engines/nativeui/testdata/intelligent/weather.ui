@@ -1,0 +1,8 @@
+<Weather place="杭州" time="14:00" temp={18} feels={16} text="多云" kind="partly" humidity="湿度 72%" wind="东北风 3 级" tip="下午 4 点后有雨，晚上转小。出门带伞，明天会更凉。">
+  <Day label="今天" kind="rain" high={19} low={13} hours={[[8,14,"阴"],[9,15,"阴"],[10,16,"多云"],[11,17,"多云"],[12,18,"多云"],[13,19,"多云"],[14,18,"多云"],[15,17,"阴"],[16,16,"小雨"],[17,15,"大雨"],[18,14,"雷雨"],[19,14,"大雨"],[20,13,"小雨"],[21,13,"多云"],[22,13,"晴"]]} />
+  <Day label="明天" kind="cloudy" high={15} low={9} />
+  <Day label="周四" kind="clear" high={17} low={7} />
+  <Day label="周五" kind="snow" high={3} low={-2} />
+  <Day label="周六" kind="fog" high={9} low={4} />
+  <Day label="周日" kind="wind" high={11} low={3} />
+</Weather>

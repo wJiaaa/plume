@@ -18,6 +18,8 @@ type evalContext struct {
 	calcNames      map[string]bool // 按变量名去重统计 <Calc> 声明，避免 <Each> 循环行重复计数
 	chartNames     map[string]bool // 记录已求值的命名图表，仅补进按钮 CalcScope，不写入表单值
 	selectedPoints map[string]int
+	timed          []timedCalc    // 用到时间 t 的派生值，播放时逐帧重算
+	defined        map[string]any // 本遍求出的派生值与图表，供写在它们前面的组件在下一遍引用
 }
 
 // ResolveAndValidate 解析源码并基于当前表单值完成严格安全求值、Each/If 展开与门限全量校验；
@@ -50,7 +52,7 @@ func mergeScopes(maps ...map[string]any) map[string]any {
 
 func resolveStrictBlock(blk *Block, values map[string]any) ([]*ResolvedNode, error) {
 	ec := &evalContext{
-		budget:     newEvalBudget(MaxEvalSteps),
+		budget:     newChoiceBudget(collectChoiceOptions(blk.Roots)),
 		values:     values,
 		defaults:   map[string]any{},
 		chartNames: map[string]bool{},
@@ -84,9 +86,11 @@ func ResolveBlockLenientSelected(blk *Block, values map[string]any, selected map
 	stateVars := map[string]bool{}
 	var roots []*ResolvedNode
 	var diags []Diagnostic
-	for pass := 0; pass < 2; pass++ {
+	var forward map[string]any
+	missing := map[string]bool{}
+	for pass := range maxResolvePasses {
 		ec := &evalContext{
-			budget:         newEvalBudget(MaxEvalSteps),
+			budget:         newChoiceBudget(blk.choices),
 			lenient:        true,
 			open:           open,
 			defaults:       defaults,
@@ -95,8 +99,9 @@ func ResolveBlockLenientSelected(blk *Block, values map[string]any, selected map
 			calcNames:      map[string]bool{},
 			chartNames:     map[string]bool{},
 			selectedPoints: selected,
+			defined:        map[string]any{},
 		}
-		scope := mergeScopes(blk.Data, defaults, values)
+		scope := mergeScopes(blk.Data, forward, defaults, values)
 		nodeCount := 0
 		r, err := ec.expandNodes(blk.Roots, scope, blk.Data, nil, nil, &nodeCount, 0, "", "")
 		if err != nil {
@@ -107,11 +112,19 @@ func ResolveBlockLenientSelected(blk *Block, values map[string]any, selected map
 		}
 		roots = r
 		diags = ec.diags
-		if !ec.addedDef || ec.budget.exhausted() {
+		later := ec.forwardValues(forward)
+		settled := equalAnyMap(later, forward)
+		missing, forward = ec.budget.missing, later
+		if ec.budget.exhausted() || (settled && (pass > 0 || !ec.addedDef)) {
 			break
 		}
 	}
-	return roots, defaults, diags, nil
+	if !open {
+		diags = append(diags, missingNameDiagnostics(missing, forward)...)
+		diags = append(diags, contentDiagnostics(roots, defaults)...)
+	}
+	countChecks(roots, values)
+	return groupStats(roots), defaults, diags, nil
 }
 
 func checkStateVarLimit(defaults, values map[string]any, calcNames map[string]bool) error {
@@ -172,6 +185,10 @@ func (ec *evalContext) recordDefault(name string, val any) {
 
 func (ec *evalContext) evalBound(tag, key string, pv PropValue, scope map[string]any) (val any, soft, fatal error) {
 	val, err := evalPropValueWithBudget(pv, scope, ec.budget, ec.lenient && ec.open)
+	if ec.budget.tooBig != "" {
+		ec.recordDiag("too_big", fmt.Sprintf("too_big: %s on <%s %s> is too large to compute; the formula feeding it is wrong", ec.budget.tooBig, tag, truncateErrSnippet(key)))
+		ec.budget.tooBig = ""
+	}
 	if err == nil {
 		err = checkValueSize(val, ec.budget)
 	}
@@ -271,7 +288,15 @@ func (ec *evalContext) expandNodes(
 				}
 				ec.chartNames[name] = true
 				scope[name] = buildChartRef(rn.Props, rn.Path, ec.selectedPoints)
+				ec.define(name, scope[name])
 			}
+		}
+		if n.Type == CompFigure {
+			if err := ec.resolveFigure(n, rn, scope); err != nil {
+				return nil, err
+			}
+			out = append(out, rn)
+			continue
 		}
 		if len(n.Children) > 0 {
 			kids, err := ec.expandNodes(n.Children, scope, dataScope, localScope, calcScope, count, depth+1, nodePath, eachPath)
@@ -286,7 +311,10 @@ func (ec *evalContext) expandNodes(
 }
 
 func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, calcScope map[string]any, nodePath, eachPath string) (*ResolvedNode, error) {
-	txt, err := interpolateWithBudget(n.Text, scope, ec.budget, ec.lenient && ec.open)
+	txt, err := ec.fillFormula(n.Type, n.Text, scope), error(nil)
+	if !literalText(n.Type, "text") {
+		txt, err = interpolateWithBudget(ec.conditionalText(n.Text, scope), scope, ec.budget, ec.lenient && ec.open)
+	}
 	nodeErr := ""
 	if err != nil {
 		if !ec.lenient || isFatalEvalError(err) {
@@ -338,6 +366,10 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 			rn.Props[k] = raw
 			continue
 		}
+		if src, ok := sourceProp(n.Type, k, pv); ok {
+			rn.Props[k] = ec.fillFormula(n.Type, src, scope)
+			continue
+		}
 		val, soft, fatal := ec.evalBound(n.Type, k, pv, scope)
 		if fatal != nil {
 			return nil, fatal
@@ -349,9 +381,33 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 			}
 			continue
 		}
+		if n.Type == CompTable && (k == "rows" || k == "columns") {
+			val = ec.fillCells(val, scope)
+		}
 		rn.Props[k] = val
 	}
 	return rn, nil
+}
+
+// conditionalText 处理整段写成 If(条件, 甲, 乙) 的文字，返回选中的那一句。
+func (ec *evalContext) conditionalText(text string, scope map[string]any) string {
+	call := strings.TrimSpace(text)
+	if !strings.HasPrefix(call, "If(") && !strings.HasPrefix(call, "IF(") || !strings.HasSuffix(call, ")") {
+		return text
+	}
+	if v, err := evalExprWithBudget(call, scope, ec.budget, 0); err == nil {
+		return formatAny(v)
+	}
+	return text
+}
+
+// sourceProp 返回不参与插值、按原文保留的属性：题干与公式里的花括号，以及曲线随 x 变化的函数式。
+func sourceProp(typ, key string, pv PropValue) (string, bool) {
+	if pv.IsEx {
+		return pv.Expr, typ == CompCurve && key == "fn"
+	}
+	text, ok := pv.Raw.(string)
+	return text, ok && literalText(typ, key)
 }
 
 func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
@@ -391,6 +447,7 @@ func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (m
 		if isForbiddenPropName(k) {
 			return calcScope, fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
 		}
+		ec.noteTimed(k, n.Props[k], scope)
 		val, soft, fatal := ec.evalBound(CompCalc, k, n.Props[k], scope)
 		if fatal != nil {
 			return calcScope, fatal
@@ -404,6 +461,7 @@ func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (m
 		ec.calcNames[k] = true
 		calcScope[k] = val
 		scope[k] = val
+		ec.define(k, val)
 	}
 	return calcScope, checkStateVarLimit(ec.defaults, ec.values, ec.calcNames)
 }
@@ -427,8 +485,7 @@ func (ec *evalContext) collectControlDefault(rn *ResolvedNode) {
 		if step <= 0 {
 			step = 1
 		}
-		def := propFloat(rn.Props, minV, "default", "value")
-		ec.recordDefault(name, clampStep(def, minV, maxV, step))
+		ec.recordDefault(name, sliderStart(rn.Props, minV, maxV, step))
 	case CompInput:
 		ec.recordDefault(name, propString(rn.Props, "default", "value"))
 	case CompSelect:

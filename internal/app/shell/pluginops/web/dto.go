@@ -74,6 +74,10 @@ func toAPIPreviewArtifactWithHost(svc *deskweb.Service, snap deskweb.PreviewSnap
 	if svc != nil && svc.PreviewHost() != nil {
 		art.InPanel = svc.PreviewHost().IsMovedToPanel(snap.ID)
 		art.TweakDirty = svc.PreviewHost().TweakDirty(snap.ID)
+		// 网页自己量到的高度最准，优先于创建时记下的高度。
+		if fit := svc.PreviewHost().PageHeight(snap.ID); fit > 0 {
+			art.Height = fit
+		}
 	}
 	return art
 }

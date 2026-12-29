@@ -1,4 +1,4 @@
-// dsl_funcs.go 实现表达式步数预算、白名单纯函数（range/avg/floor/ceil/pow/num/round/min/max/sum/len/abs/upper/lower）、
+// dsl_funcs.go 实现表达式步数预算、白名单纯函数（range/avg/floor/ceil/pow/num/round/min/max/sum/len/abs/upper/lower/三角与对数）、
 // 千分位数字格式化与通用引号/平衡括号扫描器。
 package nativeui
 
@@ -10,8 +10,12 @@ import (
 )
 
 type evalBudget struct {
-	steps int
-	limit int
+	steps   int
+	limit   int
+	choices map[string][]string // 单选控件名 → 选项值；比较时把字母答案还原为选项原文
+	exact   bool                // 画图取样时保留除零与越界结果，使曲线在间断点断开
+	missing map[string]bool     // 求值时没有找到的变量名
+	tooBig  string              // 结果大到算不出来的那一步
 }
 
 func newEvalBudget(limit int) *evalBudget {
@@ -48,6 +52,7 @@ const (
 	maxDiagnostics     = 200
 	maxIdentBytes      = 128
 	maxAttrIdentBytes  = 64
+	maxSkippedChars    = 6 // 一个标签里跳过这么多字符，说明引号没配对，内容已经丢了
 	maxErrSnippetBytes = 40
 )
 
@@ -73,6 +78,21 @@ func truncateErrSnippet(s string) string {
 	return s[:cut] + "..."
 }
 
+func (e *exprParser) readIdent() string {
+	start := e.pos
+	e.pos = wordEnd(e.src, start, min(len(e.src), start+maxIdentBytes), true)
+	return e.src[start:e.pos]
+}
+
+func (e *exprParser) readSimpleIdent() string {
+	start := e.pos
+	if start < len(e.src) && e.src[start] >= '0' && e.src[start] <= '9' {
+		return ""
+	}
+	e.pos = wordEnd(e.src, start, len(e.src), false)
+	return e.src[start:e.pos]
+}
+
 func scanQuoted(src string, pos int, quote byte) (string, int, error) {
 	pos++
 	var b strings.Builder
@@ -88,6 +108,10 @@ func scanQuoted(src string, pos int, quote byte) (string, int, error) {
 			case 't':
 				b.WriteByte('\t')
 			default:
+				// 未知字母转义保留反斜杠，使 "\\sin" 这类公式写法不丢符号。
+				if isASCIIAlpha(esc) {
+					b.WriteByte('\\')
+				}
 				b.WriteByte(esc)
 			}
 			continue
@@ -187,6 +211,8 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 		a0 = args[0]
 	}
 	switch fn {
+	case "if", "If", "IF":
+		return pickByCondition(args, budget)
 	case "len":
 		if len(args) != 1 {
 			return 0.0, nil
@@ -323,11 +349,7 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		res := math.Pow(x, y)
-		if math.IsNaN(res) || math.IsInf(res, 0) {
-			return 0.0, nil
-		}
-		return res, nil
+		return budget.power(x, y), nil
 	case "num":
 		v, err := toFloatWithBudget(a0, budget)
 		if err != nil {
@@ -363,9 +385,56 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 		}
 		return strings.ToLower(s), nil
 	default:
-		return nil, fmt.Errorf("forbidden_call: function %q is not allowed", fn)
+		unary, ok := mathFuncs[fn]
+		if !ok {
+			return nil, fmt.Errorf("forbidden_call: function %q is not allowed", fn)
+		}
+		v, err := toFloatWithBudget(a0, budget)
+		return unary(v), err
 	}
 }
+
+// pickByCondition 是表格软件式的条件：If(条件, 成立时, 不成立时)。
+func pickByCondition(args []any, budget *evalBudget) (any, error) {
+	args = append(args, nil, nil, nil)
+	ok, err := isTruthyWithBudget(args[0], budget)
+	if err != nil || ok {
+		return args[1], err
+	}
+	return args[2], nil
+}
+
+func (b *evalBudget) power(x, y float64) float64 {
+	res := math.Pow(x, y)
+	if b.exact || !math.IsNaN(res) && !math.IsInf(res, 0) {
+		return res
+	}
+	if x != 0 && math.IsInf(res, 0) {
+		b.tooBig = fmt.Sprintf("pow(%.6g, %.6g)", x, y)
+	}
+	return 0
+}
+
+// mathFuncs 为单参数数学函数白名单，三角函数按弧度计算；定义域外返回 NaN，曲线在该处断开。
+var mathFuncs = map[string]func(float64) float64{
+	"sin": math.Sin, "cos": math.Cos, "tan": math.Tan,
+	"asin": math.Asin, "acos": math.Acos, "atan": math.Atan,
+	"sqrt": math.Sqrt, "exp": math.Exp, "ln": math.Log, "log": math.Log, "log10": math.Log10, "log2": math.Log2,
+	"rad": func(v float64) float64 { return v * math.Pi / 180 },
+	"deg": func(v float64) float64 { return v * 180 / math.Pi },
+	"sign": func(v float64) float64 {
+		switch {
+		case v > 0:
+			return 1
+		case v < 0:
+			return -1
+		}
+		return 0
+	},
+}
+
+// mathConstants 为表达式可直接引用的数学常量，同名变量优先。
+var mathConstants = map[string]float64{"pi": math.Pi, "PI": math.Pi}
 
 func clampDigits(v float64) int {
 	if math.IsNaN(v) || v <= 0 {
@@ -512,6 +581,9 @@ func evalBinaryNum(left, right any, op byte, budget *evalBudget) (float64, error
 	case '*':
 		return a * b, nil
 	case '/':
+		if b == 0 && budget.exact {
+			return math.NaN(), nil
+		}
 		if b == 0 {
 			return 0, nil
 		}

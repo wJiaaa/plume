@@ -50,6 +50,7 @@ import (
 	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -843,7 +844,7 @@ func TestBuiltinViewsPerfT10(t *testing.T) {
 		{"toolcards_1000_single_update", benchToolcards1000SingleUpdate},
 		{"subsession_streaming_update", benchSubsessionStreamingUpdate},
 		{"browser_url_edit_bg_nav", benchBrowserURLEditBgNav},
-		{"preview_tweak_slider", benchPreviewTweakSlider},
+		{"intelligent_figure_drag", benchIntelligentFigureDrag},
 		{"menu_panel_session_hot_disable", benchMenuPanelSessionHotDisable},
 	}
 
@@ -1687,80 +1688,36 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 	return rep
 }
 
-// 场景 8：Preview 滑条连续拖拽调参（常规 5–10s ≥ 600 帧 × 3 轮）。
-func benchPreviewTweakSlider(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
+// 场景 8：智能界面拖动滑杆、曲线与读数实时重画（常规 5–10s ≥ 600 帧 × 3 轮）。
+func benchIntelligentFigureDrag(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	rpc := &perfRPCCounter{}
-	snapID := "snap-perf-slider"
-	schema := &pluginapi.PreviewTweakSchema{
-		Groups: []pluginapi.PreviewTweakGroup{{
-			ID:    "layout",
-			Title: "布局调参",
-			Controls: []pluginapi.PreviewTweakControl{
-				{Key: "radius", Label: "圆角半径", Type: "slider", Value: 12.0, Min: 0, Max: 100, Step: 1},
-				{Key: "spacing", Label: "元素间距", Type: "slider", Value: 16.0, Min: 4, Max: 64, Step: 1},
-				{Key: "grid", Label: "显示网格", Type: "toggle", Value: true},
-			},
-		}},
-	}
-	stateResp, _ := json.Marshal(pluginapi.WebSurfaceStateResponse{
-		Mode:      "preview",
-		MountSeq:  1,
-		ActiveID:  snapID,
-		TweakOpen: true,
-		Artifacts: []pluginapi.PreviewArtifactView{{
-			SnapshotID: snapID,
-			SessionID:  "sess-preview-perf",
-			Title:      "Preview Slider Bench",
-			Height:     420,
-			Published:  true,
-			InPanel:    true,
-			Tweak:      schema,
-		}},
-	})
-	var tweakRPCs atomic.Int64
-
-	v := pluginsurface.View{
-		PluginID:  webpreview.PluginID,
-		SlotID:    webpreview.PanelSlotID,
-		SurfaceID: "ext:plume.preview:preview-panel",
-		SessionID: "sess-preview-perf",
-		TabID:     2,
-		MountSeq:  1,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			// Preview 调参由 80ms 防抖异步合并发送（并非拖拽帧同步阻塞 IPC）。
-			isSync := method != pluginapi.WebSurfaceRPCTweaks
-			if method == pluginapi.WebSurfaceRPCTweaks {
-				tweakRPCs.Add(1)
-			}
-			resp := json.RawMessage(`{"ok":true}`)
-			if method == pluginapi.WebSurfaceRPCState {
-				resp = stateResp
-			}
-			rpc.recordCall(len(args), len(resp), isSync)
-			if done != nil {
-				done(resp, nil)
-			}
-		},
-		Subscribe: func(func(string, json.RawMessage)) func() { return func() {} },
-	}
-	deps := viewspreview.Deps{
-		BuildViewport: func(resID string) {
-			ui.Box().Key("perf-preview-vp-"+resID).Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
-		},
-		WebViewAvailable: func() bool { return true },
-		HasLiveHandle:    func(string) bool { return true },
-		Focused:          func() bool { return true },
-	}
-
+	const src = `<State a={35} />
+<Calc c={cos(rad(a))} s={sin(rad(a))} />
+<Row gap={16}>
+  <Figure label="单位圆" width={240} height={240} x={[-1.3,1.3]} y={[-1.3,1.3]}>
+    <Circle r={1} color="gray" /><Arc r={0.26} from={0} to={a} color="purple" fill={true} />
+    <Line from={[c,0]} to={[c,s]} color="blue" width={3} label="sin" /><Point at={[c,s]} dragAngle="a" color="ink" />
+  </Figure>
+  <Figure label="曲线" height={240} x={[0,6.2832]} y={[-1.3,1.3]} axes={true} grid={true}>
+    <Curve fn="sin(x)" color="blue" /><Curve fn="cos(x)" color="orange" /><Point at={[rad(a), s]} color="blue" />
+  </Figure>
+</Row>
+<Slider name="a" label="角度" min={0} max={360} step={1} unit="°" />
+<Stat label="sin" value={num(s, 3)} />`
+	state := nativeui.NewBlockState()
+	var saves int
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	palSig := ui.NewSignal(pal)
-
 	tt := ui.NewTester(func() {
 		layout.BindWindowScrollClaim(ui.Current())
 		theme.Bind(palSig)
-		viewspreview.BuildPanel(v, deps)
-	}, 620, 720)
+		ui.Box().Style(s.Padding(16)).Children(func() {
+			nativeui.RenderLive(func() string { return src }, nil, state, nativeui.RenderOptions{
+				Key: "perf-figure", Interactive: func() bool { return true }, OnStateChange: func(json.RawMessage) { saves++ },
+			})
+		})
+	}, 760, 560)
 	t.Cleanup(func() {
 		assertTesterDiagnosticsClean(t, tt)
 		tt.Close()
@@ -1769,19 +1726,21 @@ func benchPreviewTweakSlider(t *testing.T, cfg perfBenchConfig) perfScenarioRepo
 	tt.Frame()
 	tt.Frame()
 
-	sliderRect, ok := tt.Find("圆角半径")
-	if !ok {
-		t.Fatalf("未找到 Preview 滑条控件「圆角半径」，texts=%v", tt.Texts())
+	slider, ok := tt.AccessByRole(ui.RoleSlider, "")
+	if !ok || slider.Bounds.W < 100 {
+		t.Fatalf("未找到角度滑杆：ok=%v info=%+v texts=%v", ok, slider, tt.Texts())
 	}
+	track := slider.Bounds
 	var dragOps int
-	const previewCycleLen = 30
+	seen := map[any]bool{}
+	const cycleLen = 30
 	return runPerfScenario(t, cfg, perfScenarioSpec{
-		name:            "preview_tweak_slider",
+		name:            "intelligent_figure_drag",
 		category:        "regular_5_10s",
 		heavy:           false,
-		sanityMinFrames: previewCycleLen,
-		cycleLen:        previewCycleLen,
-		baselineNote:    "V22 Preview 参数栏滑条连续拖拽（20 帧拖拽零同步 IPC + 10 帧松手 160ms > 80ms 异步防抖合批）",
+		sanityMinFrames: cycleLen,
+		cycleLen:        cycleLen,
+		baselineNote:    "智能界面滑杆连续拖动（20 帧拖动，两张图、曲线与读数同帧重画，零同步 IPC + 10 帧松手稳定）",
 		rpc:             rpc,
 		frameCount:      func() int { return tt.Stats().Frames },
 		warmup: func(n int) {
@@ -1794,34 +1753,27 @@ func benchPreviewTweakSlider(t *testing.T, cfg perfBenchConfig) perfScenarioRepo
 		},
 		stepFrame: func(frameIdx int) (string, bool, bool) {
 			rpc.setLocalPhase(true)
-			slot := frameIdx % previewCycleLen
-			if slot < 20 {
-				frac := float32(slot) / 19.0
-				if (frameIdx/previewCycleLen)%2 == 1 {
-					frac = 1.0 - frac
-				}
-				// 滑条轨道紧邻左侧 112px 标签 + 8px 间距，宽度 148px；Drag 内部已执行单次 Frame()。
-				trackLeft := sliderRect.X + sliderRect.W + 16
-				trackRight := trackLeft + 128
-				fromPt := ui.Point{X: trackLeft + 8, Y: sliderRect.Y + sliderRect.H/2}
-				toPt := ui.Point{X: trackLeft + (trackRight-trackLeft)*frac, Y: sliderRect.Y + sliderRect.H/2}
-				tt.Drag(fromPt, toPt)
-				dragOps++
-				return "preview_slider_drag", true, true
+			slot := frameIdx % cycleLen
+			if slot >= 20 {
+				tt.Frame()
+				return "figure_settle", true, false
 			}
-			// 后 10 帧（10×16ms = 160ms > 80ms）作为松手稳定期，让防抖定时器合批下发 1 次异步 web_surface.tweaks。
-			tt.Frame()
-			return "preview_slider_debounce_settle", true, false
+			frac := float32(slot) / 19.0
+			if (frameIdx/cycleLen)%2 == 1 {
+				frac = 1.0 - frac
+			}
+			y := track.Y + track.H/2
+			tt.Drag(ui.Point{X: track.X + 8, Y: y}, ui.Point{X: track.X + 8 + (track.W-16)*frac, Y: y})
+			dragOps++
+			seen[state.Value("a")] = true
+			return "figure_drag", true, true
 		},
 		verifyWork: func() map[string]any {
-			return map[string]any{
-				"drag_frames":      dragOps,
-				"debounced_tweaks": tweakRPCs.Load(),
-			}
+			return map[string]any{"drag_frames": dragOps, "distinct_values": len(seen), "saves": saves}
 		},
 		assertEffectiveW: func(t *testing.T) {
-			if dragOps <= 0 || tweakRPCs.Load() <= 0 {
-				t.Errorf("preview_tweak_slider 实效负载异常：dragOps=%d debouncedTweaks=%d", dragOps, tweakRPCs.Load())
+			if dragOps <= 0 || len(seen) < 10 || saves <= 0 {
+				t.Errorf("intelligent_figure_drag 实效负载异常：dragOps=%d values=%d saves=%d", dragOps, len(seen), saves)
 			}
 		},
 	})

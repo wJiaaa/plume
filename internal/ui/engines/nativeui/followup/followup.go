@@ -1,27 +1,28 @@
-// followup.go 实现助手轮末最后一行 :followup[…] 建议指令的提取与正文隐藏剥离（安全跳过未闭合代码块）。
-package nativeui
+// Package followup 实现助手轮末最后一行 :followup[…] 建议指令的提取与正文隐藏剥离（安全跳过未闭合代码块），
+// 并提供围栏闭合行判断。
+package followup
 
 import "strings"
 
 const (
-	followupPrefix = ":followup["
-	maxFollowupLen = 280
+	directivePrefix = ":followup["
+	maxSuggestion   = 280
 )
 
-// ExtractFollowup 解析助手回复正文末尾最后一条非空行中的 :followup[建议内容]。
+// Extract 解析助手回复正文末尾最后一条非空行中的 :followup[建议内容]。
 // 仅当该行位于顶层正文（不在未闭合围栏代码块内）、以 :followup[ 开头且以 ] 结尾、内容非空且不含换行控制符时生效；
 // 返回剥离该行后的可见正文 stripped、建议文本 suggestion 以及是否命中 ok。
-func ExtractFollowup(text string) (stripped string, suggestion string, ok bool) {
+func Extract(text string) (stripped string, suggestion string, ok bool) {
 	start, end, found := lastNonEmptyLine(text)
 	if !found {
 		return text, "", false
 	}
 	lastLine := strings.TrimSpace(text[start:end])
-	if !strings.HasPrefix(lastLine, followupPrefix) || !strings.HasSuffix(lastLine, "]") {
+	if !strings.HasPrefix(lastLine, directivePrefix) || !strings.HasSuffix(lastLine, "]") {
 		return text, "", false
 	}
-	inner := strings.TrimSpace(lastLine[len(followupPrefix) : len(lastLine)-1])
-	if inner == "" || len([]rune(inner)) > maxFollowupLen {
+	inner := strings.TrimSpace(lastLine[len(directivePrefix) : len(lastLine)-1])
+	if inner == "" || len([]rune(inner)) > maxSuggestion {
 		return text, "", false
 	}
 	// 防止同一行夹带多个嵌套指令或控制字符
@@ -35,17 +36,17 @@ func ExtractFollowup(text string) (stripped string, suggestion string, ok bool) 
 	return stripPrecedingBlankLines(text, start), inner, true
 }
 
-// StripFollowup 仅返回剥离末尾 :followup[…] 后的正文（供渲染与复制共用）。
-func StripFollowup(text string) string {
-	clean, _, ok := ExtractFollowup(text)
+// Strip 仅返回剥离末尾 :followup[…] 后的正文（供渲染与复制共用）。
+func Strip(text string) string {
+	clean, _, ok := Extract(text)
 	if !ok {
 		return text
 	}
 	return clean
 }
 
-// StripStreamingFollowup 在流式输出期间提前隐藏末尾正在写入中的 :followup[ 行，防止最后一行闪现原始语法。
-func StripStreamingFollowup(text string) string {
+// StripStreaming 在流式输出期间提前隐藏末尾正在写入中的 :followup[ 行，防止最后一行闪现原始语法。
+func StripStreaming(text string) string {
 	start, end, found := lastNonEmptyLine(text)
 	if !found {
 		return text
@@ -55,8 +56,8 @@ func StripStreamingFollowup(text string) string {
 	if trimmed == "" || trimmed[0] != ':' {
 		return text
 	}
-	isFull := strings.HasPrefix(trimmed, followupPrefix)
-	isPartial := !isFull && len(trimmed) >= 3 && strings.HasPrefix(followupPrefix, trimmed)
+	isFull := strings.HasPrefix(trimmed, directivePrefix)
+	isPartial := !isFull && len(trimmed) >= 3 && strings.HasPrefix(directivePrefix, trimmed)
 	if !isFull && !isPartial {
 		return text
 	}
@@ -124,9 +125,22 @@ func prefixInsideFence(prefix string) bool {
 				}
 				inFence, fenceChar, fenceLen = true, ch, n
 			}
-		} else if isClosingFence(t, fenceChar, fenceLen) {
+		} else if IsClosingFence(t, fenceChar, fenceLen) {
 			inFence = false
 		}
 	}
 	return inFence
+}
+
+// IsClosingFence 判断去空白后的行是否为闭合围栏：全部由同一围栏字符组成且长度不短于开始围栏。
+func IsClosingFence(trimmed string, ch byte, minLen int) bool {
+	if len(trimmed) < minLen {
+		return false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] != ch {
+			return false
+		}
+	}
+	return true
 }

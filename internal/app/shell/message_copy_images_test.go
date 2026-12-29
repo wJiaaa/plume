@@ -2,6 +2,7 @@ package shell
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -13,7 +14,9 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	deskweb "plume/internal/app/desktop/bridge/web"
 	deskmedia "plume/internal/app/desktop/media"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
@@ -324,4 +327,61 @@ func TestMessageCopyPureSingleAndMultiImages(t *testing.T) {
 		t.Fatalf("纯多图贴回输入框应完整还原 2 张图片，got=%+v", h.app.Composer.Attachments)
 	}
 	assertNoReactiveIssues(t, h.tester)
+}
+
+// 回答里展示过网页时，复制得到的是截图加文字，不会只剩结尾那句话。
+func TestReplyCopyCarriesShownPages(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	h := newHarness(t)
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return staticEchoModel{reply: "三个方向都能点开看。"} }
+	h.settle()
+	h.app.turns.SubmitComposer("设计首页", false, func(string) {})
+	h.applyUntil("等待回合完成", func() bool {
+		v := h.app.CurrentView()
+		return v != nil && v.Id != "" && v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[1].Done
+	})
+	view := h.app.CurrentView()
+	svc := h.app.web.EnsureService()
+	if svc == nil {
+		t.Fatal("网页服务不可用")
+	}
+	if _, err := svc.PreviewStore().Upsert(deskweb.PreviewSnapshot{ID: "snap-1", SessionID: view.Id, Title: "首页", SourceKind: deskweb.SourceHTML, HTML: "<p>好</p>", Text: "早上七点，先喝一杯。"}); err != nil {
+		t.Fatal(err)
+	}
+	shot := makeSolidColorPNG(t, color.RGBA{R: 40, G: 90, B: 200, A: 255})
+	ref, err := sessionops.PluginMediaStore{DataDir: h.app.DataDir, Store: h.app.RT.Data.Store}.Save(t.Context(), view.Id, "image/png", shot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	details, _ := json.Marshal(map[string]any{"snapshotId": "snap-1", "title": "首页", "published": true, "screenshotRef": ref})
+	step := &state.ChatMessage{Id: view.Messages[1].Id + 1000, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "t1", Name: "preview", Done: true, Details: details}}}
+	view.Messages = slices.Insert(view.Messages, 1, step)
+	h.notifyAll()
+	h.settle()
+
+	label, copied := locales.In("zh-Hans").CommonCopy(), false
+	for _, box := range h.tester.AccessAll() {
+		if box.Name != label || box.Role != ui.RoleButton {
+			continue
+		}
+		h.tester.ClickAt(ui.Point{X: box.Bounds.X + box.Bounds.W/2, Y: box.Bounds.Y + box.Bounds.H/2})
+		h.settle()
+		if strings.Contains(h.tester.Clipboard(), "三个方向都能点开看。") {
+			copied = true
+			break
+		}
+	}
+	if !copied {
+		t.Fatalf("没有找到回答的复制按钮，texts=%q", h.tester.Texts())
+	}
+	if got := h.tester.Clipboard(); got != "**首页**\n\n早上七点，先喝一杯。\n\n三个方向都能点开看。" {
+		t.Fatalf("复制的文字不对：%q", got)
+	}
+	data, err := h.tester.ClipboardData().Read(transfer.HTML)
+	if err != nil || !strings.Contains(string(data), "data:image/png;base64,") {
+		t.Fatalf("富文本里应带上截图：%v %.200s", err, data)
+	}
 }

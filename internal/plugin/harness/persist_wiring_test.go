@@ -312,3 +312,24 @@ func TestHarnessPersistenceFailuresAreLoggedAndDeduplicated(t *testing.T) {
 		t.Fatalf("expected context estimate persistence failure log, got:\n%s", out)
 	}
 }
+
+func TestStreamStepFencesBareUIBlocks(t *testing.T) {
+	store, _ := openStore(t)
+	reg := agent.NewRegistry()
+	reg.RegisterHook(agent.NewNativeUIHook(agent.NewNativeUIDiagnostics(), nil, nil))
+	h := NewDefaultHarness(agent.NewKernel(store, reg))
+	const raw, want = "看图：\n<Weather place=\"上海\">\n</Weather>\n再见", "看图：\n```ui\n<Weather place=\"上海\">\n</Weather>\n```\n再见"
+	model := &richFakeModel{
+		fn: func(_ context.Context, _ []llm.Message, _ llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
+			for _, r := range raw {
+				cb.OnText(string(r))
+			}
+			return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: raw}}, StopReason: llm.StopDone}, nil
+		},
+	}
+	var shown strings.Builder
+	res := h.streamStep(context.Background(), model, "fence", session.DraftHead{}, 1, nil, llm.StreamOptions{}, agent.TurnCallbacks{OnText: func(d string) { shown.WriteString(d) }})
+	if shown.String() != want || res.reply.Text() != want {
+		t.Fatalf("显示与存盘都应补上围栏：\n显示 %q\n存盘 %q", shown.String(), res.reply.Text())
+	}
+}

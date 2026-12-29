@@ -4,7 +4,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"runtime"
@@ -13,6 +12,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"plume/internal/app/desktop/bridge/web/pagekit"
 )
 
 const (
@@ -21,6 +22,9 @@ const (
 	previewCheckWinCaptureTimeout = 2 * time.Second
 	previewSliceCaptureTimeout    = 5 * time.Second
 	previewEvictCaptureTimeout    = 2 * time.Second
+	previewCheckSettle            = 180 * time.Millisecond
+
+	previewMeasureJS = "window.__plumeMeasure ? window.__plumeMeasure() : ''"
 )
 
 type boundPreviewPage struct {
@@ -48,6 +52,7 @@ type previewCardRuntime struct {
 	tweakValues       map[string]any
 	tweakDirty        bool
 	lastErr           string
+	pageHeight        int // 网页在正文中自报的内容高度，0 表示还没量到
 }
 
 func (rt *previewCardRuntime) slot(isPanel bool) *previewSlot {
@@ -366,25 +371,25 @@ func (h *PreviewHost) CreateOrUpdate(ctx context.Context, lease Lease, req Previ
 	if err != nil {
 		return PreviewSnapshot{}, nil, err
 	}
-	if req.Check {
-		snap.Published = false
-		savedPre, uErr := h.svc.previewStore.Upsert(snap)
-		if uErr != nil {
-			return PreviewSnapshot{}, nil, uErr
-		}
-		res, cErr := h.Check(ctx, lease, savedPre)
-		if cErr != nil {
-			return PreviewSnapshot{}, nil, cErr
-		}
-		saved, sErr := h.svc.previewStore.RecordCheckResult(savedPre.ID, res.OK(), res.AllErrors(), res.Height)
-		return saved, &res, sErr
+	// 不论模型有没有要求检查，都先在看不见的窗口里按正文宽度画一遍；有毛病就退回给模型，不展示给用户。
+	snap.Published = false
+	savedPre, err := h.svc.previewStore.Upsert(snap)
+	if err != nil {
+		return PreviewSnapshot{}, nil, err
 	}
-	snap.Published = true
-	saved, err := h.svc.previewStore.Upsert(snap)
-	if err == nil && h.svc.opts.OnPreviewPublished != nil {
-		h.svc.opts.OnPreviewPublished(saved)
+	res, err := h.Check(ctx, lease, savedPre)
+	if err != nil {
+		return PreviewSnapshot{}, nil, err
 	}
-	return saved, nil, err
+	saved, err := h.svc.previewStore.RecordCheckResult(savedPre.ID, res.OK(), res.AllErrors(), res.Height)
+	if err == nil && res.Text != "" {
+		saved, err = h.svc.previewStore.updateSnapshotByID(saved.ID, func(cp *PreviewSnapshot) { cp.Text = res.Text })
+	}
+	if err != nil || req.Check || !res.OK() {
+		return saved, &res, err
+	}
+	saved, _, err = h.publishByID(sid, saved.ID, PreviewCreateRequest{})
+	return saved, &res, err
 }
 
 func (h *PreviewHost) publishByID(sid, id string, req PreviewCreateRequest) (PreviewSnapshot, *PreviewCheckResult, error) {
@@ -510,29 +515,33 @@ func (h *PreviewHost) Check(ctx context.Context, lease Lease, snap PreviewSnapsh
 		return PreviewCheckResult{}, err
 	}
 	if wv == nil {
-		return PreviewCheckResult{Height: max(snap.Height, 320), Width: 640}, nil
+		return PreviewCheckResult{Height: max(snap.Height, 320), Width: pagekit.CheckWidth}, nil
 	}
 	defer h.destroyHandle(wv)
 
-	res := PreviewCheckResult{Height: max(snap.Height, 320), Width: 640}
-	if val, evalErr := wv.EvalContext(ctx, "window.__plumeMeasure ? window.__plumeMeasure() : ''"); evalErr == nil {
-		if raw, ok := val.(string); ok && raw != "" {
-			var m struct {
-				Width         int      `json:"width"`
-				Height        int      `json:"height"`
-				Exceptions    []string `json:"exceptions"`
-				ConsoleErrors []string `json:"consoleErrors"`
+	res := PreviewCheckResult{Height: max(snap.Height, 320), Width: pagekit.CheckWidth}
+	if wv.Page() != nil {
+		// 等脚本把首屏画完再量；看不见的窗口里动画帧不会持续触发，只能按时间等。
+		settle := time.NewTimer(previewCheckSettle)
+		defer settle.Stop()
+		select {
+		case <-ctx.Done():
+			return PreviewCheckResult{}, ctx.Err()
+		case <-settle.C:
+		}
+	}
+	if val, evalErr := wv.EvalContext(ctx, previewMeasureJS); evalErr == nil {
+		if m, ok := pagekit.ParseMeasure(val); ok {
+			if m.Width > 0 {
+				res.Width = m.Width
 			}
-			if json.Unmarshal([]byte(raw), &m) == nil {
-				if m.Width > 0 {
-					res.Width = m.Width
-				}
-				if m.Height > 0 {
-					res.Height = m.Height
-				}
-				res.Exceptions = m.Exceptions
-				res.ConsoleErrors = m.ConsoleErrors
+			if h := max(m.ContentHeight, 0); h > 0 {
+				res.Height = h
+			} else if m.Height > 0 {
+				res.Height = m.Height
 			}
+			res.Exceptions, res.ConsoleErrors = m.Exceptions, m.ConsoleErrors
+			res.LayoutIssues, res.Text = m.LayoutIssues(), m.Text
 		}
 	}
 	capTimeout := previewCheckCaptureTimeout
@@ -544,8 +553,11 @@ func (h *PreviewHost) Check(ctx context.Context, lease Lease, snap PreviewSnapsh
 		capGate = &CaptureGate{}
 	}
 	if shot, cErr := capGate.Run(ctx, capTimeout, wv.CapturePage); cErr == nil && len(shot) > 0 {
-		res.ScreenshotPNG = shot
-		h.StorePoster(snap.ID, shot)
+		res.ScreenshotPNG = pagekit.FlattenPNG(shot, h.theme().Page)
+		h.StorePoster(snap.ID, res.ScreenshotPNG)
+	}
+	if len(res.LayoutIssues) == 0 {
+		res.LayoutIssues = narrowLayoutIssues(ctx, wv)
 	}
 	return res, nil
 }

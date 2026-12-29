@@ -14,6 +14,8 @@ import (
 const (
 	// NativeUIHelpToolName 为向模型按需返回 ```ui 语法手册的只读工具名。
 	NativeUIHelpToolName = "ui_help"
+	// nativeUIPageToolName 是智能界面里画自由页面的工具；与界面块共用同一个开关。
+	nativeUIPageToolName = "preview"
 	// MaxNativeUIDiagnosticsPerSession 限制单会话下轮附带给模型的原生界面块诊断上限。
 	MaxNativeUIDiagnosticsPerSession = 8
 )
@@ -57,8 +59,8 @@ func (*NativeUIHelpTool) Definition() llm.ToolDefinition {
 			"properties": map[string]any{
 				"topic": map[string]any{
 					"type":        "string",
-					"description": "Optional section filter: all, layout, display, data, forms, limits, followup.",
-					"enum":        []string{"all", "layout", "display", "data", "forms", "limits", "followup"},
+					"description": "Optional section filter: all, layout, display, data, forms, quiz, figure, flashcards, diagram, weather, limits, followup.",
+					"enum":        []string{"all", "layout", "display", "data", "forms", "quiz", "figure", "flashcards", "diagram", "weather", "requests", "limits", "followup"},
 				},
 			},
 		},
@@ -103,6 +105,18 @@ func NativeUIHelpDocForTopic(topic string) string {
 		headingPrefix = "## 5."
 	case "followup":
 		headingPrefix = "## 6."
+	case "quiz", "exam":
+		headingPrefix = "## 7."
+	case "figure", "formula", "animation":
+		headingPrefix = "## 8."
+	case "flashcards", "flashcard":
+		headingPrefix = "## 9."
+	case "diagram", "architecture", "flowchart":
+		headingPrefix = "## 10."
+	case "weather":
+		headingPrefix = "## 11."
+	case "requests", "recipes":
+		headingPrefix = "## 12."
 	default:
 		return embeddedNativeUIHelpDoc
 	}

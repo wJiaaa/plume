@@ -71,9 +71,12 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.markdown = chatmd.Host{
 		FileLink: &a.chat.filelink, IsPluginEnabled: a.actions.IsPluginEnabled,
-		MatchCodeBlock:            func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.MatchCodeBlock(req) },
-		BuildCodeBlock:            func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.BuildCodeBlock(req) },
-		DismissChoiceCard:         bind2(s, turnhost.DismissChoiceCard),
+		MatchCodeBlock:    func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.MatchCodeBlock(req) },
+		BuildCodeBlock:    func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.BuildCodeBlock(req) },
+		DismissChoiceCard: bind2(s, turnhost.DismissChoiceCard),
+		OpenBlockInPanel: func(sid, blockID, title string, build func()) {
+			panelpreview.OpenBlockPreview(s, &a.panels.preview, sid, blockID, title, build)
+		},
 		OpenFilePreviewAtLine:     a.openChatFilePreviewAtLine,
 		OpenFilePreviewAtTime:     a.openChatVideoPreviewAt,
 		VideoThumbState:           bind2R2(s, deskmedia.VideoThumbState),

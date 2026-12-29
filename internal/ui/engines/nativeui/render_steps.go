@@ -27,15 +27,7 @@ func checkIsChecked(st *BlockState, name string, hasVal bool, valStr string) boo
 	if st == nil || name == "" {
 		return false
 	}
-	if !hasVal {
-		return toBool(st.Value(name))
-	}
-	for _, it := range toSlice(st.Value(name)) {
-		if formatAny(it) == valStr {
-			return true
-		}
-	}
-	return false
+	return checkValueOn(st.Value(name), hasVal, valStr)
 }
 
 func toggleArrayValue(st *BlockState, name, valStr string) bool {
@@ -184,11 +176,11 @@ func (r *renderCtx) renderCheck(n *ResolvedNode) {
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:        key,
 				Label:      lblFn,
-				Tone:       primitive.ToneGhost,
+				Tone:       primitive.ToneBare,
 				Radius:     primitive.RadiusBtn,
-				MinHeight:  36,
+				MinHeight:  26,
 				FillWidth:  true,
-				Padding:    s.Padding(theme.Space6, theme.Space8),
+				Padding:    s.Padding(3, 0),
 				Gap:        theme.Space10,
 				Align:      s.Center,
 				Justify:    s.Start,
@@ -303,6 +295,17 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 		return false
 	}
 
+	// 时间一列按最长的一条留宽度，「09:30-11:30」不折行。
+	timeWidthFn := func() float32 {
+		wide := float32(52)
+		for _, sl := range stepSlotsFn() {
+			if st := readStepByPath(sl.path); st != nil {
+				wide = max(wide, timeTextWidth(propString(st.Props, "time")))
+			}
+		}
+		return min(120, wide)
+	}
+
 	wrap := ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(0))
 	r.applyEnter(wrap, n)
 	wrap.Children(func() {
@@ -362,9 +365,9 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 			curSnap := ui.Untrack(dotSnapFn)
 
 			ui.Row().Key(key+"-s-"+sl.path).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Stretch)).Children(func() {
-				ui.Show(func() bool { return !hasCurrentFn() && hasAnyTimeFn() }, func() {
+				ui.Show(hasAnyTimeFn, func() {
 					ui.Text(timeFn).Style(
-						s.Width(52), s.NoShrink(true),
+						s.Width(timeWidthFn), s.NoShrink(true),
 						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
 						s.TextColor(s.Palette.TextMuted),
 						s.Padding(2, 0, 0, 0),
@@ -591,7 +594,7 @@ func (r *renderCtx) renderBorderlessTable(n *ResolvedNode, key string, cols []ta
 		padX = theme.Space6
 	}
 	cellAttrs := func(sc table.TableColumn, cIdx int) []s.Attr {
-		attrs := []s.Attr{s.Grow(1), s.MinWidth(0), s.Align(s.Center)}
+		attrs := []s.Attr{s.Grow(sc.Grow), s.MinWidth(0), s.Align(s.Center)}
 		if gapR := tableColGapAfter(specCols, cIdx); gapR > 0 {
 			attrs = append(attrs, s.Margin(0, gapR, 0, 0))
 		}

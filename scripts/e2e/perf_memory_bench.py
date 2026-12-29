@@ -43,7 +43,7 @@ ALL_T10_SCENARIOS = [
     "pr_diff_200_files_lazy",
     "subsession_streaming_update",
     "browser_url_edit_bg_nav",
-    "preview_tweak_slider",
+    "intelligent_figure_drag",
     "menu_panel_session_hot_disable",
 ]
 
@@ -1334,10 +1334,10 @@ func TestPerfBaselineProbeT10(t *testing.T) {
 		))
 	}
 
-	if want("preview_tweak_slider") {
+	if want("intelligent_figure_drag") {
 		out.Scenarios = append(out.Scenarios, baseMissingScenario(
-			"preview_tweak_slider", "regular_5_10s",
-			fmt.Sprintf("基线 %s 无独立受控原生 views/web/preview 滑条调参面板入口（按 §7.3 缺数据留空为 null，不填 0）", ver),
+			"intelligent_figure_drag", "regular_5_10s",
+			fmt.Sprintf("基线 %s 无内置画图工具与滑杆联动重画（按 §7.3 缺数据留空为 null，不填 0）", ver),
 		))
 	}
 

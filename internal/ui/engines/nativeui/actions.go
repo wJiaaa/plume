@@ -1,9 +1,18 @@
-// actions.go 实现 Button 的本地安全动作脚本解析与原子执行（分号隔开的赋值与 reset()）。
+// actions.go 渲染 Button，并实现它的本地安全动作脚本解析与原子执行（分号隔开的赋值与 reset()）。
 package nativeui
 
 import (
 	"fmt"
+	"maps"
 	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 func cloneScopeMap(src map[string]any) map[string]any {
@@ -60,7 +69,7 @@ func ExecuteAction(
 		nextValues = map[string]any{}
 	}
 	evalScope := buildActionScope(dataScope, st.defaults, nextValues, calcScope, localScope)
-	budget := newEvalBudget(MaxEvalSteps)
+	budget := newChoiceBudget(st.choices)
 	changed := false
 
 	for _, stmt := range stmts {
@@ -290,19 +299,171 @@ func validateActionTarget(target string, defaults, values, calcScope map[string]
 }
 
 func isSimpleActionIdent(s string) bool {
-	if s == "" {
-		return false
+	return s != "" && (s[0] < '0' || s[0] > '9') && wordEnd(s, 0, len(s), false) == len(s)
+}
+
+type btnStyleKey struct {
+	sent    bool
+	primary bool
+}
+
+// renderButton 渲染按钮：do 就地改值，send 把插值后的文字作为用户消息发出，发出后锁定到任一表单值变化为止。
+func (r *renderCtx) renderButton(n *ResolvedNode) {
+	readNode := r.nodeReader(n)
+	lblFn := func() string {
+		cur := readNode()
+		if lbl := propString(cur.Props, "label", "text"); lbl != "" {
+			return lbl
+		}
+		if cur.Text != "" {
+			return cur.Text
+		}
+		return r.labels.Send
 	}
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		isLetter := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
-		isDigit := ch >= '0' && ch <= '9'
-		if i == 0 && !isLetter {
+	initLbl := ui.Untrack(lblFn)
+	initSend := propString(n.Props, "send")
+	key := r.nodeKey(n, "btn")
+	btnID := propString(n.Props, "id", "name")
+	if btnID == "" {
+		btnID = fmt.Sprintf("%s:%s", initLbl, initSend)
+		if n.Path != "" {
+			btnID += "@" + n.Path
+		}
+	} else if n.EachPath != "" {
+		btnID += "@" + n.EachPath
+	}
+
+	sentMemo := ui.NewMemo(func() bool {
+		cur := readNode()
+		if strings.TrimSpace(propString(cur.Props, "send")) == "" {
 			return false
 		}
-		if !isLetter && !isDigit {
-			return false
+		_ = r.state.Rev()
+		return r.state.IsButtonSent(btnID)
+	})
+	disabledFn := func() bool {
+		cur := readNode()
+		hasSend := strings.TrimSpace(propString(cur.Props, "send")) != ""
+		hasDo := strings.TrimSpace(propString(cur.Props, "do")) != ""
+		nodeDis := propBool(cur.Props, "disabled")
+		if hasSend {
+			return !r.canSend() || nodeDis || sentMemo.Get()
+		}
+		if hasDo {
+			return !r.isInteractive() || nodeDis
+		}
+		return true
+	}
+
+	btnKeyFn := func() btnStyleKey {
+		return btnStyleKey{
+			sent:    sentMemo.Get(),
+			primary: propBool(readNode().Props, "primary"),
 		}
 	}
-	return true
+	wrap := ui.Row().Key(key + "-wrap") // 横向容器让按钮保持自身宽度，不被竖排的父级拉满
+	r.applyEnter(wrap, n)
+	wrap.Children(func() {
+		ui.DynamicOn(btnKeyFn, func(bk btnStyleKey) {
+			initCur := ui.Untrack(readNode)
+			recordNodeBuild("button", initCur.Path)
+			tone := action.ToneOutline
+			if bk.primary {
+				tone = action.TonePrimary
+			}
+			var ic *ui.SVG
+			if bk.sent {
+				tone = action.ToneSoft
+				ic = icons.Check
+			}
+			displayLabel := func() string {
+				if bk.sent {
+					return r.labels.Sent
+				}
+				return lblFn()
+			}
+			onClick := func() {
+				if !ui.Untrack(disabledFn) {
+					r.pressButton(readNode, lblFn, btnID)
+				}
+			}
+			if tone == action.ToneOutline {
+				r.outlineButton(key, displayLabel, disabledFn, onClick)
+				return
+			}
+			action.Button(action.ButtonSpec{
+				Key:      key,
+				Label:    displayLabel,
+				Icon:     ic,
+				Tone:     tone,
+				Size:     action.SizeMD,
+				Disabled: disabledFn,
+				OnClick:  onClick,
+			})
+		})
+	})
+}
+
+// pressButton 先执行按钮的 do，再把 send 插值后发出；发送成功后把按钮记为已发。
+func (r *renderCtx) pressButton(readNode func() *ResolvedNode, label func() string, btnID string) {
+	cur := ui.Untrack(readNode)
+	sendTpl := strings.TrimSpace(propString(cur.Props, "send"))
+	if doScript := strings.TrimSpace(propString(cur.Props, "do")); doScript != "" {
+		changed, err := ExecuteAction(doScript, r.state, cur.DataScope, cur.LocalScope, cur.CalcScope)
+		if err != nil {
+			return
+		}
+		if changed {
+			r.persist()
+			if sendTpl != "" && r.live != nil {
+				// 先复用缓存 AST 刷新节点 CalcScope，确保随后 send 读取到最新派生值。
+				r.live.apply(r.live.lastSrc, r.live.lastOpen, true)
+				cur = ui.Untrack(readNode)
+			}
+		}
+	}
+	if sendTpl == "" || r.opts.OnSend == nil {
+		return
+	}
+	merged := r.state.MergedValues()
+	scope := make(map[string]any, len(cur.DataScope)+len(merged)+len(cur.LocalScope)+len(cur.CalcScope))
+	for _, layer := range []map[string]any{cur.DataScope, merged, cur.CalcScope, cur.LocalScope} {
+		maps.Copy(scope, layer)
+	}
+	disp, model := buildSendPayloadWithScope(sendTpl, ui.Untrack(label), scope, merged)
+	if disp == "" || !r.opts.OnSend(disp, model) {
+		return
+	}
+	r.state.MarkButtonSent(btnID)
+	r.persist()
+}
+
+// outlineButton 渲染描边按钮；深色下默认描边对比度过低，仅非禁用时增强，浅色保持原样。
+func (r *renderCtx) outlineButton(key string, label func() string, disabled func() bool, onClick func()) {
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:      key,
+		Label:    label,
+		Tone:     primitive.ToneOutline,
+		Radius:   primitive.RadiusBtn,
+		Height:   theme.HeightMD,
+		Padding:  s.Padding(0, theme.Space10),
+		Align:    s.Center,
+		Justify:  s.Center,
+		Disabled: disabled,
+		ExtraStyle: []s.Attr{
+			theme.StyleOf(r.reader(), func(cur theme.Palette) s.Attr {
+				if cur.DarkMix <= 0 {
+					return s.Of()
+				}
+				return s.When(func() bool { return !disabled() },
+					s.BorderColor(cur.Ink.Alpha(0.22)),
+					s.Hover(s.BorderColor(cur.Ink.Alpha(0.32))),
+				)
+			}),
+		},
+		OnClick: onClick,
+		Children: func(primitive.InteractiveState) {
+			ui.Text(label).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightRegular), s.SingleLine(true))
+		},
+	})
 }

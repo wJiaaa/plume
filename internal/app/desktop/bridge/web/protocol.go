@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -173,6 +172,7 @@ type PageCreateRequest struct {
 	DevTools         mygo.DevTools
 	SwipeNavigation  bool
 	IsCheck          bool
+	Inline           bool // 嵌在正文中：滚轮交给对话
 	Factory          WebViewFactory
 	OnFinishLoad     chan<- struct{}
 	OnBeforeLoad     func(pg *mygo.Page) error
@@ -305,7 +305,7 @@ func PreviewHTTPHandler() http.Handler {
 				http.Error(w, err.Error(), http.StatusNotFound)
 				return
 			}
-			full := InjectBridgeScript(htmlBody, snap.State)
+			full := svc.previewHost.PageHTML(snap, htmlBody)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
 			if r.Method == http.MethodGet {
@@ -337,68 +337,6 @@ func PreviewHTTPHandler() http.Handler {
 			_, _ = io.WriteString(w, content)
 		}
 	})
-}
-
-type previewBridgeMessage struct {
-	Type    string          `json:"type"`
-	State   json.RawMessage `json:"state,omitempty"`
-	Schema  *TweakSchema    `json:"schema,omitempty"`
-	Text    string          `json:"text,omitempty"`
-	Message string          `json:"message,omitempty"`
-}
-
-func handlePreviewBridgePost(w http.ResponseWriter, r *http.Request, svc *Service, snapID string, caller *mygo.Page) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBridgeRequestBytes+1))
-	if err != nil || len(raw) > maxBridgeRequestBytes {
-		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
-		return
-	}
-	var msg previewBridgeMessage
-	if err := json.Unmarshal(raw, &msg); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
-		return
-	}
-	switch msg.Type {
-	case "state":
-		if err := svc.handleBridgeState(snapID, msg.State); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-	case "tweak":
-		if msg.Schema == nil {
-			http.Error(w, "missing tweak schema", http.StatusBadRequest)
-			return
-		}
-		if err := svc.handleBridgeTweak(snapID, *msg.Schema); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-	case "send":
-		if !svc.AuthorizePreviewCaller(snapID, caller, true) {
-			http.Error(w, ErrSendUntrusted.Error(), http.StatusForbidden)
-			return
-		}
-		if err := svc.handleBridgeSend(r.Context(), snapID, msg.Text); err != nil {
-			status := http.StatusForbidden
-			if errors.Is(err, ErrSendTooLong) {
-				status = http.StatusBadRequest
-			}
-			http.Error(w, err.Error(), status)
-			return
-		}
-	case "error":
-		svc.handleBridgeError(snapID, msg.Message)
-	default:
-		http.Error(w, "unknown bridge event", http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, `{"ok":true}`)
 }
 
 // LocalHTMLHandler 返回供 plume-local 自定义协议与无头 HTTP 测试共用的本机单 .html 处理器。

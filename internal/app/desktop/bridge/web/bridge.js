@@ -62,19 +62,170 @@
     }
   });
 
+  // 内容自身的高度：量正文里实际画出来的东西，而不是视口高度，避免把留白也算进去。
+  function contentHeight() {
+    const body = document.body;
+    if (!body) return 0;
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    const box = range.getBoundingClientRect();
+    if (!box.width && !box.height) return 0;
+    const cs = getComputedStyle(body);
+    const pad = (v) => parseFloat(v) || 0;
+    return Math.ceil(box.height + pad(cs.paddingTop) + pad(cs.paddingBottom) + pad(cs.marginTop) + pad(cs.marginBottom));
+  }
+
+  function shown(el) {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.05) return false;
+      if (n.getAttribute("aria-hidden") === "true") return false;
+    }
+    return true;
+  }
+
+  function describe(el) {
+    const cls = typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\s+/)[0] : "";
+    return el.tagName.toLowerCase() + (el.id ? "#" + el.id : cls);
+  }
+
+  function widestElement() {
+    let worst = null;
+    let right = window.innerWidth + 1;
+    for (const el of Array.from(document.body ? document.body.querySelectorAll("*") : []).slice(0, 2000)) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.right > right) {
+        right = r.right;
+        worst = el;
+      }
+    }
+    return worst ? describe(worst) : "";
+  }
+
+  // 两段看得见的文字互相盖住一半以上才算重叠，紧挨着或轻微相交不算。
+  function overlappingText() {
+    const leaves = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (leaves.length < 160 && walker.nextNode()) {
+      const text = walker.currentNode.nodeValue.trim();
+      const el = walker.currentNode.parentElement;
+      if (!text || !el || /^(script|style|option|title|desc)$/i.test(el.tagName) || !shown(el)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      const box = range.getBoundingClientRect();
+      if (box.width > 1 && box.height > 1) leaves.push({ text: text.slice(0, 24), box });
+    }
+    const out = [];
+    for (let i = 0; i < leaves.length && out.length < 3; i++) {
+      for (let j = i + 1; j < leaves.length && out.length < 3; j++) {
+        const a = leaves[i].box;
+        const b = leaves[j].box;
+        const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (w <= 0 || h <= 0) continue;
+        if (w * h > 0.5 * Math.min(a.width * a.height, b.width * b.height)) {
+          out.push(stringifyJSON(leaves[i].text) + " / " + stringifyJSON(leaves[j].text));
+        }
+      }
+    }
+    return out;
+  }
+
+  function painted(el) {
+    if (/^(svg|canvas|img|video|input|button|select|textarea)$/i.test(el.tagName)) return true;
+    const box = el.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) return false;
+    const cs = getComputedStyle(el);
+    return cs.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(cs.backgroundColor) || parseFloat(cs.borderTopWidth) > 0;
+  }
+
+  function isBlank() {
+    const body = document.body;
+    if (!body || contentHeight() < 8) return true;
+    if (body.innerText.trim()) return false;
+    return !Array.from(body.querySelectorAll("*")).slice(0, 400).some((el) => painted(el) && shown(el));
+  }
+
+  // 复制和导出时代表这个页面的文字；页面自己给出说明时用它的。
+  function plainText() {
+    try {
+      const own = typeof window.__plumeCopyText === "function" ? window.__plumeCopyText() : "";
+      const text = String(own || (document.body ? document.body.innerText : ""));
+      return text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 8000);
+    } catch (_) {
+      return "";
+    }
+  }
+
   lockProp("__plumeMeasure", function () {
     const docEl = document.documentElement;
     const body = document.body;
     const width = Math.max(docEl ? docEl.scrollWidth : 0, body ? body.scrollWidth : 0, window.innerWidth || 0);
     const height = Math.max(docEl ? docEl.scrollHeight : 0, body ? body.scrollHeight : 0, window.innerHeight || 0);
+    const viewportWidth = window.innerWidth || 0;
     return stringifyJSON({
       width,
       height,
+      viewportWidth,
       viewportHeight: window.innerHeight || 0,
+      contentHeight: contentHeight(),
+      blank: isBlank(),
+      text: plainText(),
+      widest: width > viewportWidth + 1 ? widestElement() : "",
+      overlaps: body ? overlappingText() : [],
       exceptions: diag.exceptions.slice(0, 20),
       consoleErrors: diag.consoleErrors.slice(0, 20),
     });
   });
+
+  // 网页嵌在正文里时由外层决定它有多高，所以内容高度一变就上报。
+  // 用 100vh 撑开的网页会跟着外层一起长，发现它只是在追视口就停下，不会越撑越高。
+  let sentHeight = 0;
+  let sentViewport = 0;
+  let sizeTimer = 0;
+  let chasing = 0;
+  function reportSize() {
+    sizeTimer = 0;
+    const h = contentHeight();
+    const viewport = window.innerHeight || 0;
+    // 刚放进界面时宽度还没给到，这时量出来的高度是一字一行的结果，等有了真实宽度再报。
+    if ((window.innerWidth || 0) < 160) return;
+    if (h <= 0 || Math.abs(h - sentHeight) < 1) return;
+    const grew = h - sentHeight;
+    chasing = sentHeight && grew > 0 && Math.abs(grew - (viewport - sentViewport)) <= 1 ? chasing + 1 : 0;
+    if (chasing >= 2) return;
+    sentHeight = h;
+    sentViewport = viewport;
+    postBridge({ type: "size", height: h });
+  }
+  function scheduleSize() {
+    if (!sizeTimer) sizeTimer = setTimeout(reportSize, 32);
+  }
+  function watchSize() {
+    if (window.ResizeObserver && document.body) {
+      const observer = new ResizeObserver(scheduleSize);
+      observer.observe(document.body);
+      for (const el of document.body.children) observer.observe(el);
+    }
+    new MutationObserver(scheduleSize).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleSize);
+    window.addEventListener("resize", scheduleSize);
+    window.addEventListener("load", scheduleSize);
+    reportSize();
+  }
+  if (document.body) watchSize();
+  else document.addEventListener("DOMContentLoaded", watchSize);
+
+  // 指针在网页上方时原生界面收不到悬停，由网页告诉外层何时该露出操作按钮。
+  let inside = false;
+  function reportHover(next) {
+    if (next === inside) return;
+    inside = next;
+    postBridge({ type: "hover", inside: next });
+  }
+  document.documentElement.addEventListener("pointerenter", () => reportHover(true));
+  document.documentElement.addEventListener("pointermove", () => reportHover(true), { passive: true });
+  document.documentElement.addEventListener("pointerleave", () => reportHover(false));
 
   // 安全说明：window.plume.send() 不再向后端发送任何可伪造的 trusted 字段，真实点击手势完全由 Go 原生宿主裁决。
   if (!window.plume) lockProp("plume", Object.freeze({

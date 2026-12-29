@@ -254,7 +254,7 @@ func (p *previewPlugin) handleUIUnmount(ctx context.Context, body pluginapi.UIUn
 			releaseSnapID = snapID
 			releaseSeq = cur.MountSeq
 			releaseSID = cur.SessionID
-			releaseOp = "return_from_panel"
+			releaseOp = actionReturnFromPanel
 		}
 	} else if cur.ResourceID != "" && !p.hasOtherMountedSurfaceLocked(cur.ResourceID, false) {
 		releaseSnapID = cur.ResourceID
@@ -266,12 +266,18 @@ func (p *previewPlugin) handleUIUnmount(ctx context.Context, body pluginapi.UIUn
 
 	// 关闭预览页签或卸载视图时仅释放对应活 WebView，绝不删除快照存储，防止丢快照或留孤儿 WebView。
 	if targetHost != nil && pluginapi.IsValidWebPreviewSnapshotID(releaseSnapID) {
-		_, _ = targetHost.WebPreview().WithSession(releaseSID).Control(ctx, pluginapi.WebPreviewControlRequest{
+		art, err := targetHost.WebPreview().WithSession(releaseSID).Control(ctx, pluginapi.WebPreviewControlRequest{
 			SnapshotID: releaseSnapID,
 			SurfaceID:  surfaceID,
 			MountSeq:   releaseSeq,
 			Op:         releaseOp,
 		})
+		if err == nil && releaseOp == actionReturnFromPanel {
+			// 关掉侧栏页等于放回对话，对话里的内容要当场接着显示。
+			_ = p.broadcastSurfaceEvent(ctx, targetHost, firstNonEmpty(art.SessionID, releaseSID), eventSurfaceUpdated, map[string]any{
+				"reason": actionReturnFromPanel, "snapshotId": releaseSnapID, "artifact": art, "refresh": true,
+			})
+		}
 	}
 	return nil
 }

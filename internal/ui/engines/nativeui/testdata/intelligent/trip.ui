@@ -1,0 +1,22 @@
+<State day="d1" people={2} />
+<Tabs id="day" default="d1">
+  <Tab id="d1" label="第 1 天 西湖">
+    <Steps>
+      <Step title="断桥到白堤" time="09:00">早上人少，沿湖走到孤山约 40 分钟。</Step>
+      <Step title="楼外楼午饭" time="12:00">西湖醋鱼、东坡肉，人均约 120 元。</Step>
+      <Step title="游船到三潭印月" time="14:00">船票含上岛，来回约 1.5 小时。</Step>
+      <Step title="雷峰塔看日落" time="16:30">冬天日落约 17:00，提前上塔。</Step>
+    </Steps>
+  </Tab>
+  <Tab id="d2" label="第 2 天 灵隐">
+    <Steps>
+      <Step title="灵隐寺和飞来峰" time="08:30">先看飞来峰石刻，再进寺。</Step>
+      <Step title="龙井村喝茶" time="13:00">茶农家喝茶吃饭，人均约 100 元。</Step>
+      <Step title="九溪十八涧" time="15:00">缓坡步道，走到钱塘江边约 1 小时。</Step>
+    </Steps>
+  </Tab>
+</Tabs>
+<Slider name="people" label="同行人数" min={1} max={6} step={1} unit="人" />
+<Calc rooms={ceil(people / 2)} tickets={people * 175} food={people * 440} stay={rooms * 420} />
+<Table compact={true} columns={[{key:"k",label:"费用"},{key:"how",label:"怎么算"},{key:"v",label:"合计",numeric:true}]} rows={[{k:"门票和船票",how:"每人 175 元",v:num(tickets, 0) + " 元"},{k:"吃饭",how:"每人 440 元",v:num(food, 0) + " 元"},{k:"住宿",how:rooms + " 间，1 晚，每间 420 元",v:num(stay, 0) + " 元"}]} />
+<Stat label="两天大约" value={num(tickets + food + stay, 0)} unit="元" />

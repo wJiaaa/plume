@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/engines/nativeui/quiz"
 )
 
 const (
@@ -84,15 +86,43 @@ func (t *PaneTransient) SetOpenSelect(key string) {
 // 组件与 <State> 声明的默认值仅保存在内存 defaults 中，防止流式后续内容覆盖用户操作；
 // 内部响应式版本号信号驱动 Retained 控件、Tab 面板、活节点树与按钮锁定状态增量更新。
 type BlockState struct {
-	Values         map[string]any    `json:"values,omitempty"`
-	Tabs           map[string]string `json:"tabs,omitempty"`
-	Sent           map[string]string `json:"sent,omitempty"`           // btnKey -> 发送时的 ValuesFingerprint
-	SelectedPoints map[string]int    `json:"selectedPoints,omitempty"` // chartKey -> 选中点索引，不进发送内容和指纹
-	Dirty          bool              `json:"-"`                        // 是否已发生用户真实交互（区分默认值填充）
-	defaults       map[string]any    // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
+	Values         map[string]any               `json:"values,omitempty"`
+	Tabs           map[string]string            `json:"tabs,omitempty"`
+	Sent           map[string]string            `json:"sent,omitempty"`           // btnKey -> 发送时的 ValuesFingerprint
+	SelectedPoints map[string]int               `json:"selectedPoints,omitempty"` // chartKey -> 选中点索引，不进发送内容和指纹
+	Quiz           map[string]quiz.Progress     `json:"quiz,omitempty"`           // 测验名 -> 作答进度，不进发送内容和指纹
+	Decks          map[string]quiz.DeckProgress `json:"decks,omitempty"`          // 卡片组名 -> 复习进度，不进发送内容和指纹
+	Spots          map[string]string            `json:"spots,omitempty"`          // 架构图、天气 -> 停留的模块、步骤或时刻，不进发送内容和指纹
+	Dirty          bool                         `json:"-"`                        // 是否已发生用户真实交互（区分默认值填充）
+	choices        map[string][]string          // 当前源码的单选控件选项，供按钮动作判断字母答案
+	defaults       map[string]any               // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
 	mu             sync.Mutex
+	figureTime     map[string]float64        // 图 -> 停留的时刻；对话与侧栏共用，不落盘
 	panes          map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
 	rev            *ui.Signal[uint64]
+}
+
+// FigureTime 读取指定图上次停留的时刻，使滚动离开、在侧栏打开后仍是同一画面。
+func (s *BlockState) FigureTime(path string) float64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.figureTime[path]
+}
+
+// SetFigureTime 记录指定图停留的时刻。
+func (s *BlockState) SetFigureTime(path string, at float64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.figureTime == nil {
+		s.figureTime = map[string]float64{}
+	}
+	s.figureTime[path] = at
 }
 
 // Transient 返回指定窗格（paneKey）对应的隔离瞬态状态，避免主窗与分屏/独立窗互串。
@@ -200,6 +230,47 @@ func (s *BlockState) SetTab(tabsID, tabID string, interactive bool) bool {
 	return true
 }
 
+// SetQuiz 记录指定测验的作答进度并通知订阅者。
+func (s *BlockState) SetQuiz(name string, p quiz.Progress) {
+	if s == nil || name == "" {
+		return
+	}
+	if s.Quiz == nil {
+		s.Quiz = map[string]quiz.Progress{}
+	}
+	s.Quiz[name] = p
+	s.Dirty = true
+	s.bumpRev()
+}
+
+// SetDeck 记录指定卡片组的复习进度并通知订阅者。
+func (s *BlockState) SetDeck(name string, p quiz.DeckProgress) {
+	if s == nil || name == "" {
+		return
+	}
+	if s.Decks == nil {
+		s.Decks = map[string]quiz.DeckProgress{}
+	}
+	s.Decks[name] = p
+	s.Dirty = true
+	s.bumpRev()
+}
+
+// SetSpot 记录架构图、天气等内容停留的位置并通知订阅者；空位置表示回到初始画面。
+func (s *BlockState) SetSpot(name, spot string) {
+	if s == nil || name == "" || s.Spots[name] == spot {
+		return
+	}
+	if s.Spots == nil {
+		s.Spots = map[string]string{}
+	}
+	if s.Spots[name] = spot; spot == "" {
+		delete(s.Spots, name)
+	}
+	s.Dirty = true
+	s.bumpRev()
+}
+
 // SelectedPoint 查询指定图表已确定的选中点索引，不参与表单指纹与发送载荷。
 func (s *BlockState) SelectedPoint(chartKey string) (int, bool) {
 	if s == nil || chartKey == "" || len(s.SelectedPoints) == 0 {
@@ -281,16 +352,22 @@ func (s *BlockState) MergedValues() map[string]any {
 	return out
 }
 
+// Touched 报告用户是否填写、作答或调整过内容，用来决定「重新开始」是否出现。
+func (s *BlockState) Touched() bool {
+	return s != nil && (len(s.Values) > 0 || len(s.Quiz) > 0 || len(s.Decks) > 0)
+}
+
 // ResetValues 清空用户写入的 Values 并保留内存 defaults，标记脏状态并触发一次版本号递增。
 func (s *BlockState) ResetValues() bool {
 	if s == nil {
 		return false
 	}
 	s.ensureMaps()
-	if len(s.Values) == 0 {
+	if !s.Touched() {
 		return false
 	}
 	s.Values = map[string]any{}
+	s.Quiz, s.Decks, s.Spots = nil, nil, nil
 	s.Dirty = true
 	s.bumpRev()
 	return true
@@ -390,10 +467,13 @@ func (s *BlockState) Restore(raw json.RawMessage) error {
 		return nil
 	}
 	var snap struct {
-		Values         map[string]any    `json:"values,omitempty"`
-		Tabs           map[string]string `json:"tabs,omitempty"`
-		Sent           map[string]string `json:"sent,omitempty"`
-		SelectedPoints map[string]int    `json:"selectedPoints,omitempty"`
+		Values         map[string]any               `json:"values,omitempty"`
+		Tabs           map[string]string            `json:"tabs,omitempty"`
+		Sent           map[string]string            `json:"sent,omitempty"`
+		SelectedPoints map[string]int               `json:"selectedPoints,omitempty"`
+		Quiz           map[string]quiz.Progress     `json:"quiz,omitempty"`
+		Decks          map[string]quiz.DeckProgress `json:"decks,omitempty"`
+		Spots          map[string]string            `json:"spots,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return err
@@ -414,6 +494,9 @@ func (s *BlockState) Restore(raw json.RawMessage) error {
 	s.Tabs = snap.Tabs
 	s.Sent = snap.Sent
 	s.SelectedPoints = snap.SelectedPoints
+	s.Quiz = snap.Quiz
+	s.Decks = snap.Decks
+	s.Spots = snap.Spots
 	s.bumpRev()
 	return nil
 }

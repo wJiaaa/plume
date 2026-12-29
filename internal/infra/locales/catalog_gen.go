@@ -25563,124 +25563,88 @@ func (msgs Messages) BrowserTabNoMatch() string {
 	return Catalog.Format(msgs.locale, "browserTabNoMatch", nil)
 }
 
-// PreviewWebPluginName says "交互网页预览"
+// PreviewWebPluginName says "智能界面"
 // in the language the app shows.
 func PreviewWebPluginName() string {
 	return Catalog.Say("previewWebPluginName", nil)
 }
 
-// PreviewWebPluginName says "交互网页预览"
+// PreviewWebPluginName says "智能界面"
 // in the language of msgs.
 func (msgs Messages) PreviewWebPluginName() string {
 	return Catalog.Format(msgs.locale, "previewWebPluginName", nil)
 }
 
-// PreviewWebPluginDesc says "在回复内直接渲染沙箱隔离的交互式 HTML/JS/CSS 卡片、旋钮调参与整页截图。"
+// PreviewWebPluginDesc says "把网页形式的可操作内容直接放进回复里，和正文融在一起。"
 // in the language the app shows.
 func PreviewWebPluginDesc() string {
 	return Catalog.Say("previewWebPluginDesc", nil)
 }
 
-// PreviewWebPluginDesc says "在回复内直接渲染沙箱隔离的交互式 HTML/JS/CSS 卡片、旋钮调参与整页截图。"
+// PreviewWebPluginDesc says "把网页形式的可操作内容直接放进回复里，和正文融在一起。"
 // in the language of msgs.
 func (msgs Messages) PreviewWebPluginDesc() string {
 	return Catalog.Format(msgs.locale, "previewWebPluginDesc", nil)
 }
 
-// PreviewWebPanelTitle says "交互预览"
+// PreviewWebPanelTitle says "智能界面"
 // in the language the app shows.
 func PreviewWebPanelTitle() string {
 	return Catalog.Say("previewWebPanelTitle", nil)
 }
 
-// PreviewWebPanelTitle says "交互预览"
+// PreviewWebPanelTitle says "智能界面"
 // in the language of msgs.
 func (msgs Messages) PreviewWebPanelTitle() string {
 	return Catalog.Format(msgs.locale, "previewWebPanelTitle", nil)
 }
 
-// PreviewWebPanelDesc says "在右侧面板查看并交互式调试回复内的网页"
+// PreviewWebPanelDesc says "在侧栏里查看和操作回复中的内容"
 // in the language the app shows.
 func PreviewWebPanelDesc() string {
 	return Catalog.Say("previewWebPanelDesc", nil)
 }
 
-// PreviewWebPanelDesc says "在右侧面板查看并交互式调试回复内的网页"
+// PreviewWebPanelDesc says "在侧栏里查看和操作回复中的内容"
 // in the language of msgs.
 func (msgs Messages) PreviewWebPanelDesc() string {
 	return Catalog.Format(msgs.locale, "previewWebPanelDesc", nil)
 }
 
-// PreviewWebDraftBadge says "正在生成无脚本草稿…"
-// in the language the app shows.
-func PreviewWebDraftBadge() string {
-	return Catalog.Say("previewWebDraftBadge", nil)
-}
-
-// PreviewWebDraftBadge says "正在生成无脚本草稿…"
-// in the language of msgs.
-func (msgs Messages) PreviewWebDraftBadge() string {
-	return Catalog.Format(msgs.locale, "previewWebDraftBadge", nil)
-}
-
-// PreviewWebClickToActivate says "点击激活交互"
+// PreviewWebClickToActivate says "继续操作"
 // in the language the app shows.
 func PreviewWebClickToActivate() string {
 	return Catalog.Say("previewWebClickToActivate", nil)
 }
 
-// PreviewWebClickToActivate says "点击激活交互"
+// PreviewWebClickToActivate says "继续操作"
 // in the language of msgs.
 func (msgs Messages) PreviewWebClickToActivate() string {
 	return Catalog.Format(msgs.locale, "previewWebClickToActivate", nil)
 }
 
-// PreviewWebMoveToPanel says "移入右侧面板"
-// in the language the app shows.
-func PreviewWebMoveToPanel() string {
-	return Catalog.Say("previewWebMoveToPanel", nil)
-}
-
-// PreviewWebMoveToPanel says "移入右侧面板"
-// in the language of msgs.
-func (msgs Messages) PreviewWebMoveToPanel() string {
-	return Catalog.Format(msgs.locale, "previewWebMoveToPanel", nil)
-}
-
-// PreviewWebMovedToPanelNotice says "已在右侧面板打开实时交互视图"
+// PreviewWebMovedToPanelNotice says "正在侧栏里显示"
 // in the language the app shows.
 func PreviewWebMovedToPanelNotice() string {
 	return Catalog.Say("previewWebMovedToPanelNotice", nil)
 }
 
-// PreviewWebMovedToPanelNotice says "已在右侧面板打开实时交互视图"
+// PreviewWebMovedToPanelNotice says "正在侧栏里显示"
 // in the language of msgs.
 func (msgs Messages) PreviewWebMovedToPanelNotice() string {
 	return Catalog.Format(msgs.locale, "previewWebMovedToPanelNotice", nil)
 }
 
-// PreviewWebReturnToChat says "切回对话流"
+// PreviewWebReturnToChat says "放回对话"
 // in the language the app shows.
 func PreviewWebReturnToChat() string {
 	return Catalog.Say("previewWebReturnToChat", nil)
 }
 
-// PreviewWebReturnToChat says "切回对话流"
+// PreviewWebReturnToChat says "放回对话"
 // in the language of msgs.
 func (msgs Messages) PreviewWebReturnToChat() string {
 	return Catalog.Format(msgs.locale, "previewWebReturnToChat", nil)
-}
-
-// PreviewWebCopyFullPage says "复制整页"
-// in the language the app shows.
-func PreviewWebCopyFullPage() string {
-	return Catalog.Say("previewWebCopyFullPage", nil)
-}
-
-// PreviewWebCopyFullPage says "复制整页"
-// in the language of msgs.
-func (msgs Messages) PreviewWebCopyFullPage() string {
-	return Catalog.Format(msgs.locale, "previewWebCopyFullPage", nil)
 }
 
 // PreviewWebCopySuccess says "已将整页截图复制到剪贴板"
@@ -25719,100 +25683,16 @@ func (msgs Messages) PreviewWebReload() string {
 	return Catalog.Format(msgs.locale, "previewWebReload", nil)
 }
 
-// PreviewWebTweakToggle says "参数旋钮"
-// in the language the app shows.
-func PreviewWebTweakToggle() string {
-	return Catalog.Say("previewWebTweakToggle", nil)
-}
-
-// PreviewWebTweakToggle says "参数旋钮"
-// in the language of msgs.
-func (msgs Messages) PreviewWebTweakToggle() string {
-	return Catalog.Format(msgs.locale, "previewWebTweakToggle", nil)
-}
-
-// PreviewWebTweakSend says "发送修改"
-// in the language the app shows.
-func PreviewWebTweakSend() string {
-	return Catalog.Say("previewWebTweakSend", nil)
-}
-
-// PreviewWebTweakSend says "发送修改"
-// in the language of msgs.
-func (msgs Messages) PreviewWebTweakSend() string {
-	return Catalog.Format(msgs.locale, "previewWebTweakSend", nil)
-}
-
-// PreviewWebTweakSent says "已将参数修改发送给模型"
-// in the language the app shows.
-func PreviewWebTweakSent() string {
-	return Catalog.Say("previewWebTweakSent", nil)
-}
-
-// PreviewWebTweakSent says "已将参数修改发送给模型"
-// in the language of msgs.
-func (msgs Messages) PreviewWebTweakSent() string {
-	return Catalog.Format(msgs.locale, "previewWebTweakSent", nil)
-}
-
-// PreviewWebTweakReset says "重置"
-// in the language the app shows.
-func PreviewWebTweakReset() string {
-	return Catalog.Say("previewWebTweakReset", nil)
-}
-
-// PreviewWebTweakReset says "重置"
-// in the language of msgs.
-func (msgs Messages) PreviewWebTweakReset() string {
-	return Catalog.Format(msgs.locale, "previewWebTweakReset", nil)
-}
-
-// PreviewWebCheckPassed says "离屏预检通过"
-// in the language the app shows.
-func PreviewWebCheckPassed() string {
-	return Catalog.Say("previewWebCheckPassed", nil)
-}
-
-// PreviewWebCheckPassed says "离屏预检通过"
-// in the language of msgs.
-func (msgs Messages) PreviewWebCheckPassed() string {
-	return Catalog.Format(msgs.locale, "previewWebCheckPassed", nil)
-}
-
-// PreviewWebCheckFailed says "离屏预检发现错误"
-// in the language the app shows.
-func PreviewWebCheckFailed() string {
-	return Catalog.Say("previewWebCheckFailed", nil)
-}
-
-// PreviewWebCheckFailed says "离屏预检发现错误"
-// in the language of msgs.
-func (msgs Messages) PreviewWebCheckFailed() string {
-	return Catalog.Format(msgs.locale, "previewWebCheckFailed", nil)
-}
-
-// PreviewWebUnavailable says "当前运行环境未启用原生 WebView，已显示静态预览摘要。"
+// PreviewWebUnavailable says "现在打不开这个页面，请再试一次"
 // in the language the app shows.
 func PreviewWebUnavailable() string {
 	return Catalog.Say("previewWebUnavailable", nil)
 }
 
-// PreviewWebUnavailable says "当前运行环境未启用原生 WebView，已显示静态预览摘要。"
+// PreviewWebUnavailable says "现在打不开这个页面，请再试一次"
 // in the language of msgs.
 func (msgs Messages) PreviewWebUnavailable() string {
 	return Catalog.Format(msgs.locale, "previewWebUnavailable", nil)
-}
-
-// PreviewWebPausedBlur says "窗口未聚焦，已暂停实时渲染"
-// in the language the app shows.
-func PreviewWebPausedBlur() string {
-	return Catalog.Say("previewWebPausedBlur", nil)
-}
-
-// PreviewWebPausedBlur says "窗口未聚焦，已暂停实时渲染"
-// in the language of msgs.
-func (msgs Messages) PreviewWebPausedBlur() string {
-	return Catalog.Format(msgs.locale, "previewWebPausedBlur", nil)
 }
 
 // GitP8CommitGenerating says "正在生成提交说明…"
@@ -28377,6 +28257,606 @@ func RichUiFallbackTruncated(limit string) string {
 // in the language of msgs.
 func (msgs Messages) RichUiFallbackTruncated(limit string) string {
 	return Catalog.Format(msgs.locale, "richUiFallbackTruncated", map[string]any{"limit": limit})
+}
+
+// RichUiCopyText says "复制文字"
+// in the language the app shows.
+func RichUiCopyText() string {
+	return Catalog.Say("richUiCopyText", nil)
+}
+
+// RichUiCopyText says "复制文字"
+// in the language of msgs.
+func (msgs Messages) RichUiCopyText() string {
+	return Catalog.Format(msgs.locale, "richUiCopyText", nil)
+}
+
+// RichUiOpenInPanel says "在侧栏打开"
+// in the language the app shows.
+func RichUiOpenInPanel() string {
+	return Catalog.Say("richUiOpenInPanel", nil)
+}
+
+// RichUiOpenInPanel says "在侧栏打开"
+// in the language of msgs.
+func (msgs Messages) RichUiOpenInPanel() string {
+	return Catalog.Format(msgs.locale, "richUiOpenInPanel", nil)
+}
+
+// RichUiStartOver says "重新开始"
+// in the language the app shows.
+func RichUiStartOver() string {
+	return Catalog.Say("richUiStartOver", nil)
+}
+
+// RichUiStartOver says "重新开始"
+// in the language of msgs.
+func (msgs Messages) RichUiStartOver() string {
+	return Catalog.Format(msgs.locale, "richUiStartOver", nil)
+}
+
+// RichUiCopyImageFailed says "复制图片失败，请再试一次"
+// in the language the app shows.
+func RichUiCopyImageFailed() string {
+	return Catalog.Say("richUiCopyImageFailed", nil)
+}
+
+// RichUiCopyImageFailed says "复制图片失败，请再试一次"
+// in the language of msgs.
+func (msgs Messages) RichUiCopyImageFailed() string {
+	return Catalog.Format(msgs.locale, "richUiCopyImageFailed", nil)
+}
+
+// RichUiQuizTrue says "对"
+// in the language the app shows.
+func RichUiQuizTrue() string {
+	return Catalog.Say("richUiQuizTrue", nil)
+}
+
+// RichUiQuizTrue says "对"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizTrue() string {
+	return Catalog.Format(msgs.locale, "richUiQuizTrue", nil)
+}
+
+// RichUiQuizFalse says "错"
+// in the language the app shows.
+func RichUiQuizFalse() string {
+	return Catalog.Say("richUiQuizFalse", nil)
+}
+
+// RichUiQuizFalse says "错"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizFalse() string {
+	return Catalog.Format(msgs.locale, "richUiQuizFalse", nil)
+}
+
+// RichUiQuizMultiple says "（多选）"
+// in the language the app shows.
+func RichUiQuizMultiple() string {
+	return Catalog.Say("richUiQuizMultiple", nil)
+}
+
+// RichUiQuizMultiple says "（多选）"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizMultiple() string {
+	return Catalog.Format(msgs.locale, "richUiQuizMultiple", nil)
+}
+
+// RichUiQuizConfirm says "确定"
+// in the language the app shows.
+func RichUiQuizConfirm() string {
+	return Catalog.Say("richUiQuizConfirm", nil)
+}
+
+// RichUiQuizConfirm says "确定"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizConfirm() string {
+	return Catalog.Format(msgs.locale, "richUiQuizConfirm", nil)
+}
+
+// RichUiQuizCorrect says "答对了"
+// in the language the app shows.
+func RichUiQuizCorrect() string {
+	return Catalog.Say("richUiQuizCorrect", nil)
+}
+
+// RichUiQuizCorrect says "答对了"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizCorrect() string {
+	return Catalog.Format(msgs.locale, "richUiQuizCorrect", nil)
+}
+
+// RichUiQuizWrong says "答错了，正确答案是 {answer}"
+// in the language the app shows.
+func RichUiQuizWrong(answer string) string {
+	return Catalog.Say("richUiQuizWrong", map[string]any{"answer": answer})
+}
+
+// RichUiQuizWrong says "答错了，正确答案是 {answer}"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizWrong(answer string) string {
+	return Catalog.Format(msgs.locale, "richUiQuizWrong", map[string]any{"answer": answer})
+}
+
+// RichUiQuizPartial says "没选全，正确答案是 {answer}"
+// in the language the app shows.
+func RichUiQuizPartial(answer string) string {
+	return Catalog.Say("richUiQuizPartial", map[string]any{"answer": answer})
+}
+
+// RichUiQuizPartial says "没选全，正确答案是 {answer}"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizPartial(answer string) string {
+	return Catalog.Format(msgs.locale, "richUiQuizPartial", map[string]any{"answer": answer})
+}
+
+// RichUiQuizUnscored says "这题没有标准答案，不计分"
+// in the language the app shows.
+func RichUiQuizUnscored() string {
+	return Catalog.Say("richUiQuizUnscored", nil)
+}
+
+// RichUiQuizUnscored says "这题没有标准答案，不计分"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizUnscored() string {
+	return Catalog.Format(msgs.locale, "richUiQuizUnscored", nil)
+}
+
+// RichUiQuizProgress says "已答 {n} / {count} 题"
+// in the language the app shows.
+func RichUiQuizProgress(n string, count string) string {
+	return Catalog.Say("richUiQuizProgress", map[string]any{"n": n, "count": count})
+}
+
+// RichUiQuizProgress says "已答 {n} / {count} 题"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizProgress(n string, count string) string {
+	return Catalog.Format(msgs.locale, "richUiQuizProgress", map[string]any{"n": n, "count": count})
+}
+
+// RichUiQuizSubmit says "交卷"
+// in the language the app shows.
+func RichUiQuizSubmit() string {
+	return Catalog.Say("richUiQuizSubmit", nil)
+}
+
+// RichUiQuizSubmit says "交卷"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizSubmit() string {
+	return Catalog.Format(msgs.locale, "richUiQuizSubmit", nil)
+}
+
+// RichUiQuizScore says "{score} 分"
+// in the language the app shows.
+func RichUiQuizScore(score string) string {
+	return Catalog.Say("richUiQuizScore", map[string]any{"score": score})
+}
+
+// RichUiQuizScore says "{score} 分"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizScore(score string) string {
+	return Catalog.Format(msgs.locale, "richUiQuizScore", map[string]any{"score": score})
+}
+
+// RichUiQuizPoints says "{score} / {full} 分"
+// in the language the app shows.
+func RichUiQuizPoints(score string, full string) string {
+	return Catalog.Say("richUiQuizPoints", map[string]any{"score": score, "full": full})
+}
+
+// RichUiQuizPoints says "{score} / {full} 分"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizPoints(score string, full string) string {
+	return Catalog.Format(msgs.locale, "richUiQuizPoints", map[string]any{"score": score, "full": full})
+}
+
+// RichUiQuizSummary says "答对 {n} 题，共 {count} 题"
+// in the language the app shows.
+func RichUiQuizSummary(n string, count string) string {
+	return Catalog.Say("richUiQuizSummary", map[string]any{"n": n, "count": count})
+}
+
+// RichUiQuizSummary says "答对 {n} 题，共 {count} 题"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizSummary(n string, count string) string {
+	return Catalog.Format(msgs.locale, "richUiQuizSummary", map[string]any{"n": n, "count": count})
+}
+
+// RichUiQuizRetry says "重做"
+// in the language the app shows.
+func RichUiQuizRetry() string {
+	return Catalog.Say("richUiQuizRetry", nil)
+}
+
+// RichUiQuizRetry says "重做"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizRetry() string {
+	return Catalog.Format(msgs.locale, "richUiQuizRetry", nil)
+}
+
+// RichUiQuizJoiner says "、"
+// in the language the app shows.
+func RichUiQuizJoiner() string {
+	return Catalog.Say("richUiQuizJoiner", nil)
+}
+
+// RichUiQuizJoiner says "、"
+// in the language of msgs.
+func (msgs Messages) RichUiQuizJoiner() string {
+	return Catalog.Format(msgs.locale, "richUiQuizJoiner", nil)
+}
+
+// RichUiFigurePlay says "播放"
+// in the language the app shows.
+func RichUiFigurePlay() string {
+	return Catalog.Say("richUiFigurePlay", nil)
+}
+
+// RichUiFigurePlay says "播放"
+// in the language of msgs.
+func (msgs Messages) RichUiFigurePlay() string {
+	return Catalog.Format(msgs.locale, "richUiFigurePlay", nil)
+}
+
+// RichUiFigurePause says "暂停"
+// in the language the app shows.
+func RichUiFigurePause() string {
+	return Catalog.Say("richUiFigurePause", nil)
+}
+
+// RichUiFigurePause says "暂停"
+// in the language of msgs.
+func (msgs Messages) RichUiFigurePause() string {
+	return Catalog.Format(msgs.locale, "richUiFigurePause", nil)
+}
+
+// RichUiFigureReplay says "重播"
+// in the language the app shows.
+func RichUiFigureReplay() string {
+	return Catalog.Say("richUiFigureReplay", nil)
+}
+
+// RichUiFigureReplay says "重播"
+// in the language of msgs.
+func (msgs Messages) RichUiFigureReplay() string {
+	return Catalog.Format(msgs.locale, "richUiFigureReplay", nil)
+}
+
+// RichUiFigureTimeline says "时间"
+// in the language the app shows.
+func RichUiFigureTimeline() string {
+	return Catalog.Say("richUiFigureTimeline", nil)
+}
+
+// RichUiFigureTimeline says "时间"
+// in the language of msgs.
+func (msgs Messages) RichUiFigureTimeline() string {
+	return Catalog.Format(msgs.locale, "richUiFigureTimeline", nil)
+}
+
+// RichUiDeckHint says "点一下看释义"
+// in the language the app shows.
+func RichUiDeckHint() string {
+	return Catalog.Say("richUiDeckHint", nil)
+}
+
+// RichUiDeckHint says "点一下看释义"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckHint() string {
+	return Catalog.Format(msgs.locale, "richUiDeckHint", nil)
+}
+
+// RichUiDeckKnown says "认识"
+// in the language the app shows.
+func RichUiDeckKnown() string {
+	return Catalog.Say("richUiDeckKnown", nil)
+}
+
+// RichUiDeckKnown says "认识"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckKnown() string {
+	return Catalog.Format(msgs.locale, "richUiDeckKnown", nil)
+}
+
+// RichUiDeckUnknown says "不认识"
+// in the language the app shows.
+func RichUiDeckUnknown() string {
+	return Catalog.Say("richUiDeckUnknown", nil)
+}
+
+// RichUiDeckUnknown says "不认识"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckUnknown() string {
+	return Catalog.Format(msgs.locale, "richUiDeckUnknown", nil)
+}
+
+// RichUiDeckPosition says "{n} / {count}"
+// in the language the app shows.
+func RichUiDeckPosition(n string, count string) string {
+	return Catalog.Say("richUiDeckPosition", map[string]any{"n": n, "count": count})
+}
+
+// RichUiDeckPosition says "{n} / {count}"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckPosition(n string, count string) string {
+	return Catalog.Format(msgs.locale, "richUiDeckPosition", map[string]any{"n": n, "count": count})
+}
+
+// RichUiDeckSummary says "记住 {n} 个，共 {count} 个"
+// in the language the app shows.
+func RichUiDeckSummary(n string, count string) string {
+	return Catalog.Say("richUiDeckSummary", map[string]any{"n": n, "count": count})
+}
+
+// RichUiDeckSummary says "记住 {n} 个，共 {count} 个"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckSummary(n string, count string) string {
+	return Catalog.Format(msgs.locale, "richUiDeckSummary", map[string]any{"n": n, "count": count})
+}
+
+// RichUiDeckPractice says "再练不认识的 {n} 个"
+// in the language the app shows.
+func RichUiDeckPractice(n string) string {
+	return Catalog.Say("richUiDeckPractice", map[string]any{"n": n})
+}
+
+// RichUiDeckPractice says "再练不认识的 {n} 个"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckPractice(n string) string {
+	return Catalog.Format(msgs.locale, "richUiDeckPractice", map[string]any{"n": n})
+}
+
+// RichUiDeckRestart says "从头再来"
+// in the language the app shows.
+func RichUiDeckRestart() string {
+	return Catalog.Say("richUiDeckRestart", nil)
+}
+
+// RichUiDeckRestart says "从头再来"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckRestart() string {
+	return Catalog.Format(msgs.locale, "richUiDeckRestart", nil)
+}
+
+// RichUiDeckRemaining says "还不熟的"
+// in the language the app shows.
+func RichUiDeckRemaining() string {
+	return Catalog.Say("richUiDeckRemaining", nil)
+}
+
+// RichUiDeckRemaining says "还不熟的"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckRemaining() string {
+	return Catalog.Format(msgs.locale, "richUiDeckRemaining", nil)
+}
+
+// RichUiDiagramHint says "点一个模块，看它做什么、和谁相连"
+// in the language the app shows.
+func RichUiDiagramHint() string {
+	return Catalog.Say("richUiDiagramHint", nil)
+}
+
+// RichUiDiagramHint says "点一个模块，看它做什么、和谁相连"
+// in the language of msgs.
+func (msgs Messages) RichUiDiagramHint() string {
+	return Catalog.Format(msgs.locale, "richUiDiagramHint", nil)
+}
+
+// RichUiDiagramBack says "上一步"
+// in the language the app shows.
+func RichUiDiagramBack() string {
+	return Catalog.Say("richUiDiagramBack", nil)
+}
+
+// RichUiDiagramBack says "上一步"
+// in the language of msgs.
+func (msgs Messages) RichUiDiagramBack() string {
+	return Catalog.Format(msgs.locale, "richUiDiagramBack", nil)
+}
+
+// RichUiDiagramNext says "下一步"
+// in the language the app shows.
+func RichUiDiagramNext() string {
+	return Catalog.Say("richUiDiagramNext", nil)
+}
+
+// RichUiDiagramNext says "下一步"
+// in the language of msgs.
+func (msgs Messages) RichUiDiagramNext() string {
+	return Catalog.Format(msgs.locale, "richUiDiagramNext", nil)
+}
+
+// RichUiDiagramRestart says "从头开始"
+// in the language the app shows.
+func RichUiDiagramRestart() string {
+	return Catalog.Say("richUiDiagramRestart", nil)
+}
+
+// RichUiDiagramRestart says "从头开始"
+// in the language of msgs.
+func (msgs Messages) RichUiDiagramRestart() string {
+	return Catalog.Format(msgs.locale, "richUiDiagramRestart", nil)
+}
+
+// RichUiWeatherFeels says "体感 {n}"
+// in the language the app shows.
+func RichUiWeatherFeels(n string) string {
+	return Catalog.Say("richUiWeatherFeels", map[string]any{"n": n})
+}
+
+// RichUiWeatherFeels says "体感 {n}"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherFeels(n string) string {
+	return Catalog.Format(msgs.locale, "richUiWeatherFeels", map[string]any{"n": n})
+}
+
+// RichUiWeatherLow says "最低 {n}"
+// in the language the app shows.
+func RichUiWeatherLow(n string) string {
+	return Catalog.Say("richUiWeatherLow", map[string]any{"n": n})
+}
+
+// RichUiWeatherLow says "最低 {n}"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherLow(n string) string {
+	return Catalog.Format(msgs.locale, "richUiWeatherLow", map[string]any{"n": n})
+}
+
+// RichUiWeatherHumidity says "湿度 {n}"
+// in the language the app shows.
+func RichUiWeatherHumidity(n string) string {
+	return Catalog.Say("richUiWeatherHumidity", map[string]any{"n": n})
+}
+
+// RichUiWeatherHumidity says "湿度 {n}"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherHumidity(n string) string {
+	return Catalog.Format(msgs.locale, "richUiWeatherHumidity", map[string]any{"n": n})
+}
+
+// RichUiWeatherHours says "逐时气温"
+// in the language the app shows.
+func RichUiWeatherHours() string {
+	return Catalog.Say("richUiWeatherHours", nil)
+}
+
+// RichUiWeatherHours says "逐时气温"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherHours() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherHours", nil)
+}
+
+// RichUiWeatherNoHours says "没有这一天的逐时预报"
+// in the language the app shows.
+func RichUiWeatherNoHours() string {
+	return Catalog.Say("richUiWeatherNoHours", nil)
+}
+
+// RichUiWeatherNoHours says "没有这一天的逐时预报"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherNoHours() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherNoHours", nil)
+}
+
+// RichUiWeatherClear says "晴"
+// in the language the app shows.
+func RichUiWeatherClear() string {
+	return Catalog.Say("richUiWeatherClear", nil)
+}
+
+// RichUiWeatherClear says "晴"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherClear() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherClear", nil)
+}
+
+// RichUiWeatherPartly says "多云"
+// in the language the app shows.
+func RichUiWeatherPartly() string {
+	return Catalog.Say("richUiWeatherPartly", nil)
+}
+
+// RichUiWeatherPartly says "多云"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherPartly() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherPartly", nil)
+}
+
+// RichUiWeatherCloudy says "阴"
+// in the language the app shows.
+func RichUiWeatherCloudy() string {
+	return Catalog.Say("richUiWeatherCloudy", nil)
+}
+
+// RichUiWeatherCloudy says "阴"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherCloudy() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherCloudy", nil)
+}
+
+// RichUiWeatherDrizzle says "小雨"
+// in the language the app shows.
+func RichUiWeatherDrizzle() string {
+	return Catalog.Say("richUiWeatherDrizzle", nil)
+}
+
+// RichUiWeatherDrizzle says "小雨"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherDrizzle() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherDrizzle", nil)
+}
+
+// RichUiWeatherRain says "雨"
+// in the language the app shows.
+func RichUiWeatherRain() string {
+	return Catalog.Say("richUiWeatherRain", nil)
+}
+
+// RichUiWeatherRain says "雨"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherRain() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherRain", nil)
+}
+
+// RichUiWeatherHeavyRain says "大雨"
+// in the language the app shows.
+func RichUiWeatherHeavyRain() string {
+	return Catalog.Say("richUiWeatherHeavyRain", nil)
+}
+
+// RichUiWeatherHeavyRain says "大雨"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherHeavyRain() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherHeavyRain", nil)
+}
+
+// RichUiWeatherThunder says "雷雨"
+// in the language the app shows.
+func RichUiWeatherThunder() string {
+	return Catalog.Say("richUiWeatherThunder", nil)
+}
+
+// RichUiWeatherThunder says "雷雨"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherThunder() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherThunder", nil)
+}
+
+// RichUiWeatherSnow says "雪"
+// in the language the app shows.
+func RichUiWeatherSnow() string {
+	return Catalog.Say("richUiWeatherSnow", nil)
+}
+
+// RichUiWeatherSnow says "雪"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherSnow() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherSnow", nil)
+}
+
+// RichUiWeatherFog says "雾"
+// in the language the app shows.
+func RichUiWeatherFog() string {
+	return Catalog.Say("richUiWeatherFog", nil)
+}
+
+// RichUiWeatherFog says "雾"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherFog() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherFog", nil)
+}
+
+// RichUiWeatherWind says "大风"
+// in the language the app shows.
+func RichUiWeatherWind() string {
+	return Catalog.Say("richUiWeatherWind", nil)
+}
+
+// RichUiWeatherWind says "大风"
+// in the language of msgs.
+func (msgs Messages) RichUiWeatherWind() string {
+	return Catalog.Format(msgs.locale, "richUiWeatherWind", nil)
 }
 
 // FollowupTabHint says "Tab 填入"

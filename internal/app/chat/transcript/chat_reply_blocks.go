@@ -22,7 +22,7 @@ import (
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
-	"plume/internal/ui/engines/nativeui"
+	"plume/internal/ui/engines/nativeui/followup"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -30,7 +30,7 @@ func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m 
 	out := raw
 	if hideFollowup {
 		if streaming {
-			out = nativeui.StripStreamingFollowup(out)
+			out = followup.StripStreaming(out)
 		} else {
 			out = workflow.ResolveReplyTail(out).DisplayText
 		}

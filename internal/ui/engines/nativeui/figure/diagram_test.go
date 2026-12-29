@@ -1,0 +1,180 @@
+// diagram_test.go 校验架构图排版：模块不重叠、不出界，回头的连线不打乱次序，分组排成横带。
+package figure
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func evenSizes(n int) []size {
+	out := make([]size, n)
+	for i := range out {
+		out[i] = size{w: 90, h: 36}
+	}
+	return out
+}
+
+func labelWidth(text string) float32 { return float32(len(text)) * 5 }
+
+func overlap(a, b ui.Rect) bool {
+	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
+}
+
+func buildDiagram(t *testing.T, ids []string, links [][2]string) Diagram {
+	t.Helper()
+	var blocks []Block
+	var raw []RawLink
+	for _, id := range ids {
+		blocks = append(blocks, Block{ID: id})
+	}
+	for _, l := range links {
+		raw = append(raw, RawLink{From: l[0], To: l[1], Label: "说明"})
+	}
+	d, problems := NewDiagram(blocks, raw)
+	if len(problems) > 0 {
+		t.Fatalf("不应有问题：%v", problems)
+	}
+	return d
+}
+
+func TestDiagramLayoutKeepsBlocksApart(t *testing.T) {
+	cases := map[string]Diagram{
+		"一条线":  buildDiagram(t, []string{"a", "b", "c"}, [][2]string{{"a", "b"}, {"b", "c"}}),
+		"有回头路": buildDiagram(t, []string{"a", "b", "c", "d"}, [][2]string{{"a", "b"}, {"b", "c"}, {"c", "a"}, {"b", "d"}}),
+		"互相指向": buildDiagram(t, []string{"a", "b"}, [][2]string{{"a", "b"}, {"b", "a"}}),
+		"没有连线": buildDiagram(t, []string{"a", "b", "c"}, nil),
+		"全连接": buildDiagram(t, []string{"a", "b", "c", "d", "e"}, [][2]string{
+			{"a", "b"}, {"a", "c"}, {"a", "d"}, {"a", "e"}, {"b", "c"}, {"b", "d"}, {"b", "e"}, {"c", "d"}, {"c", "e"}, {"d", "e"},
+		}),
+	}
+	for name, d := range cases {
+		for _, down := range []bool{false, true} {
+			p := d.arrange(evenSizes(len(d.Blocks)), down, 680, labelWidth)
+			if len(p.boxes) != len(d.Blocks) || len(p.routes) != len(d.Links) {
+				t.Fatalf("%s：模块或连线数量不对：%d %d", name, len(p.boxes), len(p.routes))
+			}
+			for i, a := range p.boxes {
+				if a.X < -0.5 || a.Y < -0.5 || a.X+a.W > p.w+0.5 || a.Y+a.H > p.h+0.5 {
+					t.Errorf("%s down=%v：模块 %d 超出画布 %+v（%.0f×%.0f）", name, down, i, a, p.w, p.h)
+				}
+				for j := i + 1; j < len(p.boxes); j++ {
+					if overlap(a, p.boxes[j]) {
+						t.Errorf("%s down=%v：模块 %d 与 %d 重叠", name, down, i, j)
+					}
+				}
+			}
+			for i, rt := range p.routes {
+				for _, pt := range rt.pts {
+					if pt[0] < -0.5 || pt[1] < -0.5 || pt[0] > p.w+0.5 || pt[1] > p.h+0.5 {
+						t.Errorf("%s down=%v：连线 %d 超出画布 %v（%.0f×%.0f）", name, down, i, pt, p.w, p.h)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestDiagramFollowsArrowsAndGroups(t *testing.T) {
+	d := buildDiagram(t, []string{"开始", "检查", "完成"}, [][2]string{{"开始", "检查"}, {"检查", "开始"}, {"检查", "完成"}})
+	p := d.arrange(evenSizes(3), true, 680, labelWidth)
+	if !(p.boxes[0].Y < p.boxes[1].Y && p.boxes[1].Y < p.boxes[2].Y) {
+		t.Fatalf("回头的连线不应打乱先后：%+v", p.boxes)
+	}
+	if d.Start() != 0 || len(d.Out(1)) != 2 {
+		t.Fatalf("起点或分岔不对：start=%d out=%v", d.Start(), d.Out(1))
+	}
+
+	d = buildDiagram(t, []string{"网页", "接口", "库"}, [][2]string{{"网页", "接口"}, {"库", "接口"}})
+	for i, group := range []string{"前", "中", "后"} {
+		d.Blocks[i].Group = group
+	}
+	p = d.arrange(evenSizes(3), true, 680, labelWidth)
+	if len(p.bands) != 3 || !(p.boxes[0].Y < p.boxes[1].Y && p.boxes[1].Y < p.boxes[2].Y) {
+		t.Fatalf("分组应按书写次序从上到下排成横带：bands=%d boxes=%+v", len(p.bands), p.boxes)
+	}
+}
+
+func TestDiagramLabelsStayClear(t *testing.T) {
+	cases := map[string]Diagram{
+		"长线与两条回线": buildDiagram(t, []string{"提交", "主管", "判断", "总监", "人事"}, [][2]string{
+			{"提交", "主管"}, {"主管", "判断"}, {"判断", "总监"}, {"判断", "人事"}, {"总监", "人事"}, {"主管", "提交"}, {"总监", "提交"},
+		}),
+		"一分三":  buildDiagram(t, []string{"a", "b", "c", "d"}, [][2]string{{"a", "b"}, {"a", "c"}, {"a", "d"}}),
+		"互相指向": buildDiagram(t, []string{"a", "b"}, [][2]string{{"a", "b"}, {"b", "a"}}),
+	}
+	for name, d := range cases {
+		for _, down := range []bool{false, true} {
+			p := d.arrange(evenSizes(len(d.Blocks)), down, 680, labelWidth)
+			sizes := make([]size, len(d.Links))
+			for i := range sizes {
+				sizes[i] = size{w: labelWidth("说明") + 8, h: 16}
+			}
+			labels := p.placeLabels(sizes, 60)
+			for i, a := range labels {
+				for k, b := range p.boxes {
+					if overlap(a, b) {
+						t.Errorf("%s down=%v：名称 %d 压住模块 %d：%+v %+v", name, down, i, k, a, b)
+					}
+				}
+				for k, b := range labels[:i] {
+					if overlap(a, b) {
+						t.Errorf("%s down=%v：名称 %d 与 %d 重叠：%+v %+v", name, down, i, k, a, b)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestChainStaysOnOneLine(t *testing.T) {
+	d, problems := NewDiagram(
+		[]Block{{ID: "a", Label: "输入"}, {ID: "b", Label: "查缓存？"}, {ID: "c", Label: "解析"}, {ID: "d", Label: "建立安全连接"}, {ID: "e", Label: "请求"}, {ID: "f", Label: "渲染"}},
+		[]RawLink{{From: "a", To: "b"}, {From: "b", To: "c"}, {From: "c", To: "d"}, {From: "d", To: "e"}, {From: "e", To: "f"}, {From: "b", To: "f", Label: "命中"}},
+	)
+	if len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	sizes := []size{{60, 36}, {84, 36}, {60, 36}, {110, 36}, {60, 36}, {60, 36}}
+	p := d.arrange(sizes, true, 700, func(string) float32 { return 40 })
+	mid := func(i int) float32 { return p.boxes[i].X + p.boxes[i].W/2 }
+	if absf(mid(2)-mid(3)) > 0.01 || absf(mid(3)-mid(4)) > 0.01 {
+		t.Fatalf("一对一相连的模块应在一条直线上：%v %v %v", mid(2), mid(3), mid(4))
+	}
+	for i := range p.boxes {
+		for k := i + 1; k < len(p.boxes); k++ {
+			if overlapArea(p.boxes[i], p.boxes[k]) > 0 {
+				t.Fatalf("模块 %d 与 %d 重叠", i, k)
+			}
+		}
+	}
+}
+
+func TestOrgChartFollowsLevelsNotBands(t *testing.T) {
+	d := buildDiagram(t, []string{"ceo", "cto", "cfo", "web", "api", "money", "law"}, [][2]string{
+		{"ceo", "cto"}, {"ceo", "cfo"}, {"cto", "web"}, {"cto", "api"}, {"cfo", "money"}, {"cfo", "law"},
+	})
+	for i, group := range []string{"总部", "技术", "财务", "技术", "技术", "财务", "财务"} {
+		d.Blocks[i].Group = group
+	}
+	if d.banded() {
+		t.Fatal("连线大多在组内时应按上下级分层，不排成横带")
+	}
+}
+
+func TestCrampedLabelIsLeftOutNotCut(t *testing.T) {
+	d := buildDiagram(t, []string{"网关", "订单", "支付", "库存"}, [][2]string{{"网关", "订单"}, {"网关", "支付"}, {"网关", "库存"}, {"订单", "支付"}})
+	for i, group := range []string{"接入", "服务", "服务", "服务"} {
+		d.Blocks[i].Group = group
+	}
+	p := d.arrange(evenSizes(4), true, 400, labelWidth)
+	for _, w := range []float32{30, 90, 260} {
+		for _, r := range p.placeLabels([]size{{}, {}, {}, {w: w, h: 16}}, 0) {
+			for _, b := range p.boxes {
+				if r.W > 0 && overlap(r, b) {
+					t.Errorf("宽 %v 的名称压住模块：%+v %+v", w, r, b)
+				}
+			}
+		}
+	}
+}

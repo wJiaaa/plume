@@ -1,0 +1,17 @@
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-height:30px}
+.picks{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.picks button{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.widths{display:flex;margin-left:auto;border:1px solid var(--plume-line);border-radius:8px;overflow:hidden}
+.widths button{display:flex;align-items:center;gap:6px;min-height:28px;padding:3px 10px;border:0;border-radius:0;color:var(--plume-muted)}
+.widths button+button{border-left:1px solid var(--plume-line)}
+.widths button[aria-pressed=true]{background:var(--plume-surface);color:var(--plume-text)}
+.widths svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.note{display:grid;margin:10px 0 0;color:var(--plume-muted)}
+.note>span{grid-area:1/1;visibility:hidden}
+.note>span.on{visibility:visible}
+.stage{position:relative;margin-top:12px;overflow:hidden}
+.page{position:absolute;top:0;overflow:hidden;background:#fff;border-radius:10px;visibility:hidden}
+.page.on{visibility:visible}
+.page::after{content:"";position:absolute;inset:0;border:1px solid var(--plume-line);border-radius:inherit;pointer-events:none}
+.page iframe{display:block;border:0;background:#fff;color-scheme:light;transform-origin:0 0}
+@media(max-width:520px){.bar{column-gap:8px}.widths span{display:none}.widths button{padding:3px 9px}}

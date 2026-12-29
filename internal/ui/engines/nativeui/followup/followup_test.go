@@ -1,12 +1,12 @@
 // followup_test.go 验证流式与静态 :followup[…] 剥离的快速路径、CRLF 兼容与代码围栏边界。
-package nativeui
+package followup
 
 import (
 	"strings"
 	"testing"
 )
 
-func TestStripStreamingFollowupFastPathAndFences(t *testing.T) {
+func TestStripStreamingFastPathAndFences(t *testing.T) {
 	cases := []struct {
 		name string
 		in   string
@@ -61,8 +61,8 @@ func TestStripStreamingFollowupFastPathAndFences(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := StripStreamingFollowup(tc.in); got != tc.want {
-				t.Fatalf("StripStreamingFollowup(%q) = %q, want %q", tc.in, got, tc.want)
+			if got := StripStreaming(tc.in); got != tc.want {
+				t.Fatalf("StripStreaming(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
 	}
@@ -70,11 +70,31 @@ func TestStripStreamingFollowupFastPathAndFences(t *testing.T) {
 	// 普通长正文快速路径必须保持零分配。
 	longText := strings.Repeat("这是一段普通的长正文输出，不包含追问指令。\n", 200)
 	allocs := testing.AllocsPerRun(20, func() {
-		if got := StripStreamingFollowup(longText); got != longText {
+		if got := StripStreaming(longText); got != longText {
 			t.Fatalf("unexpected mutation on plain text")
 		}
 	})
 	if allocs != 0 {
 		t.Fatalf("普通正文快速路径不应产生堆分配，实际 allocs=%.1f", allocs)
+	}
+}
+
+func TestExtractAndHide(t *testing.T) {
+	raw := "这是主要回答。\n\n:followup[帮我运行全量测试并总结差异]\n"
+	stripped, sug, ok := Extract(raw)
+	if !ok || sug != "帮我运行全量测试并总结差异" || stripped != "这是主要回答。" {
+		t.Fatalf("Extract mismatch: ok=%v sug=%q stripped=%q", ok, sug, stripped)
+	}
+
+	// 位于未闭合代码块内的 :followup[...] 不得误判
+	inCode := "示例：\n```md\n:followup[不应被吞掉]\n"
+	if _, _, ok := Extract(inCode); ok {
+		t.Fatal("followup inside unclosed code fence must not match")
+	}
+
+	// 流式尚未写完 :followup[ 时提前隐藏不闪现源码
+	streaming := "回答结束。\n\n:followup[正在输出"
+	if got := StripStreaming(streaming); got != "回答结束。" {
+		t.Fatalf("StripStreaming = %q, want %q", got, "回答结束。")
 	}
 }

@@ -3,6 +3,7 @@ package shell
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -317,7 +318,16 @@ func (a *app) chatTranscriptPluginSlots() chattranscript.PluginSlotsHost {
 		SelectionActions: func(req stateplugins.SelectionActionReq) []stateplugins.SelectionActionItem {
 			return a.extUI.SelectionActions(req)
 		},
+		PageCopy: a.pageCopy,
 	}
+}
+
+// pageCopy 供复制回答与导出会话取出已展示网页的文字和截图。
+func (a *app) pageCopy(sessionID string, details json.RawMessage) (string, []byte, bool) {
+	if a.web == nil {
+		return "", nil, false
+	}
+	return a.web.PageCopy(context.Background(), sessionID, details)
 }
 
 func (a *app) desktopOverlaysPluginSlots() deskoverlays.PluginSlotsHost {

@@ -100,6 +100,7 @@ type Host struct {
 	inspectCancels  sync.Map // sessionID(string) -> *webInspectPollerEntry
 	primarySurfaces sync.Map // poolSessionID(string) -> concrete browser surfaceID(string)
 	detachRuntime   atomic.Pointer[func()]
+	previewTheme    atomic.Pointer[deskweb.PageTheme]
 }
 
 var _ webhost.WebHost = (*Host)(nil)
@@ -199,6 +200,9 @@ func (h *Host) EnsureServiceWithDriver(driver deskweb.PageDriver) *deskweb.Servi
 				"refresh":    true,
 			})
 		},
+		OnPreviewPage:   h.notifyPreviewPage,
+		PreviewTheme:    h.currentPreviewTheme,
+		NewCheckWebView: h.newCheckWebView,
 		OnBrowserChange: func() {
 			h.NotifyBrowserPageMeta("", "")
 		},

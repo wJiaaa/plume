@@ -1,0 +1,13 @@
+<Diagram name="arch" label="网站架构">
+  <Node id="web" label="网页" group="用户端" note="用户在浏览器里看到的页面。只负责显示和收集操作，数据都向后端要。" />
+  <Node id="app" label="手机 App" group="用户端" note="和网页共用同一套接口，所以两边看到的数据一致。" />
+  <Node id="gate" label="网关" group="接入" note="所有请求的入口：先验证登录，再按地址分给对应的服务。出现大量请求时在这里限流。" />
+  <Node id="user" label="用户服务" group="服务" note="管理账号、登录和个人资料。" />
+  <Node id="order" label="订单服务" group="服务" note="创建和查询订单。下单时向商品服务确认库存，再把扣库存的消息放进队列。" />
+  <Node id="goods" label="商品服务" group="服务" note="商品资料和库存。读得多、改得少，所以大部分请求由缓存回答。" />
+  <Node id="db" label="数据库" group="数据" kind="data" note="保存账号、订单和商品。任何一份缓存丢了，都能从这里恢复。" />
+  <Node id="cache" label="缓存" group="数据" kind="data" note="存放最常读的商品资料，读取比数据库快很多。" />
+  <Edge from="web" to="gate" /><Edge from="app" to="gate" />
+  <Edge from="gate" to="user" /><Edge from="gate" to="order" /><Edge from="gate" to="goods" />
+  <Edge from="order" to="goods" /><Edge from="user" to="db" /><Edge from="order" to="db" /><Edge from="goods" to="db" /><Edge from="goods" to="cache" />
+</Diagram>

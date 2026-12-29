@@ -160,7 +160,7 @@ func (f *fakePreviewHost) handleCreate(req pluginapi.CapabilityRequest) (plugina
 	}
 	art.UpdatedAtUnix = 1700000100
 
-	if in.Check {
+	if in.Check || strings.Contains(in.HTML, "THROW_ERR") {
 		ex := append([]string(nil), f.checkErrs[snapID]...)
 		ce := append([]string(nil), f.checkConsoleErrs[snapID]...)
 		if strings.Contains(in.HTML, "THROW_ERR") {
@@ -685,7 +685,7 @@ func TestSessionLifecycleRestoreLocaleSwitchAndDeleteCleanup(t *testing.T) {
 	_, openDoc := waitForPublishedDoc(t, h, "start-pane restored on session.opened", func(_ pluginapi.UIPublishBody, d uischema.Document) bool {
 		return d.Slot == uischema.SlotStartPaneItem && !d.Disabled && d.StartPaneItem != nil && d.StartPaneItem.ID == "hist-chart"
 	})
-	if openDoc.StartPaneItem.Badge != "交互预览" ||
+	if openDoc.StartPaneItem.Badge != "智能界面" ||
 		openDoc.StartPaneItem.TargetPath != "" ||
 		openDoc.StartPaneItem.TargetSlotID != "" ||
 		openDoc.StartPaneItem.ActionID != actionOpenSnapshot {
@@ -707,7 +707,7 @@ func TestSessionLifecycleRestoreLocaleSwitchAndDeleteCleanup(t *testing.T) {
 	}
 	waitForPublishedDoc(t, h, "start-pane english badge refresh", func(_ pluginapi.UIPublishBody, d uischema.Document) bool {
 		return d.Slot == uischema.SlotStartPaneItem && !d.Disabled &&
-			d.StartPaneItem != nil && d.StartPaneItem.ID == "hist-chart" && d.StartPaneItem.Badge == "Preview"
+			d.StartPaneItem != nil && d.StartPaneItem.ID == "hist-chart" && d.StartPaneItem.Badge == "Intelligent UI"
 	})
 
 	// 3. ui.action 点击开始页条目：无 gestureToken 拒绝，带合法 gestureToken 精确还原原始 snapshotId 并触发 HostActionOpenPanel。

@@ -256,7 +256,10 @@ type failAfterBindPreviewDriver struct {
 	boundPage *mygo.Page
 }
 
-func (d *failAfterBindPreviewDriver) NewPreviewPage(_ context.Context, req PageCreateRequest) (PageHandle, error) {
+func (d *failAfterBindPreviewDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) (PageHandle, error) {
+	if !req.Inline {
+		return d.fakePageDriver.NewPreviewPage(ctx, req) // 展示前检查用的页面照常打开，只让正文里的页面加载失败
+	}
 	if req.OnBeforeLoad != nil {
 		_ = req.OnBeforeLoad(d.boundPage)
 	}
@@ -388,7 +391,7 @@ func TestPreviewLiveHandleCaptureGateBusyReentry(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var firstCaptured bool
-	drv.onPreviewCreate = func(h *fakePreviewPageHandle, _ PageCreateRequest) {
+	drv.onPreviewCreate = func(h *fakePreviewPageHandle, req PageCreateRequest) {
 		h.evalFn = func(code string) (any, error) {
 			if code == "window.__plumeMeasure ? window.__plumeMeasure() : ''" {
 				return `{"width":10,"height":10,"viewportHeight":10}`, nil
@@ -396,7 +399,7 @@ func TestPreviewLiveHandleCaptureGateBusyReentry(t *testing.T) {
 			return "", nil
 		}
 		h.captureFn = func() ([]byte, error) {
-			if !firstCaptured {
+			if req.Inline && !firstCaptured {
 				firstCaptured = true
 				close(started)
 				<-release
@@ -545,5 +548,49 @@ func TestPreviewHostPanelAndTweakDirtyState(t *testing.T) {
 	svc.PreviewHost().ResetTweaks(saved.ID, map[string]any{"speed": 1.0})
 	if svc.PreviewHost().TweakDirty(saved.ID) {
 		t.Fatal("ResetTweaks must clear TweakDirty")
+	}
+}
+
+func TestPreviewShowsPageOnlyAfterItPassesTheCheck(t *testing.T) {
+	drv := newFakePageDriver()
+	measure := `{"width":760,"viewportWidth":760,"height":300,"contentHeight":300,"blank":true}`
+	drv.onPreviewCreate = func(h *fakePreviewPageHandle, _ PageCreateRequest) {
+		h.evalFn = func(string) (any, error) { return measure, nil }
+		h.captureFn = func() ([]byte, error) { return makeTestPNG(10, 10, color.RGBA{A: 0}), nil }
+	}
+	var published []string
+	svc := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: drv, OnPreviewPublished: func(s PreviewSnapshot) {
+		published = append(published, s.ID)
+	}})
+	defer svc.Close()
+	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	svc.RegisterLease(lease)
+	create := func() (PreviewSnapshot, *PreviewCheckResult) {
+		t.Helper()
+		snap, res, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, PreviewCreateRequest{
+			ID: "snap-gate", SessionID: "s1", Title: "Gate", HTML: "<div></div>",
+		})
+		if err != nil || res == nil {
+			t.Fatalf("CreateOrUpdate: res=%v err=%v", res, err)
+		}
+		return snap, res
+	}
+
+	snap, res := create()
+	if snap.Published || res.OK() || len(res.LayoutIssues) == 0 || len(res.ScreenshotPNG) == 0 || len(published) != 0 {
+		t.Fatalf("空白页面不得展示，且要带回问题和截图：snap=%+v res=%+v published=%v", snap, res, published)
+	}
+	img, err := png.Decode(bytes.NewReader(res.ScreenshotPNG))
+	if err != nil {
+		t.Fatalf("decode screenshot: %v", err)
+	}
+	if _, _, _, a := img.At(0, 0).RGBA(); a != 0xffff {
+		t.Fatal("交给模型的截图应垫上正文底色，不能是透明的")
+	}
+
+	measure = `{"width":760,"viewportWidth":760,"height":300,"contentHeight":412}`
+	snap, res = create()
+	if !snap.Published || !res.OK() || snap.Height != 412 || len(published) != 1 {
+		t.Fatalf("改好后应直接展示并按内容定高：snap=%+v res=%+v published=%v", snap, res, published)
 	}
 }

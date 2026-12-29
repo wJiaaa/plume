@@ -1,9 +1,8 @@
 // state.go 承载交互网页预览视图的挂载级零锁控制器 surfaceController：
-// 管理挂载生命周期、140ms 拖宽防抖、失焦与隐藏暂停恢复、手势输入观察与共享错态恢复条。
+// 管理挂载生命周期、可见即可用的自动激活、140ms 拖宽防抖、手势输入观察与共享错态恢复条。
 package preview
 
 import (
-	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -22,17 +21,15 @@ import (
 
 const (
 	resizeDebounce = 140 * time.Millisecond
-	tweakDebounce  = 80 * time.Millisecond
+	defaultHeight  = 320
 
 	eventSurfaceUpdated = "web_surface.updated"
-	eventSurfaceTweaks  = "web_surface.tweaks_updated"
 	eventSurfaceCapture = "web_surface.captured"
 
 	actionActivate        = "activate"
 	actionDeactivate      = "deactivate"
 	actionMoveToPanel     = "move_to_panel"
 	actionReturnFromPanel = "return_from_panel"
-	actionToggleTweaks    = "toggle_tweaks"
 	actionCaptureCopy     = "capture_copy"
 	actionReload          = "reload"
 	actionClose           = "close"
@@ -61,8 +58,7 @@ type surfaceController struct {
 
 	lastState          pluginapi.WebSurfaceStateResponse
 	activeInChat       bool
-	pausedByBlur       bool
-	blurDeactPending   bool
+	placedOnce         bool // 本次挂载是否已经自动激活过；被让位后不再自动抢回，避免多块网页互相挤占
 	returnedToChat     bool
 	returnedSnapID     string
 	busyAction         string
@@ -70,28 +66,16 @@ type surfaceController struct {
 	lastErrUnavailable bool
 	panelAutoActSnapID string
 
-	// 旋钮参数本地编辑态与持久化信号（随挂载销毁，连续编辑零重建零失焦）。
-	tweakSnapID       string
-	tweakValues       map[string]any
-	tweakDefaults     map[string]any
-	tweakPending      map[string]any
-	tweakFlushGen     uint64
-	tweakSyncInFlight bool
-	tweakTimerCancel  func()
-	tweakBoolSigs     map[string]*ui.Signal[bool]
-	tweakFloatSigs    map[string]*ui.Signal[float64]
-	tweakTextSigs     map[string]*ui.Signal[string]
-
 	// 140ms 拖宽防抖状态（仅在受控视口存活时生效；静帧与移入面板态即时提交最新宽度）。
 	committedW       float32
 	pendingW         float32
 	widthDebouncing  bool
 	widthTimerCancel func()
 
-	revSig        *ui.Signal[uint64]
-	tweakDirtySig *ui.Signal[bool]
-	tweakBusySig  *ui.Signal[bool]
-	widthSig      *ui.Signal[widthRenderState]
+	revSig    *ui.Signal[uint64]
+	widthSig  *ui.Signal[widthRenderState]
+	heightSig *ui.Signal[float32]
+	hoverSig  *ui.Signal[bool]
 }
 
 func newSurfaceController(
@@ -114,33 +98,32 @@ func newSurfaceController(
 
 	initW := readWidthUntracked(v, c)
 	sc := &surfaceController{
-		view:           v,
-		deps:           deps,
-		ctx:            c,
-		r:              theme.Reader(),
-		viewKey:        viewKey,
-		isPanel:        isPanel,
-		fixedSnapID:    strings.TrimSpace(fixedSnapID),
-		fallbackTtl:    strings.TrimSpace(fallbackTitle),
-		mountSeq:       v.MountSeq,
-		lastState:      st,
-		tweakValues:    map[string]any{},
-		tweakDefaults:  map[string]any{},
-		tweakPending:   map[string]any{},
-		tweakBoolSigs:  map[string]*ui.Signal[bool]{},
-		tweakFloatSigs: map[string]*ui.Signal[float64]{},
-		tweakTextSigs:  map[string]*ui.Signal[string]{},
-		committedW:     initW,
-		pendingW:       initW,
-		revSig:         ui.NewSignal[uint64](0),
-		tweakDirtySig:  ui.NewSignal(false),
-		tweakBusySig:   ui.NewSignal(false),
-		widthSig:       ui.NewSignal(widthRenderState{effectiveW: initW}),
-	}
-	if initialArt != nil && initialArt.Tweak != nil {
-		sc.captureTweakDefaults(initialArt.SnapshotID, initialArt.Tweak, false)
+		view:        v,
+		deps:        deps,
+		ctx:         c,
+		r:           theme.Reader(),
+		viewKey:     viewKey,
+		isPanel:     isPanel,
+		fixedSnapID: strings.TrimSpace(fixedSnapID),
+		fallbackTtl: strings.TrimSpace(fallbackTitle),
+		mountSeq:    v.MountSeq,
+		lastState:   st,
+		committedW:  initW,
+		pendingW:    initW,
+		revSig:      ui.NewSignal[uint64](0),
+		widthSig:    ui.NewSignal(widthRenderState{effectiveW: initW}),
+		heightSig:   ui.NewSignal(cardHeightOf(initialArt)),
+		hoverSig:    ui.NewSignal(false),
 	}
 	return sc
+}
+
+// cardHeightOf 取网页内容的高度；还不知道时先留出默认高度。
+func cardHeightOf(art *pluginapi.PreviewArtifactView) float32 {
+	if art == nil || art.Height <= 0 {
+		return defaultHeight
+	}
+	return float32(art.Height)
 }
 
 func (sc *surfaceController) bindLifecycle() {
@@ -149,16 +132,11 @@ func (sc *surfaceController) bindLifecycle() {
 		unsub = sc.view.Subscribe(sc.handleEvent)
 	}
 	ui.OnCleanup(func() {
-		sc.flushPendingTweaksOnCleanup()
 		sc.disposed = true
 		sc.cancelWidthTimer()
-		sc.cancelTweakTimer()
 		if unsub != nil {
 			unsub()
 		}
-		clear(sc.tweakBoolSigs)
-		clear(sc.tweakFloatSigs)
-		clear(sc.tweakTextSigs)
 	})
 
 	// 监听容器宽度变化（跳过首帧同步回调）：活视口走 140ms 防抖，非活视口态即时贴合容器宽度。
@@ -174,7 +152,7 @@ func (sc *surfaceController) bindLifecycle() {
 		sc.onWidthChanged(nextW)
 	})
 
-	// 监听可见性与焦点态变化（跳过首帧同步回调）：失焦或隐藏立即暂停并同步 sync_mount，复焦/显态后恢复。
+	// 监听可见性与焦点态变化（跳过首帧同步回调）：只同步挂载状态并在重新可见时补上激活；切走窗口不销毁网页，回来时操作进度还在。
 	firstVis := true
 	ui.Watch(func() [2]bool {
 		return [2]bool{sc.readVisible(), sc.readFocused()}
@@ -186,7 +164,7 @@ func (sc *surfaceController) bindLifecycle() {
 		if sc.disposed || cur == prev {
 			return
 		}
-		sc.onVisibilityFocusChanged(cur[0], cur[1])
+		sc.onVisibilityFocusChanged(cur[0], cur[1], cur[0] != prev[0])
 	})
 
 	// 因为视图构建期内同步写信号会触发 OwnedWrites，所以首屏 sync_mount 与 state 拉取经 c.Post 派发。
@@ -335,7 +313,7 @@ func (sc *surfaceController) isViewportActiveNow() bool {
 	if snapID == "" || !sc.hasViewport() {
 		return false
 	}
-	if !sc.peekVisible() || sc.lastState.Blurred || !sc.peekFocused() {
+	if !sc.peekVisible() {
 		return false
 	}
 	if sc.isPanel {
@@ -348,9 +326,7 @@ func (sc *surfaceController) maybeAutoActivatePanel() {
 	if !sc.isPanel || sc.disposed || sc.returnedToChat || !sc.hasViewport() || sc.deps.HasLiveHandle == nil {
 		return
 	}
-	vis := sc.peekVisible()
-	foc := sc.peekFocused()
-	if !vis || sc.lastState.Blurred || !foc {
+	if !sc.peekVisible() {
 		return
 	}
 	art := sc.activeArtifact()
@@ -420,37 +396,56 @@ func (sc *surfaceController) onWidthChanged(nextW float32) {
 	})
 }
 
-func (sc *surfaceController) onVisibilityFocusChanged(vis, foc bool) {
+func (sc *surfaceController) onVisibilityFocusChanged(vis, foc, visChanged bool) {
 	sc.postSyncMount(vis, vis && foc)
-	snapID := sc.currentSnapID()
-	if !vis || !foc {
-		sc.commitWidthImmediate(sc.peekWidth())
-		if !sc.isPanel && sc.activeInChat && !sc.isMovedToPanel() && snapID != "" {
-			sc.pausedByBlur = true
-			sc.blurDeactPending = true
-			sc.sendAction(actionDeactivate, snapID, nil, false)
-		} else if sc.isPanel && sc.activeArtifact() != nil && !sc.returnedToChat {
-			sc.pausedByBlur = true
-		}
-		sc.bump()
+	if !visChanged {
 		return
 	}
-
-	// 恢复可见且获焦：卡片自动重新激活，面板刷新挂载并重建受控视口。
-	if !sc.isPanel && sc.pausedByBlur && sc.activeInChat && !sc.isMovedToPanel() && snapID != "" {
-		sc.pausedByBlur = false
-		sc.blurDeactPending = false
-		sc.sendAction(actionActivate, snapID, nil, false)
-	} else if sc.isPanel && sc.pausedByBlur {
-		sc.pausedByBlur = false
-		sc.panelAutoActSnapID = ""
-		sc.viewportGen++
-		sc.loadState()
+	if !vis {
+		sc.commitWidthImmediate(sc.peekWidth())
 	} else if sc.isPanel {
 		sc.panelAutoActSnapID = ""
 		sc.maybeAutoActivatePanel()
+	} else {
+		sc.activateInPlace()
 	}
 	sc.bump()
+}
+
+// forgetHover 在网页收起后清掉它上报的悬停，否则操作按钮会一直停在那里。
+func (sc *surfaceController) forgetHover() {
+	if sc.ctx == nil || sc.disposed {
+		return
+	}
+	sc.ctx.Post(func() {
+		if !sc.disposed {
+			sc.hoverSig.Set(false)
+		}
+	})
+}
+
+// isLive 报告网页当前是否真的开着；同时打开的网页有上限，最久没看的会让位并退回静态画面。
+func (sc *surfaceController) isLive() bool {
+	if !sc.activeInChat || !sc.hasViewport() {
+		return false
+	}
+	return sc.deps.HasLiveHandle == nil || sc.deps.HasLiveHandle(sc.currentSnapID())
+}
+
+// activateInPlace 让正文中的网页直接可用，不需要用户先点一下；它不授予页面任何手势权限。
+func (sc *surfaceController) activateInPlace() {
+	snapID := sc.currentSnapID()
+	if sc.isPanel || sc.disposed || snapID == "" || !sc.hasViewport() || !sc.peekVisible() || sc.isMovedToPanel() || sc.isLive() {
+		return
+	}
+	sc.sendAction(actionActivate, snapID, nil, false)
+}
+
+// resumeInChat 在网页从侧栏回到正文后接着可用。
+func (sc *surfaceController) resumeInChat() {
+	sc.activeInChat = false
+	sc.placedOnce = true
+	sc.activateInPlace()
 }
 
 func (sc *surfaceController) clearError() {
@@ -475,22 +470,9 @@ func (sc *surfaceController) recoverFromError() {
 	sc.loadState()
 	if snapID := sc.currentSnapID(); snapID != "" && sc.isViewportActiveNow() {
 		sc.sendAction(actionReload, snapID, nil, false)
-	}
-}
-
-func (sc *surfaceController) toggleTweaks() {
-	snapID := sc.currentSnapID()
-	if snapID == "" {
 		return
 	}
-	nextOpen := !sc.lastState.TweakOpen
-	sc.lastState.TweakOpen = nextOpen
-	sc.bump()
-	openStr := "false"
-	if nextOpen {
-		openStr = "true"
-	}
-	sc.sendAction(actionToggleTweaks, snapID, map[string]string{"open": openStr}, false)
+	sc.activateInPlace()
 }
 
 func (sc *surfaceController) observeLiveGesture(snapID string) func(ui.InputEvent) {
@@ -540,12 +522,6 @@ func (sc *surfaceController) buildErrorBar(keyPrefix string) {
 	})
 }
 
-func cardChromeAttr(r ui.Reader[theme.Palette]) s.Attr {
-	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-	})
-}
-
 func isRealGestureEvent(ev ui.InputEvent) bool {
 	switch ev.Kind {
 	case ui.InputPointerDown, ui.InputKeyDown:
@@ -573,11 +549,4 @@ func sanitizeKey(raw string) string {
 		}
 	}
 	return b.String()
-}
-
-func cloneAnyMap(src map[string]any) map[string]any {
-	if len(src) == 0 {
-		return map[string]any{}
-	}
-	return maps.Clone(src)
 }

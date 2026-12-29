@@ -53,6 +53,8 @@ type realWVHandle struct {
 	devTools         mygo.DevTools
 	preloadAllFrames bool
 	captureGate      CaptureGate
+	onDestroy        func()
+	resize           func(width int)
 }
 
 func (h *realWVHandle) WebView() *mygo.WebView          { return h.wv }
@@ -84,6 +86,10 @@ func (h *realWVHandle) Destroy() {
 			_ = pg.LoadURL("about:blank")
 		}
 		h.wv.Destroy()
+	}
+	if h.onDestroy != nil {
+		h.onDestroy()
+		h.onDestroy = nil
 	}
 }
 
@@ -261,19 +267,12 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) 
 		}
 	}
 	RegisterProtocols()
-	factory := req.Factory
-	if factory == nil && d.svc != nil {
-		factory = d.svc.opts.DefaultNewWebView
-	}
-	if factory == nil || !mygo.WebViewAvailable() {
+	if !mygo.WebViewAvailable() {
 		return nil, nil
 	}
 	// 初始 URL 留空，拿到 *mygo.Page 完成五元组绑定、同源导航守卫与加载监听后再 LoadURL，杜绝竞态。
-	wv, err := factory(mygo.WebViewOptions{
-		Page: mygo.PageOptions{
-			Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true,
-		},
-	})
+	win, err := d.newPreviewWebView(req)
+	wv := win.WebView
 	if err != nil || wv == nil {
 		return nil, err
 	}
@@ -282,6 +281,8 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) 
 		sessionKind: SessionEphemeral,
 		untrusted:   true,
 		devTools:    mygo.DevToolsDisabled,
+		onDestroy:   win.Close,
+		resize:      win.Resize,
 	}
 	if pg := wv.Page(); pg != nil {
 		if req.OnBeforeLoad != nil {

@@ -270,22 +270,19 @@ func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
-	// 柱状图默认选中最后一点并带千分位与单位间距。
-	if !tt.HasText("3月 3,600 元") {
+	// 柱状图的读数在无障碍名称里：默认是最后一点，带千分位与单位间距，点柱子或按方向键跟着换。
+	bars, ok := tt.Find("月度柱图，3月 3,600 元")
+	if !ok {
 		t.Fatalf("bar default last-point readout missing: %q", tt.Texts())
 	}
-	r1, ok1 := tt.Find("1月")
-	if !ok1 {
-		t.Fatalf("bar label 1月 missing: %q", tt.Texts())
-	}
-	tt.ClickAt(ui.Point{X: r1.X + r1.W/2, Y: r1.Y - 60})
+	tt.ClickAt(ui.Point{X: bars.X + bars.W/5, Y: bars.Y + bars.H - 45})
 	tt.Frame()
-	if !tt.HasText("1月 1,200 元") {
+	if !tt.HasText("月度柱图，1月 1,200 元") {
 		t.Fatalf("bar click 1月 failed: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if !tt.HasText("2月 2,400 元") {
+	if !tt.HasText("月度柱图，2月 2,400 元") {
 		t.Fatalf("bar KeyRight failed: %q", tt.Texts())
 	}
 
@@ -368,7 +365,7 @@ func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
 	}
 
 	// 柱状图触屏点按同样在抬手时选中对应柱子。
-	barPt := ui.Point{X: r1.X + r1.W/2, Y: r1.Y - 60}
+	barPt := ui.Point{X: bars.X + bars.W/5, Y: bars.Y + bars.H - 45}
 	tt.FingerDown(barPt)
 	tt.Frame()
 	if idx, okSel := st.SelectedPoint("b"); !okSel || idx != 1 {
@@ -376,7 +373,7 @@ func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
 	}
 	tt.FingerUp(barPt)
 	tt.Frame()
-	if !tt.HasText("1月 1,200 元") {
+	if !tt.HasText("月度柱图，1月 1,200 元") {
 		t.Fatalf("bar touch tap should select 1月: %q", tt.Texts())
 	}
 

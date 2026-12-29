@@ -5,6 +5,7 @@ package sessionctl
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -49,6 +50,7 @@ type Deps struct {
 	RunWorktreeInit             func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 	AppVersionString            func() string
 	PluginCatalogSnapshot       func() []DiagnosticPluginInfo
+	PageCopy                    func(sessionID string, details json.RawMessage) (text string, png []byte, ok bool)
 
 	SidebarProj  *sidebarproj.Host
 	SidebarSess  *sidebarsess.Host

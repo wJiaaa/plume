@@ -13,8 +13,10 @@ import (
 	_ "image/png"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	_ "golang.org/x/image/webp"
@@ -26,6 +28,7 @@ import (
 	"plume/internal/infra/locales"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -35,6 +38,7 @@ func (h *Host) BuildPreviewCard(v pluginsurface.View) {
 		return
 	}
 	h.SyncSurfaceMount(v, false)
+	h.watchPreviewTheme()
 	viewspreview.BuildCard(h.WrapWebSurfaceView(v, "preview"), h.previewViewDeps(v))
 }
 
@@ -44,6 +48,7 @@ func (h *Host) BuildPreviewPanel(v pluginsurface.View) {
 		return
 	}
 	h.SyncSurfaceMount(v, true)
+	h.watchPreviewTheme()
 	viewspreview.BuildPanel(h.WrapWebSurfaceView(v, "preview"), h.previewViewDeps(v))
 }
 
@@ -76,6 +81,120 @@ func (h *Host) previewViewDeps(v pluginsurface.View) viewspreview.Deps {
 			}
 		},
 	}
+}
+
+// previewThemeStep 是换肤过渡期间两次改写网页配色的间隔；网页底色是实色，等过渡结束再换会先露出一块旧底色。
+const previewThemeStep = 32 * time.Millisecond
+
+func previewThemeOf(cur theme.Palette) deskweb.PageTheme {
+	page := overlay.InlinePageColor(cur)
+	solid := func(c s.Color) string { return theme.ColorToHex(c.Over(page)) }
+	white, chart := s.RGB(255, 255, 255), theme.ChartColors(cur)
+	// 对象色块上常写白字，颜色要深到读得清；四个对象依次为蓝、橙、绿、紫，与原生图形的叫法一致。
+	object := func(i int) string { return theme.ColorToHex(theme.EnsureContrast(chart[i], white, 3)) }
+	return deskweb.PageTheme{
+		Dark: cur.DarkMix > 0.5, Page: theme.ColorToHex(page), Text: solid(cur.Ink), Muted: solid(cur.InkMuted), Line: solid(cur.Line),
+		Surface: solid(cur.Sidebar), Accent: solid(cur.Accent), OnFill: theme.ColorToHex(white), Good: solid(cur.Ok), Bad: solid(cur.Danger),
+		Series: [4]string{object(0), object(3), object(1), object(2)},
+	}
+}
+
+func (h *Host) currentPreviewTheme() deskweb.PageTheme {
+	if t := h.previewTheme.Load(); t != nil {
+		return *t
+	}
+	return deskweb.DefaultPageTheme()
+}
+
+// watchPreviewTheme 记下当前主题供网页使用；主题变化时让已打开的网页跟着换（须在 UI 主线程的构建期调用）。
+func (h *Host) watchPreviewTheme() {
+	c, pal := ui.Current(), theme.Reader()
+	var busy, stale bool
+	var push func()
+	push = func() {
+		busy, stale = true, false
+		c.After(previewThemeStep, func() {
+			svc := h.Service()
+			if svc == nil {
+				busy = false
+				return
+			}
+			go func() {
+				svc.PreviewHost().ApplyTheme()
+				c.Post(func() {
+					busy = false
+					if stale {
+						push()
+					}
+				})
+			}()
+		})
+	}
+	ui.Watch(func() deskweb.PageTheme { return previewThemeOf(pal.Get()) }, func(cur, _ deskweb.PageTheme) {
+		prev := h.previewTheme.Swap(&cur)
+		if prev == nil || *prev == cur {
+			return
+		}
+		if busy {
+			stale = true
+			return
+		}
+		push()
+	})
+}
+
+func (h *Host) notifyPreviewPage(sessionID, snapshotID string, ev deskweb.PreviewPageEvent) {
+	payload := map[string]any{"sessionId": sessionID, "snapshotId": snapshotID}
+	if ev.Height > 0 {
+		payload["height"] = ev.Height
+	}
+	if ev.HasHover {
+		payload["hovered"] = ev.Inside
+	}
+	h.DispatchWebHostNativeEvent(deskweb.PreviewPluginID, sessionID, "", "web_surface.updated", payload)
+}
+
+// newCheckWebView 在始终不显示的窗口里创建网页：有真实宽高才量得准、截得到图，又不会打扰用户。
+func (h *Host) newCheckWebView(opts mygo.WebViewOptions, width, height int) (check deskweb.CheckWindow, err error) {
+	if h.mainWindow() == nil || h.deps.RT == nil {
+		return check, deskweb.ErrDriverUnavailable
+	}
+	ran := h.deps.RT.CallUI(context.Background(), func() {
+		page := ui.NewSignal[*mygo.WebView](nil)
+		win := mygo.NewWindow(mygo.WindowOptions{
+			Title: "Plume", Width: width, Height: height, UseContentSize: true, Hidden: true, Frameless: true, SkipTaskbar: true,
+			Content: ui.View(func() {
+				ui.DynamicOn(page.Get, func(cur *mygo.WebView) {
+					if cur != nil {
+						ui.WebView(cur).Style(s.Width(s.Fill), s.Height(s.Fill))
+					}
+				})
+			}),
+		})
+		if win == nil {
+			err = deskweb.ErrDriverUnavailable
+			return
+		}
+		wv, wErr := win.NewWebView(opts)
+		if wErr != nil {
+			err = wErr
+			win.Close()
+			return
+		}
+		check = deskweb.CheckWindow{
+			WebView: wv, Close: win.Close,
+			// 系统不给隐藏的窗口出新画面，改完尺寸要主动画一帧，里面的网页才会按新宽度排版。
+			Resize: func(next int) {
+				win.SetContentSize(next, height)
+				_, _ = win.CapturePage()
+			},
+		}
+		page.Set(wv)
+	})
+	if !ran && err == nil {
+		err = deskweb.ErrDriverUnavailable
+	}
+	return check, err
 }
 
 func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {

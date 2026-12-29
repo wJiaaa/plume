@@ -1182,7 +1182,7 @@ def seed_isolated_environment(
                     {"type": "tool_use", "id": "tc-image-ok", "name": "image_generate", "input": {"prompt": "E2E synthetic sunrise geometric study"}},
                     {"type": "tool_use", "id": "tc-image-err", "name": "image_generate", "input": {"prompt": "触发错误态样卡"}},
                     {"type": "tool_use", "id": "tc-preview-ok", "name": "preview", "input": {"title": "E2E 交互调参预览制品"}},
-                    {"type": "tool_use", "id": "tc-preview-chkfail", "name": "preview", "input": {"title": "E2E 预检报错诊断卡", "check": True}},
+                    {"type": "tool_use", "id": "tc-preview-chkfail", "name": "preview", "input": {"title": "E2E 展示前检查未通过", "check": True}},
                 ],
                 "stopReason": "tool_use",
                 "timestamp": now_ms - 55_000,
@@ -1354,7 +1354,7 @@ def seed_isolated_environment(
                         "summary": "预检发现异常",
                         "details": {
                             "snapshotId": "e2e-preview-chkfail",
-                            "title": "E2E 预检报错诊断卡",
+                            "title": "E2E 展示前检查未通过",
                             "sourceKind": "html",
                             "height": 280,
                             "check": True,
@@ -1497,6 +1497,19 @@ class UIHelper:
 
     def webview_count(self, wid: Optional[int] = None) -> int:
         return len(self.webview_nodes(wid))
+
+    def stray_webviews(self) -> list[str]:
+        """除对话或侧栏里正在显示的网页内容外，窗口中其余网页的键；原生业务视图下应当为空。"""
+        by_id = {str(n.get("id")): n for n in self.nodes()}
+        stray = []
+        for node in self.webview_nodes():
+            keys, cur = [], node
+            while cur is not None:
+                keys.append(str(cur.get("key") or ""))
+                cur = by_id.get(str(cur.get("parent") or ""))
+            if not any(k.startswith("web-vp-preview-") for k in keys):
+                stray.append("/".join(k for k in keys if k)[:200] or str(node.get("id")))
+        return stray
 
     def focus_id(self, wid: Optional[int] = None) -> str:
         return str(self.tree(wid).get("focus") or "")
@@ -1819,8 +1832,23 @@ class UIHelper:
 # ---------------------------------------------------------------------------
 
 
-# 仅允许纯观测性信息字段为 False 而不触发失败（绝不允许任何验收布尔断言为 False 却通过）。
-_INFO_ONLY_BOOL_KEYS = frozenset({"blur_paused_observed_in_hidden_mode"})
+def open_preview_in_panel(ui_h: "UIHelper") -> None:
+    """经内容右上角的按钮把网页内容移到侧栏；按钮平时隐藏、悬停才显现，这里用无障碍动作触发。"""
+    btn = ui_h.find_in_chat("open preview in side panel", labels=("在侧栏打开", "Open in side panel"))
+    ui_h.cli.act("press", window=ui_h.main_wid, node_id=str(btn["id"]))
+    ui_h.tick_animation(0.45)
+
+
+def return_preview_to_chat(ui_h: "UIHelper") -> None:
+    """点对话里的「放回对话」：侧栏标签随之关闭，网页内容回到原处。"""
+    btn = ui_h.find_in_chat("return preview to chat", labels=("放回对话", "Put back in chat"))
+    ui_h.click(btn)
+    ui_h.tick_animation(0.45)
+    ui_h.wait_for(
+        "preview panel tab closed after return",
+        6.0,
+        lambda: ui_h.find(key_contains=("preview-panel-",)) is None and ui_h.find(key_contains=("-moved",)) is None,
+    )
 
 
 def _run_case(
@@ -1839,7 +1867,7 @@ def _run_case(
         failed_bools = [
             k
             for k, v in details.items()
-            if isinstance(v, bool) and (not v) and k not in _INFO_ONLY_BOOL_KEYS
+            if isinstance(v, bool) and (not v)
         ]
         if failed_bools:
             raise AssertionError(
@@ -1848,8 +1876,9 @@ def _run_case(
         ui_h.settle()
         nodes_after = len(ui_h.nodes())
         wv_count = ui_h.webview_count()
-        if expect_zero_webview and wv_count != 0:
-            raise AssertionError(f"{name}: expected 0 webView nodes on native business view, got {wv_count}")
+        stray = ui_h.stray_webviews()
+        if expect_zero_webview and stray:
+            raise AssertionError(f"{name}: native business view must not create webView nodes, got {stray!r}")
         frame = ui_h.snap(frame_name)
         return {
             "name": name,
@@ -1858,6 +1887,7 @@ def _run_case(
             "nodes_after": nodes_after,
             "focus_id": ui_h.focus_id(),
             "webview_count": wv_count,
+            "stray_webviews": stray,
             "key_labels": ui_h.visible_labels(limit=16),
             "frame": frame,
             "details": details,
@@ -1910,7 +1940,7 @@ def run_views_suite(
                 "slot_id": meta["slot_id"],
                 "web_slot": meta["web_slot"],
                 "status": "PASS" if ok else "FAIL",
-                "non_web_webview_zero": (pos["webview_count"] == 0 and neg["webview_count"] == 0) if expect_zero else None,
+                "non_web_webview_zero": (not pos.get("stray_webviews") and not neg.get("stray_webviews")) if expect_zero else None,
                 "positive": pos,
                 "negative": neg,
             }
@@ -2448,58 +2478,32 @@ def run_views_suite(
         return {"preview_card_key": card.get("key"), "preview_card_visible": True}
 
     def v21_neg() -> dict[str, Any]:
-        chk_fail = ui_h.find_in_chat(
-            "V21 preview check-failed diagnostic card",
-            key_contains=("tc-preview-chkfail",),
-            contains=("E2E 预检报错诊断卡", "syntheticBrokenSymbol"),
+        # 展示前检查没通过的那一次由模型自己处理，对话里不留卡片，也不露出错误原文。
+        leaked = ui_h.find(contains=("E2E 展示前检查未通过", "syntheticBrokenSymbol")) or ui_h.find(
+            key_contains=("tc-preview-chkfail",)
         )
-        return {
-            "check_failed_card_visible": chk_fail is not None,
-            "check_failed_key": chk_fail.get("key"),
-            "webview_count": ui_h.webview_count(),
-        }
+        if leaked is not None:
+            raise AssertionError(f"failed check must not be shown to the user: {leaked!r}")
+        return {"failed_check_hidden": True, "webview_count": ui_h.webview_count()}
 
-    record_view("V21", "preview published tool card render", v21_pos, "preview check-failed diagnostic card", v21_neg)
+    record_view("V21", "preview published tool card render", v21_pos, "preview failed check stays hidden", v21_neg)
 
     # --- V22: web/preview panel ---
     def v22_pos() -> dict[str, Any]:
-        move_btn = ui_h.find_in_chat("V22 move-to-panel button", key_contains=("-move-panel",))
-        ui_h.click(move_btn)
-        ui_h.tick_animation(0.45)
+        open_preview_in_panel(ui_h)
         panel = ui_h.wait_for("V22 preview-panel", 6.0, lambda: ui_h.find(key_contains=("preview-panel-",)))
         return {"preview_panel_key": panel.get("key"), "mounted": True}
 
     def v22_neg() -> dict[str, Any]:
-        ret_btn = ui_h.wait_for(
-            "V22 preview panel return button",
-            5.0,
-            lambda: next(
-                (
-                    n
-                    for n in ui_h.nodes()
-                    if str(n.get("key") or "").startswith("preview-panel-")
-                    and str(n.get("key") or "").endswith("-return")
-                ),
-                None,
-            )
-            or ui_h.find(key_contains=("-return",), labels=("返回对话流", "Return to chat")),
-        )
-        ui_h.click(ret_btn)
-        ui_h.tick_animation(0.30)
-        ui_h.wait_for(
-            "V22 preview panel returned to empty state",
-            6.0,
-            lambda: ui_h.find(key_contains=("-empty",)) is not None
-            or ui_h.find(key_contains=("-moved",)) is None,
-        )
+        return_preview_to_chat(ui_h)
         ui_h.go_home_and_select_session("E2E 干净隔离空白会话")
         toggle = ui_h.find(keys=("panel-toggle",))
         if toggle is not None and ui_h.find(keys=("panel-tabs-scroll",)) is not None:
             ui_h.click(toggle)
             ui_h.tick_animation(0.35)
-        return {"returned_and_empty_clean": True}
+        return {"returned_to_chat": True}
 
-    record_view("V22", "preview panel mount from card handoff", v22_pos, "preview return to chat & empty state", v22_neg)
+    record_view("V22", "preview panel mount from card handoff", v22_pos, "preview return to chat closes the panel tab", v22_neg)
 
     # --- V23: web/browser panel ---
     def v23_pos() -> dict[str, Any]:
@@ -3364,69 +3368,13 @@ def run_browser_suite(
     }
 
 
-def _record_body_matches_user_marker(body: str, marker: str) -> bool:
-    """按 internal/core/session/records.go 的扁平 records.body JSON 筛选顶层 role=user 且含目标标记的用户消息。"""
-    if not body or not marker:
-        return False
-    try:
-        doc = json.loads(body)
-    except Exception:
-        return False
-    if not isinstance(doc, dict) or doc.get("role") != "user" or doc.get("synthetic") is True:
-        return False
-    display_text = doc.get("displayText")
-    if isinstance(display_text, str) and marker in display_text:
-        return True
-    content = doc.get("content")
-    if isinstance(content, str):
-        return marker in content
-    if isinstance(content, list):
-        for part in content:
-            if isinstance(part, dict) and part.get("type") == "text":
-                txt = part.get("text")
-                if isinstance(txt, str) and marker in txt:
-                    return True
-    return False
-
-
-def _count_user_records_by_session(db_path: Path, marker: str) -> dict[str, int]:
-    """经只读 SQLite 连接按 session_id 聚合顶层 role=user 且含指定发送标记的记录条数（排除模型回显）。"""
-    if not db_path.is_file():
-        return {}
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    try:
-        counts: dict[str, int] = {}
-        for session_id, body in con.execute("SELECT session_id, body FROM records"):
-            body_text = body.decode("utf-8", errors="replace") if isinstance(body, bytes) else str(body or "")
-            if _record_body_matches_user_marker(body_text, marker):
-                sid = str(session_id or "")
-                counts[sid] = counts.get(sid, 0) + 1
-        return counts
-    finally:
-        con.close()
-
-
-def _compute_session_user_deltas(
-    before: dict[str, int],
-    after: dict[str, int],
-    target_sid: str,
-) -> tuple[int, int, dict[str, int]]:
-    """计算目标会话与全部其他会话的用户消息增量（仅返回计数，不保留任何消息正文）。"""
-    target_user_delta = after.get(target_sid, 0) - before.get(target_sid, 0)
-    other_sids = {sid for sid in (set(before) | set(after)) if sid != target_sid}
-    other_deltas = {sid: after.get(sid, 0) - before.get(sid, 0) for sid in other_sids}
-    other_user_delta = sum(other_deltas.values())
-    other_nonzero = {sid: delta for sid, delta in other_deltas.items() if delta != 0}
-    return target_user_delta, other_user_delta, other_nonzero
-
-
 def run_preview_suite(
     ui_h: UIHelper,
     fixtures: SyntheticFixtures,
     services: IsolatedTestServices,
     home_dir: Path,
 ) -> dict[str, Any]:
-    """执行 T09 真实 Preview 闭环（工具卡激活 → 移入面板 → 真 window.plume.tweak 调参/DOM 更新/重置/发送进聊天流 → 弹出回嵌隔离 → 零网页残留）。"""
+    """执行 T09 真实 Preview 闭环（出现即可用 → 移入侧栏保留状态 → 没有多余控件 → 弹出回嵌隔离 → 放回对话 → 零网页残留）。"""
     steps: dict[str, Any] = {}
     observations: list[str] = []
     snap_file = home_dir / "plugins-data" / "plume.preview" / "sessions" / f"{fixtures.main_sid}.json"
@@ -3445,210 +3393,45 @@ def run_preview_suite(
                 return st if isinstance(st, dict) else {}
         return {}
 
-    def _count_session_records_matching(needle: str) -> int:
-        if not db_path.is_file():
-            return 0
-        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-        try:
-            row = con.execute(
-                "SELECT COUNT(*) FROM records WHERE session_id = ? AND body LIKE ?",
-                (fixtures.main_sid, f"%{needle}%"),
-            ).fetchone()
-            return int(row[0]) if row else 0
-        finally:
-            con.close()
-
     def step_card_to_panel() -> dict[str, Any]:
         ui_h.go_home_and_select_session("E2E 27视图总控主会话")
-        poster = ui_h.find_in_chat("V21 preview poster/activate area", key_contains=("-poster",))
-        ui_h.click(poster)
-        ui_h.tick_animation(0.30)
-        blur_notice = ui_h.find(contains=("失焦", "暂停", "Paused", "unfocused"))
-        if blur_notice is not None:
-            observations.append(
-                "In PLUME_E2E_HIDDEN=1 unfocused window, Preview correctly entered blur-paused state (PreviewWebPausedBlur)."
-            )
-        move_btn = ui_h.find_in_chat("V21 move-to-panel button", key_contains=("-move-panel",))
-        ui_h.click(move_btn)
-        ui_h.tick_animation(0.45)
-        moved_notice = ui_h.wait_for("V21 moved-to-panel card notice", 6.0, lambda: ui_h.find(key_contains=("-moved",)))
-        panel = ui_h.wait_for("V22 preview-panel mounted", 6.0, lambda: ui_h.find(key_contains=("preview-panel-",)))
-        # 等待沙箱 WKWebView 完成加载并经真实 window.plume.tweak(schema, onChange) + window.plume.setState 回报就绪。
+        card = ui_h.find_in_chat("T09 preview card", key_contains=("preview-card-",))
+        # 不点任何东西，网页就应当自己打开并经 window.plume.setState 回报就绪；隐藏窗口没有焦点，也不应因此暂停。
         ui_h.wait_for(
-            "T09 preview live WebView registered window.plume.tweak",
+            "T09 preview goes live without a click",
             8.0,
-            lambda: _read_preview_state().get("tweakReady") is True,
+            lambda: ui_h.webview_count() > 0 and _read_preview_state().get("tweakReady") is True,
         )
+        if ui_h.find(contains=("已暂停", "Paused")) is not None:
+            raise AssertionError("preview in chat must not pause when the window is unfocused")
+        badge_in_chat = str(_read_preview_state().get("renderedBadge") or "")
+        open_preview_in_panel(ui_h)
+        moved = ui_h.wait_for("T09 card says it moved", 6.0, lambda: ui_h.find(key_contains=("-moved",)))
+        panel = ui_h.wait_for("T09 preview panel mounted", 6.0, lambda: ui_h.find(key_contains=("preview-panel-",)))
+        ui_h.wait_for("T09 preview live in panel", 6.0, lambda: ui_h.webview_count() > 0)
         return {
-            "blur_paused_observed_in_hidden_mode": blur_notice is not None,
-            "card_marked_moved": moved_notice is not None,
+            "card_key": card.get("key"),
+            "live_without_click": True,
+            "card_marked_moved": moved is not None,
             "panel_key": panel.get("key"),
-            "plume_tweak_registered": True,
+            "state_kept_in_panel": str(_read_preview_state().get("renderedBadge") or "") == badge_in_chat,
         }
 
-    steps["card_to_panel"] = _run_case(ui_h, "T09 preview card activate, handoff & plume.tweak ready", step_card_to_panel, frame_name="t09_handoff")
+    steps["card_to_panel"] = _run_case(ui_h, "T09 preview live without a click & handoff to panel", step_card_to_panel, frame_name="t09_handoff")
 
-    def step_tweak_reset_send() -> dict[str, Any]:
-        tweak_btn = ui_h.wait_for(
-            "V22 preview panel tweak toggle",
-            5.0,
-            lambda: next(
-                (
-                    n
-                    for n in ui_h.nodes()
-                    if str(n.get("key") or "").startswith("preview-panel-")
-                    and str(n.get("key") or "").endswith("-tweak")
-                ),
-                None,
-            ),
-        )
-        ui_h.click(tweak_btn)
-        ui_h.tick_animation(0.30)
+    def step_no_extra_controls() -> dict[str, Any]:
+        # 旧对话里带调参说明的网页照常显示，但不再出现旋钮、重置、发送修改和重复的标题栏。
+        extra = [
+            str(n.get("key"))
+            for n in ui_h.nodes()
+            if str(n.get("key") or "").startswith("preview-")
+            and str(n.get("key") or "").endswith(("-tweak", "-tweak-reset", "-tweak-send", "-check-ok", "-hdr"))
+        ]
+        if extra:
+            raise AssertionError(f"preview shows controls nobody asked for: {extra!r}")
+        return {"no_extra_controls": True}
 
-        state_before = _read_preview_state()
-        apply_before = int(state_before.get("tweakApplyCount") or 0)
-
-        # 1. 切换开关与编辑文本控件（匹配真实 -tc-*-sw 与 -tc-*-in 键），验证页面真实收到 window.__plumeApplyTweaks 并更新 #badge DOM。
-        sw = ui_h.wait_for("V22 preview tweak switch", 5.0, lambda: ui_h.find(role="switch", key_contains=("-tc-",)))
-        ui_h.click(sw)
-        tf = ui_h.wait_for("V22 preview tweak textField", 5.0, lambda: ui_h.find(role="textField", key_contains=("-tc-",)))
-        ui_h.set_text(tf, "tweaked-by-e2e")
-
-        tweaked_state = ui_h.wait_for(
-            "T09 live preview DOM updated off 'Label: initial' via window.plume.tweak callback",
-            8.0,
-            lambda: (
-                st
-                if (st := _read_preview_state())
-                and int(st.get("tweakApplyCount") or 0) > apply_before
-                and "Label: tweaked-by-e2e" in str(st.get("renderedBadge") or "")
-                and st.get("highlight") is False
-                else None
-            ),
-        )
-        apply_after_tweak = int(tweaked_state.get("tweakApplyCount") or 0)
-        badge_after_tweak = str(tweaked_state.get("renderedBadge") or "")
-
-        # 2. 点击「重置参数」并强制断言页面真实恢复初值（Label: initial / Highlight: true）。
-        reset_btn = ui_h.wait_for(
-            "T09 preview tweak reset button (enabled)",
-            5.0,
-            lambda: (
-                b
-                if (b := (ui_h.find(key_contains=("-tweak-reset",)) or ui_h.find(labels=("重置", "Reset")))) is not None
-                and "disabled" not in (b.get("states") or [])
-                else None
-            ),
-        )
-        ui_h.click(reset_btn)
-        reset_state = ui_h.wait_for(
-            "T09 live preview DOM reverted to initial values after Reset",
-            8.0,
-            lambda: (
-                st
-                if (st := _read_preview_state())
-                and int(st.get("tweakApplyCount") or 0) > apply_after_tweak
-                and "Label: initial" in str(st.get("renderedBadge") or "")
-                and st.get("highlight") is True
-                else None
-            ),
-        )
-        badge_after_reset = str(reset_state.get("renderedBadge") or "")
-
-        # 3. 再次改参并点击「发送修改」，强制断言改参消息真正进入聊天流并送达本地 Mock LLM / SQLite 会话记录。
-        send_marker = "sent-to-chat-e2e"
-        tf_again = ui_h.wait_for("V22 preview tweak textField (re-edit)", 5.0, lambda: ui_h.find(role="textField", key_contains=("-tc-",)))
-        ui_h.set_text(tf_again, send_marker)
-        ui_h.wait_for(
-            "T09 live preview DOM updated to sent-to-chat-e2e before Send",
-            8.0,
-            lambda: f"Label: {send_marker}" in str(_read_preview_state().get("renderedBadge") or ""),
-        )
-        llm_before = len(services.audit.events("llm_mock"))
-        user_counts_before = _count_user_records_by_session(db_path, send_marker)
-        send_btn = ui_h.wait_for(
-            "T09 preview tweak send button (enabled)",
-            5.0,
-            lambda: (
-                b
-                if (
-                    b := (
-                        ui_h.find(key_contains=("-tweak-send",))
-                        or ui_h.find(labels=("发送修改", "Send changes", "发送改动"))
-                    )
-                )
-                is not None
-                and "disabled" not in (b.get("states") or [])
-                else None
-            ),
-        )
-        ui_h.click(send_btn)
-
-        sent_llm_event = ui_h.wait_for(
-            "T09 tweak send message delivered to chat stream / Mock LLM",
-            10.0,
-            lambda: next(
-                (
-                    ev
-                    for ev in services.audit.events("llm_mock")[llm_before:]
-                    if ev.get("method") == "POST"
-                    and (
-                        send_marker in str(ev.get("trigger") or "")
-                        or fixtures.preview_snap_id in str(ev.get("trigger") or "")
-                    )
-                ),
-                None,
-            ),
-        )
-        ui_h.wait_agent_idle()
-        db_hits = ui_h.wait_for(
-            "T09 tweak send message persisted in sessions.db chat records",
-            6.0,
-            lambda: cnt if (cnt := _count_session_records_matching(send_marker)) >= 1 else None,
-        )
-        # V016：按 session_id 聚合顶层 role=user 且含发送标记的记录增量，并短暂静置复查确保无重复写入。
-        user_counts_after = _count_user_records_by_session(db_path, send_marker)
-        ui_h.tick_animation(0.25)
-        ui_h.wait_agent_idle()
-        user_counts_settled = _count_user_records_by_session(db_path, send_marker)
-        if user_counts_settled != user_counts_after:
-            raise AssertionError(
-                f"T09 tweak send user record counts changed after idle settle: "
-                f"after={user_counts_after!r}, settled={user_counts_settled!r}"
-            )
-        target_user_delta, other_user_delta, other_nonzero = _compute_session_user_deltas(
-            user_counts_before,
-            user_counts_settled,
-            fixtures.main_sid,
-        )
-        if target_user_delta != 1 or other_user_delta != 0 or other_nonzero:
-            raise AssertionError(
-                f"T09 tweak send per-session user record delta mismatch: "
-                f"target_user_delta={target_user_delta} (expected 1), "
-                f"other_user_delta={other_user_delta} (expected 0), "
-                f"other_nonzero_deltas={other_nonzero!r}"
-            )
-        return {
-            "tweak_switch_found": True,
-            "tweak_text_found": True,
-            "badge_after_tweak": badge_after_tweak,
-            "badge_changed_off_initial": "Label: tweaked-by-e2e" in badge_after_tweak and "Label: initial" not in badge_after_tweak,
-            "badge_after_reset": badge_after_reset,
-            "reset_restored_initial": "Label: initial" in badge_after_reset,
-            "tweak_apply_count": int(reset_state.get("tweakApplyCount") or 0),
-            "send_delivered_to_llm": sent_llm_event is not None,
-            "send_trigger_excerpt": str((sent_llm_event or {}).get("trigger") or "")[:120],
-            "send_persisted_in_chat_db": db_hits >= 1,
-            "target_user_delta": target_user_delta,
-            "other_user_delta": other_user_delta,
-        }
-
-    steps["tweak_reset_send"] = _run_case(
-        ui_h,
-        "T09 real window.plume.tweak DOM update, reset & send to chat",
-        step_tweak_reset_send,
-        frame_name="t09_tweaks",
-    )
+    steps["no_extra_controls"] = _run_case(ui_h, "T09 preview shows only its content", step_no_extra_controls, frame_name="t09_clean")
 
     def step_popout_return_zero_webview() -> dict[str, Any]:
         # 1. 验证 Preview 面板弹出独立隐藏副窗与真实 pw-dock-<id> 回嵌（移窗 MountSeq 隔离）。
@@ -3685,26 +3468,7 @@ def run_preview_suite(
         ui_h.settle(ui_h.main_wid)
 
         # 2. 返回对话流并切到原生业务页（拉取请求），强制断言网页视口实例严格归零。
-        ret_btn = ui_h.wait_for(
-            "T09 preview panel return-to-chat button",
-            6.0,
-            lambda: next(
-                (
-                    n
-                    for n in ui_h.nodes()
-                    if str(n.get("key") or "").startswith("preview-panel-")
-                    and str(n.get("key") or "").endswith("-return")
-                ),
-                None,
-            )
-            or ui_h.find(key_contains=("-return",), labels=("返回对话流", "Return to chat")),
-        )
-        ui_h.click(ret_btn)
-        ui_h.tick_animation(0.30)
-        panel_close = ui_h.find(key_contains=("panel-tab-close-",))
-        if panel_close is not None:
-            ui_h.click(panel_close)
-            ui_h.tick_animation(0.25)
+        return_preview_to_chat(ui_h)
         toggle = ui_h.find(keys=("panel-toggle",))
         if toggle is not None and ui_h.find(keys=("panel-tabs-scroll",)) is not None:
             ui_h.click(toggle)

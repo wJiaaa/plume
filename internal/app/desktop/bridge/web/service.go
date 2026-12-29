@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	"plume/internal/app/desktop/bridge/web/pagekit"
 )
 
 // ServiceOptions 显式注入桌面宿主与壳层回调，严禁在生产结构体中持有 *state.App。
@@ -38,6 +39,9 @@ type ServiceOptions struct {
 	PostUI               func(fn func())
 	OnPreviewChange      func(sessionID, snapshotID string)
 	OnPreviewPublished   func(snap PreviewSnapshot)
+	OnPreviewPage        func(sessionID, snapshotID string, ev PreviewPageEvent)
+	PreviewTheme         func() pagekit.Theme
+	NewCheckWebView      CheckWebViewFactory
 	OnBrowserChange      func()
 	OnBrowserPageMeta    func(sessionID, tabID string)
 	OnBrowserPopupLogin  func(sessionID, tabID string, res PopupLoginResult)
