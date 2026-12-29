@@ -1,4 +1,4 @@
-// clients_runtime.go 定义会话、模型推理/生图/花销统计、媒体存储与受控子进程 stdio 能力的类型化客户端。
+// clients_runtime.go 定义会话、模型推理/生图/花销统计、媒体存储、受控子进程 stdio 与动态资源协议的类型化客户端。
 package pluginsdk
 
 import (
@@ -489,4 +489,45 @@ func (c *TelemetryClient) List(ctx context.Context, req pluginapi.TelemetryListR
 		out.Entries = []pluginapi.TelemetryEvent{}
 	}
 	return out, nil
+}
+
+// ResourceSchemeResult 是运行期动态注册或注销只读自定义资源协议（scheme://）的返回结果（resources.register）。
+type ResourceSchemeResult struct {
+	Registered   bool   `json:"registered,omitempty"`
+	Unregistered bool   `json:"unregistered,omitempty"`
+	Scheme       string `json:"scheme,omitempty"`
+	ReadOnly     bool   `json:"readOnly,omitempty"`
+}
+
+// RegisterResourceScheme 在运行期向宿主动态注册只读自定义资源协议（resources.register/register）。
+func (h *Host) RegisterResourceScheme(ctx context.Context, scheme, description string) (ResourceSchemeResult, error) {
+	if h == nil {
+		return ResourceSchemeResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	cleanScheme := strings.TrimSpace(scheme)
+	if cleanScheme == "" {
+		return ResourceSchemeResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "resources.register requires scheme")
+	}
+	var out ResourceSchemeResult
+	err := h.callCapabilityJSON(ctx, pluginapi.CapResourcesRegister, "register", "", "", map[string]string{
+		"scheme":      cleanScheme,
+		"description": strings.TrimSpace(description),
+	}, &out)
+	return out, err
+}
+
+// UnregisterResourceScheme 在运行期向宿主注销本插件已注册的自定义资源协议（resources.register/unregister）。
+func (h *Host) UnregisterResourceScheme(ctx context.Context, scheme string) (ResourceSchemeResult, error) {
+	if h == nil {
+		return ResourceSchemeResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	cleanScheme := strings.TrimSpace(scheme)
+	if cleanScheme == "" {
+		return ResourceSchemeResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "resources.register unregister requires scheme")
+	}
+	var out ResourceSchemeResult
+	err := h.callCapabilityJSON(ctx, pluginapi.CapResourcesRegister, "unregister", "", "", map[string]string{
+		"scheme": cleanScheme,
+	}, &out)
+	return out, err
 }

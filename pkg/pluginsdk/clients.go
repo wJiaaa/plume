@@ -1,9 +1,10 @@
-// clients.go 定义核心宿主能力的类型化客户端与请求/响应模型（密钥、设置、KV、工作区 CAS、命令、审批、提问与网络代理）。
+// clients.go 定义核心宿主能力的类型化客户端与请求/响应模型（密钥、设置、KV、工作区 CAS/废纸篓/变更、命令、审批、提问与网络代理）。
 package pluginsdk
 
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
@@ -155,7 +156,7 @@ type GitResult struct {
 	Entries []json.RawMessage `json:"entries,omitempty"`
 }
 
-// WorkspaceClient 封装工作区文件读写 CAS、临时区写入、产物溢流与只读 Git 查询能力。
+// WorkspaceClient 封装工作区文件读写 CAS、废纸篓移入、会话变更追踪、临时区写入、产物溢流与只读 Git 查询能力。
 type WorkspaceClient struct {
 	host      *Host
 	callID    string
@@ -209,6 +210,113 @@ func (c *WorkspaceClient) ArtifactSpill(ctx context.Context, name, content, mime
 func (c *WorkspaceClient) Git(ctx context.Context, req GitRequest) (GitResult, error) {
 	var out GitResult
 	err := c.host.callCapabilityJSON(ctx, pluginapi.CapWorkspaceGit, "git", c.callID, c.sessionID, req, &out)
+	return out, err
+}
+
+// TrashResult 是将工作区文件安全移入系统废纸篓后的返回结果（system.trash）。
+type TrashResult struct {
+	Trashed bool   `json:"trashed"`
+	Path    string `json:"path,omitempty"`
+}
+
+// WorkspaceChangeEntry 描述会话文件变更追踪列表中的单条净变化摘要（changes.manage/list）。
+type WorkspaceChangeEntry struct {
+	Path        string   `json:"Path"`
+	DisplayPath string   `json:"DisplayPath,omitempty"`
+	Added       int      `json:"Added,omitempty"`
+	Removed     int      `json:"Removed,omitempty"`
+	CanUndo     bool     `json:"CanUndo,omitempty"`
+	UndoReason  string   `json:"UndoReason,omitempty"`
+	ChangeIDs   []string `json:"ChangeIDs,omitempty"`
+	IsNew       bool     `json:"IsNew,omitempty"`
+	IsDeleted   bool     `json:"IsDeleted,omitempty"`
+	IsImage     bool     `json:"IsImage,omitempty"`
+}
+
+// WorkspaceChangeResult 是登记或回滚单条会话文件变更后的返回结果（changes.include / changes.manage）。
+type WorkspaceChangeResult struct {
+	Included  bool   `json:"included,omitempty"`
+	Reverted  bool   `json:"reverted,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+	Path      string `json:"path,omitempty"`
+}
+
+// Trash 将工作区守卫范围内的文件或目录安全移入系统废纸篓（system.trash）。
+func (c *WorkspaceClient) Trash(ctx context.Context, path string) (TrashResult, error) {
+	if c == nil || c.host == nil {
+		return TrashResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" {
+		return TrashResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "system.trash requires path")
+	}
+	var out TrashResult
+	err := c.host.callCapabilityJSON(ctx, pluginapi.CapSystemTrash, "trash", c.callID, c.sessionID, map[string]string{"path": cleanPath}, &out)
+	return out, err
+}
+
+// IncludeChange 将外部命令或插件改写的工作区文件纳入当前会话的改动追踪卡片（changes.include）。
+func (c *WorkspaceClient) IncludeChange(ctx context.Context, path string) (WorkspaceChangeResult, error) {
+	if c == nil || c.host == nil {
+		return WorkspaceChangeResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" {
+		return WorkspaceChangeResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "changes.include requires path")
+	}
+	payload := map[string]string{"path": cleanPath}
+	if sid := strings.TrimSpace(c.sessionID); sid != "" {
+		payload["sessionId"] = sid
+	}
+	var out WorkspaceChangeResult
+	err := c.host.callCapabilityJSON(ctx, pluginapi.CapChangesInclude, "include", c.callID, c.sessionID, payload, &out)
+	return out, err
+}
+
+// ListChanges 查询指定会话当前记录的工作区文件净变更列表（changes.manage/list）。
+// 当 sessionID 为空时自动回退到客户端绑定的会话 ID。
+func (c *WorkspaceClient) ListChanges(ctx context.Context, sessionID string) ([]WorkspaceChangeEntry, error) {
+	if c == nil || c.host == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = strings.TrimSpace(c.sessionID)
+	}
+	payload := map[string]string{}
+	if sid != "" {
+		payload["sessionId"] = sid
+	}
+	var out []WorkspaceChangeEntry
+	if err := c.host.callCapabilityJSON(ctx, pluginapi.CapChangesManage, "list", c.callID, sid, payload, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []WorkspaceChangeEntry{}
+	}
+	return out, nil
+}
+
+// RevertChange 回滚指定会话中目标路径的工作区文件变更（changes.manage/revert）。
+// 当 sessionID 为空时自动回退到客户端绑定的会话 ID。
+func (c *WorkspaceClient) RevertChange(ctx context.Context, sessionID, path string) (WorkspaceChangeResult, error) {
+	if c == nil || c.host == nil {
+		return WorkspaceChangeResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" {
+		return WorkspaceChangeResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "changes.manage revert requires path")
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = strings.TrimSpace(c.sessionID)
+	}
+	payload := map[string]string{"path": cleanPath}
+	if sid != "" {
+		payload["sessionId"] = sid
+	}
+	var out WorkspaceChangeResult
+	err := c.host.callCapabilityJSON(ctx, pluginapi.CapChangesManage, "revert", c.callID, sid, payload, &out)
 	return out, err
 }
 
