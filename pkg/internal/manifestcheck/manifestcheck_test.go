@@ -29,6 +29,9 @@ func TestCheckEngineV22Rules(t *testing.T) {
 		nativeTools []string
 	}{
 		{"duplicate_id", "codex", "", "", "", nil},
+		{"colliding_underscore_vs_dash", "turn_only", "", "", "", nil},
+		{"colliding_double_sep", "turn__only", "", "", "", nil},
+		{"colliding_trailing_sep", "codex_", "", "", "", nil},
 		{"bad_model_mode", "e1", "", "hybrid_models", "", nil},
 		{"bad_granularity", "e2", "", "own_models", "auto", nil},
 		{"bad_icon_ctrl", "e3", "bad\nicon", "", "", nil},

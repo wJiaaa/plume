@@ -31,10 +31,13 @@ func CheckEngine(id, displayName, description, icon, modelMode, approvalGranular
 	if !IsValidTagName(id) {
 		return fmt.Errorf("invalid engine id %q", id)
 	}
-	if _, dup := seen[id]; dup {
-		return fmt.Errorf("duplicate engine id %q", id)
+	// 因为宿主路由 AgentID 会把非字母数字字符折叠为单连字符并裁去首尾连字符，所以按规范化 slug 判重，
+	// 防止同插件内 foo_bar 与 foo-bar 或 foo_ 与 foo 映射为同一 AgentID。
+	slug := canonicalEngineSlug(id)
+	if _, dup := seen[slug]; dup {
+		return fmt.Errorf("duplicate or colliding engine id %q (normalized %q)", id, slug)
 	}
-	seen[id] = struct{}{}
+	seen[slug] = struct{}{}
 	if !IsValidDisplayText(displayName, 1, 80) || (description != "" && !IsValidDisplayText(description, 1, 256)) {
 		return fmt.Errorf("engine %q displayName or description invalid", id)
 	}
@@ -61,6 +64,21 @@ func CheckEngine(id, displayName, description, icon, modelMode, approvalGranular
 		seenTools[grp] = struct{}{}
 	}
 	return nil
+}
+
+func canonicalEngineSlug(raw string) string {
+	var b strings.Builder
+	lastDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			lastDash = false
+		} else if b.Len() > 0 && !lastDash {
+			b.WriteByte('-')
+			lastDash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
 }
 
 // IsValidSearchHintRoot 报告 root 是否属于 process.stdio 搜索提示的 7 大根锚点白名单。

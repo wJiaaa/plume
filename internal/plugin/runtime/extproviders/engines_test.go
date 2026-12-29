@@ -626,3 +626,65 @@ func TestChangedHubUnsubscribeOnlyOwnRegistration(t *testing.T) {
 		t.Fatalf("解绑后调用 %d 次，残留 %d 项", calls, len(hub.fns))
 	}
 }
+
+func TestAgentRegistryRejectsIntraAndCrossPluginAgentIDCollisions(t *testing.T) {
+	ar := NewAgentRegistry(AgentRegistryConfig{Invoker: newFakeEngineInvoker()})
+
+	// 1. 同插件内 slug 碰撞（foo_bar vs foo-bar）必须明确拒载，且不得污染注册表或推进代际。
+	genBefore := ar.Generation()
+	if changed, err := ar.SyncPlugin("com.vendor.same", EnginePluginMeta{Version: "1.0.0"}, []pluginapi.EngineDecl{
+		{ID: "foo_bar", DisplayName: "Foo Underscore"},
+		{ID: "foo-bar", DisplayName: "Foo Dash"},
+	}); err == nil || changed {
+		t.Fatalf("intra-plugin AgentID collision must be rejected, got changed=%v err=%v", changed, err)
+	}
+	if ar.Generation() != genBefore {
+		t.Fatalf("failed SyncPlugin must not advance generation: before=%d after=%d", genBefore, ar.Generation())
+	}
+	if byPlugin := ar.AgentsByPlugin(); len(byPlugin) != 0 {
+		t.Fatalf("rejected plugin must not appear in AgentsByPlugin: %+v", byPlugin)
+	}
+
+	// 2. 先正常注册 (com.example, agent-x) -> eng-com-example-agent-x。
+	if changed, err := ar.SyncPlugin("com.example", EnginePluginMeta{Version: "1.0.0"}, []pluginapi.EngineDecl{
+		{ID: "agent-x", DisplayName: "Agent X"},
+	}); err != nil || !changed {
+		t.Fatalf("baseline SyncPlugin failed: changed=%v err=%v", changed, err)
+	}
+	genAfterBase := ar.Generation()
+
+	// 3. 另一插件 (com.example.agent, x) 会生成相同的 eng-com-example-agent-x，必须明确拒载而非静默覆盖或隐藏。
+	if changed, err := ar.SyncPlugin("com.example.agent", EnginePluginMeta{Version: "1.0.0"}, []pluginapi.EngineDecl{
+		{ID: "x", DisplayName: "Conflicting X"},
+	}); err == nil || changed {
+		t.Fatalf("cross-plugin AgentID collision must be rejected, got changed=%v err=%v", changed, err)
+	}
+	if ar.Generation() != genAfterBase {
+		t.Fatalf("cross-plugin collision must not advance generation: before=%d after=%d", genAfterBase, ar.Generation())
+	}
+	aid := AgentID("com.example", "agent-x")
+	if info, ok := ar.FindAgent(aid); !ok || info.PluginID != "com.example" || info.EngineID != "agent-x" {
+		t.Fatalf("existing baseline target corrupted after rejected collision: ok=%v info=%+v", ok, info)
+	}
+	for _, info := range ar.ListAgents() {
+		if info.PluginID == "com.example.agent" {
+			t.Fatalf("rejected colliding plugin must not leak into ListAgents: %+v", info)
+		}
+	}
+
+	// 4. 已注册插件热更新引入冲突引擎时，须原子拒绝并保留更新前的合法注册态。
+	if _, err := ar.SyncPlugin("com.vendor.valid", EnginePluginMeta{Version: "1.0.0"}, []pluginapi.EngineDecl{
+		{ID: "ok", DisplayName: "Valid"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := ar.SyncPlugin("com.vendor.valid", EnginePluginMeta{Version: "2.0.0"}, []pluginapi.EngineDecl{
+		{ID: "ok", DisplayName: "Valid"},
+		{ID: "ok_", DisplayName: "Colliding"},
+	}); err == nil || changed {
+		t.Fatalf("colliding hot-reload must be rejected, got changed=%v err=%v", changed, err)
+	}
+	if info, ok := ar.FindAgent(AgentID("com.vendor.valid", "ok")); !ok || info.PluginID != "com.vendor.valid" || info.EngineID != "ok" {
+		t.Fatalf("valid prior state must remain intact after rejected update: ok=%v info=%+v", ok, info)
+	}
+}
