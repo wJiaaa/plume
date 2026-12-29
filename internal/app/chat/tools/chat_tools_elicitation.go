@@ -280,7 +280,7 @@ func (a *view) buildElicitationField(
 					o := opt
 					action.Chip(action.ChipSpec{
 						Key:    paneScopedKey(cp, fmt.Sprintf("elicit-opt-%s-%s-%s", reqID, field.Name, o.Value)),
-						Label:  o.Label,
+						Label:  func() string { return o.Label },
 						Accent: true,
 						Selected: func() bool {
 							_ = revSig.Get()

@@ -144,11 +144,12 @@ type TurnResult struct {
 	InteractionCard *session.RecordInteractionCard
 }
 
-// TurnLifecycle 由扩展层注入，承载每轮动态工具过滤、上下文绑定、延迟池会话粘性、记忆令牌列表、记忆开关与受理后推进回调。
+// TurnLifecycle 由扩展层注入，承载每轮动态工具过滤、上下文绑定、延迟池会话粘性与插件置顶直曝查询、记忆令牌列表、记忆开关与受理后推进回调。
 type TurnLifecycle struct {
 	FilterTools         func(defs []llm.ToolDefinition, metas []prompt.ToolMeta, sessionID, cwd string) ([]llm.ToolDefinition, []prompt.ToolMeta)
 	IsSessionDeferred   func(sessionID string) bool
 	MarkSessionDeferred func(sessionID string)
+	IsPluginToolsPinned func(pluginID string) bool
 	PrepareModelCtx     func(ctx context.Context, sessionID string) context.Context
 	MemoryFiles         func(sessionID, cwd string) []session.MemoryFileToken
 	MemoryEnabled       func(sessionID, cwd string) bool

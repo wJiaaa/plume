@@ -129,9 +129,10 @@ func buildControlInput(store *Store, snapID, key, lbl string, ctrl Control, init
 		ui.Row().Style(s.Grow(1), s.Wrap(true), s.Gap(theme.Space4)).Children(func() {
 			for _, opt := range ctrl.Options {
 				o := opt
+				lbl := cmp.Or(strings.TrimSpace(o.Label), strings.TrimSpace(o.Value))
 				action.Chip(action.ChipSpec{
 					Key:      key + "-opt-" + SanitizeKey(o.Value),
-					Label:    cmp.Or(strings.TrimSpace(o.Label), strings.TrimSpace(o.Value)),
+					Label:    func() string { return lbl },
 					Selected: func() bool { return sig.Get() == o.Value },
 					OnClick: func() {
 						sig.Set(o.Value)

@@ -422,6 +422,14 @@ func (s *Store) SetPluginExternalMCPGranted(id string, granted bool) {
 	s.mutatePlugins(func(p *Preferences) { p.SetPluginExternalMCPGranted(id, granted) })
 }
 
+// PluginToolsPinned / SetPluginToolsPinned 响应式读写外部插件工具常驻直曝偏好。
+func (s *Store) PluginToolsPinned(id string) bool {
+	return s.pluginsPrefs().PluginToolsPinned(id)
+}
+func (s *Store) SetPluginToolsPinned(id string, pinned bool) {
+	s.mutatePlugins(func(p *Preferences) { p.SetPluginToolsPinned(id, pinned) })
+}
+
 // WorktreeEnabledForProject / SetWorktreeForProject 响应式读写项目级默认工作树偏好。
 func (s *Store) WorktreeEnabledForProject(projectID string) bool {
 	if key := strings.TrimSpace(projectID); key != "" {

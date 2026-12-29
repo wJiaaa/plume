@@ -483,9 +483,10 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 
 func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 	return &setdialog.PluginSlotsHost{
-		Catalog:    a.actions.PluginCatalog,
-		SetEnabled: a.actions.SetPluginEnabled,
-		IsEnabled:  a.actions.IsPluginEnabled,
+		Catalog:        a.actions.PluginCatalog,
+		SetEnabled:     a.actions.SetPluginEnabled,
+		SetToolsPinned: a.actions.SetPluginToolsPinned,
+		IsEnabled:      a.actions.IsPluginEnabled,
 		HasSettings: func(pluginID string) bool {
 			return a.actions.HasNativeBuiltinSettings(pluginID) || (a.extUI != nil && a.extUI.HasPluginSettings(pluginID))
 		},

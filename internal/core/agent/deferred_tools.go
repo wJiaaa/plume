@@ -80,9 +80,9 @@ type ToolPoolPlan struct {
 }
 
 // PlanToolPool 严格按 Exposed ⊆ Eligible ⊆ Executable 不变量单轨切分 Direct 与 Deferred：
-// 1. 用户/宿主置顶常驻工具（Pinned）、核心内置工具与未声明 Defer 的官方内置插件工具保留在 Direct；
+// 1. 用户/宿主置顶常驻工具（Pinned）与核心内置工具保留在 Direct；
 // 2. 清单单向声明 Defer: true 的工具在代理可用时始终转入 Deferred；
-// 3. 其余第三方外部插件与非常驻 MCP 工具在总定义估算超过阈值（或会话已进入延迟模式）时转入 Deferred；
+// 3. 其余外部插件与非常驻 MCP 工具在总定义估算超过阈值（或会话已进入延迟模式）时转入 Deferred；
 // 4. 当 AllowTools == &[]{} 或 Deferred 为空时，同步隐藏 tool_search 与 tool_call 代理工具本身。
 func PlanToolPool(in ToolPoolInput) ToolPoolPlan {
 	plan := ToolPoolPlan{

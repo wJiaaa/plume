@@ -307,6 +307,13 @@ func (a *view) pluginsHost() pluginsview.Host {
 			}
 			return nil
 		},
+		SetToolsPinned: func(pluginID string, pinned bool) error {
+			p := a.pluginSlots()
+			if p == nil || p.SetToolsPinned == nil {
+				return errPluginToggleUnavailable
+			}
+			return p.SetToolsPinned(pluginID, pinned)
+		},
 		CanRenderSettings: a.hasPluginSettings,
 		BuildSettingsBody: a.buildPluginSettingsBody,
 		OnOpenDetail: func(string) {

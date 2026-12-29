@@ -103,10 +103,14 @@ func mountPlumeChip(p tsx.Props, h Hooks) {
 		if st.icon != "" {
 			icon = icons.ByName(st.icon)
 		}
+		var tip func() string
+		if st.tooltip != "" {
+			tip = func() string { return st.tooltip }
+		}
 		el := action.Chip(action.ChipSpec{
 			Key:      key,
-			Label:    st.label,
-			Tooltip:  st.tooltip,
+			Label:    func() string { return st.label },
+			Tooltip:  tip,
 			Icon:     icon,
 			Selected: selectedFn,
 			Accent:   accent,

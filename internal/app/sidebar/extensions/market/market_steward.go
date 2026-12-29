@@ -478,6 +478,41 @@ func SafeReadmeImageLoader(pluginDir string) func(rawURL string) (ui.ImageSource
 	}
 }
 
+func buildDetailToolsPinnedChip(st *stateext.HubState, sig *HubSignals, entry coremarket.Entry, cb DetailCallbacks) {
+	if cb.PluginToolsPinned == nil || cb.OnSetPluginToolsPinned == nil {
+		return
+	}
+	ui.Show(func() bool {
+		_ = sig.Rev.Get()
+		_, ok := cb.PluginToolsPinned()
+		return ok
+	}, func() {
+		pinnedFn := func() bool {
+			_ = sig.Rev.Get()
+			on, _ := cb.PluginToolsPinned()
+			return on
+		}
+		action.Chip(action.ChipSpec{
+			Key:      "market-detail-pin-" + entry.ID,
+			Label:    locales.ExtConnectorPinned,
+			Icon:     icons.Pin,
+			Accent:   true,
+			Tooltip:  locales.ExtSwitchPinnedDetail,
+			Selected: pinnedFn,
+			OnClick: func() {
+				st.ActionError = ""
+				next := !ui.Untrack(pinnedFn)
+				if err := cb.OnSetPluginToolsPinned(next); err != nil {
+					st.ActionError = locales.SettingsPluginsToggleFailed(err.Error())
+					sig.SyncFromState()
+					return
+				}
+				sig.SyncFromState()
+			},
+		})
+	})
+}
+
 func buildDetailPromptsSection(entry coremarket.Entry, onTry func(string)) {
 	r := theme.Reader()
 	accent := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Accent })

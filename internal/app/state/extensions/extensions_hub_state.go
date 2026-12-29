@@ -103,6 +103,8 @@ type InstalledPluginMeta struct {
 	Manage             string
 	Capabilities       []string
 	ExternalMCPGranted bool
+	ToolCount          int
+	ToolsPinned        bool
 	HasSettings        bool
 	HasInlineSettings  bool
 	ServiceConflicts   []PluginServiceConflict

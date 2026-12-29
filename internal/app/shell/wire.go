@@ -315,6 +315,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 			PluginDetailMeta:      a.actions.PluginDetailMeta,
 			InstalledPluginMeta:   a.actions.InstalledPluginMetaMap,
 			SetPluginEnabled:      a.actions.SetPluginEnabled,
+			SetPluginToolsPinned:  a.actions.SetPluginToolsPinned,
 			SetExternalMCPGranted: a.actions.SetExternalMCPGranted,
 			OnPluginUninstalled:   a.actions.OnPluginUninstalled,
 			OpenPluginSettings:    bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),

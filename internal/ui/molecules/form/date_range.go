@@ -240,7 +240,7 @@ func DateRangePicker(spec DateRangeSpec) {
 						days := max(1, preset.Days)
 						action.Chip(action.ChipSpec{
 							Key:   spec.Key + "-pre-" + preset.Key,
-							Label: preset.Label,
+							Label: func() string { return preset.Label },
 							Selected: func() bool {
 								today := c.Now().In(time.Local)
 								wantStart := formatISODate(today.AddDate(0, 0, -(days - 1)))

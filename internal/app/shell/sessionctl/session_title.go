@@ -192,8 +192,11 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		}
 		messages := locales.In(key.locale)
 		action.Chip(action.ChipSpec{
-			Key: keyPrefix + "-steward", Label: messages.SessionStewardActiveNotice(key.owner), Icon: icons.ShieldCheck,
-			Tooltip: messages.StewardStopButton(), OnClick: func() { sidebarsess.StopSessionSteward(a, c.SidebarSess, sessionID) },
+			Key:     keyPrefix + "-steward",
+			Label:   func() string { return messages.SessionStewardActiveNotice(key.owner) },
+			Icon:    icons.ShieldCheck,
+			Tooltip: messages.StewardStopButton,
+			OnClick: func() { sidebarsess.StopSessionSteward(a, c.SidebarSess, sessionID) },
 		})
 	})
 

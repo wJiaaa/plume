@@ -44,6 +44,7 @@ import (
 type PluginSlotsHost struct {
 	Catalog            func(m locales.Messages) []stateplugins.PluginOverview
 	SetEnabled         func(pluginID string, enabled bool) error
+	SetToolsPinned     func(pluginID string, pinned bool) error
 	IsEnabled          func(pluginID string) bool
 	HasSettings        func(pluginID string) bool
 	IsHTMLSettings     func(pluginID string) bool

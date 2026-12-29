@@ -5,6 +5,7 @@ import (
 	"context"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,11 +48,30 @@ type RuntimeConfig struct {
 	RetryPolicy              llm.RetryPolicy
 	pluginEnabled            map[string]bool
 	pluginExternalMCPGranted map[string]bool
+	pluginToolsPinned        map[string]bool
 	nativeUIDisabled         bool
 	spawnOffersDisabled      bool
 	spawnDismissedIDs        []string
 	sideChatDefaultModel     string
 	imageModel               string
+}
+
+// IsPluginEnabled 查询配置快照中指定插件的显式启停状态；未显式记录时回退到 defaultEnabled。
+func (c RuntimeConfig) IsPluginEnabled(id string, defaultEnabled bool) bool {
+	if enabled, ok := c.pluginEnabled[strings.TrimSpace(id)]; ok {
+		return enabled
+	}
+	return defaultEnabled
+}
+
+// IsPluginExternalMCPGranted 查询配置快照中指定插件是否已持久化外部托管 MCP 显式授权。
+func (c RuntimeConfig) IsPluginExternalMCPGranted(id string) bool {
+	return c.pluginExternalMCPGranted[strings.TrimSpace(id)]
+}
+
+// IsPluginToolsPinned 查询配置快照中指定外部插件是否已开启工具常驻直曝。
+func (c RuntimeConfig) IsPluginToolsPinned(id string) bool {
+	return c.pluginToolsPinned[strings.TrimSpace(id)]
 }
 
 // IsSpawnOffersEnabled 查询配置快照中是否启用「另开会话前先问我」（零值缺省开启）。

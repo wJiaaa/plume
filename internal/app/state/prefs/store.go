@@ -388,12 +388,14 @@ func clonePluginPref(v PluginPref) PluginPref {
 	return PluginPref{
 		Enabled:            optPtr(optFromPtr(v.Enabled)),
 		ExternalMCPGranted: optPtr(optFromPtr(v.ExternalMCPGranted)),
+		ToolsPinned:        optPtr(optFromPtr(v.ToolsPinned)),
 	}
 }
 func pluginsEqual(a, b map[string]PluginPref) bool {
 	return (a == nil) == (b == nil) && maps.EqualFunc(a, b, func(x, y PluginPref) bool {
 		return optFromPtr(x.Enabled) == optFromPtr(y.Enabled) &&
-			optFromPtr(x.ExternalMCPGranted) == optFromPtr(y.ExternalMCPGranted)
+			optFromPtr(x.ExternalMCPGranted) == optFromPtr(y.ExternalMCPGranted) &&
+			optFromPtr(x.ToolsPinned) == optFromPtr(y.ToolsPinned)
 	})
 }
 func retryToVal(p llm.RetryPolicy) retryPolicyVal {

@@ -24,11 +24,12 @@ import (
 )
 
 type deferredPluginTool struct {
-	name     string
-	pluginID string
-	desc     string
-	readOnly bool
-	calls    *atomic.Int32
+	name      string
+	pluginID  string
+	desc      string
+	readOnly  bool
+	deferFlag bool
+	calls     *atomic.Int32
 }
 
 func (t *deferredPluginTool) Definition() llm.ToolDefinition {
@@ -51,6 +52,7 @@ func (t *deferredPluginTool) Meta() prompt.ToolMeta {
 		Name:     t.name,
 		Plugin:   t.pluginID,
 		Builtin:  false,
+		Defer:    t.deferFlag,
 		Category: "plugin",
 	}
 }
@@ -831,5 +833,139 @@ func TestDeferredToolCallResolvesDisplayIdentityAcrossEventsAndRecords(t *testin
 	}
 	if !foundUse || !foundRes {
 		t.Fatalf("expected persisted tool_use & tool_result for call-proxy-1: use=%v res=%v", foundUse, foundRes)
+	}
+}
+
+func TestPinnedExternalPluginToolsDirectExposureAndBoundaries(t *testing.T) {
+	ctx := context.Background()
+	store, summary := openStore(t)
+	reg := agent.NewRegistry()
+	dataDir := t.TempDir()
+
+	bundle, err := ext.NewBundle(ext.BundleConfig{
+		DataDir:                   dataDir,
+		DisableIdleSummarizerLoop: true,
+	})
+	if err != nil {
+		t.Fatalf("NewBundle failed: %v", err)
+	}
+	defer func() { _ = bundle.Close(ctx) }()
+	ext.RegisterTools(reg, bundle)
+
+	heavyDesc := strings.Repeat("Large external plugin schema documentation exceeding default 3000 token threshold. ", 40)
+	reg.RegisterPluginTool("com.acme.draw", &deferredPluginTool{
+		name:     "com.acme.draw/image_generate",
+		pluginID: "com.acme.draw",
+		desc:     heavyDesc,
+	})
+	reg.RegisterPluginTool("com.acme.draw", &deferredPluginTool{
+		name:      "com.acme.draw/rare_admin",
+		pluginID:  "com.acme.draw",
+		desc:      "explicit defer tool",
+		deferFlag: true,
+	})
+	reg.RegisterPluginTool("plume.mcp", &deferredPluginTool{
+		name:     "mcp__demo__ping",
+		pluginID: "plume.mcp",
+		desc:     "mcp tool must not be pinned by plugin toolsPinned",
+	})
+	registerBulkDeferredPluginTools(reg, "com.acme.other", 6, nil)
+
+	var isDrawPinned atomic.Bool
+	var curRole *agent.RoleBinding
+	k := agent.NewKernel(store, reg)
+	k.SetPresetStore(prompt.NewPresetStore(t.TempDir(), nil))
+	k.SetRoleResolver(func(string) *agent.RoleBinding { return curRole })
+	ext.BindAgentLifecycle(k, bundle)
+	// 在绑定后注入常驻查询并强制会话已处于延迟模式（ForceDeferred=true）。
+	lc := k.TurnLifecycle()
+	lc.IsSessionDeferred = func(string) bool { return true }
+	lc.IsPluginToolsPinned = func(pid string) bool {
+		return (pid == "com.acme.draw" && isDrawPinned.Load()) || pid == "plume.mcp"
+	}
+	k.SetTurnLifecycle(lc)
+	h := NewDefaultHarness(k)
+
+	runStep := func(role *agent.RoleBinding, filter agent.SessionToolFilter) []string {
+		t.Helper()
+		curRole = role
+		k.SetSessionToolFilter(filter)
+		defer k.SetSessionToolFilter(nil)
+		m := &multiStepCaptureModel{}
+		req := agent.TurnRequest{
+			SessionID: summary.ID,
+			Text:      "check tool pool",
+			Scope:     workspace.Scope{CWD: t.TempDir(), DataDir: dataDir},
+		}
+		if _, err := h.RunTurn(ctx, m, req, agent.TurnCallbacks{}); err != nil {
+			t.Fatalf("RunTurn failed: %v", err)
+		}
+		names := make([]string, 0, len(m.tools[0]))
+		for _, d := range m.tools[0] {
+			names = append(names, d.Name)
+		}
+		return names
+	}
+
+	// 1. 默认未置顶：即使未超阈值的单工具，因 ForceDeferred=true 且总工具 > 3000 token，全部外部工具均转延迟池。
+	direct1 := runStep(nil, nil)
+	if slices.Contains(direct1, "com.acme.draw/image_generate") || slices.Contains(direct1, "com.acme.other/op_00") {
+		t.Fatalf("unpinned external tools must defer when ForceDeferred=true: direct=%v", direct1)
+	}
+	if !slices.Contains(direct1, agent.ProxyToolSearch) {
+		t.Fatalf("expected %s exposed when deferred pool non-empty: direct=%v", agent.ProxyToolSearch, direct1)
+	}
+
+	// 2. 开启 com.acme.draw 常驻：image_generate 下回合立即直曝，显式 Defer:true、未置顶插件与 mcp__* 工具仍保留延迟。
+	isDrawPinned.Store(true)
+	direct2 := runStep(nil, nil)
+	if !slices.Contains(direct2, "com.acme.draw/image_generate") {
+		t.Fatalf("pinned external plugin tool must stay in DirectDefs under ForceDeferred: direct=%v", direct2)
+	}
+	if slices.Contains(direct2, "com.acme.draw/rare_admin") {
+		t.Fatalf("explicit Defer:true tool must remain deferred even when plugin is pinned: direct=%v", direct2)
+	}
+	if slices.Contains(direct2, "com.acme.other/op_00") {
+		t.Fatalf("unpinned external plugin tool must stay deferred: direct=%v", direct2)
+	}
+	if slices.Contains(direct2, "mcp__demo__ping") {
+		t.Fatalf("mcp__ tools must not be pinned via plugin toolsPinned: direct=%v", direct2)
+	}
+
+	// 3. 安全边界：Role.DenyTools、Role.AllowTools 与 SessionToolFilter 均必须继续硬拦截已置顶插件工具。
+	directDenied := runStep(&agent.RoleBinding{
+		ID:        "restricted-deny",
+		DenyTools: []string{"com.acme.draw/image_generate"},
+	}, nil)
+	if slices.Contains(directDenied, "com.acme.draw/image_generate") {
+		t.Fatalf("Role.DenyTools must block pinned plugin tool: direct=%v", directDenied)
+	}
+	onlyOther := []string{"com.acme.other/op_00"}
+	directAllowedOnly := runStep(&agent.RoleBinding{
+		ID:         "restricted-allow",
+		AllowTools: &onlyOther,
+	}, nil)
+	if slices.Contains(directAllowedOnly, "com.acme.draw/image_generate") {
+		t.Fatalf("Role.AllowTools must block pinned plugin tool outside allowlist: direct=%v", directAllowedOnly)
+	}
+	directFiltered := runStep(nil, func(_ string, tool agent.Tool) bool {
+		return tool == nil || tool.Definition().Name != "com.acme.draw/image_generate"
+	})
+	if slices.Contains(directFiltered, "com.acme.draw/image_generate") {
+		t.Fatalf("SessionToolFilter must block pinned plugin tool: direct=%v", directFiltered)
+	}
+
+	// 4. 停用插件后工具立即消失；重新启用恢复直曝；取消常驻后回落延迟池。
+	reg.SetPluginEnabled("com.acme.draw", false)
+	directDisabled := runStep(nil, nil)
+	if slices.Contains(directDisabled, "com.acme.draw/image_generate") {
+		t.Fatalf("disabled plugin tool must not be exposed even when pinned: direct=%v", directDisabled)
+	}
+	reg.SetPluginEnabled("com.acme.draw", true)
+
+	isDrawPinned.Store(false)
+	direct4 := runStep(nil, nil)
+	if slices.Contains(direct4, "com.acme.draw/image_generate") {
+		t.Fatalf("unpinned plugin tool must return to deferred pool on next turn: direct=%v", direct4)
 	}
 }

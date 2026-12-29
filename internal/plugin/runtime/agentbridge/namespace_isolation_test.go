@@ -81,97 +81,84 @@ func TestBridgeAndHookAdapterManageBuiltinContractAndPreservePeers(t *testing.T)
 	}
 }
 
-func TestBuiltinContractPluginToolsStayDirectInToolPool(t *testing.T) {
+func TestExternalPluginToolsDeferByDefaultAndDirectWhenPinned(t *testing.T) {
 	reg := agent.NewRegistry()
 	reg.RegisterTool(stubCoreTool{name: agent.ProxyToolSearch, readOnly: true})
 	reg.RegisterTool(stubCoreTool{name: agent.ProxyToolCall, readOnly: false})
 
 	br := New(reg, &fakeInvoker{}, newFakeBinder(), nil)
-	heavyDesc := strings.Repeat("Built-in contract plugin schema documentation payload for direct exposure check. ", 40)
+	heavyDesc := strings.Repeat("External plugin schema documentation payload for deferred vs pinned exposure check. ", 40)
 
-	var builtinDefs []pluginapi.ToolDef
+	var extDefsA []pluginapi.ToolDef
 	for i := 0; i < 6; i++ {
-		builtinDefs = append(builtinDefs, pluginapi.ToolDef{
-			Name:        fmt.Sprintf("spawn_op_%02d", i),
+		extDefsA = append(extDefsA, pluginapi.ToolDef{
+			Name:        fmt.Sprintf("gen_op_%02d", i),
 			Description: heavyDesc,
 		})
 	}
-	br.SyncPluginTools("plume.spawn-session", builtinDefs)
+	br.SyncPluginTools("com.acme.pinned", extDefsA)
+
+	var extDefsB []pluginapi.ToolDef
+	for i := 0; i < 6; i++ {
+		extDefsB = append(extDefsB, pluginapi.ToolDef{
+			Name:        fmt.Sprintf("ext_op_%02d", i),
+			Description: heavyDesc,
+		})
+	}
+	br.SyncPluginTools("com.acme.heavy", extDefsB)
 
 	metas := reg.ToolMetasForSession("s1", true, br.ToolFilter())
 	metaByName := make(map[string]prompt.ToolMeta, len(metas))
 	for _, m := range metas {
 		metaByName[m.Name] = m
 	}
-	if got := metaByName["plume.spawn-session/spawn_op_00"]; !got.Builtin || got.Plugin != "plume.spawn-session" {
-		t.Fatalf("plume.* builtin contract tool must have Builtin=true, got=%+v", got)
+	// 0 内置契约插件终态下，所有经 agentbridge 同步的插件工具均保持 Builtin=false。
+	if got := metaByName["com.acme.pinned/gen_op_00"]; got.Builtin || got.Plugin != "com.acme.pinned" {
+		t.Fatalf("external plugin tool must have Builtin=false, got=%+v", got)
 	}
 
-	// 1. 仅存在大型 plume.* 内置契约插件工具时，即使总估算超过 3000 tokens 也必须全部留在直曝列表且不暴露代理入口。
+	// 1. 默认未置顶时，超过 3000 tokens 阈值的外部插件工具均转入延迟池并暴露代理入口。
 	defs := reg.DefinitionsForSession("s1", true, br.ToolFilter())
-	pool := agent.PlanToolPool(agent.ToolPoolInput{
+	poolDefault := agent.PlanToolPool(agent.ToolPoolInput{
 		SessionID:     "s1",
 		EligibleDefs:  defs,
 		EligibleMetas: metas,
 		Registry:      reg,
 	})
-	if pool.ExposeProxy || len(pool.Deferred) != 0 {
-		t.Fatalf("plume.* builtin contract tools must not trigger deferred proxy pool: expose=%v deferred=%d", pool.ExposeProxy, len(pool.Deferred))
-	}
-	directNames := make([]string, 0, len(pool.DirectDefs))
-	for _, d := range pool.DirectDefs {
-		directNames = append(directNames, d.Name)
-	}
-	if !slices.Contains(directNames, "plume.spawn-session/spawn_op_00") {
-		t.Fatalf("expected plume.spawn-session/spawn_op_00 in DirectDefs, got=%v", directNames)
+	if !poolDefault.ExposeProxy || len(poolDefault.Deferred) != 12 {
+		t.Fatalf("unpinned heavy external plugin tools must defer: expose=%v deferred=%d", poolDefault.ExposeProxy, len(poolDefault.Deferred))
 	}
 
-	// 2. 叠加大型第三方外部插件工具时：第三方工具保持 Builtin=false 并转入延迟池，而 plume.* 仍留在直曝列表。
-	var extDefs []pluginapi.ToolDef
+	// 2. 用户显式置顶 com.acme.pinned 后，其工具留在 DirectDefs，未置顶的 com.acme.heavy 仍留在延迟池。
+	pinned := make(map[string]bool, 6)
 	for i := 0; i < 6; i++ {
-		extDefs = append(extDefs, pluginapi.ToolDef{
-			Name:        fmt.Sprintf("ext_op_%02d", i),
-			Description: heavyDesc,
-		})
-	}
-	br.SyncPluginTools("com.acme.heavy", extDefs)
-
-	defs2 := reg.DefinitionsForSession("s1", true, br.ToolFilter())
-	metas2 := reg.ToolMetasForSession("s1", true, br.ToolFilter())
-	for _, m := range metas2 {
-		if m.Name == "com.acme.heavy/ext_op_00" && m.Builtin {
-			t.Fatalf("third-party plugin tool must keep Builtin=false, got=%+v", m)
-		}
+		pinned[fmt.Sprintf("com.acme.pinned/gen_op_%02d", i)] = true
 	}
 	pool2 := agent.PlanToolPool(agent.ToolPoolInput{
 		SessionID:     "s1",
-		EligibleDefs:  defs2,
-		EligibleMetas: metas2,
+		EligibleDefs:  defs,
+		EligibleMetas: metas,
 		Registry:      reg,
+		PinnedTools:   pinned,
 	})
 	if !pool2.ExposeProxy || len(pool2.Deferred) != 6 {
-		t.Fatalf("third-party heavy plugin tools must defer into pool: expose=%v deferred=%d", pool2.ExposeProxy, len(pool2.Deferred))
+		t.Fatalf("only unpinned heavy plugin tools must defer: expose=%v deferred=%d", pool2.ExposeProxy, len(pool2.Deferred))
 	}
 	var directNames2 []string
 	for _, d := range pool2.DirectDefs {
 		directNames2 = append(directNames2, d.Name)
 	}
-	if !slices.Contains(directNames2, "plume.spawn-session/spawn_op_00") {
-		t.Fatalf("plume.* builtin tool must remain direct alongside deferred third-party tools, got=%v", directNames2)
+	if !slices.Contains(directNames2, "com.acme.pinned/gen_op_00") {
+		t.Fatalf("pinned external plugin tool must remain direct, got=%v", directNames2)
 	}
 	if slices.Contains(directNames2, "com.acme.heavy/ext_op_00") {
-		t.Fatalf("third-party heavy tool should be deferred out of DirectDefs, got=%v", directNames2)
+		t.Fatalf("unpinned heavy tool should be deferred out of DirectDefs, got=%v", directNames2)
 	}
 	if _, ok := pool2.DeferredByName["com.acme.heavy/ext_op_00"]; !ok {
 		t.Fatalf("expected com.acme.heavy/ext_op_00 in DeferredByName, got=%v", pool2.DeferredByName)
 	}
 
-	// 3. 插件单向声明 Defer: true 时，无论内置还是小型外部插件均主动进入延迟池；宿主/用户 PinnedTools 可覆盖回直曝。
-	br.SyncPluginTools("plume.opt-defer", []pluginapi.ToolDef{{
-		Name:        "heavy_inspect",
-		Description: "opt-in deferred builtin tool",
-		Defer:       true,
-	}})
+	// 3. 插件单向声明 Defer: true 时，即使低于阈值也主动进入延迟池。
 	br.SyncPluginTools("com.acme.small", []pluginapi.ToolDef{{
 		Name:        "rare_action",
 		Description: "opt-in deferred external tool",
@@ -189,25 +176,7 @@ func TestBuiltinContractPluginToolsStayDirectInToolPool(t *testing.T) {
 	if !pool3.ExposeProxy {
 		t.Fatalf("explicit Defer: true tools must expose deferred proxy even below threshold")
 	}
-	if _, ok := pool3.DeferredByName["plume.opt-defer/heavy_inspect"]; !ok {
-		t.Fatalf("expected plume.opt-defer/heavy_inspect deferred, got=%v", pool3.DeferredByName)
-	}
 	if _, ok := pool3.DeferredByName["com.acme.small/rare_action"]; !ok {
 		t.Fatalf("expected com.acme.small/rare_action deferred, got=%v", pool3.DeferredByName)
-	}
-
-	poolPinned := agent.PlanToolPool(agent.ToolPoolInput{
-		SessionID:           "s1",
-		EligibleDefs:        defs3,
-		EligibleMetas:       metas3,
-		Registry:            reg,
-		DeferTokenThreshold: 1_000_000,
-		PinnedTools: map[string]bool{
-			"plume.opt-defer/heavy_inspect": true,
-			"com.acme.small/rare_action":    true,
-		},
-	})
-	if poolPinned.ExposeProxy || len(poolPinned.Deferred) != 0 {
-		t.Fatalf("PinnedTools must override Defer: true and keep tools direct: expose=%v deferred=%d", poolPinned.ExposeProxy, len(poolPinned.Deferred))
 	}
 }

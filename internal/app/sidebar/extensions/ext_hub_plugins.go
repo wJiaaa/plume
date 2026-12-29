@@ -1,5 +1,5 @@
-// ext_hub_plugins.go 渲染插件市场「插件 › 已安装」页（v2 原生插件来源卡与已保留配置段）
-// 以及自定义连接器卡片内就地编辑子面板。
+// ext_hub_plugins.go 渲染插件市场「插件 › 已安装」页（v2 原生插件来源卡与已保留配置段）、
+// 自定义连接器就地编辑子面板及详情页插件查询/动作回调装配。
 package extensions
 
 import (
@@ -12,6 +12,7 @@ import (
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -360,5 +361,95 @@ func openPluginDetail(st *stateext.HubState, sig *extmarket.HubSignals, host Hub
 			host.OnLoadMarketReadme(entry)
 		}
 		sig.SyncFromState()
+	}
+}
+
+func pluginMetaFor(host HubHost, entry coremarket.Entry) (stateext.InstalledPluginMeta, bool) {
+	if entry.Kind != coremarket.KindPlugin {
+		return stateext.InstalledPluginMeta{}, false
+	}
+	curMeta, ok := host.pluginMeta()[entry.ID]
+	return curMeta, ok
+}
+
+func attachDetailPluginQueries(host HubHost, entry coremarket.Entry, cb *extmarket.DetailCallbacks) {
+	cb.ActiveOrigin = func() coremarket.PluginOrigin {
+		if curSrc, ok := findPluginSource(host.pluginSources(), entry.ID); ok {
+			return curSrc.Origin
+		}
+		return ""
+	}
+	cb.ExternalMCPGranted = func() bool {
+		if curMeta, ok := host.pluginMeta()[entry.ID]; ok {
+			return curMeta.ExternalMCPGranted
+		}
+		return false
+	}
+	cb.CanOpenPlugin = func() bool {
+		return entry.Kind == coremarket.KindPlugin && host.CanOpenPlugin != nil && host.CanOpenPlugin(entry.ID)
+	}
+	cb.OnOpenPlugin = func() bool {
+		if entry.Kind != coremarket.KindPlugin || host.OnOpenPlugin == nil {
+			return false
+		}
+		return host.OnOpenPlugin(entry.ID)
+	}
+	cb.PluginEnabled = func() (enabled bool, canToggle bool) {
+		if host.OnTogglePlugin == nil {
+			return false, false
+		}
+		curMeta, ok := pluginMetaFor(host, entry)
+		if !ok || (curMeta.Status == "" && curMeta.Phase == "" && !curMeta.DesiredEnabled) {
+			return false, false
+		}
+		return curMeta.DesiredEnabled, true
+	}
+	cb.PluginToolsPinned = func() (pinned bool, canPin bool) {
+		if host.OnSetPluginToolsPinned == nil {
+			return false, false
+		}
+		curMeta, ok := pluginMetaFor(host, entry)
+		if !ok || curMeta.Origin == string(coremarket.OriginBuiltin) || curMeta.ToolCount <= 0 || !curMeta.DesiredEnabled {
+			return false, false
+		}
+		return curMeta.ToolsPinned, true
+	}
+	cb.ServiceConflicts = func() []stateext.PluginServiceConflict {
+		if curMeta, ok := host.pluginMeta()[entry.ID]; ok {
+			return curMeta.ServiceConflicts
+		}
+		return nil
+	}
+}
+
+func attachDetailPluginActions(
+	st *stateext.HubState,
+	sig *extmarket.HubSignals,
+	host HubHost,
+	entry coremarket.Entry,
+	src coremarket.ResolvedPluginSource,
+	hasInlineSettings bool,
+	cb *extmarket.DetailCallbacks,
+) {
+	id := entry.ID
+	if entry.Kind == coremarket.KindPlugin && host.OnTogglePlugin != nil {
+		cb.OnTogglePlugin = func(enabled bool) error { return host.OnTogglePlugin(id, enabled) }
+	}
+	if entry.Kind == coremarket.KindPlugin && host.OnSetPluginToolsPinned != nil {
+		cb.OnSetPluginToolsPinned = func(pinned bool) error { return host.OnSetPluginToolsPinned(id, pinned) }
+	}
+	if src.Origin == coremarket.OriginLocal && host.OnUninstallLocalPlugin != nil {
+		cb.OnUninstallLocal = func() {
+			if err := host.OnUninstallLocalPlugin(id); err != nil {
+				st.ActionError = err.Error()
+				sig.SyncFromState()
+				return
+			}
+			st.Market.CloseDetail()
+			sig.SyncFromState()
+		}
+	}
+	if hasInlineSettings && host.BuildPluginInlineSettings != nil {
+		cb.BuildInlineSettings = func() bool { return host.BuildPluginInlineSettings(id) }
 	}
 }

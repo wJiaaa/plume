@@ -996,3 +996,141 @@ func TestPluginsSettingsDetailHidesConfigSectionWhenUnusable(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tester)
 }
+
+func TestExternalPluginRowPinChipToggleBadgeAndLocaleSwitch(t *testing.T) {
+	pinned := false
+	enabled := true
+	var calls []bool
+
+	st := NewState()
+	host := Host{
+		Catalog: func(string) []stateplugins.PluginOverview {
+			status := stateplugins.StatusEnabled
+			if !enabled {
+				status = stateplugins.StatusDisabled
+			}
+			return []stateplugins.PluginOverview{
+				{
+					ID:             "com.example.tools",
+					Name:           "工具示例插件",
+					Desc:           "带有对话工具的外部插件",
+					Version:        "0.1.0",
+					Source:         stateplugins.SourceExternal,
+					Origin:         "local",
+					Runtime:        "native-bin",
+					Status:         status,
+					DesiredEnabled: enabled,
+					Phase:          "ready",
+					CanDisable:     true,
+					HasSettings:    true,
+					ToolCount:      2,
+					ToolsPinned:    pinned,
+				},
+				{
+					ID:             "com.example.notools",
+					Name:           "无工具插件",
+					Version:        "0.1.0",
+					Source:         stateplugins.SourceExternal,
+					Origin:         "local",
+					Runtime:        "native-bin",
+					Status:         stateplugins.StatusEnabled,
+					DesiredEnabled: true,
+					Phase:          "ready",
+					CanDisable:     true,
+					ToolCount:      0,
+				},
+			}
+		},
+		SetToolsPinned: func(id string, on bool) error {
+			if id != "com.example.tools" {
+				t.Fatalf("unexpected plugin id %q", id)
+			}
+			pinned = on
+			calls = append(calls, on)
+			return nil
+		},
+		BuildSettingsBody: func(pluginID string) bool {
+			ui.Text("detail-body-" + pluginID)
+			return true
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("pin-chip-test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(st, host)
+		})
+	}, 820, 860)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	zhPin := locales.In("zh-Hans").ExtConnectorPinned()
+	enPin := locales.In("en").ExtConnectorPinned()
+	countText := func(want string) int {
+		n := 0
+		for _, txt := range tester.Texts() {
+			if txt == want {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 1. 仅带工具且已启用的外部插件渲染「常驻」芯片（仅 1 处，无工具插件不出现且未置顶无徽标）。
+	if got := countText(zhPin); got != 1 {
+		t.Fatalf("未置顶时应仅渲染 1 处「%s」芯片，got=%d texts=%v", zhPin, got, tester.Texts())
+	}
+	if err := tester.Click(zhPin); err != nil {
+		t.Fatalf("点击「%s」芯片失败: %v", zhPin, err)
+	}
+	tester.Frame()
+	if !pinned || len(calls) != 1 || !calls[0] {
+		t.Fatalf("点击常驻芯片后应回调 SetToolsPinned(true)：pinned=%v calls=%v", pinned, calls)
+	}
+	if got := countText(zhPin); got != 2 {
+		t.Fatalf("置顶后应同时展示芯片与标题徽标共 2 处「%s」，got=%d texts=%v", zhPin, got, tester.Texts())
+	}
+
+	// 2. 切换语言至英文，芯片与徽标文案须同步切换且零根重建问题。
+	tester.SetLocale("en")
+	tester.Frame()
+	if got := countText(enPin); got != 2 {
+		t.Fatalf("切英文后应展示芯片与徽标共 2 处 %q，got=%d texts=%v", enPin, got, tester.Texts())
+	}
+
+	// 3. 进入二级配置详情页验证芯片与徽标均可见，在详情页点击取消常驻后应恢复仅 1 处芯片，再返回列表。
+	st.OpenDetail("com.example.tools")
+	tester.Frame()
+	if !tester.HasText("detail-body-com.example.tools") {
+		t.Fatalf("应已进入 com.example.tools 详情页，texts=%v", tester.Texts())
+	}
+	if got := countText(enPin); got != 2 {
+		t.Fatalf("插件详情页启用且已常驻时应展示芯片与徽标共 2 处 %q，got=%d texts=%v", enPin, got, tester.Texts())
+	}
+	if err := tester.Click(enPin); err != nil {
+		t.Fatalf("详情页点击 %q 取消常驻失败: %v", enPin, err)
+	}
+	tester.Frame()
+	if pinned || len(calls) != 2 || calls[1] {
+		t.Fatalf("二次点击后应回调 SetToolsPinned(false)：pinned=%v calls=%v", pinned, calls)
+	}
+	if got := countText(enPin); got != 1 {
+		t.Fatalf("取消常驻后详情页应隐藏徽标仅剩 1 处芯片 %q，got=%d texts=%v", enPin, got, tester.Texts())
+	}
+	st.CloseDetail()
+	tester.Frame()
+	if got := countText(enPin); got != 1 {
+		t.Fatalf("返回列表后取消常驻态应仅剩 1 处芯片 %q，got=%d texts=%v", enPin, got, tester.Texts())
+	}
+
+	// 4. 停用插件后应隐藏常驻芯片。
+	enabled = false
+	st.Notify()
+	tester.Frame()
+	if tester.HasText(enPin) {
+		t.Fatalf("停用插件后不应继续展示常驻芯片，texts=%v", tester.Texts())
+	}
+	assertNoReactiveIssues(t, tester)
+}

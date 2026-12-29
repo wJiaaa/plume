@@ -340,10 +340,10 @@ func buildConnectorControls(
 			if canEdit {
 				action.Chip(action.ChipSpec{
 					Key:      "ext-conn-pinned-" + serverID,
-					Label:    locales.ExtConnectorPinned(),
+					Label:    locales.ExtConnectorPinned,
 					Icon:     ic.Pin,
 					Accent:   true,
-					Tooltip:  "常驻连接器的工具直接暴露给模型，不进入按需搜索代理",
+					Tooltip:  locales.ExtSwitchPinnedDetail,
 					Selected: pinnedFn,
 					OnClick: func() {
 						if host.OnTogglePinned != nil {
@@ -354,10 +354,10 @@ func buildConnectorControls(
 				})
 				action.Chip(action.ChipSpec{
 					Key:      "ext-conn-persession-" + serverID,
-					Label:    locales.ExtConnectorPerSession(),
+					Label:    locales.ExtConnectorPerSession,
 					Icon:     ic.Layers,
 					Accent:   true,
-					Tooltip:  "每个对话会话启动独立 MCP 进程，避免跨会话共享状态",
+					Tooltip:  locales.ExtSwitchPerSessionDetail,
 					Selected: perSessFn,
 					OnClick: func() {
 						if host.OnTogglePerSession != nil {

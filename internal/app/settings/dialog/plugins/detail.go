@@ -114,6 +114,7 @@ func buildPluginDetailPage(st *State, host Host, item stateplugins.PluginOvervie
 				})
 
 				ui.Row().Key("plugin-detail-acts-"+id).Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
+					buildPluginPinChip(st, host, item)
 					if item.CanDisable {
 						buildPluginToggleSwitch(st, host, item)
 					} else if item.Source == stateplugins.SourceBuiltin {
@@ -235,6 +236,13 @@ func buildPluginDetailTitleLine(st *State, host Host, item stateplugins.PluginOv
 				Text: func() string { return locales.SettingsPluginsToolCount(toolCount) },
 				Tone: display.BadgeNeutral,
 			})
+			if item.Source == stateplugins.SourceExternal && item.DesiredEnabled && item.ToolsPinned {
+				display.Badge(display.BadgeSpec{
+					Key:  "plugin-detail-pinned-badge-" + item.ID,
+					Text: locales.ExtConnectorPinned,
+					Tone: display.BadgeInfo,
+				})
+			}
 		}
 	})
 }

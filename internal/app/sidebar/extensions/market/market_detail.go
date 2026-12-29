@@ -51,6 +51,8 @@ type DetailCallbacks struct {
 	BuildInlineSettings     func() bool
 	PluginEnabled           func() (enabled bool, canToggle bool)
 	OnTogglePlugin          func(enabled bool) error
+	PluginToolsPinned       func() (pinned bool, canPin bool)
+	OnSetPluginToolsPinned  func(pinned bool) error
 	ServiceConflicts        func() []stateext.PluginServiceConflict
 }
 
@@ -476,6 +478,7 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 				style.TextColor(style.Palette.Text),
 			)
 			ui.Spacer()
+			buildDetailToolsPinnedChip(st, sig, entry, cb)
 			ui.Show(func() bool { return toggleMemo.Get().canToggle }, func() {
 				checked := ui.NewSignal(toggleMemo.Peek().enabled)
 				firstSync := true
