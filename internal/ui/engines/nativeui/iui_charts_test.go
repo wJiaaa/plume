@@ -450,3 +450,13 @@ func TestComputedAxisValuesAreRounded(t *testing.T) {
 		t.Fatalf("横轴读数应取两位小数，得到 %v", got)
 	}
 }
+
+func TestChartWithOnlyLineKeyKeepsBars(t *testing.T) {
+	c, cd := chartFrom(t, `<Chart kind="bar" x="年份" unit="万辆" line="渗透率" lineUnit="%" data={[{"年份":"2024","销量":1287,"渗透率":40.9},{"年份":"2025","销量":1600,"渗透率":48}]} />`)
+	if !slices.Equal(cd.yKeys, []string{"销量", "渗透率"}) || cd.maxVal < 1600 {
+		t.Fatalf("没写明柱子是哪列时不能丢掉销量：%v 最大值 %v", cd.yKeys, cd.maxVal)
+	}
+	if c.Series[0].Line || !c.Series[1].Line {
+		t.Fatalf("销量画柱、渗透率画折线：%+v", c.Series)
+	}
+}

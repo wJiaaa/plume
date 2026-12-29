@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -191,6 +192,16 @@ func (p *lenientParser) run() error {
 			// 文本中的 "a < b" / "a < 3" 直接当作普通文字追加。
 			p.appendTextByte('<')
 			p.pos++
+			continue
+		}
+		handled, stop, err := p.openBareTag()
+		if err != nil {
+			return err
+		}
+		if stop {
+			break
+		}
+		if handled {
 			continue
 		}
 		start := p.pos
@@ -605,30 +616,34 @@ func (p *lenientParser) skipIdentRest() {
 	p.pos = wordEnd(p.src, p.pos, len(p.src), true)
 }
 
-func isASCIIAlpha(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
-}
+// bareTagRe 匹配漏写了「<」的开标签，如 `If when={a > 0}>`；bareTagHeadRe 匹配它还没写完的前半截。
+var (
+	bareTagRe     = regexp.MustCompile(`^\s*([A-Z][A-Za-z]*)(?:\s+[A-Za-z]\w*=(?:\{[^{}]*\}|"[^"]*"|'[^']*'))+\s*/?>`)
+	bareTagHeadRe = regexp.MustCompile(`^\s*([A-Z][A-Za-z]*)(?:\s+[A-Za-z]\w*=(?:\{[^{}]*\}|"[^"]*"|'[^']*'))*(?:\s+(?:[A-Za-z]\w*(?:=(?:\{[^{}]*|"[^"]*|'[^']*)?)?)?)?$`)
+)
 
-func isOpenTagPrefix(rest string) bool {
-	return rest == "<" || rest == "</" || rest == "<!" || rest == "<!-"
-}
-
-// settleValue 收尾已算出的属性值：补全表格里还带花括号的单元格，去掉不是变化量的 delta。
-func (ec *evalContext) settleValue(typ, key string, pv PropValue, val any, scope map[string]any) any {
-	switch {
-	case typ == CompTable && (key == "rows" || key == "columns"):
-		return ec.fillCells(val, scope)
-	case typ == CompStat && (key == "delta" || key == "change") && ec.bareInput(pv):
-		if _, number := val.(float64); number {
-			return nil
+// openBareTag 在正文开头认出漏写「<」的标签并照常打开，免得标签名和条件原样露给用户；还没写完时先不显示。
+func (p *lenientParser) openBareTag() (handled, stop bool, err error) {
+	rest := p.src[p.pos:]
+	if m := bareTagRe.FindStringSubmatchIndex(rest); m != nil && AllowedComponents[rest[m[2]:m[3]]] {
+		p.flushTopText()
+		depth := len(p.frames)
+		p.pos += m[2] - 1
+		stop, err = p.handleOpenTag()
+		// 写成 <Text>If when={…}>内容</Text> 时，文字标签只剩一层空壳，由里面的标签顶替它，内容才显示得出来。
+		if depth > 0 && !p.frames[depth-1].unknown {
+			if shell := p.frames[depth-1].node; shell.Type == CompText && shell.Text == "" && len(shell.Children) == 1 {
+				*shell = *shell.Children[0]
+				p.frames = p.frames[:depth]
+			}
+		}
+		return true, stop, err
+	}
+	if p.open {
+		if m := bareTagHeadRe.FindStringSubmatch(rest); m != nil && AllowedComponents[m[1]] {
+			p.pos = len(p.src)
+			return true, true, nil
 		}
 	}
-	return val
-}
-
-// bareInput 报告属性是否只写了一个输入变量，如 delta={a}：那是用户正在调的数本身，不是变化量，显示成「+171」只会让人误会。
-func (ec *evalContext) bareInput(pv PropValue) bool {
-	name := strings.TrimSpace(pv.Expr)
-	_, input := ec.defaults[name]
-	return pv.IsEx && (input || ec.declared[name] || ec.stateVars[name]) && !ec.calcNames[name]
+	return false, false, nil
 }

@@ -635,3 +635,11 @@ func (e *exprParser) scriptMember(cur any, field string) (v any, ok bool, err er
 	v, err = applyWhitelistFunc(fn, append([]any{cur}, args...), e.budget)
 	return v, true, err
 }
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isOpenTagPrefix(rest string) bool {
+	return rest == "<" || rest == "</" || rest == "<!" || rest == "<!-"
+}

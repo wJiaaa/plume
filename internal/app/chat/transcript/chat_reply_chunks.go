@@ -99,6 +99,7 @@ func transcriptMessageSig(h uint64, m *state.ChatMessage) uint64 {
 		h = kit.FnvMixBool(h, tc.Pending)
 		h = kit.FnvMixBool(h, tc.Done)
 		h = kit.FnvMixBool(h, chattools.IsUnclassifiedPendingTool(tc))
+		h = kit.FnvMixBool(h, chattools.IsQuietReferenceTool(tc))
 		if tc.Changes != nil {
 			h = kit.FnvMixString(kit.FnvMixUint64(h, uint64(len(tc.Changes.IDs))), tc.Changes.Warning)
 		}

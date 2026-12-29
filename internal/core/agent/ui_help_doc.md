@@ -2,7 +2,7 @@
 
 Use a fenced code block tagged `ui` to render interactive native desktop controls directly inside top-level assistant replies. The block is drawn as part of the text: same width, same background, no frame. A `Card` is only a titled group; skip it when the text above already says what this is. You do not need to call `ui_help` before emitting common trends, comparisons, checklists, steps, calculators, converters, quizzes, function graphs, or itineraries.
 
-When to draw: something changes, moves, has parts that affect each other, or is worth comparing or practising. When not to: one sentence already makes it clear. One idea per picture, and the first view must make sense before anyone clicks. No emoji or symbol characters as icons.
+When to draw: something changes, moves, has parts that affect each other, or is worth comparing or practising. When not to: one sentence already makes it clear. One idea per picture, and the first view must make sense before anyone clicks. No emoji or symbol characters as icons. In the prose around it, name things by the label on screen ("the slope reading"), never by tag or attribute names.
 
 ## 1. Layout Components
 - `<Card title="..." subtitle="...">...</Card>`: Titled group (no frame).
@@ -55,7 +55,7 @@ When to draw: something changes, moves, has parts that affect each other, or is 
   - After sending, the button turns into "Sent" and stays locked until any form value changes.
 
 ## 5. Safe Expressions & Hard Limits (No Script / No HTML)
-- Allowed expressions inside `{...}`: field paths (`a.b[0]`, `p.values`), arithmetic (`+ - * /`), comparisons (`== != < <= > >=`), logical (`&& || !`), ternary (`c ? a : b`), and pure helpers (`len`, `sum`, `avg`, `min`, `max`, `round(x,d)`, `num(x,d)`, `floor`, `ceil`, `pow`, `abs`, `range(a,b)` with both ends included, `map(list,i,expr)` (`index` counts from 0), `sin`, `cos`, `tan`, `sqrt`, `rad(degrees)`, `upper`, `lower`).
+- Allowed expressions inside `{...}`: field paths (`a.b[0]`, `p.values`), arithmetic (`+ - * /`), comparisons (`== != < <= > >=`), logical (`&& || !`), ternary (`c ? a : b`), and pure helpers (`len`, `sum`, `avg`, `min`, `max`, `round(x,d)`, `num(x,d)`, `floor`, `ceil`, `pow`, `abs`, `range(a,b)` with both ends included, `map(list,i,expr)` (`index` counts from 0), `sqrt`, `upper`, `lower`, and `sin`, `cos`, `tan` in radians). `rad(d)` turns degrees into radians; use it only on degrees: `cos(rad(a))` for an angle slider, plain `cos(sqrt(9.8/L)*t)` for motion over time.
 - Never emit raw HTML tags, `<script>`, `style`, `class`, `on*`, `href`, or arbitrary functions.
 - Hard limits (exceeding limits or unsafe attributes falls back to extracted plain text/tables with source collapsed):
   - `Each`: max **200** items

@@ -542,14 +542,7 @@ func chartKeys(props map[string]any, data []any) (string, []string) {
 			yKeys = append(yKeys, extra)
 		}
 	}
-	columns := map[string]bool{} // 列名 → 是否为数值列
-	for _, item := range data {
-		if row, ok := item.(map[string]any); ok {
-			for k, v := range row {
-				columns[k] = columns[k] || !math.IsNaN(chartNumber(v))
-			}
-		}
-	}
+	columns := chartColumns(data)
 	if len(columns) == 0 {
 		if len(yKeys) == 0 {
 			yKeys = []string{"y"}
@@ -576,8 +569,10 @@ func chartKeys(props map[string]any, data []any) (string, []string) {
 		}
 	}
 	known := slices.DeleteFunc(slices.Clone(yKeys), func(k string) bool { return !columns[k] })
-	if len(known) == 0 {
-		known = slices.DeleteFunc(names, func(k string) bool { return k == xKey || !columns[k] })
+	// 只写了折线列、没写柱子列时，其余数值列就是柱子，不能丢。
+	if len(known) == 0 || (props["y"] == nil && props["line"] != nil) {
+		rest := slices.DeleteFunc(names, func(k string) bool { return k == xKey || !columns[k] || slices.Contains(known, k) })
+		known = append(rest, known...)
 	}
 	if len(known) == 0 {
 		known = []string{"y"}

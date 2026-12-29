@@ -38,6 +38,28 @@ func (c Card) silent() bool {
 	return c.Sub == "" && foreignWord.MatchString(c.Front) && strings.ContainsFunc(c.Back, func(r rune) bool { return unicode.Is(unicode.Han, r) })
 }
 
+// hideAnswer 把写进读音栏的年代、释义等答案挪到背面：正面只留要回忆的词和它的读音，否则不翻面就看到答案了。
+func (c Card) hideAnswer() Card {
+	prev := ' '
+	answer := strings.ContainsFunc(c.Sub, func(r rune) bool {
+		bare := unicode.IsDigit(r) && !unicode.IsLetter(prev) // 拼音的声调数字紧跟字母，不算
+		prev = r
+		return bare || unicode.Is(unicode.Han, r)
+	})
+	switch {
+	case !answer:
+		return c
+	case c.Back == "":
+		c.Back = c.Sub
+	case c.Example == "":
+		c.Back, c.Example = c.Sub, c.Back
+	default:
+		c.Back = c.Sub + "\n" + c.Back
+	}
+	c.Sub = ""
+	return c
+}
+
 // Deck 是一组卡片。
 type Deck struct {
 	Title string
@@ -69,6 +91,7 @@ func NewDeck(title string, cards []Card) (Deck, []string) {
 		for _, field := range []*string{&c.Front, &c.Sub, &c.Class, &c.Back, &c.Example, &c.Translation} {
 			*field = strings.TrimSpace(*field)
 		}
+		c = c.hideAnswer()
 		if c.Front == "" || c.Back == "" {
 			add(ProblemCardFace)
 			if c.Front == "" {

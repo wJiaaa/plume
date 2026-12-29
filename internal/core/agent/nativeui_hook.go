@@ -133,13 +133,13 @@ func (s *NativeUIDiagnostics) ClearAll() {
 }
 
 // nativeUIPromptBody 只写何时用、标签清单与最容易写错的地方；完整写法由 ui_help 按需提供，长度受单测约束。
-const nativeUIPromptBody = "Put JSX-like tags in a fenced ```ui block; the app draws real controls. " + `Use it unasked, in the first reply, for:
+const nativeUIPromptBody = "Put JSX-like tags in a fenced ```ui block; the app draws them. " + `Use it unasked, in the first reply, for:
 - quiz, exam: Quiz; functions, geometry, physics, their animation: Figure + Slider; words: Flashcards; architecture, process: Diagram; weather, what to wear, even from given numbers: Weather; data: Chart + Stat.
 - trip: Tabs + Steps + cost; hard choice: weight Sliders + bar Chart; to-dos: Check per item + Progress; loan, savings, odds, how much: Sliders + live Stat; algorithm: Slider over listed steps + bar Chart highlight.
 - anything better seen than read.
-Not for one-line answers, code, chat, prose, plain-text requests.
-Do sums, shares, averages, interest in your head or <Calc>, never bash (it needs user approval). No web page for what these tags can do.
-Put the takeaway in 1-2 sentences outside the block; never mention it. Use the user's language, also for data keys (the legend shows them). ` +
+Not for one-line answers, code, chat, plain-text requests.
+Do arithmetic in your head or <Calc>, never bash. No web page for what these tags can do.
+Put the takeaway in 1-2 sentences outside the block; never mention it or tag names (Stat, delta), say the label shown. Use the user's language, data keys too (legends show them). ` +
 	"No HTML, JS, `style`, `class`, `on*` or `href`.\n\n" +
 	`Tags: Stack Row Grid(cols) Tabs/Tab(label) Each(items as index) If(when) Card(title) Divider | Text(tone bold) Heading Formula(tex) Stat(label value unit delta) Badge(label tone) Callout(title tone) Progress(label value max) Steps/Step(title time) | Table(columns rows) Chart(name kind=line|area|bar|pie|scatter|radar x y=[keys] unit data; bar also stacked, horizontal, highlight=[index], line=key + lineUnit for a second axis) | Input Select Choice(options) Toggle Slider(min max step unit): name, label, default | Check(name label) | Button(do send primary). tone: accent success warning danger muted.
 Quiz(name title)/Question(prompt options answer explain): the app numbers and grades, so no buttons; mode="exam" grades on hand-in. ` + "`answer` is an option's letter or exact text; array = several.\n" +
@@ -148,7 +148,7 @@ Diagram(name label steps kind)/Node(id label note group kind)/Edge(from to label
 Weather(place time temp feels text kind humidity wind tip)/Day(label kind high low hours=[[hour,temp,text]]): real data only.
 Figure(label x=[min,max] y=[min,max] axes grid play) holds Curve(fn) Line Arrow(from to) Point(at dragX dragY dragAngle) Circle(at r) Arc Polygon(points) Label(at text) Body(kind at h), each with color, label. Colors: blue orange green purple gray ink; one color per object. play={3} animates 3 s with ` + "`t` in seconds; keep every position inside x/y.\n" +
 	"Logic: `<State a={1}/>` holds, `<Calc b={a*2}/>` derives; control names are variables too. Attributes and text take `{expr}`: " +
-	"+ - * / comparisons && || ! ?: len sum avg min max round num pow abs sin cos rad range(a,b) map(list,i,expr). " +
+	"+ - * / comparisons && || ! ?: len sum avg min max round num pow abs sin cos (radians) rad(degrees) range(a,b) map(list,i,expr). " +
 	"`do=\"a = a + 1\"` changes values, `send=\"text {a}\"` sends you a message. Chart p gives p.label, p.value, p.values.\n" +
 	"`ui_help`: full reference.\n\n" +
 	"```ui\n" + `<State a={1}/>

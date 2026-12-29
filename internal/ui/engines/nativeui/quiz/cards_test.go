@@ -1,4 +1,4 @@
-// cards_test.go 校验卡片进度：标记、跳过已不存在的卡片、只重练不认识的。
+// cards_test.go 校验卡片进度（标记、跳过已不存在的卡片、只重练不认识的），以及正面不泄露答案。
 package quiz
 
 import (
@@ -31,5 +31,23 @@ func TestDeckRoundsOnlyRepeatMissedCards(t *testing.T) {
 	shorter := Deck{Cards: d.Cards[:2]}
 	if _, _, count, _ := shorter.Current(p); count != 1 {
 		t.Fatalf("卡片变少后应跳过不存在的下标：%d", count)
+	}
+}
+
+func TestDeckFrontNeverShowsAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		in, want Card
+	}{
+		{"音标留在正面", Card{Front: "thrive", Sub: "/θraɪv/", Back: "茁壮成长"}, Card{Front: "thrive", Sub: "/θraɪv/", Back: "茁壮成长"}},
+		{"拼音留在正面", Card{Front: "夏", Sub: "xia4", Back: "朝代"}, Card{Front: "夏", Sub: "xia4", Back: "朝代"}},
+		{"假名留在正面", Card{Front: "食べる", Sub: "たべる", Back: "吃"}, Card{Front: "食べる", Sub: "たべる", Back: "吃"}},
+		{"年代挪到背面", Card{Front: "秦", Sub: "前221 – 前207", Back: "二世而亡"}, Card{Front: "秦", Back: "前221 – 前207", Example: "二世而亡"}},
+		{"只有数字也挪走", Card{Front: "唐", Sub: "618–907", Back: "李渊建立", Example: "贞观之治"}, Card{Front: "唐", Back: "618–907\n李渊建立", Example: "贞观之治"}},
+		{"没有背面时补上", Card{Front: "NaCl", Sub: "食盐"}, Card{Front: "NaCl", Back: "食盐"}},
+	} {
+		if d, _ := NewDeck("", []Card{tc.in}); len(d.Cards) != 1 || d.Cards[0] != tc.want {
+			t.Errorf("%s：得到 %+v，想要 %+v", tc.name, d.Cards, tc.want)
+		}
 	}
 }

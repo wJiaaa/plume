@@ -631,3 +631,16 @@ func renderPieChartNative(
 		})
 	})
 }
+
+// chartColumns 汇总数据里出现过的列，并标明是不是数值列。
+func chartColumns(data []any) map[string]bool {
+	columns := map[string]bool{}
+	for _, item := range data {
+		if row, ok := item.(map[string]any); ok {
+			for k, v := range row {
+				columns[k] = columns[k] || !math.IsNaN(chartNumber(v))
+			}
+		}
+	}
+	return columns
+}

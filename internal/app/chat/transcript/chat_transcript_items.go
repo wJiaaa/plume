@@ -140,6 +140,9 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec as
 	}
 	appendToolCalls := func(msgID int, calls []*state.ToolCallEntry) {
 		for idx, tc := range calls {
+			if chattools.IsQuietReferenceTool(tc) {
+				continue
+			}
 			if chattools.IsUnclassifiedPendingTool(tc) {
 				// 因为未分类 pending bash 最终只会归入可合并的 explore 或 terminal，
 				// 所以提前用它为本段连续可合并工具组定锚，防止后续并行工具先上屏后因 bash 落定触发组键突变重挂。
