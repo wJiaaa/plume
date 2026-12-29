@@ -4,7 +4,6 @@ package pluginapi
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -428,14 +427,6 @@ type EngineModelMeta struct {
 	NativeTools  []string
 }
 
-// EngineModelMetaProvider 由上层模型目录条目实现，供泛型 ResolveBoundModel 零拷贝解析绑定模型。
-type EngineModelMetaProvider interface {
-	EngineMeta() EngineModelMeta
-}
-
-// EngineMeta 返回元数据自身，使 EngineModelMeta 可直接作为 ResolveBoundModel 元素类型使用。
-func (m EngineModelMeta) EngineMeta() EngineModelMeta { return m }
-
 // IsExternalEngine 报告模型条目是否由外部智能体引擎插件托管（显式携带 AgentID 或 PluginID）。
 func (m EngineModelMeta) IsExternalEngine() bool {
 	return strings.TrimSpace(m.AgentID) != "" || strings.TrimSpace(m.PluginID) != ""
@@ -600,35 +591,4 @@ func (m EngineModelMeta) HarnessID() string {
 		return ""
 	}
 	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
-}
-
-// ResolveBoundModel 校验解析出的候选模型本身，防止同一引擎的其他模型仍在目录时误用全局默认或静默回退。
-func ResolveBoundModel[T EngineModelMetaProvider](models []T, index int, harnessID, modelID, owner string) (T, error) {
-	var zero, selected T
-	if index >= 0 && index < len(models) {
-		selected = models[index]
-	}
-	harnessID = strings.TrimSpace(harnessID)
-	if harnessID == "plume.default-harness" {
-		harnessID = ""
-	}
-	modelID = strings.TrimSpace(modelID)
-	sideChat := strings.TrimSpace(owner) == "plume.side-chat" && modelID != ""
-	if harnessID == "" && !sideChat {
-		return selected, nil
-	}
-	selMeta := selected.EngineMeta()
-	if (harnessID == "" || selMeta.HarnessID() == harnessID) && (!sideChat || selMeta.ID == modelID) {
-		return selected, nil
-	}
-	for _, m := range models {
-		meta := m.EngineMeta()
-		if (harnessID == "" || meta.HarnessID() == harnessID) && modelID != "" && (meta.ID == modelID || meta.ModelID == modelID) {
-			return m, nil
-		}
-	}
-	if harnessID != "" {
-		return zero, fmt.Errorf("bound external engine %q is unavailable; refusing silent fallback", harnessID)
-	}
-	return zero, fmt.Errorf("sidechat bound model/engine %q is unavailable; refusing silent fallback", modelID)
 }

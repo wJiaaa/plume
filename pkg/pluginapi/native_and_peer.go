@@ -25,7 +25,7 @@ func ValidUISlotPresentation(p UISlotPresentation) bool {
 	return p == PresentationHTML || p == PresentationTSX
 }
 
-// IsMountableViewSlot 报告 k 是否属于第一层可挂载视图槽位（外置插件须提供隔离 HTML 入口或受支持的 TSX 入口，内置可信插件由宿主静态绑定承载）。
+// IsMountableViewSlot 报告 k 是否属于第一层可挂载视图槽位（须提供隔离 HTML 入口或受支持的 TSX 入口）。
 func IsMountableViewSlot(k UISlotKind) bool {
 	switch k {
 	case UISlotPage, UISlotPanel, UISlotSettings, UISlotToolCard, UISlotRequestCard,
@@ -38,7 +38,7 @@ func IsMountableViewSlot(k UISlotKind) bool {
 
 // SupportsUISlotPresentation 报告槽位类型 kind 是否支持显式声明的呈现形态 pres。
 // 这是清单校验与宿主挂载分发的唯一权威能力矩阵：document_viewer 依赖只读文件流预览，仅支持 html，不支持 tsx；
-// modal、page_sidebar 与 page_header 仅支持 tsx（内置可信 page_sidebar 可省略 presentation 走宿主静态绑定，page_header 一律要求显式 tsx）。
+// modal、page_sidebar 与 page_header 仅支持显式 tsx。
 func SupportsUISlotPresentation(kind UISlotKind, pres UISlotPresentation) bool {
 	switch pres {
 	case PresentationHTML:

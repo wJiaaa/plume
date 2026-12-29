@@ -20,8 +20,6 @@ func TestSessionOwnedScopeAccessControl(t *testing.T) {
 		},
 	}
 	allowed := [][2]string{
-		{string(pluginapi.CapSessionsRead), "models"},
-		{string(pluginapi.CapSessionsRead), "projects"},
 		{string(pluginapi.CapSessionsRead), "get"},
 		{string(pluginapi.CapSessionsRead), "messages"},
 		{string(pluginapi.CapSessionsRead), "approval"},
@@ -40,6 +38,8 @@ func TestSessionOwnedScopeAccessControl(t *testing.T) {
 		}
 	}
 	denied := [][2]string{
+		{string(pluginapi.CapSessionsRead), "models"},
+		{string(pluginapi.CapSessionsRead), "projects"},
 		{string(pluginapi.CapSessionsRead), "list"},
 		{string(pluginapi.CapSessionsRead), "set_peer_inbound"},
 		{string(pluginapi.CapSessionsWrite), "setpeerinbound"},

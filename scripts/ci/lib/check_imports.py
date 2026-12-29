@@ -114,7 +114,6 @@ ALLOWED_MATRIX = {
         "plume/internal/app/shell",
     },
     "plume/internal/app/state": {
-        f"{P}/pluginapi",
         "plume/internal/app/state/anim",
         "plume/internal/app/state/diagnostics",
         "plume/internal/app/state/environment",

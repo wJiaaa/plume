@@ -145,8 +145,8 @@ func PrepareScopedLaunch(
 ) (context.Context, pluginapi.SubsessionLaunchRequest, error) {
 	callerID := strings.TrimSpace(caller.PluginID)
 	reqOwner := strings.TrimSpace(in.Owner)
-	if callerID != "" && !strings.HasPrefix(callerID, "plume.") && reqOwner != "" && !strings.EqualFold(reqOwner, callerID) {
-		return ctx, in, pluginapi.NewError(pluginapi.CodePermissionDenied, "external plugin cannot forge session owner")
+	if callerID != "" && reqOwner != "" && !strings.EqualFold(reqOwner, callerID) {
+		return ctx, in, pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin cannot forge foreign session owner")
 	}
 	scope := capgate.CapabilityScope(caller, pluginapi.CapSessionsSubsession)
 	if !IsOwnedSubsessionScope(scope) {

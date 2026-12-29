@@ -4,8 +4,6 @@ package turnctl
 import (
 	"slices"
 
-	"github.com/wJiaaa/plume/pkg/pluginapi"
-
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 )
@@ -21,7 +19,7 @@ func (t *Controller) resendModel(id, requested string) (state.ComposerModel, boo
 		return state.ComposerModel{}, false
 	}
 	idx := a.ModelIndexByID(requested)
-	model, err := pluginapi.ResolveBoundModel(a.Models, idx, row.HarnessID, row.Model, row.Owner)
+	model, err := state.ResolveBoundModel(a.Models, idx, row.HarnessID, row.Model, row.Owner)
 	return model, err == nil && model.Id == requested
 }
 

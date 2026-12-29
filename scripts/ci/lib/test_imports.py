@@ -150,7 +150,6 @@ class TestTwoTierImportRules(unittest.TestCase):
             ("plume/internal/plugin/engine", "plume/internal/plugin/runtime"),
             ("plume/internal/app/shell", "plume/internal/plugin/engine"),
             ("plume/internal/app/shell/turnctl", "plume/internal/plugin/engine"),
-            ("plume/internal/app/state", f"{ci.P}/pluginapi"),
         ]
         for src, dst in positive:
             with self.subTest(positive=f"{src} -> {dst}"):
@@ -160,6 +159,7 @@ class TestTwoTierImportRules(unittest.TestCase):
         negative = [
             ("plume/internal/plugin/engine", "plume/internal/infra/storage/actor"),
             ("plume/internal/plugin/engine", "plume/internal/app/state"),
+            ("plume/internal/app/state", f"{ci.P}/pluginapi"),
             ("plume/internal/plugin/engine", "plume/internal/app/state/workflow"),
             ("plume/internal/plugin/engine", "plume/internal/app/shell/pluginui"),
             ("plume/internal/plugin/engine", "plume/internal/app/shell/turnhost/sessionops"),

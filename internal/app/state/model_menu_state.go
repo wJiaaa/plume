@@ -2,6 +2,7 @@
 package state
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -9,6 +10,37 @@ import (
 
 	"plume/internal/app/state/kit"
 )
+
+// ResolveBoundModel 校验解析出的候选模型本身，防止已绑定外部引擎或侧聊会话静默回退到其他供应商或默认模型。
+func ResolveBoundModel(models []ComposerModel, index int, harnessID, modelID, owner string) (ComposerModel, error) {
+	var zero, selected ComposerModel
+	if index >= 0 && index < len(models) {
+		selected = models[index]
+	}
+	harnessID = strings.TrimSpace(harnessID)
+	if harnessID == "plume.default-harness" {
+		harnessID = ""
+	}
+	modelID = strings.TrimSpace(modelID)
+	sideChat := strings.TrimSpace(owner) == "plume.side-chat" && modelID != ""
+	if harnessID == "" && !sideChat {
+		return selected, nil
+	}
+	selMeta := selected.EngineMeta()
+	if (harnessID == "" || selMeta.HarnessID() == harnessID) && (!sideChat || selMeta.ID == modelID) {
+		return selected, nil
+	}
+	for _, m := range models {
+		meta := m.EngineMeta()
+		if (harnessID == "" || meta.HarnessID() == harnessID) && modelID != "" && (meta.ID == modelID || meta.ModelID == modelID) {
+			return m, nil
+		}
+	}
+	if harnessID != "" {
+		return zero, fmt.Errorf("bound external engine %q is unavailable; refusing silent fallback", harnessID)
+	}
+	return zero, fmt.Errorf("sidechat bound model/engine %q is unavailable; refusing silent fallback", modelID)
+}
 
 // ComposerModelPickerOptions 将会话模型目录统一投影为 modelpicker.Option（全仓唯一真源，完整保留思考能力与外部引擎标记）。
 func ComposerModelPickerOptions(models []ComposerModel) []kit.ModelPickerOption {

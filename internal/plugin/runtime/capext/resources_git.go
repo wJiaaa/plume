@@ -147,7 +147,7 @@ func (reg *extResourceRegistry) handle(ctx context.Context, req capgate.Request)
 	if pluginID == "" {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "missing caller pluginId")
 	}
-	scheme, err := extValidateCustomScheme(pluginID, in.Scheme)
+	scheme, err := extValidateCustomScheme(in.Scheme)
 	if err != nil {
 		return nil, err
 	}
@@ -214,10 +214,7 @@ func (reg *extResourceRegistry) unregister(pluginID, scheme string) error {
 	return nil
 }
 
-// trustedAgentSchemePluginID 是唯一获准以只读方式注册保留协议 agent:// 的官方内置子智能体插件标识。
-const trustedAgentSchemePluginID = "plume.subagents"
-
-func extValidateCustomScheme(pluginID, raw string) (string, error) {
+func extValidateCustomScheme(raw string) (string, error) {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	if len(s) < 2 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
 		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid resource scheme %q", raw))
@@ -228,13 +225,7 @@ func extValidateCustomScheme(pluginID, raw string) (string, error) {
 		}
 	}
 	switch s {
-	case "agent":
-		// 仅放行官方内置子智能体插件只读承接 agent://，防止第三方或非官方插件劫持保留协议。
-		if strings.TrimSpace(pluginID) == trustedAgentSchemePluginID {
-			return s, nil
-		}
-		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("reserved resource scheme %q cannot be claimed", s))
-	case "file", "http", "https", "ws", "wss", "data", "blob", "javascript", "about",
+	case "agent", "file", "http", "https", "ws", "wss", "data", "blob", "javascript", "about",
 		"scratch", "artifact", "session", "plugin", "skill", "mcp", "media", "plume", "plume-plugin-ui":
 		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("reserved resource scheme %q cannot be claimed", s))
 	}

@@ -129,7 +129,7 @@ func checkSessionScopedAccess(cap pluginapi.Capability, rawScope, rawAction stri
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("unsupported sessions.read scope %q", rawScope))
 		}
 		switch action {
-		case "models", "projects", "get", "messages", "approval":
+		case "get", "messages", "approval":
 			return nil
 		}
 	case pluginapi.CapSessionsWrite:
