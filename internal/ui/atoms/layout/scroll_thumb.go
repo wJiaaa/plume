@@ -465,7 +465,7 @@ func (rt *overlayScrollbarRuntime) renderHitZones() {
 			s.Position(s.Absolute),
 			s.Top(func() s.Length { return s.Px(rt.metrics.Get().grabTop) }), s.Right(0), s.Width(overlayBarHitWidth),
 			s.Height(func() s.Length { return s.Px(rt.metrics.Get().grabH) }), s.ZIndex(2),
-		).OnPointer(rt.handleGrabPointer)
+		).DragAxis(s.Vertical).OnPointer(rt.handleGrabPointer)
 	})
 }
 

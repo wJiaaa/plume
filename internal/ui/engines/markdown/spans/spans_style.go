@@ -10,6 +10,101 @@ import (
 	"plume/internal/ui/engines/markdown/syntax"
 )
 
+const maxSpanStyleCache = 512
+
+type spanAttrKey struct {
+	font             string
+	size             float32
+	weight           int
+	italic           bool
+	strike           bool
+	underline        bool
+	col              mygostyle.Color
+	bg               mygostyle.Color
+	radius           float32
+	padX             float32
+	letterSpacing    float32
+	hasLetterSpacing bool
+	features         string
+	baselineShift    float32
+	decColor         mygostyle.Color
+}
+
+type spanMarginKey struct {
+	base  mygostyle.Attr
+	start bool
+	m     float32
+}
+
+type fileLineAttrKey struct {
+	base      mygostyle.Attr
+	textColor mygostyle.Color
+}
+
+func internAttr[K comparable](cache *map[K]mygostyle.Attr, key K, build func() mygostyle.Attr) mygostyle.Attr {
+	if *cache != nil {
+		if cached, ok := (*cache)[key]; ok {
+			return cached
+		}
+	} else {
+		*cache = make(map[K]mygostyle.Attr, 16)
+	}
+	if len(*cache) >= maxSpanStyleCache {
+		clear(*cache)
+	}
+	st := build()
+	(*cache)[key] = st
+	return st
+}
+
+func (sb *Builder) internSpanStyle(key spanAttrKey, shadowAttr mygostyle.Attr, settled bool) mygostyle.Attr {
+	build := func() mygostyle.Attr {
+		return mygostyle.Of(
+			optAttr(key.font != "", mygostyle.Font(key.font)),
+			optAttr(key.size != 0, mygostyle.FontSize(key.size)),
+			optAttr(key.weight != 0, mygostyle.FontWeight(mygostyle.Weight(key.weight))),
+			optAttr(key.italic, mygostyle.Italic(true)),
+			optAttr(key.strike, mygostyle.Strikethrough(true)),
+			optAttr(key.underline, mygostyle.Underline(true)),
+			optAttr(key.col.IsSet(), mygostyle.TextColor(key.col)),
+			optAttr(key.bg.IsSet(), mygostyle.Background(key.bg)),
+			optAttr(key.bg.IsSet() && key.radius > 0, mygostyle.Radius(key.radius)),
+			optAttr(key.padX > 0, mygostyle.PaddingX(key.padX)),
+			optAttr(key.hasLetterSpacing, mygostyle.LetterSpacing(key.letterSpacing)),
+			optAttr(key.features != "", mygostyle.FontFeatures(key.features)),
+			optAttr(key.baselineShift != 0, mygostyle.BaselineShift(key.baselineShift)),
+			optAttr(key.decColor.IsSet(), mygostyle.DecorationColor(key.decColor)),
+			shadowAttr,
+		)
+	}
+	// 仅对稳态样式按值键驻留，避免流式逐帧渐变 alpha 挤占缓存，同时保证相同样式组合复用同一 bundle 指针。
+	if settled && shadowAttr == (mygostyle.Attr{}) {
+		return internAttr(&sb.styleCache, key, build)
+	}
+	return build()
+}
+
+func (sb *Builder) internMarginStyle(base mygostyle.Attr, start bool, m float32, settled bool) mygostyle.Attr {
+	build := func() mygostyle.Attr {
+		if start {
+			return mygostyle.Of(base, mygostyle.MarginStart(m))
+		}
+		return mygostyle.Of(base, mygostyle.MarginEnd(m))
+	}
+	if !settled {
+		return build()
+	}
+	return internAttr(&sb.marginCache, spanMarginKey{base: base, start: start, m: m}, build)
+}
+
+// InternFileLineStyle 在单线程 Builder 作用域内驻留文件链接行号后缀样式，
+// 保证相同基础样式与配色下复用同一 style.Attr 句柄。
+func (sb *Builder) InternFileLineStyle(base mygostyle.Attr, textColor mygostyle.Color) mygostyle.Attr {
+	return internAttr(&sb.fileLineCache, fileLineAttrKey{base: base, textColor: textColor}, func() mygostyle.Attr {
+		return mygostyle.Of(base, mygostyle.FontFeatures("tnum"), mygostyle.TextColor(textColor))
+	})
+}
+
 func optAttr(ok bool, attr mygostyle.Attr) mygostyle.Attr {
 	if !ok {
 		return mygostyle.Attr{}
@@ -195,23 +290,23 @@ func (sb *Builder) addSpanWithEffect(text string, src, end int, exact bool, s St
 		}
 	}
 
-	st := mygostyle.Of(
-		optAttr(font != "", mygostyle.Font(font)),
-		optAttr(size != 0, mygostyle.FontSize(size)),
-		optAttr(weight != 0, mygostyle.FontWeight(mygostyle.Weight(weight))),
-		optAttr(s.Italic, mygostyle.Italic(true)),
-		optAttr(s.Strike, mygostyle.Strikethrough(true)),
-		optAttr(s.Underline, mygostyle.Underline(true)),
-		optAttr(col.IsSet(), mygostyle.TextColor(col)),
-		optAttr(bg.IsSet(), mygostyle.Background(bg)),
-		optAttr(bg.IsSet() && radius > 0, mygostyle.Radius(radius)),
-		optAttr(padX > 0, mygostyle.PaddingX(padX)),
-		optAttr(hasLetterSpacing, mygostyle.LetterSpacing(letterSpacing)),
-		optAttr(s.Features != "", mygostyle.FontFeatures(s.Features)),
-		optAttr(baselineShift != 0, mygostyle.BaselineShift(baselineShift)),
-		optAttr(decColor.IsSet(), mygostyle.DecorationColor(decColor)),
-		shadowAttr,
-	)
+	st := sb.internSpanStyle(spanAttrKey{
+		font:             font,
+		size:             size,
+		weight:           weight,
+		italic:           s.Italic,
+		strike:           s.Strike,
+		underline:        s.Underline,
+		col:              col,
+		bg:               bg,
+		radius:           radius,
+		padX:             padX,
+		letterSpacing:    letterSpacing,
+		hasLetterSpacing: hasLetterSpacing,
+		features:         s.Features,
+		baselineShift:    baselineShift,
+		decColor:         decColor,
+	}, shadowAttr, fx.Settled)
 	sp := ui.Span{Text: text, Style: st}
 	if sb.Fade != nil || sb.StreamEffect != nil {
 		sb.p.Fading = sb.p.Fading || !fx.Settled

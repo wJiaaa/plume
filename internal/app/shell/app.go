@@ -3,11 +3,13 @@ package shell
 
 import (
 	"errors"
+	"log"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
@@ -398,6 +400,11 @@ func (a *app) close() {
 		a.SessionList.HoverCard.CancelLoad()
 	}, func() {
 		deskwin.CloseAllSessionTerminals(&a.App, &a.desktop.windows)
+		// 因为忽略 SIGHUP 的终端子进程会在 terminal.Close 后约 2s 异步强杀，
+		// 退出前等待已关闭终端回收完成可防止遗留孤儿进程；无活终端时 WaitClosed 立即返回。
+		if !terminal.WaitClosed(2500 * time.Millisecond) {
+			log.Printf("terminal shutdown wait timed out after 2.5s")
+		}
 	})
 }
 

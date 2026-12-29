@@ -1,24 +1,11 @@
 --- a/ui/textselect.go
 +++ b/ui/textselect.go
-@@ -468,6 +468,7 @@ func (sc *selScope) pointer(ev PointerEvent) {
- 		sc.dragTo(p)
- 		sc.edge.drag(e, sc.id, p, func() bool { return sc.dragging }, sc.dragTo)
- 	case PointerRelease, PointerCancel:
-+		sc.edge.stop()
- 		if sc.dragging {
- 			sc.dragging = false
- 			sc.sync()
-@@ -508,6 +509,42 @@ type edgeScroll struct {
- 	timer func()
+@@ -535,6 +535,23 @@ type edgeScroll struct {
+ 	waiting bool
  }
  
-+func (s *edgeScroll) stop() {
-+	if s.timer != nil {
-+		s.timer()
-+		s.timer = nil
-+	}
-+}
-+
++// dragScrollSpeedInset 在滚动容器设置了内边距（例如聊天流底部避让浮动输入框的 PaddingBottom）时，
++// 将边缘自动滚动的触发区对齐到内边距内侧，无需把光标拖出窗口底边即可连续自动滚屏。
 +func dragScrollSpeedInset(at, size, startInset, endInset float32) float32 {
 +	if size <= 0 {
 +		return 0
@@ -34,30 +21,14 @@
 +	return 0
 +}
 +
-+func edgeScrollStart(e *engine, from nodeID) nodeID {
-+	if x := e.ext[from]; x != nil {
-+		if sc := x.scoped(); sc != nil && !sc.off {
-+			if sc.caret.id != 0 && e.n(sc.caret.id).flags&flagRemoved == 0 {
-+				return sc.caret.id
-+			}
-+			if sc.anchor.id != 0 && e.n(sc.anchor.id).flags&flagRemoved == 0 {
-+				return sc.anchor.id
-+			}
-+		}
-+	}
-+	return from
-+}
-+
- // drag notes that the pointer drags at at, in the window, selecting in
- // from: while on, the scroll container around from scrolls as at is near
- // its edges, and follow moves the selection to at after each step.
-@@ -516,25 +553,28 @@ func (s *edgeScroll) drag(e *engine, from nodeID, at Point, on func() bool, foll
- 	if s.timer != nil || !on() {
- 		return
- 	}
--	for id := from; id != 0; id = e.n(id).parent {
+ // drag edge-scrolls per axis from from() up through scope, stopping after
+ // the first scroll container at or outside scope, then runs follow(s.at).
+ func (s *edgeScroll) drag(e *engine, from func() nodeID, scope nodeID, at Point, on func() bool, follow func(Point)) {
+@@ -549,19 +566,21 @@ func (s *edgeScroll) drag(e *engine, from func() nodeID, scope nodeID, at Point,
+ 		if id == scope {
+ 			outer = true // from scope up, the first scroll container alone
+ 		}
 -		sx, sy := e.style(id).scrolls()
-+	for id := edgeScrollStart(e, from); id != 0; id = e.n(id).parent {
 +		st := e.style(id)
 +		sx, sy := st.scrolls()
  		if !sx && !sy {
@@ -65,25 +36,16 @@
  		}
  		b, p := e.absRect(id), e.unpose(id, at)
 +		l, t, r, bot := st.edges()
- 		var dx, dy float32
- 		if sx {
--			dx = dragScrollSpeed(p.X-b.X, b.W)
-+			dx = dragScrollSpeedInset(p.X-b.X, b.W, l, r)
- 		}
- 		if sy {
--			dy = dragScrollSpeed(p.Y-b.Y, b.H)
-+			dy = dragScrollSpeedInset(p.Y-b.Y, b.H, t, bot)
- 		}
- 		if dx == 0 && dy == 0 || !e.edgeStep(id, dx, dy) {
--			return
-+			continue
- 		}
- 		follow(s.at)
- 		s.timer = e.schedule(16*time.Millisecond, func() {
- 			s.timer = nil
--			if e.n(from).flags&flagRemoved == 0 {
-+			if e.n(from).flags&flagRemoved == 0 && on() {
-+				follow(s.at)
- 				s.drag(e, from, s.at, on, follow)
+ 		if sx && !took[0] {
+-			if dx := dragScrollSpeed(p.X-b.X, b.W); dx != 0 && e.edgeStep(id, dx, 0) {
++			if dx := dragScrollSpeedInset(p.X-b.X, b.W, l, r); dx != 0 && e.edgeStep(id, dx, 0) {
+ 				took[0] = true
+ 				virt = virt || e.x(id).scroll.virt != nil
  			}
- 		})
+ 		}
+ 		if sy && !took[1] {
+-			if dy := dragScrollSpeed(p.Y-b.Y, b.H); dy != 0 && e.edgeStep(id, 0, dy) {
++			if dy := dragScrollSpeedInset(p.Y-b.Y, b.H, t, bot); dy != 0 && e.edgeStep(id, 0, dy) {
+ 				took[1] = true
+ 				virt = virt || e.x(id).scroll.virt != nil
+ 			}

@@ -6,9 +6,9 @@ tool github.com/egoist/mygo/cmd/mygo
 
 require (
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v1.0.0-beta.17.0.20261227025211-c94ff993dfcc
+	github.com/egoist/mygo v1.0.0-beta.18
 	github.com/egoist/mygo-tsx v0.0.0-20261220093749-6f10f026489e
-	github.com/klauspost/compress v1.18.6
+	github.com/klauspost/compress v1.20.5
 	github.com/wJiaaa/plume/pkg v1.0.0
 	golang.org/x/crypto v0.58.0
 	golang.org/x/image v0.46.0

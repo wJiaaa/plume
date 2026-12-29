@@ -87,6 +87,7 @@ func buildDraftDragHandle(
 		ui.OnCleanup(func() { ctrl.unregisterHandle(stepID) })
 	}
 	handle.OnFocus(focusedSig.Set)
+	handle.DragAxis(s.Vertical)
 	handle.OnPointer(func(ev ui.PointerEvent) {
 		if ctrl != nil {
 			ctrl.handlePointer(stepID, isDraftFn(), ev)

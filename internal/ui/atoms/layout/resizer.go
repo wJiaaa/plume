@@ -191,6 +191,7 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 		hovered = in
 		updateActive()
 	})
+	handle.DragAxis(s.Horizontal)
 	handle.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:

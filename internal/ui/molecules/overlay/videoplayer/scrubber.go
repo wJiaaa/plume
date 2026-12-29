@@ -87,7 +87,7 @@ func bindScrubberInput(scrubEl ui.Element, scrubSize ui.Reader[ui.Size], ctrl *C
 			updateHover(x)
 		}
 		ctrl.wake()
-	}).OnPointer(func(ev ui.PointerEvent) {
+	}).DragAxis(s.Horizontal).OnPointer(func(ev ui.PointerEvent) {
 		handleScrubPointer(ev, ctrl, updateHover)
 	})
 }
@@ -271,6 +271,7 @@ func buildVolumeSlider(key string, ctrl *Controller, narrow func() bool, open fu
 			}
 			return false
 		}).
+		DragAxis(s.Horizontal).
 		OnPointer(func(ev ui.PointerEvent) {
 			applyAt := func(x float32) {
 				ctrl.SetVolume(clampFraction(x-volTrackLeft, volTrackW), false)

@@ -115,6 +115,7 @@ func (d *pickerDragController) bindRowPointer(handle ui.Element, zone string, it
 		}
 	}
 
+	handle.DragAxis()
 	handle.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:

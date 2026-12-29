@@ -1,6 +1,6 @@
 # MyGo 1.0 运行时、主题动效与防坑契约
 
-本规范沉淀 Plume 在 MyGo `v1.0.0-beta.17.0.20261227025211-c94ff993dfcc`（Retained Mode）下已实证的零重建主题、零重建语言与 26 条高危 API 及架构防回流红线（`P1–P28`），由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
+本规范沉淀 Plume 在 MyGo `v1.0.0-beta.18`（Retained Mode）下已实证的零重建主题、零重建语言与 26 条高危 API 及架构防回流红线（`P1–P28`），由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
 
 ## 开发准则
 
@@ -18,7 +18,7 @@
 - 挂载态视图构建体严禁直接调用 `c.Locale()` 或 `i18n.Locale()`（会置位 MyGo `e.langInBody=true` 导致切换语言时全树重建），亦严禁在 `internal/app/state/kit/` 之外直调 `editor.DiffView(...)`（P20，统一复用 `kit.DiffView`）。
 - 所有响应式界面文案必须放进 `func() string`、`ui.NewMemo`、`ui.Watch` 或 `ui.DynamicOn` 的键函数中读取；无参多语函数直接传 `locales.Xxx`，严禁套一层冗余闭包 `func() string { return locales.Xxx() }`（P21）。
 
-### 3. MyGo v1.0.0-beta.17 高危 API 与架构防回流契约（26 条防回归红线，P1–P28）
+### 3. MyGo v1.0.0-beta.18 高危 API 与架构防回流契约（26 条防回归红线，P1–P28）
 
 - **构建与测试参数**：所有 Go 命令显式 `GOWORK=off`，所有 `go test` 显式 `-trimpath=false`（保障 MyGo 1.0 自动源码调用点身份稳定）。
 - **信号写入与渲染纯净**：

@@ -181,6 +181,7 @@ func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *Ca
 			canvas.Repaint()
 		}
 	})
+	canvas.DragAxis()
 	canvas.OnPointer(func(ev ui.PointerEvent) {
 		bounds := canvas.Bounds()
 		m := resolveCanvasMapping(bounds, doc, opts)
