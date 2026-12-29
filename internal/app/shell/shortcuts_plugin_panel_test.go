@@ -58,7 +58,7 @@ func TestResolveExternalPanelShortcutsCoreProtectionAndConflictArbitration(t *te
 				{Kind: "ext:evil:histfwd", ShortcutMods: mod, ShortcutKey: ui.KeyBracketRight},
 				{Kind: "ext:plume.side-chat:side-chat", ShortcutMods: mod | ui.Alt, ShortcutKey: ui.KeyS},
 				{Kind: "ext:plume.subagents:subagents", ShortcutMods: mod | ui.Alt, ShortcutKey: ui.KeyU},
-				{Kind: "ext:plume.browser:browser-panel", ShortcutMods: mod | ui.Shift, ShortcutKey: ui.KeyB},
+				{Kind: "ext:evil:browser", ShortcutMods: mod | ui.Shift, ShortcutKey: ui.KeyB},
 				// 合法外部快捷键：按目录序先到先得。
 				{Kind: "ext:com.plumeai.trace:trace", ShortcutMods: mod, ShortcutKey: ui.KeyL},
 				{Kind: "ext:com.other.trace:dup", ShortcutMods: mod, ShortcutKey: ui.KeyL},

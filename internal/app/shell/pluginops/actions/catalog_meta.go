@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/turnhost"
@@ -108,7 +109,11 @@ func (h *Host) PluginCatalog(m locales.Messages) []stateplugins.PluginOverview {
 			continue
 		}
 		hasInline := extUI != nil && extUI.HasPluginSettings(entry.ID)
-		out = append(out, mapPluginOverview(entry, h.PluginEnginesFrom(reg, byPlugin[entry.ID], cwd), hasInline))
+		ov := mapPluginOverview(entry, h.PluginEnginesFrom(reg, byPlugin[entry.ID], cwd), hasInline)
+		if ov.Source == stateplugins.SourceExternal {
+			ov.ToolsPinned = h.pluginToolsPinned(entry.ID)
+		}
+		out = append(out, ov)
 	}
 	return out
 }
@@ -183,6 +188,27 @@ func (h *Host) SetExternalMCPGranted(pluginID string, granted bool) error {
 		}
 	}
 	return errors.New("plugin runtime unavailable")
+}
+
+// pluginToolsPinned 以 ui.Untrack 读取外部插件常驻直曝偏好，避免在非追踪构建或缓存刷新路径触发 Untracked 违例。
+func (h *Host) pluginToolsPinned(pluginID string) bool {
+	if h == nil || h.deps.App == nil {
+		return false
+	}
+	return ui.Untrack(func() bool { return h.deps.App.Prefs.PluginToolsPinned(pluginID) })
+}
+
+// SetPluginToolsPinned 持久化外部插件工具常驻直曝开关，同步运行时配置快照并刷新目录与扩展中心缓存及信号（须在 UI 主线程调用）。
+func (h *Host) SetPluginToolsPinned(pluginID string, pinned bool) error {
+	pid := strings.TrimSpace(pluginID)
+	if h == nil || h.deps.App == nil || pid == "" {
+		return errors.New("plugin runtime unavailable")
+	}
+	h.deps.App.Prefs.SetPluginToolsPinned(pid, pinned)
+	h.deps.App.SavePreferences()
+	h.deps.App.PluginsSignals().BumpCatalog()
+	turnhost.InvalidateExtensionsHubCache(h.deps.App)
+	return nil
 }
 
 // RefreshPlugins 触发插件运行时重新扫描与同步目录；运行时未初始化时返回 nil。
@@ -321,6 +347,8 @@ func (h *Host) InstalledPluginMetaMap() map[string]turnhost.InstalledPluginMeta 
 			Manage:             e.Manage,
 			Capabilities:       append([]string(nil), e.Capabilities...),
 			ExternalMCPGranted: rt.ExternalMCPGranted(e.ID),
+			ToolCount:          e.ToolCount,
+			ToolsPinned:        h.pluginToolsPinned(e.ID),
 			HasSettings:        e.HasSettings,
 			ServiceConflicts:   conflicts,
 		}

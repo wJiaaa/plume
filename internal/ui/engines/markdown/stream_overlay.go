@@ -122,7 +122,7 @@ func textColorDarkMix(c style.Color) float32 {
 	return t
 }
 
-// buildStaticOverlayTypography 仅从纯值主题与块元数据拼装常量排版样式供 ui.ShapeRichTextWith 使用，
+// buildStaticOverlayTypography 仅从纯值主题与块元数据拼装常量排版样式供 painter.ShapeRichTextWith 使用，
 // 从类型上杜绝携带动态主题闭包的 style.Attr 流入常量样式解析器触发主线程 panic。
 func (st *viewState) buildStaticOverlayTypography(r *blockRow) (paraStyle style.Attr, align style.Alignment, noWrap bool, ink style.Color, fontSize float32, weight int) {
 	th := &st.th
@@ -333,7 +333,7 @@ func (st *viewState) attachParagraphStreamOverlay(r *blockRow, el ui.Element) {
 		wantKey := overlayLayoutKey{spansRev: ov.spansRev, shapeW: shapeW, align: ov.align}
 		lay := ov.cachedLay
 		if lay == nil || ov.cachedLayKey != wantKey {
-			lay = ui.ShapeRichTextWith(ov.spans, ov.paraStyle, ui.TextShape{Width: shapeW, Align: ov.align})
+			lay = painter.ShapeRichTextWith(ov.spans, ov.paraStyle, ui.TextShape{Width: shapeW, Align: ov.align})
 			ov.cachedLay = lay
 			ov.cachedLayKey = wantKey
 		}

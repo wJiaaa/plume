@@ -11,10 +11,6 @@ import (
 )
 
 const (
-	// CanonicalPanelKindSideChat 是纯契约插件 plume.side-chat 的右侧面板槽位键。
-	CanonicalPanelKindSideChat = "ext:plume.side-chat:side-chat"
-	// CanonicalPanelKindSubagents 是纯契约插件 plume.subagents 的右侧面板槽位键。
-	CanonicalPanelKindSubagents = "ext:plume.subagents:subagents"
 	// BuiltinPanelOwner 标识 Plume 内建原生面板标签的归属方。
 	BuiltinPanelOwner = "builtin"
 	// PanelRestoreBlobVersionV1 是现行内建叶子面板 RestoreBlob v1 载荷版本号。
@@ -207,7 +203,7 @@ func inferPanelTabOwner(kind string) string {
 		return strings.TrimSpace(pluginID)
 	}
 	switch kind {
-	case "files", "git", "terminal", "preview", "plan", "review", "tasks":
+	case "files", "git", "terminal", "preview", "plan", "review", "tasks", "browser", "web-preview", "side-chat", "subagents":
 		return BuiltinPanelOwner
 	default:
 		return ""

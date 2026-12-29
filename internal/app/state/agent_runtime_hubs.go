@@ -43,15 +43,6 @@ type DataHub struct {
 	MediaGC       *actor.LatestWorker[map[string]bool]
 }
 
-// BotsHomeRoot 返回各拍档自己文件夹的根（<数据目录>/bots），数据目录为空时返回空串。
-// 这些文件夹归拍档自己用，不算 Plume 数据目录：每轮都并入临时目录，任何档位下写它都不拦不问。
-func BotsHomeRoot(dataDir string) string {
-	if dataDir == "" {
-		return ""
-	}
-	return filepath.Join(dataDir, "bots")
-}
-
 // FlushDB 阻塞等待此前提交至 DBWriter 的全部串行写库任务执行完毕。
 func (d *DataHub) FlushDB() {
 	if d != nil && d.DBWriter != nil {

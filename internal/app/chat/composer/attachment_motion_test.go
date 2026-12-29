@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -39,49 +38,39 @@ func TestTileBatchTrackerAssignsStaggerAndResetsOnRemove(t *testing.T) {
 	}
 }
 
-func TestAttachmentStripAddsBatchAndReflowsOnDelete(t *testing.T) {
-	a := newComposerTestApp()
-	shot := func(id string) state.PendingAttachment {
-		return state.PendingAttachment{Id: id, Name: id + ".png", IsImage: true, MediaPath: "/tmp/plume-test/" + id + ".png"}
-	}
-	v := newView(a, &Host{})
-	pc := v.composerBinding(a.ActivePane())
-	set := func(ids ...string) {
-		pc.draft.Attachments = nil
-		for _, id := range ids {
-			pc.draft.Attachments = append(pc.draft.Attachments, shot(id))
-		}
-		pc.draft.AttachmentChips.Version++
-		pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
-	}
-	set("one")
+func TestPathAttachmentStripAddsBatchAndReflowsOnDelete(t *testing.T) {
+	app := &state.App{}
+	pathsSig := ui.NewSignalFunc([]string{"/tmp/one.txt"}, slices.Equal)
+	p := theme.Compute(false, theme.AccentBlue, 0)
+
 	tt := ui.NewTester(func() {
-		theme.Bind(ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0)))
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			v.buildAttachmentStripFor(pc, func() float32 { return 560 })
+		theme.Bind(ui.NewSignal(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildPathAttachmentStrip(app, &Host{}, "att-reflow", pathsSig.Get, func(string) {})
 		})
-	}, 640, 160)
+	}, 520, 120)
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
-	left := func(name string) float32 {
-		t.Helper()
-		info, ok := tt.AccessByRole(ui.RoleButton, locales.In("zh-Hans").ChatPreviewImageLabel(name))
-		if !ok {
-			t.Fatalf("附件条里找不到 %q", name)
-		}
-		return info.Bounds.X
+
+	pathsSig.Set([]string{"/tmp/one.txt", "/tmp/two.go", "/tmp/three.md"})
+	tt.Advance(350 * time.Millisecond)
+	rTwoBefore, ok := tt.Find("two.go")
+	if !ok {
+		t.Fatalf("批量加入后未找到 two.go，texts=%q", tt.Texts())
 	}
 
-	set("one", "two", "three")
+	// 删除第 1 项，确认 two.go 经原生 Position 过渡补位到更靠左位置。
+	pathsSig.Set([]string{"/tmp/two.go", "/tmp/three.md"})
 	tt.Advance(350 * time.Millisecond)
-	before := left("two.png")
-
-	// 删掉第 1 张，第 2 张要向左补位。
-	set("two", "three")
-	tt.Advance(350 * time.Millisecond)
-	if after := left("two.png"); after >= before {
-		t.Fatalf("删除首项后 two.png 应向左补位，before=%.1f after=%.1f", before, after)
+	rTwoAfter, ok := tt.Find("two.go")
+	if !ok {
+		t.Fatalf("删除首项后未找到 two.go，texts=%q", tt.Texts())
 	}
-	assertComposerReactiveClean(t, tt)
+	if rTwoAfter.X >= rTwoBefore.X {
+		t.Fatalf("删除首项后 two.go 应向左补位，before=%.1f after=%.1f", rTwoBefore.X, rTwoAfter.X)
+	}
+	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 {
+		t.Fatalf("附件条存在响应诊断异常: untracked=%v static=%v", tt.Untracked(), tt.StaticEffects())
+	}
 }

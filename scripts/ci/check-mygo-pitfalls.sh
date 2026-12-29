@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# 基于 Go AST 检查 Plume MyGo API 契约陷阱与长期结构性架构红线（P1–P27）：
+# 基于 Go AST 检查 MyGo API 契约与架构防回退的 26 条规则（P1–P28，不含 P4、P7）。
 # 由 scripts/ci/lib/run_ast_checker.sh 编译缓存执行 scripts/ci/lib/mygo_pitfalls_ast.go.tmpl。
 #
 # 环境变量：
 #   PLUME_CHECK_ROOT  指定待检查仓库根目录（默认 git 顶层，支持临时夹具隔离自测）
 # 参数：
-#   (无参数)          对仓库执行全仓零豁免严格校验
+#   (无参数)          检查 internal/ 下的手写生产 Go 文件
 #   --self-test       运行全规则正反例自测矩阵
 
 set -euo pipefail

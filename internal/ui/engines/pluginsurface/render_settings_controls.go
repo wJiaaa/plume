@@ -13,7 +13,6 @@ import (
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -519,109 +518,6 @@ func (st *State) buildSettingsSaveBarReactive(key string, ms *mountedSurface, bt
 			s.Width(s.Fill), s.Padding(theme.Space4, theme.Space2), s.Align(s.Center), s.Justify(s.End), s.Gap(theme.Space8),
 		).Children(func() {
 			renderSubmitBtn("clean")
-		})
-	})
-}
-
-func (st *State) buildGeneralSettingsSurfaceReactive(ms *mountedSurface) {
-	initSurf := ms.surfPeek()
-	keyPrefix := surfaceKeyPrefix(initSurf)
-	root := ui.Column().Key(keyPrefix).Style(
-		s.Width(s.Fill),
-		s.Gap(theme.Space2),
-		s.Dynamic(func() s.Attr {
-			if ms.surf().Document.Disabled {
-				return s.Opacity(0.55)
-			}
-			return s.Of()
-		}),
-	).Tooltip(func() string { return strings.TrimSpace(ms.surf().Document.Tooltip) })
-	root.Children(func() {
-		forKeyedNodes(func() []uischema.Node {
-			return ms.surf().Document.Nodes
-		}, func(nk string, initNode uischema.Node, nodeFn func() uischema.Node, _ func() bool) {
-			rowKey := keyPrefix + "-g-" + nk
-			if initNode.Kind == uischema.NodeToggle {
-				st.renderGeneralSettingsToggleRowReactive(rowKey, ms, initNode, nodeFn)
-				return
-			}
-			st.renderSettingsNodeRowReactive(rowKey, keyPrefix, ms, initNode, nodeFn)
-		})
-		st.buildValidationSummary(ms)
-	})
-	bindDisplayedSurface(root, ms)
-}
-
-func (st *State) renderGeneralSettingsToggleRowReactive(
-	key string,
-	ms *mountedSurface,
-	initNode uischema.Node,
-	nodeFn func() uischema.Node,
-) {
-	r := theme.Reader()
-	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeToggle}
-	valSig := ms.draft.boolSignal(initNode)
-	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
-	labelFn := func() string { return nodeFn().Label }
-	commitField := st.fieldChangeCommitter(ms, fieldKey, nodeFn)
-	commit := func(on bool) {
-		if ui.Untrack(disabledFn) || ms.draft == nil {
-			return
-		}
-		valSig.Set(on)
-		commitField()
-	}
-	iconNameMemo := ui.NewMemo(func() string {
-		if ic := strings.TrimSpace(nodeFn().Icon); ic != "" {
-			return ic
-		}
-		return strings.TrimSpace(ms.surf().Document.Icon)
-	})
-	ui.Row().Key(key+"-tgl-row-"+initNode.ID).Style(
-		s.Width(s.Fill), s.Wrap(true), s.Padding(12, theme.Space16),
-		s.GapX(theme.Space16), s.GapY(theme.Space8), s.Align(s.Center),
-		s.Dynamic(func() s.Attr {
-			if disabledFn() {
-				return s.Opacity(0.50)
-			}
-			return s.Of()
-		}),
-	).Children(func() {
-		ui.Row().Style(
-			s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
-			s.Align(s.Start), s.Gap(theme.Space12),
-		).Children(func() {
-			ui.Show(func() bool { return iconNameMemo.Get() != "" }, func() {
-				ui.Box().Style(
-					s.Width(18), s.Height(18), s.Margin(2, 0, 0, 0),
-					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-				).Children(func() {
-					ui.Icon(func() *ui.SVG {
-						if name := iconNameMemo.Get(); name != "" {
-							return icons.ByName(name)
-						}
-						return nil
-					}).Style(
-						s.Width(16), s.Height(16),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })),
-					)
-				})
-			})
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-				ui.Text(labelFn).Style(
-					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium),
-					s.LineHeight(1.35), s.TextColor(s.Palette.Text),
-				)
-				ui.Show(func() bool { return strings.TrimSpace(nodeFn().Tooltip) != "" }, func() {
-					ui.Text(func() string { return strings.TrimSpace(nodeFn().Tooltip) }).Style(
-						s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted),
-					).Selectable()
-				})
-			})
-		})
-		ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
-			sw := form.Switch(key+"-tgl-sw-"+initNode.ID, labelFn, valSig, commit)
-			sw.Disabled(disabledFn)
 		})
 	})
 }

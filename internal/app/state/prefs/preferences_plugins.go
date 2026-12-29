@@ -55,10 +55,11 @@ func (p *Preferences) SetNativeUIEnabled(enabled bool) {
 	p.NativeUIEnabled = BoolPtr(enabled)
 }
 
-// PluginPref 持久化单个插件的显式启停状态与高危权限显式授权记录。
+// PluginPref 持久化单个插件的显式启停状态、高危权限显式授权与工具常驻直曝偏好。
 type PluginPref struct {
 	Enabled            *bool `json:"enabled,omitempty"`
 	ExternalMCPGranted *bool `json:"externalMcpGranted,omitempty"`
+	ToolsPinned        *bool `json:"toolsPinned,omitempty"`
 }
 
 // PluginEnabled 返回指定插件的持久化启停状态；未显式记录时回退到 defaultEnabled。
@@ -117,7 +118,7 @@ func (p *Preferences) SetPluginExternalMCPGranted(id string, granted bool) {
 			return
 		}
 		cur.ExternalMCPGranted = nil
-		if cur.Enabled == nil {
+		if cur.Enabled == nil && cur.ToolsPinned == nil {
 			delete(p.Plugins, key)
 			if len(p.Plugins) == 0 {
 				p.Plugins = nil
@@ -135,13 +136,58 @@ func (p *Preferences) SetPluginExternalMCPGranted(id string, granted bool) {
 	p.Plugins[key] = cur
 }
 
-// normalizePluginPrefs 归整 Plugins 中的空白插件键名并清理 Enabled 与 ExternalMCPGranted 均为空的无效条目。
+// PluginToolsPinned 返回指定外部插件的工具是否已持久化为用户常驻直曝（默认 false）。
+func (p Preferences) PluginToolsPinned(id string) bool {
+	if len(p.Plugins) == 0 {
+		return false
+	}
+	pref, ok := p.Plugins[strings.TrimSpace(id)]
+	return ok && pref.ToolsPinned != nil && *pref.ToolsPinned
+}
+
+// SetPluginToolsPinned 持久化指定插件的工具常驻直曝偏好；取消常驻时清理该标记及空条目。
+func (p *Preferences) SetPluginToolsPinned(id string, pinned bool) {
+	if p == nil {
+		return
+	}
+	key := strings.TrimSpace(id)
+	if key == "" {
+		return
+	}
+	if !pinned {
+		if len(p.Plugins) == 0 {
+			return
+		}
+		cur, ok := p.Plugins[key]
+		if !ok {
+			return
+		}
+		cur.ToolsPinned = nil
+		if cur.Enabled == nil && cur.ExternalMCPGranted == nil {
+			delete(p.Plugins, key)
+			if len(p.Plugins) == 0 {
+				p.Plugins = nil
+			}
+			return
+		}
+		p.Plugins[key] = cur
+		return
+	}
+	if p.Plugins == nil {
+		p.Plugins = make(map[string]PluginPref)
+	}
+	cur := p.Plugins[key]
+	cur.ToolsPinned = BoolPtr(true)
+	p.Plugins[key] = cur
+}
+
+// normalizePluginPrefs 归整 Plugins 中的空白插件键名并清理全部标记均为空的无效条目。
 func normalizePluginPrefs(p *Preferences) {
 	if p == nil || len(p.Plugins) == 0 {
 		return
 	}
 	for id, entry := range p.Plugins {
-		if strings.TrimSpace(id) == "" || (entry.Enabled == nil && entry.ExternalMCPGranted == nil) {
+		if strings.TrimSpace(id) == "" || (entry.Enabled == nil && entry.ExternalMCPGranted == nil && entry.ToolsPinned == nil) {
 			delete(p.Plugins, id)
 		}
 	}

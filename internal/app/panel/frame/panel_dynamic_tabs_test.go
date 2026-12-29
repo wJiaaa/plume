@@ -66,22 +66,26 @@ func (p *testDynamicPanelSlots) pluginSlotsHost() PluginSlotsHost {
 }
 
 func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
+	const (
+		singleKind = "ext:com.demo.plug:tracker"
+		multiKind  = "ext:com.demo.plug:scratchpad"
+	)
 	plug := &testDynamicPanelSlots{
 		enabled: true,
 		specs: []stateplugins.PluginPanelSpec{
 			{
-				Kind:         "subagents",
-				Title:        "子智能体",
-				Description:  "管理后台子智能体对话",
+				Kind:         singleKind,
+				Title:        "任务追踪",
+				Description:  "单实例插件面板",
 				Icon:         icons.Sparkles,
 				ShortcutHint: "⌘ ⇧ A",
 				Multiple:     false,
 				Order:        10,
 			},
 			{
-				Kind:        "side-chat",
-				Title:       "侧边聊天",
-				Description: "并发开启多标签侧边提问",
+				Kind:        multiKind,
+				Title:       "草稿便签",
+				Description: "并发开启多标签插件面板",
 				Icon:        icons.MessagesSquare,
 				Multiple:    true,
 				Order:       20,
@@ -131,21 +135,21 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 	localeReady.Set(true)
 
-	// 1. 开始页自动列出插件注册的动态面板。
+	// 1. 开始页呈现插件入口（外部插件面板收纳于开始页「插件」入口）。
 	tester.Frame()
-	if !tester.HasText("子智能体") || !tester.HasText("侧边聊天") {
-		t.Fatalf("开始页应列出插件动态面板，实际画面=%q", tester.Texts())
+	if !tester.HasText("插件") {
+		t.Fatalf("开始页应列出插件入口，实际画面=%q", tester.Texts())
 	}
 
-	// 2. 打开单实例插件面板 subagents：替换开始页，显式收到激活舞台会话 sess-right 及 CWD/尺寸，不隐式误用 a.CurrentID。
-	LaunchPanelKind(h, state.PanelTabKind("subagents"))
+	// 2. 打开单实例插件面板 tracker：替换开始页，显式收到激活舞台会话 sess-right 及 CWD/尺寸，不隐式误用 a.CurrentID。
+	LaunchPanelKind(h, state.PanelTabKind(singleKind))
 	tester.Frame()
 	tester.Frame()
 	tab, ok := ctrl.ActiveTab()
-	if !ok || tab.Kind != "subagents" {
-		t.Fatalf("应激活 subagents 标签，实际 %+v ok=%v", tab, ok)
+	if !ok || tab.Kind != singleKind {
+		t.Fatalf("应激活 %s 标签，实际 %+v ok=%v", singleKind, tab, ok)
 	}
-	if gotLabel := TabLabelFor(h, tab, locales.In("zh-Hans")); gotLabel != "子智能体" {
+	if gotLabel := TabLabelFor(h, tab, locales.In("zh-Hans")); gotLabel != "任务追踪" {
 		t.Fatalf("TabLabelFor 应返回插件标题，got=%q", gotLabel)
 	}
 	if gotIcon := TabIconFor(h, tab); gotIcon != icons.Sparkles {
@@ -158,7 +162,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	if lastReq.SessionID != "sess-right" || lastReq.CWD != "/tmp/right" || lastReq.PanelW <= 0 || lastReq.PanelH <= 0 || lastReq.Popout {
 		t.Fatalf("BuildPanelBody 应收到显式 SessionID/CWD/尺寸与 Popout=false，got=%+v", lastReq)
 	}
-	if !tester.HasText("插件面板:subagents:sess-right:/tmp/right") {
+	if !tester.HasText("插件面板:" + singleKind + ":sess-right:/tmp/right") {
 		t.Fatalf("插件面板内容未渲染，画面=%q", tester.Texts())
 	}
 
@@ -168,33 +172,33 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 		t.Fatalf("PanelConsumesEscapeWithHost 应派发至对应插件，consumed=%v calls=%d", escConsumed, plug.consumeCalls)
 	}
 
-	// 4. 多实例面板 side-chat 可打开多个标签；单实例 subagents 再次启动只聚焦不重复新建。
-	LaunchPanelKind(h, state.PanelTabKind("subagents"))
+	// 4. 多实例面板 scratchpad 可打开多个标签；单实例 tracker 再次启动只聚焦不重复新建。
+	LaunchPanelKind(h, state.PanelTabKind(singleKind))
 	tester.Frame()
 	if snap := ctrl.LayoutSnapshot("sess-right"); len(snap.Tabs) != 1 {
 		t.Fatalf("单实例插件面板不应重复新建标签，count=%d", len(snap.Tabs))
 	}
-	LaunchPanelKind(h, state.PanelTabKind("side-chat"))
+	LaunchPanelKind(h, state.PanelTabKind(multiKind))
 	tester.Frame()
-	LaunchPanelKind(h, state.PanelTabKind("side-chat"))
+	LaunchPanelKind(h, state.PanelTabKind(multiKind))
 	tester.Frame()
 	snap3 := ctrl.LayoutSnapshot("sess-right")
 	if len(snap3.Tabs) != 3 {
 		t.Fatalf("多实例插件面板应允许打开多个标签，count=%d", len(snap3.Tabs))
 	}
 
-	// 5. 关闭一个 side-chat 标签时应触发 CleanupPanelTab(tabID, kind)。
+	// 5. 关闭一个 scratchpad 标签时应触发 CleanupPanelTab(tabID, kind)。
 	closingID := snap3.Tabs[2].ID
 	ForceClosePanelTab(h, closingID)
 	tester.Frame()
-	if len(plug.cleaned) != 1 || plug.cleaned[0] != fmt.Sprintf("%d:side-chat", closingID) {
+	if len(plug.cleaned) != 1 || plug.cleaned[0] != fmt.Sprintf("%d:%s", closingID, multiKind) {
 		t.Fatalf("关闭插件标签应触发 CleanupPanelTab，got=%v", plug.cleaned)
 	}
 
 	// 6. 验证独立弹出窗（Popout=true）显式透传 OwnerSessionID。
 	leftRef, ok := ctrl.Open(OpenRequest{
 		Scope:     statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-left"},
-		Kind:      state.PanelTabKind("subagents"),
+		Kind:      state.PanelTabKind(singleKind),
 		OpenPanel: false,
 	})
 	if !ok {
@@ -236,7 +240,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	}
 
 	// 直接调用 BuildSinglePanelTabContent 渲染已停用插件的游离标签也必须零 panic、不启动终端。
-	orphan := statewf.PanelTabRef{ID: 200, Kind: "subagents"}
+	orphan := statewf.PanelTabRef{ID: 200, Kind: singleKind}
 	popoutTabSig.Set(orphan)
 	tester.Frame()
 	if terminal.HasLiveTerminal(h.Terminal, orphan.ID) {
@@ -246,6 +250,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 }
 
 func TestPluginPanelBodyDoesNotRebuildOnLocaleSwitch(t *testing.T) {
+	const extKind = "ext:com.demo.plug:notes"
 	buildCalls := 0
 	a := &state.App{
 		CurrentID: "sess-loc",
@@ -254,17 +259,17 @@ func TestPluginPanelBodyDoesNotRebuildOnLocaleSwitch(t *testing.T) {
 	h := &Host{
 		PluginSlotsHost: PluginSlotsHost{
 			PluginPanelSpecs: func(m locales.Messages) []stateplugins.PluginPanelSpec {
-				title := "侧边聊天"
+				title := "外部笔记"
 				if m.CommonCancel() == locales.In("en").CommonCancel() {
-					title = "Side Chat"
+					title = "External Notes"
 				}
 				return []stateplugins.PluginPanelSpec{{
-					Kind:  "side-chat",
+					Kind:  extKind,
 					Title: title,
 					Icon:  icons.MessagesSquare,
 				}}
 			},
-			HasPluginPanelKind: func(kind string) bool { return kind == "side-chat" },
+			HasPluginPanelKind: func(kind string) bool { return kind == extKind },
 			BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) {
 				buildCalls++
 				ui.Box().Key(fmt.Sprintf("loc-body-%d", req.TabID)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
@@ -272,7 +277,7 @@ func TestPluginPanelBodyDoesNotRebuildOnLocaleSwitch(t *testing.T) {
 		},
 	}
 	ctrl := NewController(a, h)
-	ref, ok := ctrl.Open(OpenRequest{Kind: "side-chat", OpenPanel: true})
+	ref, ok := ctrl.Open(OpenRequest{Kind: extKind, OpenPanel: true})
 	if !ok {
 		t.Fatal("打开插件面板标签失败")
 	}
@@ -291,7 +296,7 @@ func TestPluginPanelBodyDoesNotRebuildOnLocaleSwitch(t *testing.T) {
 	if buildCalls != 1 {
 		t.Fatalf("首帧插件面板主体应仅构建 1 次，got=%d", buildCalls)
 	}
-	if got := TabLabelFor(h, ref, locales.In("zh-Hans")); got != "侧边聊天" {
+	if got := TabLabelFor(h, ref, locales.In("zh-Hans")); got != "外部笔记" {
 		t.Fatalf("中文标签标题异常：got=%q", got)
 	}
 
@@ -303,7 +308,7 @@ func TestPluginPanelBodyDoesNotRebuildOnLocaleSwitch(t *testing.T) {
 	if buildCalls != 1 {
 		t.Fatalf("切换语言不应重建插件面板主体，实际构建次数=%d", buildCalls)
 	}
-	if got := TabLabelFor(h, ref, locales.In("en")); got != "Side Chat" {
+	if got := TabLabelFor(h, ref, locales.In("en")); got != "External Notes" {
 		t.Fatalf("英文标签标题应由 pluginTabLabelFor 统一返回，got=%q", got)
 	}
 	assertNoReactiveIssues(t, tt)

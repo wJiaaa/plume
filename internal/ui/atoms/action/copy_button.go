@@ -27,6 +27,7 @@ var copyCheckPopAttr = s.Of(
 // CopySpec 描述复制按钮的尺寸、响应式文案、复制内容来源与外部状态信号。
 type CopySpec struct {
 	Key           string
+	Icon          *ui.SVG          // 可选复制图标（nil 时默认 icons.Copy）
 	Label         func() string    // 可选无障碍标签读取器（nil 或返回空串时默认 "Copy"）
 	Tooltip       func() string    // 可选常态提示文案读取器（nil 或返回空串时回退 Label）
 	CopiedTooltip func() string    // 可选复制后提示文案读取器（已复制且返回非空串时覆盖 Tooltip）
@@ -75,6 +76,13 @@ func bindCopyFeedback(external *ui.Signal[bool], textFn func() string, onWrite f
 		})
 	}
 	return copied, trigger
+}
+
+func resolveCopyIcon(ic *ui.SVG) *ui.SVG {
+	if ic != nil {
+		return ic
+	}
+	return icons.Copy
 }
 
 // CopyButton 渲染带 1.8s 已复制对勾反馈的复制图标按钮，返回按钮元素与已复制状态信号。
@@ -205,7 +213,7 @@ func CopyButton(spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 					ui.Icon(icons.Check).Style(s.Width(iconSize), s.Height(iconSize))
 				})
 			}, func() {
-				AnimatedIconGroup(spec.Key+"-copy-anim", icons.Copy, iconSize, s.Color{})
+				AnimatedIconGroup(spec.Key+"-copy-anim", resolveCopyIcon(spec.Icon), iconSize, s.Color{})
 			})
 		},
 	})

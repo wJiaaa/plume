@@ -69,11 +69,11 @@ func TestActionSpecsBoundaries(t *testing.T) {
 			// 2. ChipSpec: Selected 动态 + nil 边界
 			Chip(ChipSpec{
 				Key:      "t3-chip-dyn",
-				Label:    "筛选",
+				Label:    func() string { return "筛选" },
 				Selected: chipSel.Get,
 				OnClick:  func() { chipClicks++ },
 			})
-			Chip(ChipSpec{Key: "t3-chip-nil", Label: "默认芯片"})
+			Chip(ChipSpec{Key: "t3-chip-nil", Label: func() string { return "默认芯片" }})
 			// 3. CopySpec: Label/Tooltip/CopiedTooltip/Text 动态 + nil 边界
 			CopyButton(CopySpec{
 				Key:           "t3-copy-dyn",

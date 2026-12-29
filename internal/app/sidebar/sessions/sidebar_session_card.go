@@ -420,6 +420,10 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 			if proj, _ := a.app.FindProject(shownID); proj == nil {
 				return state.HoverCardNone
 			}
+		case state.HoverCardRow:
+			if a.host.rowCard(shownID) == nil {
+				return state.HoverCardNone
+			}
 		default:
 			return state.HoverCardNone
 		}
@@ -430,6 +434,8 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 			a.buildSessionHoverCard(measuredH, leavingSig, topInset, r)
 		case state.HoverCardProject:
 			a.buildProjectHoverCard(measuredH, leavingSig, topInset, r)
+		case state.HoverCardRow:
+			a.buildRowHoverCard(measuredH, leavingSig, topInset, r)
 		}
 	})
 }

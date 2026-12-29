@@ -9,6 +9,7 @@ import (
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
+	panelsidechat "plume/internal/app/panel/sidechat"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -85,6 +86,8 @@ func (c *Controller) ConsumesEscape() bool {
 		return plan.ConsumesEscape(c.host.Plan, tab.ID)
 	case state.PanelPreview:
 		return preview.HasOpenTreePopover(c.host.Preview, tab.ID)
+	case state.PanelSideChat:
+		return panelsidechat.HasOpenCloseConfirm(c.host.SideChat, tab.ID)
 	default:
 		if !isBuiltinPanelKind(state.PanelTabKind(tab.Kind)) && c.host != nil && c.host.PanelConsumesEscape != nil {
 			return c.host.PanelConsumesEscape(tab.ID, tab.Kind)
@@ -189,6 +192,8 @@ func (c *Controller) launchPanelKind(kind state.PanelTabKind) {
 		return
 	}
 	switch kind {
+	case state.PanelBrowser:
+		_, _ = c.Open(OpenRequest{Kind: state.PanelBrowser, Multiple: true, OpenPanel: true})
 	case state.PanelFiles:
 		files.OpenFilesPanel(c.app, c.host.Files)
 	case state.PanelGit:
@@ -197,6 +202,16 @@ func (c *Controller) launchPanelKind(kind state.PanelTabKind) {
 		c.addTerminalTab()
 	case state.PanelTasks:
 		c.openTasksPanel("")
+	case state.PanelSideChat:
+		_, _ = c.Open(OpenRequest{Kind: state.PanelSideChat, Multiple: true, OpenPanel: true})
+	case state.PanelSubagents:
+		if c.host != nil && c.host.OpenSubagentTask != nil {
+			c.host.OpenSubagentTask(c.currentPanelSessionID(), "")
+			return
+		}
+		_, _ = c.Open(OpenRequest{Kind: state.PanelSubagents, Multiple: true, OpenPanel: true})
+	case state.PanelWebPreview:
+		_, _ = c.Open(OpenRequest{Kind: state.PanelWebPreview, OpenPanel: true})
 	default:
 		if !isBuiltinPanelKind(kind) {
 			c.launchPluginPanelKind(kind)
@@ -244,43 +259,64 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 		return
 	}
 	switch kind {
+	case state.PanelBrowser, state.PanelSideChat:
+		c.openOrRevealMultiInstancePanelKind(kind)
 	case state.PanelFiles:
 		files.OpenFilesPanel(c.app, c.host.Files)
 	case state.PanelGit:
 		git.OpenGitPanel(c.app, c.host.Git)
 	case state.PanelTasks:
 		c.openTasksPanel("")
+	case state.PanelWebPreview:
+		_, _ = c.Open(OpenRequest{Kind: state.PanelWebPreview, OpenPanel: true})
+	case state.PanelSubagents:
+		c.openOrSelectSubagentsPanel()
 	case state.PanelTerminal:
-		layout := c.ensureHydratedLayout(c.activeScope)
-		for i := len(layout.Tabs) - 1; i >= 0; i-- {
-			if layout.Tabs[i].Kind == string(state.PanelTerminal) {
-				c.openAndSelectTab(layout.Tabs[i].ID, true)
-				return
-			}
+		if !c.selectLastTabOfKind(state.PanelTerminal) {
+			c.addTerminalTab()
 		}
-		c.addTerminalTab()
 	default:
 		if !isBuiltinPanelKind(kind) {
-			if kind == state.PanelTabKind("ext:plume.browser:browser-panel") {
-				layout := c.ensureHydratedLayout(c.activeScope)
-				for i := len(layout.Tabs) - 1; i >= 0; i-- {
-					if layout.Tabs[i].Kind == string(kind) {
-						c.openAndSelectTab(layout.Tabs[i].ID, true)
-						return
-					}
-				}
-				for _, id := range c.sortedDetachedIDs() {
-					dt := c.detached[id]
-					if dt != nil && dt.Ref.Kind == string(kind) && dt.OriginOwner.SessionID == c.activeScope.SessionID {
-						if c.RevealOrFocusTab(id) {
-							return
-						}
-					}
-				}
-			}
 			c.launchPluginPanelKind(kind)
 		}
 	}
+}
+
+func (c *Controller) selectLastTabOfKind(kind state.PanelTabKind) bool {
+	layout := c.ensureHydratedLayout(c.activeScope)
+	for i := len(layout.Tabs) - 1; i >= 0; i-- {
+		if layout.Tabs[i].Kind == string(kind) {
+			c.openAndSelectTab(layout.Tabs[i].ID, true)
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Controller) openOrRevealMultiInstancePanelKind(kind state.PanelTabKind) {
+	if c.selectLastTabOfKind(kind) {
+		return
+	}
+	for _, id := range c.sortedDetachedIDs() {
+		dt := c.detached[id]
+		if dt != nil && dt.Ref.Kind == string(kind) && dt.OriginOwner.SessionID == c.activeScope.SessionID {
+			if c.RevealOrFocusTab(id) {
+				return
+			}
+		}
+	}
+	_, _ = c.Open(OpenRequest{Kind: kind, Multiple: true, OpenPanel: true})
+}
+
+func (c *Controller) openOrSelectSubagentsPanel() {
+	if c.selectLastTabOfKind(state.PanelSubagents) {
+		return
+	}
+	if c.host != nil && c.host.OpenSubagentTask != nil {
+		c.host.OpenSubagentTask(c.currentPanelSessionID(), "")
+		return
+	}
+	_, _ = c.Open(OpenRequest{Kind: state.PanelSubagents, Multiple: true, OpenPanel: true})
 }
 
 // openNewStartTab 响应右侧面板顶栏「+」按钮：像浏览器新标签页一样打开/切入居中「开始」新标签页并自动聚焦搜索框。

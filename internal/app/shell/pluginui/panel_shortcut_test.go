@@ -8,7 +8,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	stateprefs "plume/internal/app/state/prefs"
 )
 
 func TestResolvePanelShortcutCrossPlatformAndValidation(t *testing.T) {
@@ -239,34 +238,14 @@ func TestCompilePanelSpecsExternalShortcutAndBuiltinPreservation(t *testing.T) {
 			},
 		},
 		{
-			PluginID:    "plume.side-chat",
-			Origin:      "builtin",
-			DisplayName: "SideChat",
+			PluginID:    "com.demo.alt",
+			Origin:      "market",
+			DisplayName: "AltPanel",
 			Slot: pluginapi.UISlotDecl{
 				Kind:     pluginapi.UISlotPanel,
-				ID:       "side-chat",
-				Title:    "侧边聊天",
-				Shortcut: "Mod+X",
-			},
-		},
-		{
-			PluginID:    "plume.subagents",
-			Origin:      "builtin",
-			DisplayName: "Subagents",
-			Slot: pluginapi.UISlotDecl{
-				Kind:  pluginapi.UISlotPanel,
-				ID:    "subagents",
-				Title: "子代理",
-			},
-		},
-		{
-			PluginID:    "plume.browser",
-			Origin:      "builtin",
-			DisplayName: "Browser",
-			Slot: pluginapi.UISlotDecl{
-				Kind:  pluginapi.UISlotPanel,
-				ID:    "browser-panel",
-				Title: "浏览器",
+				ID:       "alt-panel",
+				Title:    "Alt Panel",
+				Shortcut: "Mod+Alt+S",
 			},
 		},
 	}
@@ -274,15 +253,11 @@ func TestCompilePanelSpecsExternalShortcutAndBuiltinPreservation(t *testing.T) {
 	zhSpecs, enSpecs, _ := compilePanelSpecs(entries)
 	wantMod := ui.Ctrl
 	wantTraceHint := "Ctrl+L"
-	wantSideHint := "Ctrl+Alt+S"
-	wantSubHint := "Ctrl+Alt+U"
-	wantBrowserHint := "Ctrl+Shift+B"
+	wantAltHint := "Ctrl+Alt+S"
 	if runtime.GOOS == "darwin" {
 		wantMod = ui.Cmd
 		wantTraceHint = "⌘L"
-		wantSideHint = "⌥⌘S"
-		wantSubHint = "⌥⌘U"
-		wantBrowserHint = "⌘⇧B"
+		wantAltHint = "⌥⌘S"
 	}
 
 	indexByKind := func(specs []stateplugins.PluginPanelSpec) map[string]stateplugins.PluginPanelSpec {
@@ -306,22 +281,9 @@ func TestCompilePanelSpecsExternalShortcutAndBuiltinPreservation(t *testing.T) {
 			t.Fatalf("[%s] invalid shortcut must be safely ignored, got %+v", lang, badSpec)
 		}
 
-		sideSpec := byKind[stateprefs.CanonicalPanelKindSideChat]
-		if sideSpec.ShortcutMods != wantMod|ui.Alt || sideSpec.ShortcutKey != ui.KeyS || sideSpec.TailKey != ui.KeyS || sideSpec.ShortcutHint != wantSideHint {
-			t.Fatalf("[%s] builtin sidechat metadata mismatch: %+v", lang, sideSpec)
-		}
-		if sideSpec.IsAvailable(stateplugins.PanelAvailabilityContext{Session: false}) || !sideSpec.IsAvailable(stateplugins.PanelAvailabilityContext{Session: true}) {
-			t.Fatalf("[%s] builtin sidechat availability mismatch", lang)
-		}
-
-		subSpec := byKind[stateprefs.CanonicalPanelKindSubagents]
-		if subSpec.ShortcutMods != wantMod|ui.Alt || subSpec.ShortcutKey != ui.KeyU || subSpec.TailKey != ui.KeyU || subSpec.ShortcutHint != wantSubHint {
-			t.Fatalf("[%s] builtin subagents metadata mismatch: %+v", lang, subSpec)
-		}
-
-		browserSpec := byKind[canonicalPanelKindBrowser]
-		if browserSpec.ShortcutMods != wantMod|ui.Shift || browserSpec.ShortcutKey != ui.KeyB || browserSpec.TailKey != ui.KeyB || browserSpec.ShortcutHint != wantBrowserHint {
-			t.Fatalf("[%s] builtin browser metadata mismatch: %+v", lang, browserSpec)
+		altSpec := byKind["ext:com.demo.alt:alt-panel"]
+		if altSpec.ShortcutMods != wantMod|ui.Alt || altSpec.ShortcutKey != ui.KeyS || altSpec.TailKey != ui.KeyS || altSpec.ShortcutHint != wantAltHint {
+			t.Fatalf("[%s] external Mod+Alt+S metadata mismatch: %+v", lang, altSpec)
 		}
 	}
 }

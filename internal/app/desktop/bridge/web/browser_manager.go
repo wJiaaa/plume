@@ -1,8 +1,9 @@
 // browser_manager.go 实现零互斥锁多会话浏览器管理器 BrowserManager 的核心 CAS 状态机、
-// 每会话 ≤20 页去重开页、3 会话 LRU 保活、句柄解析与无锁单飞建页 ensureTabHandle。
+// 每会话 ≤20 页去重开页、3 会话/5 后台标签 LRU 休眠保活、句柄解析与无锁单飞建页 ensureTabHandle。
 package web
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"maps"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 type managedTab struct {
@@ -26,9 +29,14 @@ type managedTab struct {
 	viewport       ViewportSpec
 	handle         BrowserPageHandle
 	loaded         bool
+	slept          bool
 	creating       bool
 	createDone     chan struct{}
 	gen            uint64
+	lastTouched    int64
+	seenAt         time.Time
+	sessionState   []byte
+	cachedFavicon  *ui.Bitmap
 	opGate         chan struct{}
 	leases         map[string]*AgentLease
 	lastPushedLock browserdata.LockPushSig
@@ -37,6 +45,9 @@ type managedTab struct {
 
 func (t *managedTab) clone() *managedTab {
 	cp := *t
+	if len(t.sessionState) > 0 {
+		cp.sessionState = bytes.Clone(t.sessionState)
+	}
 	if t.lastPopupLogin != nil {
 		p := *t.lastPopupLogin
 		cp.lastPopupLogin = &p
@@ -85,12 +96,8 @@ type sessionPool struct {
 
 func (p *sessionPool) clone() *sessionPool {
 	cp := &sessionPool{
-		sessionID:     p.sessionID,
-		userActiveID:  p.userActiveID,
-		agentActiveID: p.agentActiveID,
-		agentTabs:     maps.Clone(p.agentTabs),
-		lastTouched:   p.lastTouched,
-		restoredOnly:  p.restoredOnly,
+		sessionID: p.sessionID, userActiveID: p.userActiveID, agentActiveID: p.agentActiveID,
+		agentTabs: maps.Clone(p.agentTabs), lastTouched: p.lastTouched, restoredOnly: p.restoredOnly,
 	}
 	clonePoolSurfaceMaps(cp, p)
 	if cp.agentTabs == nil {
@@ -106,71 +113,32 @@ func (p *sessionPool) clone() *sessionPool {
 }
 
 type browserManagerState struct {
-	epoch               uint64
-	sessions            map[string]*sessionPool
-	turnActive          map[string]bool
-	agentLocks          map[string]AgentLockState
-	approvedOrigins     map[string]map[string]struct{}
-	approvedFiles       map[string]map[string]struct{}
-	approvedEvalOrigins map[string]map[string]struct{}
+	epoch           uint64
+	sessions        map[string]*sessionPool
+	turnActive      map[string]bool
+	agentLocks      map[string]AgentLockState
+	approvedOrigins map[string]map[string]struct{}
+	approvedFiles   map[string]map[string]struct{}
 }
 
-func newBrowserManagerState() *browserManagerState {
-	return &browserManagerState{
-		sessions:            map[string]*sessionPool{},
-		turnActive:          map[string]bool{},
-		agentLocks:          map[string]AgentLockState{},
-		approvedOrigins:     map[string]map[string]struct{}{},
-		approvedFiles:       map[string]map[string]struct{}{},
-		approvedEvalOrigins: map[string]map[string]struct{}{},
-	}
-}
-
-func cloneNestedSet(src map[string]map[string]struct{}) map[string]map[string]struct{} {
-	out := make(map[string]map[string]struct{}, len(src))
-	for k, inner := range src {
-		out[k] = maps.Clone(inner)
-	}
-	return out
-}
-
-func (s *browserManagerState) clone() *browserManagerState {
-	out := &browserManagerState{
-		epoch:               s.epoch,
-		sessions:            make(map[string]*sessionPool, len(s.sessions)),
-		turnActive:          maps.Clone(s.turnActive),
-		agentLocks:          maps.Clone(s.agentLocks),
-		approvedOrigins:     cloneNestedSet(s.approvedOrigins),
-		approvedFiles:       cloneNestedSet(s.approvedFiles),
-		approvedEvalOrigins: cloneNestedSet(s.approvedEvalOrigins),
-	}
-	for sid, pool := range s.sessions {
-		if pool != nil {
-			out.sessions[sid] = pool.clone()
-		}
-	}
-	if out.turnActive == nil {
-		out.turnActive = map[string]bool{}
-	}
-	if out.agentLocks == nil {
-		out.agentLocks = map[string]AgentLockState{}
-	}
-	return out
-}
-
-// BrowserManager 采用纯 CAS 写时复制管理所有会话的标签页、双视角、20 页去重与 3 会话 LRU 保活。
+// BrowserManager 采用纯 CAS 写时复制管理所有会话的标签页、双视角、20 页去重与 3 会话/5 后台标签 LRU 休眠保活。
 type BrowserManager struct {
-	svc           *Service
-	settings      *BrowserSettingsStore
-	tabsStore     *BrowserTabsStore
-	driverPtr     atomic.Pointer[PageDriver]
-	st            atomic.Pointer[browserManagerState]
-	touchSeq      atomic.Int64
-	nextTabSeq    atomic.Int64
-	poolResolver  atomic.Pointer[SessionPoolResolver]
-	onChangePtr   atomic.Pointer[func()]
-	onActivityPtr atomic.Pointer[func()]
-	stableWait    atomic.Pointer[func(ctx context.Context, h BrowserPageHandle, maxWait time.Duration) (PageSnapshot, error)]
+	svc            *Service
+	settings       *BrowserSettingsStore
+	tabsStore      *BrowserTabsStore
+	driverPtr      atomic.Pointer[PageDriver]
+	st             atomic.Pointer[browserManagerState]
+	touchSeq       atomic.Int64
+	nextTabSeq     atomic.Int64
+	closed         atomic.Bool
+	sleepLimitsSet atomic.Bool
+	maxHiddenTabs  atomic.Int32
+	idleTTLNs      atomic.Int64
+	sleepTimer     browserdata.DeadlineTimer
+	poolResolver   atomic.Pointer[SessionPoolResolver]
+	onChangePtr    atomic.Pointer[func()]
+	onActivityPtr  atomic.Pointer[func()]
+	stableWait     atomic.Pointer[func(ctx context.Context, h BrowserPageHandle, maxWait time.Duration) (PageSnapshot, error)]
 }
 
 // NewBrowserManager 构造零互斥锁的内置浏览器标签与审批管理器。
@@ -254,11 +222,13 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 		prepErr        error
 		newTabID       string
 	)
+	now := m.now()
 	m.mutate(func(next *browserManagerState) bool {
 		prep, existingHandle, prepErr = PreparedOpenTab{}, nil, nil
 		pool := ensurePool(next, sid)
 		pool.restoredOnly = false
-		pool.lastTouched = m.touchSeq.Add(1)
+		touch := m.touchSeq.Add(1)
+		pool.lastTouched = touch
 		if fromAgent {
 			next.turnActive[sid] = true
 		}
@@ -271,6 +241,7 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 		tab := findReusableTabForOpen(pool, normLease, normActor, effSurf, urlKey, newTab, fromAgent)
 		createdNewTab := false
 		prevUser, prevAgent := pool.userActiveID, pool.agentActiveID
+		prevSurfActive := pool.activeIDForSurface(effSurf)
 		if tab == nil {
 			if len(pool.tabs) >= MaxTabsPerSession {
 				prepErr = ErrTabLimitReached
@@ -284,13 +255,15 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 			tab = &managedTab{
 				id: newTabID, sessionID: sid, lease: normLease, surfaceID: effSurf, windowKey: pool.surfaceWindowKeys[effSurf], mountSeq: mountSeq,
 				target: target, url: target.URL, title: target.DisplayLabel, viewport: defaultVP,
-				opGate: make(chan struct{}, 1),
+				lastTouched: touch, seenAt: now, opGate: make(chan struct{}, 1),
 			}
 			pool.tabs = append(pool.tabs, tab)
 			createdNewTab = true
 		} else {
 			if CanonicalURLKey(tab.url) != urlKey {
 				tab.lastPopupLogin = nil
+				tab.sessionState = nil
+				tab.cachedFavicon = nil
 			}
 			if normLease.Valid() {
 				tab.lease = normLease
@@ -308,6 +281,7 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 			if tab.title == "" {
 				tab.title = target.DisplayLabel
 			}
+			tab.lastTouched, tab.seenAt, tab.slept = touch, now, false
 		}
 		if fromAgent {
 			pool.agentTabs[normActor.ID] = tab.id
@@ -319,6 +293,12 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 				pool.setSurfaceActive(tab.surfaceID, tab.id)
 			}
 		} else {
+			// 被切走的旧可见标签从离开屏幕此刻起开始计算空闲时长，避免看满 20 分钟刚切走即立刻被休眠。
+			if prevSurfActive != "" && prevSurfActive != tab.id {
+				if prevTab := findTab(pool, prevSurfActive); prevTab != nil {
+					prevTab.seenAt = now
+				}
+			}
 			pool.userActiveID = tab.id
 			if tab.surfaceID != "" {
 				pool.setSurfaceActive(tab.surfaceID, tab.id)
@@ -326,10 +306,11 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 		}
 		var info TabInfo
 		info, existingHandle = tabToInfoForSurface(pool, tab, effSurf)
+		toEvict, nextDue := m.evictExcessTabsLocked(next, now, sid, tab.id)
 		prep = PreparedOpenTab{
 			Info: info, sessionID: sid, tabID: tab.id, target: target,
 			fromAgent: fromAgent, hadHandle: existingHandle != nil, createdNewTab: createdNewTab,
-			prevUserActive: prevUser, prevAgentActive: prevAgent, toEvict: evictExcessSessions(next),
+			prevUserActive: prevUser, prevAgentActive: prevAgent, toEvict: toEvict, nextSleepDue: nextDue,
 		}
 		return true
 	})
@@ -346,7 +327,8 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 
 // CompleteOpenTab 完成预留标签页的句柄创建、模式同步、导航加载与状态刷新。
 func (m *BrowserManager) CompleteOpenTab(ctx context.Context, prep PreparedOpenTab) (TabInfo, BrowserPageHandle, error) {
-	closeBrowserHandles(prep.toEvict)
+	m.finalizeEvictedTabs(prep.toEvict)
+	m.scheduleSleepTimer(prep.nextSleepDue)
 	handle, createdNow, err := m.ensureTabHandle(
 		ctx, prep.sessionID, prep.tabID, prep.target, prep.fromAgent,
 		prep.createdNewTab, prep.prevUserActive, prep.prevAgentActive,
@@ -408,17 +390,20 @@ func (m *BrowserManager) ResolveHandleForActor(ctx context.Context, sessionID st
 	var (
 		target     ResolvedTarget
 		resolvedID string
-		toEvict    []BrowserPageHandle
+		toEvict    []evictedTabHandle
+		nextDue    time.Time
 		notFound   bool
 	)
+	now := m.now()
 	m.mutate(func(next *browserManagerState) bool {
-		notFound, toEvict = false, nil
+		notFound, toEvict, nextDue = false, nil, time.Time{}
 		pool := next.sessions[sid]
 		if pool == nil || len(pool.tabs) == 0 {
 			notFound = true
 			return false
 		}
-		pool.lastTouched = m.touchSeq.Add(1)
+		touch := m.touchSeq.Add(1)
+		pool.lastTouched = touch
 		if forAgent {
 			next.turnActive[sid] = true
 		}
@@ -438,14 +423,16 @@ func (m *BrowserManager) ResolveHandleForActor(ctx context.Context, sessionID st
 			pool.agentTabs[normActor.ID] = tab.id
 			pool.agentActiveID = tab.id
 		}
+		tab.lastTouched, tab.seenAt, tab.slept = touch, now, false
 		target, resolvedID = tab.target, tab.id
-		toEvict = evictExcessSessions(next)
+		toEvict, nextDue = m.evictExcessTabsLocked(next, now, sid, tab.id)
 		return true
 	})
 	if notFound {
 		return TabInfo{}, nil, ErrTabNotFound
 	}
-	closeBrowserHandles(toEvict)
+	m.finalizeEvictedTabs(toEvict)
+	m.scheduleSleepTimer(nextDue)
 
 	handle, _, err := m.ensureTabHandle(ctx, sid, resolvedID, target, forAgent, false, "", "")
 	if err != nil {
@@ -470,11 +457,12 @@ func (m *BrowserManager) ensureTabHandle(
 			createGen   uint64
 			curTarget   ResolvedTarget
 			binding     PageBinding
+			savedState  []byte
 			claimErr    error
 		)
 		drv := m.driver()
 		m.mutate(func(next *browserManagerState) bool {
-			existing, waitCh, claimErr = nil, nil, nil
+			existing, waitCh, claimErr, savedState = nil, nil, nil, nil
 			pool := next.sessions[sid]
 			tab := findTab(pool, tabID)
 			if tab == nil {
@@ -523,6 +511,9 @@ func (m *BrowserManager) ensureTabHandle(
 			if curTarget.URL == "" {
 				curTarget = target
 			}
+			if curTarget.Kind == TargetHTTP && !fromAgent && len(tab.sessionState) > 0 {
+				savedState = bytes.Clone(tab.sessionState)
+			}
 			binding = tab.pageBinding(mountSeq)
 			return true
 		})
@@ -557,6 +548,7 @@ func (m *BrowserManager) ensureTabHandle(
 		if err == nil {
 			h, err = drv.NewBrowserPage(ctx, BrowserPageCreateRequest{
 				Binding: binding, Target: curTarget, PolicyOpts: polOpts, Factory: factory, FromAgent: fromAgent,
+				SessionState: savedState,
 			})
 		}
 
@@ -565,11 +557,13 @@ func (m *BrowserManager) ensureTabHandle(
 			reusedHandle                BrowserPageHandle
 			vp                          ViewportSpec
 			latestTarget                ResolvedTarget
-			postEvict                   []BrowserPageHandle
+			postEvict                   []evictedTabHandle
+			nextDue                     time.Time
 		)
+		now := m.now()
 		m.mutate(func(next *browserManagerState) bool {
 			rolledBack, stale, retryGen = false, false, false
-			reusedHandle, postEvict = nil, nil
+			reusedHandle, postEvict, nextDue = nil, nil, time.Time{}
 			pool := next.sessions[sid]
 			tab := findTab(pool, tabID)
 			if tab != nil && tab.createDone == doneCh {
@@ -598,8 +592,12 @@ func (m *BrowserManager) ensureTabHandle(
 			}
 			tab.handle = h
 			tab.loaded = true
+			tab.slept = false
+			tab.sessionState = nil
+			tab.lastTouched = m.touchSeq.Add(1)
+			tab.seenAt = now
 			vp, latestTarget = tab.viewport, tab.target
-			postEvict = evictExcessSessions(next)
+			postEvict, nextDue = m.evictExcessTabsLocked(next, now, sid, tab.id)
 			return true
 		})
 		closeDone()
@@ -622,7 +620,8 @@ func (m *BrowserManager) ensureTabHandle(
 			}
 			return nil, false, ErrTabNotFound
 		}
-		closeBrowserHandles(postEvict)
+		m.finalizeEvictedTabs(postEvict)
+		m.scheduleSleepTimer(nextDue)
 		var compLoadErr error
 		if latestTarget.URL != "" && latestTarget.URL != curTarget.URL {
 			compLoadErr = h.Load(ctx, latestTarget)

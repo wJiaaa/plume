@@ -62,7 +62,6 @@ func testSessCaller(pluginID string) capgate.CallerIdentity {
 			{Name: pluginapi.CapBgJobsTrack},
 			{Name: pluginapi.CapWakeupsSchedule},
 			{Name: pluginapi.CapDeliverySend},
-			{Name: pluginapi.CapParentEnqueue},
 		},
 	}
 }
@@ -292,15 +291,16 @@ func TestSessionOpsDynamicSubsessionAndPassthrough(t *testing.T) {
 		{pluginapi.CapBgJobsTrack, "list", "s1", nil},
 		{pluginapi.CapWakeupsSchedule, "cancel", "s1", map[string]any{"wakeupId": "w1"}},
 		{pluginapi.CapDeliverySend, "send", "s1", map[string]any{"text": "delivered"}},
-		{pluginapi.CapParentEnqueue, "enqueue", "", map[string]any{"parentSessionId": "p1", "text": "ping"}},
 	} {
 		if _, err := invokeSess(t, router, caller, tc.cap, tc.action, tc.sid, tc.payload); err != nil {
 			t.Fatalf("%s/%s failed: %v", tc.cap, tc.action, err)
 		}
 	}
-	if ops.lastCompact != "keep key facts" || ops.lastSteerTxt != "ping" || ops.lastSendTxt != "delivered" {
+	if ops.lastCompact != "keep key facts" || ops.lastSteerTxt != "focus tests" || ops.lastSendTxt != "delivered" {
 		t.Fatalf("unexpected ops captures: compact=%q steer=%q send=%q", ops.lastCompact, ops.lastSteerTxt, ops.lastSendTxt)
 	}
+	_, err := invokeSess(t, router, caller, pluginapi.Capability("parent.enqueue"), "enqueue", "", map[string]any{"parentSessionId": "p1", "text": "ping"})
+	assertSessErrCode(t, err, pluginapi.CodeUnsupported)
 
 	// sessions.write(send): 区分正常发送 (draft=false -> turnId, drafted=false) 与写草稿 (draft=true -> DraftSession, drafted=true)。
 	sendBefore := ops.sendCalls
@@ -361,29 +361,14 @@ func TestSessionOpsDynamicSubsessionAndPassthrough(t *testing.T) {
 		assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
 	}
 
-	// Subsession launch, start, wait (with timeout cap), report
-	raw, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "launch", "", map[string]any{"prompt": "audit"})
-	if err != nil {
-		t.Fatalf("launch failed: %v", err)
+	// 未配置 CollabSubsessionOps 时，sessions.subsession 核心动作均返回 CodeUnsupported；
+	// delivery.send 的 report 仍走 SessionOps.ReportSession。
+	for _, action := range []string{"launch", "start", "wait", "report"} {
+		_, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, action, "", map[string]any{"sessionId": "sub-1", "prompt": "go"})
+		assertSessErrCode(t, err, pluginapi.CodeUnsupported)
 	}
-	var launchOut struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err := json.Unmarshal(raw, &launchOut); err != nil || launchOut.SessionID != "sub-1" {
-		t.Fatalf("unexpected launch resp: %s err=%v", raw, err)
-	}
-	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "start", "", map[string]any{"sessionId": "sub-1", "prompt": "go"}); err != nil || ops.lastStartTxt != "go" {
-		t.Fatalf("start failed: prompt=%q err=%v", ops.lastStartTxt, err)
-	}
-	_, err = invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "wait", "", map[string]any{"sessionId": "sub-1", "timeoutMs": 0})
-	assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
-	_, err = invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "wait", "", map[string]any{"sessionId": "sub-1", "timeoutMs": sessMaxWaitTimeoutMs + 1})
-	assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
-	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "wait", "", map[string]any{"sessionId": "sub-1", "timeoutMs": 1500}); err != nil || ops.lastWaitDur != 1500*time.Millisecond {
-		t.Fatalf("wait failed: dur=%v err=%v", ops.lastWaitDur, err)
-	}
-	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "report", "", map[string]any{"sessionId": "sub-1"}); err != nil {
-		t.Fatalf("report failed: %v", err)
+	if _, err := invokeSess(t, router, caller, pluginapi.CapDeliverySend, "report", "", map[string]any{"sessionId": "sub-1"}); err != nil {
+		t.Fatalf("delivery.send report failed: %v", err)
 	}
 
 	// Blank text and nil SessionOps checks

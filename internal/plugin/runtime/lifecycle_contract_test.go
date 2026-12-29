@@ -33,14 +33,14 @@ func newLifecycleTestRuntime(t *testing.T) *Runtime {
 	return rt
 }
 
-func makeContractPluginSpec(id string, mode pluginapi.ActivationMode, withProviders bool, hooks func(runCtx context.Context, srv *pluginsdk.Server)) BuiltinContractSpec {
-	return BuiltinContractSpec{
+func makeContractPluginSpec(id string, mode pluginapi.ActivationMode, withProviders bool, hooks func(runCtx context.Context, srv *pluginsdk.Server)) TestInProcessPluginSpec {
+	return TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              id,
 			DisplayName:     "Contract " + id,
 			Version:         "1.0.0",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: mode},
 			Providers:       withProviders,
@@ -65,7 +65,7 @@ func TestLifecycleContract_StartupAndDriftProviderZeroDeadlock(t *testing.T) {
 	provReg := providers.NewRegistry(nil)
 	rt.BindProviderRegistry(provReg)
 
-	const pid = "plume.contract-startup-provider"
+	const pid = "com.test.contract-startup-provider"
 	listCalled := make(chan struct{}, 4)
 	spec := makeContractPluginSpec(pid, pluginapi.ActivationOnStartup, true, func(_ context.Context, srv *pluginsdk.Server) {
 		_ = srv.OnProvider(pluginsdk.ProviderHandlers{
@@ -124,7 +124,7 @@ func TestLifecycleContract_ReentrantCallbacksZeroSelfLock(t *testing.T) {
 	defer cancel()
 
 	rt := newLifecycleTestRuntime(t)
-	const pid = "plume.contract-reentrant"
+	const pid = "com.test.contract-reentrant"
 	spec := makeContractPluginSpec(pid, pluginapi.ActivationOnDemand, false, nil)
 	spec.Manifest.UISlots = []pluginapi.UISlotDecl{
 		{Kind: pluginapi.UISlotToolLine, ID: "ok-line", ToolLine: json.RawMessage(`{"tool":"demo_tool","verb":"Run demo"}`)},
@@ -132,7 +132,7 @@ func TestLifecycleContract_ReentrantCallbacksZeroSelfLock(t *testing.T) {
 		{Kind: pluginapi.UISlotSkin, ID: "ok-skin", Skin: json.RawMessage(`{"id":"demo-skin","name":"Demo","light":{"bg":"#FFFFFF","fg":"#111111"}}`)},
 		{Kind: pluginapi.UISlotReplyTransform, ID: "ok-rt", ReplyTransform: json.RawMessage(`{"id":"ok_rt","match":"foo","replace":"bar"}`)},
 	}
-	if err := rt.RegisterBuiltinContractPlugin(spec); err != nil {
+	if err := rt.RegisterTestInProcessPlugin(spec); err != nil {
 		t.Fatalf("register builtin: %v", err)
 	}
 
@@ -238,7 +238,7 @@ func TestLifecycleContract_RapidToggleGenerationFencing(t *testing.T) {
 	provReg := providers.NewRegistry(nil)
 	rt.BindProviderRegistry(provReg)
 
-	const pid = "plume.contract-toggle-provider"
+	const pid = "com.test.contract-toggle-provider"
 	var listSeq atomic.Int32
 	gen1Entered := make(chan struct{})
 	var gen1Once sync.Once
@@ -378,7 +378,7 @@ func TestLifecycleContract_ConcurrentCloseDrainsWorkersZeroLateCallbacks(t *test
 	provReg := providers.NewRegistry(nil)
 	rt.BindProviderRegistry(provReg)
 
-	const pid = "plume.contract-close-drain"
+	const pid = "com.test.contract-close-drain"
 	inFlightStarted := make(chan struct{})
 	var startedOnce sync.Once
 	var pluginExited atomic.Bool
@@ -491,7 +491,7 @@ func TestLifecycleContract_InitialRefreshPreservesUserDefaultModel(t *testing.T)
 		t.Fatal("InitialRefreshDone must start false before StartAsync completes")
 	}
 
-	const pid = "plume.contract-default-model"
+	const pid = "com.test.contract-default-model"
 	listEntered := make(chan struct{})
 	releaseList := make(chan struct{})
 	var enteredOnce sync.Once

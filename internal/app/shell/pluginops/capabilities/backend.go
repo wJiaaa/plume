@@ -13,9 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -55,10 +58,12 @@ type Backend struct {
 }
 
 var (
-	_ capext.SessionOps = (*Backend)(nil)
-	_ capext.PeerOps    = (*Backend)(nil)
-	_ capext.ModelOps   = (*Backend)(nil)
-	_ capext.ChangesOps = (*Backend)(nil)
+	_ capext.SessionOps           = (*Backend)(nil)
+	_ capext.PeerOps              = (*Backend)(nil)
+	_ capext.ModelOps             = (*Backend)(nil)
+	_ capext.ImageModelCatalogOps = (*Backend)(nil)
+	_ capext.WebSearchOps         = (*Backend)(nil)
+	_ capext.ChangesOps           = (*Backend)(nil)
 )
 
 // NewBackend 构造零窗口、零 *state.App 依赖的纯后端插件能力宿主。
@@ -87,15 +92,18 @@ func (b *Backend) BuildCapextDeps() capext.Deps {
 		return capext.Deps{}
 	}
 	deps := capext.Deps{
-		Store:      b.store,
-		DataDir:    b.dataDir,
-		SessionOps: b,
-		PeerOps:    b,
-		ListTools:  b.listTools,
-		ModelOps:   b,
-		MediaOps:   sessionops.PluginMediaStore{DataDir: b.dataDir, Store: b.store},
-		GitOps:     GitOps{},
-		ChangesOps: b,
+		Store:                b.store,
+		DataDir:              b.dataDir,
+		SessionOps:           b,
+		PeerOps:              b,
+		ListTools:            b.listTools,
+		ModelOps:             b,
+		ImageModelCatalogOps: b,
+		WebSearchOps:         b,
+		MediaOps:             sessionops.PluginMediaStore{DataDir: b.dataDir, Store: b.store},
+		GitOps:               GitOps{},
+		ChangesOps:           b,
+		GlobalPermission:     b.GlobalPermission,
 		AuditLog: func(entry capimpl.AuditEntry) {
 			log.Printf("plume: capext %s", capimpl.FormatAuditEntry(entry))
 		},
@@ -112,6 +120,11 @@ func (b *Backend) BuildCapextDeps() capext.Deps {
 		deps.Resources = b.rt.Agent.ResourceRouter()
 	}
 	return deps
+}
+
+// GlobalPermission 返回纯后端模式下的保守默认全局权限档位（桌面模式由 Desktop 覆盖以读取用户偏好）。
+func (*Backend) GlobalPermission(_ context.Context) (string, error) {
+	return string(agent.PermissionAsk), nil
 }
 
 // HostServices 返回纯后端模式的宿主服务集合（仅提供基于持久化消息记录的计划查询，请求打开面板时明确报错）。
@@ -240,6 +253,38 @@ func (b *Backend) CancelWakeup(_ context.Context, sid, wid string) error {
 		return fmt.Errorf("wakeup %q not found: %w", wid, os.ErrNotExist)
 	}
 	return nil
+}
+
+// Search 复用宿主 websearch.SearchEngine 执行受控脱敏网页搜索，不向插件暴露搜索供应商密钥。
+func (b *Backend) Search(ctx context.Context, req pluginapi.WebSearchRequest) (pluginapi.WebSearchResponse, error) {
+	if b == nil || b.rt == nil || b.rt.Ext == nil || b.rt.Ext.ExtBundle == nil || b.rt.Ext.ExtBundle.SearchEngine == nil {
+		return pluginapi.WebSearchResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "web search engine unavailable")
+	}
+	out, err := b.rt.Ext.ExtBundle.SearchEngine.SearchWithRequest(ctx, websearch.SearchRequest{
+		Query:      strings.TrimSpace(req.Query),
+		MaxResults: req.MaxResults,
+		Topic:      req.Topic,
+	})
+	if err != nil {
+		return pluginapi.WebSearchResponse{}, err
+	}
+	sources := make([]pluginapi.WebSearchSource, 0, len(out.Result.Sources))
+	for _, s := range out.Result.Sources {
+		sources = append(sources, pluginapi.WebSearchSource{
+			Title:       strings.TrimSpace(s.Title),
+			URL:         strings.TrimSpace(s.URL),
+			Snippet:     strings.TrimSpace(s.Snippet),
+			PublishedAt: strings.TrimSpace(s.PublishedAt),
+		})
+	}
+	return pluginapi.WebSearchResponse{
+		ProviderID: strings.TrimSpace(out.ProviderID),
+		Query:      strings.TrimSpace(out.Query),
+		Count:      len(sources),
+		Content:    strings.TrimSpace(out.Result.Content),
+		Sources:    sources,
+		Truncated:  out.Result.Truncated,
+	}, nil
 }
 
 func (b *Backend) listTools(ctx context.Context, sid string) ([]capext.ToolMetaSummary, error) {

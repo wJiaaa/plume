@@ -136,6 +136,9 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 			return gErr == nil && sum.IsolatedContext
 		}
 	}
+	bundle.IsPluginToolsPinned = func(pluginID string) bool {
+		return s.RT.Config().IsPluginToolsPinned(pluginID)
+	}
 	s.RT.Ext.ExtBundle = bundle
 
 	if reg != nil {

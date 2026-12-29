@@ -179,18 +179,24 @@ func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *t
 		SessionList: NewSessionListState(),
 	}
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
-	a.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
-		ID:       "task-1",
-		ParentID: "parent-2",
-		ChildID:  "sub-agent-2",
-		Status:   delivery.ChildTaskRunning,
-	})
+	if err := a.RT.Collab.Tasks().Upsert(delivery.TaskRecord{
+		ID:              "task-1",
+		ParentSessionID: "parent-2",
+		ChildSessionID:  "sub-agent-2",
+		State:           delivery.TaskRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	if !HasRunningSessionOrSubsessions(a, "parent-1") {
 		t.Fatal("主会话空闲但隐藏侧边聊天子会话在跑时应判定为运行中")
 	}
 	if !HasRunningSessionOrSubsessions(a, "parent-2") {
 		t.Fatal("主会话空闲但存在活跃子 Agent 任务时应判定为运行中")
+	}
+
+	if _, ok := a.RT.Collab.Tasks().Cancel("task-1", delivery.TaskStopAborted); !ok || HasRunningSessionOrSubsessions(a, "parent-2") {
+		t.Fatal("托管任务停止后应解除移动限制")
 	}
 
 	// 验证会话菜单中「项目」项因隐藏子会话在跑而被禁用。

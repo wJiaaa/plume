@@ -128,21 +128,33 @@ type ModelOps interface {
 	GenerateImage(ctx context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error)
 }
 
-// ModelCompleteRequest 描述插件通过宿主模型管线发起的一次文本补全请求。
-type ModelCompleteRequest struct {
-	Model       string        `json:"model,omitempty"`
-	System      string        `json:"system,omitempty"`
-	Messages    []llm.Message `json:"messages"`
-	MaxTokens   int           `json:"maxTokens,omitempty"`
-	Temperature *float64      `json:"temperature,omitempty"`
+// ImageModelCatalogOps 抽象宿主侧只读生图模型目录与当前生效默认生图模型查询（与对话模型目录严格隔离）。
+type ImageModelCatalogOps interface {
+	ListImageModels(ctx context.Context) (any, error)
+	DefaultImageModel(ctx context.Context) (string, error)
 }
 
-// ModelCompleteResponse 返回脱敏后的模型补全文本与用量计数。
+// ModelCompleteRequest 描述插件通过宿主模型管线发起的一次补全请求（支持多模态图片与可选结构化 JSON 输出）。
+type ModelCompleteRequest struct {
+	Model          string                         `json:"model,omitempty"`
+	System         string                         `json:"system,omitempty"`
+	Messages       []llm.Message                  `json:"messages"`
+	MaxTokens      int                            `json:"maxTokens,omitempty"`
+	ResponseFormat *pluginapi.ModelResponseFormat `json:"responseFormat,omitempty"`
+}
+
+// ModelCompleteResponse 返回脱敏后的模型补全文本、可选校验后的 JSON 载荷与用量计数。
 type ModelCompleteResponse struct {
-	Text         string `json:"text"`
-	Model        string `json:"model,omitempty"`
-	InputTokens  int    `json:"inputTokens,omitempty"`
-	OutputTokens int    `json:"outputTokens,omitempty"`
+	Text         string          `json:"text"`
+	JSON         json.RawMessage `json:"json,omitempty"`
+	Model        string          `json:"model,omitempty"`
+	InputTokens  int             `json:"inputTokens,omitempty"`
+	OutputTokens int             `json:"outputTokens,omitempty"`
+}
+
+// WebSearchOps 抽象宿主侧受控网页搜索能力（复用 websearch.SearchEngine，绝不向插件暴露搜索 API Key）。
+type WebSearchOps interface {
+	Search(ctx context.Context, req pluginapi.WebSearchRequest) (pluginapi.WebSearchResponse, error)
 }
 
 // ToolMetaSummary 描述 tools.list 能力返回的单条会话可用工具只读元数据。
@@ -189,6 +201,8 @@ type Deps struct {
 	StewardOps              StewardOps
 	ModelOps                ModelOps
 	DefaultModelOps         DefaultModelOps
+	ImageModelCatalogOps    ImageModelCatalogOps
+	WebSearchOps            WebSearchOps
 	MediaOps                media.MediaOps
 	Resources               *resources.Router
 	ResourceBridge          ResourceBridge
@@ -208,7 +222,8 @@ type Deps struct {
 	TaskLedger              *delivery.TaskLedger
 	SpawnedReports          *delivery.SpawnedReportTracker
 	CollabSubsessionOps     subsessions.CollabSubsessionOps
-	ParentQueueOps          ParentQueueOps
+	PeerSessionOps          PeerSessionOps
+	GlobalPermission        func(ctx context.Context) (string, error)
 	Appearance              *appearancehost.Deps
 }
 
@@ -222,6 +237,8 @@ func RegisterAll(r *capimpl.Router, deps Deps) {
 	registerPeerSessionHandlers(r, deps)
 	registerStewardHandlers(r, deps)
 	registerEngineListHandler(r, deps)
+	registerContextQueryHandlers(r, deps)
+	registerReadonlyExtHandlers(r, deps)
 	registerModelMediaExtHandlers(r, deps)
 	registerProviderDefaultModelHandler(r, deps)
 	registerDesktopHandlers(r, deps)

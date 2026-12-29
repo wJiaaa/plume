@@ -15,17 +15,55 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+const (
+	popoverSlotTrigger = "trigger"
+	popoverSlotBody    = "body"
+)
+
+// popoverSlotRouter 在单个 TSX 表面内同步路由 <PlumePopoverSlot name="trigger"|"body">，
+// 实例归属单表面且仅在 UI 主线程访问，零包级全局可变状态。
+type popoverSlotRouter struct {
+	active string
+}
+
+func (pr *popoverSlotRouter) withTarget(target string, fn func()) {
+	if pr == nil {
+		fn()
+		return
+	}
+	prev := pr.active
+	pr.active = target
+	defer func() { pr.active = prev }()
+	fn()
+}
+
 type plumePopoverProps struct {
-	Key       string       `json:"key,omitempty"`
-	Open      bool         `json:"open,omitempty"`
-	Label     string       `json:"label,omitempty"`
-	Placement string       `json:"placement,omitempty"`
-	Align     string       `json:"align,omitempty"`
-	Width     float64      `json:"width,omitempty"`
-	MaxHeight float64      `json:"maxHeight,omitempty"`
-	Items     string       `json:"items,omitempty"`
-	OnClose   func()       `json:"onClose,omitempty"`
-	OnSelect  func(string) `json:"onSelect,omitempty"`
+	Key        string       `json:"key,omitempty"`
+	Open       bool         `json:"open,omitempty"`
+	Label      string       `json:"label,omitempty"`
+	Placement  string       `json:"placement,omitempty"`
+	Align      string       `json:"align,omitempty"`
+	Width      float64      `json:"width,omitempty"`
+	MaxHeight  float64      `json:"maxHeight,omitempty"`
+	Items      string       `json:"items,omitempty"`
+	CustomBody bool         `json:"customBody,omitempty"`
+	OnClose    func()       `json:"onClose,omitempty"`
+	OnSelect   func(string) `json:"onSelect,omitempty"`
+}
+
+type plumePopoverSlotProps struct {
+	Name string `json:"name"`
+}
+
+func mountPlumePopoverSlot(p tsx.Props, h Hooks) {
+	if h.isClosed() {
+		return
+	}
+	want := strings.ToLower(strings.TrimSpace(p.String("name")))
+	if h.popoverSlots == nil || h.popoverSlots.active == "" || want != h.popoverSlots.active {
+		return
+	}
+	p.MountChildren()
 }
 
 type plumePopoverItem struct {
@@ -107,11 +145,16 @@ func mountPlumePopover(p tsx.Props, h Hooks) {
 	}
 	onClose := p.Callback("onClose")
 	onSelect := p.Callback("onSelect")
+	customBody := p.Bool("customBody", false)
 
 	// 锚点包装盒默认 NoShrink(true)，防止与 Flex 弹性输入框同行排布时被压缩变形。
 	wrap := ui.Box().Key(key).Style(s.NoShrink(true))
 	p.ApplyStyle(wrap)
 	wrap.Children(func() {
+		if customBody {
+			h.popoverSlots.withTarget(popoverSlotTrigger, p.MountChildren)
+			return
+		}
 		p.MountChildren()
 	})
 
@@ -135,6 +178,10 @@ func mountPlumePopover(p tsx.Props, h Hooks) {
 			ui.OnCleanup(func() {
 				h.leaveOverlay()
 			})
+			if customBody {
+				h.popoverSlots.withTarget(popoverSlotBody, p.MountChildren)
+				return
+			}
 			// 在 Body 内局部响应 items 变化，确保 keepOpen 勾选项切态时浮层不闪退且不重复触发 enterOverlay。
 			ui.DynamicOn(itemsFn, func(raw string) {
 				renderPopoverItems(key, raw, h, onClose, onSelect)
@@ -143,7 +190,7 @@ func mountPlumePopover(p tsx.Props, h Hooks) {
 	}
 	if onClose != nil {
 		spec.OnClose = func() {
-			h.markTrustedInput()
+			// 浮层关闭可由失焦、外部点击或切页被动触发，严禁借 OnClose 授予瞬态受信任手势。
 			onClose()
 		}
 	}

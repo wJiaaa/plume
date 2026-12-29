@@ -11,8 +11,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
+
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -47,11 +49,7 @@ func (t *Controller) StartTurn(view *state.SessionView, text string, images []ll
 func (t *Controller) rejectIfUndoing() bool {
 	a := t.App
 	if fc := a.AgentRuntime.Workflow.FileChanges; fc != nil && fc.Lock.IsUndoing() {
-		reason := "正在退回文件变更，请稍候完成后再试"
-		if strings.HasPrefix(strings.ToLower(locales.AppToastJump()), "jump") {
-			reason = "Reverting file changes, please wait and try again"
-		}
-		a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(reason), Type: "error"})
+		a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(locales.FileUndoInProgressReason()), Type: "error"})
 		return true
 	}
 	return false
@@ -68,16 +66,31 @@ func (t *Controller) startTurnCore(
 	launchMeta turnLaunchMeta,
 	fileRefs ...llm.FileAttachment,
 ) bool {
+	_, ok := t.startTurnWithID(view, text, images, isContinue, model, cause, deliveryMeta, launchMeta, fileRefs...)
+	return ok
+}
+
+func (t *Controller) startTurnWithID(
+	view *state.SessionView,
+	text string,
+	images []llm.Content,
+	isContinue bool,
+	model state.ComposerModel,
+	cause delivery.TurnCause,
+	deliveryMeta *session.RecordDeliveryMeta,
+	launchMeta turnLaunchMeta,
+	fileRefs ...llm.FileAttachment,
+) (string, bool) {
 	a := t.App
 	if view == nil || view.Disposed || a.SessionList.PendingDeletes[view.Id] {
-		return false
+		return "", false
 	}
 	if t.rejectIfUndoing() {
-		return false
+		return "", false
 	}
 	// 只有通过启动守卫且写队列受理了出队操作，才能开始消费该消息。
 	if launchMeta.queueItemID != "" && !t.RemoveQueueItemDB(view.Id, launchMeta.queueItemID) {
-		return false
+		return "", false
 	}
 	if view.Id != "" && a.RT != nil && a.RT.Agent != nil {
 		// 主线程入口即刻抢占取消在途空闲压缩，封死创建后台协程前的竞态窗口。
@@ -110,7 +123,7 @@ func (t *Controller) startTurnCore(
 	snap.rt.Spawn(func() {
 		t.runTurnInBackground(ctx, snap)
 	})
-	return true
+	return snap.turnID, true
 }
 
 func (t *Controller) appendTurnMessagesOnUI(
@@ -300,9 +313,10 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	)
 	promptCfg.ReadOnly = snap.planModeSnap
 	promptCfg.Control = snap.controlSnap
-	// 拍档自己的文件夹不算 Plume 数据目录：并入临时目录，任何档位下写它都不拦不问。
-	botsHome := state.BotsHomeRoot(snap.scopeSnap.DataDir)
-	sessionops.PopulateLineageScratchDirs(snap.rt.Data.ScratchMgr, store, snap.sessionsSnap, &snap.scopeSnap, sessionID, promptCfg.ScratchDir, botsHome)
+	// 严禁把插件数据目录全局注入所有会话：仅当目标会话显式归属某插件时，才将该插件受控工作子目录纳入该会话免审批目录。
+	sessionOwner := resolveTurnSessionOwner(ctx, store, sessionID, snap.ownerSnap)
+	extraScratch := append([]string{promptCfg.ScratchDir}, resolveOwnedPluginScratchDirs(snap.scopeSnap.DataDir, sessionOwner)...)
+	sessionops.PopulateLineageScratchDirs(snap.rt.Data.ScratchMgr, store, snap.sessionsSnap, &snap.scopeSnap, sessionID, extraScratch...)
 	snap.streamOpts.RetrySource = retrySrc
 	snap.UpdateAndNotify(func() {
 		t.trackLivePermission(sessionID, snap.livePerm)
@@ -397,4 +411,31 @@ func (t *Controller) NotifyQueueChanged() {
 	if t.App.RT != nil && t.App.RT.HasDispatch() {
 		t.App.RT.Dispatch(func() {})
 	}
+}
+
+func resolveTurnSessionOwner(ctx context.Context, store *session.Store, sessionID, ownerSnap string) string {
+	if owner := strings.TrimSpace(ownerSnap); owner != "" {
+		return owner
+	}
+	if store == nil || strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	if sum, err := store.Get(ctx, strings.TrimSpace(sessionID)); err == nil {
+		return strings.TrimSpace(sum.Owner)
+	}
+	return ""
+}
+
+// resolveOwnedPluginScratchDirs 仅在目标会话显式归属某合法插件时返回其受控工作子目录，
+// 绝不把其他插件数据目录或插件根目录放行给非归属会话。
+func resolveOwnedPluginScratchDirs(dataDir, owner string) []string {
+	cleanDataDir := strings.TrimSpace(dataDir)
+	cleanOwner := strings.TrimSpace(owner)
+	if cleanDataDir == "" || cleanOwner == "" {
+		return nil
+	}
+	if workDir, err := pluginapi.PluginWorkDir(cleanDataDir, cleanOwner); err == nil && workDir != "" {
+		return []string{workDir}
+	}
+	return nil
 }

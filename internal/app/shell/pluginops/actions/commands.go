@@ -244,9 +244,9 @@ func (c *Commands) listCommands() []extproviders.CommandEntry {
 	return pluginRT.CommandHub().ListCached()
 }
 
-func (c *Commands) filterCommands(prefix, sessionID string) (out []commands.Entry) {
+func (c *Commands) filterCommands(prefix, _ string) (out []commands.Entry) {
 	for _, e := range c.listCommands() {
-		if e.Prefix != prefix || !commandAvailableForSession(e, sessionID) {
+		if e.Prefix != prefix {
 			continue
 		}
 		out = append(out, commands.Entry{
@@ -309,16 +309,9 @@ func (c *Commands) CmdKEntries(sessionID string) (out []stateplugins.PluginCmdKE
 		}
 	}
 	for _, e := range c.listCommands() {
-		if !commandAvailableForSession(e, sessionID) {
-			continue
-		}
 		item := e
 		out = append(out, buildExternalCmdKEntry(item, names[item.PluginID], iconNames[item.PluginID], func() {
 			sid := cmp.Or(strings.TrimSpace(sessionID), c.host.activeSessionIDOnUI())
-			if reason := commandUnavailableReason(item, sid); reason != "" {
-				c.host.pushToastOnUI(ui.Toast{Title: reason, Type: "info"})
-				return
-			}
 			c.executeExternalCommand(sid, item, "")
 		}))
 	}
@@ -326,7 +319,6 @@ func (c *Commands) CmdKEntries(sessionID string) (out []stateplugins.PluginCmdKE
 }
 
 // ExecuteSlashCommand 匹配并异步执行指定外部插件斜杠（/）命令（须在 UI 主线程调用）。
-// 若命令依赖活跃会话但当前无会话，则推送温和提示并返回 CommandExecBlocked，由调用方保留草稿且不回退普通消息发送。
 func (c *Commands) ExecuteSlashCommand(sessionID, name, args string) stateplugins.CommandExecOutcome {
 	return c.matchAndExecute(sessionID, "/", name, args)
 }
@@ -345,10 +337,6 @@ func (c *Commands) matchAndExecute(sessionID, prefix, name, args string) statepl
 	for _, e := range c.listCommands() {
 		if strings.EqualFold(e.FullName(), raw) || (e.Prefix == prefix && strings.EqualFold(e.Name, clean)) {
 			sid := cmp.Or(strings.TrimSpace(sessionID), c.host.activeSessionIDOnUI())
-			if reason := commandUnavailableReason(e, sid); reason != "" {
-				c.host.pushToastOnUI(ui.Toast{Title: reason, Type: "info"})
-				return stateplugins.CommandExecBlocked
-			}
 			if c.executeExternalCommand(sid, e, args) {
 				return stateplugins.CommandExecDispatched
 			}
@@ -466,15 +454,6 @@ func (c *Commands) applyExternalCommandPanel(pluginID string, payload map[string
 	slotID, _ := payload["panelSlotId"].(string)
 	slotID = strings.TrimSpace(slotID)
 	if slotID == "" {
-		return
-	}
-	if c.host.deps.HandleSubagentPanelToggle != nil && c.host.deps.HandleSubagentPanelToggle(pid, slotID, payload) {
-		return
-	}
-	if c.host.deps.HandleSideChatOpenPanel != nil && c.host.deps.HandleSideChatOpenPanel(pid, slotID, payload, map[string]any{}) {
-		return
-	}
-	if c.host.deps.HandleCollabSubsessionOpenPanel != nil && c.host.deps.HandleCollabSubsessionOpenPanel(pid, slotID, payload, map[string]any{}) {
 		return
 	}
 	if strings.ContainsAny(slotID, ": \t\r\n") {

@@ -72,24 +72,23 @@ func isSupportedPluginRequestOp(op pluginapi.Op) bool {
 	}
 }
 
-// isInteractiveCapabilityOp 判断入站反向请求是否属于长等待人工交互能力（approval.request / approval.ask_layer / human.request）。
-// 此类请求豁免单帧墙钟 timeoutMs 强杀，改为完全绑定活跃回合/工具上下文与插件连接生命周期。
-func isInteractiveCapabilityOp(op pluginapi.Op, raw json.RawMessage) bool {
-	if op != pluginapi.OpCapabilityRequest || len(raw) == 0 {
-		return false
+func inboundRequestContext(env pluginapi.Envelope) (context.Context, context.CancelFunc) {
+	timeout := env.TimeoutMs
+	if env.Op == pluginapi.OpCapabilityRequest {
+		var peek struct {
+			Capability pluginapi.Capability `json:"capability"`
+		}
+		if json.Unmarshal(env.Body, &peek) == nil {
+			switch peek.Capability {
+			case pluginapi.CapApprovalRequest, pluginapi.CapApprovalAskLayer, pluginapi.CapHumanRequest:
+				// 人工交互仅受回合、工具和连接生命周期约束。
+				return context.WithCancel(context.Background())
+			case pluginapi.CapModelComplete:
+				timeout = min(timeout, pluginapi.MaxModelCompleteTimeoutMs)
+			}
+		}
 	}
-	var peek struct {
-		Capability pluginapi.Capability `json:"capability"`
-	}
-	if err := json.Unmarshal(raw, &peek); err != nil {
-		return false
-	}
-	switch peek.Capability {
-	case pluginapi.CapApprovalRequest, pluginapi.CapApprovalAskLayer, pluginapi.CapHumanRequest:
-		return true
-	default:
-		return false
-	}
+	return context.WithTimeout(context.Background(), time.Duration(timeout)*time.Millisecond)
 }
 
 func (t *HostTransport) handlePluginRequest(env pluginapi.Envelope) error {
@@ -117,15 +116,7 @@ func (t *HostTransport) handlePluginRequest(env pluginapi.Envelope) error {
 		_ = t.sendPluginError(env.ID, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported plugin-to-host operation"))
 		return nil
 	}
-	var (
-		reqCtx context.Context
-		cancel context.CancelFunc
-	)
-	if isInteractiveCapabilityOp(env.Op, env.Body) {
-		reqCtx, cancel = context.WithCancel(context.Background())
-	} else {
-		reqCtx, cancel = context.WithTimeout(context.Background(), time.Duration(env.TimeoutMs)*time.Millisecond)
-	}
+	reqCtx, cancel := inboundRequestContext(env)
 	t.inboundCaps[env.ID] = cancel
 	t.mu.Unlock()
 

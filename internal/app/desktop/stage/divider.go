@@ -55,6 +55,7 @@ func (c *Controller) buildDividerHitZone(
 		c.drag.hasPointerY = true
 		hit.Repaint()
 	})
+	hit.DragAxis(s.Horizontal)
 	hit.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:

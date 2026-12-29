@@ -14,7 +14,7 @@ import (
 )
 
 func TestParseAndResolveSessionLinkGuards(t *testing.T) {
-	if id, ok := parseSessionLinkID("session://sess-abc_123:01"); !ok || id != "sess-abc_123:01" {
+	if id, ok := session.ParseSessionLinkID("session://sess-abc_123:01"); !ok || id != "sess-abc_123:01" {
 		t.Fatalf("合法 session:// 链接解析失败: id=%q ok=%v", id, ok)
 	}
 	for _, bad := range []string{
@@ -27,8 +27,8 @@ func TestParseAndResolveSessionLinkGuards(t *testing.T) {
 		"session://a#frag",
 		"session://has space",
 	} {
-		if id, ok := parseSessionLinkID(bad); ok {
-			t.Fatalf("非法目标 %q 不得通过 parseSessionLinkID，实际 id=%q", bad, id)
+		if id, ok := session.ParseSessionLinkID(bad); ok {
+			t.Fatalf("非法目标 %q 不得通过 session.ParseSessionLinkID，实际 id=%q", bad, id)
 		}
 	}
 
@@ -38,18 +38,28 @@ func TestParseAndResolveSessionLinkGuards(t *testing.T) {
 			{ID: "archived-1", Title: "旧任务", Archived: true},
 			{ID: "child-1", ParentSessionID: "top-1", Owner: "plume.subagents", Title: "私有子代理"},
 			{ID: "bot-1", Owner: "plume.bots", Title: "拍档小助手"},
+			{ID: "ext-orchestrator-1", Owner: "com.thirdparty.orchestrator", Title: "编排器会话"},
 			{ID: "other-standalone", Owner: "com.thirdparty.ext", Title: "三方独立会话"},
 		},
 	}
+	handlesOwned := func(owner string) bool {
+		return owner == "plume.bots" || owner == "com.thirdparty.orchestrator"
+	}
 
-	if title, canSplit, ok := resolveSessionLink(app, "top-1", "旧称"); !ok || title != "接口改造" || !canSplit {
+	if title, canSplit, ok := resolveSessionLink(app, "top-1", "旧称", handlesOwned); !ok || title != "接口改造" || !canSplit {
 		t.Fatalf("顶层会话解析不符: title=%q canSplit=%v ok=%v", title, canSplit, ok)
 	}
-	if title, canSplit, ok := resolveSessionLink(app, "bot-1", ""); !ok || title != "拍档小助手" || canSplit {
+	if title, canSplit, ok := resolveSessionLink(app, "bot-1", "", handlesOwned); !ok || title != "拍档小助手" || canSplit {
 		t.Fatalf("拍档独立会话应允许打开且禁分屏: title=%q canSplit=%v ok=%v", title, canSplit, ok)
 	}
+	if title, canSplit, ok := resolveSessionLink(app, "ext-orchestrator-1", "", handlesOwned); !ok || title != "编排器会话" || canSplit {
+		t.Fatalf("任意声明 handlesOwnedSessionLinks 的插件独立会话应通用路由且禁分屏: title=%q canSplit=%v ok=%v", title, canSplit, ok)
+	}
+	if _, _, ok := resolveSessionLink(app, "bot-1", "", func(string) bool { return false }); ok {
+		t.Fatal("插件停用或未声明 handlesOwnedSessionLinks 时，其独立会话不得解析为可点击链接")
+	}
 	for _, rejected := range []string{"archived-1", "child-1", "other-standalone", "missing-404"} {
-		if _, _, ok := resolveSessionLink(app, rejected, "fallback"); ok {
+		if _, _, ok := resolveSessionLink(app, rejected, "fallback", handlesOwned); ok {
 			t.Fatalf("归档/子会话/未知会话 %q 不得解析为可点击链接", rejected)
 		}
 	}

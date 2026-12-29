@@ -31,7 +31,7 @@ func TestPopoutBrowserHeaderNewWindowButtonAndInlineTabMoveContextMenu(t *testin
 		WindowID: state.PanelWindowID(3),
 		TabRef: statewf.PanelTabRef{
 			ID:    21,
-			Kind:  "ext:plume.browser:browser-panel",
+			Kind:  string(state.PanelBrowser),
 			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(3), SessionID: "sess-br"},
 		},
 		Win: &stubPanelPopoutWin{focused: true},
@@ -151,7 +151,7 @@ func TestPopoutMultipleBrowserWindowsStaggeredBounds(t *testing.T) {
 			DetachPanelTab: func(tabID int, winID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
 					ID:    tabID,
-					Kind:  "ext:plume.browser:browser-panel",
+					Kind:  string(state.PanelBrowser),
 					Owner: statewf.PanelOwnerKey{WindowID: winID, SessionID: "sess-stagger"},
 				}, true
 			},

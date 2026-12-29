@@ -3,7 +3,6 @@ package shell
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,13 +11,15 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/pluginui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
+	"plume/internal/infra/locales"
 )
 
 func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
@@ -154,35 +155,36 @@ func TestSideChatPanelCloseCheckAndConfirmNonBlockingAndDeletesChild(t *testing.
 	h.app.sessions.OpenSession(parentSum.ID)
 	h.settle()
 
-	h.app.actions.OpenPluginSlot("plume.side-chat", "side-chat")
-	var (
-		tabID       int
-		sideChildID string
-	)
-	h.applyUntil("plume.side-chat 面板挂载并创建侧聊子会话", func() bool {
-		h.tester.Frame()
-		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(prefs.CanonicalPanelKindSideChat) {
+	type createSideRes struct {
+		sum session.Summary
+		err error
+	}
+	createCh := make(chan createSideRes, 1)
+	go func() {
+		sum, err := h.app.collabSideChat.CreateSideChatSession(context.Background(), parentSum.ID, "")
+		createCh <- createSideRes{sum: sum, err: err}
+	}()
+	var created createSideRes
+	h.applyUntil("创建原生侧聊子会话", func() bool {
+		select {
+		case created = <-createCh:
+			return true
+		default:
 			return false
 		}
-		tabID = tab.ID
-		surfID := fmt.Sprintf("%s:%d", tab.Kind, tab.ID)
-		pid, gen, seq, _, active := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
-		if !active || pid != "plume.side-chat" || gen == "" || seq == 0 {
-			return false
-		}
-		list, err := h.store.ListChildren(context.Background(), parentSum.ID)
-		if err != nil {
-			return false
-		}
-		for _, s := range list {
-			if s.Owner == "plume.side-chat" {
-				sideChildID = s.ID
-				return true
-			}
-		}
-		return false
 	})
+	if created.err != nil {
+		t.Fatalf("创建侧聊子会话失败: %v", created.err)
+	}
+	sideChildID := created.sum.ID
+	tabID, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+		ParentSessionID: parentSum.ID,
+		SideSessionID:   sideChildID,
+	})
+	if !ok || tabID <= 0 {
+		t.Fatal("打开原生 side-chat 面板失败")
+	}
+	h.settle()
 
 	if err := h.store.Append(context.Background(), sideChildID, llm.Message{
 		Role:      llm.RoleUser,
@@ -199,14 +201,15 @@ func TestSideChatPanelCloseCheckAndConfirmNonBlockingAndDeletesChild(t *testing.
 	if closeElapsed >= 80*time.Millisecond {
 		t.Fatalf("关闭含消息侧聊标签阻塞 UI 主线程过久: %v (期望 < 80ms)", closeElapsed)
 	}
+	confirmLabel := locales.In("zh-Hans").SideChatCloseConfirmButton()
 	h.applyUntil("后台检查返回后弹出侧聊关闭确认弹窗", func() bool {
 		h.tester.Frame()
-		return h.tester.HasText("关闭侧边聊天？") && h.tester.HasText("关闭并删除")
+		return h.tester.HasText("关闭侧边聊天？") && h.tester.HasText(confirmLabel)
 	})
 
-	// 2. 点击「关闭并删除」：不得死锁 300ms，最终应关闭标签并真正删除 SQLite 侧聊子会话。
+	// 2. 点击关闭确认按钮：不得死锁 300ms，最终应关闭标签并真正删除 SQLite 侧聊子会话。
 	confirmStart := time.Now()
-	if err := h.tester.Click("关闭并删除"); err != nil {
+	if err := h.tester.Click(confirmLabel); err != nil {
 		t.Fatalf("点击侧聊关闭确认按钮失败: %v", err)
 	}
 	confirmElapsed := time.Since(confirmStart)

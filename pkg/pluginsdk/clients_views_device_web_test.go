@@ -1,5 +1,5 @@
-// clients_views_device_web_test.go 验证 WebPreviewClient（8 项动作）、WebBrowserClient（7 项动作）、
-// 长请求超时预算分配、空切片归一化、收发双向校验及 DispatchWebSurfaceRPC 全部 5 类 ui.rpc 分发路径。
+// clients_views_device_web_test.go 验证 WebPreviewClient（8 项动作）、WebBrowserClient（5 项自动化动作）、
+// 长请求超时预算分配、空切片归一化及收发双向校验。
 package pluginsdk_test
 
 import (
@@ -102,7 +102,7 @@ func TestWebPreviewAndBrowserClientsAllActionsAndValidation(t *testing.T) {
 			return pluginapi.ToolResult{}, err
 		}
 
-		// 覆盖全部 7 项 web.browser 动作。
+		// 覆盖全部 5 项 web.browser 自动化动作。
 		br := run.WebBrowser()
 		openResp, err := br.Open(ctx, pluginapi.WebBrowserOpenRequest{
 			URL: "https://example.com", FromAgent: true, Viewport: &pluginapi.BrowserViewportSpec{Preset: "desktop"},
@@ -123,16 +123,7 @@ func TestWebPreviewAndBrowserClientsAllActionsAndValidation(t *testing.T) {
 		}); err != nil {
 			return pluginapi.ToolResult{}, err
 		}
-		if _, err := br.Screenshot(ctx, pluginapi.WebBrowserScreenshotRequest{TabID: "tab-1"}); err != nil {
-			return pluginapi.ToolResult{}, err
-		}
-		stResp, err := br.Settings(ctx, pluginapi.WebBrowserSettingsRequest{Op: "get"})
-		if err != nil || stResp.Settings.ChromeProfiles == nil {
-			t.Fatalf("Settings failed or nil slices: %+v err=%v", stResp, err)
-		}
-		if _, err := run.Host.WebBrowser().WithSession("sess-2").LinkRoute(ctx, pluginapi.WebBrowserLinkRouteRequest{
-			URL: "https://example.com",
-		}); err != nil {
+		if _, err := run.Host.WebBrowser().WithSession("sess-2").Screenshot(ctx, pluginapi.WebBrowserScreenshotRequest{TabID: "tab-1"}); err != nil {
 			return pluginapi.ToolResult{}, err
 		}
 
@@ -208,14 +199,6 @@ func TestWebPreviewAndBrowserClientsAllActionsAndValidation(t *testing.T) {
 					TabID: "tab-1", MediaRef: "media://sess-1/shot.png", Width: 1280, Height: 800,
 				})
 				return pluginapi.CapabilityResult{Data: b}, nil
-			case pluginapi.WebBrowserActionSettings:
-				b, _ := json.Marshal(pluginapi.WebBrowserSettingsResponse{
-					Settings: pluginapi.BrowserSettingsView{DefaultOpenLinks: true, SearchEngine: "bing"},
-				})
-				return pluginapi.CapabilityResult{Data: b}, nil
-			case pluginapi.WebBrowserActionLinkRoute:
-				b, _ := json.Marshal(pluginapi.WebBrowserLinkRouteResponse{Route: "in_app", Scheme: "https", Handled: true})
-				return pluginapi.CapabilityResult{Data: b}, nil
 			default:
 				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unexpected browser action")
 			}
@@ -228,8 +211,8 @@ func TestWebPreviewAndBrowserClientsAllActionsAndValidation(t *testing.T) {
 	if len(seenPreview) != 8 {
 		t.Fatalf("expected 8 web.preview calls, got %d: %v", len(seenPreview), seenPreview)
 	}
-	if len(seenBrowser) != 8 {
-		t.Fatalf("expected 8 web.browser calls (7 actions + 1 bad resp), got %d: %v", len(seenBrowser), seenBrowser)
+	if len(seenBrowser) != 6 {
+		t.Fatalf("expected 6 web.browser calls (5 actions + 1 bad resp), got %d: %v", len(seenBrowser), seenBrowser)
 	}
 	if seenCreateSess != "sess-1" {
 		t.Fatalf("expected ToolRun.WebPreview().Create to auto-fill sessionId=sess-1, got %q", seenCreateSess)
@@ -259,9 +242,6 @@ func TestWebCapabilityTimeoutBudgets(t *testing.T) {
 			return pluginapi.ToolResult{}, err
 		}
 		if _, err := run.WebBrowser().Screenshot(noDeadline, pluginapi.WebBrowserScreenshotRequest{TabID: "tab-1"}); err != nil {
-			return pluginapi.ToolResult{}, err
-		}
-		if _, err := run.WebBrowser().Settings(noDeadline, pluginapi.WebBrowserSettingsRequest{Op: "sync_chrome"}); err != nil {
 			return pluginapi.ToolResult{}, err
 		}
 		return pluginapi.ToolResult{Content: "done"}, nil
@@ -318,7 +298,6 @@ func TestWebCapabilityTimeoutBudgets(t *testing.T) {
 	openRaw, _ := json.Marshal(pluginapi.WebBrowserOpenResponse{Tab: sampleBrowserTab()})
 	actRaw, _ := json.Marshal(pluginapi.WebBrowserActResponse{TabID: "tab-1", OK: true})
 	shotRaw, _ := json.Marshal(pluginapi.WebBrowserScreenshotResponse{TabID: "tab-1", MediaRef: "media://sess-1/s.png", Width: 100, Height: 100})
-	setRaw, _ := json.Marshal(pluginapi.WebBrowserSettingsResponse{Settings: pluginapi.BrowserSettingsView{SearchEngine: "bing"}})
 
 	expectations := []struct {
 		cap       pluginapi.Capability
@@ -333,7 +312,6 @@ func TestWebCapabilityTimeoutBudgets(t *testing.T) {
 		{pluginapi.CapBrowser, pluginapi.WebBrowserActionOpen, pluginapi.MaxTimeoutMs, json.RawMessage(`{"data":` + string(openRaw) + `}`)},
 		{pluginapi.CapBrowser, pluginapi.WebBrowserActionAct, pluginapi.MaxTimeoutMs, json.RawMessage(`{"data":` + string(actRaw) + `}`)},
 		{pluginapi.CapBrowser, pluginapi.WebBrowserActionScreenshot, 60000, json.RawMessage(`{"data":` + string(shotRaw) + `}`)},
-		{pluginapi.CapBrowser, pluginapi.WebBrowserActionSettings, 60000, json.RawMessage(`{"data":` + string(setRaw) + `}`)},
 	}
 	for _, exp := range expectations {
 		env := readEnv()
@@ -348,95 +326,5 @@ func TestWebCapabilityTimeoutBudgets(t *testing.T) {
 	}
 	if toolResp := readEnv(); toolResp.ID != "h:2" || toolResp.OK == nil || !*toolResp.OK {
 		t.Fatalf("expected tool response ok, got %+v", toolResp)
-	}
-}
-
-func TestDispatchWebSurfaceRPCAllMethods(t *testing.T) {
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.webview", Version: "1.0.0"})
-	handlers := pluginsdk.WebSurfaceRPCHandlers{
-		State: func(_ context.Context, req pluginapi.WebSurfaceStateRequest, _ *pluginsdk.Host) (pluginapi.WebSurfaceStateResponse, error) {
-			if req.ResourceID == "bad-resp" {
-				return pluginapi.WebSurfaceStateResponse{Mode: "invalid-mode"}, nil
-			}
-			// 刻意返回 nil 切片，验证分发器统一归一化。
-			return pluginapi.WebSurfaceStateResponse{
-				Mode:     "browser",
-				MountSeq: req.MountSeq,
-			}, nil
-		},
-		Action: func(_ context.Context, req pluginapi.WebSurfaceActionRequest, _ *pluginsdk.Host) (pluginapi.WebSurfaceActionResponse, error) {
-			return pluginapi.WebSurfaceActionResponse{OK: true, Message: req.ActionID, Refresh: true}, nil
-		},
-		SyncMount: func(_ context.Context, req pluginapi.WebSurfaceSyncMountRequest, _ *pluginsdk.Host) (pluginapi.WebSurfaceSyncMountResponse, error) {
-			return pluginapi.WebSurfaceSyncMountResponse{OK: true, MountSeq: req.MountSeq + 1, ResourceID: req.ResourceID}, nil
-		},
-		Tweaks: func(_ context.Context, req pluginapi.WebSurfaceTweaksRequest, _ *pluginsdk.Host) (pluginapi.WebSurfaceActionResponse, error) {
-			return pluginapi.WebSurfaceActionResponse{OK: true, ActiveID: req.ResourceID}, nil
-		},
-		// 刻意不注册 Navigate 以验证返回 CodeUnsupported。
-	}
-
-	if err := srv.OnUIRPC(func(ctx context.Context, req pluginapi.UIRPCRequest, host *pluginsdk.Host) (pluginapi.UIRPCResponse, error) {
-		if resp, handled, err := pluginsdk.DispatchWebSurfaceRPC(ctx, req, host, handlers); handled {
-			return resp, err
-		}
-		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"fallback":true}`)}, nil
-	}); err != nil {
-		t.Fatalf("OnUIRPC: %v", err)
-	}
-
-	h := plugintest.New(t, srv, plugintest.WithSessionID("sess-1"))
-
-	stateResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "ws", Method: pluginapi.WebSurfaceRPCState, Args: json.RawMessage(`{"mountSeq":3}`),
-	})
-	if err != nil {
-		t.Fatalf("web_surface.state failed: %v", err)
-	}
-	var gotState pluginapi.WebSurfaceStateResponse
-	if err := json.Unmarshal(stateResp.Result, &gotState); err != nil ||
-		gotState.Artifacts == nil || gotState.Tabs == nil || gotState.Approvals == nil {
-		t.Fatalf("expected non-nil normalized slices in state, raw=%s err=%v", string(stateResp.Result), err)
-	}
-
-	for _, tc := range []struct {
-		method string
-		args   string
-	}{
-		{pluginapi.WebSurfaceRPCAction, `{"actionId":"reload","resourceId":"tab-1","mountSeq":3}`},
-		{pluginapi.WebSurfaceRPCSyncMount, `{"resourceId":"tab-1","mountSeq":3,"popout":true,"width":800,"height":600}`},
-		{pluginapi.WebSurfaceRPCTweaks, `{"resourceId":"snap-1","mountSeq":3,"values":{"speed":2},"send":true}`},
-	} {
-		if _, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-			SurfaceID: "ws", Method: tc.method, Args: json.RawMessage(tc.args),
-		}); err != nil {
-			t.Fatalf("%s failed: %v", tc.method, err)
-		}
-	}
-
-	// 反例：未注册方法、未知字段、非法参数、非法返回值、未命中穿透。
-	_, err = h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "ws", Method: pluginapi.WebSurfaceRPCNavigate, Args: json.RawMessage(`{"op":"reload"}`),
-	})
-	assertPluginErrCode(t, err, pluginapi.CodeUnsupported)
-
-	_, err = h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "ws", Method: pluginapi.WebSurfaceRPCState, Args: json.RawMessage(`{"unknown":1}`),
-	})
-	assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument)
-
-	_, err = h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "ws", Method: pluginapi.WebSurfaceRPCTweaks, Args: json.RawMessage(`{"resourceId":"BAD_ID"}`),
-	})
-	assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument)
-
-	_, err = h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "ws", Method: pluginapi.WebSurfaceRPCState, Args: json.RawMessage(`{"resourceId":"bad-resp"}`),
-	})
-	assertPluginErrCode(t, err, pluginapi.CodeInvalidResult)
-
-	fallback, err := h.CallUIRPC(pluginapi.UIRPCRequest{SurfaceID: "ws", Method: "custom.web_echo"})
-	if err != nil || string(fallback.Result) != `{"fallback":true}` {
-		t.Fatalf("expected fallthrough to custom handler, got raw=%s err=%v", string(fallback.Result), err)
 	}
 }

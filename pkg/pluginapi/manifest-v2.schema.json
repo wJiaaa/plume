@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:plume:pluginapi:v2:manifest",
-  "title": "Plume plugin manifest 2.13",
+  "title": "Plume plugin manifest 2.15",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -36,8 +36,8 @@
       "required": ["major", "minMinor", "maxMinor"],
       "properties": {
         "major": { "const": 2 },
-        "minMinor": { "type": "integer", "minimum": 13, "maximum": 65535 },
-        "maxMinor": { "type": "integer", "minimum": 13, "maximum": 65535 }
+        "minMinor": { "type": "integer", "minimum": 14, "maximum": 65535 },
+        "maxMinor": { "type": "integer", "minimum": 14, "maximum": 65535 }
       }
     },
     "runtime": { "const": "native-bin" },
@@ -399,11 +399,13 @@
             "workspace.read", "workspace.write", "workspace.file_read_lock", "workspace.file_commit", "workspace.git",
             "scratch.write", "artifact.spill", "changes.include", "changes.manage",
             "process.exec", "process.escalate", "process.stdio",
-            "bgjobs.track", "wakeups.schedule", "delivery.send", "parent.enqueue",
+            "bgjobs.track", "wakeups.schedule", "delivery.send",
+            "projects.list", "models.list", "permissions.read",
             "settings.read", "settings.write", "store.read", "store.write", "session_store.read", "session_store.write",
             "secrets.seal", "secrets.unseal",
             "sessions.read", "sessions.write", "sessions.subsession", "sessions.peer", "session.observe.all", "session.manage",
             "model.complete", "model.image",
+            "documents.extract", "usage.read", "web.search",
             "media.rw", "resources.register", "net.fetch", "system.trash",
             "ui.publish", "ui.host_action", "ui.notifications", "engine.list",
             "appearance.read", "appearance.write",
@@ -441,13 +443,13 @@
         "kind": {
           "enum": [
             "page", "panel", "settings", "tool_card", "request_card",
-            "code_block", "document_viewer", "agent_delivery", "conversation_card",
+            "code_block", "document_viewer", "conversation_card",
             "composer_item", "composer_chip", "composer_above", "session_toolbar",
             "turn_footer", "reply_action", "environment_section", "session_mark",
             "welcome_line", "composer_hint", "session_menu_item",
-            "queue_action", "quote_action", "mentions", "tool_line", "skin",
+            "quote_action", "mentions", "tool_line", "skin",
             "reply_transform", "link_opener", "terminal_opener", "terminal_runner",
-            "native_settings", "general_settings", "rail_meter", "page_sidebar", "start_pane_item",
+            "native_settings", "rail_meter", "page_sidebar", "page_header", "start_pane_item",
             "sidebar_footer_item", "home_backdrop", "modal"
           ]
         },
@@ -479,6 +481,7 @@
         "order": { "type": "integer", "minimum": -10000, "maximum": 10000 },
         "multiInstance": { "type": "boolean" },
         "toolbar": { "type": "boolean" },
+        "handlesOwnedSessionLinks": { "type": "boolean" },
         "navPlacement": { "enum": ["any", "top_bar", "shortcut_list"] },
         "defaultNavSlot": { "enum": ["top_bar", "shortcut_list"] },
         "settingsNavGroup": { "enum": ["basic", "agent", "vcs", "data", "about"] },

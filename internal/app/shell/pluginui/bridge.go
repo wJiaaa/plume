@@ -264,7 +264,7 @@ func mapBridgeError(err error) (int, *pluginapi.Error) {
 }
 
 func isValidPluginID(s string) bool {
-	return (pluginapi.Identity{ID: s, Version: "1.0.0", API: pluginapi.V2_13Range}).Validate() == nil
+	return (pluginapi.Identity{ID: s, Version: "1.0.0", API: pluginapi.V2_15Range}).Validate() == nil
 }
 
 func isValidSurfaceID(s string) bool {
@@ -502,15 +502,8 @@ func (m *Manager) consumePluginGesture(pluginID, instanceGeneration, token strin
 			return false
 		}
 		if rec.mountSeq > 0 {
-			if rec.tsxSurface {
-				if !tsxActive || tsxPID != pluginID || tsxSeq != rec.mountSeq {
-					return false
-				}
-			} else {
-				inst := m.st.nativeInstances[rec.surfaceID]
-				if inst == nil || inst.pluginID != pluginID || inst.mountSeq != rec.mountSeq {
-					return false
-				}
+			if !rec.tsxSurface || !tsxActive || tsxPID != pluginID || tsxSeq != rec.mountSeq {
+				return false
 			}
 		}
 	}

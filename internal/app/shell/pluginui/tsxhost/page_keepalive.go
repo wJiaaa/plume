@@ -337,6 +337,10 @@ func (c *Controller) SetSurfaceVisible(surfaceID string, visible bool) {
 	if !ok || rec == nil || rec.closed.Load() || rec.surfaceVisible == nil {
 		return
 	}
+	if !visible {
+		// 常驻独立页转入隐藏态时自动清零其声明的右侧面板作用域，避免与主对话或其他页面串台。
+		rec.clearPanelScope(&c.host, false)
+	}
 	if rec.surfaceVisible.Peek() != visible {
 		rec.surfaceVisible.Set(visible)
 	}

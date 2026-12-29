@@ -325,11 +325,6 @@ func buildHubMCPConnectors(
 		invalidateHub()
 		return err
 	}
-	ops.OnToggleTrustReadOnly = func(serverID string, trust bool) error {
-		err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.TrustReadOnly = trust })
-		invalidateHub()
-		return err
-	}
 	ops.OnToggleToolAlwaysAllow = func(_ string, subject string, allow bool) error {
 		if allow && s.IsStewardActiveNow() {
 			return errors.New("插件代管会话期间禁止新增永久允许授权")
@@ -399,6 +394,7 @@ func hubHasModalOpen(st *stateext.HubState) bool {
 	}
 	return st.TrashTarget != nil || st.SkillEditor.Open || st.ServerEditor.Open ||
 		st.DeleteServerTarget != nil || st.LocalUpload.Open ||
+		strings.TrimSpace(st.ToolsModalServerID) != "" ||
 		st.StewardConfirmPluginID != "" || st.ExternalMCPConfirmPluginID != ""
 }
 

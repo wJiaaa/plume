@@ -192,8 +192,8 @@ func (a *view) popoutPanelTab(tabID int) {
 			})
 			return
 		}
-		if strings.HasPrefix(pw.TabRef.Kind, "ext:") && host.ClosePanelTab != nil {
-			// 因为契约插件面板可能声明 panel.beforeClose 销毁前确认守卫（如侧聊删除子会话），
+		if (strings.HasPrefix(pw.TabRef.Kind, "ext:") || pw.TabRef.Kind == string(state.PanelSideChat)) && host.ClosePanelTab != nil {
+			// 因为契约插件面板或原生侧边聊天可能声明关闭前确认守卫（如删除非空侧聊子会话），
 			// 所以原生关窗须先阻止系统直接销毁，统一经 ClosePanelTab(tabID, false) 走关闭守卫链路。
 			e.PreventDefault()
 			rt.PostUI(func() {

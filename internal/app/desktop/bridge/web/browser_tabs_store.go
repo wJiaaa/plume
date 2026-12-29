@@ -504,7 +504,6 @@ func (m *BrowserManager) PruneSessions(keepSessionIDs map[string]bool) int {
 			delete(next.agentLocks, sid)
 			delete(next.approvedOrigins, sid)
 			delete(next.approvedFiles, sid)
-			delete(next.approvedEvalOrigins, sid)
 			if pool != nil {
 				for _, t := range pool.tabs {
 					t.gen++

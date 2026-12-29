@@ -142,6 +142,12 @@ func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.Tool
 		Width: width, Popout: popout, WindowID: windowID, NewWebView: newWebView,
 	}
 }
+func (a *view) isLiveToolCard(req stateplugins.ToolCardReq) bool {
+	return a != nil && a.host != nil && a.host.Cards != nil &&
+		a.host.Cards.IsLiveToolCard != nil && a.host.Cards.SyncToolCard != nil &&
+		a.host.Cards.IsLiveToolCard(req)
+}
+
 func (a *view) hasSpecialToolGroupMembers(cp *pane.ChatPane, sid string, members []state.ToolGroupMember) (hasPlugin, hasAnsweredBy bool) {
 	for _, mb := range members {
 		if mb.Call == nil {
@@ -278,12 +284,7 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 							topGap := segmentTopGap(segKindPlugin)
 							prevKind = segKindPlugin
 							cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.StableKey())
-							ui.Column().Key(paneScopedKey(cp, cardKey)).Style(s.Width(s.Fill), s.Padding(topGap, 0, 0, 0), s.Gap(3)).Children(func() {
-								cards.TryBuildPluginToolCard(a.host.Cards, req)
-								if strings.TrimSpace(mb.Call.AnsweredBy) != "" {
-									cards.BuildAnsweredBy(mb.Call.AnsweredBy)
-								}
-							})
+							a.buildPluginToolCardSegment(cp, sid, cardKey, req, mb.Call, width, topGap)
 							continue
 						}
 					}
@@ -296,6 +297,34 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 				}
 			})
 		})
+	})
+}
+
+func (a *view) buildPluginToolCardSegment(
+	cp *pane.ChatPane,
+	sid, cardKey string,
+	req stateplugins.ToolCardReq,
+	watchTC *state.ToolCallEntry,
+	width, topGap float32,
+) {
+	liveCard := a.isLiveToolCard(req)
+	ui.Column().Key(paneScopedKey(cp, cardKey)).Style(s.Width(s.Fill), s.Padding(topGap, 0, 0, 0), s.Gap(3)).Children(func() {
+		cards.TryBuildPluginToolCard(a.host.Cards, req)
+		// 仅未完成的外部 TSX 实时工具卡订阅该调用自身的 DeltaRev；历史已完成卡片绝不订阅会话消息流，避免 O(N×token) 序列化。
+		if liveCard && !watchTC.Done {
+			firstSync := true
+			ui.Watch(watchTC.WatchDeltaRev, func(_, _ uint64) {
+				// 首帧已由上方 TryBuildPluginToolCard 注入初始上下文，跳过 Watch 首帧同步回调防重复推送。
+				if firstSync {
+					firstSync = false
+					return
+				}
+				a.host.Cards.SyncToolCard(a.buildToolCardReqFor(cp, sid, watchTC, width))
+			})
+		}
+		if strings.TrimSpace(watchTC.AnsweredBy) != "" {
+			cards.BuildAnsweredBy(watchTC.AnsweredBy)
+		}
 	})
 }
 
@@ -438,9 +467,12 @@ func watchStreamBootstrap(a *view, sv *state.SessionView, bump func()) {
 }
 
 // specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，
-// 排除易变的容器宽度，避免后台广播或拖拽缩放导致插件卡片卸载重建；并对运行中工具订阅 DeltaRev。
+// 排除易变的容器宽度，避免后台广播或拖拽缩放导致插件卡片卸载重建；
+// 对支持原位事件推送的外部 TSX 工具卡仅纳入结构身份（由卡片内 ui.Watch 原位推送 host.tool_card.updated），绝不拆毁重建 JS 会话。
 func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.SessionView, members []state.ToolGroupMember, tailLive bool) uint64 {
 	h := kit.FnvMixBool(kit.FnvMixUint64(14695981039346656037, uint64(len(members))), tailLive)
+	hasNonPlugin := false
+	hasPlugin := false
 	for _, mb := range members {
 		if mb.ThinkingMsg != nil {
 			h = kit.FnvMixBool(kit.FnvMixUint64(h, uint64(mb.ThinkingMsg.Id)<<32|uint64(len(mb.ThinkingMsg.Thinking))), mb.ThinkingLive)
@@ -449,17 +481,45 @@ func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.Se
 		if tc == nil {
 			continue
 		}
+		req := a.buildToolCardReqFor(cp, sid, tc, 0)
+		hasPluginCard := a.matchToolCard(req)
+		isLiveCard := hasPluginCard && a.isLiveToolCard(req)
+		if hasPluginCard {
+			hasPlugin = true
+		} else {
+			hasNonPlugin = true
+		}
+		if isLiveCard {
+			for _, sv := range [3]string{tc.Id, tc.Name, tc.AnsweredBy} {
+				h = kit.FnvMixString(h, sv)
+			}
+			h = kit.FnvMixBool(kit.FnvMixBool(h, hasPluginCard), isLiveCard)
+			continue
+		}
 		if !tc.Done {
-			_ = tc.WatchDeltaRev()
+			h = kit.FnvMixUint64(h, tc.WatchDeltaRev())
 		}
 		for _, sv := range [5]string{tc.Id, tc.Name, tc.Status, tc.Summary, tc.AnsweredBy} {
 			h = kit.FnvMixString(h, sv)
 		}
-		hasPluginCard := a.matchToolCard(a.buildToolCardReqFor(cp, sid, tc, 0))
 		h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, tc.Pending), tc.Done), tc.IsError), hasPluginCard)
 		h = kit.FnvMixUint64(h, uint64(len(tc.Input))<<32|uint64(len(tc.PartialInput)))
 		h = kit.FnvMixUint64(h, uint64(len(tc.Result))<<32|uint64(len(tc.LiveOutput)))
 		h = kit.FnvMixUint64(h, uint64(len(tc.Details)))
 	}
-	return kit.FnvMixString(h, cards.ToolMediaStripSignature(view, members, nil))
+	if !hasNonPlugin {
+		return h
+	}
+	if !hasPlugin {
+		return kit.FnvMixString(h, cards.ToolMediaStripSignature(view, members, nil))
+	}
+	var nonPluginMembers, pluginMembers []state.ToolGroupMember
+	for _, mb := range members {
+		if mb.Call != nil && a.matchToolCard(a.buildToolCardReqFor(cp, sid, mb.Call, 0)) {
+			pluginMembers = append(pluginMembers, mb)
+		} else {
+			nonPluginMembers = append(nonPluginMembers, mb)
+		}
+	}
+	return kit.FnvMixString(h, cards.ToolMediaStripSignature(view, nonPluginMembers, pluginMembers))
 }

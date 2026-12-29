@@ -47,7 +47,7 @@ func makeShellObserverStream(
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: 13},
+					Selected:       pluginapi.Version{Major: 2, Minor: 15},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 				})
@@ -114,13 +114,13 @@ func registerShellObserverPlugin(
 	if publishCh != nil {
 		caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapUIPublish})
 	}
-	if err := rt.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              id,
 			Version:         "1.0.0",
 			DisplayName:     id,
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: mode},
 			Observe:         obs,

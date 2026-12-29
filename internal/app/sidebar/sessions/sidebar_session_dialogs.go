@@ -2,7 +2,6 @@
 package sessions
 
 import (
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -282,27 +281,9 @@ func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Re
 	fileCount := st.ChatWorkspaceFileCount
 	removeSig := ui.NewSignal(st.DeleteChatWorkspace)
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	isEN := func() bool {
-		return strings.EqualFold(strings.TrimSpace(locales.In(c.Locale()).SettingsTitle()), "Settings")
-	}
-	wsTitle := func() string {
-		if isEN() {
-			return fmt.Sprintf("Scratch workspace contains %d file(s)", fileCount)
-		}
-		return fmt.Sprintf("临时工作区包含 %d 个文件", fileCount)
-	}
-	wsToggleText := func() string {
-		if isEN() {
-			return "Also delete scratch workspace files (kept by default)"
-		}
-		return "同时删除临时工作区文件（默认保留）"
-	}
-	wsToggleLabel := func() string {
-		if isEN() {
-			return "Also delete scratch workspace files"
-		}
-		return "同时删除临时工作区文件"
-	}
+	wsTitle := func() string { return locales.In(c.Locale()).SessionDeleteChatWsTitle(fileCount) }
+	wsToggleText := func() string { return locales.In(c.Locale()).SessionDeleteChatWsToggleText() }
+	wsToggleLabel := func() string { return locales.In(c.Locale()).SessionDeleteChatWsToggleLabel() }
 	ui.Column().Key("delete-chat-ws-box").Style(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(8), s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {

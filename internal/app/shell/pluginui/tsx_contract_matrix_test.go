@@ -92,7 +92,7 @@ export default function View() {
 			}
 
 			slots := []pluginapi.UISlotDecl{slotDecl}
-			if kind == pluginapi.UISlotPageSidebar {
+			if kind == pluginapi.UISlotPageSidebar || kind == pluginapi.UISlotPageHeader {
 				slots = append([]pluginapi.UISlotDecl{{
 					Kind:         pluginapi.UISlotPage,
 					ID:           "parent-page",
@@ -107,7 +107,7 @@ export default function View() {
 				ID:              pluginID,
 				Version:         "1.0.0",
 				DisplayName:     "Matrix Plugin",
-				API:             pluginapi.V2_13Range,
+				API:             pluginapi.V2_15Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				Artifacts: map[string]pluginapi.Artifact{
 					"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: strings.Repeat("a", 64)},
@@ -259,16 +259,15 @@ export default function View() {
 				t.Fatalf("current generation publish must be delivered for %s", kind)
 			}
 
-			// 4. 清理路径验证：对话流 4 类卡片验证 CollectVisibleCardSurfaceIDs 对齐与 MarkCardVisible(false) 离屏卸载；
+			// 4. 清理路径验证：对话流 3 类卡片验证 CollectVisibleCardSurfaceIDs 对齐与 MarkCardVisible(false) 离屏卸载；
 			// request_card 验证 CleanupRequestCard；其余槽位验证 CleanupPlugin。
 			wantReason := ""
 			switch kind {
-			case pluginapi.UISlotToolCard, pluginapi.UISlotCodeBlock, pluginapi.UISlotAgentDelivery, pluginapi.UISlotConversationCard:
+			case pluginapi.UISlotToolCard, pluginapi.UISlotCodeBlock, pluginapi.UISlotConversationCard:
 				collected := map[string]struct{}{}
 				CollectVisibleCardSurfaceIDs(
-					pluginID, []pluginapi.UISlotDecl{slotDecl}, "sess-1",
+					pluginID, []pluginapi.UISlotDecl{slotDecl},
 					map[string]struct{}{"call-1": {}},
-					map[int]struct{}{7: {}},
 					map[string]struct{}{"card-1": {}},
 					map[string]struct{}{"blk-1": {}},
 					collected,
@@ -341,10 +340,10 @@ func TestDocumentViewerRejectsTSXAndBuiltinCodeBlockFallsBack(t *testing.T) {
 			},
 		},
 		{
-			PluginID:    "plume.builtin.code",
-			DisplayName: "Builtin Code",
+			PluginID:    "com.acme.empty.code",
+			DisplayName: "Empty Entry Code",
 			Generation:  "gen-b-1",
-			Origin:      "builtin",
+			Origin:      "market",
 			Slot: pluginapi.UISlotDecl{
 				Kind:      pluginapi.UISlotCodeBlock,
 				ID:        "code",
@@ -409,7 +408,7 @@ func buildMatrixSlotDecl(kind pluginapi.UISlotKind, slotID string) pluginapi.UIS
 		Entry:        "ui/Slot.tsx",
 	}
 	switch kind {
-	case pluginapi.UISlotPageSidebar:
+	case pluginapi.UISlotPageSidebar, pluginapi.UISlotPageHeader:
 		decl.PageID = "parent-page"
 	case pluginapi.UISlotToolCard:
 		decl.Tools = []string{"matrix_tool"}
@@ -427,6 +426,8 @@ func expectedUISlot(kind pluginapi.UISlotKind) uischema.SlotKind {
 		return uischema.SlotPage
 	case pluginapi.UISlotPageSidebar:
 		return uischema.SlotPageSidebar
+	case pluginapi.UISlotPageHeader:
+		return uischema.SlotPageHeader
 	case pluginapi.UISlotPanel:
 		return uischema.SlotPanel
 	case pluginapi.UISlotSettings:
@@ -439,8 +440,6 @@ func expectedUISlot(kind pluginapi.UISlotKind) uischema.SlotKind {
 		return uischema.SlotRequestCard
 	case pluginapi.UISlotCodeBlock:
 		return uischema.SlotCodeBlock
-	case pluginapi.UISlotAgentDelivery:
-		return uischema.SlotAgentDelivery
 	case pluginapi.UISlotConversationCard:
 		return uischema.SlotConversationCard
 	default:
@@ -459,6 +458,8 @@ func renderMatrixTSXSlot(adapter *ExternalUIAdapter, kind pluginapi.UISlotKind, 
 			PageID: externalSlotKey(pluginID, "parent-page"),
 		})
 		return true
+	case pluginapi.UISlotPageHeader:
+		return adapter.BuildTSXRailPageHeader(externalSlotKey(pluginID, "parent-page"))
 	case pluginapi.UISlotPanel:
 		adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 			Kind: slotKey, TabID: 1, SessionID: "sess-1", PanelW: 500, PanelH: 400, Shown: true,
@@ -483,11 +484,6 @@ func renderMatrixTSXSlot(adapter *ExternalUIAdapter, kind pluginapi.UISlotKind, 
 		return adapter.BuildCodeBlock(stateplugins.CodeBlockReq{
 			SessionID: "sess-1", BlockID: "blk-1", Language: "matrixlang", Code: "graph TD; A-->B", Width: 500, BuildFallback: fallback,
 		})
-	case pluginapi.UISlotAgentDelivery:
-		adapter.BuildDeliveryRow(stateplugins.DeliveryRowReq{
-			SessionID: "sess-1", MessageSeq: 7, Width: 500,
-		})
-		return true
 	case pluginapi.UISlotConversationCard:
 		return adapter.BuildConversationCard(stateplugins.ConversationCardReq{
 			SessionID: "sess-1", PluginID: pluginID, SlotID: slotID, CardID: "card-1", Width: 500, BuildFallback: fallback,

@@ -12,7 +12,6 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
@@ -31,7 +30,7 @@ type StewardDeps struct {
 	TurnHost                     *turnhost.Host
 	DataDir                      string
 	StopSession                  func(sessionID string)
-	DeliverBackgroundBatchToView func(view *state.SessionView, text string, meta *session.RecordDeliveryMeta) bool
+	DeliverBackgroundBatchToView func(view *state.SessionView, text string, meta *session.RecordDeliveryMeta) statewf.BackgroundDeliveryResult
 	ResolveApproval              func(approvalID string, decision agent.ApprovalDecision)
 	ScopeForSession              func(sessionID string) workspace.Scope
 }
@@ -228,27 +227,19 @@ func (s *Steward) StopSession(ctx context.Context, _, sid string) error {
 	})
 }
 
-func stewardPostResult(posted bool, sid, pid, turnID string) map[string]any {
-	return map[string]any{
-		"posted":    posted,
-		"sessionId": sid,
-		"pluginId":  pid,
-		"turnId":    turnID,
-	}
-}
-
 // PostMessage 在主线程以带来源标注的 steward 批次向目标会话投递消息。
 // 校验目标会话与视图有效并消费真实受理结果，被拒时回收本次临时新建视图并返回 posted=false 与真实错误。
 func (s *Steward) PostMessage(ctx context.Context, pid, sid, text, notice string) (any, error) {
 	sid = strings.TrimSpace(sid)
+	result := map[string]any{"posted": false, "sessionId": sid, "pluginId": pid}
 	if sid == "" {
-		return stewardPostResult(false, sid, pid, ""), fmt.Errorf("session id is required: %w", os.ErrInvalid)
+		return result, fmt.Errorf("session id is required: %w", os.ErrInvalid)
 	}
 	if strings.TrimSpace(text) == "" {
-		return stewardPostResult(false, sid, pid, ""), fmt.Errorf("message text is required: %w", os.ErrInvalid)
+		return result, fmt.Errorf("message text is required: %w", os.ErrInvalid)
 	}
 	if s == nil || s.app == nil || s.app.RT == nil {
-		return stewardPostResult(false, sid, pid, ""), ErrUIControllerUnavailable
+		return result, ErrUIControllerUnavailable
 	}
 	body := text
 	if n := strings.TrimSpace(notice); n != "" {
@@ -258,13 +249,12 @@ func (s *Steward) PostMessage(ctx context.Context, pid, sid, text, notice string
 	if hasStore {
 		sum, err := s.app.RT.Data.Store.Get(ctx, sid)
 		if err != nil {
-			return stewardPostResult(false, sid, pid, ""), err
+			return result, err
 		}
 		if sum.Archived {
-			return stewardPostResult(false, sid, pid, ""), fmt.Errorf("session %q is archived: %w", sid, os.ErrPermission)
+			return result, fmt.Errorf("session %q is archived: %w", sid, os.ErrPermission)
 		}
 	}
-	var turnID string
 	err := s.ui(ctx, func() error {
 		if s.deps.DeliverBackgroundBatchToView == nil {
 			return ErrUIControllerUnavailable
@@ -280,23 +270,36 @@ func (s *Steward) PostMessage(ctx context.Context, pid, sid, text, notice string
 		if v == nil {
 			return fmt.Errorf("session view %q unavailable: %w", sid, os.ErrInvalid)
 		}
-		if !s.deps.DeliverBackgroundBatchToView(v, body, &session.RecordDeliveryMeta{
-			Kind:       "steward",
-			FromPlugin: pid,
-		}) {
+		if !s.deliverPost(v, body, pid, result) {
 			if created {
 				s.app.DiscardNewSessionView(sid, v)
 			}
 			return errors.New("steward message delivery rejected")
 		}
-		turnID = fmt.Sprintf("turn-%s-%d", sid, time.Now().UnixNano())
 		return nil
 	})
-	return stewardPostResult(err == nil, sid, pid, turnID), err
+	return result, err
+}
+
+func (s *Steward) deliverPost(v *state.SessionView, body, pid string, result map[string]any) bool {
+	res := s.deps.DeliverBackgroundBatchToView(v, body, &session.RecordDeliveryMeta{Kind: "steward", FromPlugin: pid})
+	if !res.Accepted {
+		return false
+	}
+	result["posted"] = true
+	if res.Queued {
+		result["queued"] = true
+		if res.QueueItemID != "" {
+			result["queueItemId"] = res.QueueItemID
+		}
+	} else if res.TurnID != "" {
+		result["turnId"] = res.TurnID
+	}
+	return true
 }
 
 // RespondApproval 核验代管插件对审批项的决定：仅放行 allow_once/deny，
-// 严格校验会话归属、请求类型与重复答复，并对提权、must_ask_human 与数据目录写审批硬拦截返回 os.ErrPermission。
+// 严格校验会话归属、请求类型与重复答复，受保护审批只允许拒绝。
 func (s *Steward) RespondApproval(ctx context.Context, pid, sid, approvalID, decision string) error {
 	cleanID := strings.TrimSpace(approvalID)
 	if cleanID == "" {
@@ -317,7 +320,7 @@ func (s *Steward) RespondApproval(ctx context.Context, pid, sid, approvalID, dec
 		if pa.Kind != "" && pa.Kind != statewf.RequestKindApproval {
 			return fmt.Errorf("request %q is not an approval request: %w", cleanID, os.ErrPermission)
 		}
-		if s.IsProtectedPluginApproval(pa) {
+		if dec.Verdict == agent.VerdictAllowOnce && s.IsProtectedPluginApproval(pa) {
 			return fmt.Errorf("steward cannot approve escalation or protected data-dir request: %w", os.ErrPermission)
 		}
 		if pa.Req.RecordAnswerer != nil {
@@ -497,12 +500,10 @@ func (s *Steward) canPluginResolvePendingRequest(pluginID string, pa *state.Pend
 		return false
 	}
 	reqSID := strings.TrimSpace(pa.Req.SessionID)
-	if reqSID == "" {
-		return true
-	}
+	// 无法确认归属时不得将请求视为普通无主会话。
 	sum, ok := s.app.FindSession(reqSID)
-	if !ok {
-		return true
+	if reqSID == "" || !ok {
+		return false
 	}
 	owner := strings.TrimSpace(sum.Owner)
 	if sum.Restricted {

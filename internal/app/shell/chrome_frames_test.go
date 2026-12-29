@@ -729,10 +729,11 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			h.settle()
 
 			r := &frameRig{t: t, h: h, prof: prof, m: m, winW: 1240}
-			openRoomsShell(t, h).add(
-				testRoom{Name: "成员甲"}, testRoom{Name: "成员乙"},
-				testRoom{Name: "另一群", Dir: t.TempDir()}, testRoom{Name: "测试群", Dir: t.TempDir()},
-			)
+			mountChromeGroupRailPage(t, h, "协作", []chromeGroupItem{
+				{id: "g-other", name: "另一群", projectDir: t.TempDir()},
+				{id: "g-main", name: "测试群", projectDir: t.TempDir()},
+				{id: "bot-a", name: "拍档甲", projectDir: ""},
+			}, "新建项")
 			h.applyUntil("群出现在侧栏", func() bool { h.tester.Frame(); return h.tester.HasText("测试群") })
 			if err := h.tester.Click("测试群"); err != nil {
 				t.Fatal(err)
@@ -811,7 +812,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 				}
 			}
 
-			toRooms := r.click(roomsTitle)
+			toBots := r.click("协作")
 			market := r.click("插件市场")
 
 			runUpdatePillLifecycle := func(page string) {
@@ -851,21 +852,21 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 
 			r.run("page", "对话→另一对话", 24, open(s1.ID), nil)
 			r.run("page", "另一对话→对话", 24, open(s2.ID), nil)
-			r.run("page", "对话→群聊", 24, toRooms, nil)
+			r.run("page", "对话→群聊", 24, toBots, nil)
 			runPage("群聊页", true)
 			runUpdatePillLifecycle("群聊页")
 			r.run("page", "群→另一群", 24, r.click("另一群"), nil)
 			r.run("page", "另一群→群", 24, r.click("测试群"), nil)
-			r.run("page", "群聊→成员页", 24, r.click("成员甲"), nil)
-			runPage("成员页", false)
-			r.run("page", "成员页→群聊", 24, r.click("测试群"), nil)
+			r.run("page", "群聊→拍档私聊", 24, r.click("拍档甲"), nil)
+			runPage("拍档页", false)
+			r.run("page", "拍档私聊→群聊", 24, r.click("测试群"), nil)
 			r.run("page", "群聊→对话", 24, open(s2.ID), nil)
 			r.run("page", "对话→市场", 24, market, nil)
 			runPage("市场页", false)
 			r.run("page", "市场→对话", 24, open(s2.ID), nil)
 			r.run("page", "对话→新对话", 24, r.click("新对话"), nil)
 			runPage("新对话页", true)
-			r.run("page", "新对话→群聊", 24, toRooms, nil)
+			r.run("page", "新对话→群聊", 24, toBots, nil)
 			r.run("page", "群聊→对话", 24, open(s1.ID), nil)
 
 			if prof.goos == "darwin" {
@@ -879,12 +880,12 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 				if strings.HasPrefix(name, "整理季度报告的数据口径") || strings.HasPrefix(name, "修复登录页的按钮对齐") || name == "分组里的会话" {
 					return true
 				}
-				// 2. 可拖拽排序的分组标题（sidebar_groups_flow_test.go:201-215）
+				// 2. 拍档行、群行与可拖拽排序的分组标题（sidebar_groups_flow_test.go:201-215）
 				switch name {
-				case "分组 冲刺组", "分组 调研组":
+				case "拍档甲", "拍档乙", "测试群", "另一群", "分组 冲刺组", "分组 调研组":
 					return true
-				// 3. isShortcutDraggable（sidebar_shortcuts.go:139）为真的固定快捷入口（测试插件与「插件市场」）
-				case roomsTitle, "插件市场":
+				// 3. isShortcutDraggable（sidebar_shortcuts.go:139）为真的固定快捷入口（「协作」「插件市场」）
+				case "协作", "插件市场":
 					return true
 				}
 				// 「主页」在 sidebar_topnav.go:293 为 Locked: true（不可拖动），正常参与按下校验。
@@ -973,18 +974,18 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			openPreviewTabs(t, h, "hover.go")
 			runHover("对话页(面板打开)", []string{"侧栏开关", "面板开关", m.EnvToggleLabel(), "更新按钮", "面板全屏", m.PanelAddLabel(), m.PanelPopoutLabel(), "hover.go"})
 
-			toRooms()
+			toBots()
 			h.settle()
 			if !r.h.app.panelCtrl.IsPanelOpen() {
 				r.click("面板开关")()
 				h.settle()
 			}
 			openPreviewTabs(t, h, "group-hover.go")
-			runHover("群聊页(面板打开)", []string{"侧栏开关", "面板开关", "更新按钮", "面板全屏", m.PanelAddLabel(), m.PanelPopoutLabel(), "group-hover.go", roomsNewLabel})
+			runHover("群聊页(面板打开)", []string{"侧栏开关", "面板开关", "更新按钮", "面板全屏", m.PanelAddLabel(), m.PanelPopoutLabel(), "group-hover.go", "新建项"})
 
-			r.click("成员甲")()
+			r.click("拍档甲")()
 			h.settle()
-			runHover("成员页", []string{"侧栏开关", "更新按钮#角", "成员甲", roomsNewLabel})
+			runHover("拍档页", []string{"侧栏开关", "更新按钮#角", "新建项"})
 
 			// 窄窗打开和收起侧栏抽屉。
 			open(s2.ID)()
@@ -1084,6 +1085,78 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 				t.Errorf("[%s] tsx-rail 切走切回不应重挂载，mounts=%d", prof.name, rt.mounts.Load())
 			}
 			t.Logf("%s/tsx-rail: 逐帧验证完成，共 %d 个场景", prof.name, tr.scenes)
+		})
+
+		t.Run(prof.name+"/tsx-page-header", func(t *testing.T) {
+			hh, chatID, alphaKey, betaKey, _, _, _, _ := setupChromeTSXPageHeaderHarness(t, prof, "off")
+			hr := &frameRig{t: t, h: hh, prof: prof, m: m, winW: 1240}
+			hh.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+			hh.app.BumpUpd()
+			hh.settle()
+
+			toPage := func(key string) func() {
+				return func() {
+					hh.app.LeavePluginRailPage()
+					hh.app.AgentRuntime.LeaveExtensions()
+					hh.app.actions.OpenRailPage(key)
+					hh.notifyAll()
+					hh.tester.Frame()
+				}
+			}
+			toChat := func() {
+				hh.app.sessions.OpenSession(chatID)
+				hh.notifyAll()
+				hh.tester.Frame()
+			}
+			maxi := func(v bool) func() {
+				return func() {
+					panelframe.SetPanelMaximized(&hh.app.panels.frame, v)
+					hh.syncLayoutSignals()
+					hh.tester.Frame()
+				}
+			}
+
+			toPage(alphaKey)()
+			waitChromeTSXText(t, hh, chromeTSXHeaderAlphaTitle)
+			hh.applyUntil("等待 TSX setPanelScope 生效", func() bool {
+				pumpHarnessUpdates(hh)
+				hh.tester.Frame()
+				return hh.app.PanelScope() != nil
+			})
+			openPreviewTabs(t, hh,
+				"alpha-very-long-preview-tab-one.go",
+				"beta-very-long-preview-tab-two.go",
+				"gamma-very-long-preview-tab-three.go",
+			)
+			hh.applyUntil("预览文件加载完成", func() bool {
+				pumpHarnessUpdates(hh)
+				hh.tester.Frame()
+				_, ok := hh.tester.AccessByRole(ui.RoleButton, m.PreviewWrapLabel())
+				return ok
+			})
+			hh.settle()
+
+			hr.run("side", "tsx-header 收起侧栏", 28, hr.click("侧栏开关"), nil)
+			hr.run("side", "tsx-header 展开侧栏", 28, hr.click("侧栏开关"), nil)
+			hr.run("panel", "tsx-header 收起面板", 28, hr.click("面板开关"), nil)
+			hr.run("panel", "tsx-header 打开面板", 28, hr.click("面板开关"), nil)
+			hr.run("panel", "tsx-header 面板最大化", 28, maxi(true), nil)
+			hr.run("panel", "tsx-header 面板还原", 28, maxi(false), nil)
+			hr.run("panel", "tsx-header 面板最大化中途还原", 32, maxi(true), maxi(false))
+			hr.run("page", "tsx-header Alpha→Beta", 24, toPage(betaKey), nil)
+			for i, f := range hr.cur.frames {
+				_, hasA := f.elems["top|1|"+chromeTSXHeaderAlphaBtn]
+				_, hasB := f.elems["top|1|"+chromeTSXHeaderBetaBtn]
+				if hasA && hasB {
+					t.Errorf("[%s] Alpha→Beta 第 %d 帧页头按钮双层重影", prof.name, i)
+				}
+			}
+			hr.run("page", "tsx-header Beta→对话", 24, toChat, nil)
+			if hh.app.PanelScope() != nil {
+				t.Errorf("[%s] 切离 TSX 页头后应恢复主对话面板作用域，实际=%+v", prof.name, hh.app.PanelScope())
+			}
+			hr.run("page", "对话→tsx-header Alpha", 24, toPage(alphaKey), nil)
+			t.Logf("%s/tsx-page-header: 逐帧验证完成，共 %d 个场景", prof.name, hr.scenes)
 		})
 	}
 }

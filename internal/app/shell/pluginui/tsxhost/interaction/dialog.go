@@ -19,6 +19,7 @@ type plumeDialogProps struct {
 	Open            bool    `json:"open,omitempty"`
 	Title           string  `json:"title,omitempty"`
 	Width           float64 `json:"width,omitempty"`
+	EstHeight       float64 `json:"estHeight,omitempty"`
 	CloseLabel      string  `json:"closeLabel,omitempty"`
 	CancelLabel     string  `json:"cancelLabel,omitempty"`
 	ConfirmLabel    string  `json:"confirmLabel,omitempty"`
@@ -27,6 +28,7 @@ type plumeDialogProps struct {
 	ConfirmDisabled bool    `json:"confirmDisabled,omitempty"`
 	HideClose       bool    `json:"hideClose,omitempty"`
 	HideFooter      bool    `json:"hideFooter,omitempty"`
+	Flush           bool    `json:"flush,omitempty"`
 }
 
 type plumeConfirmDialogProps struct {
@@ -58,10 +60,12 @@ func mountPlumeDialog(p tsx.Props, h Hooks) {
 	confirmDisabledFn := p.BoolFunc("confirmDisabled", false)
 	hideClose := p.Bool("hideClose", false)
 	hideFooter := p.Bool("hideFooter", false)
+	flush := p.Bool("flush", false)
 	width := float32(p.Float("width", 420))
 	if width <= 0 {
 		width = 420
 	}
+	estHeight := float32(p.Float("estHeight", 0))
 	onClose := p.Callback("onClose")
 	if onClose == nil {
 		onClose = p.Callback("onCancel")
@@ -111,9 +115,14 @@ func mountPlumeDialog(p tsx.Props, h Hooks) {
 			DialogKey:   key + "-dialog",
 			Label:       titleFn,
 			Width:       width,
+			EstHeight:   estHeight,
 			BlockClose:  cancelDisabledFn,
 			OnClose:     fireClose,
 			Body: func() {
+				if flush {
+					p.MountChildren()
+					return
+				}
 				ui.Column().Key(key+"-root").Style(
 					s.Width(s.Fill), s.Padding(16, 18, 16, 18), s.Gap(12),
 				).Children(func() {

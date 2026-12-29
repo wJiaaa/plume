@@ -62,14 +62,16 @@ func TestNewRuntimeInitializesAllServicesEagerly(t *testing.T) {
 		rt.Data.PrefsWriter == nil || rt.Data.AlwaysAllow == nil || rt.Data.PromptPresets == nil ||
 		rt.Data.ScratchMgr == nil || rt.Data.FileChanges == nil ||
 		rt.Collab.Coordinator == nil || rt.Collab.Hub() == nil || rt.Collab.Causes() == nil ||
-		rt.Collab.Ledger() == nil || rt.Collab.SpawnedReports() == nil || rt.Collab.ChildTasks() == nil ||
+		rt.Collab.Ledger() == nil || rt.Collab.SpawnedReports() == nil || rt.Collab.Tasks() == nil ||
 		rt.Collab.PeerPacer == nil || rt.Collab.Waiters == nil || rt.Collab.ApprovalClaims == nil {
 		t.Fatal("NewRuntime 应一次性初始化全部后台并发与协作运行时句柄")
 	}
 
-	rt.Collab.ChildTasks().Enqueue(delivery.ChildTask{ID: "ct-1", ParentID: "p1", ChildID: "c1", Title: "代码检索"})
+	if err := rt.Collab.Tasks().Upsert(delivery.TaskRecord{ID: "ct-1", ParentSessionID: "p1", ChildSessionID: "c1", Description: "代码检索"}); err != nil {
+		t.Fatal(err)
+	}
 	if cnt, sum := rt.Collab.Waiters.PendingSummary("p1"); cnt != 1 || sum != "代码检索" {
-		t.Fatalf("默认 Waiters 应透传 ChildTasks 挂起摘要：cnt=%d sum=%q", cnt, sum)
+		t.Fatalf("默认 Waiters 应透传 TaskLedger 挂起摘要：cnt=%d sum=%q", cnt, sum)
 	}
 
 	// PublishConfig 单向发布快照生效。

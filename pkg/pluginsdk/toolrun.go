@@ -123,6 +123,16 @@ func (r ToolRun) Model() *ModelClient {
 	return &ModelClient{host: r.Host, callID: r.Call.CallID, sessionID: r.Call.SessionID}
 }
 
+// Projects 返回绑定当次调用上下文的工作区项目只读查询客户端（projects.list）。
+func (r ToolRun) Projects() *ProjectsClient {
+	return &ProjectsClient{host: r.Host, callID: r.Call.CallID, sessionID: r.Call.SessionID}
+}
+
+// Permissions 返回绑定当次调用上下文的全局权限档位只读查询客户端（permissions.read）。
+func (r ToolRun) Permissions() *PermissionsClient {
+	return &PermissionsClient{host: r.Host, callID: r.Call.CallID, sessionID: r.Call.SessionID}
+}
+
 // Media 返回绑定当次调用上下文的会话媒体存储客户端。
 func (r ToolRun) Media() *MediaClient {
 	return &MediaClient{host: r.Host, callID: r.Call.CallID, sessionID: r.Call.SessionID}

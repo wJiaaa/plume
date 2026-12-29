@@ -81,7 +81,7 @@ var byName = map[string]*ui.SVG{
 
 	// 布局与列表
 	"grid": LayoutGrid, "layout-grid": LayoutGrid, "grid-2x2": Grid2x2, "layers": Layers,
-	"columns": Columns, "columns-2": Columns, "rows-3": Rows3, "wrap-text": WrapText, "list": List,
+	"columns": Columns, "columns-2": Columns, "rows-3": Rows3, "table": Table, "wrap-text": WrapText, "list": List,
 	"list-filter": ListFilter, "list-ordered": ListOrdered, "list-todo": ListTodo, "list-checks": ListChecks,
 	"check-square": CheckSquare, "square-check": CheckSquare, "square": Square, "circle": Circle,
 	"type": Type, "square-menu": SquareMenu, "book-open": BookOpen,

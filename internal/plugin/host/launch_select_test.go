@@ -14,9 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"plume/internal/plugin/host/trust"
-
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/plugin/host/trust"
 )
 
 type labeledMockLauncher struct {
@@ -34,7 +33,7 @@ func newLabeledMockLauncher(label string, available bool) *labeledMockLauncher {
 		available: available,
 	}
 	l.inner = &inProcMockLauncher{
-		apiRange: pluginapi.V2_13Range,
+		apiRange: pluginapi.V2_15Range,
 		onTool: func(_ <-chan struct{}, img VerifiedImage, _ pluginapi.ToolCall) (json.RawMessage, *pluginapi.Error) {
 			raw, _ := json.Marshal(map[string]string{
 				"launcher": l.label,
@@ -105,7 +104,7 @@ func writeMockNativePlugin(
 		ID:              id,
 		Version:         version,
 		DisplayName:     "Mock " + id,
-		API:             pluginapi.V2_13Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{
 			target: {Path: artPath, SHA256: artifactSHA, Size: int64(len(binBody))},
@@ -361,7 +360,6 @@ func TestLocaleChangedDuringExternalLaunch(t *testing.T) {
 		}
 		current := policy.Locale
 		return startInProcChild(host.lifeCtx, makeInProcRunStream(testInProcServerOpts{
-			minor: pluginapi.V2_13Range.MaxMinor,
 			beforeHello: func(context.Context) error {
 				host.SetLocale(ctx, "zh-CN")
 				return nil

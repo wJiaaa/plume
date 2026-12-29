@@ -96,16 +96,19 @@
     "htmlSlot": {
       "enum": [
         "page", "panel", "settings", "tool_card", "request_card",
-        "code_block", "document_viewer", "agent_delivery", "conversation_card"
+        "code_block", "document_viewer", "conversation_card"
       ]
     },
     "nativeSlot": {
       "enum": [
         "composer_item", "composer_chip", "composer_above", "session_toolbar",
         "turn_footer", "reply_action", "environment_section", "session_mark",
-        "welcome_line", "composer_hint", "native_settings", "general_settings",
+        "welcome_line", "composer_hint", "native_settings",
         "rail_meter", "start_pane_item", "sidebar_footer_item", "home_backdrop"
       ]
+    },
+    "tsxOnlySlot": {
+      "enum": ["page_sidebar", "page_header", "modal"]
     },
     "envPosition": {"enum": ["top", "before_tools", "after_tools", "footer", "inline"]},
     "tone": {"enum": ["neutral", "info", "success", "warning", "danger"]},
@@ -122,8 +125,7 @@
         "trailingTooltip": {"$ref": "#/$defs/tooltip"},
         "hideLeadingStatus": {"type": "boolean"},
         "hideUpdatedAt": {"type": "boolean"},
-        "hideDefaultBadges": {"type": "boolean"},
-        "refreshAfterMs": {"type": "integer", "minimum": 0, "maximum": 86400000}
+        "hideDefaultBadges": {"type": "boolean"}
       }
     },
     "backdropInkKey": {"type": "string", "pattern": "^[A-Za-z0-9]$"},
@@ -486,24 +488,6 @@
         "headerActionLabel": {"$ref": "#/$defs/label"},
         "headerActionId": {"$ref": "#/$defs/id"},
         "headerActionRequiresGesture": {"type": "boolean"}
-      }
-    },
-    "htmlSurfaceSpec": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["slot", "id", "title", "entry"],
-      "properties": {
-        "slot": {"$ref": "#/$defs/htmlSlot"},
-        "id": {"$ref": "#/$defs/id"},
-        "title": {"$ref": "#/$defs/label"},
-        "entry": {"$ref": "#/$defs/uiEntryPath"},
-        "icon": {"$ref": "#/$defs/icon"},
-        "extensions": {"type": "array", "maxItems": 32, "items": {"type": "string", "pattern": "^\\.[a-z0-9_-]{1,16}$"}},
-        "languages": {"type": "array", "maxItems": 32, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_+#-]{0,31}$"}},
-        "tools": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/toolName"}},
-        "order": {"type": "integer", "minimum": -10000, "maximum": 10000},
-        "multiInstance": {"type": "boolean"},
-        "preferredHeight": {"type": "integer", "minimum": 60, "maximum": 2400}
       }
     },
     "skinBackdropSpec": {

@@ -23,6 +23,7 @@ type Host struct {
 	FileLink *filelink.Host
 
 	DismissChoiceCard                 func(sessionID, cardKey string)
+	HandlesOwnedSessionLinks          func(ownerPluginID string) bool
 	IsPluginEnabled                   func(pluginID string) bool
 	MatchCodeBlock                    func(stateplugins.CodeBlockReq) bool
 	BuildCodeBlock                    func(stateplugins.CodeBlockReq) bool

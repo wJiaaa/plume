@@ -333,15 +333,11 @@ func (h *PreviewHost) CaptureFullPagePNG(ctx context.Context, lease Lease, snapI
 		if !ok {
 			return nil, ErrSnapshotNotFound
 		}
-		surfID := "preview-capture:" + snapID
-		mountSeq := h.svc.EnsureSurfaceMountSeq(lease, surfID, false)
-		if mountSeq == 0 {
+		binding := h.temporaryBinding(lease, snap, "preview-capture:")
+		if binding.MountSeq == 0 {
 			return nil, ErrLeaseRevoked
 		}
-		binding := PageBinding{
-			Lease: lease.Normalize(), SessionID: snap.SessionID,
-			ResourceID: snapID, SurfaceID: surfID, MountSeq: mountSeq,
-		}
+		defer h.releaseTemporarySurface(binding)
 		var err error
 		wv, err = h.createSandboxedHandleAndWait(ctx, binding, true, h.svc.opts.DefaultNewWebView)
 		if err != nil {

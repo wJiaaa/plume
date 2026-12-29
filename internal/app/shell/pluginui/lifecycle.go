@@ -198,10 +198,6 @@ func (m *Manager) UnmountSurface(surfaceID, reason string) {
 	if removed != nil {
 		m.teardownInstance(removed, firstNonEmptyStr(reason, "unmounted"))
 		m.invalidate()
-		return
-	}
-	if seq := m.NativeViewMountSeq(surfaceID); seq > 0 {
-		m.UnmountNativeView(surfaceID, seq, reason)
 	}
 }
 
@@ -303,7 +299,7 @@ func (m *Manager) UnmountPlugin(pluginID string, maxMountSeq uint64) bool {
 	return clearedAll
 }
 
-// Close 在应用退出时停止后台挂载通知、按身份解绑全局协议接收者，并立即销毁全部活跃插件 WebView、宿主原生视图、页面绑定、手势令牌与元数据。
+// Close 在应用退出时停止后台挂载通知、按身份解绑全局协议接收者，并立即销毁全部活跃插件 WebView、页面绑定、手势令牌与元数据。
 func (m *Manager) Close() {
 	if m == nil {
 		return
@@ -315,12 +311,11 @@ func (m *Manager) Close() {
 	}
 	m.uiNotif.Clear()
 	var removed []*surfaceInstance
-	var removedNative []*nativeViewInstance
 	var stoppedRelays []*ptyRelay
 	if m.st != nil {
 		m.mu.Lock()
 		if !m.st.closed || len(m.st.instances) > 0 || len(m.st.boundPages) > 0 ||
-			len(m.st.nativeInstances) > 0 || len(m.st.termRelays) > 0 ||
+			len(m.st.termRelays) > 0 ||
 			len(m.st.flushWaiters) > 0 || len(m.st.flushingPages) > 0 {
 			m.st.closed = true
 			for _, inst := range m.st.instances {
@@ -332,14 +327,6 @@ func (m *Manager) Close() {
 				delete(m.st.flushingPages, pg)
 				if inst != nil {
 					removed = append(removed, inst)
-				}
-			}
-			for _, inst := range m.st.nativeInstances {
-				if inst != nil {
-					closeNativeSubscribersLocked(inst)
-					inst.pendingEvents = nil
-					inst.readyEvents = nil
-					removedNative = append(removedNative, inst)
 				}
 			}
 			stoppedRelays = detachAllTermRelaysLocked(m.st)
@@ -355,12 +342,9 @@ func (m *Manager) Close() {
 			m.st.nativeMounts = map[string]nativeSlotMount{}
 			m.st.gestures, m.st.gestureRates = map[string]gestureRecord{}, map[string][]time.Time{}
 			clear(m.st.mountBackoffs)
-			m.st.nativeInstances = map[string]*nativeViewInstance{}
-			clear(m.st.nativeClearSeq)
 			clear(m.st.revokedInstanceGens)
 			clear(m.st.lastPanelMounts)
 			m.st.surfaceOverlays = map[string]surfaceOverlayState{}
-			clear(m.st.viewCache)
 			for tok, ch := range m.st.flushWaiters {
 				delete(m.st.flushWaiters, tok)
 				if ch != nil {
@@ -374,7 +358,6 @@ func (m *Manager) Close() {
 		rl.stop()
 	}
 	m.teardownAll(removed, "host_closed")
-	m.teardownNativeViewAll(removedNative, "host_closed")
 }
 
 // Instance 查询指定 surfaceID 当前活跃的实例快照。
@@ -397,11 +380,11 @@ func (m *Manager) Instance(surfaceID string) (*surfaceInstance, bool) {
 	return &snap, true
 }
 
-// ActiveSurfaceIdentity 返回指定表面当前活跃挂载（HTML 或宿主原生实例）的身份快照。
-func (m *Manager) ActiveSurfaceIdentity(surfaceID string) (pluginID, instanceGeneration string, mountSeq uint64, isNative, ok bool) {
+// ActiveSurfaceIdentity 返回指定表面当前活跃挂载（HTML 或 TSX 表面）的身份快照。
+func (m *Manager) ActiveSurfaceIdentity(surfaceID string) (pluginID, instanceGeneration string, mountSeq uint64, ok bool) {
 	sid := strings.TrimSpace(surfaceID)
 	if m == nil || m.st == nil || sid == "" {
-		return "", "", 0, false, false
+		return "", "", 0, false
 	}
 	m.mu.RLock()
 	if !m.st.closed {
@@ -410,28 +393,23 @@ func (m *Manager) ActiveSurfaceIdentity(surfaceID string) (pluginID, instanceGen
 			pid, gen, seq := inst.desc.PluginID, inst.instanceGeneration, inst.mountSeq
 			m.mu.RUnlock()
 			if h.IsDestroyed() {
-				return "", "", 0, false, false
+				return "", "", 0, false
 			}
-			return pid, gen, seq, false, true
-		}
-		if inst := m.st.nativeInstances[sid]; inst != nil {
-			pid, gen, seq := inst.pluginID, inst.instanceGeneration, inst.mountSeq
-			m.mu.RUnlock()
-			return pid, gen, seq, true, true
+			return pid, gen, seq, true
 		}
 	}
 	m.mu.RUnlock()
 	if pid, gen, seq, _, ok := m.activeTSXSurfaceIdentity(sid); ok {
-		return pid, gen, seq, false, true
+		return pid, gen, seq, true
 	}
-	return "", "", 0, false, false
+	return "", "", 0, false
 }
 
-// WaitSurfaceIdentity 等待目标表面（HTML 或宿主原生实例）在途挂载提交完成并返回其真实 (instanceGeneration, mountSeq)。
-func (m *Manager) WaitSurfaceIdentity(ctx context.Context, pluginID, surfaceID string) (instanceGeneration string, mountSeq uint64, isNative bool, err error) {
+// WaitSurfaceIdentity 等待目标表面（HTML 或 TSX 表面）在途挂载提交完成并返回其真实 (instanceGeneration, mountSeq)。
+func (m *Manager) WaitSurfaceIdentity(ctx context.Context, pluginID, surfaceID string) (instanceGeneration string, mountSeq uint64, err error) {
 	pid, sid := strings.TrimSpace(pluginID), strings.TrimSpace(surfaceID)
 	if m == nil || m.st == nil || sid == "" {
-		return "", 0, false, pluginapi.NewError(pluginapi.CodeNotFound, "surface not mounted")
+		return "", 0, pluginapi.NewError(pluginapi.CodeNotFound, "surface not mounted")
 	}
 	if ctx == nil {
 		ctx = m.lifeCtx
@@ -443,7 +421,7 @@ func (m *Manager) WaitSurfaceIdentity(ctx context.Context, pluginID, surfaceID s
 		m.mu.RLock()
 		if m.st.closed {
 			m.mu.RUnlock()
-			return "", 0, false, ErrManagerClosed
+			return "", 0, ErrManagerClosed
 		}
 		if inst := m.st.instances[sid]; inst != nil && (pid == "" || inst.desc.PluginID == pid) {
 			done := inst.mountDone
@@ -451,12 +429,12 @@ func (m *Manager) WaitSurfaceIdentity(ctx context.Context, pluginID, surfaceID s
 			m.mu.RUnlock()
 			if done == nil {
 				if mountErr != nil {
-					return "", 0, false, mountErr
+					return "", 0, mountErr
 				}
 				if gen == "" {
-					return "", 0, false, pluginapi.NewError(pluginapi.CodeNotFound, "surface mount identity unavailable")
+					return "", 0, pluginapi.NewError(pluginapi.CodeNotFound, "surface mount identity unavailable")
 				}
-				return gen, seq, false, nil
+				return gen, seq, nil
 			}
 			select {
 			case <-done:
@@ -465,41 +443,24 @@ func (m *Manager) WaitSurfaceIdentity(ctx context.Context, pluginID, surfaceID s
 				gen, seq, mountErr = inst.instanceGeneration, inst.mountSeq, inst.mountErr
 				m.mu.RUnlock()
 				if mountErr != nil {
-					return "", 0, false, mountErr
+					return "", 0, mountErr
 				}
 				if !stillActive {
-					return "", 0, false, context.Canceled
+					return "", 0, context.Canceled
 				}
 				if gen == "" {
-					return "", 0, false, pluginapi.NewError(pluginapi.CodeNotFound, "surface mount identity unavailable")
+					return "", 0, pluginapi.NewError(pluginapi.CodeNotFound, "surface mount identity unavailable")
 				}
-				return gen, seq, false, nil
+				return gen, seq, nil
 			case <-ctx.Done():
-				return "", 0, false, ctx.Err()
-			}
-		}
-		if inst := m.st.nativeInstances[sid]; inst != nil && (pid == "" || inst.pluginID == pid) {
-			done := inst.mountDone
-			committed, gen, seq := inst.mountCommitted, inst.instanceGeneration, inst.mountSeq
-			m.mu.RUnlock()
-			if committed || done == nil {
-				return gen, seq, true, nil
-			}
-			select {
-			case <-done:
-				if inst.mountErr != nil {
-					return "", 0, true, inst.mountErr
-				}
-				continue
-			case <-ctx.Done():
-				return "", 0, true, ctx.Err()
+				return "", 0, ctx.Err()
 			}
 		}
 		m.mu.RUnlock()
 		if gen, seq, ok, err := m.waitTSXSurfaceIdentity(ctx, pid, sid); ok {
-			return gen, seq, false, err
+			return gen, seq, err
 		}
-		return "", 0, false, pluginapi.NewError(pluginapi.CodeNotFound, "surface not mounted")
+		return "", 0, pluginapi.NewError(pluginapi.CodeNotFound, "surface not mounted")
 	}
 }
 

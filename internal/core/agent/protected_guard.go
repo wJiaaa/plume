@@ -29,7 +29,7 @@ func (c ProtectedCheck) Protected() bool {
 
 // CheckProtectedToolInput 按当前权限档与计划只读态，对工具入参（或审批请求）执行权威安全核验。
 // 全部路径红线委托 workspace/approval 单一权威判定：覆盖严格 JSON 键冲突拒绝、完全访问唯一自保护红线
-// （DataDir 非临时写入与 .plume/config.json）、ask/auto 下提权与敏感配置目录（.plume/*、.claude/*、.mcp.json）、
+// （DataDir 非临时写入、.plume/config.json 与 .plume/skills/*）、ask/auto 下提权与敏感配置目录（.plume/*、.claude/*、.mcp.json）、
 // 密钥/凭据与持久化后门读写红线。
 func CheckProtectedToolInput(
 	scope workspace.Scope,
@@ -156,7 +156,7 @@ func CheckProtectedToolInput(
 				out.BypassNonExempt = true
 				out.MustAskHuman = true
 			}
-			if workspace.IsProjectPlumeConfigPath(resolved) {
+			if workspace.IsPlumeProtectedConfigOrSkillsPath(resolved) {
 				out.BypassNonExempt = true
 				out.MustAskHuman = true
 			}

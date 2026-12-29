@@ -5,6 +5,9 @@ package web
 import (
 	"maps"
 	"strings"
+	"time"
+
+	"plume/internal/app/state/extensions/browserdata"
 )
 
 // browserPanelSlotSurface 是尚未绑定具体多实例面板标签（ext:<pid>:<slot>:<tabID>）时的槽位级 SurfaceID，
@@ -331,7 +334,23 @@ func (m *BrowserManager) BindSurfaceWindowKey(sessionID, surfaceID, windowKey st
 	return rebound
 }
 
-// SetSurfaceVisible 记录指定浏览器窗口表面是否处于可见挂载态，防止可见独立弹出窗被跨会话 LRU 误回收。
+func collectVisibleTabsLocked(st *browserManagerState) map[browserdata.SleepTabKey]struct{} {
+	visible := map[browserdata.SleepTabKey]struct{}{}
+	for sid, pool := range st.sessions {
+		for surf, vis := range pool.visibleSurfaces {
+			if !vis {
+				continue
+			}
+			if actID := pool.activeIDForSurface(surf); actID != "" {
+				visible[browserdata.SleepTabKey{SessionID: sid, TabID: actID}] = struct{}{}
+			}
+		}
+	}
+	return visible
+}
+
+// SetSurfaceVisible 记录指定浏览器窗口表面是否处于可见挂载态，
+// 防止屏幕可见面板与独立弹出窗被休眠或跨会话 LRU 误回收，并在退场时同步执行空闲休眠与定时排程。
 func (m *BrowserManager) SetSurfaceVisible(sessionID, surfaceID string, visible bool) {
 	if m == nil {
 		return
@@ -341,30 +360,18 @@ func (m *BrowserManager) SetSurfaceVisible(sessionID, surfaceID string, visible 
 		return
 	}
 	sid := m.resolvePoolSID(sessionID)
+	now := m.now()
+	var (
+		evicted []evictedTabHandle
+		nextDue time.Time
+	)
 	m.mutate(func(next *browserManagerState) bool {
-		pool := next.sessions[sid]
-		if pool == nil {
-			if !visible {
-				return false
-			}
-			pool = ensurePool(next, sid)
-		}
-		if visible {
-			if pool.visibleSurfaces == nil {
-				pool.visibleSurfaces = map[string]bool{}
-			}
-			if pool.visibleSurfaces[surf] {
-				return false
-			}
-			pool.visibleSurfaces[surf] = true
-			return true
-		}
-		if !pool.visibleSurfaces[surf] {
-			return false
-		}
-		delete(pool.visibleSurfaces, surf)
-		return true
+		var changed bool
+		evicted, nextDue, changed = m.applySurfaceVisibilityLocked(next, sid, surf, visible, now)
+		return changed
 	})
+	m.finalizeEvictedTabs(evicted)
+	m.scheduleSleepTimer(nextDue)
 }
 
 // CloseSurfaceTabs 关闭并销毁归属指定浏览器窗口表面 surfaceID 的全部标签页，绝不影响同会话其他窗口。
@@ -461,6 +468,7 @@ func (m *BrowserManager) CloseSurfaceTabs(sessionID, surfaceID string) int {
 	}
 	pushTabLockSyncs(syncs)
 	closeBrowserHandles(handles)
+	m.rescheduleSleepTimerFromState()
 	if len(closedIDs) > 0 {
 		m.persistTabsAsync()
 		m.notifyChange()
@@ -561,6 +569,7 @@ func (m *BrowserManager) MoveTabToSurface(
 			t.handle = nil
 			t.loaded = false
 		}
+		t.slept = false
 		t.surfaceID = surf
 		if wkey != "" {
 			t.windowKey = wkey

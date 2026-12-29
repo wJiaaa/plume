@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	setdialog "plume/internal/app/settings/dialog"
@@ -248,26 +247,9 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 			t.Fatalf("写入永久授权测试样本失败：%v", err)
 		}
 
-		// 借由常规页插件嵌入槽位观测内容根容器句柄身份与构建/卸载次数。
-		var contentRoot ui.Element
-		contentBuilds, contentUnmounts := 0, 0
-		h.app.dialogHost.Plugins = &setdialog.PluginSlotsHost{
-			BuildGeneralSettings: func() {
-				contentBuilds++
-				ui.OnCleanup(func() { contentUnmounts++ })
-				contentRoot = ui.Box().Key("settings-general-identity-probe").Style(s.Width(1), s.Height(1))
-			},
-		}
-
 		h.app.Settings.SetOpen(true)
 		h.app.Settings.SetSection(state.SecGeneral)
 		h.settle()
-
-		if contentBuilds != 1 || contentUnmounts != 0 || !contentRoot.Valid() || contentRoot.ID() == 0 {
-			t.Fatalf("常规页内容根容器初始挂载异常：builds=%d unmounts=%d valid=%v id=%d",
-				contentBuilds, contentUnmounts, contentRoot.Valid(), contentRoot.ID())
-		}
-		rootBefore := contentRoot
 
 		scroll := kit.EnsureScroll(&h.app.Settings.SettingsScroll)
 		scroll.ScrollTo(0, 180)
@@ -281,10 +263,6 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		h.tester.Frame()
 
 		assertNoSettingsRemakes(t, "general zh->en", h.tester.Remakes()[remakesBeforeEN:])
-		if contentBuilds != 1 || contentUnmounts != 0 || contentRoot != rootBefore || !rootBefore.Valid() {
-			t.Fatalf("切英文后常规页内容根容器被销毁重建：builds=%d unmounts=%d valid=%v",
-				contentBuilds, contentUnmounts, rootBefore.Valid())
-		}
 		assertNear(t, "常规页切英文后滚动位置", ui.Untrack(scroll.Y), beforeScrollY)
 		for _, want := range []string{
 			en.SettingsTitle(),
@@ -317,10 +295,6 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		h.tester.Frame()
 
 		assertNoSettingsRemakes(t, "general+always-allow en->zh", h.tester.Remakes()[remakesBeforeZH:])
-		if contentBuilds != 1 || contentUnmounts != 0 || contentRoot != rootBefore || !rootBefore.Valid() {
-			t.Fatalf("切回中文后常规页内容根容器被销毁重建：builds=%d unmounts=%d valid=%v",
-				contentBuilds, contentUnmounts, rootBefore.Valid())
-		}
 		assertNear(t, "常规页切回中文后滚动位置", ui.Untrack(scroll.Y), beforeDialogScrollY)
 		for _, want := range []string{
 			zh.SettingsTitle(),

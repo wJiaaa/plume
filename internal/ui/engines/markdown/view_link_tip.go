@@ -481,7 +481,7 @@ func (st *viewState) formatFileLinkSpans(list []ui.Span, label, line string, box
 			lineSp := sp
 			lineSp.Text = line
 			lineSp.Box = sharedBox
-			lineSp.Style = style.Of(sp.Style, style.FontFeatures("tnum"), style.TextColor(th.Link.Alpha(0.7)))
+			lineSp.Style = st.sb.InternFileLineStyle(sp.Style, th.Link.Alpha(0.7))
 			out = append(out, lineSp)
 		} else {
 			out = append(out, labelSp)

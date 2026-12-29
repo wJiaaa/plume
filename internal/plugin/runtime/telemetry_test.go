@@ -42,7 +42,7 @@ func makeTelemetryReceiverStream(ch chan<- pluginapi.HookEvent, starts *atomic.I
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 13},
+					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 15},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 				})
@@ -99,13 +99,13 @@ func TestRuntimeTelemetryObserverSeqTruncationAndOversizedFallback(t *testing.T)
 
 	hookCh := make(chan pluginapi.HookEvent, 16)
 	var starts atomic.Int32
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.trace-rx",
 			Version:         "1.0.0",
 			DisplayName:     "Trace Receiver",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events: []pluginapi.EventHook{
@@ -122,7 +122,7 @@ func TestRuntimeTelemetryObserverSeqTruncationAndOversizedFallback(t *testing.T)
 		},
 		RunStream: makeTelemetryReceiverStream(hookCh, &starts),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(ctx); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)
@@ -266,13 +266,13 @@ func TestRuntimeTelemetryConcurrentRecordPreservesSeqOrder(t *testing.T) {
 	const total = workers * perWorker
 
 	hookCh := make(chan pluginapi.HookEvent, total+8)
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.trace-conc",
 			Version:         "1.0.0",
 			DisplayName:     "Trace Concurrent",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry},
@@ -285,7 +285,7 @@ func TestRuntimeTelemetryConcurrentRecordPreservesSeqOrder(t *testing.T) {
 		},
 		RunStream: makeTelemetryReceiverStream(hookCh, nil),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(ctx); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)
@@ -388,13 +388,13 @@ func TestRuntimeTelemetryDefaultPersistWithoutPluginAndLivePushWhenReady(t *test
 	// 2. 注册休眠态 onDemand 插件后继续落盘，绝不冷启动该插件。
 	hookCh := make(chan pluginapi.HookEvent, 8)
 	var starts atomic.Int32
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.trace-ondemand",
 			Version:         "1.0.0",
 			DisplayName:     "Trace OnDemand",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry},
@@ -407,7 +407,7 @@ func TestRuntimeTelemetryDefaultPersistWithoutPluginAndLivePushWhenReady(t *test
 		},
 		RunStream: makeTelemetryReceiverStream(hookCh, &starts),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(ctx); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

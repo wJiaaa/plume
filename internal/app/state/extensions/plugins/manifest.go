@@ -66,6 +66,7 @@ type PluginOverview struct {
 	CanDisable     bool
 	HasSettings    bool
 	ToolCount      int
+	ToolsPinned    bool
 	SoftDeps       []string
 	Capabilities   []string
 	Engines        []PluginEngineOverview

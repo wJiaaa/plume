@@ -24,7 +24,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
@@ -102,7 +101,6 @@ func TestStaticManifestSlotsInvokeUIRPCAndErrorToast(t *testing.T) {
 	slots := []ExternalSlotEntry{
 		{PluginID: "com.demo.act", Origin: "marketplace", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotSessionMenuItem, ID: "export", Title: "Export"}},
 		{PluginID: "com.demo.act", Origin: "marketplace", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQuoteAction, ID: "ask", Title: "Ask"}},
-		{PluginID: "com.demo.act", Origin: "marketplace", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQueueAction, ID: "prio", Title: "Prioritize"}},
 		{PluginID: "com.demo.act", Origin: "marketplace", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerItem, ID: "quick", Title: "Quick"}},
 	}
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
@@ -115,18 +113,16 @@ func TestStaticManifestSlotsInvokeUIRPCAndErrorToast(t *testing.T) {
 
 	menuItems := adapter.SessionMenuItems(stateplugins.SidebarSessionReq{SessionID: "s1"}, m)
 	quoteItems := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "s1", SelectedText: "hello"})
-	queueItems := adapter.QueueActions(stateplugins.QueueActionReq{SessionID: "s1", ItemID: "q1", ItemText: "task"})
 	cmdkItems := adapter.CmdKEntries("s1")
-	if len(menuItems) != 1 || len(quoteItems) != 1 || len(queueItems) != 1 || len(cmdkItems) < 2 {
-		t.Fatalf("unexpected static slot items: menu=%d quote=%d queue=%d cmdk=%d", len(menuItems), len(quoteItems), len(queueItems), len(cmdkItems))
+	if len(menuItems) != 1 || len(quoteItems) != 1 || len(cmdkItems) < 2 {
+		t.Fatalf("unexpected static slot items: menu=%d quote=%d cmdk=%d", len(menuItems), len(quoteItems), len(cmdkItems))
 	}
 
 	menuItems[0].OnClick()
 	quoteItems[0].OnClick()
-	queueItems[0].OnClick()
 	cmdkItems[0].Run()
 
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 3; i++ {
 		select {
 		case req := <-rpcCh:
 			if req.Method != "slot.invoke" || req.SurfaceID == "" {
@@ -213,7 +209,7 @@ func TestStaticManifestSlotsInvokeUIRPCAndErrorToast(t *testing.T) {
 	rt.mu.Lock()
 	rt.activeGenFn = nil
 	rt.mu.Unlock()
-	if _, err := mgr.InvokeStaticSlotSync(context.Background(), "com.demo.act", "ActPlugin", "prio", pluginapi.UISlotQueueAction, "queue", "s1", map[string]any{
+	if _, err := mgr.InvokeStaticSlotSync(context.Background(), "com.demo.act", "ActPlugin", "ask", pluginapi.UISlotQuoteAction, "quote", "s1", map[string]any{
 		"itemId":       "q1",
 		"gestureToken": "   ",
 	}); err != nil {
@@ -482,16 +478,16 @@ func TestNativeSettingsSlotHasSettingsAndDeduplicatedMount(t *testing.T) {
 		t.Fatal("timed out waiting for native_settings re-mount after UnmountPlugin")
 	}
 
-	// 实例异常退出/空闲回收触发 ClearNativeMounts 后，同代际也应清理去重标记并允许自动重挂，避免永久卡在加载中。
-	mgr.ClearNativeMounts("com.demo.native", 0, 0)
+	// 实例异常退出/空闲回收触发 ClearStoppedInstanceMounts 后，同代际也应清理去重标记并允许自动重挂，避免永久卡在加载中。
+	mgr.ClearStoppedInstanceMounts("com.demo.native", 0, 0)
 	adapter.ensureNativeSettingsMounted(slots)
 	select {
 	case req := <-rt.mountCh:
 		if req.Kind != pluginapi.UISlotNativeSettings || req.SlotID != "settings" {
-			t.Fatalf("unexpected re-mount request after ClearNativeMounts: %+v", req)
+			t.Fatalf("unexpected re-mount request after ClearStoppedInstanceMounts: %+v", req)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for native_settings re-mount after ClearNativeMounts")
+		t.Fatal("timed out waiting for native_settings re-mount after ClearStoppedInstanceMounts")
 	}
 }
 
@@ -594,79 +590,16 @@ func TestWelcomeLineSlotOnDemandMountAndDisabled(t *testing.T) {
 
 	// 5. 空闲回收或停用清态后应允许再次挂载。
 	surfaces.SetSurfaces(nil)
-	mgr.ClearNativeMounts("com.demo.welcome", 0, 0)
+	mgr.ClearStoppedInstanceMounts("com.demo.welcome", 0, 0)
 	adapter.RefreshWelcomeLine(context.Background(), "zh-Hans")
 	select {
 	case req := <-rt.mountCh:
 		if req.Kind != pluginapi.UISlotWelcomeLine || req.SlotID != "daily" {
-			t.Fatalf("unexpected re-mount request after ClearNativeMounts: %+v", req)
+			t.Fatalf("unexpected re-mount request after ClearStoppedInstanceMounts: %+v", req)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for welcome_line re-mount after ClearNativeMounts")
+		t.Fatal("timed out waiting for welcome_line re-mount after ClearStoppedInstanceMounts")
 	}
-}
-
-func TestGeneralSettingsSlotOnDemandMountAndRender(t *testing.T) {
-	mgr, rt, _ := newTestHarness(t)
-	surfaces := pluginsurface.NewState(nil)
-	slots := []ExternalSlotEntry{
-		{
-			PluginID: "com.demo.general", DisplayName: "Demo", Generation: "g1",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotGeneralSettings, ID: "general-settings", Title: "Demo General", Icon: "git-fork"},
-		},
-	}
-	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
-		Manager:   mgr,
-		Surfaces:  surfaces,
-		CatalogFn: func() []ExternalSlotEntry { return slots },
-	})
-
-	// 1. 连续调用 RefreshGeneralSettings 应按 (surfaceID, generation) 去重仅发送一次 MountUI。
-	adapter.RefreshGeneralSettings()
-	adapter.RefreshGeneralSettings()
-	select {
-	case req := <-rt.mountCh:
-		if req.Kind != pluginapi.UISlotGeneralSettings || req.SlotID != "general-settings" || req.SurfaceID != "ext:com.demo.general:general-settings" {
-			t.Fatalf("unexpected general_settings MountUI request: %+v", req)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for general_settings MountUI")
-	}
-	select {
-	case extra := <-rt.mountCh:
-		t.Fatalf("expected deduplicated general_settings MountUI, got extra %+v", extra)
-	case <-time.After(60 * time.Millisecond):
-	}
-
-	// 2. 文档发布后 BuildGeneralSettingsRows 实时渲染嵌入式行，不产生左侧动态导航项。
-	if nav := adapter.SettingsNavEntries(locales.In("zh-Hans")); len(nav) != 0 {
-		t.Fatalf("general_settings 不应注册独立左侧导航项，got=%+v", nav)
-	}
-	surfaces.SetSurfaces([]pluginsurface.Surface{{
-		Owner: "com.demo.general", OwnerName: "Demo", Generation: "g1", SurfaceID: "general-settings", SlotID: "general-settings", Revision: 1,
-		Document: uischema.Document{
-			SchemaVersion: uischema.SchemaVersion,
-			Slot:          uischema.SlotGeneralSettings,
-			ID:            "general-settings",
-			Icon:          "git-fork",
-			Nodes: []uischema.Node{
-				{Kind: uischema.NodeToggle, ID: "demo_flag", Label: "常规页插件开关", Tooltip: "嵌入常规页的插件行", Value: true, SubmitOnChange: true},
-			},
-		},
-	}})
-
-	tt := ui.NewTester(func() {
-		p := theme.Compute(true, theme.AccentBlue, 0.5)
-		p.Reduced = true
-		theme.Bind(ui.NewSignal(p))
-		adapter.BuildGeneralSettingsRows()
-	}, 640, 220)
-	defer tt.Close()
-	tt.Frame()
-	if !tt.HasText("常规页插件开关") || !tt.HasText("嵌入常规页的插件行") {
-		t.Fatalf("BuildGeneralSettingsRows 未渲染目标行，texts=%q", tt.Texts())
-	}
-	assertNoReactiveIssues(t, tt)
 }
 
 func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
@@ -988,11 +921,9 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 	const testGalleryRailPageID = "ext:com.plumeai.gallery:gallery"
 	slots := []ExternalSlotEntry{
 		{PluginID: "com.plumeai.gallery", Origin: "market", DisplayName: "画廊", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Presentation: pluginapi.PresentationTSX, Entry: "ui/GalleryPage.tsx", Title: "画廊", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Gallery"}}, Order: 20}},
-		{PluginID: "plume.bots", Origin: "builtin", DisplayName: "拍档", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots", Title: "拍档", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Partners"}}, Order: 45}},
-		{PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "侧边聊天", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Side Chat", Description: "Side Chat"}}, MultiInstance: true, Order: 10}},
-		{PluginID: "plume.subagents", Origin: "builtin", DisplayName: "子智能体", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "subagents", Title: "子智能体", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Subagents", Description: "Subagents"}}, Order: 20}},
-		{PluginID: "plume.preview", Origin: "builtin", DisplayName: "交互网页预览", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "preview-panel", Title: "交互预览", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Web Preview", Description: "Inspect and interact with reply previews in the right panel"}}, Order: 30}},
-		{PluginID: "plume.browser", Origin: "builtin", DisplayName: "内置浏览器", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "browser-panel", Title: "浏览器", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Browser", Description: "Open web pages and local HTML documents beside your chat"}}, Order: 40}},
+		{PluginID: "com.plumeai.bots", Origin: "market", DisplayName: "拍档", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots", Presentation: pluginapi.PresentationTSX, Entry: "ui/BotsHome.tsx", Title: "拍档", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Partners"}}, Order: 45}},
+		{PluginID: "com.acme.notes", Origin: "market", DisplayName: "笔记", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "notes", Title: "笔记面板", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Notes Panel", Description: "Notes Panel"}}, MultiInstance: true, Entry: "ui/index.html", Order: 10}},
+		{PluginID: "com.acme.tasks", Origin: "market", DisplayName: "任务", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "tasks", Title: "任务面板", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Tasks Panel", Description: "Tasks Panel"}}, Entry: "ui/index.html", Order: 20}},
 		{PluginID: "com.acme.custom", Origin: "market", DisplayName: "自定义外置插件", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "custom", Title: "自定义面板", Entry: "ui/index.html", Order: 50}},
 	}
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
@@ -1018,8 +949,8 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		t.Fatalf("English RailPages must reuse clipped backing array: len=%d cap=%d", len(enPages1), cap(enPages1))
 	}
 	wantZHPage := map[string]string{
-		testGalleryRailPageID: "画廊",
-		"ext:plume.bots:bots": "拍档",
+		testGalleryRailPageID:       "画廊",
+		"ext:com.plumeai.bots:bots": "拍档",
 	}
 	for _, p := range zhPages {
 		if want := wantZHPage[p.ID]; p.Title != want {
@@ -1027,8 +958,8 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		}
 	}
 	wantENPage := map[string]string{
-		testGalleryRailPageID: "Gallery",
-		"ext:plume.bots:bots": "Partners",
+		testGalleryRailPageID:       "Gallery",
+		"ext:com.plumeai.bots:bots": "Partners",
 	}
 	for _, p := range enPages1 {
 		if want := wantENPage[p.ID]; p.Title != want {
@@ -1042,15 +973,13 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 	zhPanels := adapter.PanelSpecs(zh)
 	enPanels1 := adapter.PanelSpecs(en)
 	enPanels2 := adapter.PanelSpecs(en)
-	if len(enPanels1) != 5 || &enPanels1[0] != &enPanels2[0] || cap(enPanels1) != len(enPanels1) {
+	if len(enPanels1) != 3 || &enPanels1[0] != &enPanels2[0] || cap(enPanels1) != len(enPanels1) {
 		t.Fatalf("English PanelSpecs must reuse clipped backing array: len=%d cap=%d", len(enPanels1), cap(enPanels1))
 	}
 	wantZHPanel := map[string]string{
-		stateprefs.CanonicalPanelKindSideChat:  "侧边聊天",
-		stateprefs.CanonicalPanelKindSubagents: "子智能体",
-		canonicalPanelKindPreview:              "交互预览",
-		canonicalPanelKindBrowser:              "浏览器",
-		"ext:com.acme.custom:custom":           "自定义面板",
+		"ext:com.acme.notes:notes":   "笔记面板",
+		"ext:com.acme.tasks:tasks":   "任务面板",
+		"ext:com.acme.custom:custom": "自定义面板",
 	}
 	for _, sp := range zhPanels {
 		if want := wantZHPanel[sp.Kind]; sp.Title != want {
@@ -1058,11 +987,9 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		}
 	}
 	wantENPanel := map[string]string{
-		stateprefs.CanonicalPanelKindSideChat:  "Side Chat",
-		stateprefs.CanonicalPanelKindSubagents: "Subagents",
-		canonicalPanelKindPreview:              "Web Preview",
-		canonicalPanelKindBrowser:              "Browser",
-		"ext:com.acme.custom:custom":           "自定义面板",
+		"ext:com.acme.notes:notes":   "Notes Panel",
+		"ext:com.acme.tasks:tasks":   "Tasks Panel",
+		"ext:com.acme.custom:custom": "自定义面板",
 	}
 	for _, sp := range enPanels1 {
 		if want := wantENPanel[sp.Kind]; sp.Title != want {
@@ -1402,7 +1329,7 @@ func TestBuildPluginSettingsBodyRemountsAfterInstanceRestart(t *testing.T) {
 
 	// 2. 模拟原地开启外部 MCP 授权导致插件优雅重启：旧表面作废并清理旧代际 nativeMounts。
 	surfaces.SetSurfaces(nil)
-	mgr.ClearNativeMounts("com.demo.magpie", 1, 2)
+	mgr.ClearStoppedInstanceMounts("com.demo.magpie", 1, 2)
 	tester.Frame()
 
 	select {

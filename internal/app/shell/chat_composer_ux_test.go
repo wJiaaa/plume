@@ -3,7 +3,6 @@ package shell
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -11,19 +10,18 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chatcomposer "plume/internal/app/chat/composer"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
-	subagentsdomain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/molecules/overlay"
@@ -198,7 +196,7 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 		sawTop, sawHidden bool
 		agentItem         state.AcItem
 	)
-	h.applyUntil("@ 补全拉取纯契约 plume.subagents 角色候选", func() bool {
+	h.applyUntil("@ 补全拉取原生 plume.subagents 角色候选", func() bool {
 		sawTop, sawHidden, agentItem = false, false, state.AcItem{}
 		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, locales.In("zh-Hans"), state.ComposerTrigger{Kind: state.TriggerAt}, nowTime)
 		for _, it := range items {
@@ -208,7 +206,7 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 			if it.SessionID == "child-1" || it.SessionID == "standalone-1" {
 				sawHidden = true
 			}
-			if strings.HasPrefix(it.Id, "mention-ext:"+subagentsdomain.PluginID+":") && agentItem.Id == "" {
+			if strings.HasPrefix(it.Id, "subagent-") && agentItem.Id == "" {
 				agentItem = it
 			}
 		}
@@ -256,71 +254,30 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 		t.Fatalf("RenderAvatar 挂载存在 StaticEffects：%v", sf)
 	}
 
-	// 1c. 经纯契约插件 UI RPC 保存自定义子智能体角色，验证 mention.query 立即返回新角色。
-	saveArgs, _ := json.Marshal(map[string]any{
-		"name":        "custom-avatar-agent",
-		"description": "校验自定义角色保存与提及发现",
-		"prompt":      "be helpful",
-		"readOnly":    true,
-	})
-	saveDone := make(chan error, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_, instGen, mountErr := pluginRT.MountUI(ctx, subagentsdomain.PluginID, pluginapi.UIMountRequest{
-			SurfaceID: subagentsdomain.SettingsSlotID,
-			SlotID:    subagentsdomain.SettingsSlotID,
-			Kind:      pluginapi.UISlotNativeSettings,
-			MountSeq:  1,
-		})
-		if mountErr != nil {
-			saveDone <- mountErr
-			return
-		}
-		_, err := pluginRT.InvokeUIRPC(ctx, subagentsdomain.PluginID, instGen, 1, pluginapi.UIRPCRequest{
-			SurfaceID: subagentsdomain.SettingsSlotID,
-			Method:    subagentsdomain.RPCSaveRole,
-			Args:      saveArgs,
-		})
-		saveDone <- err
-	}()
-	var saveErr error
-	h.applyUntil("等待 subagents.save_role RPC 完成", func() bool {
-		select {
-		case saveErr = <-saveDone:
-			return true
-		default:
-			return false
-		}
-	})
-	if saveErr != nil {
-		t.Fatalf("保存自定义子智能体失败：%v", saveErr)
+	// 1c. 经原生 subagents 角色存储保存自定义子智能体角色，验证 mention 聚合器立即返回新角色。
+	if _, err := h.app.collabSubagents.Roles().SaveUserRole(subagent.RoleDraft{
+		Name:        "custom-avatar-agent",
+		Description: "校验自定义角色保存与提及发现",
+		Prompt:      "be helpful",
+		ReadOnly:    true,
+	}); err != nil {
+		t.Fatalf("保存自定义子智能体失败：%v", err)
 	}
-	mentionDone := make(chan bool, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		list := pluginRT.MentionHub().Query(ctx, "custom-avatar", "", "", 25)
-		found := false
-		for _, it := range list {
-			if it.PluginID == subagentsdomain.PluginID && it.ID == "custom-avatar-agent" {
-				found = true
-				break
-			}
-		}
-		mentionDone <- found
-	}()
+	h.app.mentionAgg.Invalidate()
+	_ = pluginRT
 	var foundCustom bool
 	h.applyUntil("查询新建自定义子智能体角色提及", func() bool {
-		select {
-		case foundCustom = <-mentionDone:
-			return true
-		default:
-			return false
+		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, locales.In("zh-Hans"), state.ComposerTrigger{Kind: state.TriggerAt, Query: "custom-avatar"}, nowTime)
+		for _, it := range items {
+			if strings.Contains(it.Id, "custom-avatar-agent") || strings.Contains(it.Title, "custom-avatar-agent") {
+				foundCustom = true
+				return true
+			}
 		}
+		return false
 	})
 	if !foundCustom {
-		t.Fatal("保存新自定义角色后 MentionHub.Query 应返回 custom-avatar-agent")
+		t.Fatal("保存新自定义角色后 @ 补全应返回 custom-avatar-agent")
 	}
 
 	// 2. Cmd+K 全局搜索同样过滤隐藏子会话。
@@ -399,11 +356,14 @@ func TestSideChatOriginPersistsAndRendersDedicatedBadge(t *testing.T) {
 		}
 	}
 	h.app.turns.SendMessageToViewWithDelivery(view, false, "先做第一件事", nil, nil, commands.DeliveryDefault, false)
-	select {
-	case <-enteredFirstStep:
-	case <-time.After(3 * time.Second):
-		t.Fatal("等待运行中轮次进入首步超时")
-	}
+	h.applyUntil("等待运行中轮次进入首步", func() bool {
+		select {
+		case <-enteredFirstStep:
+			return true
+		default:
+			return false
+		}
+	})
 	steerItem := session.QueueItem{
 		ID:         "sidechat-steer-1",
 		Text:       "侧边聊天中途补充要求",

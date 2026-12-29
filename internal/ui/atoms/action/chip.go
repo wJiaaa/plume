@@ -12,8 +12,8 @@ import (
 // ChipSpec 描述可切换/可选中芯片按钮的外观与行为。
 type ChipSpec struct {
 	Key      string
-	Label    string
-	Tooltip  string
+	Label    func() string // 芯片文案读取器（nil 视为空串；支持静态闭包或响应式语言绑定）
+	Tooltip  func() string // 可选悬停提示文案读取器（nil 时不挂载 Tooltip）
 	Icon     *ui.SVG
 	Selected func() bool // 可选选中态读取器（nil 表示未选中）
 	Accent   bool        // 选中时使用 AccentDim 底 + Accent 边框与文字；默认使用克制中性 CardHover + Line
@@ -40,10 +40,9 @@ func Chip(spec ChipSpec) ui.Element {
 		fontSize = theme.FontCaption
 	}
 
-	var tipFn func() string
-	if spec.Tooltip != "" {
-		tip := spec.Tooltip
-		tipFn = func() string { return tip }
+	labelFn := spec.Label
+	if labelFn == nil {
+		labelFn = func() string { return "" }
 	}
 	var disFn func() bool
 	if spec.Disabled {
@@ -77,8 +76,8 @@ func Chip(spec ChipSpec) ui.Element {
 
 	return primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        spec.Key,
-		Label:      func() string { return spec.Label },
-		Tooltip:    tipFn,
+		Label:      labelFn,
+		Tooltip:    spec.Tooltip,
 		Tone:       tone,
 		Radius:     primitive.RadiusSM,
 		Height:     h,
@@ -92,11 +91,11 @@ func Chip(spec ChipSpec) ui.Element {
 			if spec.Icon != nil {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
 					ui.Icon(spec.Icon).Style(s.Width(12.5), s.Height(12.5), s.NoShrink(true))
-					ui.Text(spec.Label).Style(s.FontSize(fontSize), s.TextBoxTrim(s.TrimBoth), s.TextBoxEdge(s.EdgeIdeographic), s.SingleLine(true))
+					ui.Text(labelFn).Style(s.FontSize(fontSize), s.TextBoxTrim(s.TrimBoth), s.TextBoxEdge(s.EdgeIdeographic), s.SingleLine(true))
 				})
 				return
 			}
-			ui.Text(spec.Label).Style(s.FontSize(fontSize), s.TextBoxTrim(s.TrimBoth), s.TextBoxEdge(s.EdgeIdeographic), s.SingleLine(true))
+			ui.Text(labelFn).Style(s.FontSize(fontSize), s.TextBoxTrim(s.TrimBoth), s.TextBoxEdge(s.EdgeIdeographic), s.SingleLine(true))
 		},
 	})
 }

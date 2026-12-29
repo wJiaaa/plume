@@ -247,13 +247,13 @@ func TestComposerRichTextAutocompletePreservesFormatAndSkipsCode(t *testing.T) {
 	}
 	h.tester.Frame()
 
-	// 1. 标题段落后在新段落内触发 @al 补全：确认插入 @alpha.go 且首段 Heading=1 不丢失。
+	// 1. 标题段落后在新段落内触发 @alph 补全：确认插入 @alpha.go 且首段 Heading=1 不丢失。
 	typeComposerRunes(h.tester, "# 标题")
 	h.tester.Key(ui.Shift, ui.KeyEnter)
-	typeComposerRunes(h.tester, "查看 @al")
+	typeComposerRunes(h.tester, "查看 @alph")
 	h.tester.Frame()
 	if !h.app.Composer.Ac.Open || !h.tester.HasText("alpha.go") {
-		t.Fatalf("输入查看 @al 应弹出包含 alpha.go 的补全菜单：open=%v texts=%q", h.app.Composer.Ac.Open, h.tester.Texts())
+		t.Fatalf("输入查看 @alph 应弹出包含 alpha.go 的补全菜单：open=%v texts=%q", h.app.Composer.Ac.Open, h.tester.Texts())
 	}
 	h.tester.Key(0, ui.KeyTab)
 	h.tester.Frame()

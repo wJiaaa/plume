@@ -140,7 +140,7 @@ func (p *m2CollabCardProbe) BuildDeliveryRow(req stateplugins.DeliveryRowReq) {
 	})
 }
 
-func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
+func TestCollabLineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	ctx := context.Background()
@@ -181,14 +181,16 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	toolModel := &m2ToolOnceModel{toolName: "m2_scope_probe"}
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return toolModel }
 
-	// 预先登记子任务，验证 Waiters 已接线到 ChildTasks 并可被 PendingSummary 查询。
-	h.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
-		ID:       "ct-1",
-		ParentID: parent.ID,
-		ChildID:  child.ID,
-		Title:    "后台构建",
-		Status:   delivery.ChildTaskRunning,
-	})
+	// 预先登记子任务，验证 Waiters 已接线到 TaskLedger 并可被 PendingSummary 查询。
+	if err := h.app.RT.Collab.Tasks().Upsert(delivery.TaskRecord{
+		ID:              "ct-1",
+		ParentSessionID: parent.ID,
+		ChildSessionID:  child.ID,
+		Description:     "后台构建",
+		State:           delivery.TaskRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if h.app.RT.Collab.Waiters == nil {
 		t.Fatal("newApp 必须初始化 AgentRuntime.Waiters")
 	}
@@ -261,9 +263,9 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	if !ok || rec.Fate != delivery.LetterHeld {
 		t.Fatalf("stopSession 必须保信至 held 而不丢信，got=%+v ok=%v", rec, ok)
 	}
-	task, ok := h.app.RT.Collab.ChildTasks().Get("ct-1")
-	if !ok || task.Status != delivery.ChildTaskCancelled || task.CancelledBy != "parent_stop" {
-		t.Fatalf("stopSession 必须调用 ChildTasks.CancelByParentStop，got=%+v ok=%v", task, ok)
+	task, ok := h.app.RT.Collab.Tasks().Get("ct-1")
+	if !ok || task.State != delivery.TaskStopped || task.StopReason != delivery.TaskStopParentStopped {
+		t.Fatalf("stopSession 必须调用 TaskLedger.OnSessionStopped，got=%+v ok=%v", task, ok)
 	}
 
 	// 验证运行中插话升格 TurnCause 为 CauseHuman（防提权但允许人类纠偏升格）。
@@ -277,7 +279,7 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	view.Cancel = nil
 }
 
-func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
+func TestDeleteTreeAndArchiveCascade(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
@@ -302,13 +304,13 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 		defer evMu.Unlock()
 		return append([]pluginapi.HookEvent(nil), hookEvents...)
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.m2-lifecycle-probe",
 			Version:         "1.0.0",
 			DisplayName:     "M2 Probe",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Events:          []pluginapi.EventHook{pluginapi.EventSessionArchived, pluginapi.EventSessionDeleted},
@@ -388,7 +390,7 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	})
 	h.app.Views[archParent.ID].Cancel = nil
 
-	// 2. 删除级联 DeleteTree：停子视图、结清来信、清 ApprovalClaims/ChildTasks/PeerPacer、删 scratch、保留 spend、全量广播 EventSessionDeleted。
+	// 2. 删除级联 DeleteTree：停子视图、结清来信、清 ApprovalClaims/TaskLedger/PeerPacer、删 scratch、保留 spend、全量广播 EventSessionDeleted。
 	parent, err := h.store.Create(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -429,7 +431,11 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	}
 
 	h.app.RT.Collab.ApprovalClaims.Claim(childA.ID, "subagents-pane")
-	h.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{ID: "ct-del", ParentID: parent.ID, ChildID: childA.ID, Title: "待删子任务"})
+	if err := h.app.RT.Collab.Tasks().Upsert(delivery.TaskRecord{
+		ID: "ct-del", ParentSessionID: parent.ID, ChildSessionID: childA.ID, Description: "待删子任务",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	pacerRes, err := h.app.RT.Collab.PeerPacer.Reserve(parent.ID, childA.ID, "hello peer")
 	if err != nil {
 		t.Fatal(err)
@@ -472,8 +478,8 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	if h.app.RT.Collab.ApprovalClaims.IsClaimed(childA.ID) {
 		t.Fatal("删除后必须清理子会话 ApprovalClaims")
 	}
-	if got := h.app.RT.Collab.ChildTasks().ListForParent(parent.ID); len(got) != 0 {
-		t.Fatalf("删除后必须清理 ChildTasks，got=%+v", got)
+	if got := h.app.RT.Collab.Tasks().ListForParent(parent.ID); len(got) != 0 {
+		t.Fatalf("删除后必须清理 TaskLedger，got=%+v", got)
 	}
 	if h.app.RT.Collab.PeerPacer.PairCount() != 0 {
 		t.Fatalf("删除后必须清理 PeerPacer 配对记录，got=%d", h.app.RT.Collab.PeerPacer.PairCount())
@@ -1088,37 +1094,34 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 	}
 }
 
-func TestOpenPluginStandaloneSessionRoutesToItsRailPage(t *testing.T) {
+func TestOpenBotStandaloneSessionRoutesToRailWithoutBreakingHiddenSubsession(t *testing.T) {
 	ctx := context.Background()
-	h := newHarness(t)
-	openRoomsShell(t, h)
-	h.app.LeavePluginRailPage()
-	h.settle()
+	h := openTestRailPageForPanelTest(t)
 	mainID := h.app.CurrentID
 
-	ownedSum, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
-		Owner: roomsPluginID,
-		Title: "插件自己的会话",
+	botSum, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
+		Owner: testRailPluginID,
+		Title: "联调独立会话",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.ReplaceSessionList(append(h.app.Sessions, ownedSum))
+	h.app.ReplaceSessionList(append(h.app.Sessions, botSum))
 
-	if !sessionops.IsHiddenSubsession(ownedSum) {
-		t.Fatalf("插件名下的独立会话必须继续满足 IsHiddenSubsession == true: %+v", ownedSum)
+	if !sessionops.IsHiddenSubsession(botSum) {
+		t.Fatalf("插件独立会话必须继续满足 IsHiddenSubsession == true: %+v", botSum)
 	}
-	if resolved, ok := sessionops.ResolveMainStageSessionID(&h.app.App, ownedSum.ID); ok || resolved != "" {
+	if resolved, ok := sessionops.ResolveMainStageSessionID(&h.app.App, botSum.ID); ok || resolved != "" {
 		t.Fatalf("ResolveMainStageSessionID 必须继续拒绝将插件独立会话塞入主对话舞台: resolved=%q ok=%v", resolved, ok)
 	}
 
-	h.app.sessions.OpenSession(ownedSum.ID)
+	h.app.sessions.OpenSession(botSum.ID)
 	h.notifyAll()
 	h.settle()
-	if got := h.app.MainWindow().ActivePluginRailPage; got != roomsPageSurface {
-		t.Fatalf("打开插件名下的独立会话应切到该插件的独立页 %q，实际=%q", roomsPageSurface, got)
+	if got := h.app.MainWindow().ActivePluginRailPage; got != testRailPageSurface {
+		t.Fatalf("点击插件独立会话深链应切换到声明 handlesOwnedSessionLinks 的独立页 %q，实际=%q", testRailPageSurface, got)
 	}
 	if h.app.CurrentID != mainID {
-		t.Fatalf("跳到插件独立页不得篡改主对话 CurrentID: got=%q want=%q", h.app.CurrentID, mainID)
+		t.Fatalf("跳转到插件独立页不得篡改主对话 CurrentID: got=%q want=%q", h.app.CurrentID, mainID)
 	}
 }

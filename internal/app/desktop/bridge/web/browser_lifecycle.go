@@ -93,12 +93,14 @@ func (m *BrowserManager) OnTurnFinished(sessionID string) {
 	var (
 		wasLocked bool
 		syncs     []tabLockSyncItem
-		toClose   []BrowserPageHandle
+		toClose   []evictedTabHandle
+		nextDue   time.Time
 	)
+	now := m.now()
 	m.mutate(func(next *browserManagerState) bool {
 		wasLocked = false
 		syncs = syncs[:0]
-		toClose = toClose[:0]
+		toClose, nextDue = nil, time.Time{}
 		if pool := next.sessions[poolSID]; pool != nil {
 			for _, t := range pool.tabs {
 				if t.leases == nil {
@@ -106,6 +108,7 @@ func (m *BrowserManager) OnTurnFinished(sessionID string) {
 				}
 				if _, ok := t.leases[actor.ID]; ok {
 					delete(t.leases, actor.ID)
+					t.seenAt, t.lastTouched = now, m.touchSeq.Add(1)
 					wasLocked = true
 					if _, item := collectTabLockSync(t, "turn_finished"); item != nil {
 						syncs = append(syncs, *item)
@@ -121,16 +124,18 @@ func (m *BrowserManager) OnTurnFinished(sessionID string) {
 		}
 		refreshSessionLockSummary(next, poolSID)
 		if !hasAnyPoolLease(next.sessions[poolSID]) {
+			if next.turnActive[poolSID] {
+				touchPoolLoadedTabsLocked(next.sessions[poolSID], now)
+			}
 			delete(next.turnActive, poolSID)
 		}
-		toClose = evictExcessSessions(next)
+		toClose, nextDue = m.evictExcessTabsLocked(next, now, "", "")
 		return true
 	})
 	pushTabLockSyncs(syncs)
-	closeBrowserHandles(toClose)
-	if len(toClose) > 0 {
-		m.notifyChange()
-	} else if wasLocked {
+	m.finalizeEvictedTabs(toClose)
+	m.scheduleSleepTimer(nextDue)
+	if len(toClose) == 0 && wasLocked {
 		m.notifyActivity()
 	}
 }
@@ -160,7 +165,6 @@ func (m *BrowserManager) OnSessionDeleted(sessionID string) {
 		delete(next.agentLocks, sid)
 		delete(next.approvedOrigins, sid)
 		delete(next.approvedFiles, sid)
-		delete(next.approvedEvalOrigins, sid)
 		pool := next.sessions[sid]
 		delete(next.sessions, sid)
 		if pool != nil {
@@ -178,12 +182,15 @@ func (m *BrowserManager) OnSessionDeleted(sessionID string) {
 		m.svc.RevokeLocalHTMLBySession(sid)
 	}
 	closeBrowserHandles(toClose)
+	m.rescheduleSleepTimerFromState()
 	m.persistTabsAsync()
 	m.notifyChange()
 }
 
 // CloseAll 关闭全部会话的 WebView 句柄并清空状态。
 func (m *BrowserManager) CloseAll() {
+	m.closed.Store(true)
+	m.cancelSleepTimer()
 	var toClose []BrowserPageHandle
 	m.mutate(func(next *browserManagerState) bool {
 		toClose = toClose[:0]
@@ -201,7 +208,6 @@ func (m *BrowserManager) CloseAll() {
 		next.agentLocks = map[string]AgentLockState{}
 		next.approvedOrigins = map[string]map[string]struct{}{}
 		next.approvedFiles = map[string]map[string]struct{}{}
-		next.approvedEvalOrigins = map[string]map[string]struct{}{}
 		return true
 	})
 	if m.svc != nil {
@@ -303,7 +309,8 @@ func (m *BrowserManager) upsertTabLease(
 			StepIndex: stepIndex, StepTotal: stepTotal, UpdatedAt: now,
 		}
 		next.turnActive[poolSID] = true
-		pool.lastTouched = m.touchSeq.Add(1)
+		touch := m.touchSeq.Add(1)
+		pool.lastTouched, t.lastTouched, t.seenAt = touch, touch, now
 		st, item := collectTabLockSync(t, "")
 		res = st
 		if item != nil {
@@ -426,6 +433,7 @@ func (m *BrowserManager) ReleaseTabAgentLock(sessionID, tabID, agentID, reason s
 			return false
 		}
 		delete(t.leases, targetAgent)
+		t.seenAt, t.lastTouched = m.now(), m.touchSeq.Add(1)
 		if _, item := collectTabLockSync(t, reason); item != nil {
 			syncs = append(syncs, *item)
 		}
@@ -462,6 +470,7 @@ func (m *BrowserManager) ReleaseAgentLockForActor(sessionID, agentID, reason str
 					changed = true
 				} else if _, ok := t.leases[targetAgent]; ok {
 					delete(t.leases, targetAgent)
+					t.seenAt, t.lastTouched = m.now(), m.touchSeq.Add(1)
 					changed = true
 				} else {
 					continue
@@ -533,9 +542,7 @@ func (m *BrowserManager) MigrateSession(fromSID, toSID string) bool {
 	m.mutate(func(next *browserManagerState) bool {
 		changed, handles = false, handles[:0]
 		if fromPool := next.sessions[fromID]; fromPool != nil {
-			if len(fromPool.tabs) > 0 {
-				changed = true
-			}
+			changed = len(fromPool.tabs) > 0
 			handles = mergeMigratedPool(next, fromPool, toID, m.touchSeq.Add(1))
 			delete(next.sessions, fromID)
 		}
@@ -543,9 +550,6 @@ func (m *BrowserManager) MigrateSession(fromSID, toSID string) bool {
 			changed = true
 		}
 		if mergeStringSetMap(next.approvedFiles, fromID, toID) {
-			changed = true
-		}
-		if mergeStringSetMap(next.approvedEvalOrigins, fromID, toID) {
 			changed = true
 		}
 		if next.turnActive[fromID] {
@@ -559,9 +563,6 @@ func (m *BrowserManager) MigrateSession(fromSID, toSID string) bool {
 			}
 			delete(next.agentLocks, fromID)
 			changed = true
-		}
-		if changed {
-			next.epoch++
 		}
 		return changed
 	})
@@ -590,6 +591,13 @@ func (m *BrowserManager) MigrateSession(fromSID, toSID string) bool {
 }
 
 func mergeMigratedPool(next *browserManagerState, fromPool *sessionPool, toID string, touch int64) []BrowserPageHandle {
+	// 源请求只会向旧会话提交并关闭自己的通道，迁入的标签必须能立即重新建页。
+	for _, t := range fromPool.tabs {
+		if t.creating {
+			t.gen++
+			t.creating, t.createDone = false, nil
+		}
+	}
 	var handles []BrowserPageHandle
 	if toPool := next.sessions[toID]; toPool == nil {
 		fromPool.sessionID, fromPool.lastTouched, fromPool.restoredOnly = toID, touch, false
@@ -608,6 +616,10 @@ func mergeMigratedPool(next *browserManagerState, fromPool *sessionPool, toID st
 	existingIDs := make(map[string]struct{}, len(toPool.tabs))
 	for _, t := range toPool.tabs {
 		existingIDs[t.id] = struct{}{}
+		// 目标池在途建页按已有标签代际重试，其他会话继续提交。
+		if t.creating {
+			t.gen++
+		}
 	}
 	for _, t := range fromPool.tabs {
 		if _, dup := existingIDs[t.id]; dup || len(toPool.tabs) >= MaxTabsPerSession {

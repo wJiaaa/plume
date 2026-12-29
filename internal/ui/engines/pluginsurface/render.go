@@ -103,10 +103,6 @@ func (st *State) BuildSlotForSessionFiltered(slot uischema.SlotKind, sessionID s
 		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
 			ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(children)
 		}, func(ms *mountedSurface) { st.buildBannerSurfaceReactive(ms) })
-	case slot == uischema.SlotGeneralSettings:
-		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
-			ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(children)
-		}, func(ms *mountedSurface) { st.buildGeneralSettingsSurfaceReactive(ms) })
 	default:
 		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
 			ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(children)
@@ -139,8 +135,8 @@ func isHiddenSlotSurface(slot uischema.SlotKind, surf Surface) bool {
 		return doc.Disabled && isIconOnlySurface(doc)
 	case uischema.SlotSessionMark:
 		return doc.Disabled || doc.SessionMark == nil
-	case uischema.SlotReplyAction, uischema.SlotComposerAbove, uischema.SlotWelcomeLine, uischema.SlotComposerHint, uischema.SlotGeneralSettings:
-		// 回复底栏动作、横幅、提醒与常规页嵌入行发布 Disabled 且空 Nodes 视作显式清空，不渲染空占位。
+	case uischema.SlotReplyAction, uischema.SlotComposerAbove, uischema.SlotWelcomeLine, uischema.SlotComposerHint:
+		// 回复底栏动作、横幅与提醒发布 Disabled 且空 Nodes 视作显式清空，不渲染空占位。
 		return doc.Disabled && len(doc.Nodes) == 0
 	default:
 		return false

@@ -86,18 +86,18 @@ func TestTrustVersionIsolationAndPermissionNegatives(t *testing.T) {
 	installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
 		DirName: "fixture.wrongdir", ID: "fixture.realname", KeyID: "k-good", PrivateKey: priv,
 	})
-	// 10. 版本区间非法（minMinor > maxMinor）与旧版本不交（2.0..2.12）。
+	// 10. 版本区间非法（minMinor > maxMinor）与旧版本不交（2.0..2.14）。
 	installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
 		ID: "fixture.incompat", KeyID: "k-good", PrivateKey: priv,
 		MutateJSON: func(s string) string {
-			return strings.Replace(s, `"minMinor": 13`, `"minMinor": 14`, 1)
+			return strings.Replace(s, `"minMinor": 15`, `"minMinor": 16`, 1)
 		},
 	})
 	installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
 		ID: "fixture.legacyapi", KeyID: "k-good", PrivateKey: priv,
 		MutateJSON: func(s string) string {
-			s = strings.Replace(s, `"minMinor": 13`, `"minMinor": 0`, 1)
-			return strings.Replace(s, `"maxMinor": 13`, `"maxMinor": 12`, 1)
+			s = strings.Replace(s, `"minMinor": 15`, `"minMinor": 0`, 1)
+			return strings.Replace(s, `"maxMinor": 15`, `"maxMinor": 14`, 1)
 		},
 	})
 	// 11. 符号链接插件目录。

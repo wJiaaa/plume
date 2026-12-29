@@ -12,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/composer/mentions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
@@ -48,32 +49,36 @@ func isASCIIPinyinWithApostrophe(str string) bool {
 
 func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Modifiers) bool {
 	ac := pc.ac
+	composing := pc.draft.ComposerField.Composing()
 	// IME 组合态期间 100% 礼让所有按键给系统输入法，杜绝误确认 `/clear` 或误切项。
-	if !ac.Open || mods != 0 || pc.draft.ComposerField.Composing() {
+	if !ac.Open || mods != 0 || composing {
 		return false
 	}
-	switch key {
-	case ui.KeyEscape:
-		a.dismissAcFor(a.app.WindowForPane(pc.cp), a.app.PaneScopeFor(pc.cp), ac)
-		return true
-	case ui.KeyUp, ui.KeyDown:
-		if n := len(ac.Items); n > 0 {
-			delta := 1
-			if key == ui.KeyUp {
-				delta = n - 1
-			}
-			ac.Active = (ac.Active + delta) % n
-			scrollAutocompleteActiveIntoViewFor(ac)
-			pc.cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
+	if len(ac.Items) == 0 {
+		if key == ui.KeyEscape {
+			a.dismissAcFor(a.app.WindowForPane(pc.cp), a.app.PaneScopeFor(pc.cp), ac)
 			return true
 		}
-	case ui.KeyTab, ui.KeyEnter:
-		if ac.Active >= 0 && ac.Active < len(ac.Items) {
-			a.applyAutocompleteFromRichKeyFor(pc, key, ac.Items[ac.Active])
-			return true
-		}
+		return false
 	}
-	return false
+	nav := mentions.NewNavigator()
+	nav.Sync(ac.Items, ac.Open, false)
+	nav.SetActive(ac.Active)
+	act := nav.HandleKey(key, mods, composing)
+	if !act.Handled {
+		return false
+	}
+	switch {
+	case act.Dismissed:
+		a.dismissAcFor(a.app.WindowForPane(pc.cp), a.app.PaneScopeFor(pc.cp), ac)
+	case act.Accepted != nil:
+		a.applyAutocompleteFromRichKeyFor(pc, key, *act.Accepted)
+	default:
+		ac.Active = act.Active
+		scrollAutocompleteActiveIntoViewFor(ac)
+		pc.cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
+	}
+	return true
 }
 
 func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.ComposerTrigger, item state.AcItem) {

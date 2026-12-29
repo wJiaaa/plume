@@ -424,3 +424,71 @@ func TestDeriveInitialTitleStripsInjectedBlocksAndDecodesSessionMention(t *testi
 		t.Fatalf("缺失 DisplayText 时初始标题也应剥离 referenced_skills，got=%q", sum2.Title)
 	}
 }
+
+func TestStoreOnDeletedWithInfoCapturesParentBeforeDelete(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	parent, err := store.CreateWithOptions(ctx, CreateOptions{Title: "Main", CWD: "/repo/main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := store.CreateWithOptions(ctx, CreateOptions{
+		ParentID: parent.ID,
+		Owner:    "plume.side-chat",
+		CWD:      "/repo/main",
+		Title:    "Side",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []DeletedSessionInfo
+	var canceledCalls int
+	cancelDrop := store.OnDeletedWithInfo(func(DeletedSessionInfo) { canceledCalls++ })
+	cancelDrop()
+	cancelDrop()
+
+	store.OnDeletedWithInfo(func(info DeletedSessionInfo) {
+		// 回调触发时被删行已出库，但删前捕获的 ParentSessionID 与 Owner 必须完整透传。
+		if _, gErr := store.Get(ctx, info.SessionID); gErr == nil {
+			t.Errorf("OnDeletedWithInfo 触发时会话 %s 应已从库中删除", info.SessionID)
+		}
+		got = append(got, info)
+	})
+
+	if err := store.Delete(ctx, child.ID); err != nil {
+		t.Fatalf("Delete child: %v", err)
+	}
+	if len(got) != 1 || got[0].SessionID != child.ID || got[0].ParentSessionID != parent.ID || got[0].Owner != "plume.side-chat" || got[0].CWD != "/repo/main" {
+		t.Fatalf("删除子会话的 OnDeletedWithInfo 快照不符: %+v", got)
+	}
+
+	// DeleteTree 也必须为父子每个节点透传删前捕获的 ParentSessionID。
+	child2, err := store.CreateWithOptions(ctx, CreateOptions{
+		ParentID: parent.ID,
+		Owner:    "plume.subagents",
+		Title:    "Worker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	if _, err := store.DeleteTree(ctx, parent.ID); err != nil {
+		t.Fatalf("DeleteTree: %v", err)
+	}
+	byID := map[string]DeletedSessionInfo{}
+	for _, item := range got {
+		byID[item.SessionID] = item
+	}
+	if byID[child2.ID].ParentSessionID != parent.ID || byID[child2.ID].Owner != "plume.subagents" || byID[parent.ID].ParentSessionID != "" {
+		t.Fatalf("DeleteTree 删前血缘快照异常: %+v", byID)
+	}
+	if canceledCalls != 0 {
+		t.Fatalf("已取消的 OnDeletedWithInfo 不得被触发: %d", canceledCalls)
+	}
+}

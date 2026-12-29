@@ -14,6 +14,12 @@ import (
 	"plume/internal/infra/storage/sqlitedb"
 )
 
+// MaxSessionQueueLen 限制单个会话最多积压 64 条未受理消息，普通消息和插话共享额度。
+const MaxSessionQueueLen = 64
+
+// ErrQueueFull 表示会话待发队列已满，本次消息未入队。
+var ErrQueueFull = errors.New("session queue full")
+
 // QueueItem 是某个会话待发送队列里的一条消息（同时承载普通排队、步骤边界插话与已受理待补存恢复元数据）。
 type QueueItem struct {
 	ID                     string               `json:"id"`
@@ -82,8 +88,29 @@ func decodeQueueRows(values [][]any) ([]QueueItem, error) {
 	return items, nil
 }
 
+type queueInsertOptions struct {
+	beforeNormal bool
+	bypassCap    bool
+}
+
 // Enqueue 把一条消息排进会话末尾。
 func (s *Store) Enqueue(ctx context.Context, sessionID string, item QueueItem) (QueueItem, error) {
+	return s.enqueue(ctx, sessionID, item, queueInsertOptions{})
+}
+
+// PushSteered 将插话排在已有插话之后、普通待发消息之前。
+func (s *Store) PushSteered(ctx context.Context, sessionID string, item QueueItem) (QueueItem, error) {
+	item.Steered = true
+	return s.enqueue(ctx, sessionID, item, queueInsertOptions{beforeNormal: true})
+}
+
+// RestoreQueueItem 在启动失败回滚时将消息单事务放回其所在车道最前位置（插话排在已有插话后、普通项排在普通队首前），
+// 不受 MaxSessionQueueLen 上限拦截，防止满队列退回项丢失。
+func (s *Store) RestoreQueueItem(ctx context.Context, sessionID string, item QueueItem) (QueueItem, error) {
+	return s.enqueue(ctx, sessionID, item, queueInsertOptions{beforeNormal: true, bypassCap: true})
+}
+
+func (s *Store) enqueue(ctx context.Context, sessionID string, item QueueItem, opts queueInsertOptions) (QueueItem, error) {
 	if item.ID == "" {
 		item.ID = newID()
 	}
@@ -94,13 +121,39 @@ func (s *Store) Enqueue(ctx context.Context, sessionID string, item QueueItem) (
 	if err != nil {
 		return QueueItem{}, err
 	}
+	// ExecWrite 仅串行化本实例，容量和插入位置都由同一条 SQL 在写事务内决定。
+	// 与 filterPendingQueueItems 一致，缺省的 acceptedPendingPersist 视为 false。
+	stmts := []sqlitedb.Statement{{
+		SQL: `INSERT INTO queue (id, session_id, seq, body, created_at)
+			SELECT ?, ?, COALESCE(
+				MIN(seq) FILTER (WHERE ? AND NOT pending_persist AND NOT steered),
+				MAX(seq) + 1, 0
+			), ?, ?
+			FROM (
+				SELECT seq, COALESCE(json_extract(body, '$.acceptedPendingPersist'), 0) AS pending_persist,
+					COALESCE(json_extract(body, '$.steered'), 0) AS steered
+				FROM queue WHERE session_id = ?
+			)
+			HAVING ? OR COUNT(*) FILTER (WHERE NOT pending_persist) < ?`,
+		Args: []any{item.ID, sessionID, boolToInt(opts.beforeNormal), string(body), item.CreatedAt,
+			sessionID, boolToInt(opts.bypassCap || item.AcceptedPendingPersist), MaxSessionQueueLen},
+	}}
+	if opts.beforeNormal {
+		// 只有插入成功才后移原有队尾，满队列拒绝时连序号也不改。
+		stmts = append(stmts, sqlitedb.Statement{
+			SQL: `UPDATE queue SET seq = seq + 1
+				WHERE changes() = 1 AND session_id = ? AND id <> ?
+				AND seq >= (SELECT seq FROM queue WHERE id = ?)`,
+			Args: []any{sessionID, item.ID, item.ID},
+		})
+	}
 	err = s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		_, err := rw.Execute(ctx, `
-			INSERT INTO queue (id, session_id, seq, body, created_at)
-			VALUES (?, ?, (SELECT COALESCE(MAX(seq), -1) + 1 FROM queue WHERE session_id = ?), ?, ?)
-		`, item.ID, sessionID, sessionID, string(body), item.CreatedAt)
+		results, err := rw.Transaction(ctx, stmts)
 		if err != nil {
 			return locales.Wrap(locales.SessionErrWriteQueue(err.Error()), err)
+		}
+		if results[0].Changes == 0 {
+			return ErrQueueFull
 		}
 		return nil
 	})
@@ -261,84 +314,6 @@ func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, del
 		_, err = rw.Transaction(ctx, stmts)
 		return err
 	})
-}
-
-// PushSteered 在单次写事务内将步骤边界插话消息排在所有已有 Steered 项之后、普通 followUp 项之前，
-// 防止两阶段提交在并发读或中途失败时暴露队尾 Steered 孤儿项而破坏 MoveQueueItem 的 pinnedCount 不变量。
-func (s *Store) PushSteered(ctx context.Context, sessionID string, item QueueItem) (QueueItem, error) {
-	item.Steered = true
-	if item.ID == "" {
-		item.ID = newID()
-	}
-	if item.CreatedAt == 0 {
-		item.CreatedAt = time.Now().UnixMilli()
-	}
-	body, err := json.Marshal(item)
-	if err != nil {
-		return QueueItem{}, err
-	}
-	err = s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		rows, qErr := rw.Query(ctx, "SELECT id, seq, body FROM queue WHERE session_id = ? ORDER BY seq", sessionID)
-		if qErr != nil {
-			return locales.Wrap(locales.SessionErrReadQueue(sessionID, qErr.Error()), qErr)
-		}
-		type activeRow struct {
-			id      string
-			seq     int
-			steered bool
-		}
-		var list []activeRow
-		maxSeq := -1
-		for _, r := range rows.Values {
-			row := sqlitedb.RowOf(r)
-			seq := row.Int(1)
-			if seq > maxSeq {
-				maxSeq = seq
-			}
-			id := row.String(0)
-			if id == "" {
-				continue
-			}
-			var existing QueueItem
-			if err := json.Unmarshal([]byte(row.String(2)), &existing); err != nil {
-				continue
-			}
-			if existing.AcceptedPendingPersist {
-				continue
-			}
-			list = append(list, activeRow{id: id, seq: seq, steered: existing.Steered})
-		}
-
-		insertAt := 0
-		for insertAt < len(list) && list[insertAt].steered {
-			insertAt++
-		}
-		slotSeqs := make([]int, len(list)+1)
-		for i, e := range list {
-			slotSeqs[i] = e.seq
-		}
-		slotSeqs[len(list)] = maxSeq + 1
-
-		stmts := make([]sqlitedb.Statement, 0, len(list)-insertAt+1)
-		stmts = append(stmts, sqlitedb.Statement{
-			SQL:  "INSERT INTO queue (id, session_id, seq, body, created_at) VALUES (?, ?, ?, ?, ?)",
-			Args: []any{item.ID, sessionID, slotSeqs[insertAt], string(body), item.CreatedAt},
-		})
-		for i := insertAt; i < len(list); i++ {
-			stmts = append(stmts, sqlitedb.Statement{
-				SQL:  "UPDATE queue SET seq = ? WHERE id = ? AND session_id = ?",
-				Args: []any{slotSeqs[i+1], list[i].id, sessionID},
-			})
-		}
-		if _, txErr := rw.Transaction(ctx, stmts); txErr != nil {
-			return locales.Wrap(locales.SessionErrWriteQueue(txErr.Error()), txErr)
-		}
-		return nil
-	})
-	if err != nil {
-		return QueueItem{}, err
-	}
-	return item, nil
 }
 
 // PeekSteered 查看队首第一条 Steered 插话项而不移除，确保“先落库推转录、再撤排队条”。

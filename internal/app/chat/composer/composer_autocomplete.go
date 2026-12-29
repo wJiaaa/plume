@@ -196,6 +196,9 @@ func (a *view) computeAtAutocompleteSigs(pc paneComposer) (sessionsSig, touchedS
 	if a.host.MentionRevision != nil {
 		sessionsSig = kit.FnvMixUint64(sessionsSig, a.host.MentionRevision())
 	}
+	if a.host.MentionAggregator != nil {
+		sessionsSig = kit.FnvMixUint64(sessionsSig, a.host.MentionAggregator.Revision())
+	}
 	if sv := a.app.ViewForPane(pc.cp); sv != nil {
 		for p := range sv.TouchedFiles {
 			touchedSig ^= kit.FnvMixString(14695981039346656037, p)

@@ -18,6 +18,18 @@ import (
 	"plume/internal/infra/locales"
 )
 
+const (
+	groupRanReply    = "跑完了，输出是 hi，顺手建了文件 x。"
+	groupFailedReply = "好的，这条命令先不跑了，有需要再叫我。"
+)
+
+func groupReply(failed bool) string {
+	if failed {
+		return groupFailedReply
+	}
+	return groupRanReply
+}
+
 type approvalTestModel struct {
 	step atomic.Int32
 	// command 是第一步要跑的命令，空时跑 "echo hi && touch x"；more 是之后每一步再跑的一条；

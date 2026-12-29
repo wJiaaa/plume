@@ -51,10 +51,11 @@ type HubSignals struct {
 	StewardConfirmID     *ui.Signal[string]
 	ExternalMCPConfirmID *ui.Signal[string]
 
-	TrashOpen        *ui.Signal[bool]
-	SkillEditorOpen  *ui.Signal[bool]
-	ServerEditorOpen *ui.Signal[bool]
-	DeleteServerOpen *ui.Signal[bool]
+	TrashOpen          *ui.Signal[bool]
+	SkillEditorOpen    *ui.Signal[bool]
+	ServerEditorOpen   *ui.Signal[bool]
+	DeleteServerOpen   *ui.Signal[bool]
+	ToolsModalServerID *ui.Signal[string]
 
 	SkillEditorContent *ui.Signal[string]
 	SkillEditorFocus   *ui.Signal[string]
@@ -125,6 +126,7 @@ func AcquireHubSignals(st *stateext.HubState) (*HubSignals, bool) {
 			SkillEditorOpen:      ui.NewSignal(st.SkillEditor.Open),
 			ServerEditorOpen:     ui.NewSignal(st.ServerEditor.Open),
 			DeleteServerOpen:     ui.NewSignal(st.DeleteServerTarget != nil),
+			ToolsModalServerID:   ui.NewSignal(strings.TrimSpace(st.ToolsModalServerID)),
 			SkillEditorContent:   ui.NewSignal(st.SkillEditor.Content),
 			SkillEditorFocus:     ui.NewSignal(st.SkillEditor.FocusField),
 			SkillEditorError:     ui.NewSignal(st.SkillEditor.Error),
@@ -235,6 +237,7 @@ func (s *HubSignals) SyncFromState() {
 	s.SkillEditorOpen.Set(st.SkillEditor.Open)
 	s.ServerEditorOpen.Set(st.ServerEditor.Open)
 	s.DeleteServerOpen.Set(st.DeleteServerTarget != nil)
+	s.ToolsModalServerID.Set(strings.TrimSpace(st.ToolsModalServerID))
 	s.SkillEditorContent.Set(st.SkillEditor.Content)
 	s.SkillEditorFocus.Set(st.SkillEditor.FocusField)
 	s.SkillEditorError.Set(st.SkillEditor.Error)

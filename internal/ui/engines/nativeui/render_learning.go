@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -503,4 +504,46 @@ func (e *exprParser) parseTemplate(raw bool) (any, error) {
 		}
 	}
 	return nil, errors.New("unclosed string literal")
+}
+
+// bracketState 报告算式里有没有不在括号和引号内的逗号，以及列表末尾漏写的方括号（points={[[0,0],[1,2]}）。
+func bracketState(expr string) (comma bool, missing string) {
+	var stack []byte
+	quote := byte(0)
+	for i := range len(expr) {
+		switch c := expr[i]; {
+		case quote != 0:
+			if c == quote && expr[i-1] != '\\' {
+				quote = 0
+			}
+		case c == '"' || c == '\'' || c == '`':
+			quote = c
+		case strings.IndexByte("([{", c) >= 0:
+			stack = append(stack, c)
+		case strings.IndexByte(")]}", c) >= 0:
+			stack = stack[:max(0, len(stack)-1)]
+		case c == ',' && len(stack) == 0:
+			return true, ""
+		}
+	}
+	if quote != 0 || strings.Trim(string(stack), "[") != "" {
+		return false, ""
+	}
+	return false, strings.Repeat("]", len(stack))
+}
+
+// innerQuotes 接着读引号里又用了同种引号的文字，如 label="把旋转"摊平"：高度"；s 与 next 是读到第一个闭引号时的内容和位置。
+func innerQuotes(src, s string, next int, quote byte) (string, int) {
+	mark := string(quote)
+	for next < len(src) && src[next] >= utf8.RuneSelf {
+		more, end, err := scanQuoted(src, next-1, quote)
+		if err != nil || strings.ContainsAny(more, "<>\n") {
+			break
+		}
+		s, next = s+mark+more, end
+	}
+	if next < len(src) && src[next] == quote && strings.Count(s, mark)%2 == 1 {
+		return s + mark, next + 1
+	}
+	return s, next
 }

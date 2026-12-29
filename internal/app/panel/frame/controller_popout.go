@@ -9,7 +9,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/panel/preview"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -48,9 +52,7 @@ func (c *Controller) Detach(tabID int, targetWindowID string) (statewf.PanelTabR
 	detachedRef := ref.WithOwner(originOwner.WithWindow(winID))
 
 	c.updateLeafTabOwner(detachedRef)
-	if detachedRef.Kind == string(state.PanelPreview) && c.host != nil && c.host.Preview != nil {
-		preview.ResetPopoutState(c.host.Preview, tabID, nil)
-	}
+	c.resetPopoutLeafState(detachedRef.Kind, tabID, winID)
 
 	var title string
 	var icon *ui.SVG
@@ -63,7 +65,7 @@ func (c *Controller) Detach(tabID int, targetWindowID string) (statewf.PanelTabR
 	icon = meta.Icon
 	kind := state.PanelTabKind(detachedRef.Kind)
 	var mountSeq uint64
-	if c.isContractPluginKind(kind) {
+	if c.tracksPanelMountSeq(kind) {
 		mountSeq = c.nextMountSeqValue()
 		meta.MountSeq = mountSeq
 	}
@@ -131,9 +133,7 @@ func (c *Controller) Dock(tabID int, targetScope statewf.PanelOwnerKey) (statewf
 	}
 	dockedRef := dt.Ref.WithOwner(dockOwner)
 	c.updateLeafTabOwner(dockedRef)
-	if dockedRef.Kind == string(state.PanelPreview) && c.host != nil && c.host.Preview != nil {
-		preview.ResetPopoutState(c.host.Preview, tabID, nil)
-	}
+	c.resetPopoutLeafState(dockedRef.Kind, tabID, state.MainWindowID)
 
 	meta := c.tabShell[tabID]
 	if meta == nil {
@@ -148,7 +148,7 @@ func (c *Controller) Dock(tabID int, targetScope statewf.PanelOwnerKey) (statewf
 	}
 	kind := state.PanelTabKind(dockedRef.Kind)
 	var mountSeq uint64
-	if c.isContractPluginKind(kind) {
+	if c.tracksPanelMountSeq(kind) {
 		mountSeq = c.nextMountSeqValue()
 		meta.MountSeq = mountSeq
 	}
@@ -220,7 +220,7 @@ func (c *Controller) needsCatalogReconcile() bool {
 		}
 		for _, ref := range layout.Tabs {
 			kind := state.PanelTabKind(ref.Kind)
-			if c.isContractPluginKind(kind) && !c.hasPluginPanelKind(ref.Kind) {
+			if (c.isContractPluginKind(kind) && !c.hasPluginPanelKind(ref.Kind)) || c.isNativeToggleableKindDisabled(kind) {
 				return true
 			}
 		}
@@ -236,7 +236,7 @@ func (c *Controller) needsCatalogReconcile() bool {
 			continue
 		}
 		kind := state.PanelTabKind(dt.Ref.Kind)
-		if c.isContractPluginKind(kind) && !c.hasPluginPanelKind(dt.Ref.Kind) {
+		if (c.isContractPluginKind(kind) && !c.hasPluginPanelKind(dt.Ref.Kind)) || c.isNativeToggleableKindDisabled(kind) {
 			return true
 		}
 	}
@@ -276,7 +276,7 @@ func (c *Controller) reconcileCatalog(notify bool) bool {
 		removedActive := false
 		for _, ref := range layout.Tabs {
 			kind := state.PanelTabKind(ref.Kind)
-			if isBuiltinPanelKind(kind) || c.leafForKind(kind) != nil || c.hasPluginPanelKind(ref.Kind) {
+			if !c.isNativeToggleableKindDisabled(kind) && (isBuiltinPanelKind(kind) || c.leafForKind(kind) != nil || c.hasPluginPanelKind(ref.Kind)) {
 				kept = append(kept, ref)
 				continue
 			}
@@ -322,7 +322,7 @@ func (c *Controller) reconcileCatalog(notify bool) bool {
 			continue
 		}
 		kind := state.PanelTabKind(dt.Ref.Kind)
-		if isBuiltinPanelKind(kind) || c.leafForKind(kind) != nil || c.hasPluginPanelKind(dt.Ref.Kind) {
+		if !c.isNativeToggleableKindDisabled(kind) && (isBuiltinPanelKind(kind) || c.leafForKind(kind) != nil || c.hasPluginPanelKind(dt.Ref.Kind)) {
 			continue
 		}
 		changed = true
@@ -499,10 +499,63 @@ func (c *Controller) BindPopoutWebViewFactory(
 		dt.NewWebView = newWV
 		if newWV != nil {
 			c.notifyMountSeq(tabID, dt.Ref.Kind, dt.Ref.Owner.WindowID, true, dt.MountSeq)
+			if state.PanelTabKind(dt.Ref.Kind) != state.PanelPreview {
+				c.resetPopoutLeafState(dt.Ref.Kind, tabID, dt.Ref.Owner.WindowID)
+			}
 		}
 	}
 	if c.host != nil && c.host.Preview != nil {
 		preview.ResetPopoutState(c.host.Preview, tabID, newWV)
+	}
+}
+
+func (c *Controller) resetPopoutLeafState(kindStr string, tabID int, windowID string) {
+	if c == nil || c.host == nil {
+		return
+	}
+	switch state.PanelTabKind(kindStr) {
+	case state.PanelPreview:
+		if c.host.Preview != nil {
+			preview.ResetPopoutState(c.host.Preview, tabID, nil)
+		}
+	case state.PanelBrowser:
+		if c.host.Browser != nil {
+			panelbrowser.ResetPopoutState(c.host.Browser, tabID, windowID)
+		}
+	case state.PanelSideChat:
+		if c.host.SideChat != nil {
+			panelsidechat.ResetPopoutState(c.host.SideChat, tabID, windowID)
+		}
+	case state.PanelSubagents:
+		if c.host.Subagents != nil {
+			panelsubagents.ResetPopoutState(c.host.Subagents, tabID, windowID)
+		}
+	case state.PanelWebPreview:
+		if c.host.WebPreview != nil {
+			panelwebpreview.ResetPopoutState(c.host.WebPreview, tabID, windowID)
+		}
+	}
+}
+
+func (c *Controller) tracksPanelMountSeq(kind state.PanelTabKind) bool {
+	return c.isContractPluginKind(kind) || kind == state.PanelBrowser || kind == state.PanelWebPreview
+}
+
+func (c *Controller) isNativeToggleableKindDisabled(kind state.PanelTabKind) bool {
+	if c == nil || c.app == nil {
+		return false
+	}
+	switch kind {
+	case state.PanelBrowser:
+		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelbrowser.PluginID, true) })
+	case state.PanelSideChat:
+		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelsidechat.PluginID, true) })
+	case state.PanelSubagents:
+		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelsubagents.PluginID, true) })
+	case state.PanelWebPreview:
+		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelwebpreview.PluginID, true) })
+	default:
+		return false
 	}
 }
 

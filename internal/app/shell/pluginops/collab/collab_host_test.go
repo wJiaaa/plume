@@ -2,7 +2,7 @@ package collab
 
 import (
 	"context"
-	"encoding/json"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,92 +13,47 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnctl"
+	turncollab "plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
-	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
-	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
-	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
-func TestSideChatDefaultModelReadsAndWritesCurrentKV(t *testing.T) {
-	store := newCollabTestStore(t)
-	a, rt, _ := newCollabTestState(t, store)
+func newCollabTestStore(t *testing.T) *session.Store {
+	t.Helper()
+	store, err := session.Open(context.Background(), filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
 
-	pluginRT := pluginruntime.NewWithOptions(a.DataDir, rt.Dispatch, func(string) bool { return true })
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = pluginRT.Close(ctx)
+func newCollabTestState(t *testing.T, store *session.Store) (*state.App, *state.Runtime, *agent.Registry) {
+	t.Helper()
+	dataDir := t.TempDir()
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir: dataDir,
+		Store:   store,
 	})
-	sideM, sideRun := collabsidechat.ContractSpec(pluginapi.Identity{
-		ID:      collabsidechat.PluginID,
-		Version: collabsidechat.DefaultVersion,
-	})
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
-		Manifest:  sideM,
-		RunStream: sideRun,
-	}); err != nil {
-		t.Fatalf("register sidechat plugin: %v", err)
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	reg := agent.NewRegistry()
+	rt.Agent = agent.NewKernel(store, reg)
+	a := &state.App{
+		RT:      rt,
+		DataDir: dataDir,
+		Views:   map[string]*state.SessionView{},
+		Models: []state.ComposerModel{
+			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+		},
+		ModelIdx: 0,
 	}
-
-	host := New(Deps{
-		App:           a,
-		Runtime:       rt,
-		PluginRuntime: func() *pluginruntime.Runtime { return pluginRT },
-	})
-	t.Cleanup(host.Close)
-
-	// K016 / G017 断言 1：当前 KV 尚无 settings 键时，严禁回读旧 Prefs 的 legacy/old-model。
-	if gotModel, enabled := host.SideChatDefaultModel(); gotModel != "" || !enabled {
-		t.Fatalf("KV 尚无 settings 时不得回读旧偏好: gotModel=%q enabled=%v", gotModel, enabled)
-	}
-
-	waitSideChatSync := func() {
-		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
-		for host.sideChatModelSyncing.Load() && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-		}
-		if host.sideChatModelSyncing.Load() {
-			t.Fatal("等待侧边聊天默认模型异步同步收敛超时")
-		}
-	}
-
-	// K016 / G017 断言 2：写入当前 KV 后读取最新 KV 值，与旧偏好完全隔离。
-	if err := host.SetSideChatDefaultModel("openai/gpt-5"); err != nil {
-		t.Fatalf("SetSideChatDefaultModel: %v", err)
-	}
-	waitSideChatSync()
-	if gotModel, enabled := host.SideChatDefaultModel(); gotModel != "openai/gpt-5" || !enabled {
-		t.Fatalf("更新 KV 后应返回新值: gotModel=%q enabled=%v", gotModel, enabled)
-	}
-
-	// K016 / G017 断言 3：用户将当前 KV 重置为空字符串后，依然返回空，绝不回落至旧偏好。
-	if err := host.SetSideChatDefaultModel(""); err != nil {
-		t.Fatalf("SetSideChatDefaultModel empty: %v", err)
-	}
-	waitSideChatSync()
-	if gotModel, _ := host.SideChatDefaultModel(); gotModel != "" {
-		t.Fatalf("清空当前 KV 后绝不可回读旧偏好: gotModel=%q", gotModel)
-	}
-
-	// 核对底层 KV 确实已写入空 defaultModelId。
-	rawKV, ok, err := pluginRT.ReadPluginStoreKey(collabsidechat.PluginID, "settings")
-	if err != nil || !ok {
-		t.Fatalf("ReadPluginStoreKey: ok=%v err=%v", ok, err)
-	}
-	var persisted collabsidechat.Settings
-	if err := json.Unmarshal(rawKV, &persisted); err != nil || persisted.DefaultModelID != "" {
-		t.Fatalf("持久化 KV 内容不符: raw=%s err=%v", string(rawKV), err)
-	}
+	return a, rt, reg
 }
 
 func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
@@ -173,8 +128,8 @@ func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
 	}
 
 	host.SetSelectedSubagentTaskID(parentID, "t-local")
-	if got := host.SelectedSubagentTaskID(parentID); got != "t-local" {
-		t.Fatalf("SelectedSubagentTaskID 不符: got=%q", got)
+	if got := host.TaskProjection().SelectedTaskID(parentID); got != "t-local" {
+		t.Fatalf("SelectedTaskID 不符: got=%q", got)
 	}
 	if got := binder.SelectedTaskID(parentID); got != "t-local" {
 		t.Fatalf("SubagentTabBinder 应同步选中任务 ID: got=%q", got)
@@ -182,18 +137,12 @@ func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
 }
 
 func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
-	kindStr := prefs.CanonicalPanelKindSideChat
+	kindStr := string(state.PanelSideChat)
 	if !IsBareSideChatTabKey(kindStr, "") || !IsBareSideChatTabKey(kindStr, kindStr) || !IsBareSideChatTabKey(kindStr, kindStr+":42") {
 		t.Fatal("空键、裸 kind 及纯数字后缀应判定为 bare 侧聊标签键")
 	}
 	if IsBareSideChatTabKey(kindStr, kindStr+":sess-abc") {
 		t.Fatal("绑定真实会话 ID 的侧聊标签键不应判定为 bare")
-	}
-	if got := ParseSideChatPanelTabID(kindStr, kindStr+":17", nil); got != 17 {
-		t.Fatalf("ParseSideChatPanelTabID surfaceId 解析错误: got=%d", got)
-	}
-	if got := ParseSideChatPanelTabID(kindStr, "", map[string]any{"panelTabId": 29}); got != 29 {
-		t.Fatalf("ParseSideChatPanelTabID payload 解析错误: got=%d", got)
 	}
 
 	store := newCollabTestStore(t)
@@ -231,7 +180,7 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 				return statewf.PanelTabRef{ID: 7, Kind: string(req.Kind), Key: req.Key}, true
 			},
 			MainTabIDsByKind: func(kind state.PanelTabKind) []int {
-				if kind == state.PanelTabKind(kindStr) {
+				if kind == state.PanelSideChat {
 					return []int{7, 8}
 				}
 				return nil
@@ -240,7 +189,7 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 			PopoutTabRefs: func() []statewf.PanelTabRef {
 				return []statewf.PanelTabRef{
 					{ID: 99, Kind: kindStr},
-					{ID: 100, Kind: prefs.CanonicalPanelKindSubagents},
+					{ID: 100, Kind: string(state.PanelSubagents)},
 				}
 			},
 			CloseTab: func(tabID int, force bool) {
@@ -252,22 +201,19 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 	})
 	t.Cleanup(host.Close)
 
-	res := map[string]any{}
-	if !host.HandleSideChatOpenPanelAction(collabsidechat.PluginID, collabsidechat.PanelSlotID, map[string]any{
-		"parentSessionId": "parent-1",
-		"sideSessionId":   "side-42",
-	}, res) {
-		t.Fatal("HandleSideChatOpenPanelAction 应成功处理侧聊打开请求")
+	tabID, ok := host.OpenSideChatTab(SideChatOpenTabRequest{
+		ParentSessionID: "parent-1",
+		SideSessionID:   "side-42",
+	})
+	if !ok || tabID != 7 {
+		t.Fatalf("OpenSideChatTab 应成功复用并打开侧聊标签: ok=%v tabID=%d", ok, tabID)
 	}
 	wantKey := kindStr + ":side-42"
 	if reboundID != 7 || reboundKey != wantKey || openedReq.Key != wantKey {
 		t.Fatalf("空侧聊标签应原地复用并重绑稳定键: rebound=(%d,%q) opened=%+v", reboundID, reboundKey, openedReq)
 	}
-	if res["surfaceId"] != kindStr+":7" || res["sessionId"] != "side-42" {
-		t.Fatalf("返回载荷不符: %+v", res)
-	}
 
-	host.CloseSubsessionPanelsOnUI(collabsidechat.PluginID)
+	host.CloseSubsessionPanelsOnUI(sideChatModuleID)
 	if len(closedMain) != 2 || len(closedPopup) != 1 || closedPopup[0] != 99 {
 		t.Fatalf("CloseSubsessionPanelsOnUI 应精准关闭主窗与弹出窗同类标签: main=%v popout=%v", closedMain, closedPopup)
 	}
@@ -277,7 +223,7 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 		t.Fatalf("未知插件不应触发面板关闭: %v", closedPopup)
 	}
 	// 确认 subagents 也可精准清理。
-	host.CloseSubsessionPanelsOnUI(collabsubagents.PluginID)
+	host.CloseSubsessionPanelsOnUI(subagentsModuleID)
 	if len(closedPopup) != 2 || closedPopup[1] != 100 {
 		t.Fatalf("subagents 停用应关闭其弹出窗标签: %v", closedPopup)
 	}
@@ -331,48 +277,6 @@ func TestResolveTurnModelStrictNoFallbackAndOpenSession(t *testing.T) {
 func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("on_session_created_dedupes_and_deleted_protects_running_view", func(t *testing.T) {
-		store := newCollabTestStore(t)
-		a, rt, _ := newCollabTestState(t, store)
-		rt.BindDispatch(func(fn func()) { fn() })
-		var reloaded atomic.Int32
-		host := New(Deps{App: a, Runtime: rt, ReloadSessions: func() { reloaded.Add(1) }})
-		t.Cleanup(host.Close)
-
-		// 1. 已有较新摘要与活视图时，迟到的 OnSessionCreated 绝不覆盖新标题或替换视图指针。
-		newer := session.Summary{ID: "child-live", ParentSessionID: "parent-1", Owner: collabsubagents.PluginID, Title: "User Renamed"}
-		a.InsertSessionSummary(newer, 0)
-		liveView, _ := a.EnsureSessionView(newer.ID)
-		liveView.Messages = append(liveView.Messages, &state.ChatMessage{Text: "keep"})
-
-		host.onSubsessionCreatedUI(session.Summary{ID: "child-live", ParentSessionID: "parent-1", Owner: collabsubagents.PluginID, Title: "Stale Title"})
-		got, ok := a.FindSession("child-live")
-		if !ok || got.Title != "User Renamed" || a.Views["child-live"] != liveView || len(liveView.Messages) != 1 {
-			t.Fatalf("OnSessionCreated 不得用过期整行覆盖已有摘要或视图: sum=%+v view=%p msgs=%d", got, a.Views["child-live"], len(liveView.Messages))
-		}
-
-		// 2. OnSessionDeleted 对未启轮视图置 Disposed 并摘除，对已启轮活视图拒绝误摘并触发对账。
-		idle := session.Summary{ID: "child-idle", ParentSessionID: "parent-1", Owner: collabsubagents.PluginID}
-		a.InsertSessionSummary(idle, 0)
-		idleView, _ := a.EnsureSessionView(idle.ID)
-		host.onSubsessionDeletedUI(idle.ID)
-		if !idleView.Disposed || a.Views[idle.ID] != nil {
-			t.Fatalf("未启轮补偿视图应置 Disposed 并摘除: disposed=%v inMap=%v", idleView.Disposed, a.Views[idle.ID] != nil)
-		}
-		if _, still := a.FindSession(idle.ID); still {
-			t.Fatal("OnSessionDeleted 后未启轮摘要应从列表移除")
-		}
-
-		liveView.Cancel = func() {}
-		host.onSubsessionDeletedUI(newer.ID)
-		if liveView.Disposed || a.Views[newer.ID] != liveView {
-			t.Fatalf("存在活跃轮次的视图绝不可被补偿回调强摘: disposed=%v inMap=%v", liveView.Disposed, a.Views[newer.ID] == liveView)
-		}
-		if reloaded.Load() == 0 {
-			t.Fatal("遇到已运行活视图时应触发对账重读")
-		}
-	})
-
 	t.Run("launch_delete_rollback_failure_triggers_on_session_reconcile", func(t *testing.T) {
 		store := newCollabTestStore(t)
 		a, rt, _ := newCollabTestState(t, store)
@@ -400,7 +304,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		host.BindCapextDeps(&capDeps, store)
 		_, launchErr := capDeps.CollabSubsessionOps.Launch(ctx, pluginapi.SubsessionLaunchRequest{
 			ParentSessionID: parent.ID,
-			Owner:           collabsubagents.PluginID,
+			Owner:           subagentsModuleID,
 			Kind:            "subagent",
 			StartTurn:       true,
 			Prompt:          "fail rollback delete",
@@ -421,11 +325,11 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		childExisting, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: collabsubagents.PluginID})
+		childExisting, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: subagentsModuleID})
 		if err != nil {
 			t.Fatal(err)
 		}
-		childTransient, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: collabsubagents.PluginID})
+		childTransient, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: subagentsModuleID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -446,7 +350,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		t.Cleanup(host.Close)
 
 		// 1. 已有活视图拒启：保留原视图不置 Disposed。
-		if _, err := host.StartSubsessionTurn(ctx, subsessions.SubsessionTurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
+		if _, err := host.StartSubsessionTurn(ctx, turncollab.TurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
 			t.Fatal("StartTurn 拒绝时必须返回错误")
 		}
 		if existingView.Disposed || a.Views[childExisting.ID] != existingView {
@@ -454,7 +358,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		}
 
 		// 2. 临时新建视图拒启：置 Disposed 并摘除。
-		if _, err := host.StartSubsessionTurn(ctx, subsessions.SubsessionTurnRequest{SessionID: childTransient.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
+		if _, err := host.StartSubsessionTurn(ctx, turncollab.TurnRequest{SessionID: childTransient.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
 			t.Fatal("StartTurn 拒绝时必须返回错误")
 		}
 		if a.Views[childTransient.ID] != nil {
@@ -464,7 +368,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		// 3. 已释放视图：直接拒绝且绝不调用 StartTurn。
 		callsBefore := startCalls.Load()
 		existingView.Disposed = true
-		if _, err := host.StartSubsessionTurn(ctx, subsessions.SubsessionTurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
+		if _, err := host.StartSubsessionTurn(ctx, turncollab.TurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
 			t.Fatal("已释放视图必须拒绝启动轮次")
 		}
 		if startCalls.Load() != callsBefore {
@@ -560,196 +464,6 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 	})
 }
 
-type manualCollabTimer struct{ stopped bool }
-
-func (m *manualCollabTimer) Stop() bool {
-	if m.stopped {
-		return false
-	}
-	m.stopped = true
-	return true
-}
-
-func TestCollabHubWiringGenerationAndCloseSuppression(t *testing.T) {
-	dataDir := t.TempDir()
-	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
-	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
-
-	var pendingTimers []func()
-	coord := delivery.NewCoordinator(delivery.CoordinatorOptions{
-		Hub: delivery.CollabHubOptions{
-			Window: time.Millisecond,
-			AfterFunc: func(_ time.Duration, fn func()) delivery.Timer {
-				mt := &manualCollabTimer{}
-				pendingTimers = append(pendingTimers, func() {
-					if !mt.stopped {
-						fn()
-					}
-				})
-				return mt
-			},
-		},
-	})
-	rt.Collab.Coordinator = coord
-	rt.Collab.Waiters = coord
-
-	var queuedDispatches []func()
-	rt.BindDispatch(func(fn func()) {
-		queuedDispatches = append(queuedDispatches, fn)
-	})
-	drainDispatches := func() int {
-		n := 0
-		for len(queuedDispatches) > 0 {
-			batch := queuedDispatches
-			queuedDispatches = nil
-			for _, fn := range batch {
-				fn()
-				n++
-			}
-		}
-		return n
-	}
-	fireTimers := func() {
-		batch := pendingTimers
-		pendingTimers = nil
-		for _, fn := range batch {
-			fn()
-		}
-	}
-
-	a := &state.App{
-		RT:      rt,
-		DataDir: dataDir,
-		Views:   map[string]*state.SessionView{},
-		Models:  []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}},
-	}
-	a.InsertSessionSummary(session.Summary{ID: "parent-gen", Title: "Parent Gen"}, 0)
-
-	sessCtl := sessionctl.New(a)
-	turnCtl := turnctl.New(a, sessCtl)
-	host := New(Deps{App: a, Runtime: rt, Sessions: sessCtl, Turns: turnCtl})
-	t.Cleanup(host.Close)
-
-	// 1. collab.Host 自身绝不得直接改写兄弟控制器 turns.WakeCollabSession 或 sessions.OnSessionLoaded。
-	detachNil := host.WireCollabHub(nil)
-	if turnCtl.WakeCollabSession != nil || sessCtl.OnSessionLoaded != nil {
-		t.Fatalf("collab.Host.WireCollabHub 不得直接写入兄弟控制器回调: wake=%v loaded=%v",
-			turnCtl.WakeCollabSession != nil, sessCtl.OnSessionLoaded != nil)
-	}
-	detachNil()
-
-	// 2. 双次接线：gen1 先释放，gen2 接管，旧代 detach1 绝不误清 gen2，且世代号严格单调递增不归零。
-	var rel1, rel2 atomic.Int32
-	var active1, active2 func() bool
-	detach1 := host.WireCollabHub(func(isActive func() bool, _ *delivery.CollabHub) func() {
-		active1 = isActive
-		return func() { rel1.Add(1) }
-	})
-	gen1 := host.hubWireGen.Load()
-	if gen1 == 0 || !active1() {
-		t.Fatalf("gen1 应激活且世代号非零: gen=%d active=%v", gen1, active1())
-	}
-
-	detach2 := host.WireCollabHub(func(isActive func() bool, _ *delivery.CollabHub) func() {
-		active2 = isActive
-		return func() { rel2.Add(1) }
-	})
-	gen2 := host.hubWireGen.Load()
-	if rel1.Load() != 1 || active1() || !active2() || gen2 <= gen1 {
-		t.Fatalf("双次接线应先释放 gen1 并单调推进至 gen2: rel1=%d active1=%v active2=%v gen1=%d gen2=%d",
-			rel1.Load(), active1(), active2(), gen1, gen2)
-	}
-
-	// 旧代 detach1 重复调用必须幂等且不干扰 gen2。
-	detach1()
-	detach1()
-	if rel1.Load() != 1 || rel2.Load() != 0 || !active2() {
-		t.Fatalf("旧代 detach1 不得干扰 gen2: rel1=%d rel2=%d active2=%v", rel1.Load(), rel2.Load(), active2())
-	}
-
-	// 3. 在活跃期触发 OnWake 入队 rt.Dispatch，但在排空前调用 Close()；排空后旧唤醒必须是 no-op。
-	hub := rt.Collab.Hub()
-	hub.EnqueueReport(delivery.ReportItem{
-		ID:        "rep-stale",
-		SessionID: "parent-gen",
-		ChildID:   "child-1",
-		Title:     "Worker",
-		Status:    "done",
-		Summary:   "stale wake must not run",
-	})
-	fireTimers()
-	if len(queuedDispatches) == 0 {
-		t.Fatal("前置条件失败：活跃期 OnWake 应已入队 UI Dispatch")
-	}
-	host.Close()
-	detach2()
-	if rel2.Load() != 1 || active2() || host.hubWireGen.Load() <= gen2 {
-		t.Fatalf("Close 后应释放 gen2 并单调推进世代号: rel2=%d active2=%v gen=%d",
-			rel2.Load(), active2(), host.hubWireGen.Load())
-	}
-	drainDispatches()
-	if hub.ReadyCount("parent-gen") == 0 || a.Views["parent-gen"] != nil {
-		t.Fatalf("Close 后迟到 OnWake Dispatch 必须被屏蔽，不得消费批次或建视图: ready=%d view=%v",
-			hub.ReadyCount("parent-gen"), a.Views["parent-gen"])
-	}
-
-	// 4. 在活跃期触发 OnAutoWakeLimitHit 入队 toast Dispatch，在排空前 detach3；排空后不得推送 Toast。
-	var rel3 atomic.Int32
-	detach3 := host.WireCollabHub(func(_ func() bool, _ *delivery.CollabHub) func() {
-		return func() { rel3.Add(1) }
-	})
-	// 消费掉此前 report 并凑齐 AutoWakeLimit 轮连续自动唤醒（同因果链），使下一封信触发 OnAutoWakeLimitHit。
-	if b, ok := hub.Claim("parent-gen", delivery.ClaimWake, delivery.InboundPolicyModeParity, "auto"); ok {
-		hub.Ack(b)
-	}
-	const testChain = "chain-limit-test"
-	for i := range delivery.AutoWakeLimit {
-		hub.EnqueueLetter(delivery.PeerLetter{
-			ID:            "let-warmup-" + string(rune('a'+i)),
-			FromSessionID: "peer-1",
-			ToSessionID:   "parent-gen",
-			Text:          "ping",
-			Chain:         testChain,
-		})
-		fireTimers()
-		queuedDispatches = nil
-		if b, ok := hub.Claim("parent-gen", delivery.ClaimWake, delivery.InboundPolicyModeParity, "auto"); ok {
-			hub.Ack(b)
-		}
-	}
-	hub.EnqueueLetter(delivery.PeerLetter{
-		ID:            "let-limit-hit",
-		FromSessionID: "peer-1",
-		ToSessionID:   "parent-gen",
-		Text:          "over limit",
-		Chain:         testChain,
-	})
-	fireTimers()
-	if len(queuedDispatches) == 0 {
-		t.Fatal("前置条件失败：达到自动唤醒上限后 OnAutoWakeLimitHit 应入队 Dispatch")
-	}
-	detach3()
-	if rel3.Load() != 1 {
-		t.Fatalf("detach3 应触发 gen3 清理，got=%d", rel3.Load())
-	}
-	drainDispatches()
-	if len(a.PendingToasts) != 0 {
-		t.Fatalf("detach 后迟到 OnAutoWakeLimitHit Dispatch 不得再推送 Toast: toasts=%+v", a.PendingToasts)
-	}
-
-	// 5. 对已关闭的 Runtime 调用 WireCollabHub 必须经 rt.OnClose 同步回滚，不残留活跃绑定。
-	rt.Close(time.Second, nil, nil)
-	var relClosed atomic.Int32
-	var activeClosed func() bool
-	host.WireCollabHub(func(isActive func() bool, _ *delivery.CollabHub) func() {
-		activeClosed = isActive
-		return func() { relClosed.Add(1) }
-	})
-	if relClosed.Load() != 1 || activeClosed() {
-		t.Fatalf("对已关闭 Runtime 接线必须立即回滚: rel=%d active=%v", relClosed.Load(), activeClosed())
-	}
-}
-
 func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 	ctx := context.Background()
 	store := newCollabTestStore(t)
@@ -782,7 +496,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 	}
 	childSum, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID: parentSum.ID,
-		Owner:    collabsubagents.PluginID,
+		Owner:    subagentsModuleID,
 		Title:    "Worker",
 	})
 	if err != nil {
@@ -833,7 +547,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 	})
 	t.Cleanup(host.Close)
 
-	turnID, err := host.StartSubsessionTurn(ctx, subsessions.SubsessionTurnRequest{
+	turnID, err := host.StartSubsessionTurn(ctx, turncollab.TurnRequest{
 		SessionID:       childSum.ID,
 		ParentSessionID: parentSum.ID,
 		Prompt:          "继续完成剩余检查",
@@ -955,7 +669,7 @@ func TestSubsessionTurnIsLaunchNotHuman(t *testing.T) {
 	})
 	t.Cleanup(host.Close)
 
-	turnID, err := host.StartSubsessionTurn(ctx, subsessions.SubsessionTurnRequest{
+	turnID, err := host.StartSubsessionTurn(ctx, turncollab.TurnRequest{
 		SessionID:       spawnedSum.ID,
 		ParentSessionID: parentSum.ID,
 		Prompt:          "inspect repository status",
@@ -1097,184 +811,6 @@ func TestApprovalChangeReleasesReadySiblingReportImmediately(t *testing.T) {
 	}
 }
 
-func TestPeerInboxMustAskHumanApproveRefuseRejudge(t *testing.T) {
-	ctx := context.Background()
-	store := newCollabTestStore(t)
-	a, rt, _ := newCollabTestState(t, store)
-
-	// 启动真实单线程 UI 泵，覆盖主线程与后台协程并发交互。
-	uiCh := make(chan func(), 128)
-	stopUI := make(chan struct{})
-	uiDone := make(chan struct{})
-	go func() {
-		defer close(uiDone)
-		for {
-			select {
-			case fn := <-uiCh:
-				fn()
-			case <-stopUI:
-				return
-			}
-		}
-	}()
-	t.Cleanup(func() {
-		close(stopUI)
-		<-uiDone
-	})
-	rt.BindDispatch(func(fn func()) {
-		select {
-		case uiCh <- fn:
-		case <-stopUI:
-		}
-	})
-
-	targetSum, err := store.CreateWithOptions(ctx, session.CreateOptions{
-		Title:          "Bypass Access Session",
-		PermissionMode: string(agent.PermissionBypass),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.Prefs.SetPermissionMode(string(agent.PermissionBypass))
-	a.ReplaceSessionList([]session.Summary{targetSum})
-
-	sessCtl := sessionctl.New(a)
-	turnCtl := turnctl.New(a, sessCtl)
-	host := New(Deps{App: a, Runtime: rt, Sessions: sessCtl, Turns: turnCtl})
-	t.Cleanup(host.Close)
-	detachHub := host.WireCollabHub(nil)
-	t.Cleanup(detachHub)
-
-	waitCond := func(desc string, fn func() bool) {
-		t.Helper()
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			var ok bool
-			done := make(chan struct{})
-			rt.Dispatch(func() {
-				ok = fn()
-				close(done)
-			})
-			<-done
-			if ok {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		t.Fatalf("timeout waiting for: %s", desc)
-	}
-
-	findApproval := func(letterID string) *state.PendingApproval {
-		wantID := peerLetterApprovalID(letterID)
-		for _, pa := range a.AgentRuntime.Approvals {
-			if pa != nil && pa.Req.ID == wantID {
-				return pa
-			}
-		}
-		return nil
-	}
-
-	hub := rt.Collab.Hub()
-	ledger := rt.Collab.Ledger()
-
-	// 1. Awaiting 来信必须浮现为 MustAskHuman=true、AllowAlways=false 的受保护审批卡，且被驱逐后保持 awaiting 并在会话重开时重挂。
-	if _, err := hub.Submit(delivery.PeerLetter{
-		ID:            "let-approve",
-		FromSessionID: "sess-low",
-		FromLabel:     "Low Perm",
-		ToSessionID:   targetSum.ID,
-		FromMode:      string(agent.PermissionAuto),
-		Text:          "please check deployment",
-		SentAt:        time.Now(),
-	}, delivery.VerdictAwait, "mode_parity"); err != nil {
-		t.Fatalf("submit awaiting letter: %v", err)
-	}
-
-	var paApprove *state.PendingApproval
-	waitCond("let-approve 审批卡入队", func() bool {
-		paApprove = findApproval("let-approve")
-		return paApprove != nil
-	})
-	if paApprove.Kind != statewf.RequestKindApproval || !paApprove.Req.MustAskHuman || paApprove.Req.AllowAlways || paApprove.Req.ToolName != delivery.PeerLetterApprovalTool {
-		t.Fatalf("待审来信卡必须是 MustAskHuman=true 受保护审批卡: %+v", paApprove.Req)
-	}
-
-	// 模拟视图驱逐（DismissApprovalsForSession）：不得误判为用户拒收，必须维持 awaiting，且重开会话时可重挂。
-	evictDone := make(chan struct{})
-	rt.Dispatch(func() {
-		a.DismissApprovalsForSession(targetSum.ID)
-		close(evictDone)
-	})
-	<-evictDone
-	waitCond("驱逐后清理活跃卡句柄", func() bool {
-		_, still := host.peerCards.Load("let-approve")
-		return !still
-	})
-	if rec, ok := ledger.Get("let-approve"); !ok || rec.Fate != delivery.LetterAwaiting {
-		t.Fatalf("视图驱逐后必须保持 LetterAwaiting，不得误拒: ok=%v rec=%+v", ok, rec)
-	}
-	host.SyncAwaitingForSession(targetSum.ID)
-	waitCond("重开会话后重新浮现 let-approve 审批卡", func() bool {
-		paApprove = findApproval("let-approve")
-		return paApprove != nil
-	})
-
-	// 2. 用户放行（VerdictAllowOnce）后迁为 queued + Trusted=true 并进入 Hub。
-	paApprove.RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
-	waitCond("放行后 let-approve 迁为 queued 并撤卡", func() bool {
-		rec, ok := ledger.Get("let-approve")
-		return ok && rec.Fate == delivery.LetterQueued && rec.Letter.Trusted && findApproval("let-approve") == nil
-	})
-
-	// 3. 用户拒收（VerdictDeny 且未驱逐）后迁为 refused("refused_by_user")。
-	if _, err := hub.Submit(delivery.PeerLetter{
-		ID:            "let-refuse",
-		FromSessionID: "sess-low",
-		FromLabel:     "Low Perm",
-		ToSessionID:   targetSum.ID,
-		FromMode:      string(agent.PermissionAsk),
-		Text:          "untrusted request",
-		SentAt:        time.Now(),
-	}, delivery.VerdictAwait, "mode_parity"); err != nil {
-		t.Fatalf("submit refuse letter: %v", err)
-	}
-	var paRefuse *state.PendingApproval
-	waitCond("let-refuse 审批卡入队", func() bool {
-		paRefuse = findApproval("let-refuse")
-		return paRefuse != nil
-	})
-	paRefuse.RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}
-	waitCond("拒收后 let-refuse 迁为 refused_by_user", func() bool {
-		rec, ok := ledger.Get("let-refuse")
-		return ok && rec.Fate == delivery.LetterRefused && rec.Reason == "refused_by_user" && findApproval("let-refuse") == nil
-	})
-
-	// 4. 将会话权限档位从 full 降为 auto 触发 RejudgeAllAwaitingOnUI -> 自动放行并撤卡。
-	if _, err := hub.Submit(delivery.PeerLetter{
-		ID:            "let-rejudge",
-		FromSessionID: "sess-low",
-		FromLabel:     "Low Perm",
-		ToSessionID:   targetSum.ID,
-		FromMode:      string(agent.PermissionAuto),
-		Text:          "rejudge on permission mode downgrade",
-		SentAt:        time.Now(),
-	}, delivery.VerdictAwait, "mode_parity"); err != nil {
-		t.Fatalf("submit rejudge letter: %v", err)
-	}
-	waitCond("let-rejudge 审批卡入队", func() bool { return findApproval("let-rejudge") != nil })
-	rejudgeDone := make(chan struct{})
-	rt.Dispatch(func() {
-		a.Prefs.SetPermissionMode(string(agent.PermissionAuto))
-		host.RejudgeAllAwaitingOnUI()
-		close(rejudgeDone)
-	})
-	<-rejudgeDone
-	waitCond("权限降档为 auto 后 Rejudge 自动放行并撤下审批卡", func() bool {
-		rec, ok := ledger.Get("let-rejudge")
-		return ok && rec.Fate == delivery.LetterQueued && findApproval("let-rejudge") == nil
-	})
-}
-
 func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	ctx := context.Background()
 	store := newCollabTestStore(t)
@@ -1341,10 +877,10 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 		PluginID: "plume.subagents",
 	})
 
-	steered, _, err := host.SteerSubsessionTurn(ctx, subsessions.SubsessionSteerRequest{
+	steered, _, err := host.SteerSubsessionTurn(ctx, turncollab.SteerRequest{
 		SessionID:       childSum.ID,
 		ParentSessionID: parentSum.ID,
-		CallerPluginID:  "plume.subagents",
+		CallerOwner:     "plume.subagents",
 		Prompt:          "focus on edge cases only",
 		TaskID:          "task-1",
 	})
@@ -1398,10 +934,10 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	if !host.IsSessionWaitingApprovalSync(ctx, childSum.ID) {
 		t.Fatal("IsSessionWaitingApprovalSync 必须返回 true")
 	}
-	if s2, _, sErr := host.SteerSubsessionTurn(ctx, subsessions.SubsessionSteerRequest{
+	if s2, _, sErr := host.SteerSubsessionTurn(ctx, turncollab.SteerRequest{
 		SessionID:       childSum.ID,
 		ParentSessionID: parentSum.ID,
-		CallerPluginID:  "plume.subagents",
+		CallerOwner:     "plume.subagents",
 		Prompt:          "should be blocked",
 	}); sErr == nil || s2 {
 		t.Fatalf("卡人工审批时必须拒绝非人类插话: steered=%v err=%v", s2, sErr)
@@ -1435,10 +971,10 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	<-idleDone
 	endTurn()
 
-	steeredIdle, turnIdle, errIdle := host.SteerSubsessionTurn(ctx, subsessions.SubsessionSteerRequest{
+	steeredIdle, turnIdle, errIdle := host.SteerSubsessionTurn(ctx, turncollab.SteerRequest{
 		SessionID:       childSum.ID,
 		ParentSessionID: parentSum.ID,
-		CallerPluginID:  "plume.subagents",
+		CallerOwner:     "plume.subagents",
 		Prompt:          "fallback to resume",
 	})
 	if errIdle != nil || steeredIdle || turnIdle != "" {

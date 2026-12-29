@@ -41,6 +41,7 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	buildSkillEditorDialog(r, st, sig, host, ic)
 	buildDeleteServerConfirm(st, sig, host, ic)
 	buildServerEditorDialog(r, st, sig, host, ic)
+	buildConnectorToolsModal(st, sig, host, ic)
 	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
 	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward, host.OnNotice)
 	extmarket.BuildExternalMCPConfirmDialog(st, host.OnSetExternalMCPGranted, host.OnNotice)
@@ -246,7 +247,7 @@ func buildDeleteServerConfirm(st *stateext.HubState, sig *extmarket.HubSignals, 
 func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, entry coremarket.Entry) extmarket.DetailCallbacks {
 	meta := host.pluginMeta()[entry.ID]
 	info, _ := lookupPluginDetailInfo(host, entry.ID)
-	src, hasSrc := findPluginSource(host.pluginSources(), entry.ID)
+	src, _ := findPluginSource(host.pluginSources(), entry.ID)
 	pluginDir := firstNonEmpty(meta.Dir, info.Dir, src.Dir)
 	hasInlineSettings := meta.HasInlineSettings || info.HasInlineSettings
 	cb := extmarket.DetailCallbacks{
@@ -260,16 +261,10 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 			st.Market.SetFilter(tab, stateext.FilterInstalled)
 			sig.SyncFromState()
 		},
-		OnTryPrompt: host.OnTryMarketPrompt,
-		OnOpenURL:   host.OnOpenURL,
-		OnNotice:    host.OnNotice,
-		PluginDir:   pluginDir,
-		ActiveOrigin: func() coremarket.PluginOrigin {
-			if curSrc, ok := findPluginSource(host.pluginSources(), entry.ID); ok {
-				return curSrc.Origin
-			}
-			return ""
-		},
+		OnTryPrompt:           host.OnTryMarketPrompt,
+		OnOpenURL:             host.OnOpenURL,
+		OnNotice:              host.OnNotice,
+		PluginDir:             pluginDir,
 		Runtime:               firstNonEmpty(meta.Runtime, info.Runtime, entry.Runtime),
 		ObserveScope:          firstNonEmpty(meta.Observe, info.Observe),
 		ManageScope:           firstNonEmpty(meta.Manage, info.Manage),
@@ -283,61 +278,10 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 		OnClaimSteward:          host.OnClaimSteward,
 		OnStopSteward:           host.OnStopSteward,
 		OnSetExternalMCPGranted: host.OnSetExternalMCPGranted,
-		ExternalMCPGranted: func() bool {
-			if curMeta, ok := host.pluginMeta()[entry.ID]; ok {
-				return curMeta.ExternalMCPGranted
-			}
-			return false
-		},
-		OnOpenPluginSettings: host.OnOpenPluginSettings,
-		CanOpenPlugin: func() bool {
-			return entry.Kind == coremarket.KindPlugin && host.CanOpenPlugin != nil && host.CanOpenPlugin(entry.ID)
-		},
-		OnOpenPlugin: func() bool {
-			if entry.Kind != coremarket.KindPlugin || host.OnOpenPlugin == nil {
-				return false
-			}
-			return host.OnOpenPlugin(entry.ID)
-		},
-		PluginEnabled: func() (enabled bool, canToggle bool) {
-			if entry.Kind != coremarket.KindPlugin || host.OnTogglePlugin == nil {
-				return false, false
-			}
-			curMeta, ok := host.pluginMeta()[entry.ID]
-			if !ok || (curMeta.Status == "" && curMeta.Phase == "" && !curMeta.DesiredEnabled) {
-				return false, false
-			}
-			return curMeta.DesiredEnabled, true
-		},
-		ServiceConflicts: func() []stateext.PluginServiceConflict {
-			if curMeta, ok := host.pluginMeta()[entry.ID]; ok {
-				return curMeta.ServiceConflicts
-			}
-			return nil
-		},
+		OnOpenPluginSettings:    host.OnOpenPluginSettings,
 	}
-	if entry.Kind == coremarket.KindPlugin && host.OnTogglePlugin != nil {
-		id := entry.ID
-		cb.OnTogglePlugin = func(enabled bool) error {
-			return host.OnTogglePlugin(id, enabled)
-		}
-	}
-	if hasSrc && src.Origin == coremarket.OriginLocal && host.OnUninstallLocalPlugin != nil {
-		id := entry.ID
-		cb.OnUninstallLocal = func() {
-			if err := host.OnUninstallLocalPlugin(id); err != nil {
-				st.ActionError = err.Error()
-				sig.SyncFromState()
-				return
-			}
-			st.Market.CloseDetail()
-			sig.SyncFromState()
-		}
-	}
-	if hasInlineSettings && host.BuildPluginInlineSettings != nil {
-		id := entry.ID
-		cb.BuildInlineSettings = func() bool { return host.BuildPluginInlineSettings(id) }
-	}
+	attachDetailPluginQueries(host, entry, &cb)
+	attachDetailPluginActions(st, sig, host, entry, src, hasInlineSettings, &cb)
 	return cb
 }
 
@@ -624,16 +568,5 @@ func connectorSubPanelStyle(lc extmarket.LiveColors) []style.Attr {
 		style.Gap(theme.Space8),
 		style.BorderWidth(1, 0, 0, 0),
 		lc.InputPanel(),
-	}
-}
-
-func connectorToolRowStyle(boxAttr style.Attr) []style.Attr {
-	return []style.Attr{
-		style.Width(style.Fill),
-		style.Padding(theme.Space6, theme.Space8),
-		style.BorderWidth(1),
-		boxAttr,
-		style.Align(style.Center),
-		style.Gap(theme.Space8),
 	}
 }

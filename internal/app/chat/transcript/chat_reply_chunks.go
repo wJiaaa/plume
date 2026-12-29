@@ -456,7 +456,7 @@ type (
 		roundWeights                      []int
 		hasLater, holding                 bool
 		slack                             float32
-		turns                             []turnSpan // 合成一行显示的回合，按出现顺序
+		turns                             []rowSpan // 合成一行显示的回合，按出现顺序
 		turnAnchorIdx                     int
 		turnAnchorMsgID                   int
 		turnMinH                          float32

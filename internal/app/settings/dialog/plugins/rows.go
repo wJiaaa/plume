@@ -135,6 +135,7 @@ func buildPluginItemShell(
 
 			if canOpenDetail || item.CanDisable || showAlwaysOn {
 				ui.Row().Key(keyPrefix+"acts-"+item.ID).Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
+					buildPluginPinChip(st, host, item)
 					if canOpenDetail {
 						buildPluginConfigButton(st, host, item)
 					}
@@ -148,6 +149,44 @@ func buildPluginItemShell(
 					}
 				})
 			}
+		})
+	})
+}
+
+func buildPluginPinChip(st *State, host Host, item stateplugins.PluginOverview) {
+	if item.Source != stateplugins.SourceExternal || host.SetToolsPinned == nil {
+		return
+	}
+	c := ui.Current()
+	id := item.ID
+	liveCur := func() stateplugins.PluginOverview {
+		_ = st.pageRev.Get()
+		if cur, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
+			return cur
+		}
+		return item
+	}
+	ui.Show(func() bool {
+		cur := liveCur()
+		return cur.Source == stateplugins.SourceExternal && cur.ToolCount > 0 && cur.DesiredEnabled
+	}, func() {
+		pinnedFn := func() bool { return liveCur().ToolsPinned }
+		action.Chip(action.ChipSpec{
+			Key:      "plugin-pin-" + id,
+			Label:    locales.ExtConnectorPinned,
+			Icon:     icons.Pin,
+			Accent:   true,
+			Tooltip:  locales.ExtSwitchPinnedDetail,
+			Selected: pinnedFn,
+			OnClick: func() {
+				st.setError("")
+				next := !ui.Untrack(pinnedFn)
+				if err := host.SetToolsPinned(id, next); err != nil {
+					st.setError(locales.SettingsPluginsToggleFailed(err.Error()))
+					return
+				}
+				st.notifyPage()
+			},
 		})
 	})
 }
@@ -249,6 +288,7 @@ type pluginTitleKey struct {
 	runtime        string
 	origin         string
 	toolCount      int
+	toolsPinned    bool
 }
 
 func makePluginTitleKey(item stateplugins.PluginOverview) pluginTitleKey {
@@ -263,6 +303,7 @@ func makePluginTitleKey(item stateplugins.PluginOverview) pluginTitleKey {
 		runtime:        strings.TrimSpace(item.Runtime),
 		origin:         strings.TrimSpace(item.Origin),
 		toolCount:      item.ToolCount,
+		toolsPinned:    item.ToolsPinned,
 	}
 }
 
@@ -332,6 +373,13 @@ func buildPluginTitleLine(st *State, host Host, item stateplugins.PluginOverview
 				Text: func() string { return locales.SettingsPluginsToolCount(toolCount) },
 				Tone: display.BadgeNeutral,
 			})
+			if item.Source == stateplugins.SourceExternal && item.DesiredEnabled && item.ToolsPinned {
+				display.Badge(display.BadgeSpec{
+					Key:  "plugin-pinned-badge-" + item.ID,
+					Text: locales.ExtConnectorPinned,
+					Tone: display.BadgeInfo,
+				})
+			}
 		}
 	})
 }
@@ -503,17 +551,17 @@ func formatExternalReason(raw string) (code string, detailFn func() string) {
 		return code, locales.SettingsPluginsReasonUntrusted
 	case "dependency_missing":
 		return code, func() string {
-			en := locales.SettingsPluginsStatusEnabled() == "Enabled"
-			return formatKnownReason(en,
-				"Missing required dependency service or plugin. Install and enable it first.",
-				"缺少必需的依赖服务或关联插件，请先安装并启用对应依赖。", detail)
+			if detail == "" {
+				return locales.SettingsPluginsReasonDependencyMissing()
+			}
+			return locales.SettingsPluginsReasonDependencyMissingDetail(detail)
 		}
 	case "quota_exceeded":
 		return code, func() string {
-			en := locales.SettingsPluginsStatusEnabled() == "Enabled"
-			return formatKnownReason(en,
-				"Plugin exceeded runtime quota or resident limit. Retry later or disable unused plugins.",
-				"插件超出运行配额或常驻实例上限，请稍后重试或停用空闲插件。", detail)
+			if detail == "" {
+				return locales.SettingsPluginsReasonQuotaExceeded()
+			}
+			return locales.SettingsPluginsReasonQuotaExceededDetail(detail)
 		}
 	default:
 		if detail == "" {
@@ -521,18 +569,4 @@ func formatExternalReason(raw string) (code string, detailFn func() string) {
 		}
 		return code, func() string { return detail }
 	}
-}
-
-func formatKnownReason(en bool, enBase, zhBase, detail string) string {
-	base := zhBase
-	if en {
-		base = enBase
-	}
-	if detail == "" {
-		return base
-	}
-	if en {
-		return base + " (" + detail + ")"
-	}
-	return base + "（" + detail + "）"
 }

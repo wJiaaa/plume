@@ -341,3 +341,155 @@ func TestEngineListReachableViaProductionCapGateAndManifest(t *testing.T) {
 	})
 	assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
 }
+
+type redactionSessionOpsStub struct {
+	fakeSessionOps
+	projects any
+	models   any
+}
+
+func (s *redactionSessionOpsStub) ListProjects(_ context.Context) (any, error) {
+	return s.projects, nil
+}
+func (s *redactionSessionOpsStub) ListModels(_ context.Context) (any, error) { return s.models, nil }
+
+type stubDefaultModelOps struct{ def string }
+
+func (s stubDefaultModelOps) GetDefaultModel(_ context.Context) (string, error) { return s.def, nil }
+func (s stubDefaultModelOps) SetDefaultModel(_ context.Context, _ string) error { return nil }
+
+type stubImageModelCatalogOps struct {
+	models any
+	def    string
+}
+
+func (s stubImageModelCatalogOps) ListImageModels(_ context.Context) (any, error) {
+	return s.models, nil
+}
+func (s stubImageModelCatalogOps) DefaultImageModel(_ context.Context) (string, error) {
+	return s.def, nil
+}
+
+func TestReadOnlyContextQueriesAuthAndStrictRedaction(t *testing.T) {
+	ops := &redactionSessionOpsStub{
+		projects: []map[string]any{
+			{
+				"id": "proj-1", "name": "Plume", "path": "/ws/plume", "isDefault": true,
+				"apiKey": "sk-proj-must-not-leak", "secretToken": "ghp_secret123",
+			},
+		},
+		models: []map[string]any{
+			{
+				"id": "openai/gpt-5", "providerId": "openai", "modelId": "gpt-5",
+				"name": "GPT-5 Bearer sk-ant-api03-leak1234567890", "provider": "OpenAI",
+				"contextTokens": 128000, "supportsThinking": true, "supportsTools": true,
+				"isExternalEngine": true, "agentId": "eng-codex",
+				"apiKey": "sk-live-secret-key", "baseURL": "https://private.internal/v1",
+				"headers": map[string]string{"Authorization": "Bearer secret-header"},
+			},
+			{
+				// 纯生图模型即便被意外混入对话列表源，handleModelsList 也必须过滤，绝不污染 Models。
+				"id": "openai/gpt-image-1", "providerId": "openai", "modelId": "gpt-image-1",
+				"name": "GPT Image 1", "provider": "OpenAI", "imageOutput": true,
+				"apiKey": "sk-img-secret-key", "baseURL": "https://img.private.internal/v1",
+			},
+		},
+	}
+
+	imgOps := stubImageModelCatalogOps{
+		def: "google/imagen-4",
+		models: []map[string]any{
+			{
+				"id": "openai/gpt-image-1", "providerId": "openai", "modelId": "gpt-image-1",
+				"name": "GPT Image 1", "provider": "OpenAI",
+				"apiKey": "sk-img-secret-key", "baseURL": "https://img.private.internal/v1",
+			},
+			{
+				"id": "google/imagen-4", "providerId": "google", "modelId": "imagen-4",
+				"name": "Imagen 4 Bearer sk-ant-api03-imgleak999999", "provider": "Google",
+				"headers": map[string]string{"X-Api-Key": "img-secret-header"},
+			},
+		},
+	}
+
+	r := capimpl.New(capimpl.Config{})
+	RegisterAll(r, Deps{
+		SessionOps:           ops,
+		DefaultModelOps:      stubDefaultModelOps{def: "openai/gpt-5"},
+		ImageModelCatalogOps: imgOps,
+		GlobalPermission:     func(_ context.Context) (string, error) { return "auto", nil },
+	})
+	gate := capgate.NewGate(r, capgate.QuotaConfig{})
+	ctx := context.Background()
+
+	// 1. 未授能力时生产 Gate 必须拦截全部三项只读查询。
+	ungranted := capgate.CallerIdentity{PluginID: "com.acme.orch"}
+	for _, tc := range []struct {
+		cap    pluginapi.Capability
+		action string
+	}{
+		{pluginapi.CapProjectsList, "list"},
+		{pluginapi.CapModelsList, "list"},
+		{pluginapi.CapPermissionsRead, "get"},
+	} {
+		_, err := gate.Invoke(ctx, capgate.Request{Caller: ungranted, Capability: tc.cap, Action: tc.action})
+		assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
+	}
+
+	// 2. 获授权调用返回严格白名单投影结果，零密钥/BaseURL/Header 泄露。
+	caller := capgate.CallerIdentity{
+		PluginID: "com.acme.orch",
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapProjectsList},
+			{Name: pluginapi.CapModelsList},
+			{Name: pluginapi.CapPermissionsRead},
+		},
+	}
+
+	projRaw, err := gate.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapProjectsList, Action: "list"})
+	if err != nil {
+		t.Fatalf("projects.list failed: %v", err)
+	}
+	for _, secret := range []string{"sk-proj-must-not-leak", "ghp_secret123"} {
+		if strings.Contains(string(projRaw), secret) {
+			t.Fatalf("projects.list leaked secret %q: %s", secret, string(projRaw))
+		}
+	}
+	var projResp pluginapi.ProjectsListResponse
+	if err := json.Unmarshal(projRaw, &projResp); err != nil || projResp.Total != 1 || projResp.Projects[0].ID != "proj-1" || !projResp.Projects[0].IsDefault {
+		t.Fatalf("unexpected projects.list resp: %s err=%v", string(projRaw), err)
+	}
+
+	modelRaw, err := gate.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapModelsList, Action: "list"})
+	if err != nil {
+		t.Fatalf("models.list failed: %v", err)
+	}
+	for _, secret := range []string{"sk-live-secret-key", "sk-ant-api03-leak1234567890", "private.internal", "secret-header", "sk-img-secret-key", "sk-ant-api03-imgleak999999", "img-secret-header"} {
+		if strings.Contains(string(modelRaw), secret) {
+			t.Fatalf("models.list leaked sensitive value %q: %s", secret, string(modelRaw))
+		}
+	}
+	var modelResp pluginapi.ModelsListResponse
+	if err := json.Unmarshal(modelRaw, &modelResp); err != nil || modelResp.Total != 1 || len(modelResp.Models) != 1 || modelResp.DefaultModel != "openai/gpt-5" ||
+		!modelResp.Models[0].ExternalEngine || modelResp.Models[0].HarnessID != "eng-codex" || modelResp.Models[0].ImageOutput {
+		t.Fatalf("unexpected chat models in models.list resp: %s err=%v", string(modelRaw), err)
+	}
+	if modelResp.DefaultImageModel != "google/imagen-4" || len(modelResp.ImageModels) != 2 ||
+		!modelResp.ImageModels[0].ImageOutput || !modelResp.ImageModels[1].ImageOutput ||
+		modelResp.ImageModels[0].ID != "openai/gpt-image-1" || modelResp.ImageModels[1].ID != "google/imagen-4" {
+		t.Fatalf("unexpected imageModels in models.list resp: %s", string(modelRaw))
+	}
+
+	permRaw, err := gate.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapPermissionsRead, Action: "get"})
+	if err != nil {
+		t.Fatalf("permissions.read failed: %v", err)
+	}
+	var permResp pluginapi.PermissionProfile
+	if err := json.Unmarshal(permRaw, &permResp); err != nil || permResp.Mode != "auto" {
+		t.Fatalf("unexpected permissions.read resp: %s err=%v", string(permRaw), err)
+	}
+
+	// 3. 非法 action 拒绝。
+	_, err = gate.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapPermissionsRead, Action: "set"})
+	assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
+}

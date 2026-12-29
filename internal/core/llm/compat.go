@@ -58,6 +58,7 @@ const (
 	ParamCacheKey         DroppedParam = "cache-key"
 	ParamCacheControl     DroppedParam = "cache-control"
 	ParamServiceTier      DroppedParam = "service-tier"
+	ParamResponseFormat   DroppedParam = "response-format"
 )
 
 // SentParams 记录本次请求实际发出的易被拒绝参数或形态，防止未发对应字段时误学降级。
@@ -67,6 +68,7 @@ type SentParams struct {
 	CacheControl      bool
 	ToolChoice        bool
 	Sampling          bool
+	ResponseFormat    bool
 	Effort            string
 	InterleavedBeta   bool
 	ThinkingOff       bool
@@ -129,6 +131,10 @@ var requestParamSignals = []paramSignal{
 	{
 		pattern: regexp.MustCompile(`(?i)\bservice_tier\b`),
 		drop:    ParamServiceTier,
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)(?:response_format|text\.format|output_config\.format|json_schema)[^.\n]{0,80}?(?:not supported|unsupported|unknown|unrecognized|invalid|extra_forbidden|not permitted|not allowed)`),
+		drop:    ParamResponseFormat,
 	},
 }
 
@@ -229,6 +235,9 @@ func LearnDroppedParamFor(ep CompatEndpoint, errText string, sent *SentParams, a
 			continue
 		}
 		if sig.drop == ParamSampling && sent != nil && !sent.Sampling {
+			continue
+		}
+		if sig.drop == ParamResponseFormat && sent != nil && !sent.ResponseFormat {
 			continue
 		}
 		hits = append(hits, sig.drop)

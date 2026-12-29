@@ -50,7 +50,11 @@ type plumeSegmentedBarProps struct {
 }
 
 type plumeMarkdownProps struct {
-	Source string `json:"source"`
+	Key       string `json:"key,omitempty"`
+	Source    string `json:"source"`
+	SessionID string `json:"sessionId,omitempty"`
+	Bubble    bool   `json:"bubble,omitempty"`
+	Streaming bool   `json:"streaming,omitempty"`
 }
 
 type plumeScrollViewProps struct {
@@ -333,7 +337,7 @@ func mountPlumeSegmentedBar(p tsx.Props) {
 	})
 }
 
-func mountPlumeMarkdown(p tsx.Props, h Hooks) {
+func renderFallbackMarkdown(sourceFn func() string, h Hooks) {
 	ctx := ui.Current()
 	opts := &plumeMD.Options{
 		Theme: func() *plumeMD.Theme {
@@ -355,13 +359,66 @@ func mountPlumeMarkdown(p tsx.Props, h Hooks) {
 			}
 		},
 	}
-	box := ui.Column().Style(s.Width(s.Fill))
+	if h.OpenImage != nil {
+		opts.OpenImage = func(info plumeMD.ImageInfo) {
+			title := info.Alt
+			if title == "" {
+				title = info.Title
+			}
+			h.OpenImage(info.URL, title)
+		}
+	}
+	// 隔离初始化阶段对 ctx.Theme 的同步读取，防止泄漏至外层动态容器导致切主题重挂载。
+	ui.Untrack(func() *plumeMD.ViewElement {
+		return plumeMD.View(sourceFn, opts)
+	})
+}
+
+type markdownHostKey struct {
+	sessionID string
+	streaming bool
+}
+
+func mountPlumeMarkdown(p tsx.Props, h Hooks) {
+	baseKey := strings.TrimSpace(p.String("key"))
+	if baseKey == "" {
+		baseKey = nextKey("plume-md")
+	}
+	sourceFn := p.StringFunc("source")
+	sessionIDFn := p.StringFunc("sessionId")
+	bubble := p.Bool("bubble", false)
+	hasStreaming := p.Has("streaming")
+	streamingFn := p.BoolFunc("streaming", false)
+
+	box := ui.Column().Key(baseKey).Style(s.Width(s.Fill))
 	p.ApplyCommon(box)
 	box.Children(func() {
-		// 隔离初始化阶段对 ctx.Theme 的同步读取，防止泄漏至外层动态容器导致切主题重挂载。
-		ui.Untrack(func() *plumeMD.ViewElement {
-			return plumeMD.View(p.StringFunc("source"), opts)
-		})
+		if h.BuildMarkdown != nil {
+			ui.DynamicOn(func() markdownHostKey {
+				return markdownHostKey{
+					sessionID: strings.TrimSpace(sessionIDFn()),
+					streaming: hasStreaming && streamingFn(),
+				}
+			}, func(cur markdownHostKey) {
+				var streamFlag func() bool
+				if cur.streaming {
+					streamFlag = streamingFn
+				}
+				if h.BuildMarkdown(MarkdownOptions{
+					Key:       baseKey + "-host",
+					SessionID: cur.sessionID,
+					Source:    sourceFn,
+					Bubble:    bubble,
+					Streaming: streamFlag,
+					OnLink:    h.OpenLink,
+				}) {
+					return
+				}
+				renderFallbackMarkdown(sourceFn, h)
+			})
+			return
+		}
+		renderFallbackMarkdown(sourceFn, h)
 	})
 }
 

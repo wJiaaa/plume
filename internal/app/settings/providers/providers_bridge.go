@@ -248,16 +248,24 @@ func ResolveTurnModel(a *state.App, want string) (agent.Model, string) {
 	return model, picked.Id
 }
 
-// RunTextCompletion 以禁重试非思考模式执行一次纯文本模型补全并返回文本与 token 用量。
-func RunTextCompletion(ctx context.Context, model agent.Model, system string, msgs []llm.Message, maxTokens int) (text string, inTok, outTok int, err error) {
+// RunTextCompletion 以禁重试非思考模式执行一次模型补全（支持多模态图片块与可选结构化 JSON 输出）并返回文本与 token 用量。
+func RunTextCompletion(
+	ctx context.Context,
+	model agent.Model,
+	system string,
+	msgs []llm.Message,
+	maxTokens int,
+	responseFormat *llm.ResponseFormat,
+) (text string, inTok, outTok int, err error) {
 	noRetry := llm.NoRetryPolicy()
 	var reply llm.Message
 	if rich, ok := model.(agent.RichModel); ok {
 		opts := llm.StreamOptions{
-			System:    llm.SingleSystemSegment("completion", system),
-			Thinking:  llm.ThinkingOff,
-			MaxTokens: maxTokens,
-			Retry:     &noRetry,
+			System:         llm.SingleSystemSegment("completion", system),
+			Thinking:       llm.ThinkingOff,
+			ResponseFormat: responseFormat,
+			MaxTokens:      maxTokens,
+			Retry:          &noRetry,
 		}
 		reply, err = rich.StreamWithOptions(ctx, msgs, opts, llm.StreamCallbacks{})
 	} else {

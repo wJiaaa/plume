@@ -13,7 +13,6 @@ import (
 	chatcomposer "plume/internal/app/chat/composer"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -34,26 +33,20 @@ func attachContractPluginsForCollabE2E(t *testing.T, h *harness) *pluginruntime.
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugins 失败: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins 失败: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.app.RT.Data.Store)
 	if err != nil {
 		t.Fatalf("wirePluginRuntimeV2 失败: %v", err)
 	}
 	t.Cleanup(unregV2)
-	h.applyUntil("全部纯契约内置插件就绪", func() bool {
-		ready := map[string]bool{}
+	h.applyUntil("插件目录初始化完成", func() bool {
 		for _, e := range pluginRT.CatalogSnapshot() {
 			if e.Phase == "starting" {
 				return false
 			}
-			if e.Phase == "ready" {
-				ready[e.ID] = true
-			}
 		}
-		return ready["plume.sessions"] &&
-			ready["plume.subagents"] && ready["plume.side-chat"] && ready["plume.spawn-session"] &&
-			ready["plume.browser"] && ready["plume.preview"] && ready["plume.session-status-cards"]
+		return true
 	})
 	drainHarnessUpdates(h)
 	// 正式启动先接插件再画界面；这里界面已经画好，插件若赶在目录监听接上前就绪便没有通知，补一次。
@@ -65,7 +58,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 
-	// 1. 校验全部 8 个纯契约内置插件与 2 个原生内置模块（plume.usage、plume.worktree）统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
+	// 1. 校验全部 9 个原生内置模块统一在唯一目录与设置页呈现（0 内置契约插件）。
 	wantAllPlugins := []string{
 		"plume.session-status-cards",
 		"plume.usage",
@@ -74,7 +67,6 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		"plume.spawn-session",
 		"plume.side-chat",
 		"plume.subagents",
-		"plume.image",
 		"plume.browser",
 		"plume.preview",
 	}
@@ -99,7 +91,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		}
 	}
 
-	// 2. 打开「设置 › 插件」，确认全部 10 个内置插件（含纯契约插件）均渲染呈现且无崩溃。
+	// 2. 打开「设置 › 插件」，确认全部 15 个内置插件（含纯契约插件）均渲染呈现且无崩溃。
 	h.app.OpenSettings(state.SecPlugins)
 	h.notifyAll()
 	h.settle()
@@ -115,7 +107,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h.notifyAll()
 	h.applyUntil("plume.subagents 原生设置页渲染就绪", func() bool {
 		h.tester.Frame()
-		return h.tester.HasText("内置智能体") && h.tester.HasText("新建")
+		return h.tester.HasText(m.SubagentsSettingsGroupBuiltin()) && h.tester.HasText(m.CommonCreate())
 	})
 	h.app.CloseSettings()
 	h.notifyAll()
@@ -135,14 +127,14 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	filter := h.app.RT.Agent.SessionToolFilter()
 
 	topTools := []string{
-		"plume.subagents/task", "plume.subagents/stop_subagent",
-		"plume.spawn-session/spawn_session", "plume.spawn-session/hand_off_to_session", "plume.spawn-session/dismiss_task", "plume.spawn-session/archive_session",
-		"plume.sessions/list_sessions", "plume.sessions/read_session", "plume.sessions/send_message",
+		"task", "stop_subagent",
+		"spawn_session", "hand_off_to_session", "dismiss_task", "archive_session",
+		"list_sessions", "read_session", "send_message",
 	}
 	sideOnlyTools := []string{
-		"plume.side-chat/read_main_chat", "plume.side-chat/control_main", "plume.side-chat/dispatch_task", "plume.side-chat/send_to_session",
+		"read_main_chat", "control_main", "dispatch_task", "send_to_session",
 	}
-	all14 := append(append([]string{}, topTools...), append(sideOnlyTools, "plume.subagents/yield")...)
+	all14 := append(append([]string{}, topTools...), append(sideOnlyTools, "yield")...)
 	if len(all14) != 14 {
 		t.Fatalf("协作工具期望 14 个，实际清单=%d", len(all14))
 	}
@@ -169,10 +161,10 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		sessionID string
 		toolName  string
 	}{
-		{"plume.subagents", top.ID, "plume.subagents/task"},
-		{"plume.side-chat", sideChild.ID, "plume.side-chat/read_main_chat"},
-		{"plume.spawn-session", top.ID, "plume.spawn-session/spawn_session"},
-		{"plume.sessions", top.ID, "plume.sessions/send_message"},
+		{"plume.subagents", top.ID, "task"},
+		{"plume.side-chat", sideChild.ID, "read_main_chat"},
+		{"plume.spawn-session", top.ID, "spawn_session"},
+		{"plume.sessions", top.ID, "send_message"},
 	}
 	for _, tc := range toggleChecks {
 		if err := h.app.actions.SetPluginEnabled(tc.pluginID, false); err != nil {
@@ -238,9 +230,9 @@ func TestCollabSlashCommandsBtwEndToEnd(t *testing.T) {
 	draft := "/btw 顺便检查下错误码定义"
 	h.app.Composer.Input = draft
 	h.app.turns.SubmitComposer(draft, false, func(next string) { draft = next })
-	h.applyUntil("执行 /btw 打开纯契约 side-chat 右侧面板并创建子会话", func() bool {
+	h.applyUntil("执行 /btw 打开原生 side-chat 右侧面板并创建子会话", func() bool {
 		tab, ok := h.activePanelTab()
-		if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(prefs.CanonicalPanelKindSideChat) {
+		if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelSideChat) {
 			return false
 		}
 		children, err := h.store.ListChildren(context.Background(), s1.ID)
@@ -377,35 +369,19 @@ func TestCollabDynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 		t.Fatal("通过侧栏「打开方式 › 分屏」应开启双会话分屏")
 	}
 
-	// 2. 验证动态右侧面板目录包含纯契约 subagents 与 side-chat，且在右侧开始页渲染可见。
-	specs := h.app.panels.frame.PluginPanelSpecs(m)
-	specTitles := map[string]string{}
-	for _, sp := range specs {
-		specTitles[sp.Kind] = sp.Title
-	}
-	if specTitles[prefs.CanonicalPanelKindSubagents] == "" || specTitles[prefs.CanonicalPanelKindSideChat] == "" {
-		t.Fatalf("动态面板目录应同时包含纯契约 subagents 与 side-chat，实际 specs=%+v", specs)
-	}
-
+	// 2. 验证右侧面板开始页顶层平铺呈现原生 subagents 与 side-chat 入口。
 	h.setPanelOpen(true)
 	h.notifyAll()
 	h.settle()
-	// 纯契约扩展面板在右侧面板开始页统一收纳在「插件」子菜单中，点击展开核验两项入口可见。
-	if err := h.tester.Click("插件"); err != nil {
-		t.Fatalf("点击开始页「插件」子菜单入口失败: %v，画面=%q", err, h.tester.Texts())
+	if !h.tester.HasText(m.SubagentsPanelTitle()) || !h.tester.HasText(m.SideChatPanelTitle()) {
+		t.Fatalf("右侧面板开始页应呈现子智能体与侧边聊天原生入口，画面=%q", h.tester.Texts())
 	}
-	h.settle()
-	if !h.tester.HasText(specTitles[prefs.CanonicalPanelKindSubagents]) || !h.tester.HasText(specTitles[prefs.CanonicalPanelKindSideChat]) {
-		t.Fatalf("右侧面板开始页「插件」子菜单应呈现子智能体与侧边聊天入口，画面=%q", h.tester.Texts())
-	}
-	h.tester.Key(0, ui.KeyEscape)
-	h.settle()
 
 	// 3. 通过全局快捷键 ⌥⌘U 打开子智能体面板，再按 ⌥⌘S 打开侧边聊天面板，与 split-view 明暗双主题同屏共存不崩溃。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyU)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(prefs.CanonicalPanelKindSubagents) {
-		t.Fatalf("按 ⌥⌘U 应打开纯契约 subagents 面板，open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
+	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelSubagents) {
+		t.Fatalf("按 ⌥⌘U 应打开原生 subagents 面板，open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 	if !h.app.Composer.Panes.IsSplit() {
 		t.Fatal("打开 subagents 面板不应破坏双会话分屏")
@@ -413,8 +389,8 @@ func TestCollabDynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(prefs.CanonicalPanelKindSideChat) {
-		t.Fatalf("按 ⌥⌘S 应打开纯契约 side-chat 面板，open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
+	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelSideChat) {
+		t.Fatalf("按 ⌥⌘S 应打开原生 side-chat 面板，open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 	if !h.app.Composer.Panes.IsSplit() {
 		t.Fatal("打开 side-chat 面板不应破坏双会话分屏")

@@ -14,13 +14,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	subagentsdomain "plume/internal/plugin/builtin/collab/subagents"
 )
 
 func TestSideChatOpenKeepsWelcomePosition(t *testing.T) {
@@ -99,7 +98,7 @@ func TestSideChatSelectionQuotePopoverAndIsolation(t *testing.T) {
 		h.tester.Frame()
 		tab, ok := h.activePanelTab()
 		return h.app.panelCtrl.IsPanelOpen() && ok &&
-			tab.Kind == string(prefs.CanonicalPanelKindSideChat) &&
+			tab.Kind == string(state.PanelSideChat) &&
 			len(h.app.Composer.VisibleChildPanes) == 1 &&
 			h.app.Composer.VisibleChildPanes[0].PaneRect.W > 0 &&
 			h.app.Composer.VisibleChildPanes[0].SessionID != ""
@@ -281,7 +280,7 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 		h.tester.Frame()
 		tab, ok := h.activePanelTab()
 		return h.app.panelCtrl.IsPanelOpen() && ok &&
-			tab.Kind == string(prefs.CanonicalPanelKindSideChat) &&
+			tab.Kind == string(state.PanelSideChat) &&
 			len(h.app.Composer.VisibleChildPanes) == 1 &&
 			h.app.Composer.VisibleChildPanes[0].PaneRect.W > 0
 	})
@@ -392,7 +391,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	})
 	childSess, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{
 		ParentID: mainSess.ID,
-		Owner:    subagentsdomain.PluginID,
+		Owner:    subagent.ModuleID,
 		CWD:      workDir,
 		Title:    "@explore · 检查路由",
 	})
@@ -412,7 +411,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		ParentSessionID: mainSess.ID,
 		ChildSessionID:  childSess.ID,
 		ToolCallID:      "call-attach-1",
-		Owner:           subagentsdomain.PluginID,
+		Owner:           subagent.ModuleID,
 		Origin:          delivery.TaskOriginLocal,
 		Agent:           "explore",
 		Description:     "检查附件路由",
@@ -442,7 +441,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		h.tester.Frame()
 		tab, ok := h.activePanelTab()
 		return h.app.panelCtrl.IsPanelOpen() && ok &&
-			tab.Kind == string(prefs.CanonicalPanelKindSubagents) &&
+			tab.Kind == string(state.PanelSubagents) &&
 			len(h.app.Composer.VisibleChildPanes) == 1 &&
 			h.app.Composer.VisibleChildPanes[0].PaneRect.W > 0
 	})

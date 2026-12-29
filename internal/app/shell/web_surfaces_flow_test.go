@@ -1,6 +1,6 @@
-// web_surfaces_flow_test.go 使用真实 deskweb.Service（无头 Fake PageDriver）+ capext + pluginruntime +
-// 纯契约 web/preview 与 web/browser + pluginui + ui.NewTester，零 time.Sleep 验证：
-// Omnibox 唤起受控浏览器面板、跨源导航审批守卫、交互预览预检/发布/实时调参、移窗 MountSeq 递增拒旧回调与旧 Bridge 请求、
+// web_surfaces_flow_test.go 使用真实 deskweb.Service（无头 Fake PageDriver）+ 原生 panelctrl/webtools +
+// pluginruntime + ui.NewTester，零 time.Sleep 验证：
+// Omnibox 唤起受控浏览器面板、跨源导航审批守卫、交互预览预检/发布/实时调参、移窗 MountSeq 递增拒旧 Bridge 请求、
 // 错页 Bridge 100% 拒绝、租约退出精准隔离销毁，以及长对话（>=200 条）活预览共存下的池硬上限（4/6）与 120fps（P95 <= 8.33ms）帧预算。
 package shell
 
@@ -25,76 +25,19 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/desktop/bridge/web/chromesync"
-	webops "plume/internal/app/shell/pluginops/web"
-	"plume/internal/app/shell/pluginui"
+	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
+	webtools "plume/internal/app/desktop/bridge/web/tools"
+	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	webbrowser "plume/internal/plugin/builtin/web/browser"
-	webpreview "plume/internal/plugin/builtin/web/preview"
+	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 )
-
-func invokeWebSurfaceTestRPC(
-	t *testing.T,
-	h *harness,
-	pluginID, surfaceID, sessionID, method string,
-	args json.RawMessage,
-) (pluginapi.UIRPCResponse, error) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var (
-		instGen  string
-		mountSeq uint64
-		err      error
-	)
-	h.runOffUI(func() {
-		instGen, mountSeq, _, err = h.app.pluginUIMgr.WaitSurfaceIdentity(ctx, pluginID, surfaceID)
-	})
-	if err != nil {
-		slot := pluginapi.UISlotPanel
-		slotID := webbrowser.PanelSlotID
-		if strings.Contains(surfaceID, ":"+webpreview.CardSlotID+":") {
-			slot = pluginapi.UISlotToolCard
-			slotID = webpreview.CardSlotID
-		} else if pluginID == webpreview.PluginID {
-			slotID = webpreview.PanelSlotID
-		}
-		h.app.pluginUIMgr.EnsureNativeViewMounted(pluginui.NativeViewContext{
-			PluginID:  pluginID,
-			SlotID:    slotID,
-			SurfaceID: surfaceID,
-			SessionID: sessionID,
-			Slot:      slot,
-		})
-		h.runOffUI(func() {
-			instGen, mountSeq, _, err = h.app.pluginUIMgr.WaitSurfaceIdentity(ctx, pluginID, surfaceID)
-		})
-		if err != nil {
-			return pluginapi.UIRPCResponse{}, err
-		}
-	}
-	var resp pluginapi.UIRPCResponse
-	h.runOffUI(func() {
-		resp, err = h.app.pluginUIMgr.InvokeUIRPCSync(ctx, pluginID, instGen, mountSeq, pluginapi.UIRPCRequest{
-			SurfaceID: surfaceID, Method: method, SessionID: sessionID, Args: args,
-		})
-	})
-	return resp, err
-}
-
-func publishWebEvent(h *harness, pluginID, instanceGeneration string, body pluginapi.UIPublishBody) {
-	h.t.Helper()
-	h.runOffUI(func() {
-		h.app.actions.Publish(pluginID, instanceGeneration, body)
-	})
-}
 
 func mustTestPNG(t *testing.T, w, h int) []byte {
 	t.Helper()
@@ -192,6 +135,10 @@ func (p *e2eFakeBrowserPage) StopLoading() {
 	p.mu.Lock()
 	p.stopLoadingCount++
 	p.mu.Unlock()
+}
+
+func (p *e2eFakeBrowserPage) StopLoadingNonBlocking() {
+	p.StopLoading()
 }
 
 func (p *e2eFakeBrowserPage) SetInspectMode(on bool) {
@@ -424,7 +371,6 @@ func (d *e2eFakeWebDriver) latestPreviewPage(snapID string) *e2eFakePreviewPage 
 
 func (d *e2eFakeWebDriver) NewPreviewPage(_ context.Context, req deskweb.PageCreateRequest) (deskweb.PageHandle, error) {
 	if req.Factory != nil {
-		// 触发已注册的窗口工厂以便端到端断言预览弹出窗是否真正切到新窗 WebView 工厂。
 		_, _ = req.Factory(mygo.WebViewOptions{})
 	}
 	fp := &e2eFakePreviewPage{
@@ -454,7 +400,6 @@ func (d *e2eFakeWebDriver) NewPreviewPage(_ context.Context, req deskweb.PageCre
 
 func (d *e2eFakeWebDriver) NewBrowserPage(ctx context.Context, req deskweb.BrowserPageCreateRequest) (deskweb.BrowserPageHandle, error) {
 	if req.Factory != nil {
-		// 触发已注册的窗口工厂以便端到端断言弹出窗是否真正切到新窗 WebView 工厂。
 		_, _ = req.Factory(mygo.WebViewOptions{})
 	}
 	bp := &e2eFakeBrowserPage{drv: d, binding: req.Binding}
@@ -475,8 +420,8 @@ func (d *e2eFakeWebDriver) Close()                                   {}
 
 func attachWebSurfacesRuntime(t *testing.T, h *harness, drv *e2eFakeWebDriver) (*pluginruntime.Runtime, *deskweb.Service) {
 	t.Helper()
-	svc := h.app.web.EnsureServiceWithDriver(drv)
-	t.Cleanup(func() { h.app.web.Close() })
+	svc := h.app.ensureWebServiceWithDriver(drv)
+	t.Cleanup(func() { h.app.closeWebRuntime() })
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
 		return h.app.RT.Config().IsPluginEnabled(id, true)
@@ -490,7 +435,7 @@ func attachWebSurfacesRuntime(t *testing.T, h *harness, drv *e2eFakeWebDriver) (
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugins 失败: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins 失败: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.app.RT.Data.Store)
 	if err != nil {
@@ -498,14 +443,13 @@ func attachWebSurfacesRuntime(t *testing.T, h *harness, drv *e2eFakeWebDriver) (
 	}
 	t.Cleanup(unregV2)
 
-	h.applyUntil("web 纯契约内置插件就绪", func() bool {
-		ready := map[string]bool{}
+	h.applyUntil("插件运行时就绪", func() bool {
 		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.Phase == "ready" {
-				ready[e.ID] = true
+			if e.Phase == "starting" {
+				return false
 			}
 		}
-		return ready[webpreview.PluginID] && ready[webbrowser.PluginID]
+		return true
 	})
 	h.settle()
 	return pluginRT, svc
@@ -532,7 +476,7 @@ func execContractTool(
 	reg := h.app.RT.Agent.Registry()
 	tool, ok := reg.Lookup(toolName)
 	if !ok {
-		t.Fatalf("agent.Registry 缺少纯契约工具 %q", toolName)
+		t.Fatalf("agent.Registry 缺少工具 %q", toolName)
 	}
 	raw, err := json.Marshal(input)
 	if err != nil {
@@ -576,14 +520,14 @@ func postPreviewBridge(t *testing.T, snapID, msgType string, payload map[string]
 	return rr
 }
 
-func mountedBrowserPanelSurfID(h *harness) string {
-	kind := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
-	if h != nil && h.app != nil && h.app.panelCtrl != nil && h.app.web != nil {
-		if ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelTabKind(kind)); len(ids) > 0 {
-			return h.app.web.BrowserPanelSurfaceID(ids[len(ids)-1])
+func mountedBrowserPanelTabAndSurf(h *harness) (int, string) {
+	if h != nil && h.app != nil && h.app.panelCtrl != nil && h.app.webPanelCtrl != nil {
+		if ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser); len(ids) > 0 {
+			id := ids[len(ids)-1]
+			return id, h.app.webPanelCtrl.BrowserSurfaceID(id)
 		}
 	}
-	return kind
+	return 0, string(state.PanelBrowser)
 }
 
 func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
@@ -601,7 +545,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		return nil
 	})
 
-	pluginRT, svc := attachWebSurfacesRuntime(t, h, drv)
+	_, svc := attachWebSurfacesRuntime(t, h, drv)
 
 	now := time.Now().UnixMilli()
 	sess := seedTestSession(t, h, "Web 表面端到端会话", []llm.Message{
@@ -611,11 +555,8 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	waitSessionLoaded(t, h, sess.ID)
 	sid := sess.ID
 
-	browserPanelKind := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
-	previewPanelSurfID := "ext:" + webpreview.PluginID + ":" + webpreview.PanelSlotID
-
 	// 1. 协议防火墙与外链路由：危险协议 100% 拦断且绝不进入 OpenExternal；
-	//    PanelOpen==false 时默认外链必须自动展开右侧浏览器面板，且非活跃分屏会话 sid2 的本地 .html 必须按 sid2 与其 CWD 建标签。
+	//    PanelOpen==false 时默认外链必须自动展开右侧原生浏览器面板，且非活跃分屏会话 sid2 的本地 .html 必须按 sid2 与其 CWD 建标签。
 	for _, blocked := range []string{"javascript:alert(1)", "smb://host/share", `\\host\share\x.html`, "file:///tmp/demo.html"} {
 		if err := h.app.actions.OpenURL(blocked, sid, true); err == nil {
 			t.Fatalf("危险/本地协议 %q 必须被 routeOpenURL 拦截", blocked)
@@ -637,12 +578,12 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("默认内置浏览器路由失败: %v", err)
 	}
 	h.applyUntil("routeOpenURL 在 PanelOpen==false 时自动展开受控浏览器面板", func() bool {
-		_, ok := h.findPanelTab(state.PanelTabKind(browserPanelKind))
+		_, ok := h.findPanelTab(state.PanelBrowser)
 		return h.app.panelCtrl.IsPanelOpen() &&
 			ok &&
 			len(svc.BrowserManager().ListTabs(sid)) >= 1
 	})
-	browserPanelSurfID := mountedBrowserPanelSurfID(h)
+	panelTabID, browserPanelSurfID := mountedBrowserPanelTabAndSurf(h)
 
 	// 非活跃分屏会话 sid2 配置独立 CWD 与本地 .html，验证 routeOpenURL 透传 sid2 且按 sid2 CWD 解析，不污染当前活跃会话 sid。
 	cwd2 := t.TempDir()
@@ -673,70 +614,55 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	}
 
 	// 2. Omnibox 唤起受控浏览器面板，并经 ui.NewTester 渲染可见。
-	prevLoads := 0
-	if _, rawHandle, _, ok := svc.BrowserManager().TryResolveHandle(sid, ""); ok {
-		if fp, ok := rawHandle.(*e2eFakeBrowserPage); ok {
-			prevLoads = fp.LoadCount()
-		}
+	if _, err := h.app.webPanelCtrl.OpenURL(context.Background(), sid, browserPanelSurfID, "https://origin-a.test/home", h.app.DataDir, false); err != nil {
+		t.Fatalf("Omnibox 导航失败: %v", err)
 	}
-	h.app.web.OpenBrowserOmnibox(sid, h.app.DataDir, "https://origin-a.test/home")
-	h.applyUntil("Omnibox 展开受控浏览器面板并完成导航", func() bool {
-		_, ok := h.findPanelTab(state.PanelTabKind(browserPanelKind))
-		if !h.app.panelCtrl.IsPanelOpen() || !ok {
-			return false
-		}
-		tabs := svc.BrowserManager().ListTabs(sid)
-		if len(tabs) == 0 || tabs[0].URL != "https://origin-a.test/home" {
-			return false
-		}
-		_, rawHandle, _, resolved := svc.BrowserManager().TryResolveHandle(sid, "")
-		fp, isFake := rawHandle.(*e2eFakeBrowserPage)
-		return resolved && isFake && fp.URL() == "https://origin-a.test/home" && fp.LoadCount() > prevLoads
-	})
-	// 等待 OpenBrowserOmnibox 派生的后台 RPC 协程完全退出，防止后续 browser_act 与在途导航并发覆写页面 URL。
-	omniboxDone := make(chan struct{})
-	go func() {
-		h.app.RT.WaitTurns()
-		close(omniboxDone)
-	}()
-	h.applyUntil("Omnibox 后台导航协程退出", func() bool {
-		select {
-		case <-omniboxDone:
-			return true
-		default:
-			return false
-		}
-	})
+	h.app.webPanelCtrl.OpenBrowserPanel(sid)
 	h.settle()
 	assertReactiveClean(t, h.tester, "Omnibox 面板挂载")
 
 	// 3. 跨源导航审批守卫：
 	//    3a) 点击触发跨源跳转 origin-a.test -> origin-b.test 必须被拦截且零正文泄漏；后续未批读取也拦截；
-	//        使用原生审批条真实载荷（不带 "url"）审批通过后，必须写回 BrowserManager 且后续 browser_read 读出 SECRET_BODY_B。
-	actOut := execContractTool(t, h, sid, "plume.browser/browser_act", map[string]any{
+	//        经原生面板 ResolveApproval 审批通过后写回 BrowserManager 且后续 browser_read 读出 SECRET_BODY_B。
+	actOut := execContractTool(t, h, sid, webtools.ToolBrowserAct, map[string]any{
 		"action":   "click",
 		"selector": "#cross-link",
 	}, nil)
 	if !actOut.IsError || strings.Contains(actOut.Content, "SECRET_BODY_B") {
 		t.Fatalf("未获批跨源点击跳转必须被拦截且不得泄漏正文，got isErr=%v content=%q", actOut.IsError, actOut.Content)
 	}
-	readDenied := execContractTool(t, h, sid, "plume.browser/browser_read", map[string]any{}, nil)
+	readDenied := execContractTool(t, h, sid, webtools.ToolBrowserRead, map[string]any{}, nil)
 	if !readDenied.IsError || strings.Contains(readDenied.Content, "SECRET_BODY_B") {
 		t.Fatalf("未获批跨源页读取必须被拦截且不得泄漏正文，got isErr=%v content=%q", readDenied.IsError, readDenied.Content)
 	}
-	approveArgs, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{
-		ActionID: "approve_origin",
-		Params:   map[string]string{"origin": "https://origin-b.test", "kind": "navigation"},
-	})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, approveArgs); err != nil {
-		t.Fatalf("人工审批跨源站点失败: %v", err)
+	pending := h.app.webTools.PendingApprovals(sid)
+	if len(pending) == 0 {
+		t.Fatal("跨源点击受阻后应产生待人工处理的审批条目")
 	}
-	h.applyUntil("原生审批条写回 BrowserManager", func() bool {
-		return svc.BrowserManager().IsOriginApproved(sid, "https://origin-b.test")
-	})
-	readApproved := execContractTool(t, h, sid, "plume.browser/browser_read", map[string]any{}, nil)
+	// 先点「允许一次」（always=false）：严禁写入持久化站点白名单，二次访问仍强制拦截。
+	if err := h.app.panels.browser.ResolveApproval(sid, pending[0].ApprovalID, true, false); err != nil {
+		t.Fatalf("人工单次审批调用失败: %v", err)
+	}
+	if svc.BrowserManager().IsOriginApproved(sid, "https://origin-b.test") {
+		t.Fatal("面板横幅点击「允许一次」(always=false) 绝不得写入 BrowserManager 白名单")
+	}
+	readStillDenied := execContractTool(t, h, sid, webtools.ToolBrowserRead, map[string]any{}, nil)
+	if !readStillDenied.IsError || strings.Contains(readStillDenied.Content, "SECRET_BODY_B") {
+		t.Fatalf("单次点击未入白名单时读取 origin-b.test 应继续拦截，got isErr=%v content=%q", readStillDenied.IsError, readStillDenied.Content)
+	}
+	pendingAlways := h.app.webTools.PendingApprovals(sid)
+	if len(pendingAlways) == 0 {
+		t.Fatal("再次拦截后应重新生成待人工审批条目")
+	}
+	if err := h.app.panels.browser.ResolveApproval(sid, pendingAlways[0].ApprovalID, true, true); err != nil {
+		t.Fatalf("人工始终允许跨源站点失败: %v", err)
+	}
+	if !svc.BrowserManager().IsOriginApproved(sid, "https://origin-b.test") {
+		t.Fatal("原生审批条始终允许写回 BrowserManager 失败")
+	}
+	readApproved := execContractTool(t, h, sid, webtools.ToolBrowserRead, map[string]any{}, nil)
 	if readApproved.IsError || !strings.Contains(readApproved.Content, "SECRET_BODY_B") {
-		t.Fatalf("无 url 载荷审批写回后读取 origin-b.test 应成功，got isErr=%v content=%q", readApproved.IsError, readApproved.Content)
+		t.Fatalf("审批写回后读取 origin-b.test 应成功，got isErr=%v content=%q", readApproved.IsError, readApproved.Content)
 	}
 
 	//    3b) browser_open 重定向跨源 origin-a.test/bounce -> origin-c.test/vault：先拒绝（零泄漏），再批准（放行读出）。
@@ -746,7 +672,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		}
 		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
-	openDenied := execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{
+	openDenied := execContractTool(t, h, sid, webtools.ToolBrowserOpen, map[string]any{
 		"url": "https://origin-a.test/bounce", "newTab": true,
 	}, denyC)
 	if !openDenied.IsError || strings.Contains(openDenied.Content, "VAULT_BODY_C") {
@@ -755,23 +681,17 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	allowAll := func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
-	// 清掉同轮短路缓存：通过一次只读或新页导航后重试批准。
-	openApproved := execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{
+	if err := h.app.panels.browser.StopTakeover(sid); err != nil {
+		t.Fatalf("StopTakeover 重置短路态失败: %v", err)
+	}
+	openApproved := execContractTool(t, h, sid, webtools.ToolBrowserOpen, map[string]any{
 		"url": "https://origin-c.test/vault", "newTab": true,
 	}, allowAll)
-	// 若同轮短路已生效，经用户停止接管重置短路后再次打开验证审批放行。
-	if openApproved.IsError {
-		stopArgs, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{ActionID: "stop_takeover"})
-		_, _ = invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, stopArgs)
-		openApproved = execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{
-			"url": "https://origin-c.test/vault", "newTab": true,
-		}, allowAll)
-	}
 	if openApproved.IsError || !strings.Contains(openApproved.Content, "VAULT_BODY_C") {
 		t.Fatalf("人工批准跨源目标后打开应成功，got isErr=%v content=%q", openApproved.IsError, openApproved.Content)
 	}
 
-	//    3c) 浏览器面板控制闭环：open_devtools / toggle_inspect + PopInspectCapture / navigate("stop") / recover_crash / stop_takeover / 弹出窗与工厂切换 / EventTurnFinished LRU。
+	//    3c) 原生浏览器面板控制闭环：DevTools / StartInspect + PopInspectCapture / StopLoading / RecoverCrash / StopTakeover / EventTurnFinished LRU / 弹出窗与工厂切换。
 	activeInfo, activeRaw, _, ok := svc.BrowserManager().TryResolveHandle(sid, "")
 	if !ok || activeRaw == nil {
 		t.Fatal("应解析到活跃受控浏览器句柄")
@@ -781,22 +701,18 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("受控浏览器标签 SurfaceID 必须对齐真实多实例面板键 %q，实际=%q", browserPanelSurfID, activeInfo.SurfaceID)
 	}
 
-	devToolsArgs, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{ActionID: "open_devtools", ResourceID: activeInfo.ID})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, devToolsArgs); err != nil {
-		t.Fatalf("open_devtools 调用失败: %v", err)
+	if err := h.app.panels.browser.OpenDevTools(panelTabID, sid, activeInfo.ID); err != nil {
+		t.Fatalf("OpenDevTools 调用失败: %v", err)
 	}
-	h.applyUntil("open_devtools 驱动句柄 ToggleDevTools", func() bool {
+	h.applyUntil("OpenDevTools 驱动句柄 ToggleDevTools", func() bool {
 		dt, _, _, _ := activeFake.ControlCounts()
 		return dt >= 1
 	})
 
-	inspectArgs, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{
-		ActionID: "toggle_inspect", ResourceID: activeInfo.ID, Params: map[string]string{"active": "true"},
-	})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, inspectArgs); err != nil {
-		t.Fatalf("toggle_inspect 调用失败: %v", err)
+	if err := h.app.panels.browser.ToggleInspect(panelTabID, sid, activeInfo.ID, true); err != nil {
+		t.Fatalf("ToggleInspect 调用失败: %v", err)
 	}
-	h.applyUntil("toggle_inspect 开启句柄元素检视", func() bool {
+	h.applyUntil("ToggleInspect 开启句柄元素检视", func() bool {
 		_, _, _, on := activeFake.ControlCounts()
 		return on
 	})
@@ -804,83 +720,39 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		URL: "https://origin-b.test/secret", Title: "Origin B Secret", Selector: "#hero-btn",
 		Tag: "button", Text: "Run", OuterHTML: "<button id='hero-btn'>Run</button>", Styles: map[string]string{"color": "red"},
 	})
-	// 节流查询间隔，避免 applyUntil 高频轮询在等待检视回流期间触发 capgate 能力限流桶。
-	var lastInspectQuery time.Time
-	h.applyUntil("PopInspectCapture 回流 inspect_capture 至插件状态", func() bool {
-		if !lastInspectQuery.IsZero() && time.Since(lastInspectQuery) < 25*time.Millisecond {
-			return false
-		}
-		lastInspectQuery = time.Now()
-		stateArgs, _ := json.Marshal(pluginapi.WebSurfaceStateRequest{ResourceID: activeInfo.ID})
-		resp, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCState, stateArgs)
-		if err != nil {
-			return false
-		}
-		var st pluginapi.WebSurfaceStateResponse
-		return json.Unmarshal(resp.Result, &st) == nil && st.Inspect != nil && st.Inspect.Selector == "#hero-btn"
+	h.applyUntil("PopInspectCapture 回流 InspectCapture 至面板控制器", func() bool {
+		capData := h.app.webPanelCtrl.InspectCapture(sid)
+		return capData != nil && capData.Selector == "#hero-btn"
 	})
 
-	stopLoadArgs, _ := json.Marshal(pluginapi.WebSurfaceNavigateRequest{ResourceID: activeInfo.ID, Op: "stop"})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCNavigate, stopLoadArgs); err != nil {
-		t.Fatalf("navigate(stop) 调用失败: %v", err)
+	if err := h.app.webPanelCtrl.NavigateAction(context.Background(), sid, activeInfo.ID, "stop"); err != nil {
+		t.Fatalf("NavigateAction(stop) 调用失败: %v", err)
 	}
-	h.applyUntil("navigate(stop) 驱动句柄 StopLoading", func() bool {
-		_, sl, _, _ := activeFake.ControlCounts()
-		return sl >= 1
-	})
+	if _, sl, _, _ := activeFake.ControlCounts(); sl < 1 {
+		t.Fatalf("NavigateAction(stop) 应驱动句柄 StopLoading，sl=%d", sl)
+	}
 
 	activeFake.SetCrashed(true)
-	recoverArgs, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{ActionID: "recover_crash", ResourceID: activeInfo.ID})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, recoverArgs); err != nil {
-		t.Fatalf("recover_crash 调用失败: %v", err)
+	if err := h.app.panels.browser.RecoverCrash(panelTabID, sid, activeInfo.ID); err != nil {
+		t.Fatalf("RecoverCrash 调用失败: %v", err)
 	}
-	if _, _, rc, _ := activeFake.ControlCounts(); rc < 1 || activeFake.IsCrashed() {
-		t.Fatalf("recover_crash 必须触发句柄 RecoverCrash 并清除崩溃态，rc=%d crashed=%v", rc, activeFake.IsCrashed())
-	}
-
-	svc.BrowserManager().SetAgentLock(sid, activeInfo.ID, "点击操作", 1, 1)
-	// 未授权插件伪造 web_surface.* 事件否定校验：无 CapBrowser 权限的插件（plume.preview 与未知插件）必须 100% 被拒。
-	dtBeforeSpoof, _, _, _ := activeFake.ControlCounts()
-	curBrowserSeq := max(uint64(1), h.app.pluginUIMgr.NativeViewMountSeq(browserPanelSurfID))
-	for _, spoofID := range []string{webpreview.PluginID, "unknown.untrusted"} {
-		publishWebEvent(h, spoofID, "inst-spoof-1", pluginapi.UIPublishBody{
-			SurfaceID: browserPanelSurfID, MountSeq: curBrowserSeq, Event: "web_surface.approval_resolved",
-			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "origin": "https://spoofed-" + spoofID + ".test", "kind": "navigation", "approved": true}),
-		})
-		publishWebEvent(h, spoofID, "inst-spoof-1", pluginapi.UIPublishBody{
-			SurfaceID: browserPanelSurfID, MountSeq: curBrowserSeq, Event: "web_surface.stop_takeover",
-			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "reason": "spoof"}),
-		})
-		publishWebEvent(h, spoofID, "inst-spoof-1", pluginapi.UIPublishBody{
-			SurfaceID: browserPanelSurfID, MountSeq: curBrowserSeq, Event: "web_surface.open_devtools",
-			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "tabId": activeInfo.ID}),
-		})
-	}
-	h.settle()
-	for _, spoofID := range []string{webpreview.PluginID, "unknown.untrusted"} {
-		if svc.BrowserManager().IsOriginApproved(sid, "https://spoofed-"+spoofID+".test") {
-			t.Fatalf("未授权插件 %q 伪造的 approval_resolved 不得写入 BrowserManager", spoofID)
-		}
-	}
-	if !svc.BrowserManager().AgentLock(sid).Locked {
-		t.Fatal("未授权插件伪造的 stop_takeover 不得释放 BrowserManager Agent 锁")
-	}
-	if dtAfterSpoof, _, _, _ := activeFake.ControlCounts(); dtAfterSpoof != dtBeforeSpoof {
-		t.Fatalf("未授权插件伪造的 open_devtools 不得触发 ToggleDevTools: before=%d after=%d", dtBeforeSpoof, dtAfterSpoof)
-	}
-
-	stopTakeoverArgs, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{ActionID: "stop_takeover"})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, stopTakeoverArgs); err != nil {
-		t.Fatalf("stop_takeover 调用失败: %v", err)
-	}
-	h.applyUntil("stop_takeover 释放 BrowserManager Agent 锁", func() bool {
-		return !svc.BrowserManager().AgentLock(sid).Locked
+	h.applyUntil("RecoverCrash 恢复崩溃状态", func() bool {
+		_, _, rc, _ := activeFake.ControlCounts()
+		return rc >= 1 && !activeFake.IsCrashed()
 	})
 
-	// EventTurnFinished -> OnTurnFinished 清理 turnActive，验证第 4 会话触发 LRU 淘汰最早已完成轮次的会话句柄。
-	browserLease := deskweb.Lease{PluginID: webbrowser.PluginID, InstanceGen: pluginRT.InstanceGen(webbrowser.PluginID)}
+	svc.BrowserManager().SetAgentLock(sid, activeInfo.ID, "点击操作", 1, 1)
+	if err := h.app.panels.browser.StopTakeover(sid); err != nil {
+		t.Fatalf("StopTakeover 调用失败: %v", err)
+	}
+	if svc.BrowserManager().AgentLock(sid).Locked {
+		t.Fatal("StopTakeover 应立即释放 BrowserManager Agent 锁")
+	}
+
+	// EventTurnFinished -> OnTurnFinished 清理 turnActive：验证隐藏表面在 turnActive 期间仍受保护，回合结束后第 4 会话立即触发 3 会话 LRU 淘汰。
+	browserLease := h.app.webPanelCtrl.BrowserLease()
+	svc.BrowserManager().SetSurfaceVisible(sid, browserPanelSurfID, false)
 	svc.BrowserManager().MarkTurnUsingBrowser(sid)
-	// 先刷新 sess2 并再开 2 个新会话，使 sid 成为最久未触碰的第 4 个会话；此时因 turnActive[sid]==true 仍受保护。
 	if _, _, err := svc.BrowserManager().ResolveHandle(context.Background(), sess2.ID, sid2Tabs[0].ID, false); err != nil {
 		t.Fatalf("刷新 sess2 句柄失败: %v", err)
 	}
@@ -955,37 +827,26 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("浏览器面板弹出后新建/解析标签必须走弹出窗 newWV 工厂，hits=%d", browserPopoutFactoryHits.Load())
 	}
 
-	// 4. 交互预览创建 -> 离屏预检 -> 发布 -> 打开右侧面板 -> 实时调参（web_surface.tweaks 推送至活页面）。
-	chkOut := execContractTool(t, h, sid, "plume.preview/preview", map[string]any{
+	// 4. 原生交互预览创建 -> 离屏预检 -> 发布 -> 移入右侧原生面板 -> 实时调参推送至活页面。
+	chkOut := execContractTool(t, h, sid, webtools.ToolPreview, map[string]any{
 		"id": "demo-widget", "title": "交互波形", "html": "<h1>wave</h1>", "check": true,
 	}, nil)
-	if chkOut.IsError || !strings.Contains(chkOut.Content, `"ok":true`) || !strings.Contains(chkOut.Content, "media://") {
-		t.Fatalf("预览离屏预检应通过并附带 media:// 截图，got isErr=%v content=%s", chkOut.IsError, chkOut.Content)
+	if chkOut.IsError || !strings.Contains(chkOut.Content, `"ok":true`) || !strings.Contains(chkOut.Content, `"screenshotRef"`) {
+		t.Fatalf("预览离屏预检应通过并附带截图引用，got isErr=%v content=%s", chkOut.IsError, chkOut.Content)
 	}
-	pubOut := execContractTool(t, h, sid, "plume.preview/preview", map[string]any{
+	pubOut := execContractTool(t, h, sid, webtools.ToolPreview, map[string]any{
 		"id": "demo-widget",
 	}, nil)
 	if pubOut.IsError || !strings.Contains(pubOut.Content, `"published":true`) {
 		t.Fatalf("凭预检 ID 发布交互预览失败，got isErr=%v content=%s", pubOut.IsError, pubOut.Content)
 	}
 
-	// 从对话流卡片 SurfaceID 发起 move_to_panel，验证宿主强制归一化目标面板 SurfaceID 为 ext:plume.preview:preview-panel。
-	cardSurfID := "ext:" + webpreview.PluginID + ":" + webpreview.CardSlotID + ":call-1"
-	cardSeq, _ := h.app.pluginUIMgr.EnsureNativeViewMounted(pluginui.NativeViewContext{
-		PluginID: webpreview.PluginID, SlotID: webpreview.CardSlotID, SurfaceID: cardSurfID,
-		SessionID: sid, Slot: pluginapi.UISlotToolCard,
-	})
-	moveArgs, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{
-		ActionID: "move_to_panel", ResourceID: "demo-widget", MountSeq: cardSeq,
-	})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webpreview.PluginID, cardSurfID, sid, pluginapi.WebSurfaceRPCAction, moveArgs); err != nil {
-		t.Fatalf("对话卡片 move_to_panel 失败: %v", err)
-	}
-	h.app.web.OpenPreviewArtifact(sid, "demo-widget")
-	h.applyUntil("交互预览面板创建并挂载活页面", func() bool {
-		_, ok := h.findPanelTab(state.PanelTabKind(previewPanelSurfID))
-		return ok &&
-			drv.latestPreviewPage("demo-widget") != nil
+	previewPanelSurfID := string(state.PanelWebPreview)
+	h.app.openNativeWebPreviewPanel(sid, "demo-widget")
+	h.applyUntil("原生交互预览面板创建并挂载活页面", func() bool {
+		h.tester.Frame()
+		_, ok := h.findPanelTab(state.PanelWebPreview)
+		return ok && drv.latestPreviewPage("demo-widget") != nil
 	})
 	h.settle()
 	assertReactiveClean(t, h.tester, "交互预览面板挂载")
@@ -995,10 +856,10 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatal("期望获得活交互预览页面句柄")
 	}
 	if livePreview.binding.SurfaceID != previewPanelSurfID {
-		t.Fatalf("move_to_panel 后活预览页 SurfaceID 必须归一化为 %q，实际=%q", previewPanelSurfID, livePreview.binding.SurfaceID)
+		t.Fatalf("在侧栏打开后活预览页 SurfaceID 必须对齐 %q，实际=%q", previewPanelSurfID, livePreview.binding.SurfaceID)
 	}
 
-	// 授权页面注册调参 Schema 后发起 web_surface.tweaks，验证实时推入活页 EvalContext。
+	// 授权页面注册调参 Schema 后由宿主改值，验证实时推入活页 EvalContext。
 	tweakSchema := map[string]any{
 		"groups": []map[string]any{{
 			"id": "g1", "title": "Params",
@@ -1008,17 +869,9 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	if rr := postPreviewBridge(t, "demo-widget", "tweak", map[string]any{"schema": tweakSchema}, livePreview.Page()); rr.Code != http.StatusOK {
 		t.Fatalf("授权活页注册 tweak 应返回 200，实际=%d body=%s", rr.Code, rr.Body.String())
 	}
-	previewLease := deskweb.Lease{PluginID: webpreview.PluginID, InstanceGen: pluginRT.InstanceGen(webpreview.PluginID)}
-	surfID := previewPanelSurfID
-	oldSeq := svc.CurrentSurfaceMountSeq(previewLease, surfID)
-	tweakArgs, _ := json.Marshal(pluginapi.WebSurfaceTweaksRequest{
-		ResourceID: "demo-widget",
-		MountSeq:   oldSeq,
-		Values:     map[string]any{"gain": 0.75},
-	})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webpreview.PluginID, surfID, sid, pluginapi.WebSurfaceRPCTweaks, tweakArgs); err != nil {
-		t.Fatalf("web_surface.tweaks 实时调参调用失败: %v", err)
-	}
+	previewLease := h.app.webPanelCtrl.PreviewLease()
+	oldSeq := svc.CurrentSurfaceMountSeq(previewLease, previewPanelSurfID)
+	svc.PreviewHost().UpdateTweakValue("demo-widget", "gain", 0.75)
 	foundLiveTweak := false
 	for _, code := range livePreview.EvalHistory() {
 		if strings.Contains(code, "gain") && strings.Contains(code, "0.75") {
@@ -1030,7 +883,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("活预览页面未收到实时调参推送，evalHistory=%v", livePreview.EvalHistory())
 	}
 
-	// 5. 通过真实 deviceWebSurfaceDeps().SyncMount 弹出预览面板真实 SurfaceID -> 旧句柄立即销毁，旧 MountSeq 回调与旧页面 Bridge 请求 100% 拒收。
+	// 5. 弹出预览面板 SyncSurfaceMountSeq -> 旧句柄立即销毁，旧页面 Bridge 请求 100% 拒收（HTTP 403）。
 	oldPage := livePreview.Page()
 	var previewPopoutFactoryHits atomic.Int32
 	previewPopoutWV := func(mygo.WebViewOptions) *mygo.WebView {
@@ -1041,34 +894,15 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	if !changed || newSeq <= oldSeq {
 		t.Fatalf("移窗 SyncSurfaceMountSeq 应递增 MountSeq: old=%d new=%d changed=%v", oldSeq, newSeq, changed)
 	}
-	h.app.pluginUIMgr.SyncNativeViewMountSeq(surfID, "popout-win-1", newSeq)
 	if !livePreview.IsDestroyed() {
 		t.Fatal("移窗递增 MountSeq 后旧预览页面句柄必须立即销毁")
-	}
-	// 通知插件侧同步新 MountSeq 后，再携带旧 MountSeq 发起 state RPC 必须 100% 被拒（宿主与插件双层门禁）。
-	syncArgs, _ := json.Marshal(pluginapi.WebSurfaceSyncMountRequest{
-		ResourceID: "demo-widget", MountSeq: newSeq, WindowID: "popout-win-1", Popout: true, IsPanel: true, Visible: true, Focused: true,
-	})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webpreview.PluginID, surfID, sid, pluginapi.WebSurfaceRPCSyncMount, syncArgs); err != nil {
-		t.Fatalf("同步新 MountSeq 失败: %v", err)
-	}
-	staleArgs, _ := json.Marshal(pluginapi.WebSurfaceStateRequest{ResourceID: "demo-widget", MountSeq: oldSeq})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webpreview.PluginID, surfID, sid, pluginapi.WebSurfaceRPCState, staleArgs); err == nil {
-		t.Fatal("旧 MountSeq 发起的 web_surface.state 回调必须 100% 被拒")
-	}
-	if instGen, _, _, idErr := h.app.pluginUIMgr.WaitSurfaceIdentity(context.Background(), webpreview.PluginID, surfID); idErr == nil {
-		if _, err := h.app.pluginUIMgr.InvokeUIRPCSync(context.Background(), webpreview.PluginID, instGen, oldSeq, pluginapi.UIRPCRequest{
-			SurfaceID: surfID, Method: pluginapi.WebSurfaceRPCState, SessionID: sid, Args: staleArgs,
-		}); err == nil {
-			t.Fatal("宿主 InvokeUIRPC 必须拒绝落后于活跃挂载的旧 MountSeq")
-		}
 	}
 	if rr := postPreviewBridge(t, "demo-widget", "state", map[string]any{"state": map[string]any{"stale": true}}, oldPage); rr.Code != http.StatusForbidden {
 		t.Fatalf("旧 MountSeq 页面发起的 Bridge 请求必须返回 403，实际=%d", rr.Code)
 	}
 
 	// 6. 错页 Bridge 请求 100% 拒绝（HTTP 403），仅新代际绑定页放行（HTTP 200），且弹出重建走弹出窗 newWV 工厂。
-	newHandle, err := svc.PreviewHost().MoveToPanel(context.Background(), previewLease, sid, surfID, "demo-widget")
+	newHandle, err := svc.PreviewHost().MoveToPanel(context.Background(), previewLease, sid, previewPanelSurfID, "demo-widget")
 	if err != nil || newHandle == nil {
 		t.Fatalf("新 MountSeq 移入面板重建活页失败: %v", err)
 	}
@@ -1121,7 +955,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveTarget htmlB: %v", err)
 	}
-	tabPrev, _, err := svc.BrowserManager().OpenTabWithLease(context.Background(), previewLease, sid, surfID, tgtA, true, false)
+	tabPrev, _, err := svc.BrowserManager().OpenTabWithLease(context.Background(), previewLease, sid, previewPanelSurfID, tgtA, true, false)
 	if err != nil {
 		t.Fatalf("OpenTabWithLease previewLease: %v", err)
 	}
@@ -1130,7 +964,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("OpenTabWithLease otherLease: %v", err)
 	}
 	tokPreview, urlPreview := svc.RegisterLocalHTML(
-		deskweb.PageBinding{Lease: previewLease, SessionID: sid, ResourceID: tabPrev.ID, SurfaceID: surfID, MountSeq: newSeq},
+		deskweb.PageBinding{Lease: previewLease, SessionID: sid, ResourceID: tabPrev.ID, SurfaceID: previewPanelSurfID, MountSeq: newSeq},
 		htmlA, newHandle.Page(), polOpts,
 	)
 	tokOther, urlOther := svc.RegisterLocalHTML(
@@ -1174,28 +1008,22 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 	drv := newE2EFakeWebDriver(t)
 	drv.setPage("https://inspect-leak.test/p1", "Inspect P1", "BODY_1")
 	drv.setPage("https://inspect-leak.test/p2", "Inspect P2", "BODY_2")
-	pluginRT, svc := attachWebSurfacesRuntime(t, h, drv)
-
-	// 前缀防御回归：若 defaultSlotID 已带 ext: 前缀不得双拼 ext:pid:ext:...。
-	if got := h.app.web.PanelSurfaceID("unknown.plugin", "ext:unknown.plugin:panel"); got != "ext:unknown.plugin:panel" {
-		t.Fatalf("PanelSurfaceID 不得双拼 ext: 前缀，got=%q", got)
-	}
+	_, svc := attachWebSurfacesRuntime(t, h, drv)
 
 	sess := seedTestSession(t, h, "检视协程防泄漏会话", nil)
 	h.app.sessions.OpenSession(sess.ID)
 	waitSessionLoaded(t, h, sess.ID)
 	sid := sess.ID
-	browserPanelSurfID := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
 
 	type pollerSnap struct {
-		meta webops.WebInspectPollerMeta
+		meta panelctrl.InspectPollerMeta
 		done <-chan struct{}
 	}
 	waitPollerEntry := func(label string) pollerSnap {
 		t.Helper()
 		var got pollerSnap
 		h.applyUntil(label, func() bool {
-			meta, done, ok := h.app.web.InspectPollerSnapshot(sid)
+			meta, done, ok := h.app.webPanelCtrl.InspectPollerSnapshot(sid)
 			if !ok {
 				return false
 			}
@@ -1211,158 +1039,118 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatalf("%s：检视轮询协程未退出（存在 goroutine 泄漏）", label)
 		}
-		if _, _, still := h.app.web.InspectPollerSnapshot(sid); still {
+		if _, _, still := h.app.webPanelCtrl.InspectPollerSnapshot(sid); still {
 			t.Fatalf("%s：InspectPollerSnapshot 未清空", label)
 		}
 	}
 
-	// 打开链接可在首帧渲染前创建标签。等真实面板把宿主序号同步到当前挂载后再模拟用户操作。
-	waitPanel := func() {
-		t.Helper()
-		h.applyUntil("浏览器面板和 WebView 宿主挂载一致", func() bool {
-			h.tester.Frame()
-			surfID := mountedBrowserPanelSurfID(h)
-			_, generation, seq, _, active := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
-			lease := h.app.web.WebLease(webbrowser.PluginID)
-			gen, ok := pluginruntime.ParseInstanceGenTag(webbrowser.PluginID, generation)
-			if active && ok && gen == lease.InstanceGen && seq > 0 && svc.CurrentSurfaceMountSeq(lease, surfID) == seq {
-				browserPanelSurfID = surfID
-				return true
-			}
-			return false
-		})
-	}
-
-	// 1. 开启元素检视后直接关闭标签页 -> 立即取消并退出轮询协程，webInspectCancels 清空。
+	// 1. 开启元素检视后关闭面板标签 -> 立即取消并退出轮询协程。
 	if err := h.app.actions.OpenURL("https://inspect-leak.test/p1", sid, false); err != nil {
 		t.Fatalf("routeOpenURL p1: %v", err)
 	}
 	var tabs []deskweb.TabInfo
-	h.applyUntil("等待 p1 标签页创建", func() bool {
+	var panelTabID int
+	h.applyUntil("等待 p1 标签页与面板创建", func() bool {
+		h.tester.Frame()
 		tabs = svc.BrowserManager().ListTabs(sid)
-		return len(tabs) > 0
+		ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)
+		if len(tabs) > 0 && len(ids) > 0 {
+			panelTabID = ids[len(ids)-1]
+			return true
+		}
+		return false
 	})
-	waitPanel()
-	toggleArgs, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{
-		ActionID: "toggle_inspect", ResourceID: tabs[0].ID, Params: map[string]string{"active": "true"},
-	})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, toggleArgs); err != nil {
-		t.Fatalf("toggle_inspect(p1): %v", err)
+	surfID := h.app.webPanelCtrl.BrowserSurfaceID(panelTabID)
+	if !h.app.webPanelCtrl.StartInspect(sid, surfID, tabs[0].ID, 0) {
+		t.Fatal("StartInspect(p1) 失败")
 	}
 	entryClose := waitPollerEntry("p1 检视轮询启动")
 
-	closeArgs, _ := json.Marshal(pluginapi.WebSurfaceNavigateRequest{ResourceID: tabs[0].ID, Op: "close_tab"})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCNavigate, closeArgs); err != nil {
-		t.Fatalf("close_tab(p1): %v", err)
-	}
+	h.app.panelCtrl.Close(panelTabID, true)
+	h.settle()
 	assertPollerExited("关闭标签页后", entryClose)
 
-	// 2. 开启元素检视后插件实例停止（SetPluginEnabled(false) 触发 OnInstanceStopped + OnPluginDisabled）-> 轮询协程立即退出且 webInspectCancels 清空。
+	// 2. 开启元素检视后热停用原生浏览器模块 -> 轮询协程立即退出且标签页清空。
 	if err := h.app.actions.OpenURL("https://inspect-leak.test/p2", sid, false); err != nil {
 		t.Fatalf("routeOpenURL p2: %v", err)
 	}
-	var tabs2 []deskweb.TabInfo
-	h.applyUntil("等待 p2 标签页创建", func() bool {
-		tabs2 = svc.BrowserManager().ListTabs(sid)
-		return len(tabs2) > 0
+	var p2TabID string
+	h.applyUntil("等待 p2 标签页与面板创建", func() bool {
+		h.tester.Frame()
+		tabs = svc.BrowserManager().ListTabs(sid)
+		ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)
+		if len(ids) == 0 {
+			return false
+		}
+		for _, tb := range tabs {
+			if tb.URL == "https://inspect-leak.test/p2" {
+				p2TabID = tb.ID
+				panelTabID = ids[len(ids)-1]
+				return true
+			}
+		}
+		return false
 	})
-	waitPanel()
-	toggleArgs2, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{
-		ActionID: "toggle_inspect", ResourceID: tabs2[0].ID, Params: map[string]string{"active": "true"},
-	})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, toggleArgs2); err != nil {
-		t.Fatalf("toggle_inspect(p2): %v", err)
+	surfID = h.app.webPanelCtrl.BrowserSurfaceID(panelTabID)
+	if !h.app.webPanelCtrl.StartInspect(sid, surfID, p2TabID, 0) {
+		t.Fatal("StartInspect(p2) 失败")
 	}
 	entryStop := waitPollerEntry("p2 检视轮询启动")
 
-	if err := pluginRT.SetPluginEnabled(context.Background(), webbrowser.PluginID, false); err != nil {
+	if err := h.app.actions.SetPluginEnabled(panelbrowser.PluginID, false); err != nil {
 		t.Fatalf("SetPluginEnabled(false): %v", err)
 	}
-	assertPollerExited("插件实例停止后", entryStop)
+	assertPollerExited("热停用原生浏览器后", entryStop)
+	if rem := svc.BrowserManager().ListTabs(sid); len(rem) != 0 {
+		t.Fatalf("热停用原生浏览器后标签应清空，got=%d", len(rem))
+	}
 
-	// 3. 重新启用后快速重载（genOld -> genNew）：旧实例迟到停止通知不得误杀新实例正在运行的检视轮询与新标签页。
-	if err := pluginRT.SetPluginEnabled(context.Background(), webbrowser.PluginID, true); err != nil {
+	// 3. 重新启用后旧代际迟到取消绝不得误杀新代际活跃检视轮询。
+	if err := h.app.actions.SetPluginEnabled(panelbrowser.PluginID, true); err != nil {
 		t.Fatalf("SetPluginEnabled(true): %v", err)
 	}
 	if err := h.app.actions.OpenURL("https://inspect-leak.test/p1", sid, false); err != nil {
 		t.Fatalf("re-enabled routeOpenURL p1: %v", err)
 	}
-	var genOld uint64
-	h.applyUntil("等待重新启用后的 genOld 运行就绪", func() bool {
-		genOld = pluginRT.InstanceGen(webbrowser.PluginID)
-		return genOld > 0 && len(svc.BrowserManager().ListTabs(sid)) > 0
-	})
-	tabsOld := svc.BrowserManager().ListTabs(sid)
-	waitPanel()
-	toggleOld, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{
-		ActionID: "toggle_inspect", ResourceID: tabsOld[0].ID, Params: map[string]string{"active": "true"},
-	})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, toggleOld); err != nil {
-		t.Fatalf("toggle_inspect(genOld): %v", err)
-	}
-	entryOld := waitPollerEntry("genOld 检视轮询启动")
-
-	// 重启换代到 genNew 并重新打开标签与启动检视轮询。
-	if err := pluginRT.Host().RestartPlugin(context.Background(), webbrowser.PluginID); err != nil {
-		t.Fatalf("RestartPlugin(browser): %v", err)
-	}
-	assertPollerExited("genOld 实例重启停止后", entryOld)
-
-	if err := h.app.actions.OpenURL("https://inspect-leak.test/p2", sid, false); err != nil {
-		t.Fatalf("genNew routeOpenURL p2: %v", err)
-	}
-	var genNew uint64
-	h.applyUntil("等待 genNew 运行就绪并挂载面板", func() bool {
+	h.applyUntil("等待重新启用后的面板与标签就绪", func() bool {
 		h.tester.Frame()
-		genNew = pluginRT.InstanceGen(webbrowser.PluginID)
-		surfID := mountedBrowserPanelSurfID(h)
-		_, genTag, _, _, active := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
-		parsed, ok := pluginruntime.ParseInstanceGenTag(webbrowser.PluginID, genTag)
-		if genNew > genOld && active && ok && parsed == genNew && len(svc.BrowserManager().ListTabs(sid)) > 0 {
-			browserPanelSurfID = surfID
+		tabs = svc.BrowserManager().ListTabs(sid)
+		ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)
+		if len(tabs) > 0 && len(ids) > 0 {
+			panelTabID = ids[len(ids)-1]
 			return true
 		}
 		return false
 	})
-	tabsNew := svc.BrowserManager().ListTabs(sid)
-	waitPanel()
-	toggleNew, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{
-		ActionID: "toggle_inspect", ResourceID: tabsNew[0].ID, Params: map[string]string{"active": "true"},
-	})
-	if _, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, toggleNew); err != nil {
-		t.Fatalf("toggle_inspect(genNew): %v", err)
+	surfID = h.app.webPanelCtrl.BrowserSurfaceID(panelTabID)
+	if !h.app.webPanelCtrl.StartInspect(sid, surfID, tabs[0].ID, 0) {
+		t.Fatal("StartInspect(genNew) 失败")
 	}
 	entryNew := waitPollerEntry("genNew 检视轮询启动")
+	genNew := h.app.webPanelCtrl.BrowserLease().InstanceGen
 	if entryNew.meta.InstanceGen != genNew {
 		t.Fatalf("genNew 检视轮询应绑定精确代际 %d，got=%d", genNew, entryNew.meta.InstanceGen)
 	}
 
-	// 模拟旧实例 genOld 迟到停止通知在 genNew 打开新页面后才到达：绝不得杀掉 genNew 的检视、面板与标签页。
-	h.app.web.CancelInspectPollersByInstance(webbrowser.PluginID, genOld)
-	h.app.pluginUIMgr.ClearNativeMounts(webbrowser.PluginID, genOld, genNew)
-	svc.RevokeLease(deskweb.Lease{PluginID: webbrowser.PluginID, InstanceGen: genOld})
+	h.app.webPanelCtrl.CancelInspectPollerIfMatching(sid, genNew-1, entryNew.meta.MountSeq)
+	if entryNew.meta.MountSeq > 0 {
+		h.app.webPanelCtrl.CancelInspectPollerIfMatching(sid, genNew, entryNew.meta.MountSeq-1)
+	}
 	select {
 	case <-entryNew.done:
-		t.Fatal("旧实例 genOld 迟到停止不得误杀 genNew 正在运行的检视轮询")
+		t.Fatal("旧代际或旧序号取消不得误杀新代际活跃检视轮询")
 	default:
 	}
-	if _, _, ok := h.app.web.InspectPollerSnapshot(sid); !ok {
-		t.Fatal("旧实例 genOld 迟到停止后 genNew 的检视条目应继续保留")
-	}
-	if len(svc.BrowserManager().ListTabs(sid)) == 0 {
-		t.Fatal("旧实例 genOld 迟到停止不得关闭 genNew 的活跃标签页")
-	}
-	if _, curGenTag, _, _, alive := h.app.pluginUIMgr.ActiveSurfaceIdentity(browserPanelSurfID); !alive || curGenTag != fmt.Sprintf("inst:%s:%d", webbrowser.PluginID, genNew) {
-		t.Fatalf("旧实例 genOld 迟到停止不得拆除 genNew 的原生面板: alive=%v gen=%q", alive, curGenTag)
+	if _, _, ok := h.app.webPanelCtrl.InspectPollerSnapshot(sid); !ok {
+		t.Fatal("旧代际取消后新代际检视条目应继续保留")
 	}
 
-	// 最后整插件停用：genNew 检视协程与全部标签页均彻底释放。
-	if err := pluginRT.SetPluginEnabled(context.Background(), webbrowser.PluginID, false); err != nil {
+	if err := h.app.actions.SetPluginEnabled(panelbrowser.PluginID, false); err != nil {
 		t.Fatalf("final SetPluginEnabled(false): %v", err)
 	}
-	assertPollerExited("最终整插件停用后", entryNew)
+	assertPollerExited("最终热停用后", entryNew)
 	if rem := svc.BrowserManager().ListTabs(sid); len(rem) != 0 {
-		t.Fatalf("整插件停用后浏览器标签应全部清空，got=%d", len(rem))
+		t.Fatalf("最终热停用后浏览器标签应全部清空，got=%d", len(rem))
 	}
 }
 
@@ -1370,7 +1158,7 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 	skipPerfTestUnderRace(t, "220 条长对话与 WebView 池 120fps 滚屏预算压测")
 	h := newSplitE2EHarness(t)
 	drv := newE2EFakeWebDriver(t)
-	pluginRT, svc := attachWebSurfacesRuntime(t, h, drv)
+	_, svc := attachWebSurfacesRuntime(t, h, drv)
 
 	// 1. 构造 >=200 条消息的长对话会话并打开（真实多段文本确保虚拟列表行程远超 80 帧采样跨度）。
 	const totalMessages = 220
@@ -1395,7 +1183,7 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 	sid := sess.ID
 
 	// 2. 连续激活 >=8 张对话流卡片（10 张）与 >=8 个面板预览（9 个），全程硬断言池上限 4 / 6 且淘汰句柄已销毁并拍静帧。
-	lease := deskweb.Lease{PluginID: webpreview.PluginID, InstanceGen: pluginRT.InstanceGen(webpreview.PluginID)}
+	lease := h.app.webPanelCtrl.PreviewLease()
 	svc.RegisterLease(lease)
 
 	const totalChatCards = 10
@@ -1459,9 +1247,9 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 	}
 
 	// 3. 打开右侧活交互预览面板，在 1600x900 视口内对 220 条消息主对话流执行稳态预热与高频滚屏采样 >=60 帧（80 帧）。
-	h.app.web.OpenPreviewArtifact(sid, panelIDs[totalPanels-1])
+	h.app.openNativeWebPreviewPanel(sid, panelIDs[totalPanels-1])
 	h.applyUntil("右侧活预览面板就绪", func() bool {
-		_, ok := h.findPanelTab("ext:" + webpreview.PluginID + ":" + webpreview.PanelSlotID)
+		_, ok := h.findPanelTab(state.PanelWebPreview)
 		return h.app.panelCtrl.IsPanelOpen() && ok
 	})
 	h.settle()
@@ -1476,7 +1264,6 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 	if scrollPt.X <= 0 || scrollPt.Y <= 0 {
 		scrollPt = ui.Point{X: 520, Y: 450}
 	}
-	// 完整往返预热使字形图集与布局缓存收敛至生产常驻稳态。
 	for i := range 80 {
 		dy := float32(-90)
 		if i >= 40 {
@@ -1542,136 +1329,79 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 	assertReactiveClean(t, h.tester, "TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget 终态")
 }
 
-func TestWebPublishStaleGenerationAndMountSeqRejected(t *testing.T) {
+// 回答里的网页从出现到移进侧栏、再关掉标签回到对话，全程不需要用户多点一下，也不会两边抢着开。
+func TestPageInReplyFollowsContentAndMovesBetweenChatAndPanel(t *testing.T) {
+	zh := locales.In("zh-Hans")
 	h := newSplitE2EHarness(t)
 	drv := newE2EFakeWebDriver(t)
-	drv.setPage("https://origin-a.test/home", "Origin A Home", "HOME")
 	_, svc := attachWebSurfacesRuntime(t, h, drv)
-
-	sess := seedTestSession(t, h, "Web 越权回写代际校验", nil)
+	const id = "page-in-reply"
+	details, err := json.Marshal(map[string]any{"snapshotId": id, "title": "日出时间", "published": true, "checkedOk": true, "height": 260})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	sess := seedTestSession(t, h, "网页在回答里", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "画一个日出时间的页面"}}, Timestamp: now - 3000},
+		{Role: llm.RoleAssistant, Timestamp: now - 2000, Content: []llm.Content{{Type: "tool_use", ID: "c1", Name: webtools.ToolPreview, Input: json.RawMessage(`{"title":"日出时间"}`)}}},
+		{Role: llm.RoleUser, Timestamp: now - 1500, Content: []llm.Content{{Type: "tool_result", ToolUseID: "c1", Name: webtools.ToolPreview, Details: details, Result: `{"published":true}`}}},
+		{Role: llm.RoleAssistant, Timestamp: now - 1000, Content: []llm.Content{{Type: "text", Text: "拖动日期就能看变化。"}}},
+	})
+	if _, err := svc.PreviewStore().Upsert(deskweb.PreviewSnapshot{
+		ID: id, SessionID: sess.ID, Title: "日出时间", SourceKind: deskweb.SourceHTML, HTML: "<p>06:12</p>", Height: 260, Checked: true, CheckedOK: true, Published: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	h.app.sessions.OpenSession(sess.ID)
 	waitSessionLoaded(t, h, sess.ID)
-	sid := sess.ID
 
-	var browserPanelSurfID string
-	if err := h.app.actions.OpenURL("https://origin-a.test/home", sid, false); err != nil {
-		t.Fatalf("打开受控浏览器页失败: %v", err)
-	}
-	var activeGen string
-	var activeSeq uint64
-	h.applyUntil("等待浏览器面板提交挂载并取得活跃代际与序号", func() bool {
-		surfID := mountedBrowserPanelSurfID(h)
-		pid, gen, seq, isNative, ok := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
-		if !ok || !isNative || pid != webbrowser.PluginID || gen == "" || seq == 0 {
-			return false
+	host := svc.PreviewHost()
+	inChat := func() *e2eFakePreviewPage {
+		page := drv.latestPreviewPage(id)
+		if page == nil || page.IsDestroyed() || host.IsMovedToPanel(id) {
+			return nil
 		}
-		if len(svc.BrowserManager().ListTabs(sid)) == 0 {
-			return false
-		}
-		browserPanelSurfID = surfID
-		activeGen, activeSeq = gen, seq
-		return true
-	})
-	tabs := svc.BrowserManager().ListTabs(sid)
-	_, rawHandle, err := svc.BrowserManager().ResolveHandle(context.Background(), sid, tabs[0].ID, false)
-	if err != nil || rawHandle == nil {
-		t.Fatalf("获取浏览器句柄失败: err=%v", err)
+		return page
 	}
-	activeFake := rawHandle.(*e2eFakeBrowserPage)
-	svc.BrowserManager().SetAgentLock(sid, tabs[0].ID, "点击操作", 1, 1)
-	dtBefore, _, _, _ := activeFake.ControlCounts()
-
-	// 即使以已启用且具备 CapBrowser 的真实 plume.browser 身份发事件，
-	// 只要实例代际过期、代际为空、MountSeq 错配或表面未挂载，都必须被拒写。
-	invalidCases := []struct {
-		name   string
-		gen    string
-		surfID string
-		seq    uint64
-		origin string
-	}{
-		{name: "stale-gen", gen: "inst:plume.browser:9999", surfID: browserPanelSurfID, seq: activeSeq, origin: "https://stale-gen.test"},
-		{name: "empty-gen", gen: "", surfID: browserPanelSurfID, seq: activeSeq, origin: "https://empty-gen.test"},
-		{name: "wrong-seq", gen: activeGen, surfID: browserPanelSurfID, seq: activeSeq + 1, origin: "https://wrong-seq.test"},
-		{name: "zero-seq", gen: activeGen, surfID: browserPanelSurfID, seq: 0, origin: "https://zero-seq.test"},
-		{name: "unmounted-surface", gen: activeGen, surfID: "ext:plume.browser:unmounted", seq: activeSeq, origin: "https://unmounted.test"},
-	}
-	for _, tc := range invalidCases {
-		publishWebEvent(h, webbrowser.PluginID, tc.gen, pluginapi.UIPublishBody{
-			SurfaceID: tc.surfID, MountSeq: tc.seq, Event: "web_surface.approval_resolved",
-			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "origin": tc.origin, "kind": "navigation", "approved": true}),
-		})
-		publishWebEvent(h, webbrowser.PluginID, tc.gen, pluginapi.UIPublishBody{
-			SurfaceID: tc.surfID, MountSeq: tc.seq, Event: "web_surface.stop_takeover",
-			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "reason": tc.name}),
-		})
-		publishWebEvent(h, webbrowser.PluginID, tc.gen, pluginapi.UIPublishBody{
-			SurfaceID: tc.surfID, MountSeq: tc.seq, Event: "web_surface.open_devtools",
-			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "tabId": tabs[0].ID}),
-		})
-	}
+	h.applyUntil("网页在对话里自己打开", func() bool { h.tester.Frame(); return inChat() != nil })
 	h.settle()
-	for _, tc := range invalidCases {
-		if svc.BrowserManager().IsOriginApproved(sid, tc.origin) {
-			t.Fatalf("非法用例 %s 不得写入 BrowserManager 审批表", tc.name)
-		}
-	}
-	if !svc.BrowserManager().AgentLock(sid).Locked {
-		t.Fatal("旧代际/错序号/未挂载表面的 stop_takeover 不得释放 Agent 锁")
-	}
-	if dtAfter, _, _, _ := activeFake.ControlCounts(); dtAfter != dtBefore {
-		t.Fatalf("旧代际/错序号/未挂载表面的 open_devtools 不得触发 ToggleDevTools: before=%d after=%d", dtBefore, dtAfter)
-	}
 
-	// 合法活跃代际与精确 MountSeq 的事件应正常生效。
-	publishWebEvent(h, webbrowser.PluginID, activeGen, pluginapi.UIPublishBody{
-		SurfaceID: browserPanelSurfID, MountSeq: activeSeq, Event: "web_surface.approval_resolved",
-		Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "origin": "https://valid-live.test", "kind": "navigation", "approved": true}),
-	})
-	publishWebEvent(h, webbrowser.PluginID, activeGen, pluginapi.UIPublishBody{
-		SurfaceID: browserPanelSurfID, MountSeq: activeSeq, Event: "web_surface.stop_takeover",
-		Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "reason": "valid_live"}),
-	})
-	if !svc.BrowserManager().IsOriginApproved(sid, "https://valid-live.test") {
-		t.Fatal("合法活跃代际与精确 MountSeq 的 approval_resolved 应正常写入 BrowserManager")
+	page := inChat()
+	if rr := postPreviewBridge(t, id, "size", map[string]any{"height": 512}, page.Page()); rr.Code != http.StatusOK {
+		t.Fatalf("上报高度失败：%d %s", rr.Code, rr.Body.String())
 	}
-	if svc.BrowserManager().AgentLock(sid).Locked {
-		t.Fatal("合法活跃代际与精确 MountSeq 的 stop_takeover 应正常释放 Agent 锁")
+	if rr := postPreviewBridge(t, id, "hover", map[string]any{"inside": true}, page.Page()); rr.Code != http.StatusOK {
+		t.Fatalf("上报悬停失败：%d %s", rr.Code, rr.Body.String())
 	}
+	if got := host.PageHeight(id); got != 512 {
+		t.Fatalf("正文里的网页应按自己的内容定高度，实际 %d", got)
+	}
+	if !h.app.webPanelCtrl.PreviewHovered(id) {
+		t.Fatal("指针进到网页里时，外面的按钮也要知道")
+	}
+	h.applyUntil("操作按钮出现", func() bool { h.tester.Frame(); return h.tester.HasText(zh.RichUiOpenInPanel()) })
 
-	// 快速重载换代后：原 activeGen/activeSeq 的迟到事件必须被丢弃，而新代际事件正常生效。
-	pluginRT := h.app.pluginRT.Load()
-	if err := pluginRT.Host().RestartPlugin(context.Background(), webbrowser.PluginID); err != nil {
-		t.Fatalf("RestartPlugin for hot reload: %v", err)
+	if err := h.tester.Click(zh.RichUiOpenInPanel()); err != nil {
+		t.Fatalf("点击在侧栏打开失败：%v", err)
 	}
-	if err := h.app.actions.OpenURL("https://origin-a.test/home", sid, false); err != nil {
-		t.Fatalf("重载后打开受控浏览器页失败: %v", err)
-	}
-	var nextGen string
-	var nextSeq uint64
-	h.applyUntil("等待重载后新代际面板提交挂载", func() bool {
+	h.applyUntil("网页移到侧栏", func() bool {
 		h.tester.Frame()
-		surfID := mountedBrowserPanelSurfID(h)
-		pid, gen, seq, isNative, ok := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
-		if !ok || !isNative || pid != webbrowser.PluginID || gen == "" || gen == activeGen || seq == 0 {
-			return false
-		}
-		browserPanelSurfID = surfID
-		nextGen, nextSeq = gen, seq
-		return len(svc.BrowserManager().ListTabs(sid)) > 0
+		return host.IsMovedToPanel(id) && h.app.webPanelCtrl.PreviewHasLiveHandle(id)
 	})
-	publishWebEvent(h, webbrowser.PluginID, activeGen, pluginapi.UIPublishBody{
-		SurfaceID: browserPanelSurfID, MountSeq: activeSeq, Event: "web_surface.approval_resolved",
-		Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "origin": "https://late-gen1.test", "kind": "navigation", "approved": true}),
-	})
-	if svc.BrowserManager().IsOriginApproved(sid, "https://late-gen1.test") {
-		t.Fatal("快速重载后旧代际迟到 approval_resolved 不得写入 BrowserManager")
+	h.settle()
+	ref, ok := h.findPanelTab(state.PanelWebPreview)
+	if !ok || !page.IsDestroyed() || !h.tester.HasText(zh.PreviewWebMovedToPanelNotice()) {
+		t.Fatalf("侧栏应打开网页，对话只留一行说明：tab=%v 对话里的已关=%v texts=%v", ok, page.IsDestroyed(), h.tester.Texts())
 	}
-	publishWebEvent(h, webbrowser.PluginID, nextGen, pluginapi.UIPublishBody{
-		SurfaceID: browserPanelSurfID, MountSeq: nextSeq, Event: "web_surface.approval_resolved",
-		Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "origin": "https://live-gen2.test", "kind": "navigation", "approved": true}),
-	})
-	if !svc.BrowserManager().IsOriginApproved(sid, "https://live-gen2.test") {
-		t.Fatal("快速重载后新代际精确 MountSeq 的 approval_resolved 应正常写入 BrowserManager")
+	if n := svc.PoolStats(); n.ActiveChatCards != 0 || n.ActivePanels != 1 {
+		t.Fatalf("网页同一时间只能开在一处：%+v", n)
 	}
+
+	h.app.panelCtrl.Close(ref.ID, true)
+	h.applyUntil("关掉标签后网页回到对话", func() bool { h.tester.Frame(); return inChat() != nil })
+	h.settle()
+	if n := svc.PoolStats(); n.ActiveChatCards != 1 || n.ActivePanels != 0 || h.tester.HasText(zh.PreviewWebMovedToPanelNotice()) {
+		t.Fatalf("回到对话后应直接可用：%+v texts=%v", n, h.tester.Texts())
+	}
+	assertReactiveClean(t, h.tester, "网页在对话与侧栏之间移动")
 }

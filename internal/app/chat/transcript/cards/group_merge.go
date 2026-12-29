@@ -407,13 +407,8 @@ func HasBlockingBackgroundWork(a *state.App, sid string) bool {
 	if a == nil || cleanID == "" {
 		return false
 	}
-	if a.RT != nil && a.RT.Collab != nil && a.RT.Collab.ChildTasks() != nil {
-		if cnt, _ := a.RT.Collab.ChildTasks().PendingSummary(cleanID); cnt > 0 {
-			return true
-		}
-	}
-	if a.RT != nil && a.RT.Collab != nil && a.RT.Collab.Waiters != nil {
-		if cnt, _ := a.RT.Collab.Waiters.PendingSummary(cleanID); cnt > 0 {
+	if a.RT != nil && a.RT.Collab != nil {
+		if cnt, _ := a.RT.Collab.Tasks().PendingSummary(cleanID); cnt > 0 {
 			return true
 		}
 	}

@@ -102,7 +102,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 				})
 				Chip(ChipSpec{
 					Key:      "chip-a",
-					Label:    "Tokyo Night",
+					Label:    func() string { return "Tokyo Night" },
 					Selected: chipSelected.Get,
 					Accent:   true,
 					OnClick:  func() { chipSelected.Set(!chipSelected.Peek()) },

@@ -226,6 +226,9 @@ func BindAgentLifecycle(ag *agent.Kernel, b *Bundle) {
 				b.reportError(err)
 			}
 		},
+		IsPluginToolsPinned: func(pluginID string) bool {
+			return b.IsPluginToolsPinned != nil && b.IsPluginToolsPinned(pluginID)
+		},
 		PrepareModelCtx: func(ctx context.Context, sessionID string) context.Context {
 			return agent.WithSessionID(ctx, sessionID)
 		},

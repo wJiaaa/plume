@@ -168,18 +168,13 @@ func TestPruneDisabledPluginTabsClosesPopoutPanelWindows(t *testing.T) {
 	}
 }
 
-func TestSingleInstancePluginPopoutReopenFocusesExistingPopout(t *testing.T) {
+func TestSingleInstanceWebPreviewPopoutReopenFocusesExistingPopout(t *testing.T) {
 	var focusedTabID int
 	a := &state.App{
 		RT:        &state.Runtime{},
 		CurrentID: "s1",
 	}
 	h := &Host{
-		PluginSlotsHost: PluginSlotsHost{
-			HasPluginPanelKind: func(kind string) bool {
-				return kind == "ext:plume.preview:preview-panel" || kind == "ext:plume.browser:browser-panel"
-			},
-		},
 		FocusPopoutWindowByTabID: func(tabID int) bool {
 			focusedTabID = tabID
 			return true
@@ -187,18 +182,18 @@ func TestSingleInstancePluginPopoutReopenFocusesExistingPopout(t *testing.T) {
 	}
 	ctrl := NewController(a, h)
 
-	ref, ok := ctrl.Open(OpenRequest{Kind: state.PanelTabKind("ext:plume.preview:preview-panel"), OpenPanel: true})
+	ref, ok := ctrl.Open(OpenRequest{Kind: state.PanelWebPreview, OpenPanel: true})
 	if !ok {
-		t.Fatal("打开单实例预览面板失败")
+		t.Fatal("打开单实例交互预览面板失败")
 	}
 	popRef, ok := ctrl.Detach(ref.ID, "pop-preview")
 	if !ok {
-		t.Fatal("弹出预览面板失败")
+		t.Fatal("弹出交互预览面板失败")
 	}
 
-	reopened, ok := ctrl.Open(OpenRequest{Kind: state.PanelTabKind("ext:plume.preview:preview-panel"), OpenPanel: true})
+	reopened, ok := ctrl.Open(OpenRequest{Kind: state.PanelWebPreview, OpenPanel: true})
 	if !ok || reopened.ID != popRef.ID {
-		t.Fatalf("再次打开已弹出单实例插件应复用副窗 %d，实际=%+v ok=%v", popRef.ID, reopened, ok)
+		t.Fatalf("再次打开已弹出单实例交互预览应复用副窗 %d，实际=%+v ok=%v", popRef.ID, reopened, ok)
 	}
 	if focusedTabID != popRef.ID {
 		t.Fatalf("预期聚焦副窗 %d，实际=%d", popRef.ID, focusedTabID)
@@ -210,16 +205,24 @@ func TestSingleInstancePluginPopoutReopenFocusesExistingPopout(t *testing.T) {
 
 func TestCoreFlatPanelKindRecognizesCanonicalBuiltinPanels(t *testing.T) {
 	for _, kind := range []state.PanelTabKind{
-		"ext:plume.side-chat:side-chat",
-		"ext:plume.subagents:subagents",
-		"ext:plume.browser:browser-panel",
-		"ext:plume.preview:preview-panel",
+		state.PanelBrowser,
+		state.PanelWebPreview,
+		state.PanelSideChat,
+		state.PanelSubagents,
 	} {
 		if !isCoreFlatPanelKind(kind) {
 			t.Fatalf("核心内置面板 %q 必须在 StartPane 顶层平铺展示", kind)
 		}
 	}
-	if isCoreFlatPanelKind("ext:com.thirdparty:board") {
-		t.Fatal("第三方插件面板应归入 Plugins 子菜单而非顶层平铺")
+	for _, retired := range []state.PanelTabKind{
+		"ext:plume.browser:browser-panel",
+		"ext:plume.preview:preview-panel",
+		"ext:plume.side-chat:side-chat",
+		"ext:plume.subagents:subagents",
+		"ext:com.thirdparty:board",
+	} {
+		if isCoreFlatPanelKind(retired) {
+			t.Fatalf("已退役或第三方面板 %q 不得出现在 StartPane 核心平铺区", retired)
+		}
 	}
 }

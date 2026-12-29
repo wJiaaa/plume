@@ -238,6 +238,23 @@ func IsProjectPlumeConfigPath(path string) bool {
 	return slash == ".plume/config.json" || strings.HasSuffix(slash, "/.plume/config.json")
 }
 
+// IsProjectPlumeSkillsPath 判断路径经规范化解软链后是否指向任意 .plume/skills 目录或其下任意文件。
+func IsProjectPlumeSkillsPath(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	slash := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(Canonical(path)), `\`, "/"))
+	return slash == ".plume/skills" ||
+		strings.HasPrefix(slash, ".plume/skills/") ||
+		strings.HasSuffix(slash, "/.plume/skills") ||
+		strings.Contains(slash, "/.plume/skills/")
+}
+
+// IsPlumeProtectedConfigOrSkillsPath 判断路径是否命中绝不允许免审批写穿的 .plume/config.json 或 .plume/skills/。
+func IsPlumeProtectedConfigOrSkillsPath(path string) bool {
+	return IsProjectPlumeConfigPath(path) || IsProjectPlumeSkillsPath(path)
+}
+
 // IsProjectMCPConfigPath 判断路径经规范化解软链后是否指向项目级 MCP 配置文件（.mcp.json 或 .plume/mcp.json）。
 func IsProjectMCPConfigPath(path string) bool {
 	if strings.TrimSpace(path) == "" {
@@ -421,8 +438,8 @@ func CheckRead(scope Scope, target string) Decision {
 }
 
 // CheckWrite 判定写入/修改 target 的边界。
-// 命中任意 .plume/config.json（先于 ScratchDirs 核验真实路径）或非临时区 Plume 数据目录时，
-// 置 BypassNonExempt=true、MustAskHuman=true 且禁止永久授权，防止完全访问下自我篡改权限配置。
+// 命中任意 .plume/config.json、.plume/skills/*（先于 ScratchDirs 核验真实路径）或非临时区 Plume 数据目录时，
+// 置 BypassNonExempt=true、MustAskHuman=true 且禁止永久授权，防止完全访问或免审批临时区写穿权限配置与技能目录。
 func CheckWrite(scope Scope, target string) Decision {
 	abs, ok := expandAndAbsChecked(scope.CWD, target)
 	if !ok {
@@ -436,8 +453,9 @@ func CheckWrite(scope Scope, target string) Decision {
 		}
 	}
 	_, symlinkEscaped := CheckSymlinkWriteEscape(scope, target)
-	// 因为拍档/会话临时目录若允许写入 .plume/config.json 会被用来绕过项目上限，所以先于 IsScratchPath 核验真实路径。
-	if IsProjectPlumeConfigPath(abs) {
+	// 因为工作区、插件工作目录或会话临时目录若允许写入 .plume/config.json 或 .plume/skills/* 会绕过权限与技能审批，
+	// 所以先于 IsScratchPath 核验真实路径。
+	if IsPlumeProtectedConfigOrSkillsPath(abs) {
 		return Decision{
 			Verdict:         VerdictAsk,
 			Path:            abs,

@@ -522,11 +522,10 @@ func TestProjectSensitiveConfigDirFenceAndGrantSubject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. .plume/*（除 config.json）、.claude/*、.mcp.json 及工作区内软链指向均在 ask/auto 强制 MustAskHuman+GrantOnce，在 bypass 下按方案 B 直通。
+	// 1. .plume/*（除 config.json 与 skills/*）、.claude/*、.mcp.json 及工作区内软链指向均在 ask/auto 强制 MustAskHuman+GrantOnce，在 bypass 下按方案 B 直通。
 	targets := []string{
 		filepath.Join(ws, ".plume", "hooks", "run.sh"),
 		filepath.Join(ws, ".plume", "rules", "rule.md"),
-		filepath.Join(ws, ".plume", "skills", "s1", "SKILL.md"),
 		filepath.Join(ws, ".plume", "mcp.json"),
 		claudeSettings,
 		filepath.Join(ws, ".claude", "settings.local.json"),
@@ -551,9 +550,14 @@ func TestProjectSensitiveConfigDirFenceAndGrantSubject(t *testing.T) {
 		}
 	}
 
-	// 3. .plume/config.json 在 bypass 下仍为唯一自保护红线（BypassNonExempt=true）。
-	cfgDec := EvaluateWrite(scope, filepath.Join(ws, ".plume", "config.json"), PermissionBypass, false)
-	if cfgDec.Denied || !cfgDec.NeedAsk || !cfgDec.BypassNonExempt || !cfgDec.MustAskHuman || cfgDec.MaxGrant != GrantOnce {
-		t.Fatalf("bypass 写 .plume/config.json 必须置 BypassNonExempt+NeedAsk+GrantOnce，got=%+v", cfgDec)
+	// 3. .plume/config.json 与 .plume/skills/* 在 bypass 下均为硬自保护红线（BypassNonExempt=true）。
+	for _, hardProtected := range []string{
+		filepath.Join(ws, ".plume", "config.json"),
+		filepath.Join(ws, ".plume", "skills", "s1", "SKILL.md"),
+	} {
+		cfgDec := EvaluateWrite(scope, hardProtected, PermissionBypass, false)
+		if cfgDec.Denied || !cfgDec.NeedAsk || !cfgDec.BypassNonExempt || !cfgDec.MustAskHuman || cfgDec.MaxGrant != GrantOnce {
+			t.Fatalf("bypass 写 %q 必须置 BypassNonExempt+NeedAsk+GrantOnce，got=%+v", hardProtected, cfgDec)
+		}
 	}
 }

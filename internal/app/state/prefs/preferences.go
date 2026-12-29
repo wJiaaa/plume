@@ -100,6 +100,9 @@ type Preferences struct {
 	SidebarWidth     float32   `json:"sidebarWidth,omitempty"`
 	SidebarTopNav    *[]string `json:"sidebarTopNav,omitempty"`
 	SidebarShortcuts *[]string `json:"sidebarShortcuts,omitempty"`
+	// 会话卡片开关默认开启，显式关闭时也必须写入 false。
+	SessionCardsShowTimer       bool `json:"sessionCardsShowTimer"`
+	SessionCardsClearDoneOnView bool `json:"sessionCardsClearDoneOnView"`
 	// PanelWidth 是人拖过的右侧面板偏好宽度，落盘后下次打开沿用。
 	PanelWidth float32 `json:"panelWidth,omitempty"`
 	// CollapsedSections 记录侧栏里被折起来的分区键（§pinned、§recent、§projects、proj:<id>），重启后保持。
@@ -163,6 +166,15 @@ type Preferences struct {
 	FoxIntroCompleted bool `json:"foxIntroCompleted,omitempty"`
 	// HomePixelFox 控制首页输入框右上角是否显示像素小狐狸（缺省 nil 表示开启）。
 	HomePixelFox *bool `json:"homePixelFox,omitempty"`
+
+	// SpawnOffersEnabled 控制模型遇到独立新任务时是否先弹窗询问另开会话（缺省 nil 表示开启）。
+	SpawnOffersEnabled *bool `json:"spawnOffersEnabled,omitempty"`
+	// SpawnDismissedProposalIDs 记录用户已忽略的开新会话建议卡 ID（按 FIFO 最多保留 200 条）。
+	SpawnDismissedProposalIDs []string `json:"spawnDismissedProposalIds,omitempty"`
+	// SideChatDefaultModel 指定侧边聊天默认模型（空串表示跟随当前主会话模型）。
+	SideChatDefaultModel string `json:"sideChatDefaultModel,omitempty"`
+	// SideChatConfirmCloseTab 控制关闭已有消息的侧边聊天标签前是否二次确认（缺省 nil 表示开启）。
+	SideChatConfirmCloseTab *bool `json:"sideChatConfirmCloseTab,omitempty"`
 }
 
 // SavedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签描述（零运行期活句柄，单轨 RestoreBlob 格式）。
@@ -212,6 +224,46 @@ func (p Preferences) ContrastValueFor(dark bool) float64 {
 // UsePointerCursorEnabled 返回是否启用手型指针光标偏好（缺省关闭）。
 func (p Preferences) UsePointerCursorEnabled() bool {
 	return p.UsePointerCursor != nil && *p.UsePointerCursor
+}
+
+// MaxSpawnDismissedProposalIDs 限制持久化已忽略开新会话建议卡 ID 的最大 FIFO 保留条数。
+const MaxSpawnDismissedProposalIDs = 200
+
+// NormalizeSpawnDismissedProposalIDs 清洗并按 FIFO 顺序去重截断已忽略建议卡 ID 列表（最多保留 200 条最新记录）。
+func NormalizeSpawnDismissedProposalIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, min(len(ids), MaxSpawnDismissedProposalIDs))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	if len(out) > MaxSpawnDismissedProposalIDs {
+		out = append([]string(nil), out[len(out)-MaxSpawnDismissedProposalIDs:]...)
+	}
+	return out
+}
+
+// IsSpawnOffersEnabled 返回是否启用「另开会话前先问我」（缺省 nil 为开启）。
+func (p Preferences) IsSpawnOffersEnabled() bool {
+	return p.SpawnOffersEnabled == nil || *p.SpawnOffersEnabled
+}
+
+// IsSideChatConfirmCloseTab 返回关闭非空侧边聊天标签前是否二次确认（缺省 nil 为开启）。
+func (p Preferences) IsSideChatConfirmCloseTab() bool {
+	return p.SideChatConfirmCloseTab == nil || *p.SideChatConfirmCloseTab
 }
 
 // HomePixelFoxEnabled 返回是否在首页显示像素小狐狸（旧偏好缺字段或 nil 时默认开启）。
@@ -383,9 +435,11 @@ func (p Preferences) EnvironmentCardPrefs() envview.Prefs {
 
 func DefaultPreferences() Preferences {
 	return Preferences{
-		Theme:        string(mygo.ThemeSystem),
-		SidebarWidth: kit.SidebarDefaultWidth,
-		PanelWidth:   kit.PanelDefaultWidth,
+		Theme:                       string(mygo.ThemeSystem),
+		SidebarWidth:                kit.SidebarDefaultWidth,
+		PanelWidth:                  kit.PanelDefaultWidth,
+		SessionCardsShowTimer:       true,
+		SessionCardsClearDoneOnView: true,
 	}
 }
 
@@ -427,6 +481,8 @@ func LoadPreferences(dataDir string) (Preferences, error) {
 	}
 	normalizePluginPrefs(&prefs)
 	normalizePanelSessions(&prefs)
+	prefs.SpawnDismissedProposalIDs = NormalizeSpawnDismissedProposalIDs(prefs.SpawnDismissedProposalIDs)
+	prefs.SideChatDefaultModel = strings.TrimSpace(prefs.SideChatDefaultModel)
 	normalizeRawInteractionMotion(raw, &prefs)
 	normalizeRawMarkdownStyle(raw, &prefs)
 	return prefs, nil

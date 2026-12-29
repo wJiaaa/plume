@@ -78,11 +78,13 @@ type ManagerConfig struct {
 
 // tsxManagerHooks 聚合外部 TSX 宿主向 Manager 注册的无锁只读与分发回调（原子替换，零互斥锁）。
 type tsxManagerHooks struct {
-	publish      func(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool
-	unmountCard  func(surfaceID, reason string)
-	identity     func(surfaceID string) (pluginID, instanceGen string, mountSeq uint64, slotKind pluginapi.UISlotKind, ok bool)
-	waitIdentity func(ctx context.Context, pluginID, surfaceID string) (instanceGen string, mountSeq uint64, ok bool, err error)
-	windowOwner  func(surfaceID string) (windowID string, popout, ok bool)
+	publish           func(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool
+	unmountCard       func(surfaceID, reason string)
+	identity          func(surfaceID string) (pluginID, instanceGen string, mountSeq uint64, slotKind pluginapi.UISlotKind, ok bool)
+	waitIdentity      func(ctx context.Context, pluginID, surfaceID string) (instanceGen string, mountSeq uint64, ok bool, err error)
+	windowOwner       func(surfaceID string) (windowID string, popout, ok bool)
+	dispatchHostEvent func(slot pluginapi.UISlotKind, pluginID, sessionID, event string, payload json.RawMessage) int
+	updateToolCard    func(surfaceID string, raw json.RawMessage) (handled, pushed bool)
 }
 
 // BridgeRequest 描述隔离页面经 window.plume 向 /__plume_bridge 提交的结构化桥接请求。
@@ -311,37 +313,37 @@ func hardenWebViewPage(wv *mygo.WebView, pluginID string, onError func(string, e
 }
 
 type slotCatalogCache struct {
-	hasVersion                 bool
-	version                    uint64
-	metaVersion                uint64
-	invalidationSeq            uint64
-	rawLen                     int
-	fingerprint                uint64
-	byKind                     map[pluginapi.UISlotKind][]ExternalSlotEntry
-	byKindPlugin               map[pluginapi.UISlotKind]map[string][]ExternalSlotEntry
-	byKey                      map[pluginapi.UISlotKind]map[string]ExternalSlotEntry
-	toolIndex                  map[string]ExternalSlotEntry
-	requestCardByTool          map[string]ExternalSlotEntry
-	requestCardRank            map[string]int
-	requestCardByQualifiedTool map[string]ExternalSlotEntry
-	requestCardQualifiedRank   map[string]int
-	wildcardRequestCard        *ExternalSlotEntry
-	codeBlockByLang            map[string]ExternalSlotEntry
-	docViewerByExt             map[string]ExternalSlotEntry
-	pageSidebarByPageID        map[string]ExternalSlotEntry
-	railPages                  []stateplugins.RailPageSpec
-	railPagesEN                []stateplugins.RailPageSpec
-	railPageSet                map[string]struct{}
-	panelSpecs                 []stateplugins.PluginPanelSpec
-	panelSpecsEN               []stateplugins.PluginPanelSpec
-	panelKindSet               map[string]struct{}
-	hasSettingsPlugin          map[string]bool
-	selectionSlotCount         int
-	queueSlotCount             int
-	hasDeliveryRow             bool
-	hasConversationCards       bool
-	hasWelcomeSlot             bool
-	hasRailMeterSlot           bool
+	hasVersion                   bool
+	version                      uint64
+	metaVersion                  uint64
+	invalidationSeq              uint64
+	rawLen                       int
+	fingerprint                  uint64
+	byKind                       map[pluginapi.UISlotKind][]ExternalSlotEntry
+	byKindPlugin                 map[pluginapi.UISlotKind]map[string][]ExternalSlotEntry
+	byKey                        map[pluginapi.UISlotKind]map[string]ExternalSlotEntry
+	toolIndex                    map[string]ExternalSlotEntry
+	requestCardByTool            map[string]ExternalSlotEntry
+	requestCardRank              map[string]int
+	requestCardByQualifiedTool   map[string]ExternalSlotEntry
+	requestCardQualifiedRank     map[string]int
+	wildcardRequestCard          *ExternalSlotEntry
+	codeBlockByLang              map[string]ExternalSlotEntry
+	docViewerByExt               map[string]ExternalSlotEntry
+	pageSidebarByPageID          map[string]ExternalSlotEntry
+	pageHeaderByPageID           map[string]ExternalSlotEntry
+	ownedSessionLinkPageByPlugin map[string]ExternalSlotEntry
+	railPages                    []stateplugins.RailPageSpec
+	railPagesEN                  []stateplugins.RailPageSpec
+	railPageSet                  map[string]struct{}
+	panelSpecs                   []stateplugins.PluginPanelSpec
+	panelSpecsEN                 []stateplugins.PluginPanelSpec
+	panelKindSet                 map[string]struct{}
+	hasSettingsPlugin            map[string]bool
+	selectionSlotCount           int
+	hasConversationCards         bool
+	hasWelcomeSlot               bool
+	hasRailMeterSlot             bool
 }
 
 type slotSurfaceCache struct {
@@ -402,24 +404,26 @@ func buildSlotCatalogCache(
 	ver, metaVer, invSeq, fp uint64,
 ) *slotCatalogCache {
 	cache := &slotCatalogCache{
-		hasVersion:                 hasVer,
-		version:                    ver,
-		metaVersion:                metaVer,
-		invalidationSeq:            invSeq,
-		rawLen:                     len(raw),
-		fingerprint:                fp,
-		byKind:                     make(map[pluginapi.UISlotKind][]ExternalSlotEntry),
-		byKindPlugin:               make(map[pluginapi.UISlotKind]map[string][]ExternalSlotEntry),
-		byKey:                      make(map[pluginapi.UISlotKind]map[string]ExternalSlotEntry),
-		toolIndex:                  make(map[string]ExternalSlotEntry),
-		requestCardByTool:          make(map[string]ExternalSlotEntry),
-		requestCardRank:            make(map[string]int),
-		requestCardByQualifiedTool: make(map[string]ExternalSlotEntry),
-		requestCardQualifiedRank:   make(map[string]int),
-		codeBlockByLang:            make(map[string]ExternalSlotEntry),
-		docViewerByExt:             make(map[string]ExternalSlotEntry),
-		pageSidebarByPageID:        make(map[string]ExternalSlotEntry),
-		hasSettingsPlugin:          make(map[string]bool),
+		hasVersion:                   hasVer,
+		version:                      ver,
+		metaVersion:                  metaVer,
+		invalidationSeq:              invSeq,
+		rawLen:                       len(raw),
+		fingerprint:                  fp,
+		byKind:                       make(map[pluginapi.UISlotKind][]ExternalSlotEntry),
+		byKindPlugin:                 make(map[pluginapi.UISlotKind]map[string][]ExternalSlotEntry),
+		byKey:                        make(map[pluginapi.UISlotKind]map[string]ExternalSlotEntry),
+		toolIndex:                    make(map[string]ExternalSlotEntry),
+		requestCardByTool:            make(map[string]ExternalSlotEntry),
+		requestCardRank:              make(map[string]int),
+		requestCardByQualifiedTool:   make(map[string]ExternalSlotEntry),
+		requestCardQualifiedRank:     make(map[string]int),
+		codeBlockByLang:              make(map[string]ExternalSlotEntry),
+		docViewerByExt:               make(map[string]ExternalSlotEntry),
+		pageSidebarByPageID:          make(map[string]ExternalSlotEntry),
+		pageHeaderByPageID:           make(map[string]ExternalSlotEntry),
+		ownedSessionLinkPageByPlugin: make(map[string]ExternalSlotEntry),
+		hasSettingsPlugin:            make(map[string]bool),
 	}
 	type indexedEntry struct {
 		entry ExternalSlotEntry
@@ -514,6 +518,9 @@ func catalogFingerprint(raw []ExternalSlotEntry) uint64 {
 		if e.Slot.MultiInstance {
 			putU64(1)
 		}
+		if e.Slot.HandlesOwnedSessionLinks {
+			putU64(2)
+		}
 		putSlice(e.Slot.Tools)
 		putSlice(e.Slot.Languages)
 		putSlice(e.Slot.Extensions)
@@ -540,7 +547,7 @@ func normalizeDescriptor(desc SurfaceDescriptor) (SurfaceDescriptor, error) {
 func isCardSlot(slot uischema.SlotKind) bool {
 	switch slot {
 	case uischema.SlotToolCard, uischema.SlotRequestCard, uischema.SlotCodeBlock,
-		uischema.SlotAgentDelivery, uischema.SlotConversationCard:
+		uischema.SlotConversationCard:
 		return true
 	default:
 		return false
@@ -591,15 +598,6 @@ type TSXChatPaneHooks = tsxhost.ChatPaneBridge
 
 // TSXChatPaneOptions 重导出 TSX 宿主嵌入式聊天窗格配置参数。
 type TSXChatPaneOptions = tsxhost.ChatPaneOptions
-
-// TSXModelSelectOptions 重导出 TSX 宿主模型菜单渲染参数。
-type TSXModelSelectOptions = tsxhost.ModelSelectOptions
-
-// TSXSessionRequestsOptions 重导出 TSX 宿主会话请求卡参数。
-type TSXSessionRequestsOptions = tsxhost.SessionRequestsOptions
-
-// TSXPanelScopeSpec 重导出 TSX 独立页的右侧面板作用域。
-type TSXPanelScopeSpec = tsxhost.PanelScopeSpec
 
 // BindTSXChatPane 注入或清理外部 TSX 视图使用的受限专属会话聊天窗格回调。
 func (a *ExternalUIAdapter) BindTSXChatPane(hooks TSXChatPaneHooks) {

@@ -378,14 +378,14 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 	notifClickCh := make(chan pluginapi.NotificationClickedPayload, 2)
 
 	// 插件 A：按需激活，响应 alarm.fired 后直接经能力网关调用 alarms.manage/list + ui.notifications/upsert。
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.demo.alarm-runner",
 			Version:         "1.0.0",
 			DisplayName:     "Alarm Runner",
 			Description:     "验证通用闹钟按需唤醒",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -397,7 +397,7 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 			},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.alarm-runner", Version: "1.0.0", API: pluginapi.V2_13Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.alarm-runner", Version: "1.0.0", API: pluginapi.V2_15Range})
 			_ = srv.OnAlarm(func(hctx context.Context, p pluginapi.AlarmFiredPayload, host *pluginsdk.Host) error {
 				if _, err := host.Alarms().List(hctx); err != nil {
 					return err
@@ -423,14 +423,14 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 	}
 
 	// 插件 B：按需激活，仅应在其归属会话的 turn.finished 或 notification.clicked 时被唤醒，普通用户会话绝不唤醒。
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.demo.owner-watcher",
 			Version:         "1.0.0",
 			DisplayName:     "Owner Watcher",
 			Description:     "验证 owned 会话事件与通知点击按需唤醒",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -444,7 +444,7 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 			},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.owner-watcher", Version: "1.0.0", API: pluginapi.V2_13Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.owner-watcher", Version: "1.0.0", API: pluginapi.V2_15Range})
 			_ = srv.OnHook(string(pluginapi.EventTurnFinished), func(_ context.Context, ev pluginapi.HookEvent) error {
 				turnErrCh <- ev
 				return nil

@@ -67,7 +67,7 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 	}
 	narrowTbl, wideTbl := tables[0], tables[1]
 
-	// 1. 窄表未溢出：应按栏宽铺满（不再缩成比阅读栏窄半截的盒子），且悬停时不应弹出「自动换行」按钮。
+	// 1. 窄表未溢出：应按栏宽铺满（不再缩成比阅读栏窄半截的盒子），且悬停时不应弹出「横向滚动」或「自动换行」按钮。
 	if narrowTbl.Bounds.W < 600 {
 		t.Fatalf("窄表应铺满阅读栏外框而非收缩到内容宽度，实际宽度=%.1f（bounds=%+v）", narrowTbl.Bounds.W, narrowTbl.Bounds)
 	}
@@ -75,70 +75,40 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 	h.tester.Frame()
 	// 溢出的另一张表保留可 Tab 到达的按钮；只检查窄表自身的区域。
 	for _, btn := range h.tester.AccessAll() {
-		if btn.Name == "自动换行" && narrowTbl.Bounds.Contains(ui.Point{X: btn.Bounds.X, Y: btn.Bounds.Y}) {
-			t.Fatalf("未横向溢出的窄表悬停时不应显示「自动换行」按钮，却在 %+v 出现", btn.Bounds)
+		if (btn.Name == "自动换行" || btn.Name == "横向滚动") && narrowTbl.Bounds.Contains(ui.Point{X: btn.Bounds.X, Y: btn.Bounds.Y}) {
+			t.Fatalf("未横向溢出的窄表悬停时不应显示切换按钮 %q，却在 %+v 出现", btn.Name, btn.Bounds)
 		}
 	}
 	if outDir := os.Getenv("PLUME_TABLE_SNAPSHOT_DIR"); outDir != "" {
 		saveTesterPNG(t, outDir, "md-table-narrow-hover.png", h.tester)
 	}
 
-	// 2. 宽表溢出：悬停时应显示「自动换行」按钮，且按钮严格落在表框可见右上角表头内（与窄表右缘对齐）。
-	// MyGo 1.0 的 AccessInfo.Bounds 是经 ScrollView 裁剪后的可见矩形，UnclippedBounds 报告裁剪前的真实溢出宽度。
+	// 2. 宽表默认自动折行：初始表宽应与阅读栏齐平、表头与正文 4 列严格对齐，悬停时显示「横向滚动」按钮且落在表框右上角表头内。
 	visibleLeft := narrowTbl.Bounds.X
 	visibleRight := narrowTbl.Bounds.X + narrowTbl.Bounds.W
-	if wideTbl.UnclippedBounds.W <= narrowTbl.Bounds.W+20 {
-		t.Fatalf("宽表未裁剪内容宽度应明显超出阅读栏以触发横滚：unclippedW=%.1f narrowW=%.1f", wideTbl.UnclippedBounds.W, narrowTbl.Bounds.W)
+	if diff := wideTbl.Bounds.W - narrowTbl.Bounds.W; diff < -2 || diff > 2 {
+		t.Fatalf("默认折行态宽表宽度应与栏宽一致：wrappedW=%.1f narrowW=%.1f", wideTbl.Bounds.W, narrowTbl.Bounds.W)
 	}
 	h.tester.MoveTo(ui.Point{X: visibleLeft + 40, Y: wideTbl.Bounds.Y + 16})
 	h.tester.Frame()
-	wrapBtn, ok := h.tester.Find("自动换行")
+	scrollBtn, ok := h.tester.Find("横向滚动")
 	if !ok {
-		t.Fatalf("悬停横向溢出的宽表后应显示「自动换行」按钮，画面上是 %q", h.tester.Texts())
+		t.Fatalf("悬停默认折行态的宽表后应显示「横向滚动」按钮，画面上是 %q", h.tester.Texts())
 	}
-	if wrapBtn.X < visibleLeft || wrapBtn.X+wrapBtn.W > visibleRight+0.5 {
-		t.Fatalf("「自动换行」按钮超出表格可见水平范围：btn=%+v visibleX=[%.1f, %.1f]", wrapBtn, visibleLeft, visibleRight)
+	if scrollBtn.X < visibleLeft || scrollBtn.X+scrollBtn.W > visibleRight+0.5 {
+		t.Fatalf("「横向滚动」按钮超出表格可见水平范围：btn=%+v visibleX=[%.1f, %.1f]", scrollBtn, visibleLeft, visibleRight)
 	}
-	if rightInset := visibleRight - (wrapBtn.X + wrapBtn.W); rightInset < 4 || rightInset > 12 {
-		t.Fatalf("「自动换行」按钮应紧贴表框内侧右上角，实际距右缘=%.1f（btn=%+v visibleRight=%.1f）", rightInset, wrapBtn, visibleRight)
+	if rightInset := visibleRight - (scrollBtn.X + scrollBtn.W); rightInset < 4 || rightInset > 12 {
+		t.Fatalf("「横向滚动」按钮应紧贴表框内侧右上角，实际距右缘=%.1f（btn=%+v visibleRight=%.1f）", rightInset, scrollBtn, visibleRight)
 	}
-	if wrapBtn.Y < wideTbl.Bounds.Y || wrapBtn.Y+wrapBtn.H > wideTbl.Bounds.Y+42 {
-		t.Fatalf("「自动换行」按钮应位于表头高度内：btn=%+v tableY=%.1f", wrapBtn, wideTbl.Bounds.Y)
-	}
-	if outDir := os.Getenv("PLUME_TABLE_SNAPSHOT_DIR"); outDir != "" {
-		saveTesterPNG(t, outDir, "md-table-wide-hover.png", h.tester)
+	if scrollBtn.Y < wideTbl.Bounds.Y || scrollBtn.Y+scrollBtn.H > wideTbl.Bounds.Y+42 {
+		t.Fatalf("「横向滚动」按钮应位于表头高度内：btn=%+v tableY=%.1f", scrollBtn, wideTbl.Bounds.Y)
 	}
 
-	// 3. 点击切换为自动换行：按钮变为「横向滚动」并留在表框右上角，表宽收回栏宽且表头与正文列宽对齐。
-	wideUnwrappedH := wideTbl.Bounds.H
-	if err := h.tester.Click("自动换行"); err != nil {
-		t.Fatalf("点击「自动换行」失败：%v", err)
-	}
-	h.settle()
-
-	tables = findTables()
-	if len(tables) != 2 {
-		t.Fatalf("切换换行后应仍有 2 张表格，实际 %d", len(tables))
-	}
-	wideWrapped := tables[1]
-	if diff := wideWrapped.Bounds.W - narrowTbl.Bounds.W; diff < -2 || diff > 2 {
-		t.Fatalf("换行态宽表宽度应与栏宽一致：wrappedW=%.1f narrowW=%.1f", wideWrapped.Bounds.W, narrowTbl.Bounds.W)
-	}
-	if wideWrapped.Bounds.H <= wideUnwrappedH+10 {
-		t.Fatalf("宽表切换自动换行后高度应增加：before=%.1f after=%.1f", wideUnwrappedH, wideWrapped.Bounds.H)
-	}
-	unWrapBtn, ok := h.tester.AccessByRole(ui.RoleButton, "横向滚动")
-	if !ok {
-		t.Fatalf("换行态下应常驻「横向滚动」切换按钮，画面上是 %q", h.tester.Texts())
-	}
-	if unWrapBtn.Bounds.X+unWrapBtn.Bounds.W > wideWrapped.Bounds.X+wideWrapped.Bounds.W+0.5 || unWrapBtn.Bounds.X < wideWrapped.Bounds.X {
-		t.Fatalf("换行态「横向滚动」按钮越出表框：btn=%+v table=%+v", unWrapBtn.Bounds, wideWrapped.Bounds)
-	}
-
-	// 核验换行态下宽表表头 4 列与首行正文 4 列左右边界严格对齐。
+	// 核验默认折行态下宽表表头 4 列与首行正文 4 列左右边界严格对齐。
 	var wideHeadCells, wideBodyCells []ui.AccessInfo
 	for _, a := range h.tester.AccessAll() {
-		if a.Bounds.Y < wideWrapped.Bounds.Y-1 || a.Bounds.Y > wideWrapped.Bounds.Y+wideWrapped.Bounds.H+1 {
+		if a.Bounds.Y < wideTbl.Bounds.Y-1 || a.Bounds.Y > wideTbl.Bounds.Y+wideTbl.Bounds.H+1 {
 			continue
 		}
 		if a.Role == ui.RoleColumnHeader {
@@ -148,27 +118,57 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 		}
 	}
 	if len(wideHeadCells) != 4 || len(wideBodyCells) != 4 {
-		t.Fatalf("换行态宽表应有 4 个表头单元格和至少 4 个正文单元格：head=%d body=%d", len(wideHeadCells), len(wideBodyCells))
+		t.Fatalf("折行态宽表应有 4 个表头单元格和至少 4 个正文单元格：head=%d body=%d", len(wideHeadCells), len(wideBodyCells))
 	}
 	for i := range 4 {
 		dx := wideHeadCells[i].Bounds.X - wideBodyCells[i].Bounds.X
 		dw := wideHeadCells[i].Bounds.W - wideBodyCells[i].Bounds.W
 		if dx < -1 || dx > 1 || dw < -1 || dw > 1 {
-			t.Fatalf("换行态第 %d 列表头与正文未对齐：head=%+v body=%+v", i, wideHeadCells[i].Bounds, wideBodyCells[i].Bounds)
+			t.Fatalf("折行态第 %d 列表头与正文未对齐：head=%+v body=%+v", i, wideHeadCells[i].Bounds, wideBodyCells[i].Bounds)
 		}
 	}
 	if outDir := os.Getenv("PLUME_TABLE_SNAPSHOT_DIR"); outDir != "" {
 		saveTesterPNG(t, outDir, "md-table-wide-wrapped.png", h.tester)
 	}
 
-	// 4. 切回横向滚动后高度与溢出宽度恢复。
+	// 3. 点击切换为横向滚动：按钮变为「自动换行」并留在表框右上角，未裁剪内容宽度明显超出阅读栏且高度收敛。
+	wideWrappedH := wideTbl.Bounds.H
 	if err := h.tester.Click("横向滚动"); err != nil {
-		t.Fatalf("点击「横向滚动」切回失败：%v", err)
+		t.Fatalf("点击「横向滚动」失败：%v", err)
+	}
+	h.settle()
+
+	tables = findTables()
+	if len(tables) != 2 {
+		t.Fatalf("切换横滚后应仍有 2 张表格，实际 %d", len(tables))
+	}
+	wideScroll := tables[1]
+	// MyGo 1.0 的 AccessInfo.Bounds 是经 ScrollView 裁剪后的可见矩形，UnclippedBounds 报告裁剪前的真实溢出宽度。
+	if wideScroll.UnclippedBounds.W <= narrowTbl.Bounds.W+20 {
+		t.Fatalf("单行横滚态宽表未裁剪内容宽度应明显超出阅读栏：unclippedW=%.1f narrowW=%.1f", wideScroll.UnclippedBounds.W, narrowTbl.Bounds.W)
+	}
+	if wideScroll.Bounds.H >= wideWrappedH-10 {
+		t.Fatalf("切入单行横滚态后表格高度应明显降低：wrapped=%.1f scroll=%.1f", wideWrappedH, wideScroll.Bounds.H)
+	}
+	wrapBtn, ok := h.tester.AccessByRole(ui.RoleButton, "自动换行")
+	if !ok {
+		t.Fatalf("单行横滚态下应提供「自动换行」切换按钮，画面上是 %q", h.tester.Texts())
+	}
+	if wrapBtn.Bounds.X+wrapBtn.Bounds.W > visibleRight+0.5 || wrapBtn.Bounds.X < visibleLeft {
+		t.Fatalf("横滚态「自动换行」按钮越出表框：btn=%+v visibleX=[%.1f, %.1f]", wrapBtn.Bounds, visibleLeft, visibleRight)
+	}
+	if outDir := os.Getenv("PLUME_TABLE_SNAPSHOT_DIR"); outDir != "" {
+		saveTesterPNG(t, outDir, "md-table-wide-hover.png", h.tester)
+	}
+
+	// 4. 再切回自动换行后表宽收回栏宽且高度回增。
+	if err := h.tester.Click("自动换行"); err != nil {
+		t.Fatalf("点击「自动换行」切回失败：%v", err)
 	}
 	h.settle()
 	tables = findTables()
-	if len(tables) != 2 || tables[1].UnclippedBounds.W <= narrowTbl.Bounds.W+20 {
-		t.Fatalf("切回横向滚动后宽表应恢复溢出宽度：unclippedW=%.1f narrowW=%.1f tables=%+v", tables[1].UnclippedBounds.W, narrowTbl.Bounds.W, tables)
+	if len(tables) != 2 || tables[1].Bounds.H <= wideScroll.Bounds.H+10 {
+		t.Fatalf("切回自动换行后宽表高度应回增：scrollH=%.1f tables=%+v", wideScroll.Bounds.H, tables)
 	}
 }
 
@@ -245,12 +245,12 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 		tbl := findTable(t, h)
 		h.tester.MoveTo(ui.Point{X: tbl.Bounds.X + 40, Y: tbl.Bounds.Y + 16})
 		h.tester.Frame()
-		wrapBtn, ok := h.tester.Find("自动换行")
+		scrollBtn, ok := h.tester.Find("横向滚动")
 		if !ok {
-			t.Fatalf("窄窗下溢出的中宽表格悬停时应显示「自动换行」按钮，tbl=%+v para=%+v", tbl.Bounds, paraRect)
+			t.Fatalf("窄窗下超宽中宽表格悬停时应显示「横向滚动」按钮，tbl=%+v para=%+v", tbl.Bounds, paraRect)
 		}
-		if wrapBtn.X+wrapBtn.W > paraRect.X+paraRect.W+1 {
-			t.Fatalf("「自动换行」按钮超出可见表框右缘：btn=%+v paraRight=%.1f", wrapBtn, paraRect.X+paraRect.W)
+		if scrollBtn.X+scrollBtn.W > paraRect.X+paraRect.W+1 {
+			t.Fatalf("「横向滚动」按钮超出可见表框右缘：btn=%+v paraRight=%.1f", scrollBtn, paraRect.X+paraRect.W)
 		}
 		if outDir := os.Getenv("PLUME_TABLE_SNAPSHOT_DIR"); outDir != "" {
 			saveTesterPNG(t, outDir, "narrow-chat-table-fixed.png", h.tester)
@@ -280,12 +280,12 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 		tbl := findTable(t, h)
 		h.tester.MoveTo(ui.Point{X: tbl.Bounds.X + 40, Y: tbl.Bounds.Y + 16})
 		h.tester.Frame()
-		wrapBtn, ok := h.tester.Find("自动换行")
+		scrollBtn, ok := h.tester.Find("横向滚动")
 		if !ok {
-			t.Fatalf("从宽窗拖窄后表格应切入横向滚动并悬停显示「自动换行」按钮，tbl=%+v", tbl.Bounds)
+			t.Fatalf("从宽窗拖窄后表格应检测到超宽并悬停显示「横向滚动」按钮，tbl=%+v", tbl.Bounds)
 		}
-		if wrapBtn.X+wrapBtn.W > paraRect.X+paraRect.W+1 {
-			t.Fatalf("拖窄后「自动换行」按钮超出可见表框右缘：btn=%+v paraRight=%.1f", wrapBtn, paraRect.X+paraRect.W)
+		if scrollBtn.X+scrollBtn.W > paraRect.X+paraRect.W+1 {
+			t.Fatalf("拖窄后「横向滚动」按钮超出可见表框右缘：btn=%+v paraRight=%.1f", scrollBtn, paraRect.X+paraRect.W)
 		}
 	})
 
@@ -340,18 +340,22 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 		h.settle()
 
 		tbl := findTable(t, h)
+		h.tester.MoveTo(ui.Point{X: tbl.Bounds.X + 40, Y: tbl.Bounds.Y + 16})
+		h.tester.Frame()
+		if _, ok := h.tester.Find("横向滚动"); !ok {
+			t.Fatalf("关闭宽屏后介于 864~1120 的表格应检测到超宽并悬停弹出「横向滚动」按钮，tbl=%+v", tbl.Bounds)
+		}
+		if err := h.tester.Click("横向滚动"); err != nil {
+			t.Fatalf("点击「横向滚动」切入单行横滚失败：%v", err)
+		}
+		h.settle()
 		firstCol, ok1 := h.tester.Find("列一")
 		lastCol, ok2 := h.tester.Find("列四")
 		if !ok1 || !ok2 {
 			t.Fatalf("未找到表格首末列表头：ok1=%v ok2=%v", ok1, ok2)
 		}
 		if contentW := (lastCol.X + lastCol.W) - firstCol.X; contentW <= kit.ContentMaxWidth {
-			t.Fatalf("关闭宽屏后介于 864~1120 的表格应切入横向滚动保留自然宽，实际 contentW=%.1f (visibleW=%.1f)", contentW, tbl.Bounds.W)
-		}
-		h.tester.MoveTo(ui.Point{X: tbl.Bounds.X + 40, Y: tbl.Bounds.Y + 16})
-		h.tester.Frame()
-		if _, ok := h.tester.Find("自动换行"); !ok {
-			t.Fatalf("关闭宽屏后溢出的表格悬停时应弹出「自动换行」按钮，tbl=%+v", tbl.Bounds)
+			t.Fatalf("切入单行横滚后表格应保留自然宽：contentW=%.1f (visibleW=%.1f)", contentW, tbl.Bounds.W)
 		}
 	})
 }

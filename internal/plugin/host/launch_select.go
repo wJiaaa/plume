@@ -57,11 +57,10 @@ func (p *externalPlugin) prepareLaunchDirs(
 		return "", "", pluginapi.NewError(pluginapi.CodeHandlerError, "failed to create isolated temp dir")
 	}
 	if h.cfg.DataDir != "" {
-		pluginDataDir = filepath.Join(h.cfg.DataDir, "plugin-data", p.id)
-		if err := os.MkdirAll(pluginDataDir, 0o700); err != nil {
+		pluginDataDir, perr = p.preparePluginDataDir(startDone, isProbe)
+		if perr != nil {
 			_ = os.RemoveAll(childTmp)
-			p.finishOwnedStart(startDone, isProbe, fmt.Sprintf("datadir:%s:%d", p.id, h.clock.Now().UnixNano()))
-			return "", "", pluginapi.NewError(pluginapi.CodeHandlerError, fmt.Sprintf("failed to create plugin data dir: %v", err))
+			return "", "", perr
 		}
 	}
 	if errors.Is(callerCtx.Err(), context.Canceled) {
@@ -79,6 +78,23 @@ func (p *externalPlugin) prepareLaunchDirs(
 		return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin startup aborted")
 	}
 	return childTmp, pluginDataDir, nil
+}
+
+func (p *externalPlugin) preparePluginDataDir(startDone chan struct{}, isProbe bool) (string, *pluginapi.Error) {
+	h := p.host
+	if h == nil || h.cfg.DataDir == "" {
+		return "", nil
+	}
+	dir, err := pluginapi.PluginDataDir(h.cfg.DataDir, p.id)
+	if err != nil {
+		p.finishOwnedStart(startDone, isProbe, "")
+		return "", transport.ToHostPluginErr(err, pluginapi.CodeInvalidArgument)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		p.finishOwnedStart(startDone, isProbe, fmt.Sprintf("datadir:%s:%d", p.id, h.clock.Now().UnixNano()))
+		return "", pluginapi.NewError(pluginapi.CodeHandlerError, fmt.Sprintf("failed to create plugin data dir: %v", err))
+	}
+	return dir, nil
 }
 
 func (p *externalPlugin) launchExternalProcess(

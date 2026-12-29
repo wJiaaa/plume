@@ -229,13 +229,15 @@ func validateAndBuildInProcessTemplate(
 		return pluginapi.Manifest{}, trust.DiscoveredPlugin{}, err
 	}
 
-	// 内置契约插件彻底零 HTML 静态 UI 资产；若清单声明 uiAssets 或任意槽位声明静态 HTML entry/presentation，一律拒载。
-	if len(m.UIAssets) > 0 {
-		return pluginapi.Manifest{}, trust.DiscoveredPlugin{}, pluginapi.NewError(pluginapi.CodeInvalidManifest, "builtin in-process plugin must not declare static uiAssets")
-	}
-	for _, s := range m.UISlots {
-		if s.Entry != "" || s.Presentation == pluginapi.PresentationHTML {
-			return pluginapi.Manifest{}, trust.DiscoveredPlugin{}, pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("builtin uiSlot %q must not declare static HTML entry or presentation", s.ID))
+	// 保留前缀 plume.* 仍严禁声明静态 UI 资产或 HTML entry；外部形态测试夹具（非 plume.*）交由标准 Manifest.Validate 核验。
+	if pluginapi.IsBuiltinNamespace(m.ID) {
+		if len(m.UIAssets) > 0 {
+			return pluginapi.Manifest{}, trust.DiscoveredPlugin{}, pluginapi.NewError(pluginapi.CodeInvalidManifest, "builtin in-process plugin must not declare static uiAssets")
+		}
+		for _, s := range m.UISlots {
+			if s.Entry != "" || s.Presentation == pluginapi.PresentationHTML {
+				return pluginapi.Manifest{}, trust.DiscoveredPlugin{}, pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("builtin uiSlot %q must not declare static HTML entry or presentation", s.ID))
+			}
 		}
 	}
 

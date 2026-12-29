@@ -91,13 +91,14 @@ type WorkspaceOps struct {
 	OnWorkspaceMutated        func(cwd string, paths ...string)
 }
 
-// ExtensionOps 封装 turnhost 对外部插件目录扫描、启停、元数据、卸载与槽位查询的回调（10 字段）。
+// ExtensionOps 封装 turnhost 对外部插件目录扫描、启停、工具常驻直曝、元数据、卸载与槽位查询的回调（14 字段）。
 type ExtensionOps struct {
 	RefreshPlugins        func(ctx context.Context) error
 	InspectLocalDir       func(dir string) (marketops.LocalInspectInfo, error)
 	PluginDetailMeta      func(pluginID string) (sidebarext.PluginDetailInfo, bool)
 	InstalledPluginMeta   func() map[string]stateext.InstalledPluginMeta
 	SetPluginEnabled      func(pluginID string, enabled bool) error
+	SetPluginToolsPinned  func(pluginID string, pinned bool) error
 	SetExternalMCPGranted func(pluginID string, granted bool) error
 	OnPluginUninstalled   func(pluginID string)
 	OpenPluginSettings    func(pluginID string)
@@ -482,8 +483,16 @@ func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify fu
 		},
 		StewardDisplayName: func() string { return s.AgentRuntime.Steward.DisplayName },
 	}
+	attachPluginHubMutations(s, th, notify, &ops)
+	return ops
+}
+
+func attachPluginHubMutations(s *state.App, th *Host, notify func(), ops *sidebarext.PluginsOpsHost) {
+	if th == nil {
+		return
+	}
 	// 仅在宿主显式提供 SetPluginEnabled 契约时挂载启停开关，避免未接入时渲染必报错的假开关。
-	if th != nil && th.SetPluginEnabled != nil {
+	if th.SetPluginEnabled != nil {
 		ops.OnTogglePlugin = func(pluginID string, enabled bool) error {
 			if err := th.SetPluginEnabled(pluginID, enabled); err != nil {
 				return err
@@ -493,7 +502,17 @@ func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify fu
 			return nil
 		}
 	}
-	if th != nil && th.SetExternalMCPGranted != nil {
+	if th.SetPluginToolsPinned != nil {
+		ops.OnSetPluginToolsPinned = func(pluginID string, pinned bool) error {
+			if err := th.SetPluginToolsPinned(pluginID, pinned); err != nil {
+				return err
+			}
+			InvalidateExtensionsHubCache(s)
+			notify()
+			return nil
+		}
+	}
+	if th.SetExternalMCPGranted != nil {
 		ops.OnSetExternalMCPGranted = func(pluginID string, granted bool) error {
 			if err := th.SetExternalMCPGranted(pluginID, granted); err != nil {
 				return err
@@ -505,5 +524,4 @@ func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify fu
 			return nil
 		}
 	}
-	return ops
 }

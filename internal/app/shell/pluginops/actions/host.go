@@ -10,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
@@ -70,17 +69,9 @@ type Deps struct {
 	ApplyComposerDraft func(target state.DraftTarget, text string, appendMode bool, attachPaths []string)
 	OpenSession        func(sessionID string)
 
-	// 协作子面板路由回调（由组合根绑定 pluginops/collab）。
-	HandleCollabSubsessionOpenPanel func(pluginID, panelTarget string, payload, res map[string]any) bool
-	HandleSideChatOpenPanel         func(pluginID, panelTarget string, payload, res map[string]any) bool
-	HandleSubagentPanelToggle       func(pluginID, slotID string, payload map[string]any) bool
-
-	// 浏览器面板聚焦与开始页实时链接回调（由组合根绑定 pluginops/web）。
-	HandleBrowserOpenPanel    func(pluginID, panelTarget string, payload, res map[string]any) bool
+	// 原生内置浏览器链接分流与开始页实时链接回调（由组合根绑定 desktop/bridge/web/panelctrl）。
+	NativeOpenLink            func(rawURL, sessionID string, forceExternal bool) (handled bool, err error)
 	ListBrowserStartPaneLinks func(sessionID string) []statewf.StartPaneLinkItem
-
-	// 网页事件转发回调（由组合根绑定 pluginops/web）。
-	HandleWebPublishEvent func(pluginID string, instanceGen uint64, body pluginapi.UIPublishBody, nativeMatched bool)
 
 	// 直连本体的原生内置模块清单（接入「设置 › 插件 › 内置」统一展示与热启停，不经外部插件协议）。
 	NativeBuiltins []NativeBuiltinSpec

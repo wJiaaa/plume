@@ -161,6 +161,9 @@ func mountPlumeIcon(p tsx.Props) {
 			svg := icons.ByName(name)
 			colFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
 				if raw := strings.TrimSpace(colorFnProp()); raw != "" {
+					if strings.EqualFold(raw, "accentText") {
+						return cur.OnAccent
+					}
 					if c, ok := parseCSSColor(raw); ok {
 						return c
 					}

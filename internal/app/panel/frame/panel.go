@@ -2,18 +2,20 @@
 package frame
 
 import (
-	"encoding/json"
-	"fmt"
 	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/panel/files"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
 	"plume/internal/app/panel/terminal"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -42,16 +44,26 @@ func (e panelCatalogEntry) isAvailable(ctx stateplugins.PanelAvailabilityContext
 
 // listedPanelCatalog 返回开始页与「+」菜单中列出的面板定义，顺序与文案对齐旧 Plume。
 func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
+	return listedPanelCatalogFor(nil, m)
+}
+
+func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry {
 	mac := runtime.GOOS == "darwin"
 	gitHint := "Ctrl+Shift+R"
 	filesHint := "Ctrl+P"
 	termHint := "Ctrl+`"
 	tasksHint := "Ctrl+J"
+	browserHint := "Ctrl+Shift+B"
+	sideChatHint := "Ctrl+Alt+S"
+	subagentsHint := "Ctrl+Alt+U"
 	if mac {
 		gitHint = "⌘⇧R"
 		filesHint = "⌘P"
 		termHint = "⌃`"
 		tasksHint = "⌘J"
+		browserHint = "⌘⇧B"
+		sideChatHint = "⌥⌘S"
+		subagentsHint = "⌥⌘U"
 	}
 	return []panelCatalogEntry{
 		{
@@ -95,38 +107,108 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			multiple:     false,
 			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session || ctx.ScopeSessions },
 		},
+		{
+			kind:         state.PanelBrowser,
+			title:        m.BrowserPanelTitle(),
+			description:  m.BrowserPluginDesc(),
+			icon:         icons.Compass,
+			shortcutHint: browserHint,
+			tailKey:      ui.KeyB,
+			multiple:     true,
+			available: func(stateplugins.PanelAvailabilityContext) bool {
+				return a == nil || ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelbrowser.PluginID, true) })
+			},
+		},
+		{
+			kind:        state.PanelWebPreview,
+			title:       m.PreviewWebPanelTitle(),
+			description: m.PreviewWebPanelDesc(),
+			icon:        icons.LayoutGrid,
+			multiple:    false,
+			available: func(stateplugins.PanelAvailabilityContext) bool {
+				return a == nil || ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelwebpreview.PluginID, true) })
+			},
+		},
+		{
+			kind:         state.PanelSideChat,
+			title:        m.SideChatPanelTitle(),
+			description:  m.SideChatPluginDesc(),
+			icon:         panelsidechat.TabIcon(),
+			shortcutHint: sideChatHint,
+			tailKey:      ui.KeyS,
+			multiple:     true,
+			available: func(ctx stateplugins.PanelAvailabilityContext) bool {
+				return ctx.Session && (a == nil || ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelsidechat.PluginID, true) }))
+			},
+		},
+		{
+			kind:         state.PanelSubagents,
+			title:        m.SubagentsPanelTitle(),
+			description:  m.SubagentsPluginDesc(),
+			icon:         panelsubagents.TabIcon(),
+			shortcutHint: subagentsHint,
+			tailKey:      ui.KeyU,
+			multiple:     true,
+			available: func(ctx stateplugins.PanelAvailabilityContext) bool {
+				return ctx.Session && (a == nil || ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelsubagents.PluginID, true) }))
+			},
+		},
 	}
+}
+
+func (c *Controller) hostOrEmpty() *Host {
+	if c != nil && c.host != nil {
+		return c.host
+	}
+	return &Host{}
+}
+
+func (c *Controller) subagentOrBrowserTabTitle(ref statewf.PanelTabRef, m locales.Messages) (string, bool) {
+	if meta, ok := c.panelTabMeta(ref, m); ok && strings.TrimSpace(meta.Title) != "" {
+		return strings.TrimSpace(meta.Title), true
+	}
+	return "", false
+}
+
+func (c *Controller) subagentOrBrowserTabTip(ref statewf.PanelTabRef, m locales.Messages) (string, bool) {
+	if meta, ok := c.panelTabMeta(ref, m); ok && strings.TrimSpace(meta.Tooltip) != "" {
+		return strings.TrimSpace(meta.Tooltip), true
+	}
+	return "", false
 }
 
 // TabLabelFor 使用给定语言包返回指定面板标签引用的顶栏显示标题。
 func (c *Controller) TabLabelFor(ref statewf.PanelTabRef, m locales.Messages) string {
+	h := c.hostOrEmpty()
 	switch state.PanelTabKind(ref.Kind) {
 	case state.PanelStart:
 		return m.PanelStartTab()
+	case state.PanelBrowser:
+		if title, ok := c.subagentOrBrowserTabTitle(ref, m); ok {
+			return title
+		}
+		return panelbrowser.TabLabel(h.Browser, ref, m)
 	case state.PanelFiles:
 		return m.MenuProjectFiles()
 	case state.PanelPreview, state.PanelReview:
-		var ph *preview.Host
-		if c != nil && c.host != nil {
-			ph = c.host.Preview
-		}
-		return preview.TabLabel(ph, ref, m)
+		return preview.TabLabel(h.Preview, ref, m)
+	case state.PanelWebPreview:
+		return panelwebpreview.TabLabel(h.WebPreview, ref, m)
 	case state.PanelGit:
 		return "Git"
 	case state.PanelPlan:
-		var plh *plan.Host
-		if c != nil && c.host != nil {
-			plh = c.host.Plan
+		return plan.TabLabel(h.Plan, ref.ID, m)
+	case state.PanelSideChat:
+		return panelsidechat.TabLabel(h.SideChat, ref, m)
+	case state.PanelSubagents:
+		if title, ok := c.subagentOrBrowserTabTitle(ref, m); ok {
+			return title
 		}
-		return plan.TabLabel(plh, ref.ID, m)
+		return panelsubagents.TabLabel(h.Subagents, ref, m)
 	case state.PanelTasks:
 		return m.PanelTasksTitle()
 	case state.PanelTerminal, "":
-		var th *terminal.Host
-		if c != nil && c.host != nil {
-			th = c.host.Terminal
-		}
-		return terminal.TabDisplayLabel(th, ref.ID, m)
+		return terminal.TabDisplayLabel(h.Terminal, ref.ID, m)
 	default:
 		return c.pluginTabLabelFor(ref, m)
 	}
@@ -137,6 +219,8 @@ func (c *Controller) TabIconFor(ref statewf.PanelTabRef) *ui.SVG {
 	switch state.PanelTabKind(ref.Kind) {
 	case state.PanelStart:
 		return icons.Compass
+	case state.PanelBrowser:
+		return panelbrowser.TabIcon()
 	case state.PanelFiles:
 		return icons.Folder
 	case state.PanelPreview, state.PanelReview:
@@ -145,10 +229,16 @@ func (c *Controller) TabIconFor(ref statewf.PanelTabRef) *ui.SVG {
 			ph = c.host.Preview
 		}
 		return preview.TabIcon(ph, ref)
+	case state.PanelWebPreview:
+		return panelwebpreview.TabIcon()
 	case state.PanelGit:
 		return icons.GitBranch
 	case state.PanelPlan:
 		return icons.FileText
+	case state.PanelSideChat:
+		return panelsidechat.TabIcon()
+	case state.PanelSubagents:
+		return panelsubagents.TabIcon()
 	case state.PanelTasks:
 		return icons.ListTodo
 	case state.PanelTerminal, "":
@@ -160,39 +250,34 @@ func (c *Controller) TabIconFor(ref statewf.PanelTabRef) *ui.SVG {
 
 // TabTooltipFor 使用给定语言包返回指定面板标签引用的悬停提示文本。
 func (c *Controller) TabTooltipFor(ref statewf.PanelTabRef, m locales.Messages) string {
+	h := c.hostOrEmpty()
 	switch state.PanelTabKind(ref.Kind) {
 	case state.PanelStart:
 		return ""
+	case state.PanelBrowser:
+		if tip, ok := c.subagentOrBrowserTabTip(ref, m); ok {
+			return tip
+		}
+		return panelbrowser.TabTooltip(h.Browser, ref, m)
 	case state.PanelFiles:
-		var fh *files.Host
-		if c != nil && c.host != nil {
-			fh = c.host.Files
-		}
-		return files.TabTooltip(fh, ref.ID, m)
+		return files.TabTooltip(h.Files, ref.ID, m)
 	case state.PanelPreview, state.PanelReview:
-		var ph *preview.Host
-		if c != nil && c.host != nil {
-			ph = c.host.Preview
-		}
-		return preview.TabTooltip(ph, ref, m)
+		return preview.TabTooltip(h.Preview, ref, m)
+	case state.PanelWebPreview:
+		return panelwebpreview.TabLabel(h.WebPreview, ref, m)
 	case state.PanelGit:
-		var gh *git.Host
-		if c != nil && c.host != nil {
-			gh = c.host.Git
-		}
-		return git.TabTooltip(gh, ref.ID)
+		return git.TabTooltip(h.Git, ref.ID)
 	case state.PanelPlan:
-		var plh *plan.Host
-		if c != nil && c.host != nil {
-			plh = c.host.Plan
+		return plan.TabTooltip(h.Plan, ref.ID, m)
+	case state.PanelSideChat:
+		return panelsidechat.TabLabel(h.SideChat, ref, m)
+	case state.PanelSubagents:
+		if tip, ok := c.subagentOrBrowserTabTip(ref, m); ok {
+			return tip
 		}
-		return plan.TabTooltip(plh, ref.ID, m)
+		return panelsubagents.TabLabel(h.Subagents, ref, m)
 	case state.PanelTerminal, "":
-		var th *terminal.Host
-		if c != nil && c.host != nil {
-			th = c.host.Terminal
-		}
-		return terminal.TabTooltip(th, ref.ID)
+		return terminal.TabTooltip(h.Terminal, ref.ID)
 	default:
 		return c.pluginTabTooltipFor(ref, m)
 	}
@@ -370,95 +455,6 @@ func (c *Controller) findReusableTab(
 	return statewf.PanelTabRef{}, false
 }
 
-func (c *Controller) allocateUniqueTabKey(
-	layout *scopeLayout,
-	kindStr, explicitKey string,
-	blob json.RawMessage,
-) string {
-	used := map[string]struct{}{}
-	if layout != nil {
-		for _, ref := range layout.Tabs {
-			if ref.Key != "" {
-				used[ref.Key] = struct{}{}
-			}
-		}
-		for _, def := range layout.DeferredTabs {
-			if def.Key != "" {
-				used[def.Key] = struct{}{}
-			}
-		}
-	}
-	for _, dt := range c.detached {
-		if dt != nil && dt.Ref.Key != "" {
-			used[dt.Ref.Key] = struct{}{}
-		}
-	}
-	return allocateKeyWithUsed(kindStr, explicitKey, blob, used)
-}
-
-func allocateKeyWithUsed(kindStr, explicitKey string, blob json.RawMessage, used map[string]struct{}) string {
-	if explicitKey != "" {
-		if _, exists := used[explicitKey]; !exists {
-			return explicitKey
-		}
-	}
-	switch kindStr {
-	case string(state.PanelTerminal):
-		for n := 1; ; n++ {
-			cand := fmt.Sprintf("terminal:%d", n)
-			if _, exists := used[cand]; !exists {
-				return cand
-			}
-		}
-	case string(state.PanelPreview):
-		if fp := extractPreviewBlobPath(blob); fp != "" {
-			base := "preview:" + fp
-			if _, exists := used[base]; !exists {
-				return base
-			}
-			for n := 2; ; n++ {
-				cand := fmt.Sprintf("%s#%d", base, n)
-				if _, exists := used[cand]; !exists {
-					return cand
-				}
-			}
-		}
-		for n := 1; ; n++ {
-			cand := fmt.Sprintf("preview:%d", n)
-			if _, exists := used[cand]; !exists {
-				return cand
-			}
-		}
-	default:
-		base := kindStr
-		if base == "" {
-			base = "tab"
-		}
-		if _, exists := used[base]; !exists {
-			return base
-		}
-		for n := 2; ; n++ {
-			cand := fmt.Sprintf("%s:%d", base, n)
-			if _, exists := used[cand]; !exists {
-				return cand
-			}
-		}
-	}
-}
-
-func extractPreviewBlobPath(blob json.RawMessage) string {
-	if len(blob) == 0 {
-		return ""
-	}
-	var payload struct {
-		FilePath string `json:"filePath"`
-	}
-	if err := stateprefs.DecodePanelRestoreBlob(blob, &payload); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(payload.FilePath)
-}
-
 func findRefByKind(tabs []statewf.PanelTabRef, kindStr string) (statewf.PanelTabRef, bool) {
 	for _, ref := range tabs {
 		if ref.Kind == kindStr {
@@ -476,43 +472,13 @@ func matchesActiveKey(ref statewf.PanelTabRef, explicitKey, kindStr, wantActiveK
 }
 
 func isMultiInstanceBuiltinKind(kind state.PanelTabKind) bool {
-	return kind == state.PanelTerminal || kind == state.PanelPreview
-}
-
-// RebindTabKey 将指定停靠或弹出标签的稳定 Key 原地更新为 newKey（若不与同作用域已有标签冲突），
-// 供空侧聊标签首次绑定 sideSessionId 后复用既有 ref.ID 而不再克隆重复标签。
-func (c *Controller) RebindTabKey(tabID int, newKey string) bool {
-	trimmed := strings.TrimSpace(newKey)
-	if c == nil || tabID <= 0 || trimmed == "" {
-		return false
-	}
-	if sid, layout, idx := c.findDockedTab(tabID); layout != nil && idx >= 0 {
-		for i, ref := range layout.Tabs {
-			if i != idx && ref.Key == trimmed {
-				return false
-			}
-		}
-		if layout.Tabs[idx].Key == trimmed {
-			return true
-		}
-		layout.Tabs[idx].Key = trimmed
-		c.PersistScope(sid)
-		return true
-	}
-	if dt := c.detached[tabID]; dt != nil {
-		for id, other := range c.detached {
-			if id != tabID && other != nil && other.Ref.Key == trimmed {
-				return false
-			}
-		}
-		dt.Ref.Key = trimmed
-		return true
-	}
-	return false
+	return kind == state.PanelTerminal || kind == state.PanelPreview || kind == state.PanelBrowser ||
+		kind == state.PanelSideChat || kind == state.PanelSubagents
 }
 
 func (c *Controller) findReusableDetachedTab(sid, kindStr, explicitKey string, multiple bool) *detachedTab {
-	if c == nil || len(c.detached) == 0 || !c.isContractPluginKind(state.PanelTabKind(kindStr)) {
+	kind := state.PanelTabKind(kindStr)
+	if c == nil || len(c.detached) == 0 || (!c.isContractPluginKind(kind) && kind != state.PanelWebPreview && kind != state.PanelSideChat && kind != state.PanelSubagents) {
 		return nil
 	}
 	if explicitKey != "" {

@@ -14,24 +14,20 @@ AUTOMATION_PKG = "github.com/egoist/mygo/plugins/automation"
 FIXTURE_ROOT = "example.invalid/plume-fixture"
 RETIRED_SHELL_BUILTIN_PREFIX = "plume/internal/app/shell/builtin"
 RETIRED_STATE_VIEWS_PREFIX = "plume/internal/app/state/extensions/views"
-PLUGINVIEWS_PREFIX = "plume/internal/app/pluginviews"
-PLUGINVIEWS_ALLOWED_EXACT_DEPS: frozenset[str] = frozenset({
-    "plume/internal/infra/locales",
-})
+RETIRED_PLUGINVIEWS_PREFIX = "plume/internal/app/pluginviews"
+RETIRED_BUILTIN_OPS_PREFIX = "plume/internal/plugin/builtin/ops"
 PLUGINOPS_PREFIX = "plume/internal/app/shell/pluginops"
 PLUGINOPS_LEAVES = frozenset({
     "pluginops/capabilities",
     "pluginops/actions",
     "pluginops/collab",
-    "pluginops/web",
 })
 PLUGINOPS_LEAF_PKGS = frozenset(f"plume/internal/app/shell/{rel}" for rel in PLUGINOPS_LEAVES)
-# 实施方案规定的 15 条 Shell 同域有向边（相对 plume/internal/app/shell，已清退 pluginops/ssh）。
+# 实施方案规定的 12 条 Shell 同域有向边（相对 plume/internal/app/shell，含 pluginops/collab -> turnctl/collab）。
 PLUGINOPS_REQUIRED_EDGES: tuple[tuple[str, str], ...] = (
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/capabilities"),
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/actions"),
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/collab"),
-    ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/web"),
     ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/turnhost"),
     ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/turnhost/sessionops"),
     ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/pluginui"),
@@ -39,10 +35,8 @@ PLUGINOPS_REQUIRED_EDGES: tuple[tuple[str, str], ...] = (
     ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/turnhost/sessionops"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/sessionctl"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnctl"),
+    ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnctl/collab"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnhost"),
-    ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/pluginui"),
-    ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/turnhost"),
-    ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/turnhost/sessionops"),
 )
 
 SDK_PKGS = frozenset({
@@ -79,20 +73,11 @@ ALLOWED_E2E_DIRECT = frozenset({
     AUTOMATION_PKG,
 })
 
-# 经批准的纯契约内置插件包白名单（仅限 plume/internal/plugin/builtin/**，双向紧致校验）：
-# 正向：仓库中任何直接导入 pkg/pluginsdk 的 plume/internal/** 包必须属于本白名单；
+# 经批准的纯契约内置插件包白名单（终态精确归零：全仓 0 内部生产包允许导入 pkg/pluginsdk，双向紧致校验）：
+# 正向：仓库中任何直接导入 pkg/pluginsdk 的 plume/internal/** 包必须属于本白名单（当前为空即一律拒载）；
 # 反向：白名单每项必须实际存在于 seen_pkgs 且在三端并集中直接导入 pkg/pluginsdk（零幽灵包、零过期残留）；
-# 放行白名单包直引 pkg/{pluginsdk,pluginapi,uischema}，并在非空时放行桌面普通/E2E 传递依赖中的 pkg/pluginsdk。
-APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset({
-    "plume/internal/plugin/builtin/collab/sessions",
-    "plume/internal/plugin/builtin/collab/sidechat",
-    "plume/internal/plugin/builtin/collab/spawnsession",
-    "plume/internal/plugin/builtin/collab/subagents",
-    "plume/internal/plugin/builtin/ops/image",
-    "plume/internal/plugin/builtin/ops/sessioncards",
-    "plume/internal/plugin/builtin/web/browser",
-    "plume/internal/plugin/builtin/web/preview",
-})
+# 白名单为空时同步在桌面普通/E2E 传递依赖中拦截 pkg/pluginsdk。
+APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset()
 
 BIZ_DOMAINS = frozenset({"panel", "settings", "desktop", "sidebar", "chat"})
 UI_TIER_RANKS = {"tokens": 0, "atoms": 1, "molecules": 2, "engines": 3}
@@ -473,7 +458,6 @@ TIER_B_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
         "plugin/launcher",
     }) | CORE_DOMAINS,
     "app/state/*": frozenset({"infra", "ui", "pkg:pluginapi"}) | CORE_DOMAINS,
-    "app/pluginviews": frozenset({"ui", "pkg:pluginapi"}),
     "app/chat": frozenset({"infra", "ui", "app/state", "app/state/*"}) | CORE_DOMAINS,
     "app/desktop": frozenset({"infra", "ui", "app/state", "app/state/*"}) | CORE_DOMAINS,
     "app/panel": frozenset({"infra", "ui", "app/state", "app/state/*", "pkg:pluginapi"}) | CORE_DOMAINS,
@@ -506,18 +490,11 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/core/appearance", f"{P}/uischema"),
     ("plume/internal/plugin/cli", "plume/internal/plugin/host/trust"),
     ("plume/internal/plugin/runtime", "plume/internal/ui/engines/pluginsurface"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/sidechat"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/spawnsession"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/subagents"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/browser"),
-    ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/sidechat"),
-    ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/subagents"),
     ("plume/internal/app/desktop/bridge", "plume/internal/plugin/runtime"),
     ("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"),
 })
 
-# 四个 pluginops/* 叶子的最小跨域目标域集合（严格收窄于根包 app/shell，禁止继承五大垂直业务域全量导入权）。
+# 三个 pluginops/* 叶子的最小跨域目标域集合（严格收窄于根包 app/shell，禁止继承五大垂直业务域全量导入权）。
 PLUGINOPS_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
     "pluginops/capabilities": frozenset({
         "infra",
@@ -545,50 +522,17 @@ PLUGINOPS_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
         "app/state",
         "app/state/*",
     }) | CORE_DOMAINS,
-    "pluginops/web": frozenset({
-        "infra",
-        "ui",
-        "core/session",
-        "core/workspace",
-        "core/commands",
-        "pkg:pluginapi",
-        "pkg:uischema",
-        "plugin/runtime",
-        "app/state",
-    }),
 }
 
-# 四个 pluginops/* 叶子按最小需要放行的精确跨域包白名单（绝不放开整个垂直业务域或全量 builtin）。
+# 三个 pluginops/* 叶子按最小需要放行的精确跨域包白名单（绝不放开整个垂直业务域或全量 builtin）。
 PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
     "pluginops/capabilities": frozenset(),
     "pluginops/actions": frozenset({
         "plume/internal/app/desktop/media",
         "plume/internal/app/desktop/bridge/web",
-        "plume/internal/app/pluginviews/ops/image",
-        "plume/internal/plugin/builtin/ops/image",
     }),
     "pluginops/collab": frozenset({
-        "plume/internal/app/chat/transcript",
-        "plume/internal/app/pluginviews/collab/sidechat",
-        "plume/internal/app/pluginviews/collab/spawnsession",
-        "plume/internal/app/pluginviews/collab/subagents",
         "plume/internal/plugin/engine",
-        "plume/internal/plugin/builtin/collab/sidechat",
-        "plume/internal/plugin/builtin/collab/spawnsession",
-        "plume/internal/plugin/builtin/collab/subagents",
-    }),
-    "pluginops/web": frozenset({
-        "plume/internal/app/desktop/bridge/web",
-        "plume/internal/app/desktop/bridge/web/chromesync",
-        "plume/internal/plugin/builtin/web/browser",
-        "plume/internal/plugin/builtin/web/preview",
-        "plume/internal/app/pluginviews/web/browser",
-        "plume/internal/app/pluginviews/web/preview",
-        "plume/internal/app/state/extensions/browserdata",
-        "plume/internal/app/state/extensions/plugins",
-        "plume/internal/app/state/kit",
-        "plume/internal/app/state/prefs",
-        "plume/internal/app/state/workflow",
     }),
 }
 
@@ -640,6 +584,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "runtime/wakeups",
         }),
         "compaction": frozenset({"workflow"}),
+        "delivery/subagent": frozenset({"delivery", "delivery/rolepolicy"}),
         "runtime/mcp": frozenset({
             "runtime/mcp/content",
             "runtime/mcp/oauth",
@@ -682,12 +627,14 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "kit/pane": frozenset({"kit"}),
         "prefs": frozenset({"environment", "kit"}),
     },
-    "app/pluginviews": {},
     "app/chat": {
         "transcript": frozenset({"composer", "running", "tools", "markdown", "transcript/cards"}),
-        "composer": frozenset({"running", "tools", "modelmenu", "transcript/cards"}),
+        "composer": frozenset({"composer/mentions", "composer/spawnbar", "running", "tools", "modelmenu", "transcript/cards"}),
         "running": frozenset({"tools", "modelmenu"}),
-        "tools": frozenset({"markdown"}),
+        "tools": frozenset({"markdown", "tools/sidechatcards", "tools/spawncards", "tools/subagentcards", "tools/webcards"}),
+        "tools/sidechatcards": frozenset({"markdown"}),
+        "tools/spawncards": frozenset({"markdown"}),
+        "tools/subagentcards": frozenset({"markdown"}),
         "markdown": frozenset({"filelink"}),
     },
     "app/desktop": {
@@ -698,9 +645,11 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "bridge/web": frozenset({"bridge/web/chromesync", "bridge/web/pagekit"}),
         "bridge/web/pagekit": frozenset(),
         "bridge/web/chromesync": frozenset(),
+        "bridge/web/panelctrl": frozenset({"bridge/web"}),
+        "bridge/web/tools": frozenset({"bridge/web"}),
     },
     "app/panel": {
-        "frame": frozenset({"files", "git", "plan", "preview", "terminal", "frame/*"}),
+        "frame": frozenset({"browser", "files", "git", "plan", "preview", "sidechat", "subagents", "terminal", "webpreview", "frame/*"}),
     },
     "app/settings": {
         "dialog": frozenset({"dialog/*", "models", "providers", "appearance", "storage", "commands"}),
@@ -718,18 +667,21 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "pluginops/actions",
             "pluginops/capabilities",
             "pluginops/collab",
-            "pluginops/web",
             "pluginui",
             "screenhost",
             "sessionctl",
             "turnctl",
+            "turnctl/collab",
+            "turnctl/collab/sessions",
+            "turnctl/collab/sidechat",
+            "turnctl/collab/spawnsession",
+            "turnctl/collab/subagents",
             "turnhost",
             "turnhost/sessionops",
         }),
         "pluginops/capabilities": frozenset({"turnhost", "turnhost/sessionops"}),
         "pluginops/actions": frozenset({"pluginui", "turnhost", "turnhost/sessionops"}),
-        "pluginops/collab": frozenset({"sessionctl", "turnctl", "turnhost"}),
-        "pluginops/web": frozenset({"pluginui", "turnhost", "turnhost/sessionops"}),
+        "pluginops/collab": frozenset({"sessionctl", "turnctl", "turnctl/collab", "turnhost"}),
         "pluginui": frozenset({"pluginui/nativeslots", "pluginui/tsxhost"}),
         "pluginui/tsxhost": frozenset({
             "pluginui/tsxhost/basic",
@@ -740,6 +692,40 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         }),
         "turnctl": frozenset({
             "sessionctl",
+            "turnhost",
+            "turnhost/sessionops",
+        }),
+        "turnctl/collab": frozenset({
+            "sessionctl",
+            "turnctl",
+            "turnhost",
+            "turnhost/sessionops",
+        }),
+        "turnctl/collab/sessions": frozenset({
+            "sessionctl",
+            "turnctl",
+            "turnctl/collab",
+            "turnhost",
+            "turnhost/sessionops",
+        }),
+        "turnctl/collab/sidechat": frozenset({
+            "sessionctl",
+            "turnctl",
+            "turnctl/collab",
+            "turnhost",
+            "turnhost/sessionops",
+        }),
+        "turnctl/collab/spawnsession": frozenset({
+            "sessionctl",
+            "turnctl",
+            "turnctl/collab",
+            "turnhost",
+            "turnhost/sessionops",
+        }),
+        "turnctl/collab/subagents": frozenset({
+            "sessionctl",
+            "turnctl",
+            "turnctl/collab",
             "turnhost",
             "turnhost/sessionops",
         }),
@@ -759,9 +745,24 @@ def is_retired_state_views_package(pkg: str) -> bool:
     return pkg == RETIRED_STATE_VIEWS_PREFIX or pkg.startswith(RETIRED_STATE_VIEWS_PREFIX + "/")
 
 
+def is_retired_pluginviews_package(pkg: str) -> bool:
+    """判定包路径是否落入已物理退役的内置原生视图域 plume/internal/app/pluginviews/...。"""
+    return pkg == RETIRED_PLUGINVIEWS_PREFIX or pkg.startswith(RETIRED_PLUGINVIEWS_PREFIX + "/")
+
+
+def is_retired_builtin_ops_package(pkg: str) -> bool:
+    """判定包路径是否落入已物理退役的内置契约插件目录 plume/internal/plugin/builtin/ops/...。"""
+    return pkg == RETIRED_BUILTIN_OPS_PREFIX or pkg.startswith(RETIRED_BUILTIN_OPS_PREFIX + "/")
+
+
 def classify_package(pkg: str) -> tuple[str, str, str] | None:
     """将项目包路径归类为 (tier, domain, rel_path)；未匹配任何已知域或属已退役目录则返回 None（默认拒绝）。"""
-    if is_retired_shell_builtin_package(pkg) or is_retired_state_views_package(pkg):
+    if (
+        is_retired_shell_builtin_package(pkg)
+        or is_retired_state_views_package(pkg)
+        or is_retired_pluginviews_package(pkg)
+        or is_retired_builtin_ops_package(pkg)
+    ):
         return None
     if pkg == "plume":
         return ("A", "root", "")
@@ -798,10 +799,6 @@ def classify_package(pkg: str) -> tuple[str, str, str] | None:
             return ("B", f"plugin/{sub}", pkg[len(base):].lstrip("/"))
     if pkg.startswith("plume/internal/app/state/"):
         return ("B", "app/state/*", pkg[len("plume/internal/app/state/"):])
-    if pkg == PLUGINVIEWS_PREFIX:
-        return None
-    if pkg.startswith(PLUGINVIEWS_PREFIX + "/"):
-        return ("B", "app/pluginviews", pkg[len(PLUGINVIEWS_PREFIX) + 1:])
     for dom in ("chat", "desktop", "panel", "settings", "sidebar"):
         base = f"plume/internal/app/{dom}/"
         if pkg.startswith(base):
@@ -932,7 +929,15 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
         ]
     if is_retired_state_views_package(imp_path):
         return [
-            f"禁止存在已永久退役的旧原生视图包（须迁至 plume/internal/app/pluginviews/...）: {imp_path}"
+            f"禁止存在已永久退役的旧原生视图包（外部插件 UI 统一走 TSX/HTML 槽位）: {imp_path}"
+        ]
+    if is_retired_pluginviews_package(imp_path):
+        return [
+            f"禁止存在已永久退役的内置原生视图域包（0 内置原生视图）: {imp_path}"
+        ]
+    if is_retired_builtin_ops_package(imp_path):
+        return [
+            f"禁止存在已永久退役的内置契约插件包（0 内置契约插件）: {imp_path}"
         ]
     src_cls = classify_package(imp_path)
     if src_cls is None:
@@ -943,12 +948,22 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
 
     if is_retired_shell_builtin_package(dep):
         errs.append(
-            f"{imp_path} 禁止导入已永久退役的旧式内置插件包（须走 plume/internal/plugin/builtin 纯契约轨道）: {dep}"
+            f"{imp_path} 禁止导入已永久退役的旧式内置插件包（须走外置市场纯契约轨道）: {dep}"
         )
         return errs
     if is_retired_state_views_package(dep):
         errs.append(
-            f"{imp_path} 禁止导入已永久退役的旧原生视图包（须迁至 plume/internal/app/pluginviews/...）: {dep}"
+            f"{imp_path} 禁止导入已永久退役的旧原生视图包: {dep}"
+        )
+        return errs
+    if is_retired_pluginviews_package(dep):
+        errs.append(
+            f"{imp_path} 禁止导入已永久退役的内置原生视图域包: {dep}"
+        )
+        return errs
+    if is_retired_builtin_ops_package(dep):
+        errs.append(
+            f"{imp_path} 禁止导入已永久退役的内置契约插件包: {dep}"
         )
         return errs
 
@@ -974,8 +989,8 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
     if imp_path.startswith("plume/internal/app/") and dep.startswith("plume/internal/app/"):
         src_dom = imp_path.split("/")[3] if len(imp_path.split("/")) > 3 else ""
         dst_dom = dep.split("/")[3] if len(dep.split("/")) > 3 else ""
-        if src_dom == "state" and dst_dom in (BIZ_DOMAINS | {"shell", "pluginviews"}):
-            errs.append(f"状态底座包 {imp_path} 禁止反向依赖业务域、原生视图域或壳层: {dep}")
+        if src_dom == "state" and dst_dom in (BIZ_DOMAINS | {"shell"}):
+            errs.append(f"状态底座包 {imp_path} 禁止反向依赖业务域或壳层: {dep}")
             return errs
         if src_dom in BIZ_DOMAINS and dst_dom in BIZ_DOMAINS and src_dom != dst_dom:
             errs.append(f"垂直业务域横向越界互引（ADR-0005 须经显式 Host 结构体由 shell 装配）: {imp_path} -> {dep}")
@@ -1039,7 +1054,6 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
                         )
                 elif (
                     (imp_path, dep) not in TIER_B_EXACT_CROSS_DOMAIN_ALLOW
-                    and not (src_domain == "app/pluginviews" and dep in PLUGINVIEWS_ALLOWED_EXACT_DEPS)
                     and not is_approved_builtin_contract_dep(imp_path, dep)
                 ):
                     allowed_domains = TIER_B_ALLOWED_TARGET_DOMAINS.get(src_domain, frozenset())
@@ -1056,14 +1070,6 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
         and "." in dep.split("/", 1)[0]
     ):
         errs.append(f"纯计算包 {imp_path} 仅允许 Go 标准库与 {P}/uischema，禁止第三方依赖: {dep}")
-    if (
-        src_domain == "app/pluginviews"
-        and not is_project_import(dep)
-        and "." in dep.split("/", 1)[0]
-        and dep != "github.com/egoist/mygo"
-        and not dep.startswith("github.com/egoist/mygo/")
-    ):
-        errs.append(f"原生视图包 {imp_path} 仅允许 MyGo 与 Go 标准库，禁止未授权第三方依赖: {dep}")
     if dep == "github.com/egoist/mygo/plugins/sqlite" or dep.startswith("github.com/egoist/mygo/plugins/sqlite/"):
         if imp_path not in ALLOWED_SQLITE_PKGS:
             errs.append(f"包 {imp_path} 禁止直引 SQLite（须经 plume/internal/infra/storage/sqlitedb）: {dep}")
@@ -1097,7 +1103,17 @@ def check_package_object(obj: dict, expected_mod: str) -> tuple[list[str], set[s
         return errs, proj_used
     if is_retired_state_views_package(imp_path):
         errs.append(
-            f"禁止存在已永久退役的旧原生视图包（须迁至 plume/internal/app/pluginviews/...）: {imp_path}"
+            f"禁止存在已永久退役的旧原生视图包: {imp_path}"
+        )
+        return errs, proj_used
+    if is_retired_pluginviews_package(imp_path):
+        errs.append(
+            f"禁止存在已永久退役的内置原生视图域包（0 内置原生视图）: {imp_path}"
+        )
+        return errs, proj_used
+    if is_retired_builtin_ops_package(imp_path):
+        errs.append(
+            f"禁止存在已永久退役的内置契约插件包（0 内置契约插件）: {imp_path}"
         )
         return errs, proj_used
 

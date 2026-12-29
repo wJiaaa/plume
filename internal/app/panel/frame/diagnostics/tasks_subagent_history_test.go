@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/ui/tokens/theme"
 )
@@ -99,7 +100,10 @@ func TestTasksPanelSingleExternalOpenButtonAndFullLogOpenEditor(t *testing.T) {
 func TestBuildSubagentItemsMergeAndDeduplicate(t *testing.T) {
 	now := time.Now()
 	subs := BuildSubagentItems(
-		[]ChildTaskSnapshot{{ID: "t1", ChildID: "c1", Title: "代码审阅", Status: "running", UpdatedAt: now}},
+		[]delivery.TaskRecord{{
+			ID: "t1", ChildSessionID: "c1", Description: "代码审阅", State: delivery.TaskRunning,
+			StartedAt: now.UnixMilli(), UpdatedAt: now.Add(time.Minute).UnixMilli(),
+		}},
 		[]SubagentSessionSnapshot{
 			{ID: "c1", Title: "重复子会话", Running: true},
 			{ID: "c2", Title: "历史探索", Running: false, CreatedAt: 1000, UpdatedAt: 2000},
@@ -108,7 +112,7 @@ func TestBuildSubagentItemsMergeAndDeduplicate(t *testing.T) {
 	if len(subs) != 2 {
 		t.Fatalf("应合并去重为 2 条子 Agent，got=%d (%+v)", len(subs), subs)
 	}
-	if !subs[0].Active() || subs[1].Active() {
+	if !subs[0].Active() || subs[1].Active() || subs[0].StartedAt == nil || subs[0].StartedAt.UnixMilli() != now.UnixMilli() {
 		t.Fatalf("子 Agent 状态映射异常：%+v", subs)
 	}
 }

@@ -1,3 +1,3 @@
-// Package subsessions 实现协作子会话统一策略、原子派生事务（LIFO 回滚）、任务账本动作、
-// 工具读写过滤以及派生会话汇报与 Offer 审批编排；本包仅依赖公共契约、核心领域层与 capimpl，不反向依赖 capext。
+// Package subsessions 定义协作子会话能力网关（sessions.subsession）的窄接口契约（CollabSubsessionOps）、
+// 不可伪造的作用域/调用方上下文标记、启动策略边界归一化以及基于 L1 delivery/rolepolicy 的只读工具安全分类封装。
 package subsessions

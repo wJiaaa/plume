@@ -29,13 +29,27 @@ func canQuoteToPaneComposer(cp *pane.ChatPane) bool {
 	return cp == nil || (!cp.Child.ReadOnly && !cp.Child.ComposerDisabled)
 }
 
+const maxExternalQuoteActions = 3
+
 type selQuoteGeom struct {
 	visible               bool
 	canQuote              bool
+	canSideChat           bool
 	readyAt               time.Time
 	side                  ui.Side
 	anchorWinX, top, h    float32
 	quote, from, pluginID string
+}
+
+func (a *view) canAskInSideChat(cp *pane.ChatPane, view *state.SessionView) bool {
+	if a.host.AskInSideChat == nil || (cp != nil && cp.IsChild()) {
+		return false
+	}
+	sid := strings.TrimSpace(paneSessionID(cp, view))
+	if sid == "" {
+		return false
+	}
+	return a.host.CanAskInSideChat == nil || a.host.CanAskInSideChat(sid)
 }
 
 func (a *view) pluginSelectionActions(
@@ -46,13 +60,17 @@ func (a *view) pluginSelectionActions(
 	if a.host.SelectionActions == nil {
 		return nil
 	}
-	return a.host.SelectionActions(stateplugins.SelectionActionReq{
+	items := a.host.SelectionActions(stateplugins.SelectionActionReq{
 		PaneID:       paneID(cp),
 		SessionID:    paneSessionID(cp, view),
 		SelectedText: quote,
 		FromLabel:    from,
 		IsChild:      cp != nil && cp.IsChild(),
 	})
+	if len(items) > maxExternalQuoteActions {
+		return items[:maxExternalQuoteActions]
+	}
+	return items
 }
 
 // buildSelectionQuotePopoverFor 保留静态快照入口以兼容测试直接调用。
@@ -250,15 +268,16 @@ func (a *view) buildSelectionQuoteHostCore(
 		}
 		from, pSig := readFrom(), ""
 		canQuote := canQuoteToPaneComposer(cp)
+		canSideChat := a.canAskInSideChat(cp, view)
 		actions := a.pluginSelectionActions(cp, view, selQuote, from)
-		if !canQuote && len(actions) == 0 {
+		if !canQuote && !canSideChat && len(actions) == 0 {
 			return selQuoteGeom{}
 		}
 		for _, it := range actions {
 			pSig += "|" + it.Key + ":" + it.Label
 		}
 		q.LastQuote = selQuote
-		return selQuoteGeom{true, canQuote, time.Time{}, side, anchorWinX, visTop, visBot - visTop, selQuote, from, pSig}
+		return selQuoteGeom{true, canQuote, canSideChat, time.Time{}, side, anchorWinX, visTop, visBot - visTop, selQuote, from, pSig}
 	})
 	var readyCancel func()
 	stopReady := func() {
@@ -280,14 +299,15 @@ func (a *view) buildSelectionQuoteHostCore(
 		}
 	})
 	type barMountKey struct {
-		visible   bool
-		canQuote  bool
-		side      ui.Side
-		pluginSig string
+		visible     bool
+		canQuote    bool
+		canSideChat bool
+		side        ui.Side
+		pluginSig   string
 	}
 	mountMemo := ui.NewMemo(func() barMountKey {
 		g := geomMemo.Get()
-		return barMountKey{g.visible, g.canQuote, g.side, g.pluginID}
+		return barMountKey{g.visible, g.canQuote, g.canSideChat, g.side, g.pluginID}
 	})
 	ui.DynamicOn(mountMemo.Get, func(mk barMountKey) {
 		if !mk.visible {
@@ -331,32 +351,53 @@ func (a *view) buildSelectionQuoteHostCore(
 					}
 				})
 				card.Children(func() {
-					needSep := false
-					if mk.canQuote {
-						a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", func() {
-							g := geomMemo.Peek()
-							a.addQuoteForPane(cp, g.quote, g.from)
-							dismiss()
-						})
-						needSep = true
-					}
-					for _, item := range pluginActions {
-						act := item
-						if needSep {
-							ui.Box().Style(s.Width(1), s.Height(16), s.Background(s.Palette.Border))
-						}
-						needSep = true
-						a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, func() string { return act.Label }, act.Tooltip, func() {
-							if act.OnClick != nil {
-								act.OnClick()
-							}
-							dismiss()
-						})
-					}
+					a.buildSelectionQuoteActions(view, cp, mk.canQuote, mk.canSideChat, geomMemo, pluginActions, dismiss)
 				})
 			})
 		})
 	})
+}
+
+func (a *view) buildSelectionQuoteActions(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	canQuote, canSideChat bool,
+	geomMemo *ui.Memo[selQuoteGeom],
+	pluginActions []stateplugins.SelectionActionItem,
+	dismiss func(),
+) {
+	hasNative := canQuote || canSideChat
+	if canQuote {
+		a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", func() {
+			g := geomMemo.Peek()
+			a.addQuoteForPane(cp, g.quote, g.from)
+			dismiss()
+		})
+	}
+	if canSideChat {
+		a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-sidechat-btn"), icons.MessagesSquare, locales.SideChatQuoteAction, "", func() {
+			g := geomMemo.Peek()
+			if a.host.AskInSideChat != nil {
+				a.host.AskInSideChat(paneSessionID(cp, view), g.quote, g.from)
+			}
+			dismiss()
+		})
+	}
+	if hasNative && len(pluginActions) > 0 {
+		ui.Box().Key(paneScopedKey(cp, "selection-native-ext-sep")).Style(s.Width(1), s.Height(16), s.Background(s.Palette.Border))
+	}
+	for i, item := range pluginActions {
+		act := item
+		if i > 0 {
+			ui.Box().Style(s.Width(1), s.Height(16), s.Background(s.Palette.Border))
+		}
+		a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, func() string { return act.Label }, act.Tooltip, func() {
+			if act.OnClick != nil {
+				act.OnClick()
+			}
+			dismiss()
+		})
+	}
 }
 
 func (a *view) selectionPopoverActionBtn(key string, icon *ui.SVG, labelFn func() string, tip string, onClick func()) {

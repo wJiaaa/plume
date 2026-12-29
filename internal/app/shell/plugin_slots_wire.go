@@ -1,45 +1,55 @@
-// plugin_slots_wire.go 在主壳层集中装配四个 pluginops 宿主实例、五业务域插件槽位契约、Agent 工具过滤与启停持久化。
+// plugin_slots_wire.go 在主壳层集中装配三个 pluginops 宿主实例、五业务域插件槽位契约、Agent 工具过滤与启停持久化。
 package shell
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chatcomposer "plume/internal/app/chat/composer"
+	"plume/internal/app/chat/composer/spawnbar"
 	chatmd "plume/internal/app/chat/markdown"
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
+	panelbrowser "plume/internal/app/panel/browser"
 	panelframe "plume/internal/app/panel/frame"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	setdialog "plume/internal/app/settings/dialog"
+	browserset "plume/internal/app/settings/dialog/browser"
+	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
 	setusage "plume/internal/app/settings/dialog/usage"
 	setworktree "plume/internal/app/settings/dialog/worktree"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
-	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/shell/pluginui"
+	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
+	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
 	"plume/internal/app/state/environment"
+	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/prefs"
+	"plume/internal/app/state/kit/webpage"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/commands"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -57,15 +67,11 @@ func (a *app) wirePluginOpsHosts() {
 		ScopeForSession:              bind1R(s, sidebarproj.ScopeForSession),
 	})
 	a.collab = collab.New(collab.Deps{
-		App:        s,
-		Runtime:    a.RT,
-		DataDir:    a.DataDir,
-		Sessions:   a.sessions,
-		Turns:      a.turns,
-		Transcript: &a.chat.transcript,
-		ChooseModelForPane: func(pane *state.ChatPane, modelIndex int) {
-			chatmodelmenu.ChooseModelForPane(s, &a.chat.modelmenu, pane, modelIndex)
-		},
+		App:           s,
+		Runtime:       a.RT,
+		DataDir:       a.DataDir,
+		Sessions:      a.sessions,
+		Turns:         a.turns,
 		SubagentTabs:  a.panels.subagentTabs,
 		WorktreeCoord: a.worktreeCoord,
 		PluginRuntime: a.pluginRT.Load,
@@ -94,9 +100,48 @@ func (a *app) wirePluginOpsHosts() {
 				return turnhost.AttachSubagentAutoRevealListener(s, a.RT, a.panelCtrl, a.panels.subagentTabs, isEnabled, openTask)
 			},
 		},
-		OpenSplitSession: func(sid string) bool { return a.stage != nil && a.stage.OpenSplit(sid) },
-		OpenRailPage:     func(pageID string) { a.actions.OpenRailPage(pageID) },
+		OpenSplitSession: func(sid string) bool {
+			if a.stage != nil && a.stage.OpenSplit(sid) {
+				a.recordSessionCardViewed(sid)
+				return true
+			}
+			return false
+		},
+		IsModuleEnabled: func(moduleID string) bool {
+			if a.actions != nil {
+				return a.actions.IsPluginEnabled(moduleID)
+			}
+			return a.isNativeCollabModuleEnabled(moduleID)
+		},
+		OnOfferDismiss: func(owner, _, offerID string) {
+			if (owner == "" || strings.EqualFold(owner, collabspawnsession.ModuleID)) && a.collabSpawn != nil {
+				_, _ = a.collabSpawn.ResolveOffer(offerID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss})
+			}
+		},
+		OnSessionTruncated: func(ctx context.Context, sid, parentID, childID string, isSideChat bool, removedToolCallIDs []string) {
+			if a.collabSideChat != nil {
+				a.collabSideChat.OnSessionTruncated(ctx, sid, parentID, childID, isSideChat, removedToolCallIDs)
+			}
+		},
+		OnSelectSubagentTask: func(ref statewf.PanelTabRef, sid, taskID string) {
+			if ref.Owner.SessionID == "" && strings.TrimSpace(sid) != "" {
+				ref.Owner.SessionID = strings.TrimSpace(sid)
+			}
+			panelsubagents.OpenTask(&a.panels.subagents, ref, taskID, "")
+		},
+		OnStopSubagentTask: func(parentID, taskID string) {
+			if a.collabSubagents != nil {
+				a.RT.Spawn(func() {
+					_, _ = a.collabSubagents.StopTask(a.lifecycleCtx(), parentID, taskID, "user_cancelled")
+				})
+			}
+		},
+		OnBindSideChatTab: func(tabID int, childSessionID string) {
+			panelsidechat.BindChildSession(&a.panels.sidechat, tabID, childSessionID, "")
+			a.syncVisibleSideChatTab(tabID, childSessionID)
+		},
 	})
+	a.wireNativeCollabModules()
 	a.actions = actions.New(actions.Deps{
 		App:                    s,
 		RT:                     a.RT,
@@ -125,32 +170,78 @@ func (a *app) wirePluginOpsHosts() {
 			}
 			return a.screenHost.AllowExportDir(pid, dir)
 		},
-		SendToSession:                   a.turns.SendToSession,
-		SendToView:                      a.turns.SendMessageToViewWithDelivery,
-		ApplyComposerDraft:              a.sessions.ApplyDraftToTarget,
-		OpenSession:                     a.sessions.OpenSession,
-		HandleCollabSubsessionOpenPanel: a.collab.HandleSubsessionOpenPanelAction,
-		HandleSideChatOpenPanel:         a.collab.HandleSideChatOpenPanelAction,
-		HandleSubagentPanelToggle:       a.collab.HandleSubagentPanelToggle,
-		HandleBrowserOpenPanel: func(pid, target string, payload, res map[string]any) bool {
-			return a.web != nil && a.web.HandleBrowserOpenPanelAction(pid, target, payload, res)
-		},
-		ListBrowserStartPaneLinks: func(sid string) []statewf.StartPaneLinkItem {
-			if a.web == nil {
-				return nil
-			}
-			return a.web.StartPaneBrowserLinks(sid)
-		},
-		HandleWebPublishEvent: func(pid string, instGen uint64, body pluginapi.UIPublishBody, nativeMatched bool) {
-			a.web.HandlePublishedBrowserSurface(pid, instGen, body, nativeMatched)
-		},
-		NativeBuiltins: a.nativeBuiltinSpecs(),
+		SendToSession:             a.turns.SendToSession,
+		SendToView:                a.turns.SendMessageToViewWithDelivery,
+		ApplyComposerDraft:        a.sessions.ApplyDraftToTarget,
+		OpenSession:               a.sessions.OpenSession,
+		NativeOpenLink:            a.nativeOpenLink,
+		ListBrowserStartPaneLinks: a.startPaneBrowserLinks,
+		NativeBuiltins:            a.nativeBuiltinSpecs(),
 	})
 }
 
 // nativeBuiltinSpecs 登记直连本体、不走外部插件协议但接入「设置 › 插件 › 内置」统一展示与热启停的原生模块。
 func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
-	return []actions.NativeBuiltinSpec{
+	return append([]actions.NativeBuiltinSpec{
+		{
+			ID:          panelbrowser.PluginID,
+			Name:        func(m locales.Messages) string { return m.BrowserPluginName() },
+			Description: func(m locales.Messages) string { return m.BrowserPluginDesc() },
+			Version:     browserset.DefaultVersion,
+			Category:    stateplugins.CategoryWorkspace,
+			Icon:        icons.Globe,
+			CanDisable:  true,
+			HasSettings: true,
+			IsEnabled: func() bool {
+				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelbrowser.PluginID, true) })
+			},
+			SetEnabled: func(enabled bool) error {
+				a.Prefs.SetPluginEnabled(panelbrowser.PluginID, enabled)
+				a.SavePreferences()
+				if a.webPanelCtrl != nil {
+					a.webPanelCtrl.SetBrowserEnabled(enabled)
+				}
+				if a.webTools != nil {
+					a.webTools.SetBrowserEnabled(enabled)
+				}
+				a.syncBrowserSearchRunner()
+				if a.panelCtrl != nil {
+					a.panelCtrl.ReconcileCatalog()
+				}
+				a.PluginsSignals().BumpCatalog()
+				a.PanelSignals().BumpFrame()
+				return nil
+			},
+		},
+		{
+			ID:          panelwebpreview.PluginID,
+			Name:        func(m locales.Messages) string { return m.PreviewWebPluginName() },
+			Description: func(m locales.Messages) string { return m.PreviewWebPluginDesc() },
+			Version:     "1.0.0",
+			Category:    stateplugins.CategoryWorkspace,
+			Icon:        icons.LayoutGrid,
+			CanDisable:  true,
+			HasSettings: false,
+			IsEnabled: func() bool {
+				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelwebpreview.PluginID, true) })
+			},
+			SetEnabled: func(enabled bool) error {
+				a.Prefs.SetPluginEnabled(panelwebpreview.PluginID, enabled)
+				a.SavePreferences()
+				if a.webPanelCtrl != nil {
+					a.webPanelCtrl.SetPreviewEnabled(enabled)
+				}
+				if a.webTools != nil {
+					a.webTools.SetPreviewEnabled(enabled)
+				}
+				if a.panelCtrl != nil {
+					a.panelCtrl.ReconcileCatalog()
+				}
+				a.PluginsSignals().BumpCatalog()
+				a.PanelSignals().BumpFrame()
+				return nil
+			},
+		},
 		{
 			ID:          setworktree.PluginID,
 			Name:        func(m locales.Messages) string { return m.WtPluginName() },
@@ -190,67 +281,32 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 				return nil
 			},
 		},
-	}
-}
-
-func (a *app) wireWebHost() {
-	s := &a.App
-	a.web = webops.New(webops.Deps{
-		App:                 s,
-		RT:                  a.RT,
-		PanelCtrl:           a.panelCtrl,
-		DataDir:             a.DataDir,
-		PluginRuntime:       a.pluginRT.Load,
-		MainWindow:          a.mainWin.Load,
-		HasAnyWindowFocused: a.hasAnyWindowFocused,
-		OpenExternalURL:     a.actions.DefaultOpenExternalURL,
-		OpenURL:             a.actions.OpenURL,
-		OpenSettings:        a.OpenSettings,
-		OpenPluginSlot:      a.actions.OpenPluginSlot,
-		OpenBrowserTab: func(scope statewf.PanelOwnerKey, background bool) (statewf.PanelTabRef, bool) {
-			kind := state.PanelTabKind(a.web.PanelSurfaceID("plume.browser", "browser-panel"))
-			return a.panelCtrl.Open(panelframe.OpenRequest{
-				Kind:       kind,
-				Scope:      scope,
-				Title:      locales.In("").BrowserPanelTitle(),
-				Icon:       icons.Globe,
-				Multiple:   true,
-				OpenPanel:  !background,
-				Background: background,
-			})
-		},
-		FocusBrowserTab: func(tabID int) bool {
-			return a.panelCtrl.RevealOrFocusTab(tabID)
-		},
-		PopoutPanelTab: func(tabID int) {
-			deskwin.PopoutPanelTab(s, &a.desktop.windows, tabID)
-		},
-		OpenBackgroundTab: func(kind state.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey) {
-			a.panelCtrl.Open(panelframe.OpenRequest{Kind: kind, Title: title, Icon: icon, Background: true, Scope: scope})
-		},
-		SendSessionMessage: func(v *state.SessionView, text string, deliver commands.Delivery) bool {
-			return a.turns.SendMessageToViewWithDelivery(v, false, text, nil, nil, deliver, false)
-		},
-		StopSession:        a.turns.StopSession,
-		ApplyComposerDraft: a.sessions.ApplyComposerDraft,
-		OpenSession:        a.sessions.OpenSession,
-		ResolveApproval: func(reqID string, approved, always bool) {
-			verdict := agent.VerdictDeny
-			if approved {
-				verdict = agent.VerdictAllowOnce
-				if always {
-					verdict = agent.VerdictAllowAlways
+		{
+			ID:          setsessioncards.PluginID,
+			Name:        func(m locales.Messages) string { return m.SessionCardsPluginName() },
+			Description: func(m locales.Messages) string { return m.SessionCardsPluginDesc() },
+			Version:     "1.0.0",
+			Category:    stateplugins.CategoryAppearance,
+			Icon:        icons.Sparkles,
+			CanDisable:  true,
+			HasSettings: true,
+			IsEnabled: func() bool {
+				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(setsessioncards.PluginID, true) })
+			},
+			SetEnabled: func(enabled bool) error {
+				a.Prefs.SetPluginEnabled(setsessioncards.PluginID, enabled)
+				a.SavePreferences()
+				if !enabled {
+					a.disableSessionCards()
+				} else {
+					a.enableSessionCards()
 				}
-			}
-			chattools.ResolveApprovalWithHost(s, &a.chat.tools, reqID, agent.ApprovalDecision{
-				Verdict: verdict,
-				Source:  agent.SourceHuman,
-			})
+				a.PluginsSignals().BumpCatalog()
+				a.SidebarSignals().BumpSessions()
+				return nil
+			},
 		},
-	})
-	a.panels.frame.OpenBrowserOmnibox = a.web.OpenBrowserOmnibox
-	a.panels.frame.FocusBrowserTab = a.web.FocusBrowserTabByID
-	a.panels.frame.OpenPreviewArtifact = a.web.OpenPreviewArtifact
+	}, a.nativeCollabBuiltinSpecs()...)
 }
 
 func (a *app) openCollabPanelTab(req collab.PanelOpenRequest) (statewf.PanelTabRef, bool) {
@@ -263,11 +319,10 @@ func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {
 	if a == nil || a.RT == nil {
 		return
 	}
+	if enabled && a.collab != nil {
+		a.collab.EnableModule(pluginID)
+	}
 	a.RT.PostUI(func() {
-		if pluginID == "plume.side-chat" {
-			modelID, _ := a.collab.SideChatDefaultModel()
-			a.Settings.SetSideChatSettings(modelID, enabled)
-		}
 		a.PluginsSignals().BumpCatalog()
 		a.PanelSignals().BumpFrame()
 		sb := a.SidebarSignals()
@@ -287,22 +342,39 @@ func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {
 func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 	cmds := a.actions.Commands()
 	return chatcomposer.PluginSlotsHost{
-		ComposerAboveSignature: func() string { return a.extUI.ComposerAboveSignature() },
-		BuildComposerAbove:     func(m locales.Messages, req stateplugins.ComposerAboveReq) { a.extUI.BuildComposerAbove(m, req) },
-		BuildComposerItems:     func(sessionID string) bool { return a.extUI.BuildComposerItems(sessionID) },
-		HasComposerHint:        func(sessionID string) bool { return a.extUI.HasComposerHint(sessionID) },
-		BuildComposerHint:      func(sessionID string) bool { return a.extUI.BuildComposerHint(sessionID) },
-		HasMentionProviders:    cmds.HasMentionProviders,
-		MentionRevision:        cmds.MentionRevision,
-		MentionItems:           cmds.MentionItems,
-		HasCommandProviders:    cmds.HasCommandProviders,
-		SlashCommands:          cmds.SlashCommands,
-		ExecuteSlashCommand:    cmds.ExecuteSlashCommand,
-		DollarCommands:         cmds.DollarCommands,
-		ExecuteDollarCommand:   cmds.ExecuteDollarCommand,
-		QueueActions: func(req stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
-			return a.extUI.QueueActions(req)
+		ComposerAboveSignature: func() string {
+			base := a.extUI.ComposerAboveSignature()
+			if a.collabSpawn != nil && a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID) {
+				return "spawn:1|" + base
+			}
+			return base
 		},
+		BuildComposerAbove: func(m locales.Messages, req stateplugins.ComposerAboveReq) {
+			if a.collabSpawn != nil && a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID) {
+				spawnbar.Build(spawnbar.Spec{ComposerAboveReq: req}, a.buildSpawnBarHost())
+			}
+			a.extUI.BuildComposerAbove(m, req)
+		},
+		BuildComposerItems:  func(sessionID string) bool { return a.extUI.BuildComposerItems(sessionID) },
+		HasComposerHint:     func(sessionID string) bool { return a.extUI.HasComposerHint(sessionID) },
+		BuildComposerHint:   func(sessionID string) bool { return a.extUI.BuildComposerHint(sessionID) },
+		HasMentionProviders: cmds.HasMentionProviders,
+		MentionRevision:     cmds.MentionRevision,
+		MentionItems:        cmds.MentionItems,
+		MentionAggregator:   a.mentionAgg,
+		HasCommandProviders: func() bool {
+			return (a.webTools != nil && a.webTools.BrowserEnabled()) ||
+				a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) ||
+				a.isNativeCollabModuleEnabled(subagent.ModuleID) ||
+				cmds.HasCommandProviders()
+		},
+		SlashCommands: func(sessionID string, m locales.Messages) []commands.Entry {
+			return a.mergedSlashCommands(sessionID, m)
+		},
+		ExecuteSlashCommand:  a.executeMergedSlashCommand,
+		DollarCommands:       cmds.DollarCommands,
+		ExecuteDollarCommand: cmds.ExecuteDollarCommand,
+		QueueActions:         a.nativeCollabQueueActions,
 	}
 }
 
@@ -322,12 +394,24 @@ func (a *app) chatTranscriptPluginSlots() chattranscript.PluginSlotsHost {
 	}
 }
 
-// pageCopy 供复制回答与导出会话取出已展示网页的文字和截图。
-func (a *app) pageCopy(sessionID string, details json.RawMessage) (string, []byte, bool) {
-	if a.web == nil {
+// pageCopy 供复制回答与导出会话取出已展示网页的标题、文字和截图；不是网页或没有展示过时返回假。
+func (a *app) pageCopy(_ string, details json.RawMessage) (string, []byte, bool) {
+	page, ok := webpage.PublishedPage(details)
+	if !ok {
 		return "", nil, false
 	}
-	return a.web.PageCopy(context.Background(), sessionID, details)
+	parts := []string{"**" + cmp.Or(page.Title, locales.PreviewWebPanelTitle()) + "**"}
+	if a.webPanelCtrl != nil {
+		if snap, found := a.webPanelCtrl.PreviewGet(page.SnapshotID); found && snap.Text != "" {
+			parts = append(parts, snap.Text)
+		}
+	}
+	var png []byte
+	// 截图取不到时仍保留文字，不让整次复制或导出失败。
+	if path, _, err := llm.ResolveMediaBlobPath(llm.MediaRoot(a.DataDir), page.ScreenshotRef); err == nil {
+		png, _ = os.ReadFile(path)
+	}
+	return strings.Join(parts, "\n\n"), png, true
 }
 
 func (a *app) desktopOverlaysPluginSlots() deskoverlays.PluginSlotsHost {
@@ -337,7 +421,14 @@ func (a *app) desktopOverlaysPluginSlots() deskoverlays.PluginSlotsHost {
 		EnvironmentSections: func(req stateplugins.EnvironmentSectionReq, m locales.Messages) []environment.SectionSnapshot {
 			return a.extUI.EnvironmentSections(req, m)
 		},
-		CmdKEntries: a.actions.MergedCmdKEntries,
+		CmdKEntries: func(sessionID string) []stateplugins.PluginCmdKEntry {
+			native := a.nativeCollabCmdKEntries(sessionID)
+			ext := a.actions.MergedCmdKEntries(sessionID)
+			if len(native) == 0 {
+				return ext
+			}
+			return append(native, ext...)
+		},
 		UninstalledMarketCmdKEntries: func(m locales.Messages) []stateplugins.PluginCmdKEntry {
 			return turnhost.UninstalledMarketCmdKEntries(&a.App, &a.turnHost, m)
 		},
@@ -361,7 +452,7 @@ func (a *app) desktopWindowsPluginSlots() deskwin.PluginSlotsHost {
 			a.extUI.BuildPanelTabOverlayForWindow(winID)
 		},
 		BuildSessionToolbar:       func(sessionID string) bool { return a.extUI.BuildSessionToolbar(sessionID) },
-		ExecutePluginSlashCommand: a.actions.Commands().ExecuteSlashCommand,
+		ExecutePluginSlashCommand: a.executeMergedSlashCommand,
 	}
 }
 
@@ -396,11 +487,13 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 		BuildPluginPanelOverlays: func() { a.extUI.BuildPanelTabOverlayForWindow(state.MainWindowID) },
 		PanelConsumesEscape:      func(tabID int, kind string) bool { return a.extUI.PanelConsumesEscape(tabID, kind) },
 		CleanupPanelTab: func(tabID int, kind string) {
-			if kind == prefs.CanonicalPanelKindSubagents {
-				turnhost.CleanupSubagentPanelTab(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID)
+			if a.webPanelCtrl != nil && kind == string(state.PanelBrowser) {
+				a.webPanelCtrl.CleanupPanelTab(tabID, state.PanelBrowser)
+				return
 			}
-			if a.web != nil {
-				a.web.CleanupPanelTab(tabID, kind)
+			if kind == string(state.PanelSubagents) {
+				turnhost.CleanupSubagentPanelTab(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID)
+				return
 			}
 			if a.extUI != nil {
 				a.extUI.CleanupPanelTab(tabID, kind)
@@ -416,19 +509,18 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 
 func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 	return &setdialog.PluginSlotsHost{
-		Catalog:    a.actions.PluginCatalog,
-		SetEnabled: a.actions.SetPluginEnabled,
-		IsEnabled:  a.actions.IsPluginEnabled,
+		Catalog:        a.actions.PluginCatalog,
+		SetEnabled:     a.actions.SetPluginEnabled,
+		SetToolsPinned: a.actions.SetPluginToolsPinned,
+		IsEnabled:      a.actions.IsPluginEnabled,
 		HasSettings: func(pluginID string) bool {
 			return a.actions.HasNativeBuiltinSettings(pluginID) || (a.extUI != nil && a.extUI.HasPluginSettings(pluginID))
 		},
-		IsHTMLSettings:         func(pluginID string) bool { return a.extUI != nil && a.extUI.HasHTMLSettingsSlot(pluginID) },
-		HasChildOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsChildOverlay(pluginID) },
-		HasModalOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsModalOpen(pluginID) },
-		BuildSettings:          func(pluginID string) { a.extUI.BuildPluginSettingsBody(pluginID) },
-		BuildGeneralSettings:   func() { a.extUI.BuildGeneralSettingsRows() },
-		RefreshGeneralSettings: func() { a.extUI.RefreshGeneralSettings() },
-		SettingsNavEntries:     func(m locales.Messages) []stateplugins.SettingsNavEntry { return a.extUI.SettingsNavEntries(m) },
+		IsHTMLSettings:     func(pluginID string) bool { return a.extUI != nil && a.extUI.HasHTMLSettingsSlot(pluginID) },
+		HasChildOverlay:    func(pluginID string) bool { return a.extUI.HasSettingsChildOverlay(pluginID) },
+		HasModalOverlay:    func(pluginID string) bool { return a.extUI.HasSettingsModalOpen(pluginID) },
+		BuildSettings:      func(pluginID string) { a.extUI.BuildPluginSettingsBody(pluginID) },
+		SettingsNavEntries: func(m locales.Messages) []stateplugins.SettingsNavEntry { return a.extUI.SettingsNavEntries(m) },
 	}
 }
 

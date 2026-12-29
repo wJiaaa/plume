@@ -63,6 +63,7 @@ type ExternalUIAdapter struct {
 	// 仅在 UI 主线程（含 PostUI 回调）读写，用于去重同标签在途关页探测并丢弃已关页或换窗的过期结果。
 	closeCheckSeq     uint64
 	pendingCloseCheck map[closeCheckKey]pendingCloseCheckEntry
+	pendingPageFocus  map[string]string
 	nativeSlots       *nativeslots.Controller
 	homeBackdrop      nativeslots.HomeBackdropCompiler
 	tsxHost           *tsxhost.Controller
@@ -206,60 +207,13 @@ func (a *ExternalUIAdapter) HasRailPage(pageID string) bool {
 	return ok
 }
 
-// PluginRailPage 返回插件 pluginID 声明的首个独立主舞台页 ID；插件未启用或没有独立页时返回空串。
-func (a *ExternalUIAdapter) PluginRailPage(pluginID string) string {
-	prefix := externalSlotKey(strings.TrimSpace(pluginID), "")
-	if a == nil || strings.TrimSpace(pluginID) == "" {
-		return ""
-	}
-	snap := a.catalogSnapshot()
-	if snap == nil {
-		return ""
-	}
-	for _, page := range snap.railPages {
-		if strings.HasPrefix(page.ID, prefix) {
-			return page.ID
-		}
-	}
-	return ""
-}
-
-// IsNativeRailPage 报告目标独立主舞台页是否由内置原生视图承载（非外置 WKWebView OpHole）。
+// IsNativeRailPage 报告目标独立主舞台页是否由原生 TSX 视图承载（非外置 WKWebView OpHole）。
 func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
-	if a == nil || a.cfg.Manager == nil {
+	if a == nil {
 		return false
 	}
 	e, ok := a.findSlot(pluginapi.UISlotPage, strings.TrimSpace(pageID))
-	if !ok {
-		return false
-	}
-	if e.Slot.Presentation == pluginapi.PresentationTSX {
-		return true
-	}
-	_, hasNative := a.cfg.Manager.LookupNativeView(e)
-	return hasNative
-}
-
-// BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 tsx/html 视图。
-func (a *ExternalUIAdapter) BuildRailPage(pageID string, width, height float32) {
-	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
-		winID := a.resolveWindowID("", false)
-		nvCtx := a.nativeViewCtxFromEntry(e, pageID, "", "", nil, width, height)
-		nvCtx.WindowID = winID
-		nvCtx.Shown = true
-		if a.mountNativeView(e, nvCtx) {
-			return
-		}
-		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), winID, false, json.RawMessage(`{"shown":true}`), true) {
-			return
-		}
-		if strings.TrimSpace(e.Origin) == "builtin" {
-			return
-		}
-		desc := descriptorFromEntry(e, pageID, uischema.SlotPage, "")
-		desc.WindowID = winID
-		a.mountPane("ext-rail-page-"+pageID, desc, width, height)
-	}
+	return ok && e.Slot.Presentation == pluginapi.PresentationTSX
 }
 
 // PanelSpecs 直接返回预编译只读的外部插件 panel 槽位清单（按 m 匹配内置面板双语标题），无声明时返回 nil；调用方不得修改返回切片。
@@ -339,13 +293,14 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 	}
 	if clearedAll {
 		a.onNativePluginDisabled(pluginID)
+		a.clearPendingPageFocusForPlugin(pluginID)
 	}
 	a.bumpModalRev()
 	a.InvalidateCatalogCache()
 	return clearedAll
 }
 
-// BuildPanelBody 渲染右侧面板或独立副窗中的插件标签页内容：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
+// BuildPanelBody 渲染右侧面板或独立副窗中的外部插件标签页内容（按契约挂载 tsx/html 视图）。
 func (a *ExternalUIAdapter) BuildPanelBody(req stateplugins.PanelBodyReq) {
 	if e, ok := a.findSlot(pluginapi.UISlotPanel, req.Kind); ok && req.Shown {
 		sid := panelSurfaceID(req.Kind, req.TabID, e.Slot.MultiInstance)
@@ -367,19 +322,7 @@ func (a *ExternalUIAdapter) BuildPanelBody(req stateplugins.PanelBodyReq) {
 				initCtx = raw
 			}
 		}
-		nvCtx := a.nativeViewCtxFromEntry(e, sid, sessID, "", initCtx, req.PanelW, req.PanelH)
-		nvCtx.OwnerSessionID = strings.TrimSpace(req.OwnerSessionID)
-		nvCtx.TabID = req.TabID
-		nvCtx.Shown = req.Shown
-		nvCtx.Popout = req.Popout
-		nvCtx.WindowID = winID
-		if a.mountNativeView(e, nvCtx) {
-			return
-		}
 		if a.mountTSXSlot(e, sid, uischema.SlotPanel, sessID, winID, req.Popout, initCtx, true) {
-			return
-		}
-		if strings.TrimSpace(e.Origin) == "builtin" {
 			return
 		}
 		desc := descriptorFromEntry(e, sid, uischema.SlotPanel, sessID)
@@ -395,7 +338,7 @@ func (a *ExternalUIAdapter) CleanupPanelTab(tabID int, kind string) {
 	a.cleanupPanelTab(tabID, kind)
 }
 
-// SyncPanelMountSeq 将外部插件面板对应的原生视图窗口归属与 MountSeq 推进至至少 mountSeq，返回插件 ID、SurfaceID 与同步后世代号。
+// SyncPanelMountSeq 在外部插件面板跨窗停靠/弹出时清理旧窗口关闭确认态，返回插件 ID、SurfaceID 与最新序号。
 func (a *ExternalUIAdapter) SyncPanelMountSeq(tabID int, kind, windowID string, mountSeq uint64) (pluginID, surfaceID string, synced uint64, ok bool) {
 	if a == nil || a.cfg.Manager == nil || !strings.HasPrefix(kind, externalSlotPrefix) {
 		return "", "", 0, false
@@ -406,7 +349,7 @@ func (a *ExternalUIAdapter) SyncPanelMountSeq(tabID int, kind, windowID string, 
 	}
 	a.clearStaleCloseStateForWindow(tabID, kind, normalizeModalWindowID(windowID))
 	sid := panelSurfaceID(kind, tabID, e.Slot.MultiInstance)
-	return e.PluginID, sid, a.cfg.Manager.SyncNativeViewMountSeq(sid, windowID, mountSeq), true
+	return e.PluginID, sid, mountSeq, true
 }
 
 func (a *ExternalUIAdapter) closePromptForWindow(windowID string) *panelClosePrompt {
@@ -554,23 +497,50 @@ func (a *ExternalUIAdapter) surfaceSnapshot() *slotSurfaceCache {
 	return next
 }
 
-func (a *ExternalUIAdapter) nativeViewCtxFromEntry(
-	e ExternalSlotEntry, surfaceID, sessionID, paneID string, initCtx json.RawMessage,
-	width, height float32,
-) NativeViewContext {
-	return NativeViewContext{
-		PluginID:       e.PluginID,
-		DisplayName:    e.DisplayName,
-		Generation:     e.Generation,
-		SlotID:         e.Slot.ID,
-		SurfaceID:      surfaceID,
-		Slot:           e.Slot.Kind,
-		SessionID:      sessionID,
-		PaneID:         paneID,
-		InitialContext: initCtx,
-		Width:          width,
-		Height:         height,
+func (a *ExternalUIAdapter) slotsByKind(kind pluginapi.UISlotKind, pluginID string) []ExternalSlotEntry {
+	snap := a.catalogSnapshot()
+	if snap == nil {
+		return nil
 	}
+	if pluginID == "" {
+		return snap.byKind[kind]
+	}
+	return snap.byKindPlugin[kind][pluginID]
+}
+
+func (a *ExternalUIAdapter) findSlot(kind pluginapi.UISlotKind, key string) (ExternalSlotEntry, bool) {
+	if snap := a.catalogSnapshot(); snap != nil {
+		if e, ok := snap.byKey[kind][key]; ok {
+			return e, true
+		}
+	}
+	return ExternalSlotEntry{}, false
+}
+
+func (a *ExternalUIAdapter) matchToolCard(toolName string) (ExternalSlotEntry, bool) {
+	if toolName = strings.TrimSpace(toolName); toolName != "" {
+		if snap := a.catalogSnapshot(); snap != nil {
+			if e, ok := snap.toolIndex[toolName]; ok {
+				return e, true
+			}
+			if lower := strings.ToLower(toolName); lower != toolName {
+				if e, ok := snap.toolIndex[lower]; ok {
+					return e, true
+				}
+			}
+			if pid, local, hasSlash := strings.Cut(toolName, "/"); hasSlash && pid != "" && local != "" {
+				if e, ok := snap.toolIndex[local]; ok && e.PluginID == pid {
+					return e, true
+				}
+				if lowerLocal := strings.ToLower(local); lowerLocal != local {
+					if e, ok := snap.toolIndex[lowerLocal]; ok && e.PluginID == pid {
+						return e, true
+					}
+				}
+			}
+		}
+	}
+	return ExternalSlotEntry{}, false
 }
 
 func (a *ExternalUIAdapter) nativeSurfacesBySlot(slot uischema.SlotKind, pluginID string) (out []pluginsurface.Surface) {

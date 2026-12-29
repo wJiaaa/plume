@@ -20,7 +20,6 @@ func mergePluginStartPaneItems(
 	a *state.App,
 	sections []SectionSnapshot,
 	sid, cwd, scratchRoot string,
-	hasLiveBrowserLinks bool,
 	cb CollectCallbacks,
 ) []SectionSnapshot {
 	entries := collectStartPaneEntries(a, sid, cb)
@@ -42,7 +41,7 @@ func mergePluginStartPaneItems(
 		if !ok {
 			continue
 		}
-		if isDuplicateMergedStartPaneEntry(entry, secID, sid, subSeen, sideSeen, hasHostSideItems, hasLiveBrowserLinks) {
+		if isDuplicateMergedStartPaneEntry(entry, secID, sid, subSeen, sideSeen, hasHostSideItems) {
 			continue
 		}
 		item := buildPluginStartPaneSectionItem(a, entry, secID, sid, cwd, scratchRoot, cb)
@@ -94,14 +93,9 @@ func isDuplicateMergedStartPaneEntry(
 	secID SectionID,
 	currentSID string,
 	subSeen, sideSeen map[string]struct{},
-	hasHostSideItems, hasLiveBrowserLinks bool,
+	hasHostSideItems bool,
 ) bool {
 	switch secID {
-	case SectionLinks:
-		// 宿主已直连 BrowserManager 采集实时浏览器标签时，跳过内置插件粗粒度汇总卡，避免关闭标签后计数滞后或点击误开空窗。
-		if hasLiveBrowserLinks && entry.Owner == "plume.browser" && strings.HasPrefix(strings.TrimSpace(entry.ID), "browser-links-") {
-			return true
-		}
 	case SectionSubagents:
 		cands := subagentEntryDedupTokens(entry, currentSID)
 		for _, tok := range cands {
@@ -113,9 +107,12 @@ func isDuplicateMergedStartPaneEntry(
 			subSeen[tok] = struct{}{}
 		}
 	case SectionSideQuestions:
-		// 宿主已从会话索引展开全部 side-chat 子会话时，跳过内置插件的汇总占位卡防止重复。
-		if hasHostSideItems && entry.Owner == "plume.side-chat" && strings.TrimSpace(entry.ID) == "side-chat-start" {
-			return true
+		// 宿主已从会话索引展开具体侧聊子会话时，跳过仅指向父会话的汇总占位卡防止重复。
+		if hasHostSideItems {
+			tsid := strings.TrimSpace(entry.TargetSessionID)
+			if tsid == "" || tsid == strings.TrimSpace(currentSID) {
+				return true
+			}
 		}
 		cands := sideChatEntryDedupTokens(entry, currentSID)
 		for _, tok := range cands {

@@ -401,11 +401,11 @@ func CommandWritesDataDir(command string, scope workspace.Scope) bool {
 	return false
 }
 
-// CommandWritesProjectPlumeConfig 判断命令行是否明确写入、删除或重命名任意 .plume/config.json 或 .plume 目录。
-// 该检查不豁免 ScratchDirs，防止模型借临时目录或拍档目录篡改项目上限配置。
+// CommandWritesProjectPlumeConfig 判断命令行是否明确写入、删除或重命名任意 .plume/config.json、.plume/skills/* 或 .plume 目录。
+// 该检查不豁免 ScratchDirs，防止模型借临时目录或插件数据目录篡改项目上限配置或写穿技能目录。
 func CommandWritesProjectPlumeConfig(command string, scope workspace.Scope) bool {
 	for _, abs := range CommandWriteTargets(command, scope.CWD) {
-		if workspace.IsProjectPlumeConfigPath(abs) {
+		if workspace.IsPlumeProtectedConfigOrSkillsPath(abs) {
 			return true
 		}
 	}
@@ -456,7 +456,8 @@ func commandMutatesPlumeDir(command, cwd string) bool {
 	return false
 }
 
-// tokenTouchesProjectPlumeConfig 扫描词元中是否引用了任意 .plume/config.json 路径（含引号/括号粘连写法），先于 ScratchDirs 拦截。
+// tokenTouchesProjectPlumeConfig 扫描词元中是否引用了任意 .plume/config.json 或 .plume/skills/* 路径
+// （含引号/括号粘连写法），先于 ScratchDirs 拦截。
 func tokenTouchesProjectPlumeConfig(tok, homeDir, baseDir string) bool {
 	if strings.TrimSpace(tok) == "" {
 		return false
@@ -472,23 +473,31 @@ func tokenTouchesProjectPlumeConfig(tok, homeDir, baseDir string) bool {
 	}
 	slashTok := filepath.ToSlash(expanded)
 	lowTok := strings.ToLower(slashTok)
-	const needle = ".plume/config.json"
+	if matchPlumeProtectedNeedle(lowTok, ".plume/config.json", false) ||
+		matchPlumeProtectedNeedle(lowTok, ".plume/skills", true) {
+		return true
+	}
+	abs := workspace.ExpandAndAbs(baseDir, expandShellHomePrefix(tok, homeDir))
+	return workspace.IsPlumeProtectedConfigOrSkillsPath(abs)
+}
+
+func matchPlumeProtectedNeedle(lowTok, needle string, allowChildSlash bool) bool {
 	for offset := 0; offset < len(lowTok); {
 		rel := strings.Index(lowTok[offset:], needle)
 		if rel < 0 {
-			break
+			return false
 		}
 		idx := offset + rel
 		after := idx + len(needle)
 		validBefore := idx == 0 || lowTok[idx-1] == '/' || isPathSegmentBoundary(lowTok[idx-1])
-		validAfter := after == len(lowTok) || isPathSegmentBoundary(lowTok[after])
+		validAfter := after == len(lowTok) || isPathSegmentBoundary(lowTok[after]) ||
+			(allowChildSlash && lowTok[after] == '/')
 		if validBefore && validAfter {
 			return true
 		}
 		offset = after
 	}
-	abs := workspace.ExpandAndAbs(baseDir, expandShellHomePrefix(tok, homeDir))
-	return workspace.IsProjectPlumeConfigPath(abs)
+	return false
 }
 
 func extractTargetDirOption(opt string, args []string, idx int) (string, bool) {

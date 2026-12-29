@@ -15,6 +15,7 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/shell/pluginops/capabilities"
+	collabsessions "plume/internal/app/shell/turnctl/collab/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
@@ -22,7 +23,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
-	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -45,7 +45,7 @@ func setupPlan07AcceptanceHarness(t *testing.T) (*harness, *pluginruntime.Runtim
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugins failed: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins failed: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {
@@ -55,15 +55,9 @@ func setupPlan07AcceptanceHarness(t *testing.T) (*harness, *pluginruntime.Runtim
 
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
-	h.applyUntil("Plan 07 纯契约插件 plume.sessions 就绪", func() bool {
-		ready := map[string]bool{}
-		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.Phase == "ready" {
-				ready[e.ID] = true
-			}
-		}
-		return ready[collabsessions.PluginID]
-	})
+	if h.app.collabSessions == nil || !h.app.collabSessions.Enabled() {
+		t.Fatal("原生会话互通模块 plume.sessions 应立即可用")
+	}
 	h.settle()
 	return h, pluginRT
 }
@@ -71,14 +65,14 @@ func setupPlan07AcceptanceHarness(t *testing.T) (*harness, *pluginruntime.Runtim
 func runAgentToolWithHarness(
 	t *testing.T,
 	h *harness,
-	pluginRT *pluginruntime.Runtime,
+	_ *pluginruntime.Runtime,
 	toolName string,
 	tc *agent.ToolContext,
 	input json.RawMessage,
 ) agent.ToolOutput {
 	t.Helper()
 	reg := h.app.RT.Agent.Registry()
-	filter := pluginRT.ToolFilter()
+	filter := h.app.RT.Agent.SessionToolFilter()
 	tool, ok := reg.LookupFor(tc.SessionID, toolName, filter)
 	if !ok {
 		t.Fatalf("agent.Registry 未对会话 %q 暴露工具 %q", tc.SessionID, toolName)
@@ -296,7 +290,7 @@ func TestSessionsSendMessageReceiptLiveUpdateJumpAndIsolation(t *testing.T) {
 		"to":      outsider.ID,
 		"message": "跨项目越权探测",
 	})
-	crossOut := runAgentToolWithHarness(t, h, pluginRT, "plume.sessions/send_message", &agent.ToolContext{
+	crossOut := runAgentToolWithHarness(t, h, pluginRT, collabsessions.ToolSendMessage, &agent.ToolContext{
 		SessionID:  peerA.ID,
 		CallID:     "call-send-cross-1",
 		IsTopLevel: true,
@@ -311,7 +305,7 @@ func TestSessionsSendMessageReceiptLiveUpdateJumpAndIsolation(t *testing.T) {
 		"to":      peerB.ID,
 		"message": "请核对接口契约字段",
 	})
-	sendOut := runAgentToolWithHarness(t, h, pluginRT, "plume.sessions/send_message", &agent.ToolContext{
+	sendOut := runAgentToolWithHarness(t, h, pluginRT, collabsessions.ToolSendMessage, &agent.ToolContext{
 		SessionID:  peerA.ID,
 		CallID:     "call-send-peer-1",
 		IsTopLevel: true,

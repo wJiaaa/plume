@@ -295,14 +295,14 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	}
 
 	const demoID = "plume.side-chat"
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              demoID,
 			Version:         "1.0.0",
 			DisplayName:     "市场开关演示插件",
 			Description:     "验证插件市场详情页启停开关接线与状态同步",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 		},
@@ -311,7 +311,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin failed: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin failed: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {

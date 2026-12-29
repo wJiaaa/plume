@@ -153,10 +153,9 @@ func TestV2ConstantsAndSignatureDomain(t *testing.T) {
 	if ManifestVersion != 2 || ProtocolVersion != 2 {
 		t.Fatalf("expected v2 versions, got manifest=%d protocol=%d", ManifestVersion, ProtocolVersion)
 	}
-	if V2_13Range != (VersionRange{Major: 2, MinMinor: 13, MaxMinor: 13}) ||
-		V2_14Range != (VersionRange{Major: 2, MinMinor: 14, MaxMinor: 14}) ||
-		HostAPIRange != (VersionRange{Major: 2, MinMinor: 13, MaxMinor: 14}) {
-		t.Fatalf("unexpected ranges: V2_13Range=%+v V2_14Range=%+v HostAPIRange=%+v", V2_13Range, V2_14Range, HostAPIRange)
+	if V2_15Range != (VersionRange{Major: 2, MinMinor: 15, MaxMinor: 15}) ||
+		HostAPIRange != V2_15Range {
+		t.Fatalf("unexpected v2.15 range: V2_15Range=%+v HostAPIRange=%+v", V2_15Range, HostAPIRange)
 	}
 	if MaxCallbacksPerManifest != 16 {
 		t.Fatalf("unexpected MaxCallbacksPerManifest: %d", MaxCallbacksPerManifest)
@@ -309,7 +308,7 @@ func TestManifestReservedNamespaceAndDuplicateTools(t *testing.T) {
 		ID:              "com.example.echo",
 		Version:         "2.0.0",
 		DisplayName:     "Echo Tool",
-		API:             V2_13Range,
+		API:             V2_15Range,
 		Runtime:         RuntimeNativeBin,
 		Artifacts: map[string]Artifact{
 			"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: validSHA, Size: 128},
@@ -339,22 +338,19 @@ func TestNegotiateV2(t *testing.T) {
 	if err != nil || got != (Version{Major: 2, Minor: 3}) {
 		t.Fatalf("expected 2.3, got %v err=%v", got, err)
 	}
-	if v, err := Negotiate(HostAPIRange, V2_13Range); err != nil || v.String() != "2.13" {
-		t.Fatalf("expected 2.13, got %v err=%v", v, err)
-	}
-	if v, err := Negotiate(HostAPIRange, V2_14Range); err != nil || v.String() != "2.14" {
-		t.Fatalf("expected 2.14, got %v err=%v", v, err)
+	if v, err := Negotiate(HostAPIRange, V2_15Range); err != nil || v.String() != "2.15" {
+		t.Fatalf("expected 2.15, got %v err=%v", v, err)
 	}
 	for _, tc := range []struct {
 		name       string
 		host, peer VersionRange
 	}{
-		{"v1_peer_rejected", V2_13Range, VersionRange{1, 0, 0}},
-		{"v1_host_rejected", VersionRange{1, 0, 1}, V2_13Range},
-		{"major_3_rejected", V2_13Range, VersionRange{3, 0, 0}},
-		{"legacy_v2_0_to_2_12_rejected", HostAPIRange, VersionRange{2, 0, 12}},
-		{"legacy_v2_12_only_rejected", HostAPIRange, VersionRange{2, 12, 12}},
-		{"future_v2_15_only_rejected", HostAPIRange, VersionRange{2, 15, 15}},
+		{"v1_peer_rejected", V2_15Range, VersionRange{1, 0, 0}},
+		{"v1_host_rejected", VersionRange{1, 0, 1}, V2_15Range},
+		{"major_3_rejected", V2_15Range, VersionRange{3, 0, 0}},
+		{"legacy_v2_0_to_2_14_rejected", HostAPIRange, VersionRange{2, 0, 14}},
+		{"legacy_v2_14_only_rejected", HostAPIRange, VersionRange{2, 14, 14}},
+		{"future_v2_16_only_rejected", HostAPIRange, VersionRange{2, 16, 16}},
 		{"disjoint_minor", VersionRange{2, 0, 1}, VersionRange{2, 2, 3}},
 		{"invalid_host_range", VersionRange{2, 3, 2}, VersionRange{2, 0, 5}},
 		{"zero_major", VersionRange{0, 0, 0}, VersionRange{0, 0, 0}},

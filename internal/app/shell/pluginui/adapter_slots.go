@@ -1,5 +1,5 @@
 // adapter_slots.go 实现 ExternalUIAdapter 面向各业务域窄 Host 槽位契约的预编译索引查询与渲染：
-// 覆盖面板元数据、关闭守卫、外链打开、开始页目标导航、工具卡片、划选/排队与 Cmd+K 动作，
+// 覆盖面板元数据、关闭守卫、外链打开、通用 session:// 归属深链聚焦、开始页目标导航、工具卡片、划选与 Cmd+K 动作，
 // 并将静态槽位点击统一路由至 ui.rpc "slot.invoke"。
 package pluginui
 
@@ -15,6 +15,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/tsxhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -53,10 +54,9 @@ func (a *ExternalUIAdapter) InterceptClosePanelTabInWindow(tabID int, kind, wind
 		return false
 	}
 	sid := panelSurfaceID(kind, tabID, e.Slot.MultiInstance)
-	instPluginID, _, _, _, active := a.cfg.Manager.ActiveSurfaceIdentity(sid)
+	instPluginID, _, _, active := a.cfg.Manager.ActiveSurfaceIdentity(sid)
 	useActiveSurface := active && instPluginID == e.PluginID
-	useStaticBuiltin := !active && strings.TrimSpace(e.Origin) == "builtin" && a.cfg.Manager.activePluginGeneration(e.PluginID) != ""
-	if !useActiveSurface && !useStaticBuiltin {
+	if !useActiveSurface {
 		return false
 	}
 	ownerWinID := strings.TrimSpace(windowID)
@@ -269,7 +269,7 @@ func (a *ExternalUIAdapter) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return a.HasToolCard(req.ToolName)
 }
 
-// BuildToolCard 渲染插件自定义工具调用卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
+// BuildToolCard 渲染外部插件自定义工具调用卡片（按契约挂载 tsx/html 视图）。
 func (a *ExternalUIAdapter) BuildToolCard(req stateplugins.ToolCardReq) {
 	e, ok := a.matchToolCard(req.ToolName)
 	if !ok {
@@ -281,48 +281,133 @@ func (a *ExternalUIAdapter) BuildToolCard(req stateplugins.ToolCardReq) {
 	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), firstNonEmptyStr(req.CallID, req.SessionID, "card"))
 	initCtx := buildToolCardContext(req)
 	winID := a.resolveWindowID(req.WindowID, req.Popout)
-	nvCtx := a.nativeViewCtxFromEntry(e, sid, req.SessionID, req.PaneID, initCtx, req.Width, 0)
-	nvCtx.Shown = true
-	nvCtx.Popout = req.Popout
-	nvCtx.WindowID = winID
-	if a.mountNativeView(e, nvCtx) {
-		return
-	}
 	a.mountExternalCardSlot(externalSlotMountReq{
 		entry: e, surfaceID: sid, uiSlot: uischema.SlotToolCard, sessionID: req.SessionID,
 		popout: req.Popout, windowID: winID, newWV: req.NewWebView, initCtx: initCtx,
-		width: 0, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
+		width: req.Width, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
 	})
 }
 
-// HasDeliveryRow 以 O(1) 预编译快照标志报告是否有外部插件声明接管后台投递行。
-func (a *ExternalUIAdapter) HasDeliveryRow() bool {
+// OwnedSessionLinkPage 返回声明了 handlesOwnedSessionLinks 的插件独立页键（ext:<pluginID>:<slotID>）。
+func (a *ExternalUIAdapter) OwnedSessionLinkPage(ownerPluginID string) (string, bool) {
+	owner := strings.TrimSpace(ownerPluginID)
+	if a == nil || owner == "" {
+		return "", false
+	}
 	snap := a.catalogSnapshot()
-	return snap != nil && snap.hasDeliveryRow
+	if snap == nil {
+		return "", false
+	}
+	e, ok := snap.ownedSessionLinkPageByPlugin[owner]
+	if !ok {
+		return "", false
+	}
+	return externalSlotKey(e.PluginID, e.Slot.ID), true
 }
 
-// MatchDeliveryRow 报告是否有外部插件声明接管后台投递行。
-func (a *ExternalUIAdapter) MatchDeliveryRow(_ stateplugins.DeliveryRowReq) bool {
-	return a.HasDeliveryRow()
+// HandlesOwnedSessionLinks 报告指定归属插件当前是否已启用且声明接管其归属独立会话的 session:// 深链。
+func (a *ExternalUIAdapter) HandlesOwnedSessionLinks(ownerPluginID string) bool {
+	_, ok := a.OwnedSessionLinkPage(ownerPluginID)
+	return ok
 }
 
-// BuildDeliveryRow 渲染插件自定义后台投递卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
-func (a *ExternalUIAdapter) BuildDeliveryRow(req stateplugins.DeliveryRowReq) {
-	if entries := a.slotsByKind(pluginapi.UISlotAgentDelivery, ""); len(entries) > 0 {
-		e := entries[0]
-		sid := fmt.Sprintf("%s:%s:%d", externalSlotKey(e.PluginID, e.Slot.ID), req.SessionID, req.MessageSeq)
-		initCtx := buildDeliveryRowContext(req)
-		winID := a.resolveWindowID("", false)
-		nvCtx := a.nativeViewCtxFromEntry(e, sid, req.SessionID, req.PaneID, initCtx, req.Width, 0)
-		nvCtx.Shown = true
-		nvCtx.WindowID = winID
-		if a.mountNativeView(e, nvCtx) {
-			return
+// FocusRailPageSession 将目标独立会话 ID 以通用契约（host.focus_session 实时事件或初始上下文 focusSessionId）
+// 投递给声明了 handlesOwnedSessionLinks 的外部插件独立页（覆盖 TSX 与 HTML 渲染形态）。
+func (a *ExternalUIAdapter) FocusRailPageSession(pageID, sessionID string) bool {
+	pageID = strings.TrimSpace(pageID)
+	sid := strings.TrimSpace(sessionID)
+	if a == nil || pageID == "" || sid == "" {
+		return false
+	}
+	e, ok := a.findSlot(pluginapi.UISlotPage, pageID)
+	if !ok {
+		return false
+	}
+	dispatched := false
+	if a.cfg.Manager != nil {
+		if raw, err := marshalRaw(map[string]any{"focusSessionId": sid}); err == nil {
+			if instPluginID, instGen, mountSeq, active := a.cfg.Manager.ActiveSurfaceIdentity(pageID); active && instPluginID == e.PluginID && mountSeq > 0 {
+				evBody := pluginapi.UIPublishBody{
+					SurfaceID: pageID, MountSeq: mountSeq, Event: "host.focus_session", Payload: raw,
+				}
+				if a.cfg.Manager.DispatchTSXPublishEvent(e.PluginID, instGen, evBody) ||
+					a.cfg.Manager.DispatchHTMLPublishEvent(e.PluginID, instGen, evBody) {
+					dispatched = true
+				}
+			}
 		}
-		a.mountExternalCardSlot(externalSlotMountReq{
-			entry: e, surfaceID: sid, uiSlot: uischema.SlotAgentDelivery, sessionID: req.SessionID,
-			windowID: winID, initCtx: initCtx, width: req.Width, fallbackH: defaultCardHeight,
-		})
+	}
+	if dispatched {
+		delete(a.pendingPageFocus, pageID)
+		return true
+	}
+	if a.pendingPageFocus == nil {
+		a.pendingPageFocus = make(map[string]string)
+	}
+	a.pendingPageFocus[pageID] = sid
+	return true
+}
+
+func (a *ExternalUIAdapter) consumePendingPageFocus(pageID string) string {
+	if a == nil || len(a.pendingPageFocus) == 0 {
+		return ""
+	}
+	sid := strings.TrimSpace(a.pendingPageFocus[pageID])
+	delete(a.pendingPageFocus, pageID)
+	return sid
+}
+
+func (a *ExternalUIAdapter) buildRailPageInitialContext(pageID, focusSessionID string, includeShown bool) json.RawMessage {
+	sid := strings.TrimSpace(focusSessionID)
+	hosted := includeShown && a.HasTSXRailPageHeader(pageID)
+	if sid == "" && !hosted {
+		if includeShown {
+			return json.RawMessage(`{"shown":true}`)
+		}
+		return nil
+	}
+	obj := map[string]any{}
+	if sid != "" {
+		obj["focusSessionId"] = sid
+	}
+	if hosted {
+		obj["hostedHeader"] = true
+	}
+	if includeShown {
+		obj["shown"] = true
+	}
+	raw, _ := json.Marshal(obj)
+	return raw
+}
+
+func (a *ExternalUIAdapter) clearPendingPageFocusForPlugin(pluginID string) {
+	if a == nil || len(a.pendingPageFocus) == 0 {
+		return
+	}
+	prefix := externalSlotPrefix + strings.TrimSpace(pluginID) + ":"
+	for k := range a.pendingPageFocus {
+		if strings.HasPrefix(k, prefix) {
+			delete(a.pendingPageFocus, k)
+		}
+	}
+}
+
+// BuildRailPage 渲染目标外部插件独立主舞台页面（按契约挂载 tsx/html 视图），
+// 并自动将待聚焦的独立会话 ID（focusSessionId）注入初始上下文。
+func (a *ExternalUIAdapter) BuildRailPage(pageID string, width, height float32) {
+	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
+		winID := a.resolveWindowID("", false)
+		focusSID := a.consumePendingPageFocus(pageID)
+		if e.Slot.Presentation == pluginapi.PresentationTSX {
+			tsxCtx := a.buildRailPageInitialContext(pageID, focusSID, true)
+			if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), winID, false, tsxCtx, true) {
+				return
+			}
+		}
+		desc := descriptorFromEntry(e, pageID, uischema.SlotPage, "")
+		desc.WindowID = winID
+		desc.InitialContext = a.buildRailPageInitialContext(pageID, focusSID, false)
+		a.mountPane("ext-rail-page-"+pageID, desc, width, height)
 	}
 }
 
@@ -345,27 +430,6 @@ func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq
 			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Label: t, Tooltip: t, Icon: icons.ByName(entry.Slot.Icon),
 			OnClick: func() {
 				a.fireAction(entry, "quote", req.SessionID, payload)
-			},
-		})
-	}
-	return out
-}
-
-// QueueActions 返回外部插件声明的排队条扩展动作，点击经 ui.rpc "slot.invoke" 路由；子窗格阻断透传防止泄露。
-func (a *ExternalUIAdapter) QueueActions(req stateplugins.QueueActionReq) (out []stateplugins.QueueActionItem) {
-	if req.IsChild {
-		return nil
-	}
-	snap := a.catalogSnapshot()
-	if snap == nil || snap.queueSlotCount == 0 {
-		return nil
-	}
-	for _, e := range snap.byKind[pluginapi.UISlotQueueAction] {
-		entry := e
-		out = append(out, stateplugins.QueueActionItem{
-			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Label: firstNonEmptyStr(entry.Slot.Title, entry.Slot.ID), Icon: icons.ByName(entry.Slot.Icon),
-			OnClick: func() {
-				a.fireAction(entry, "queue", req.SessionID, map[string]any{"itemId": req.ItemID, "text": req.ItemText})
 			},
 		})
 	}
@@ -423,8 +487,6 @@ func isAllowedStaticSlotAction(kind pluginapi.UISlotKind, actionID string) bool 
 	switch kind {
 	case pluginapi.UISlotQuoteAction:
 		return aid == "quote"
-	case pluginapi.UISlotQueueAction:
-		return aid == "queue"
 	case pluginapi.UISlotSessionMenuItem:
 		return aid == "click" || aid == "cmdk"
 	case pluginapi.UISlotComposerItem, pluginapi.UISlotSessionToolbar:
@@ -445,19 +507,6 @@ func buildToolCardContext(req stateplugins.ToolCardReq) json.RawMessage {
 	}
 	if in := bytes.TrimSpace(req.Input); len(in) > 0 && json.Valid(in) {
 		obj["input"] = json.RawMessage(in)
-	}
-	if det := bytes.TrimSpace(req.Details); len(det) > 0 && json.Valid(det) {
-		obj["details"] = json.RawMessage(det)
-	}
-	raw, _ := json.Marshal(obj)
-	return raw
-}
-
-func buildDeliveryRowContext(req stateplugins.DeliveryRowReq) json.RawMessage {
-	obj := map[string]any{
-		"paneId": req.PaneID, "sessionId": req.SessionID, "messageSeq": req.MessageSeq, "deliveryKind": req.DeliveryKind,
-		"sourceSession": req.SourceSession, "targetSession": req.TargetSession, "toolCallId": req.ToolCallID,
-		"status": req.Status, "summary": req.Summary, "body": req.Body,
 	}
 	if det := bytes.TrimSpace(req.Details); len(det) > 0 && json.Valid(det) {
 		obj["details"] = json.RawMessage(det)
@@ -555,61 +604,25 @@ func (a *ExternalUIAdapter) RefreshWelcomeLine(_ context.Context, _ string) {
 	a.ensureNativeSlotsMounted(a.slotsByKind(pluginapi.UISlotWelcomeLine, ""), pluginapi.UISlotWelcomeLine)
 }
 
-// RefreshGeneralSettings 按 (surfaceID, generation) 去重异步触发声明了 general_settings 槽位的插件挂载。
-func (a *ExternalUIAdapter) RefreshGeneralSettings() {
-	if a == nil {
-		return
-	}
-	a.ensureNativeSlotsMounted(a.slotsByKind(pluginapi.UISlotGeneralSettings, ""), pluginapi.UISlotGeneralSettings)
-}
+// TSXRequestsOptions 等类型重导出外部 TSX 视图工作台原语、只读目录查询、面板作用域与页头栈配置，供主壳窄桥接接线使用。
+type (
+	TSXRequestsOptions        = tsxhost.RequestsOptions
+	TSXTurnToolsOptions       = tsxhost.TurnToolsOptions
+	TSXModelCatalogSnapshot   = tsxhost.ModelCatalogSnapshot
+	TSXMarkdownOptions        = tsxhost.MarkdownOptions
+	TSXHostModelInfo          = tsxhost.HostModelInfo
+	TSXHostProjectInfo        = tsxhost.HostProjectInfo
+	NativeTSXTerminalSpec     = tsxhost.NativeTerminalSpec
+	TSXPanelScopeSpec         = tsxhost.PanelScopeSpec
+	TSXPanelScopeProjectInput = tsxhost.PanelScopeProjectInput
+	TSXPanelScopeSessionInput = tsxhost.PanelScopeSessionInput
+	TSXPageHeaderStackSpec    = tsxhost.PageHeaderStackSpec
+)
 
-// BuildGeneralSettingsRows 渲染所有已启用插件嵌入「设置 › 常规」行为分组的 general_settings 原生行。
-func (a *ExternalUIAdapter) BuildGeneralSettingsRows() bool {
-	return a != nil && a.cfg.Surfaces != nil && a.cfg.Surfaces.BuildSlot(uischema.SlotGeneralSettings)
-}
-
-func (a *ExternalUIAdapter) slotsByKind(kind pluginapi.UISlotKind, pluginID string) []ExternalSlotEntry {
-	snap := a.catalogSnapshot()
-	if snap == nil {
-		return nil
-	}
-	if pluginID == "" {
-		return snap.byKind[kind]
-	}
-	return snap.byKindPlugin[kind][pluginID]
-}
-
-func (a *ExternalUIAdapter) findSlot(kind pluginapi.UISlotKind, key string) (ExternalSlotEntry, bool) {
-	if snap := a.catalogSnapshot(); snap != nil {
-		if e, ok := snap.byKey[kind][key]; ok {
-			return e, true
-		}
-	}
-	return ExternalSlotEntry{}, false
-}
-
-func (a *ExternalUIAdapter) matchToolCard(toolName string) (ExternalSlotEntry, bool) {
-	if toolName = strings.TrimSpace(toolName); toolName != "" {
-		if snap := a.catalogSnapshot(); snap != nil {
-			if e, ok := snap.toolIndex[toolName]; ok {
-				return e, true
-			}
-			if lower := strings.ToLower(toolName); lower != toolName {
-				if e, ok := snap.toolIndex[lower]; ok {
-					return e, true
-				}
-			}
-			if pid, local, hasSlash := strings.Cut(toolName, "/"); hasSlash && pid != "" && local != "" {
-				if e, ok := snap.toolIndex[local]; ok && e.PluginID == pid {
-					return e, true
-				}
-				if lowerLocal := strings.ToLower(local); lowerLocal != local {
-					if e, ok := snap.toolIndex[lowerLocal]; ok && e.PluginID == pid {
-						return e, true
-					}
-				}
-			}
-		}
-	}
-	return ExternalSlotEntry{}, false
-}
+// BuildTSXTerminalTheme、BuildNativeTSXTerminalView、ValidateTSXSelectedPaths 与 BuildTSXPageHeaderStack 重导出给主壳复用。
+var (
+	BuildTSXTerminalTheme      = tsxhost.BuildTerminalTheme
+	BuildNativeTSXTerminalView = tsxhost.BuildNativeTerminalView
+	ValidateTSXSelectedPaths   = tsxhost.ValidateSelectedPaths
+	BuildTSXPageHeaderStack    = tsxhost.BuildPageHeaderStack
+)

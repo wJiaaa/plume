@@ -160,64 +160,37 @@ func TestExternalUIAdapterTerminalLatestEnabledWinsAndFallback(t *testing.T) {
 }
 
 func TestExternalUIAdapterCleanupRequestCardAndDocumentViewer(t *testing.T) {
-	mgr, rt, _ := newTestHarness(t)
+	mgr, _, _ := newTestHarness(t)
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{Manager: mgr})
 
 	reqSID := "ext:com.acme.req:card:req-42"
-	nativeReqSID := "ext:com.acme.native:card:req-42"
-	otherNativeReqSID := "ext:com.acme.native:card:req-99"
+	otherReqSID := "ext:com.acme.req:card:req-99"
 	docSID := "ext:com.acme.doc:viewer:tab-7"
 	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
 		PluginID: "com.acme.req", Generation: "g1", SurfaceID: reqSID, SlotID: "card", Slot: uischema.SlotRequestCard, Entry: "ui/index.html",
 	}); err != nil {
 		t.Fatalf("mount request_card failed: %v", err)
 	}
-	nativeSeq, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
-		PluginID: "com.acme.native", Generation: "g1", SlotID: "card", SurfaceID: nativeReqSID,
-		Slot: pluginapi.UISlotRequestCard,
-	})
-	if !ok || nativeSeq == 0 {
-		t.Fatalf("mount native request_card failed: seq=%d ok=%v", nativeSeq, ok)
-	}
-	otherNativeSeq, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
-		PluginID: "com.acme.native", Generation: "g1", SlotID: "card", SurfaceID: otherNativeReqSID,
-		Slot: pluginapi.UISlotRequestCard,
-	})
-	if !ok || otherNativeSeq == 0 {
-		t.Fatalf("mount unrelated native request_card failed: seq=%d ok=%v", otherNativeSeq, ok)
+	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+		PluginID: "com.acme.req", Generation: "g1", SurfaceID: otherReqSID, SlotID: "card", Slot: uischema.SlotRequestCard, Entry: "ui/index.html",
+	}); err != nil {
+		t.Fatalf("mount unrelated request_card failed: %v", err)
 	}
 	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
 		PluginID: "com.acme.doc", Generation: "g1", SurfaceID: docSID, SlotID: "viewer", Slot: uischema.SlotDocumentViewer, Entry: "ui/index.html", DocumentPath: "/tmp/a.csv",
 	}); err != nil {
 		t.Fatalf("mount document_viewer failed: %v", err)
 	}
-	if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "com.acme.native", nativeReqSID); err != nil {
-		t.Fatalf("wait native request_card mount: %v", err)
-	}
 
 	adapter.CleanupRequestCard("req-42")
 	if _, ok := mgr.Instance(reqSID); ok {
 		t.Fatalf("expected HTML request_card %q unmounted by CleanupRequestCard", reqSID)
 	}
-	if mgr.NativeViewMountSeq(nativeReqSID) != 0 {
-		t.Fatalf("expected native request_card %q unmounted by CleanupRequestCard", nativeReqSID)
-	}
-	if mgr.NativeViewMountSeq(otherNativeReqSID) != otherNativeSeq {
-		t.Fatalf("CleanupRequestCard must not unmount unrelated native request_card %q", otherNativeReqSID)
+	if _, ok := mgr.Instance(otherReqSID); !ok {
+		t.Fatalf("CleanupRequestCard must not unmount unrelated request_card %q", otherReqSID)
 	}
 	if _, ok := mgr.Instance(docSID); !ok {
 		t.Fatalf("CleanupRequestCard must not unmount unrelated document_viewer %q", docSID)
-	}
-	rt.mu.Lock()
-	var foundNativeUnmount bool
-	for _, u := range rt.unmounts {
-		if u.SurfaceID == nativeReqSID && u.MountSeq == nativeSeq {
-			foundNativeUnmount = true
-		}
-	}
-	rt.mu.Unlock()
-	if !foundNativeUnmount {
-		t.Fatalf("CleanupRequestCard must send UnmountUI with exact (SurfaceID=%q, MountSeq=%d)", nativeReqSID, nativeSeq)
 	}
 
 	adapter.CleanupDocumentViewer("tab-7")
@@ -395,15 +368,15 @@ func TestRailMetersDeduplicatedAutoMountAndRemount(t *testing.T) {
 	}
 
 	// 插件重启清理挂载态后，下次读取 RailMeters 应自动重挂。
-	mgr.ClearNativeMounts("com.plumeai.acp", 0, 0)
+	mgr.ClearStoppedInstanceMounts("com.plumeai.acp", 0, 0)
 	_ = adapter.RailMeters()
 	select {
 	case req := <-rt.mountCh:
 		if req.Kind != pluginapi.UISlotRailMeter || req.SlotID != "acp-quota" || req.SurfaceID != "ext:com.plumeai.acp:acp-quota" {
-			t.Fatalf("unexpected remount request after ClearNativeMounts: %+v", req)
+			t.Fatalf("unexpected remount request after ClearStoppedInstanceMounts: %+v", req)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for rail_meter remount after ClearNativeMounts")
+		t.Fatal("timed out waiting for rail_meter remount after ClearStoppedInstanceMounts")
 	}
 }
 

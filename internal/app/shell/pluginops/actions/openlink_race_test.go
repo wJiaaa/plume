@@ -61,7 +61,7 @@ func serveUIRPCPluginStream(
 					PluginID:       pluginID,
 					PluginVersion:  version,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: 13},
+					Selected:       pluginapi.Version{Major: 2, Minor: 15},
 					Nonce:          req.Nonce,
 					Concurrency:    8,
 				}, nil)
@@ -105,7 +105,7 @@ func TestOpenURLDoesNotDeadlockWhenLinkOpenerCallsMainThread(t *testing.T) {
 		ID:              "plume.browser-link-probe",
 		DisplayName:     "Browser Link Probe",
 		Version:         "1.0.0",
-		API:             pluginapi.V2_13Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		UISlots: []pluginapi.UISlotDecl{{
@@ -128,11 +128,11 @@ func TestOpenURLDoesNotDeadlockWhenLinkOpenerCallsMainThread(t *testing.T) {
 		raw, _ := json.Marshal(map[string]any{"handled": true})
 		return pluginapi.UIRPCResponse{Result: raw}, nil
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest:  manifest,
 		RunStream: serveUIRPCPluginStream(manifest.ID, manifest.Version, onUIRPC),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

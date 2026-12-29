@@ -22,7 +22,7 @@ func TestVisibleCardsSyncCacheAndCatalogInvalidation(t *testing.T) {
 		ID:              "plume.card-cache-probe",
 		DisplayName:     "Card Cache Probe",
 		Version:         "1.0.0",
-		API:             pluginapi.V2_13Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		UISlots: []pluginapi.UISlotDecl{
@@ -30,11 +30,11 @@ func TestVisibleCardsSyncCacheAndCatalogInvalidation(t *testing.T) {
 			{Kind: pluginapi.UISlotCodeBlock, ID: "code-card", Title: "Code"},
 		},
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest:  manifest,
 		RunStream: serveSimplePluginStream(manifest.ID, manifest.Version, nil, nil, nil),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

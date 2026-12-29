@@ -192,6 +192,7 @@ type ComposerModel struct {
 	SupportsFastMode bool
 	SupportsImages   bool
 	SupportsTools    bool
+	ImageOutput      bool
 	Route            string
 	ManagedBy        string
 

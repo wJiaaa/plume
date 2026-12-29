@@ -58,7 +58,7 @@ func TestCaptureWorkspacePanelContextCoversAllPanelKindsStatesAndIsolation(t *te
 		},
 	}
 	draftPanelTabs := []turnhost.WorkspacePanelTabSnapshot{
-		{ID: 1, Kind: state.PanelTabKind(canonicalBrowserPanelKind), Active: true},
+		{ID: 1, Kind: state.PanelBrowser, Active: true},
 		{ID: 2, Kind: state.PanelPreview, PreviewPath: "internal/app/panel.go", PreviewMode: "code"},
 		{ID: 3, Kind: state.PanelFiles, FilesRoot: "/repo", FilesSelected: "/repo/main.go", FilesQuery: "panel"},
 		{ID: 4, Kind: state.PanelTerminal, Title: "zsh", TerminalCWD: "/repo", TerminalState: "running"},
@@ -136,7 +136,7 @@ func TestCaptureWorkspacePanelContextCoversAllPanelKindsStatesAndIsolation(t *te
 	panelOpen = true
 	panelMax = true
 	draftPanelTabs = nil
-	draftPopouts = []turnhost.WorkspacePanelTabSnapshot{{ID: 9, Kind: state.PanelTabKind(canonicalBrowserPanelKind)}}
+	draftPopouts = []turnhost.WorkspacePanelTabSnapshot{{ID: 9, Kind: state.PanelBrowser}}
 	snapMax := ctrl.captureWorkspacePanelContextOnUI(a, "")
 	if !strings.Contains(snapMax, "Right workspace side panel status: maximized") ||
 		!strings.Contains(snapMax, "[popout] browser (1 web tab(s)):") ||

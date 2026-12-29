@@ -132,12 +132,8 @@ func plumeMarkdownTheme(
 		codeInk = p.Ink
 	}
 	codeSurf := markdownstyle.ResolveCodeSurface(p, prof, sunkCodeBg, codeInk)
+	tableSurf := markdownstyle.ResolveTableSurface(p, prof)
 	markBg := p.Warning.Alpha(theme.Lerp(0.26, 0.32, d))
-
-	var tableStripe s.Color
-	if prof.Params.TableZebra {
-		tableStripe = p.Ink.Alpha(theme.Lerp(0.036, 0.048, d))
-	}
 	ruleCol := markdownstyle.RuleColor(p, prof.Params.RuleStrength)
 
 	gap := prof.BlockSpacing
@@ -168,9 +164,11 @@ func plumeMarkdownTheme(
 		CodeColors:          codeColors,
 		CodeWrapSet:         true,
 		CodeWrap:            prof.Params.CodeWrap,
-		TableBorder:         p.Line,
-		TableHeader:         p.Card,
-		TableStripe:         tableStripe,
+		TableBorder:         tableSurf.Border,
+		TableHeader:         tableSurf.HeaderBg,
+		TableStripe:         tableSurf.Zebra,
+		TableRowDivider:     tableSurf.RowDivider,
+		TableRadius:         tableSurf.Radius,
 		TableCellPadding:    markdownstyle.TableCellPaddingEm(prof.Params.TableDensity),
 		Mark:                markBg,
 		Checkbox:            p.Ok,

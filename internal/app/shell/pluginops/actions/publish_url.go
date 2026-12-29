@@ -18,31 +18,19 @@ import (
 )
 
 // Publish 接收带真实实例代际标签的 ui.publish 视图事件：
-// 先经 pluginruntime.Runtime 核验当前活跃实例代际，再分发至 pluginui.Manager 的原生与隔离 HTML 视图；
-// 具备 CapBrowser 能力的 web_surface.* 事件进一步转交注入的 HandleWebPublishEvent 回调。
+// 先经 pluginruntime.Runtime 核验当前活跃实例代际，再分发至 pluginui.Manager 的隔离 HTML 与 TSX 视图。
 func (h *Host) Publish(pluginID, instanceGeneration string, body pluginapi.UIPublishBody) {
 	if h == nil || h.closed.Load() {
 		return
 	}
-	var instGen uint64
 	if rt := h.pluginRT(); rt != nil {
-		var ok bool
-		if instGen, ok = rt.MatchInstanceGenTag(pluginID, instanceGeneration); !ok {
+		if _, ok := rt.MatchInstanceGenTag(pluginID, instanceGeneration); !ok {
 			return
 		}
 	}
-	nativeMatched := false
 	if mgr := h.pluginUIMgr(); mgr != nil {
-		nativeMatched = mgr.DispatchNativeViewEvent(pluginID, instanceGeneration, body)
 		mgr.DispatchHTMLPublishEvent(pluginID, instanceGeneration, body)
 		mgr.DispatchTSXPublishEvent(pluginID, instanceGeneration, body)
-	}
-	trimmedTopic := strings.TrimSpace(body.Event)
-	if !strings.HasPrefix(trimmedTopic, "web_surface.") || !h.HasEnabledPluginCapability(pluginID, pluginapi.CapBrowser) {
-		return
-	}
-	if h.deps.HandleWebPublishEvent != nil {
-		h.deps.HandleWebPublishEvent(pluginID, instGen, body, nativeMatched)
 	}
 }
 
@@ -129,8 +117,9 @@ func (h *Host) DefaultOpenExternalURL(rawURL, _ string, _ bool) error {
 	return nil
 }
 
-// OpenURL 统一执行外链与本地单 .html 协议白名单检查，按优先级路由 extUI.OpenLink，
-// 在异步 UI 运行态将插件 RPC 卸载至后台，避免内置浏览器建页 win.NewWebView -> MyGo.onMain 与 UI 主线程互等超时。
+// OpenURL 统一执行外链与本地单 .html 协议白名单检查，严格按
+// 「外部已启用 link_opener > 本体原生浏览器（启用且开启默认内开） > 系统浏览器」优先级路由；
+// 在异步 UI 运行态将插件 RPC 与原生建页卸载至后台，避免 win.NewWebView -> MyGo.onMain 与 UI 主线程互等超时。
 func (h *Host) OpenURL(rawURL, sessionID string, forceExternal bool) error {
 	_, isLocal, err := deskweb.ValidateOpenURLScheme(rawURL)
 	if err != nil {
@@ -139,15 +128,30 @@ func (h *Host) OpenURL(rawURL, sessionID string, forceExternal bool) error {
 	if isLocal && forceExternal {
 		return &deskweb.SchemeBlockedError{Scheme: "file", RawURL: rawURL}
 	}
-	if extUI := h.extUI(); extUI != nil && !forceExternal && extUI.HasLinkOpener() {
+	extUI := h.extUI()
+	hasExt := extUI != nil && !forceExternal && extUI.HasLinkOpener()
+	nativeOpen := h.deps.NativeOpenLink
+	hasNative := nativeOpen != nil && !forceExternal
+	if hasExt || hasNative {
 		if rt := h.rt; rt != nil && rt.HasDispatch() {
 			rt.Spawn(func() {
-				handled, oErr := extUI.OpenLink(rawURL, sessionID, false)
-				if handled {
-					if oErr != nil {
-						h.PushErrorToast(oErr.Error())
+				if hasExt {
+					handled, oErr := extUI.OpenLink(rawURL, sessionID, false)
+					if handled {
+						if oErr != nil {
+							h.PushErrorToast(oErr.Error())
+						}
+						return
 					}
-					return
+				}
+				if hasNative {
+					handled, nErr := nativeOpen(rawURL, sessionID, false)
+					if handled {
+						if nErr != nil {
+							h.PushErrorToast(nErr.Error())
+						}
+						return
+					}
 				}
 				if isLocal {
 					h.PushErrorToast((&deskweb.SchemeBlockedError{Scheme: "file", RawURL: rawURL}).Error())
@@ -161,8 +165,15 @@ func (h *Host) OpenURL(rawURL, sessionID string, forceExternal bool) error {
 			})
 			return nil
 		}
-		if handled, oErr := extUI.OpenLink(rawURL, sessionID, false); handled {
-			return oErr
+		if hasExt {
+			if handled, oErr := extUI.OpenLink(rawURL, sessionID, false); handled {
+				return oErr
+			}
+		}
+		if hasNative {
+			if handled, nErr := nativeOpen(rawURL, sessionID, false); handled {
+				return nErr
+			}
 		}
 	}
 	if isLocal {
@@ -293,10 +304,6 @@ func (h *Host) OpenPluginEntry(pluginID string) bool {
 func (h *Host) OpenPluginSlot(pluginID, slotID string) {
 	slot := strings.TrimSpace(slotID)
 	if h == nil || slot == "" {
-		return
-	}
-	if h.deps.HandleBrowserOpenPanel != nil &&
-		h.deps.HandleBrowserOpenPanel(pluginID, slot, map[string]any{"sessionId": h.activeSessionIDOnUI()}, nil) {
 		return
 	}
 	if extUI := h.extUI(); extUI != nil {

@@ -113,8 +113,8 @@ func (a *app) wireHosts() {
 	s.Host.ClosePluginFooterPopover = func() { a.extUI.DismissFooterPopover() }
 	a.wireSettingsHosts()
 	a.wirePanelHosts()
+	a.wireWebRuntime()
 	a.bindRailPanelScopeHooks()
-	a.wireWebHost()
 	a.wireSidebarHosts()
 	a.turns.BindSessionSync()
 	s.Host.OnSessionChanged = a.onActiveSessionChanged
@@ -213,12 +213,10 @@ func (a *app) wireControllerDeps() {
 		OnSessionPeerInboundChanged: a.collab.RejudgeSessionOnUI,
 		PublishLifecycleHook:        a.publishLifecycle,
 		PublishSessionDeletedHook:   a.publishSessionDeleted,
-		OnSessionDeletedNotify: func(sid string) {
-			a.web.OnSessionDeleted(sid)
-		},
-		RunWorktreeInit:  bind2R2(s, turnhost.RunWorktreeInitForSession),
-		AppVersionString: bind0R(s, deskupdater.AppVersionString),
-		PageCopy:         a.pageCopy,
+		OnSessionDeletedNotify:      a.onWebSessionDeleted,
+		RunWorktreeInit:             bind2R2(s, turnhost.RunWorktreeInitForSession),
+		AppVersionString:            bind0R(s, deskupdater.AppVersionString),
+		PageCopy:                    a.pageCopy,
 		PluginCatalogSnapshot: func() []sessionctl.DiagnosticPluginInfo {
 			rt := a.pluginRT.Load()
 			if rt == nil {
@@ -254,14 +252,14 @@ func (a *app) wireControllerDeps() {
 		Worktree:                    a.sessions.Worktree,
 		RunWorktreeInit:             bind2R2(s, turnhost.RunWorktreeInitForSession),
 		OnWorktreeCWDChanged:        a.sessions.OnWorktreeCWDChanged,
-		HasPluginSlashCommand:       cmds.HasSlashCommand,
-		ExecutePluginSlashCommand:   cmds.ExecuteSlashCommand,
+		HasPluginSlashCommand:       a.hasMergedSlashCommand,
+		ExecutePluginSlashCommand:   a.executeMergedSlashCommand,
 		HasPluginDollarCommand:      cmds.HasDollarCommand,
 		ExecutePluginDollarCommand:  cmds.ExecuteDollarCommand,
 		OnSessionOpened:             a.sessions.PublishSessionOpened,
-		AdoptDraftPanel:             a.web.AdoptDraftPanel,
+		AdoptDraftPanel:             a.adoptWebDraftPanel,
 		SnapshotWorkspacePanelState: a.snapshotWorkspacePanelState,
-		SnapshotBrowserPanelContext: a.web.SnapshotBrowserPanelContext,
+		SnapshotBrowserPanelContext: a.snapshotBrowserPanelContext,
 		ResolveComposerModelPricing: bind1HR(s, &a.settings.providers, setproviders.ResolveComposerModelPricing),
 		NotifyPopoutWindows:         a.notifyPopoutWindows,
 		OnTurnStarted:               a.publishTurnStarted,
@@ -318,6 +316,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 			PluginDetailMeta:      a.actions.PluginDetailMeta,
 			InstalledPluginMeta:   a.actions.InstalledPluginMetaMap,
 			SetPluginEnabled:      a.actions.SetPluginEnabled,
+			SetPluginToolsPinned:  a.actions.SetPluginToolsPinned,
 			SetExternalMCPGranted: a.actions.SetExternalMCPGranted,
 			OnPluginUninstalled:   a.actions.OnPluginUninstalled,
 			OpenPluginSettings:    bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
@@ -452,7 +451,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		HasMainGitDialog: func() bool {
 			return panelgit.HasMainGitDialog(&a.panels.git, a.panelCtrl.MainTabIDsByKind(state.PanelGit))
 		},
-		HasPluginModalOpen:           func() bool { return a.extUI != nil && a.extUI.HasNativeModalOpen() },
+		HasPluginModalOpen:           a.hasPluginOrCollabModalOpen,
 		HasSettingsChildOverlay:      func() bool { return setdialog.HasSettingsChildOverlay(s, &a.settings.dialog) },
 		HasSettingsModalOverlay:      func() bool { return setdialog.HasSettingsModalOverlay(s, &a.settings.dialog) },
 		IsFoxIntroActive:             func() bool { return a.foxIntro != nil && a.foxIntro.IsActive() },

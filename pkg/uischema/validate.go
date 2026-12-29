@@ -175,7 +175,6 @@ func decodeSessionMark(node *strictjson.Node) (*SessionMarkSpec, error) {
 		"hideLeadingStatus": {},
 		"hideUpdatedAt":     {},
 		"hideDefaultBadges": {},
-		"refreshAfterMs":    {},
 	}
 	for _, f := range node.Fields {
 		if _, ok := allowed[f.Key]; !ok {
@@ -230,17 +229,10 @@ func decodeSessionMark(node *strictjson.Node) (*SessionMarkSpec, error) {
 			*bf.dst = b
 		}
 	}
-	if rn := node.Get("refreshAfterMs"); rn != nil {
-		rv, err := rn.AsInt64()
-		if err != nil || rv < 0 || rv > MaxSessionMarkRefreshMs {
-			return nil, fmt.Errorf("refreshAfterMs must be integer in [0..%d]", MaxSessionMarkRefreshMs)
-		}
-		sm.RefreshAfterMs = int(rv)
-	}
 	return sm, nil
 }
 
-// Validate 校验 SessionMarkSpec 的语义色枚举、标签/图标/提示长度边界与自动刷新间隔区间。
+// Validate 校验 SessionMarkSpec 的语义色枚举与标签/图标/提示长度边界。
 func (m SessionMarkSpec) Validate() error {
 	if m.Tone != "" && !m.Tone.Valid() {
 		return fmt.Errorf("unsupported sessionMark tone %q", m.Tone)
@@ -259,9 +251,6 @@ func (m SessionMarkSpec) Validate() error {
 	}
 	if m.TrailingTooltip != "" && !isValidTooltip(m.TrailingTooltip) {
 		return fmt.Errorf("invalid sessionMark trailingTooltip")
-	}
-	if m.RefreshAfterMs < 0 || m.RefreshAfterMs > MaxSessionMarkRefreshMs {
-		return fmt.Errorf("sessionMark refreshAfterMs %d out of range [0..%d]", m.RefreshAfterMs, MaxSessionMarkRefreshMs)
 	}
 	return nil
 }
@@ -333,9 +322,6 @@ func (d Document) Validate() error {
 		if len(d.Nodes) == 0 {
 			return fmt.Errorf("native_settings document requires at least one node")
 		}
-	}
-	if d.Slot == SlotGeneralSettings && !d.Disabled && len(d.Nodes) == 0 {
-		return fmt.Errorf("general_settings document requires at least one node when enabled")
 	}
 	if d.Title == "" && d.Badge == "" && d.Icon == "" && len(d.Nodes) == 0 &&
 		d.SessionMark == nil && d.StartPaneItem == nil && d.Footer == nil && d.HomeBackdrop == nil {

@@ -62,13 +62,6 @@ type SessionSendResult struct {
 	Drafted bool   `json:"drafted,omitempty"`
 }
 
-// SpawnSubsessionRequest 描述拉起子会话的请求（sessions.subsession）。
-type SpawnSubsessionRequest struct {
-	Prompt string `json:"prompt"`
-	Title  string `json:"title,omitempty"`
-	CWD    string `json:"cwd,omitempty"`
-}
-
 // SessionMessagesRequest 描述通过 sessions.read/messages 分页读取历史会话消息的查询参数。
 type SessionMessagesRequest struct {
 	SessionID string `json:"sessionId,omitempty"`
@@ -171,36 +164,29 @@ func (c *SessionsClient) Send(ctx context.Context, req SessionSendRequest) (Sess
 	return out, err
 }
 
-// SpawnSubsession 创建子会话并返回新会话 ID（sessions.subsession）。
-func (c *SessionsClient) SpawnSubsession(ctx context.Context, req SpawnSubsessionRequest) (string, error) {
-	var resp struct {
-		SessionID string `json:"sessionId"`
-	}
-	err := c.host.callCapabilityJSON(ctx, pluginapi.CapSessionsSubsession, "spawn", c.callID, c.sessionID, req, &resp)
-	return resp.SessionID, err
-}
-
-// ModelMessage 表示模型补全请求中的单条对话消息。
+// ModelMessage 表示模型补全请求中的单条对话消息；user 消息可选附带经宿主授权的 media:// 图片引用。
 type ModelMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role      string   `json:"role"`
+	Content   string   `json:"content"`
+	MediaRefs []string `json:"mediaRefs,omitempty"`
 }
 
 // ModelCompleteRequest 描述经宿主模型管线发起的补全请求（model.complete）。
 type ModelCompleteRequest struct {
-	Model       string         `json:"model,omitempty"`
-	System      string         `json:"system,omitempty"`
-	Messages    []ModelMessage `json:"messages"`
-	MaxTokens   int            `json:"maxTokens,omitempty"`
-	Temperature float64        `json:"temperature,omitempty"`
+	Model          string                         `json:"model,omitempty"`
+	System         string                         `json:"system,omitempty"`
+	Messages       []ModelMessage                 `json:"messages"`
+	MaxTokens      int                            `json:"maxTokens,omitempty"`
+	ResponseFormat *pluginapi.ModelResponseFormat `json:"responseFormat,omitempty"`
 }
 
-// ModelCompleteResult 是宿主模型管线返回的补全文本与用量信息。
+// ModelCompleteResult 是宿主模型管线返回的补全文本、可选已校验结构化 JSON 与用量信息。
 type ModelCompleteResult struct {
-	Text         string `json:"text"`
-	Model        string `json:"model,omitempty"`
-	InputTokens  int    `json:"inputTokens,omitempty"`
-	OutputTokens int    `json:"outputTokens,omitempty"`
+	Text         string          `json:"text"`
+	JSON         json.RawMessage `json:"json,omitempty"`
+	Model        string          `json:"model,omitempty"`
+	InputTokens  int             `json:"inputTokens,omitempty"`
+	OutputTokens int             `json:"outputTokens,omitempty"`
 }
 
 // ImageGenRequest 描述经宿主生图管线发起的图像生成请求（model.image）。
@@ -240,8 +226,13 @@ type ModelClient struct {
 	sessionID string
 }
 
-// Complete 调用宿主模型管线生成文本补全（model.complete）。
+// Complete 调用宿主模型管线生成文本或多模态补全，可选启用结构化 JSON 输出约束（model.complete）。
 func (c *ModelClient) Complete(ctx context.Context, req ModelCompleteRequest) (ModelCompleteResult, error) {
+	if req.ResponseFormat != nil {
+		if err := req.ResponseFormat.Validate(); err != nil {
+			return ModelCompleteResult{}, err
+		}
+	}
 	var out ModelCompleteResult
 	err := c.host.callCapabilityJSON(ctx, pluginapi.CapModelComplete, "complete", c.callID, c.sessionID, req, &out)
 	return out, err
@@ -251,6 +242,56 @@ func (c *ModelClient) Complete(ctx context.Context, req ModelCompleteRequest) (M
 func (c *ModelClient) GenerateImage(ctx context.Context, req ImageGenRequest) (ImageGenResult, error) {
 	var out ImageGenResult
 	err := c.host.callCapabilityJSON(ctx, pluginapi.CapModelImage, "generate", c.callID, c.sessionID, req, &out)
+	return out, err
+}
+
+// List 查询宿主当前脱敏可用模型列表与默认模型引用（models.list，不含任何凭据或私钥）。
+func (c *ModelClient) List(ctx context.Context) (pluginapi.ModelsListResponse, error) {
+	if c == nil || c.host == nil {
+		return pluginapi.ModelsListResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	var out pluginapi.ModelsListResponse
+	err := c.host.callCapabilityJSON(ctx, pluginapi.CapModelsList, "list", c.callID, c.sessionID, nil, &out)
+	if out.Models == nil {
+		out.Models = []pluginapi.ModelInfo{}
+	}
+	return out, err
+}
+
+// ProjectsClient 封装宿主已登记工作区项目的只读查询能力（projects.list）。
+type ProjectsClient struct {
+	host      *Host
+	callID    string
+	sessionID string
+}
+
+// List 列举当前已登记的工作区项目只读摘要（projects.list）。
+func (c *ProjectsClient) List(ctx context.Context) (pluginapi.ProjectsListResponse, error) {
+	if c == nil || c.host == nil {
+		return pluginapi.ProjectsListResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	var out pluginapi.ProjectsListResponse
+	err := c.host.callCapabilityJSON(ctx, pluginapi.CapProjectsList, "list", c.callID, c.sessionID, nil, &out)
+	if out.Projects == nil {
+		out.Projects = []pluginapi.ProjectInfo{}
+	}
+	return out, err
+}
+
+// PermissionsClient 封装宿主全局权限档位的只读查询能力（permissions.read）。
+type PermissionsClient struct {
+	host      *Host
+	callID    string
+	sessionID string
+}
+
+// Global 查询宿主当前全局权限档位（permissions.read/get，仅返回规范化档位字符串）。
+func (c *PermissionsClient) Global(ctx context.Context) (pluginapi.PermissionProfile, error) {
+	if c == nil || c.host == nil {
+		return pluginapi.PermissionProfile{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	var out pluginapi.PermissionProfile
+	err := c.host.callCapabilityJSON(ctx, pluginapi.CapPermissionsRead, "get", c.callID, c.sessionID, nil, &out)
 	return out, err
 }
 

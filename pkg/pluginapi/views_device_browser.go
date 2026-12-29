@@ -1,16 +1,15 @@
-// views_device_browser.go 定义 web.browser 受控能力枚举与动作名、受控浏览器全部脱敏 DTO
-// 及视口、元素、交互动作、配置与链接路由边界校验（结构上绝不含明文 Cookie 值或原生页面句柄）。
+// views_device_browser.go 定义 web.browser 受控能力枚举与 5 项纯净自动化动作、脱敏 DTO
+// 及视口、元素、交互动作边界校验（结构上绝不含明文 Cookie 值或原生页面句柄）。
 package pluginapi
 
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 )
 
-// CapBrowser 与浏览器动作及配额常量定义受控浏览器能力位、7 项动作名与列表上限。
+// CapBrowser 与浏览器动作及配额常量定义受控浏览器能力位、5 项自动化动作名与列表上限。
 const (
 	CapBrowser                 Capability = "web.browser"
 	WebBrowserActionOpen                  = "open"
@@ -18,8 +17,6 @@ const (
 	WebBrowserActionTabs                  = "tabs"
 	WebBrowserActionViewport              = "viewport"
 	WebBrowserActionScreenshot            = "screenshot"
-	WebBrowserActionSettings              = "settings"
-	WebBrowserActionLinkRoute             = "link_route"
 	MaxWebBrowserElements                 = 120
 	MaxWebBrowserSteps                    = 20
 	MaxWebBrowserTabs                     = 20
@@ -98,65 +95,6 @@ type (
 		Provider string `json:"provider,omitempty"`
 		Reason   string `json:"reason,omitempty"`
 		Hint     string `json:"hint,omitempty"`
-	}
-	// BrowserAgentLockView 描述浏览器会话当前 Agent 独占操作锁定与虚拟光标状态。
-	BrowserAgentLockView struct {
-		Locked        bool   `json:"locked"`
-		Phase         string `json:"phase,omitempty"`
-		TabID         string `json:"tabId,omitempty"`
-		AgentID       string `json:"agentId,omitempty"`
-		AgentLabel    string `json:"agentLabel,omitempty"`
-		ColorIndex    int    `json:"colorIndex,omitempty"`
-		ActionLabel   string `json:"actionLabel,omitempty"`
-		StepIndex     int    `json:"stepIndex,omitempty"`
-		StepTotal     int    `json:"stepTotal,omitempty"`
-		ActiveCount   int    `json:"activeCount,omitempty"`
-		QueuedCount   int    `json:"queuedCount,omitempty"`
-		Reason        string `json:"reason,omitempty"`
-		UpdatedAtUnix int64  `json:"updatedAtUnix,omitempty"`
-	}
-	// BrowserInspectCaptureView 描述元素检视模式捕获到的页面元素结构化脱敏快照。
-	BrowserInspectCaptureView struct {
-		TabID     string            `json:"tabId,omitempty"`
-		URL       string            `json:"url,omitempty"`
-		Title     string            `json:"title,omitempty"`
-		Selector  string            `json:"selector"`
-		Tag       string            `json:"tag,omitempty"`
-		Text      string            `json:"text,omitempty"`
-		OuterHTML string            `json:"outerHtml,omitempty"`
-		Styles    map[string]string `json:"styles,omitempty"`
-		MediaRef  string            `json:"mediaRef,omitempty"`
-	}
-	// BrowserChromeProfileView 描述可选同步的 Chrome 配置目录脱敏元数据（不含 Cookie 值或本机路径）。
-	BrowserChromeProfileView struct {
-		Dir         string `json:"dir"`
-		DisplayName string `json:"displayName"`
-		Active      bool   `json:"active,omitempty"`
-		HasCookies  bool   `json:"hasCookies,omitempty"`
-	}
-	// BrowserChromeSyncStatusView 描述 Chrome Cookie 单向同步的脱敏状态（结构上绝不含 Cookie 值）。
-	BrowserChromeSyncStatusView struct {
-		Supported      bool   `json:"supported"`
-		Enabled        bool   `json:"enabled"`
-		NeedsFDA       bool   `json:"needsFda,omitempty"`
-		SyncedCount    int    `json:"syncedCount,omitempty"`
-		SkippedPart    int    `json:"skippedPart,omitempty"`
-		LastSyncAtUnix int64  `json:"lastSyncAtUnix,omitempty"`
-		LastErrMessage string `json:"lastErrMessage,omitempty"`
-		Paused         bool   `json:"paused,omitempty"`
-		ActiveProfile  string `json:"activeProfile,omitempty"`
-	}
-	// BrowserSettingsView 描述内置浏览器持久化配置与 Chrome 同步脱敏状态汇总。
-	BrowserSettingsView struct {
-		DefaultOpenLinks    bool                         `json:"defaultOpenLinks"`
-		DefaultZoom         float64                      `json:"defaultZoom,omitempty"`
-		SearchEngine        string                       `json:"searchEngine"`
-		CustomSearchURL     string                       `json:"customSearchUrl,omitempty"`
-		ChromeCookieSync    bool                         `json:"chromeCookieSync,omitempty"`
-		ChromeSyncConfirmed bool                         `json:"chromeSyncConfirmed,omitempty"`
-		ChromeProfile       string                       `json:"chromeProfile,omitempty"`
-		ChromeProfiles      []BrowserChromeProfileView   `json:"chromeProfiles,omitempty"`
-		ChromeSyncStatus    *BrowserChromeSyncStatusView `json:"chromeSyncStatus,omitempty"`
 	}
 	// WebBrowserOpenRequest 描述在受控浏览器中打开链接或本机单 HTML 文件的请求载荷。
 	WebBrowserOpenRequest struct {
@@ -244,13 +182,12 @@ type (
 		AgentID    string `json:"agentId,omitempty"`
 		AgentLabel string `json:"agentLabel,omitempty"`
 	}
-	// WebBrowserTabsResponse 描述会话标签页集合、当前活跃标签与 Agent 锁定状态的响应载荷。
+	// WebBrowserTabsResponse 描述会话标签页集合与当前活跃标签的响应载荷。
 	WebBrowserTabsResponse struct {
-		Tabs      []BrowserTabView      `json:"tabs"`
-		ActiveTab *BrowserTabView       `json:"activeTab,omitempty"`
-		ClosedID  string                `json:"closedId,omitempty"`
-		MaxTabs   int                   `json:"maxTabs,omitempty"`
-		AgentLock *BrowserAgentLockView `json:"agentLock,omitempty"`
+		Tabs      []BrowserTabView `json:"tabs"`
+		ActiveTab *BrowserTabView  `json:"activeTab,omitempty"`
+		ClosedID  string           `json:"closedId,omitempty"`
+		MaxTabs   int              `json:"maxTabs,omitempty"`
 	}
 	// WebBrowserViewportRequest 描述调整目标标签页视口预设、尺寸与缩放倍率的请求载荷。
 	WebBrowserViewportRequest struct {
@@ -279,42 +216,7 @@ type (
 		Height    int    `json:"height"`
 		Bytes     int64  `json:"bytes,omitempty"`
 	}
-	// WebBrowserSettingsRequest 描述读写浏览器配置与触发 Chrome 同步的请求载荷。
-	WebBrowserSettingsRequest struct {
-		Op           string               `json:"op"`
-		Settings     *BrowserSettingsView `json:"settings,omitempty"`
-		GestureToken string               `json:"gestureToken,omitempty"`
-	}
-	// WebBrowserSettingsResponse 描述浏览器配置与同步脱敏状态响应载荷。
-	WebBrowserSettingsResponse struct {
-		Settings BrowserSettingsView `json:"settings"`
-	}
-	// WebBrowserLinkRouteRequest 描述判定并执行应用内链接路由策略的请求载荷。
-	WebBrowserLinkRouteRequest struct {
-		URL           string `json:"url"`
-		ForceExternal bool   `json:"forceExternal,omitempty"`
-	}
-	// WebBrowserLinkRouteResponse 描述链接路由判定结果（应用内打开、系统浏览器或拦截）。
-	WebBrowserLinkRouteResponse struct {
-		Route   string          `json:"route"`
-		Scheme  string          `json:"scheme,omitempty"`
-		Reason  string          `json:"reason,omitempty"`
-		Tab     *BrowserTabView `json:"tab,omitempty"`
-		Handled bool            `json:"handled"`
-	}
 )
-
-func isWebProfile(s string) bool {
-	return manifestcheck.IsValidDisplayText(s, 1, 128) && s != "." && !strings.Contains(s, "..") && !strings.ContainsAny(s, `/\`)
-}
-
-func isWebSearchURL(raw string) bool {
-	if raw == "" {
-		return true
-	}
-	replaced := strings.NewReplacer("%s", "q", "{query}", "q").Replace(raw)
-	return len(raw) <= MaxViewURLLen && IsSafeHTTPURL(replaced)
-}
 
 func validateBrowserActStep(s WebBrowserActRequest) error {
 	okAct := slices.Contains([]string{
@@ -393,55 +295,6 @@ func (w BrowserWallInfo) Validate() error {
 		manifestcheck.IsOptDisplayText(w.Reason, 256) &&
 		manifestcheck.IsOptDisplayText(w.Hint, 512)
 	return viewOK(okKind && okText, "bad browser wall")
-}
-
-// Validate 校验浏览器 Agent 操作锁定状态的阶段、步骤计数与时间戳。
-func (l BrowserAgentLockView) Validate() error {
-	okPhase := slices.Contains([]string{"", "acting", "thinking", "queued"}, l.Phase)
-	okSteps := l.StepIndex >= 0 && l.StepTotal >= 0 && l.StepTotal <= 10000
-	okMeta := isOptID(l.TabID) && manifestcheck.IsOptDisplayText(l.AgentID, 128) &&
-		manifestcheck.IsOptDisplayText(l.AgentLabel, 128) &&
-		manifestcheck.IsOptDisplayText(l.ActionLabel, 256) &&
-		manifestcheck.IsOptDisplayText(l.Reason, 256) &&
-		l.ActiveCount >= 0 && l.QueuedCount >= 0 &&
-		manifestcheck.IsSafeNonNegInt64(l.UpdatedAtUnix, MaxSafeInt)
-	return viewOK(okPhase && okSteps && okMeta, "bad agent lock")
-}
-
-// Validate 校验元素检视捕获快照的地址、选择器、样式映射与媒体引用。
-func (c BrowserInspectCaptureView) Validate() error {
-	okHead := isOptID(c.TabID) && isWebURL(c.URL, false) &&
-		manifestcheck.IsOptDisplayText(c.Title, MaxViewTitleRunes) &&
-		manifestcheck.IsValidDisplayText(c.Selector, 1, 1024)
-	okBody := manifestcheck.IsOptDisplayText(c.Tag, 64) &&
-		isOptText(c.Text, 4096) && isOptText(c.OuterHTML, 16384) && isOptMedia(c.MediaRef)
-	v := viewCheck{err: viewOK(okHead && okBody, "bad inspect capture")}
-	v.meta(c.Styles)
-	return v.err
-}
-
-// Validate 校验 Chrome 配置目录脱敏视图防路径穿越与名称长度边界。
-func (p BrowserChromeProfileView) Validate() error {
-	return viewOK(isWebProfile(p.Dir) && manifestcheck.IsValidDisplayText(p.DisplayName, 1, 256), "bad chrome profile")
-}
-
-// Validate 校验 Chrome 同步脱敏状态的计数、时间戳与脱敏错误信息。
-func (s BrowserChromeSyncStatusView) Validate() error {
-	okCounts := s.SyncedCount >= 0 && s.SkippedPart >= 0 && manifestcheck.IsSafeNonNegInt64(s.LastSyncAtUnix, MaxSafeInt)
-	okMeta := manifestcheck.IsOptDisplayText(s.LastErrMessage, 256) && (s.ActiveProfile == "" || isWebProfile(s.ActiveProfile))
-	return viewOK(okCounts && okMeta, "bad chrome sync status")
-}
-
-// Validate 校验浏览器完整配置视图的缩放、搜索引擎与 Chrome 同步子结构。
-func (s BrowserSettingsView) Validate() error {
-	okEng := slices.Contains([]string{"", "bing", "google", "duckduckgo", "baidu", "custom"}, s.SearchEngine) ||
-		(strings.HasPrefix(s.SearchEngine, "eng-") && isOptID(s.SearchEngine))
-	okProf := s.ChromeProfile == "" || isWebProfile(s.ChromeProfile)
-	var v viewCheck
-	v.ok(isWebZoom(s.DefaultZoom, 0.5, 2.0) && okEng && isWebSearchURL(s.CustomSearchURL) && okProf, "bad settings")
-	v.sub(s.ChromeSyncStatus != nil, s.ChromeSyncStatus)
-	checkViewSlice(&v, s.ChromeProfiles, 64)
-	return v.err
 }
 
 // Validate 校验受控打开页面请求的会话 ID 与目标安全地址。
@@ -524,12 +377,11 @@ func (r WebBrowserTabsRequest) Validate() error {
 	return viewOK(isOptID(r.SessionID) && isOptID(r.SurfaceID) && okOp && okTab && okAgent, "bad tabs request")
 }
 
-// Validate 校验标签管理响应的 20 标签上限、活跃标签与 Agent 锁定状态。
+// Validate 校验标签管理响应的 20 标签上限与活跃标签状态。
 func (r WebBrowserTabsResponse) Validate() error {
 	var v viewCheck
 	v.ok(isOptID(r.ClosedID) && r.MaxTabs >= 0 && r.MaxTabs <= MaxWebBrowserTabs, "bad tabs response")
 	v.sub(r.ActiveTab != nil, r.ActiveTab)
-	v.sub(r.AgentLock != nil, r.AgentLock)
 	checkViewSlice(&v, r.Tabs, MaxWebBrowserTabs)
 	return v.err
 }
@@ -556,34 +408,4 @@ func (r WebBrowserScreenshotResponse) Validate() error {
 	okMedia := IsSafeMediaRef(r.MediaRef) && manifestcheck.IsOptDisplayText(r.MIME, 128) &&
 		isWebDims(r.Width, r.Height) && manifestcheck.IsSafeNonNegInt64(r.Bytes, MaxSafeInt)
 	return viewOK(okMeta && okMedia, "bad screenshot response")
-}
-
-// Validate 校验浏览器配置请求的操作枚举与子载荷边界。
-func (r WebBrowserSettingsRequest) Validate() error {
-	okOp := slices.Contains([]string{
-		"get", "update", "sync_chrome", "clear_site_data", "list_profiles",
-	}, r.Op)
-	okReq := r.Op != "update" || r.Settings != nil
-	var v viewCheck
-	v.ok(okOp && okReq && isOptID(r.GestureToken), "bad settings request")
-	v.sub(r.Settings != nil, r.Settings)
-	return v.err
-}
-
-// Validate 校验浏览器配置响应的配置视图边界。
-func (r WebBrowserSettingsResponse) Validate() error { return r.Settings.Validate() }
-
-// Validate 校验链接路由请求的非空安全 URL 文本边界。
-func (r WebBrowserLinkRouteRequest) Validate() error {
-	return viewOK(r.URL != "" && validViewChars(r.URL, MaxViewURLLen, false), "bad link route request")
-}
-
-// Validate 校验链接路由响应的路由枚举、协议名与可选打开标签。
-func (r WebBrowserLinkRouteResponse) Validate() error {
-	okRoute := slices.Contains([]string{"in_app", "external", "blocked"}, r.Route)
-	okMeta := manifestcheck.IsOptDisplayText(r.Scheme, 32) && manifestcheck.IsOptDisplayText(r.Reason, 256)
-	var v viewCheck
-	v.ok(okRoute && okMeta, "bad link route response")
-	v.sub(r.Tab != nil, r.Tab)
-	return v.err
 }

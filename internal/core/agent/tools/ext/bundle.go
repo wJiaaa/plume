@@ -90,6 +90,8 @@ type Bundle struct {
 
 	// IsSessionIsolated 由宿主注入，标识指定会话是否启用上下文隔离（跳过默认记忆、隐式技能与全局指令）。
 	IsSessionIsolated func(sessionID string) bool
+	// IsPluginToolsPinned 由宿主注入，查询指定外部插件是否已开启工具常驻直曝（跳过延迟工具池搜索代理）。
+	IsPluginToolsPinned func(pluginID string) bool
 
 	Skills         *skills.SkillManager
 	Commands       *skills.CommandManager

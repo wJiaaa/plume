@@ -20,7 +20,6 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -562,7 +561,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	}
 	ph.OnOpenTask(sess.ID, "tc-sub-9")
 	act, ok := h.activePanelTab()
-	if !h.app.panelCtrl.IsPanelOpen() || !ok || act.Kind != string(prefs.CanonicalPanelKindSubagents) {
+	if !h.app.panelCtrl.IsPanelOpen() || !ok || act.Kind != string(state.PanelSubagents) {
 		t.Fatalf("OnOpenTask 应打开并聚焦纯契约 subagents 面板：open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), act)
 	}
 }

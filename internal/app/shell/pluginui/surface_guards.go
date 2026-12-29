@@ -68,12 +68,6 @@ func (m *Manager) ActiveSurfaceWindowOwnership(surfaceID string) (windowID strin
 			}
 			return winID, isPopout, true
 		}
-		if inst := m.st.nativeInstances[sid]; inst != nil {
-			winID := inst.windowID
-			m.mu.RUnlock()
-			norm := normalizeModalWindowID(winID)
-			return winID, norm != "", true
-		}
 	}
 	m.mu.RUnlock()
 	return m.activeTSXSurfaceWindowOwnership(sid)
@@ -132,17 +126,8 @@ func (m *Manager) setSurfaceOverlayState(pluginID string, slot pluginapi.UISlotK
 			m.st.surfaceOverlays = map[string]surfaceOverlayState{}
 		}
 		if open {
-			if pluginID == "" || slot == "" {
-				if inst := m.st.nativeInstances[surfaceID]; inst != nil {
-					if pluginID == "" {
-						pluginID = inst.pluginID
-					}
-					if slot == "" {
-						slot = inst.slot
-					}
-				} else if pluginID == "" {
-					pluginID = pluginIDFromExternalSurface(surfaceID)
-				}
+			if pluginID == "" {
+				pluginID = pluginIDFromExternalSurface(surfaceID)
 			}
 			prev, exists := m.st.surfaceOverlays[surfaceID]
 			next := surfaceOverlayState{pluginID: pluginID, slot: slot, open: true}
@@ -189,17 +174,7 @@ func (m *Manager) SetSurfaceModalOpen(surfaceID string, open bool) {
 		}
 		if open {
 			if pluginID == "" || slot == "" || (windowID == "" && !popout) {
-				if inst := m.st.nativeInstances[surfaceID]; inst != nil {
-					if pluginID == "" {
-						pluginID = inst.pluginID
-					}
-					if slot == "" {
-						slot = inst.slot
-					}
-					if windowID == "" {
-						windowID = inst.windowID
-					}
-				} else if inst := m.st.instances[surfaceID]; inst != nil {
+				if inst := m.st.instances[surfaceID]; inst != nil {
 					if pluginID == "" {
 						pluginID = inst.desc.PluginID
 					}
@@ -323,14 +298,6 @@ func (m *Manager) HasSlotKindOverlay(slot pluginapi.UISlotKind, pluginID string)
 }
 
 func (m *Manager) resolveOverlayOwnerLocked(surfaceID, pluginID string, slot pluginapi.UISlotKind) (string, pluginapi.UISlotKind) {
-	if inst := m.st.nativeInstances[surfaceID]; inst != nil {
-		if pluginID == "" {
-			pluginID = inst.pluginID
-		}
-		if slot == "" {
-			slot = inst.slot
-		}
-	}
 	if pluginID == "" {
 		pluginID = pluginIDFromExternalSurface(surfaceID)
 	}
@@ -427,38 +394,13 @@ func (m *Manager) handleHostOverlayStateCall(
 	}
 }
 
-// DispatchHostEventToSlot 向指定槽位类型（及可选 pluginID）的当前已挂载原生视图广播宿主事件（如窗口重获焦点）。
+// DispatchHostEventToSlot 向指定槽位类型（及可选 pluginID）的当前已挂载外部 TSX 表面广播宿主事件（如窗口重获焦点）。
 func (m *Manager) DispatchHostEventToSlot(slot pluginapi.UISlotKind, pluginID, event string, payload json.RawMessage) int {
 	event = strings.TrimSpace(event)
-	pid := strings.TrimSpace(pluginID)
 	if m == nil || m.st == nil || event == "" {
 		return 0
 	}
-	type target struct{ surfaceID, slotID string }
-	var targets []target
-	m.mu.RLock()
-	if !m.st.closed {
-		for sid, inst := range m.st.nativeInstances {
-			if inst == nil {
-				continue
-			}
-			if slot != "" && inst.slot != slot {
-				continue
-			}
-			if pid != "" && inst.pluginID != pid {
-				continue
-			}
-			targets = append(targets, target{surfaceID: sid, slotID: inst.slotID})
-		}
-	}
-	m.mu.RUnlock()
-	sent := 0
-	for _, tgt := range targets {
-		if m.DispatchHostNativeViewEvent(tgt.surfaceID, tgt.slotID, event, payload) {
-			sent++
-		}
-	}
-	return sent
+	return m.dispatchTSXHostEvent(slot, strings.TrimSpace(pluginID), "", event, payload)
 }
 
 // HasSettingsChildOverlay 报告指定插件（空串匹配全部插件）的设置页原生/HTML/TSX 视图当前是否存在活跃子弹层（含下拉/右键菜单，供 Esc 与外侧点击守卫）。
@@ -579,10 +521,16 @@ func (a *ExternalUIAdapter) HasRailPageOverlay(pageID string) bool {
 				return true
 			}
 		}
+		if hdr, ok := snap.pageHeaderByPageID[pageID]; ok {
+			if a.cfg.Manager.HasSurfaceOverlay(externalSlotKey(hdr.PluginID, hdr.Slot.ID)) {
+				return true
+			}
+		}
 	}
 	if pid := pluginIDFromExternalSurface(pageID); pid != "" {
 		return a.cfg.Manager.HasSlotKindOverlay(pluginapi.UISlotPage, pid) ||
-			a.cfg.Manager.HasSlotKindOverlay(pluginapi.UISlotPageSidebar, pid)
+			a.cfg.Manager.HasSlotKindOverlay(pluginapi.UISlotPageSidebar, pid) ||
+			a.cfg.Manager.HasSlotKindOverlay(pluginapi.UISlotPageHeader, pid)
 	}
 	return false
 }

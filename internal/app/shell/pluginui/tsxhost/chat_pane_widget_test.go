@@ -1,10 +1,12 @@
-// chat_pane_widget_test.go 验证 <PlumeChatPane> 渲染、卸载自动释放及 PlumeHost.sendToChatPane 的手势与命名空间校验。
+// chat_pane_widget_test.go 验证 <PlumeChatPane> 响应式 sessionId 绑定、单 paneID 精准释放、
+// 跨切换延迟释放守卫、命名插槽与 PlumeHost.sendToChatPane/draftToChatPane 手势校验。
 package tsxhost
 
 import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,7 +27,7 @@ export default function AssistantView() {
   const [status, setStatus] = createSignal("idle")
   const sendDiag = () => {
     try {
-      const ok = PlumeHost.sendToChatPane("ops", "check disk usage")
+      const ok = PlumeHost.sendToChatPane("sess-ops-1", "check disk usage")
       setStatus(ok ? "sent:ok" : "sent:false")
     } catch (e: any) {
       setStatus("sent:err:" + String(e?.message ?? e))
@@ -35,31 +37,39 @@ export default function AssistantView() {
     <Column style={{ width: "fill", height: "fill", gap: 6 }}>
       <Text>{() => status()}</Text>
       <PlumeButton text="Diagnose" onClick={sendDiag} />
-      <PlumeChatPane scopeKey="ops" title="Ops AI" placeholder="Ask ops..." claimApprovals />
+      <PlumeChatPane sessionId="sess-ops-1" placeholder="Ask ops..." claimApprovals />
     </Column>
   )
 }
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"AssistantView.tsx": src})
 	var built atomic.Int32
-	var released atomic.Int32
-	var gotScope, gotPrompt atomic.Value
+	var releasedPane atomic.Int32
+	var releasedSurface atomic.Int32
+	var gotBound, gotPrompt atomic.Value
+	var lastPaneID atomic.Value
 
 	ctrl := New(Host{
 		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
 			return uiDir, "gen-1", assets, pluginID == "com.example.ops"
 		},
-		BuildChatPane: func(pluginID, surfaceID string, opts ChatPaneOptions) {
+		BuildChatPane: func(pluginID, _ string, opts ChatPaneOptions) {
 			built.Add(1)
-			gotScope.Store(pluginID + ":" + opts.ScopeKey)
+			gotBound.Store(pluginID + ":" + opts.SessionID)
+			lastPaneID.Store(opts.PaneID)
 			ui.Text("Embedded Chat Pane Ready")
 		},
-		SendChatPanePrompt: func(_, _, scopeKey, text string) bool {
-			gotPrompt.Store(scopeKey + ":" + text)
+		SendChatPanePrompt: func(_, _, sessionID, text string) bool {
+			gotPrompt.Store(sessionID + ":" + text)
 			return true
 		},
-		ReleaseChatPane: func(_, _ string) {
-			released.Add(1)
+		ReleaseChatPane: func(_, _, paneID string) {
+			if paneID != "" {
+				releasedPane.Add(1)
+			}
+		},
+		ReleaseChatSurface: func(_, _ string) {
+			releasedSurface.Add(1)
 		},
 		Locale: func() string { return "en" },
 	})
@@ -89,16 +99,19 @@ export default function AssistantView() {
 	if built.Load() == 0 || !tt.HasText("Embedded Chat Pane Ready") {
 		t.Fatalf("expected PlumeChatPane rendered, built=%d texts=%q", built.Load(), tt.Texts())
 	}
-	if got, _ := gotScope.Load().(string); got != "com.example.ops:ops" {
-		t.Fatalf("unexpected BuildChatPane scope: %q", got)
+	if got, _ := gotBound.Load().(string); got != "com.example.ops:sess-ops-1" {
+		t.Fatalf("unexpected BuildChatPane binding: %q", got)
+	}
+	if pid, _ := lastPaneID.Load().(string); pid == "" {
+		t.Fatal("expected unique non-empty PaneID")
 	}
 
 	rec := ctrl.surfaces[spec.SurfaceID]
-	if _, err := rec.bridge.SendToChatPane("ops", "unauthorized"); err == nil || !strings.Contains(err.Error(), "user gesture required") {
+	if _, err := rec.bridge.SendToChatPane("sess-ops-1", "unauthorized"); err == nil || !strings.Contains(err.Error(), "user gesture required") {
 		t.Fatalf("expected gesture rejection, got %v", err)
 	}
-	if _, err := rec.bridge.SendToChatPane("bad/scope", "x"); err == nil {
-		t.Fatal("expected invalid scopeKey rejection")
+	if _, err := rec.bridge.SendToChatPane("bad/session", "x"); err == nil {
+		t.Fatal("expected invalid sessionId rejection")
 	}
 
 	if err := tt.Click("Diagnose"); err != nil {
@@ -115,50 +128,80 @@ export default function AssistantView() {
 	if !tt.HasText("sent:ok") {
 		t.Fatalf("expected sent:ok after clicking Diagnose, texts=%q", tt.Texts())
 	}
-	if got, _ := gotPrompt.Load().(string); got != "ops:check disk usage" {
+	if got, _ := gotPrompt.Load().(string); got != "sess-ops-1:check disk usage" {
 		t.Fatalf("unexpected sent prompt: %q", got)
 	}
 
 	ctrl.UnmountSurface(spec.SurfaceID, "page_closed")
-	if released.Load() == 0 {
-		t.Fatal("expected ReleaseChatPane called on UnmountSurface")
+	if releasedSurface.Load() == 0 {
+		t.Fatal("expected ReleaseChatSurface called on UnmountSurface")
 	}
 }
 
-func TestChatPaneWidgetDynamicTitleAndPlaceholder(t *testing.T) {
+func TestChatPaneWidgetDynamicSessionSlotsAndDeferredReleaseGuard(t *testing.T) {
 	src := `
-import { Column, createSignal } from "mygo/ui"
-import { PlumeButton, PlumeChatPane } from "mygo/go"
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeChatPane, PlumeChatSlot } from "mygo/go"
 
 export default function DynamicAssistant() {
+  const [sid, setSid] = createSignal("")
   const [lang, setLang] = createSignal("zh")
   return (
     <Column style={{ width: "fill", height: "fill", gap: 6 }}>
-      <PlumeButton text="Switch" onClick={() => setLang("en")} />
+      <PlumeButton text="BindA" onClick={() => setSid("sess-a")} />
+      <PlumeButton text="ClearThenBindB" onClick={() => { setSid(""); setSid("sess-b") }} />
+      <PlumeButton text="SwitchLang" onClick={() => setLang("en")} />
       <PlumeChatPane
-        scopeKey="ops"
-        title={() => (lang() === "en" ? "Ops AI" : "运维助手")}
-        placeholder={() => (lang() === "en" ? "Ask ops..." : "向运维助手提问…")}
-      />
+        sessionId={() => sid()}
+        placeholder={() => (lang() === "en" ? "Ask ops..." : "向助手提问…")}
+        model={() => "gpt-5"}
+        modelTip="Pinned by workflow"
+        noRequests
+        waitingText={() => (lang() === "en" ? "Thinking..." : "处理中…")}
+        emptySlot
+        aboveComposer
+      >
+        <PlumeChatSlot name="empty">
+          <Text>CustomEmptyBody</Text>
+        </PlumeChatSlot>
+        <PlumeChatSlot name="aboveComposer">
+          <Text>AboveComposerBar</Text>
+        </PlumeChatSlot>
+      </PlumeChatPane>
     </Column>
   )
 }
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DynamicAssistant.tsx": src})
-	var released atomic.Int32
-	var gotTitle, gotPlaceholder atomic.Value
+	var mu sync.Mutex
+	var releasedPanes []string
+	var lastOpts ChatPaneOptions
 
 	ctrl := New(Host{
 		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
 			return uiDir, "gen-1", assets, pluginID == "com.example.ops"
 		},
 		BuildChatPane: func(_, _ string, opts ChatPaneOptions) {
-			gotTitle.Store(opts.Title)
-			gotPlaceholder.Store(opts.Placeholder)
-			ui.Text(opts.Title + "|" + opts.Placeholder)
+			mu.Lock()
+			lastOpts = opts
+			mu.Unlock()
+			ui.Column().Children(func() {
+				ui.Text(opts.SessionID + "|" + opts.Placeholder + "|" + opts.ModelTip)
+				if opts.WaitingText != nil {
+					ui.Text("wait:" + opts.WaitingText())
+				}
+				if opts.EmptySlot != nil {
+					opts.EmptySlot()
+				}
+				if opts.AboveComposerSlot != nil {
+					opts.AboveComposerSlot()
+				}
+			})
 		},
-		ReleaseChatPane: func(_, _ string) {
-			released.Add(1)
+		ReleaseChatPane: func(_, _, paneID string) {
+			mu.Lock()
+			releasedPanes = append(releasedPanes, paneID)
+			mu.Unlock()
 		},
 		Locale: func() string { return "zh-Hans" },
 	})
@@ -180,32 +223,64 @@ export default function DynamicAssistant() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
 		ctrl.Render(spec, true)
-	}, 640, 360)
+	}, 640, 420)
 	defer tt.Close()
 
+	// 初始 sessionId 为空，挂载期通过 Post 释放一次且不构造窗格。
 	tt.Frame()
-	if got, _ := gotTitle.Load().(string); got != "运维助手" {
-		t.Fatalf("expected initial dynamic title=运维助手, got %q", got)
+	tt.Frame()
+	if err := tt.Click("BindA"); err != nil {
+		t.Fatalf("click BindA: %v", err)
 	}
-	if got, _ := gotPlaceholder.Load().(string); got != "向运维助手提问…" {
-		t.Fatalf("expected initial dynamic placeholder=向运维助手提问…, got %q", got)
+	tt.Frame()
+	tt.Frame()
+
+	if !tt.HasText("sess-a|向助手提问…|Pinned by workflow") {
+		t.Fatalf("expected sess-a bound with dynamic placeholder and modelTip, texts=%q", tt.Texts())
 	}
-	if err := tt.Click("Switch"); err != nil {
-		t.Fatalf("click Switch: %v", err)
+	if !tt.HasText("CustomEmptyBody") || !tt.HasText("AboveComposerBar") || !tt.HasText("wait:处理中…") {
+		t.Fatalf("expected named PlumeChatSlot children and waitingText rendered, texts=%q", tt.Texts())
 	}
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		tt.Frame()
-		if tt.HasText("Ops AI|Ask ops...") {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	mu.Lock()
+	snapOpts := lastOpts
+	releasedBeforeSwitch := len(releasedPanes)
+	mu.Unlock()
+	if snapOpts.ClaimApprovals {
+		t.Fatal("expected noRequests to disable ClaimApprovals")
 	}
-	if !tt.HasText("Ops AI|Ask ops...") {
-		t.Fatalf("expected updated dynamic title/placeholder, texts=%q", tt.Texts())
+	if !snapOpts.ReadOnlyModelBadge || snapOpts.Model == nil || snapOpts.Model() != "gpt-5" {
+		t.Fatalf("expected model lock props set, got badge=%v modelFn=%v", snapOpts.ReadOnlyModelBadge, snapOpts.Model != nil)
 	}
-	if released.Load() != 0 {
-		t.Fatalf("expected ReleaseChatPane NOT called on dynamic text change, got %d", released.Load())
+
+	// 同帧清空再立刻绑定新会话 sess-b：延迟 Post 守卫不得反手释放刚绑定的 sess-b。
+	if err := tt.Click("ClearThenBindB"); err != nil {
+		t.Fatalf("click ClearThenBindB: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("sess-b|向助手提问…|Pinned by workflow") {
+		t.Fatalf("expected sess-b bound after rapid rebind, texts=%q", tt.Texts())
+	}
+	mu.Lock()
+	releasedAfterSwitch := len(releasedPanes)
+	mu.Unlock()
+	if releasedAfterSwitch != releasedBeforeSwitch {
+		t.Fatalf("deferred Post(ReleaseChatPane) must not fire after rapid rebind to valid sess-b: before=%d after=%d", releasedBeforeSwitch, releasedAfterSwitch)
+	}
+
+	// 动态切换语言不应触发窗格释放。
+	if err := tt.Click("SwitchLang"); err != nil {
+		t.Fatalf("click SwitchLang: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("sess-b|Ask ops...|Pinned by workflow") || !tt.HasText("wait:Thinking...") {
+		t.Fatalf("expected updated placeholder and waitingText, texts=%q", tt.Texts())
+	}
+	mu.Lock()
+	releasedAfterLang := len(releasedPanes)
+	mu.Unlock()
+	if releasedAfterLang != releasedAfterSwitch {
+		t.Fatalf("expected ReleaseChatPane not called on dynamic text change, before=%d after=%d", releasedAfterSwitch, releasedAfterLang)
 	}
 }
 
@@ -226,7 +301,7 @@ func TestSendToChatPaneRefundsGestureWhenDeliveryReturnsFalse(t *testing.T) {
 	}
 
 	// 无手势时仍必须拒绝，且不能因返回 false 而凭空发放手势。
-	if _, err := bridge.SendToChatPane("ssh-ops", "ctx"); err == nil {
+	if _, err := bridge.SendToChatPane("sess-ssh-1", "ctx"); err == nil {
 		t.Fatal("expected gesture error without user interaction")
 	}
 	if err := bridge.CopyText(context.Background(), "ctx"); err == nil {
@@ -235,7 +310,7 @@ func TestSendToChatPaneRefundsGestureWhenDeliveryReturnsFalse(t *testing.T) {
 
 	// 单次点击手势下 SendToChatPane 返回 false 时应归还手势，允许同次点击继续降级 copyText 一次。
 	rec.markTrustedInput()
-	ok, err := bridge.SendToChatPane("ssh-ops", "tail-output")
+	ok, err := bridge.SendToChatPane("sess-ssh-1", "tail-output")
 	if err != nil || ok {
 		t.Fatalf("expected ok=false err=nil, got ok=%v err=%v", ok, err)
 	}
@@ -245,7 +320,6 @@ func TestSendToChatPaneRefundsGestureWhenDeliveryReturnsFalse(t *testing.T) {
 	if copied != "tail-output" {
 		t.Fatalf("unexpected copied text %q", copied)
 	}
-	// 归还的手势已被 copyText 消耗，不能再次复用。
 	if err := bridge.CopyText(context.Background(), "second"); err == nil {
 		t.Fatal("expected second CopyText after consumed refunded gesture to fail")
 	}
@@ -260,7 +334,7 @@ export default function ReviewAssistantView() {
   const [status, setStatus] = createSignal("idle")
   const draftReview = () => {
     try {
-      const ok = PlumeHost.draftToChatPane("pr-review", "review PR #42")
+      const ok = PlumeHost.draftToChatPane("sess-pr-42", "review PR #42")
       setStatus(ok ? "draft:ok" : "draft:false")
     } catch (e: any) {
       setStatus("draft:err:" + String(e?.message ?? e))
@@ -270,7 +344,7 @@ export default function ReviewAssistantView() {
     <Column style={{ width: "fill", height: "fill", gap: 6 }}>
       <Text>{() => status()}</Text>
       <PlumeButton text="DraftReview" onClick={draftReview} />
-      <PlumeChatPane scopeKey="pr-review" title="PR AI" placeholder="Ask PR..." />
+      <PlumeChatPane sessionId="sess-pr-42" placeholder="Ask PR..." />
     </Column>
   )
 }
@@ -290,8 +364,8 @@ export default function ReviewAssistantView() {
 			sendCalls.Add(1)
 			return true
 		},
-		DraftChatPanePrompt: func(_, _, scopeKey, text string) bool {
-			gotDraft.Store(scopeKey + ":" + text)
+		DraftChatPanePrompt: func(_, _, sessionID, text string) bool {
+			gotDraft.Store(sessionID + ":" + text)
 			return true
 		},
 		Locale: func() string { return "en" },
@@ -320,11 +394,11 @@ export default function ReviewAssistantView() {
 
 	tt.Frame()
 	rec := ctrl.surfaces[spec.SurfaceID]
-	if _, err := rec.bridge.DraftToChatPane("pr-review", "unauthorized"); err == nil || !strings.Contains(err.Error(), "user gesture required") {
+	if _, err := rec.bridge.DraftToChatPane("sess-pr-42", "unauthorized"); err == nil || !strings.Contains(err.Error(), "user gesture required") {
 		t.Fatalf("expected gesture rejection for DraftToChatPane, got %v", err)
 	}
-	if _, err := rec.bridge.DraftToChatPane("bad/scope", "x"); err == nil {
-		t.Fatal("expected invalid scopeKey rejection for DraftToChatPane")
+	if _, err := rec.bridge.DraftToChatPane("bad/sess", "x"); err == nil {
+		t.Fatal("expected invalid sessionId rejection for DraftToChatPane")
 	}
 
 	if err := tt.Click("DraftReview"); err != nil {
@@ -344,7 +418,7 @@ export default function ReviewAssistantView() {
 	if sendCalls.Load() != 0 {
 		t.Fatalf("DraftToChatPane must not invoke SendChatPanePrompt, got %d calls", sendCalls.Load())
 	}
-	if got, _ := gotDraft.Load().(string); got != "pr-review:review PR #42" {
+	if got, _ := gotDraft.Load().(string); got != "sess-pr-42:review PR #42" {
 		t.Fatalf("unexpected drafted prompt: %q", got)
 	}
 
@@ -364,10 +438,10 @@ export default function ReviewAssistantView() {
 		},
 	}
 	refundRec.markTrustedInput()
-	if ok, err := refundBridge.DraftToChatPane("pr-review", "prompt"); err != nil || ok {
+	if ok, err := refundBridge.DraftToChatPane("sess-pr-42", "prompt"); err != nil || ok {
 		t.Fatalf("expected first DraftToChatPane ok=false err=nil, got ok=%v err=%v", ok, err)
 	}
-	if ok, err := refundBridge.DraftToChatPane("pr-review", "prompt"); err != nil || !ok {
+	if ok, err := refundBridge.DraftToChatPane("sess-pr-42", "prompt"); err != nil || !ok {
 		t.Fatalf("expected retried DraftToChatPane with refunded gesture to succeed, got ok=%v err=%v", ok, err)
 	}
 
@@ -375,7 +449,17 @@ export default function ReviewAssistantView() {
 	if err != nil {
 		t.Fatalf("GeneratePluginTypeDefs: %v", err)
 	}
-	if !strings.Contains(dts, "draftToChatPane") {
-		t.Fatalf("expected GeneratePluginTypeDefs to export draftToChatPane, got:\n%s", dts)
+	for _, want := range []string{
+		"draftToChatPane", "PlumeChatPane", "PlumeChatSlot", "PlumeRequests", "PlumeTurnTools",
+		"PlumeModelSelect", "PlumeAttachmentStrip", "PlumeAttachments", "PlumeVirtualList",
+	} {
+		if !strings.Contains(dts, want) {
+			t.Fatalf("expected GeneratePluginTypeDefs to export %q", want)
+		}
+	}
+	for _, banned := range []string{"scopeKey", "PlumeSlot"} {
+		if strings.Contains(dts, banned) {
+			t.Fatalf("GeneratePluginTypeDefs must not export removed symbol %q", banned)
+		}
 	}
 }

@@ -16,9 +16,9 @@ import (
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	deskmedia "plume/internal/app/desktop/media"
-	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
 
@@ -344,7 +344,7 @@ func TestReplyCopyCarriesShownPages(t *testing.T) {
 		return v != nil && v.Id != "" && v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[1].Done
 	})
 	view := h.app.CurrentView()
-	svc := h.app.web.EnsureService()
+	svc := h.app.ensureWebService()
 	if svc == nil {
 		t.Fatal("网页服务不可用")
 	}
@@ -352,7 +352,7 @@ func TestReplyCopyCarriesShownPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	shot := makeSolidColorPNG(t, color.RGBA{R: 40, G: 90, B: 200, A: 255})
-	ref, err := sessionops.PluginMediaStore{DataDir: h.app.DataDir, Store: h.app.RT.Data.Store}.Save(t.Context(), view.Id, "image/png", shot)
+	ref, _, _, err := llm.SaveMediaAsset(llm.MediaRoot(h.app.DataDir), "shot.png", shot, "image/png")
 	if err != nil {
 		t.Fatal(err)
 	}

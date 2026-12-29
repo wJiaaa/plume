@@ -17,13 +17,9 @@ import (
 )
 
 // isUntrustedBuiltinNamespaceSpoof 拦截未经官方保留域授权的外部来源伪造的 plume.* 命名空间，
-// 同时放行经 RegisterBuiltinContractPlugin 注册的 OriginBuiltin 契约插件，
-// 以及经官方 Ed25519 签名授权（ReservedPlumeAuthorized）接替内置的 OriginMarket plume.* 市场包进入完整运行时协调。
+// 仅放行经官方 Ed25519 签名授权（ReservedPlumeAuthorized）的 OriginMarket plume.* 市场包。
 func isUntrustedBuiltinNamespaceSpoof(p pluginhost.PluginEntry) bool {
 	if !pluginapi.IsBuiltinNamespace(p.ID) {
-		return false
-	}
-	if p.Origin == pluginhost.OriginBuiltin {
 		return false
 	}
 	return !(p.Origin == pluginhost.OriginMarket && p.ReservedPlumeAuthorized)

@@ -22,7 +22,22 @@ func (a *view) imageModels() []state.ComposerModel {
 			if name == "" {
 				name = model.ModelID
 			}
-			out = append(out, state.ComposerModel{Id: provider.ID + "/" + model.ModelID, ModelID: model.ModelID, Name: name, Provider: provider.Name})
+			provName := provider.Name
+			if provName == "" {
+				provName = provider.ID
+			}
+			out = append(out, state.ComposerModel{
+				Id:               provider.ID + "/" + model.ModelID,
+				ProviderID:       provider.ID,
+				ModelID:          model.ModelID,
+				Name:             name,
+				Provider:         provName,
+				ContextTokens:    model.ContextWindow,
+				SupportsThinking: model.SupportsThinking,
+				SupportsImages:   model.SupportsImages,
+				SupportsTools:    model.SupportsTools,
+				ImageOutput:      true,
+			})
 		}
 	}
 	return out

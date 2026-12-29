@@ -31,26 +31,26 @@ type ServiceOptions struct {
 	ResolveSessionCWD   func(sessionID string) string
 	ActiveSessionID     func() string
 	// IsSessionReadOnly 判定目标会话是否只读；为 nil 时 fail-closed 按只读拦截 plume.send。
-	IsSessionReadOnly    func(sessionID string) bool
-	SendSessionMessage   func(ctx context.Context, sessionID, text string) error
-	OpenExternalURL      func(rawURL, sessionID string, forceExternal bool) error
-	WriteClipboardImage  func(png []byte) error
-	CallUI               func(ctx context.Context, fn func()) bool
-	PostUI               func(fn func())
-	OnPreviewChange      func(sessionID, snapshotID string)
-	OnPreviewPublished   func(snap PreviewSnapshot)
-	OnPreviewPage        func(sessionID, snapshotID string, ev PreviewPageEvent)
-	PreviewTheme         func() pagekit.Theme
-	NewCheckWebView      CheckWebViewFactory
-	OnBrowserChange      func()
-	OnBrowserPageMeta    func(sessionID, tabID string)
-	OnBrowserPopupLogin  func(sessionID, tabID string, res PopupLoginResult)
-	OnBrowserRevealPanel func(sessionID string)
-	OnChromeSyncStatus   func(chromesync.ChromeSyncStatus)
-	PageDriver           PageDriver
-	ChromeCookieReader   chromesync.ChromeCookieReader
-	Now                  func() time.Time
-	PopupSettle          func(ctx context.Context, opener PopupOpener) (PageSnapshot, error)
+	IsSessionReadOnly     func(sessionID string) bool
+	SendSessionMessage    func(ctx context.Context, sessionID, text string) error
+	OpenExternalURL       func(rawURL, sessionID string, forceExternal bool) error
+	WriteClipboardImage   func(png []byte) error
+	CallUI                func(ctx context.Context, fn func()) bool
+	PostUI                func(fn func())
+	OnPreviewChange       func(sessionID, snapshotID string)
+	OnPreviewPublished    func(snap PreviewSnapshot)
+	OnPreviewPage         func(sessionID, snapshotID string, ev PreviewPageEvent)
+	PreviewTheme          func() pagekit.Theme
+	NewCheckWebView       CheckWebViewFactory
+	OnBrowserChange       func()
+	OnBrowserPageMeta     func(sessionID, tabID string)
+	OnBrowserPopupLogin   func(sessionID, tabID string, res PopupLoginResult)
+	OnOpenVerificationTab func(sessionID string, target ResolvedTarget)
+	OnChromeSyncStatus    func(chromesync.ChromeSyncStatus)
+	PageDriver            PageDriver
+	ChromeCookieReader    chromesync.ChromeCookieReader
+	Now                   func() time.Time
+	PopupSettle           func(ctx context.Context, opener PopupOpener) (PageSnapshot, error)
 }
 
 type surfaceKey struct {

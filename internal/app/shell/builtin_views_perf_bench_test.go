@@ -27,31 +27,31 @@ import (
 	"time"
 	"weak"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
+	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattranscript "plume/internal/app/chat/transcript"
-	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
-	viewsimage "plume/internal/app/pluginviews/ops/image"
-	viewsbrowser "plume/internal/app/pluginviews/web/browser"
-	viewspreview "plume/internal/app/pluginviews/web/preview"
+	panelbrowser "plume/internal/app/panel/browser"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelwebpreview "plume/internal/app/panel/webpreview"
+	sidechatset "plume/internal/app/settings/dialog/sidechat"
 	"plume/internal/app/shell/pluginui"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
-	opsimage "plume/internal/plugin/builtin/ops/image"
-	webbrowser "plume/internal/plugin/builtin/web/browser"
-	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/nativeui"
-	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -760,7 +760,9 @@ func (p *perfPTYConn) Close() error {
 	return nil
 }
 
-// setupPerfFullShellEnv 装配完整 8 个内置契约插件与 15 个原生视图的真实测试壳环境。
+const perfProbePluginID = "com.test.perf-probe"
+
+// setupPerfFullShellEnv 装配带外部形态测试探针插件与桌面主链路的真实测试壳环境。
 func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
@@ -779,7 +781,32 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugins failed: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins failed: %v", err)
+	}
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              perfProbePluginID,
+			Version:         "1.0.0",
+			DisplayName:     "Perf Probe",
+			API:             pluginapi.V2_15Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind:  pluginapi.UISlotPanel,
+				ID:    "probe-panel",
+				Title: "Perf Probe Panel",
+				Entry: "ui/panel.html",
+			}},
+			UIAssets: []pluginapi.AssetDigest{{Path: "ui/panel.html", SHA256: strings.Repeat("a", 64), Size: 16}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: perfProbePluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
+			_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil })
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("RegisterTestInProcessPlugin(%s) failed: %v", perfProbePluginID, err)
 	}
 	unreg, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {
@@ -789,8 +816,8 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
-	h.applyUntil("内置契约插件目录初始化就绪", func() bool {
-		return len(pluginRT.CatalogSnapshot()) >= 8
+	h.applyUntil("性能测试探针插件目录初始化就绪", func() bool {
+		return len(pluginRT.CatalogSnapshot()) >= 1
 	})
 	h.settle()
 	return h, pluginRT
@@ -840,7 +867,6 @@ func TestBuiltinViewsPerfT10(t *testing.T) {
 	}{
 		{"scroll_1000_items", benchScroll1000Items},
 		{"terminal_high_freq_resize", benchTerminalHighFreqResize},
-		{"image_card_multi_lightbox_zoom", benchImageCardMultiLightboxZoom},
 		{"toolcards_1000_single_update", benchToolcards1000SingleUpdate},
 		{"subsession_streaming_update", benchSubsessionStreamingUpdate},
 		{"browser_url_edit_bg_nav", benchBrowserURLEditBgNav},
@@ -1061,211 +1087,6 @@ func benchTerminalHighFreqResize(t *testing.T, cfg perfBenchConfig) perfScenario
 	})
 }
 
-// 场景 3：V18 多图生图卡片真实解码 + 灯箱缩放与飞行动画（高负载 30s×3 轮）。
-func benchImageCardMultiLightboxZoom(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
-	rawPNGs := make([][]byte, 4)
-	for i := range rawPNGs {
-		rawPNGs[i] = makePerfSolidPNGBytes(96, 72, color.RGBA{
-			R: uint8(40 + i*45),
-			G: uint8(90 + i*30),
-			B: uint8(210 - i*35),
-			A: 255,
-		})
-	}
-	thumbCache := make(map[string]*ui.Bitmap, 16)
-	var decodeCount int64
-	var flightCount int64
-
-	now := time.Now().Unix()
-	shots := make([]opsimage.CardShot, 4)
-	refs := make([]string, 4)
-	for i := range shots {
-		ref := fmt.Sprintf("media://_imagegen/card-%02d.png", i)
-		refs[i] = ref
-		shots[i] = opsimage.CardShot{
-			ID:            fmt.Sprintf("shot-%02d", i),
-			MediaRef:      ref,
-			MIME:          "image/png",
-			Width:         1024,
-			Height:        768,
-			Title:         fmt.Sprintf("生图卡片样图 #%02d", i),
-			Prompt:        fmt.Sprintf("synthetic card prompt %02d", i),
-			Model:         "seedream-4",
-			ModelName:     "Seedream 4",
-			AspectRatio:   "4:3",
-			SessionID:     "s-perf",
-			ToolCallID:    "call-perf-img",
-			BatchIndex:    i,
-			CreatedAtUnix: now,
-		}
-	}
-	detailsRaw, _ := json.Marshal(opsimage.ToolOutputDetails{
-		Prompt:         "synthetic multi image card",
-		Model:          "seedream-4",
-		ModelName:      "Seedream 4",
-		Count:          len(shots),
-		RequestedCount: len(shots),
-		MediaRefs:      refs,
-		Items:          shots,
-	})
-	initCtx, _ := json.Marshal(map[string]any{
-		"sessionId": "s-perf",
-		"callId":    "call-perf-img",
-		"done":      true,
-		"details":   json.RawMessage(detailsRaw),
-	})
-
-	rpc := &perfRPCCounter{}
-	var unexpectedRPCs atomic.Int64
-	pal := theme.Compute(false, theme.AccentBlue, 0.5)
-	pal.Reduced = false
-	palSig := ui.NewSignal(pal)
-
-	v := pluginsurface.View{
-		PluginID:       opsimage.PluginID,
-		SlotID:         "image-card",
-		SurfaceID:      "ext:plume.image:image-card:call-perf-img",
-		SessionID:      "s-perf",
-		WindowID:       "main",
-		InitialContext: initCtx,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			unexpectedRPCs.Add(1)
-			rpc.recordCall(len(args), 2, true)
-			if done != nil {
-				done(json.RawMessage(`{}`), nil)
-			}
-		},
-		Subscribe: func(func(string, json.RawMessage)) func() { return func() {} },
-	}
-	deps := viewsimage.Deps{
-		Bitmap: func(mediaRef string, _ int) (*ui.Bitmap, bool) {
-			if bmp, ok := thumbCache[mediaRef]; ok {
-				return bmp, false
-			}
-			idx := 0
-			for _, ch := range mediaRef {
-				idx = (idx*31 + int(ch)) & 3
-			}
-			bmp, err := decodePerfPNGToBitmap(rawPNGs[idx])
-			if err != nil {
-				return nil, false
-			}
-			decodeCount++
-			thumbCache[mediaRef] = bmp
-			return bmp, false
-		},
-		OpenInTab: func(string) bool { return false },
-		Flight: func(_, _ string, _, _ ui.Rect, _ bool) {
-			flightCount++
-		},
-	}
-
-	tt := ui.NewTester(func() {
-		layout.BindWindowScrollClaim(ui.Current())
-		theme.Bind(palSig)
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-			viewsimage.BuildCard(v, deps)
-		})
-	}, 960, 640)
-	t.Cleanup(func() {
-		assertTesterDiagnosticsClean(t, tt)
-		tt.Close()
-	})
-	tt.SetLocale("zh-Hans")
-	tt.Frame()
-	tt.Frame()
-
-	m := locales.In("zh-Hans")
-	var (
-		lightboxOpens int
-		zoomOps       int
-		clickMisses   int
-		firstMissErr  string
-	)
-	recordMiss := func(step string, err error) {
-		clickMisses++
-		if firstMissErr == "" {
-			firstMissErr = fmt.Sprintf("%s: %v", step, err)
-		}
-	}
-	const cardCycleLen = 40
-	return runPerfScenario(t, cfg, perfScenarioSpec{
-		name:            "image_card_multi_lightbox_zoom",
-		category:        "heavy_30s",
-		heavy:           true,
-		sanityMinFrames: cardCycleLen,
-		cycleLen:        cardCycleLen,
-		baselineNote:    "V18 多图生图工具卡真实 PNG 解码、多图灯箱展开/缩放与完整共享元素飞行动画（零 UI RPC）",
-		rpc:             rpc,
-		frameCount:      func() int { return tt.Stats().Frames },
-		warmup: func(n int) {
-			for range n {
-				tt.Frame()
-			}
-		},
-		idleFrame: func() {
-			tt.Frame()
-		},
-		stepFrame: func(frameIdx int) (string, bool, bool) {
-			rpc.setLocalPhase(true)
-			slot := frameIdx % cardCycleLen
-			switch slot {
-			case 0:
-				if err := tt.Click(m.ImgGenMenuView()); err != nil {
-					recordMiss("open_lightbox", err)
-					tt.Frame()
-				} else {
-					lightboxOpens++
-				}
-				return "image_card_open_lightbox", true, true
-			case 18, 20, 22:
-				var clickErr error
-				if slot == 22 {
-					clickErr = tt.Click(m.LightboxZoomFitLabel())
-				} else {
-					clickErr = tt.Click(m.LightboxZoomInLabel())
-				}
-				if clickErr != nil {
-					recordMiss("lightbox_zoom", clickErr)
-					tt.Frame()
-				} else {
-					zoomOps++
-				}
-				return "image_card_lightbox_zoom", true, true
-			case 24:
-				tt.Key(0, ui.KeyEscape)
-				return "image_card_close_lightbox", true, true
-			default:
-				tt.Frame()
-				return "image_card_flight_motion", true, false
-			}
-		},
-		verifyWork: func() map[string]any {
-			return map[string]any{
-				"shot_count":      len(shots),
-				"real_decodes":    decodeCount,
-				"lightbox_opens":  lightboxOpens,
-				"flight_events":   flightCount,
-				"zoom_actions":    zoomOps,
-				"click_misses":    clickMisses,
-				"unexpected_rpcs": unexpectedRPCs.Load(),
-			}
-		},
-		assertEffectiveW: func(t *testing.T) {
-			if unexpected := unexpectedRPCs.Load(); unexpected != 0 {
-				t.Errorf("image_card_multi_lightbox_zoom 检测到意外 RPC 调用 (%d 次)", unexpected)
-			}
-			if clickMisses != 0 {
-				t.Errorf("image_card_multi_lightbox_zoom 存在未命中点击 (%d 次，首错=%s)", clickMisses, firstMissErr)
-			}
-			if decodeCount <= 0 || lightboxOpens <= 0 || zoomOps <= 0 || flightCount <= 0 {
-				t.Errorf("image_card_multi_lightbox_zoom 实效负载不足：decodes=%d lightboxOpens=%d zoomOps=%d flights=%d",
-					decodeCount, lightboxOpens, zoomOps, flightCount)
-			}
-		},
-	})
-}
-
 // 场景 4：1,000 张工具卡中单卡变更（常规 5–10s ≥ 600 帧 × 3 轮）。
 func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	h := newHarness(t)
@@ -1424,15 +1245,12 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	})
 
 	rpc := &perfRPCCounter{}
-	var subFn func(string, json.RawMessage)
-	initState := pluginapi.ChildSessionViewState{
+	var notifyFn func()
+	snap := collabdata.SideChatPanelSnapshot{
 		ParentSessionID: parentID,
-		ActiveTabID:     "tab-1",
-		Tabs: []pluginapi.ChildSessionTabItem{{
-			ID: "tab-1", SessionID: childID, Title: "侧聊子会话", State: pluginapi.CollabTaskStateRunning,
-		}},
+		ChildSessionID:  childID,
+		Title:           "侧聊子会话",
 	}
-	initRaw, _ := json.Marshal(initState)
 
 	childPane := chattranscript.NewChildPane(&h.app.chat.transcript)
 	t.Cleanup(childPane.ReleaseAll)
@@ -1441,27 +1259,15 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	pal.Reduced = true
 	palSig := ui.NewSignal(pal)
 
-	v := pluginsurface.View{
-		PluginID:       "plume.side-chat",
-		SlotID:         "side-chat-panel",
-		SurfaceID:      "ext:plume.side-chat:side-chat-panel",
-		SessionID:      parentID,
-		OwnerSessionID: parentID,
-		TabID:          1,
-		InitialContext: initRaw,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			rpc.recordCall(len(args), len(initRaw), true)
-			if done != nil {
-				done(initRaw, nil)
-			}
+	sideHost := &panelsidechat.Host{
+		WatchLocal: func(_ *ui.Context, fn func()) func() {
+			notifyFn = fn
+			return func() { notifyFn = nil }
 		},
-		Subscribe: func(receive func(string, json.RawMessage)) func() {
-			subFn = receive
-			return func() { subFn = nil }
+		Snapshot: func(int, string, string, string) collabdata.SideChatPanelSnapshot {
+			return snap
 		},
-	}
-	deps := viewssidechat.Deps{
-		BuildChild: func(sid string, aboveComposer func()) {
+		BuildChild: func(_ statewf.PanelTabRef, sid string, aboveComposer func()) {
 			childPane.Build(&h.app.App, chattranscript.ChildPaneOptions{
 				PaneID:            "perf-sidechat-pane",
 				SessionID:         sid,
@@ -1469,11 +1275,18 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 			})
 		},
 	}
+	sideRef := statewf.PanelTabRef{
+		ID:    1,
+		Kind:  panelsidechat.PanelKind,
+		Key:   panelsidechat.PanelKind + ":" + childID,
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: parentID},
+	}
+	panelsidechat.BindChildSession(sideHost, sideRef.ID, childID, "侧聊子会话")
 
 	tt := ui.NewTester(func() {
 		layout.BindWindowScrollClaim(ui.Current())
 		theme.Bind(palSig)
-		viewssidechat.BuildPanel(v, deps)
+		panelsidechat.BuildSideChatPane(&h.app.App, sideHost, sideRef)
 	}, 640, 760)
 	t.Cleanup(func() {
 		assertTesterDiagnosticsClean(t, tt)
@@ -1492,7 +1305,7 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 		category:        "regular_5_10s",
 		heavy:           false,
 		sanityMinFrames: 22,
-		baselineNote:    "V09 SideChat 子对话流式 token 追加 + child_session.updated 状态刷新",
+		baselineNote:    "原生 SideChat 子对话流式 token 追加 + WatchLocal 状态刷新",
 		rpc:             rpc,
 		frameCount:      func() int { return tt.Stats().Frames },
 		warmup: func(n int) {
@@ -1516,12 +1329,10 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 			sb.WriteString(fmt.Sprintf("- 检查点 %04d：状态流式输出正常\n", frameIdx))
 			streamMsg.Text = sb.String()
 			streamMsg.Stream.Sync(streamMsg.Text, "", false, true)
-			if frameIdx%20 == 0 && subFn != nil {
-				initState.Tabs[0].Subtitle = fmt.Sprintf("streaming-%d", frameIdx)
-				if raw, err := json.Marshal(initState); err == nil {
-					subFn("child_session.updated", raw)
-					subEvents++
-				}
+			if frameIdx%20 == 0 && notifyFn != nil {
+				snap.Title = fmt.Sprintf("侧聊子会话 · streaming-%d", frameIdx)
+				notifyFn()
+				subEvents++
 			}
 			tt.Frame()
 			chunks++
@@ -1543,14 +1354,14 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	})
 }
 
-// 场景 7：浏览器地址栏编辑时后台导航更新（断言编辑草稿不丢、零地址栏重建且零同步 IPC）。
+// 场景 7：原生浏览器地址栏编辑时后台导航更新（断言编辑草稿不丢、零地址栏重建且零同步 IPC）。
 func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	rpc := &perfRPCCounter{}
-	var subFn func(string, json.RawMessage)
-	st := pluginapi.WebSurfaceStateResponse{
-		Mode:     "browser",
-		ActiveID: "tab-1",
-		Tabs: []pluginapi.BrowserTabView{{
+	var watchFn func()
+	snap := panelbrowser.PanelSnapshot{
+		SessionID:   "sess-browser-perf",
+		ActiveTabID: "tab-1",
+		Tabs: []panelbrowser.WebTab{{
 			ID:            "tab-1",
 			URL:           "https://app.example.com/start",
 			Title:         "Start",
@@ -1558,32 +1369,27 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 			Loaded:        true,
 			CanGoBack:     true,
 		}},
+		HasLiveWebView: true,
 	}
-	v := pluginsurface.View{
-		PluginID:  webbrowser.PluginID,
-		SlotID:    webbrowser.PanelSlotID,
-		SurfaceID: "ext:plume.browser:browser-panel",
-		SessionID: "sess-browser-perf",
-		WindowID:  "main",
-		TabID:     1,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			raw, _ := json.Marshal(st)
-			rpc.recordCall(len(args), len(raw), true)
-			if done != nil {
-				done(raw, nil)
-			}
+	host := &panelbrowser.Host{
+		WatchLocal: func(_ *ui.Context, fn func()) func() {
+			watchFn = fn
+			return func() { watchFn = nil }
 		},
-		Subscribe: func(receive func(string, json.RawMessage)) func() {
-			subFn = receive
-			return func() { subFn = nil }
+		Snapshot: func(int, string) panelbrowser.PanelSnapshot {
+			return snap
 		},
-	}
-	deps := viewsbrowser.Deps{
-		BuildViewport: func(resID string) {
+		BuildViewport: func(_ int, resID string) {
 			ui.Box().Key("perf-browser-vp-"+resID).Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
 		},
 		WebViewAvailable: func() bool { return true },
-		Focused:          func() bool { return true },
+		Focused:          func(int) bool { return true },
+	}
+	appState := &state.App{CurrentID: "sess-browser-perf"}
+	ref := statewf.PanelTabRef{
+		ID:    1,
+		Kind:  panelbrowser.PanelKind,
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-browser-perf"},
 	}
 
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
@@ -1593,7 +1399,7 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 	tt := ui.NewTester(func() {
 		layout.BindWindowScrollClaim(ui.Current())
 		theme.Bind(palSig)
-		viewsbrowser.BuildPanel(v, deps)
+		panelbrowser.BuildBrowserPane(appState, host, ref)
 	}, 720, 760)
 	t.Cleanup(func() {
 		assertTesterDiagnosticsClean(t, tt)
@@ -1618,7 +1424,7 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 		category:        "regular_5_10s",
 		heavy:           false,
 		sanityMinFrames: 12,
-		baselineNote:    "V23 浏览器地址栏持续编辑期间高频后台导航/标题推送（断言草稿不丢、零重建、零同步 IPC）",
+		baselineNote:    "原生浏览器地址栏持续编辑期间高频后台导航/标题推送（断言草稿不丢、零重建、零同步 IPC）",
 		rpc:             rpc,
 		frameCount:      func() int { return tt.Stats().Frames },
 		warmup: func(n int) {
@@ -1631,18 +1437,15 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 		},
 		stepFrame: func(frameIdx int) (string, bool, bool) {
 			rpc.setLocalPhase(true)
-			st.Tabs[0].Loading = frameIdx%2 == 0
-			st.Tabs[0].Title = fmt.Sprintf("Redirect Title %05d", frameIdx)
-			st.Tabs[0].URL = fmt.Sprintf("https://redirect.example.com/step/%d", frameIdx)
-			st.Tabs[0].CanGoForward = frameIdx%3 == 0
-			if subFn != nil {
-				if raw, err := json.Marshal(st); err == nil {
-					subFn("web_surface.updated", raw)
-					bgNavEvents++
-				}
+			snap.Tabs[0].Loading = frameIdx%2 == 0
+			snap.Tabs[0].Title = fmt.Sprintf("Redirect Title %05d", frameIdx)
+			snap.Tabs[0].URL = fmt.Sprintf("https://redirect.example.com/step/%d", frameIdx)
+			snap.Tabs[0].CanGoForward = frameIdx%3 == 0
+			if watchFn != nil {
+				watchFn()
+				bgNavEvents++
 			}
 			if frameIdx%10 == 0 {
-				// Type 与 Key 内部均已执行单次 Frame()；交替键入与退格确保每轮均有真实键入输入且草稿有界。
 				if hasPendingChar {
 					tt.Key(0, ui.KeyBackspace)
 					hasPendingChar = false
@@ -1867,7 +1670,7 @@ func benchMenuPanelSessionHotDisable(t *testing.T, cfg perfBenchConfig) perfScen
 			case desired := <-reqCh:
 				callCtx, cancel := context.WithTimeout(workerCtx, 3*time.Second)
 				t0 := time.Now()
-				err := pluginRT.SetPluginEnabled(callCtx, opsimage.PluginID, desired)
+				err := pluginRT.SetPluginEnabled(callCtx, perfProbePluginID, desired)
 				durMS := float64(time.Since(t0).Nanoseconds()) / 1e6
 				cancel()
 				select {
@@ -2115,7 +1918,6 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 	}
 
 	h, pluginRT := setupPerfFullShellEnv(t)
-	registerRooms(t, h, pluginRT)
 	sess := seedTestSession(t, h, "T11 资源回收基准会话", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "回收基准"}}, Timestamp: time.Now().UnixMilli()},
 	})
@@ -2159,41 +1961,14 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 	)
 	pal.Reduced = true
 
-	makeTrackedView := func(pluginID, slotID, surfaceID string, round int) pluginsurface.View {
-		probe := &destroyedViewProbe{surfaceID: surfaceID, round: round}
-		weakProbes = append(weakProbes, weak.Make(probe))
-		return pluginsurface.View{
-			PluginID:  pluginID,
-			SlotID:    slotID,
-			SurfaceID: surfaceID,
-			SessionID: sess.ID,
-			WindowID:  "win-t11",
-			MountSeq:  uint64(round + 1),
-			Call: func(method string, _ json.RawMessage, done func(json.RawMessage, error)) {
-				// 仅在视图仍挂载时引用 probe，卸载释放闭包后 probe 必须可被 GC 回收。
-				_ = probe.round
-				if done == nil {
-					return
-				}
-				switch method {
-				case "scheduled.list":
-					done(json.RawMessage(`{"tasks":[]}`), nil)
-				default:
-					done(json.RawMessage(`{"ok":true}`), nil)
-				}
-			},
-			Subscribe: func(receive func(string, json.RawMessage)) func() {
-				_ = probe.surfaceID
-				// 登记真实视图订阅表：仅当真实视图自身 ui.OnCleanup 调用返回退订函数时才会移出。
-				subSeq++
-				id := subSeq
-				liveViewSubs[id] = receive
-				return func() {
-					delete(liveViewSubs, id)
-				}
-			},
-		}
-	}
+	// 使用虚拟 WebView 工厂支撑 T11 外部 HTML 表面挂载/卸载回收基准。
+	t11Mgr := pluginui.NewManager(pluginui.ManagerConfig{
+		Runtime: pluginRT,
+		WebViewFactory: func(_ *mygo.Window, _ mygo.WebViewOptions) (pluginui.WebViewHandle, error) {
+			return &wireTestWebView{page: new(mygo.Page)}, nil
+		},
+	})
+	t.Cleanup(t11Mgr.Close)
 
 	newViewTester := func() *ui.Tester {
 		localMounted := ui.NewSignal(false)
@@ -2217,13 +1992,27 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 				if r == 0 {
 					return
 				}
+				probe := &destroyedViewProbe{surfaceID: fmt.Sprintf("t11-view-%d", r), round: r}
+				weakProbes = append(weakProbes, weak.Make(probe))
+				subSeq++
+				subID := subSeq
+				liveViewSubs[subID] = func(string, json.RawMessage) { _ = probe.round }
+				ui.OnCleanup(func() { delete(liveViewSubs, subID) })
 				ui.Column().Key(fmt.Sprintf("t11-stage-%d", r)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					viewssidechat.BuildSettings(makeTrackedView(collabsidechat.PluginID, collabsidechat.SettingsSlotID, fmt.Sprintf("t11-sc-%d", r), r), viewssidechat.Deps{})
-					viewsimage.BuildCard(makeTrackedView(opsimage.PluginID, "image-card", fmt.Sprintf("t11-img-%d", r), r), viewsimage.Deps{})
-					viewspreview.BuildPanel(makeTrackedView(webpreview.PluginID, webpreview.PanelSlotID, fmt.Sprintf("t11-pv-%d", r), r), viewspreview.Deps{
+					sidechatset.BuildPage(sidechatset.Host{
+						KeyPrefix:       fmt.Sprintf("t11-sc-%d", r),
+						DefaultModel:    func() string { return "" },
+						ConfirmCloseTab: func() bool { return true },
+						ModuleEnabled:   func() bool { return true },
+					})
+					panelwebpreview.BuildWebPreviewPane(&h.app.App, &panelwebpreview.Host{
 						BuildViewport:    func(string) {},
 						WebViewAvailable: func() bool { return true },
-					})
+					}, statewf.PanelTabRef{
+						ID:    100 + r,
+						Kind:  panelwebpreview.PanelKind,
+						Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sess.ID},
+					}, panelwebpreview.PaneOptions{})
 				})
 			})
 		}, 1280, 820)
@@ -2295,30 +2084,33 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		}
 	})
 
-	// runOneCycle 执行 1 次完整生命周期：挂载全部原生视图 + PTY 中继 + 真实实例租约 → 交互 → 卸载 → 热停用 → 复启。
+	// runOneCycle 执行 1 次完整生命周期：挂载全部视图 + 外部 HTML 表面 + PTY 中继 + 真实实例租约 → 交互 → 卸载 → 热停用 → 复启。
 	runOneCycle := func(round int) {
-		mgr := h.app.pluginUIMgr
-		surfID := fmt.Sprintf("t11-native-surf-%d", round)
-		seq, ok := mgr.EnsureNativeViewMounted(pluginui.NativeViewContext{
-			PluginID:   roomsPluginID,
-			SlotID:     roomsPageSlot,
+		mgr := t11Mgr
+		surfID := fmt.Sprintf("t11-ext-surf-%d", round)
+		const targetSlotID = "probe-panel"
+		if _, err := mgr.EnsureMounted(nil, pluginui.SurfaceDescriptor{
+			PluginID:   perfProbePluginID,
+			SlotID:     targetSlotID,
 			SurfaceID:  surfID,
-			Slot:       pluginapi.UISlotPage,
+			Slot:       uischema.SlotPanel,
 			SessionID:  sess.ID,
 			WindowID:   "win-t11",
 			Generation: "1",
-			Shown:      true,
-		})
-		if !ok || seq == 0 {
-			t.Fatalf("round %d EnsureNativeViewMounted(%s) 失败：seq=%d ok=%v", round, surfID, seq, ok)
+			Entry:      "ui/panel.html",
+		}); err != nil {
+			t.Fatalf("round %d EnsureMounted(%s) 失败：%v", round, surfID, err)
 		}
 
 		// 因为插件按需冷启挂载期间会经 CallUI/Dispatch 向 h.updates 派发主线程更新，
 		// 所以将 WaitSurfaceMounted 放入后台协程，测试主协程用有界 Ticker 持续泵送 h.updates 与帧推进，避免自锁超时。
 		mountWaitCtx, mountWaitCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		mountErrCh := make(chan error, 1)
+		var committedGen string
+		var committedSeq uint64
 		go func(ctx context.Context, m *pluginui.Manager, id string) {
-			_, _, err := m.WaitSurfaceMounted(ctx, roomsPluginID, id)
+			g, sq, err := m.WaitSurfaceMounted(ctx, perfProbePluginID, id)
+			committedGen, committedSeq = g, sq
 			mountErrCh <- err
 		}(mountWaitCtx, mgr, surfID)
 		mountTick := time.NewTicker(2 * time.Millisecond)
@@ -2345,15 +2137,15 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			t.Fatalf("round %d WaitSurfaceMounted(%s) 失败: %v", round, surfID, mountErr)
 		}
 
-		instGen := pluginRT.InstanceGen(roomsPluginID)
+		instGen := pluginRT.InstanceGen(perfProbePluginID)
 		if instGen == 0 {
-			t.Fatalf("round %d 插件 %s 挂载后实例代际仍为 0", round, roomsPluginID)
+			t.Fatalf("round %d 插件 %s 挂载后实例代际仍为 0", round, perfProbePluginID)
 		}
 		revokedFlag := &atomic.Bool{}
-		if !pluginRT.RegisterInstanceCleanup(roomsPluginID, instGen, fmt.Sprintf("t11-lease-%d", round), func() {
+		if !pluginRT.RegisterInstanceCleanup(perfProbePluginID, instGen, fmt.Sprintf("t11-lease-%d", round), func() {
 			revokedFlag.Store(true)
 		}) {
-			t.Fatalf("round %d RegisterInstanceCleanup(%s, gen=%d) 失败", round, roomsPluginID, instGen)
+			t.Fatalf("round %d RegisterInstanceCleanup(%s, gen=%d) 失败", round, perfProbePluginID, instGen)
 		}
 		registeredLeaseDone = append(registeredLeaseDone, revokedFlag)
 		leasesRegistered++
@@ -2370,18 +2162,20 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			viewTT.Frame()
 		}
 		popoutPalSig := ui.NewSignal(pal)
-		popoutView := makeTrackedView(webbrowser.PluginID, webbrowser.PanelSlotID, fmt.Sprintf("t11-br-%d", round), round)
-		popoutView.Popout = true
-		popoutView.WindowID = fmt.Sprintf("popout-t11-%d", round)
+		popoutRef := statewf.PanelTabRef{
+			ID:    200 + round,
+			Kind:  panelbrowser.PanelKind,
+			Owner: statewf.PanelOwnerKey{WindowID: fmt.Sprintf("popout-t11-%d", round), SessionID: sess.ID},
+		}
 		var popoutCtx *ui.Context
 		popoutTT := ui.NewTester(func() {
 			popoutCtx = ui.Current()
 			layout.BindWindowScrollClaim(popoutCtx)
 			theme.Bind(popoutPalSig)
-			viewsbrowser.BuildPanel(popoutView, viewsbrowser.Deps{
-				BuildViewport:    func(string) {},
+			panelbrowser.BuildBrowserPane(&h.app.App, &panelbrowser.Host{
+				BuildViewport:    func(int, string) {},
 				WebViewAvailable: func() bool { return true },
-			})
+			}, popoutRef)
 		}, 720, 640)
 		popoutTT.SetLocale("zh-Hans")
 		popoutTT.Frame()
@@ -2390,7 +2184,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		h.setPanelOpen(true)
 		h.tester.Frame()
 
-		// 2. 卸载全部视图、关闭弹出副窗、释放 PTY 中继与原生表面。
+		// 2. 卸载全部视图、关闭弹出副窗、释放 PTY 中继与外部表面。
 		assertTesterDiagnosticsClean(t, popoutTT)
 		popoutDone := make(chan struct{})
 		if popoutCtx != nil {
@@ -2411,11 +2205,11 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		h.setPanelOpen(false)
 		h.tester.Frame()
 
-		if !mgr.UnmountNativeView(surfID, seq, "t11_cycle_unmount") {
-			t.Fatalf("round %d UnmountNativeView(%s, seq=%d) 返回 false", round, surfID, seq)
-		}
-		// 校验已卸载原生表面绝不再接收宿主事件投递。
-		if mgr.DispatchHostNativeViewEvent(surfID, roomsPageSlot, "t11.post_unmount_probe", json.RawMessage(`{}`)) {
+		mgr.UnmountSurface(surfID, "t11_cycle_unmount")
+		// 校验已卸载表面绝不再接收事件投递。
+		if mgr.DispatchHTMLPublishEvent(perfProbePluginID, committedGen, pluginapi.UIPublishBody{
+			SurfaceID: surfID, MountSeq: committedSeq, Event: "t11.post_unmount_probe", Payload: json.RawMessage(`{}`),
+		}) {
 			staleEventAccepts++
 		}
 		mgr.ReleaseTerminalRelay("com.plumeai.bench-pty", connID)
@@ -2432,13 +2226,13 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 
 		// 3. 插件热停用与重新启用（严禁忽略 error；停用必须自动撤销真实 Runtime 实例租约）。
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if err := pluginRT.SetPluginEnabled(ctx, roomsPluginID, false); err != nil {
+		if err := pluginRT.SetPluginEnabled(ctx, perfProbePluginID, false); err != nil {
 			cancel()
-			t.Fatalf("round %d SetPluginEnabled(%s, false) 失败: %v", round, roomsPluginID, err)
+			t.Fatalf("round %d SetPluginEnabled(%s, false) 失败: %v", round, perfProbePluginID, err)
 		}
-		if err := pluginRT.SetPluginEnabled(ctx, roomsPluginID, true); err != nil {
+		if err := pluginRT.SetPluginEnabled(ctx, perfProbePluginID, true); err != nil {
 			cancel()
-			t.Fatalf("round %d SetPluginEnabled(%s, true) 失败: %v", round, roomsPluginID, err)
+			t.Fatalf("round %d SetPluginEnabled(%s, true) 失败: %v", round, perfProbePluginID, err)
 		}
 		cancel()
 		drainHarnessUpdates(h)
@@ -2501,10 +2295,10 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		}
 
 		// 全部 6 项运行态资源均直接查询真实宿主/插件/引擎运行态，严禁测试局部变量手动 ++/-- 凑 0。
-		activeNative := len(h.app.pluginUIMgr.ActiveNativeSurfaces(""))
+		activeSurfaces, _, _ := t11Mgr.ActiveCounts()
 		totalWeb, _, _ := h.app.pluginUIMgr.ActiveCounts()
-		webBindings := totalWeb
-		if webSvc := h.app.web.Service(); webSvc != nil {
+		webBindings := totalWeb + activeSurfaces
+		if webSvc := h.app.webSvc.Load(); webSvc != nil {
 			ps := webSvc.PoolStats()
 			webBindings += ps.ActiveChatCards + ps.ActivePanels
 			if bm := webSvc.BrowserManager(); bm != nil {
@@ -2539,7 +2333,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			NumGC:                   ms.NumGC,
 			Goroutines:              runtime.NumGoroutine(),
 			FDCount:                 countProcessFDs(),
-			ActiveSurfaces:          activeNative,
+			ActiveSurfaces:          activeSurfaces,
 			ActiveSubscriptions:     activeSubs,
 			PTYReaders:              ptyReaders,
 			WebBindings:             webBindings,

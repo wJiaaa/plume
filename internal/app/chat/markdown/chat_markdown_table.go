@@ -1,4 +1,4 @@
-// chat_markdown_table.go 实现支持流式列宽生长、右对齐数值与自定义横向滚动条的 Markdown 表格渲染。
+// chat_markdown_table.go 实现卡片风格的 Markdown 表格渲染：支持短列克制列宽、默认自动折行、流式列宽缓动与横向滚动条。
 package markdown
 
 import (
@@ -11,12 +11,9 @@ import (
 
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/table"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
@@ -41,7 +38,8 @@ type tableColAnimOpts struct {
 func resolveTableColAnims(gs *tableGrowState, opts tableColAnimOpts) []*ui.Animated {
 	prevAvail := gs.lastAvailable
 	resized := opts.curAvail > 0 && prevAvail > 0 && math.Abs(float64(opts.curAvail-prevAvail)) > 1
-	if resized {
+	wrapChanged := gs.lastAvailable > 0 && gs.lastWrapped != opts.wrapped
+	if resized || wrapChanged {
 		gs.peakCols = nil
 		gs.wasStreaming = false
 	}
@@ -51,13 +49,10 @@ func resolveTableColAnims(gs *tableGrowState, opts tableColAnimOpts) []*ui.Anima
 
 	targetWidths := opts.colWidths
 	animating := false
-	if opts.wrapped || opts.reduced {
+	if opts.reduced {
 		gs.wasStreaming = false
 		gs.peakCols = nil
 	} else if opts.streaming || gs.wasStreaming {
-		if gs.lastWrapped != opts.wrapped {
-			gs.peakCols = nil
-		}
 		if opts.streaming {
 			gs.wasStreaming = true
 			if len(gs.peakCols) != opts.cols {
@@ -69,7 +64,7 @@ func resolveTableColAnims(gs *tableGrowState, opts tableColAnimOpts) []*ui.Anima
 			}
 			targetWidths = gs.peakCols
 		}
-		animating = !resized
+		animating = !resized && !wrapChanged
 	}
 	gs.lastWrapped = opts.wrapped
 
@@ -102,29 +97,44 @@ func resolveTableColAnims(gs *tableGrowState, opts tableColAnimOpts) []*ui.Anima
 	return colAnims
 }
 
-type mdTableGridCtx struct {
-	tableKey     string
-	isReplyBody  bool
-	pal          ui.Reader[theme.Palette]
-	aligns       []parser.Align
-	mc           *TableMeasureCache
-	colAnims     []*ui.Animated
-	fontSize     float32
-	padX, padY   float32
-	readProf     func() markdownstyle.Profile
-	wrappedSig   *ui.Signal[bool]
-	availWMemo   *ui.Memo[float32]
-	naturalWMemo *ui.Memo[float32]
-	overflowMemo *ui.Memo[bool]
+// tableFillGrowWeight 对未溢出铺满态按平滑基线的 1.8 次方分配余宽，
+// 既限制短维度列过度膨胀吃死白，又保证流式吐字阶段列宽过渡温和无首帧突跳。
+func tableFillGrowWeight(colW, padX float32) float32 {
+	contentW := max(float32(16), colW-2*padX)
+	return float32(math.Pow(float64(contentW+12), 1.8))
 }
 
-// wrappedMinWidth 同时约束单元格与滚动内容的最小宽度，末列为折行开关预留空间。
+type mdTableGridCtx struct {
+	tableKey            string
+	pal                 ui.Reader[theme.Palette]
+	aligns              []parser.Align
+	mc                  *TableMeasureCache
+	colAnims            []*ui.Animated
+	fontSize            float32
+	padX, padY          float32
+	readProf            func() markdownstyle.Profile
+	wrappedSig          *ui.Signal[bool]
+	availWMemo          *ui.Memo[float32]
+	naturalWMemo        *ui.Memo[float32]
+	naturalOverflowMemo *ui.Memo[bool]
+	wrappedMinTotalMemo *ui.Memo[float32]
+	scrollOverflowMemo  *ui.Memo[bool]
+}
+
+// wrappedMinWidth 同时约束折行态单元格与滚动内容的最小宽度（104px 保障常规字段不碎折，8+ 列自然横滚）。
 func (ctx mdTableGridCtx) wrappedMinWidth(index int, natural float32) float32 {
-	width := min(float32(84), natural)
+	width := min(float32(104), natural)
 	if index == len(ctx.aligns)-1 {
-		width = max(width, ctx.padX+44+12)
+		width = max(width, ctx.padX+56)
 	}
 	return width
+}
+
+func (ctx mdTableGridCtx) currentProfile() markdownstyle.Profile {
+	if ctx.readProf != nil {
+		return ctx.readProf()
+	}
+	return markdownstyle.DefaultProfile()
 }
 
 func buildMarkdownTableGrid(ctx mdTableGridCtx, hscroll *ui.ScrollState, headRowSize *ui.Reader[ui.Size]) {
@@ -137,16 +147,12 @@ func buildMarkdownTableGrid(ctx mdTableGridCtx, hscroll *ui.ScrollState, headRow
 	sc.Children(func() {
 		grid := ui.Column().Key("mdtbl-grid-"+ctx.tableKey).Role(ui.RoleTable).Style(
 			s.Dynamic(func() s.Attr {
-				if ctx.wrappedSig.Get() || !ctx.overflowMemo.Get() {
+				if ctx.wrappedSig.Get() || !ctx.naturalOverflowMemo.Get() {
 					if aw := ctx.availWMemo.Get(); aw > 0 {
 						width := aw
 						if ctx.wrappedSig.Get() {
-							minWidth := float32(0)
-							for i, col := range ctx.colAnims {
-								minWidth += ctx.wrappedMinWidth(i, col.Get())
-							}
 							// ScrollView 以直接子元素布局宽计算滚动上限，必须把折行列最小总宽计入 grid。
-							width = max(width, minWidth)
+							width = max(width, ctx.wrappedMinTotalMemo.Get())
 						}
 						return s.Of(s.Width(s.Px(width)), s.NoShrink(true))
 					}
@@ -158,7 +164,7 @@ func buildMarkdownTableGrid(ctx mdTableGridCtx, hscroll *ui.ScrollState, headRow
 				return s.NoShrink(true)
 			}),
 			ui.LivePose(func() s.Transform {
-				if !ctx.overflowMemo.Get() {
+				if !ctx.scrollOverflowMemo.Get() {
 					return s.Transform{}
 				}
 				if ox := overX.Get(); ox != 0 {
@@ -172,7 +178,7 @@ func buildMarkdownTableGrid(ctx mdTableGridCtx, hscroll *ui.ScrollState, headRow
 				rowAttrs := []s.Attr{
 					s.Align(s.Stretch),
 					s.Dynamic(func() s.Attr {
-						if ctx.wrappedSig.Get() || !ctx.overflowMemo.Get() {
+						if ctx.wrappedSig.Get() || !ctx.naturalOverflowMemo.Get() {
 							return s.Width(s.Fill)
 						}
 						return s.Attr{}
@@ -180,22 +186,20 @@ func buildMarkdownTableGrid(ctx mdTableGridCtx, hscroll *ui.ScrollState, headRow
 				}
 				if rd.header {
 					rowAttrs = append(rowAttrs, s.BorderWidth(0, 0, 1, 0), theme.StyleOf(ctx.pal, func(cur theme.Palette) s.Attr {
-						bg := cur.Card
-						if ctx.isReplyBody {
-							bg = bg.Mix(cur.Ink, 0.02)
-						}
-						return s.Of(s.Background(bg), s.BorderColor(cur.Line))
+						surf := markdownstyle.ResolveTableSurface(cur, ctx.currentProfile())
+						return s.Of(s.Background(surf.HeaderBg), s.BorderColor(surf.HeaderDivider))
 					}))
 				} else {
 					idx := rowIdx
-					isNotLast := ctx.isReplyBody && idx < len(ctx.mc.rows)-1
+					isNotLast := idx < len(ctx.mc.rows)-1
 					rowAttrs = append(rowAttrs, theme.StyleOf(ctx.pal, func(cur theme.Palette) s.Attr {
+						surf := markdownstyle.ResolveTableSurface(cur, ctx.currentProfile())
 						var attr s.Attr
 						if isNotLast {
-							attr = s.Of(s.BorderWidth(0, 0, 1, 0), s.BorderColor(cur.LineSoft))
+							attr = s.Of(s.BorderWidth(0, 0, 1, 0), s.BorderColor(surf.RowDivider))
 						}
-						if idx%2 == 0 && ctx.readProf != nil && ctx.readProf().Params.TableZebra {
-							attr = s.Of(attr, s.Background(cur.Ink.Alpha(theme.Lerp(0.036, 0.048, cur.DarkMix))))
+						if idx%2 == 0 && surf.Zebra.IsSet() {
+							attr = s.Of(attr, s.Background(surf.Zebra))
 						}
 						return attr
 					}))
@@ -206,7 +210,7 @@ func buildMarkdownTableGrid(ctx mdTableGridCtx, hscroll *ui.ScrollState, headRow
 				}
 				rowEl.Children(func() {
 					for k := range cols {
-						buildMarkdownTableCell(ctx, rd, k, cols)
+						buildMarkdownTableCell(ctx, rd, k)
 					}
 				})
 			}
@@ -214,14 +218,14 @@ func buildMarkdownTableGrid(ctx mdTableGridCtx, hscroll *ui.ScrollState, headRow
 	})
 }
 
-func buildMarkdownTableCell(ctx mdTableGridCtx, rd tableRowData, colIdx, cols int) {
+func buildMarkdownTableCell(ctx mdTableGridCtx, rd tableRowData, colIdx int) {
 	role := ui.RoleCell
 	if rd.header {
 		role = ui.RoleColumnHeader
 	}
 	cellEl := ui.Column().Role(role).Style(s.Dynamic(func() s.Attr {
 		wrapCells := ctx.wrappedSig.Get()
-		fillParent := wrapCells || !ctx.overflowMemo.Get()
+		naturalOverflow := ctx.naturalOverflowMemo.Get()
 		colW := ctx.colAnims[colIdx].Get()
 		padX, padY := ctx.padX, ctx.padY
 		if ctx.readProf != nil && ctx.fontSize > 0 {
@@ -229,21 +233,17 @@ func buildMarkdownTableCell(ctx mdTableGridCtx, rd tableRowData, colIdx, cols in
 			padX = ctx.fontSize * em[0]
 			padY = ctx.fontSize * em[1]
 		}
-		rightPad := padX
-		if rd.header && wrapCells && colIdx == cols-1 {
-			// 换行态按钮常驻表头右上角，为末列表头文字留出避让空间。
-			rightPad = 44
-		}
-		base := s.Padding(padY, rightPad, padY, padX)
+		base := s.Padding(padY, padX)
 		if !ctx.colAnims[colIdx].Settled() {
 			base = s.Of(base, s.Overflow(s.Clip))
 		}
 		switch {
+		case !naturalOverflow:
+			return s.Of(base, s.Basis(colW), s.MinWidth(colW), s.Grow(tableFillGrowWeight(colW, padX)))
 		case wrapCells:
 			minW := ctx.wrappedMinWidth(colIdx, colW)
-			return s.Of(base, s.Basis(minW), s.Grow(max(float32(1), colW)), s.MinWidth(minW))
-		case fillParent:
-			return s.Of(base, s.Basis(colW), s.MinWidth(colW), s.Grow(max(float32(1), colW)))
+			// 按超出最小宽度的真实缺口分配剩余空间，保证短列绝不超出自然宽且长说明列获得最大折行宽。
+			return s.Of(base, s.Basis(minW), s.MinWidth(minW), s.Grow(max(float32(1), colW-minW)))
 		default:
 			return s.Of(base, s.Width(colW), s.NoShrink(true))
 		}
@@ -257,88 +257,29 @@ func buildMarkdownTableCell(ctx mdTableGridCtx, rd tableRowData, colIdx, cols in
 	}
 	cellIdx := ctx.mc.cellsFlat[rd.cellsStart+colIdx]
 	cellEl.Children(func() {
-		if cellIdx >= 0 {
-			if txtEl := ui.Untrack(func() ui.Element { return markdown.RenderCell(cellIdx, rd.header, align, true) }); txtEl != (ui.Element{}) {
-				txtEl.Style(s.Dynamic(func() s.Attr {
-					return s.NoWrap(!ctx.wrappedSig.Get())
-				}))
-			}
+		if cellIdx < 0 {
+			return
+		}
+		spec := markdown.TableCellSpec{
+			Cell:   cellIdx,
+			Header: rd.header,
+			Align:  align,
+			Wrap:   true,
+		}
+		if txtEl := ui.Untrack(func() ui.Element { return markdown.RenderCell(spec) }); txtEl != (ui.Element{}) {
+			txtEl.Style(s.Dynamic(func() s.Attr {
+				// 单行未溢出时保持 NoWrap 防止亚像素舍入误折行；溢出且处于折行态时允许自然折行。
+				return s.NoWrap(!ctx.wrappedSig.Get() || !ctx.naturalOverflowMemo.Get())
+			}))
 		}
 	})
 }
 
-func (a *view) buildMarkdownTableWrapOverlay(
-	pal ui.Reader[theme.Palette], tableKey string, defaultH float32,
-	headRowSize *ui.Reader[ui.Size], hscroll *ui.ScrollState,
-	wrappedSig, hoveredSig, actionsHoveredSig *ui.Signal[bool], readRed func() bool,
-) {
-	c := ui.Current()
-	actions := ui.Row().Key("mdtbl-act-"+tableKey).Style(
-		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Width(44),
-		s.Height(func() s.Length {
-			if *headRowSize != nil {
-				if h := (*headRowSize).Get().Height; h > 1 {
-					return s.Px(h - 1)
-				}
-			}
-			return s.Px(defaultH)
-		}),
-		s.Justify(s.End), s.Align(s.Center), s.Padding(0, 6, 0, 0),
-	).OnHover(actionsHoveredSig.Set)
-	theme.RepaintOn(actions, pal)
-	actions.Draw(func(painter *ui.Painter, r ui.Rect) {
-		bg := pal.Peek().Card
-		painter.FillGradient(r, ui.LinearGradient{
-			From: bg.Alpha(0), To: bg, Angle: 90, End: 16.0 / 44.0,
-		}, 0)
-	})
-	actionOpacity := theme.AnimateToOrJump(func() float32 {
-		if wrappedSig.Get() || hoveredSig.Get() || actionsHoveredSig.Get() || actions.FocusWithin() {
-			return 1
-		}
-		return 0
-	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, readRed)
-	actions.Style(ui.LiveOpacity(actionOpacity))
-	actions.Children(func() {
-		ui.DynamicOn(wrappedSig.Get, func(wrapped bool) {
-			ic := icons.WrapText
-			tipFn := func() string {
-				m := locales.In(c.Locale())
-				if wrapped {
-					return m.MdTableScrollX()
-				}
-				return m.PreviewWrapTooltip()
-			}
-			if wrapped {
-				ic = icons.MoveHorizontal
-			}
-			action.IconButton(action.IconSpec{
-				Key:      "mdtbl-wrapbtn-" + tableKey,
-				Icon:     ic,
-				Label:    tipFn,
-				Size:     24,
-				IconSize: 13,
-				Tone:     action.IconToneMuted,
-				Active:   func() bool { return wrapped },
-				OnClick: func() {
-					next := !wrappedSig.Peek()
-					if a.app.Composer.MdTableWrap == nil {
-						a.app.Composer.MdTableWrap = map[string]bool{}
-					}
-					a.app.Composer.MdTableWrap[tableKey] = next
-					hscroll.ScrollTo(0, 0)
-					wrappedSig.Set(next)
-				},
-			})
-		})
-	})
-}
-
-// buildMarkdownTable 对齐旧 Plume MarkdownTable.tsx + growing-width.ts + markdown.css：
-// - 外框由外层容器绘制，助手回复的表体行之间另加细横线；
-// - 默认不换行，未溢出时按比例铺满外框，溢出时在框内横向滚动并绘制底边悬停细横滚滑块；
-// - 单元格交由 markdown.MeasureCell / RenderCell 渲染，保留完整行内格式、可点击链接、文件芯片、悬停预览、右键菜单与流式逐字淡入，数值用 tabular-nums；
-// - 流式阶段列宽只增不缩并按 200ms easePlumeOut 平滑过渡，外栏 resize 直接落位，静态历史表格直接按计算宽排版不播动画。
+// buildMarkdownTable 以与同页代码块同源的卡片外框渲染 Markdown 表格：
+// - 外框圆角与柔和描边消费 markdownstyle.ResolveTableSurface，表头样式与行高延续既有正文节奏；
+// - 默认自动折行：短表按短列克制权重铺满不吃死白，宽表按缺口分配折行，列数过多触及最小列宽时自动横向滚动；
+// - 右上角悬停/聚焦显露无色差操作条（复制 Markdown、复制 TSV、按需切换横向滚动/自动换行）；
+// - 单元格交由 markdown.MeasureCell / RenderCell 渲染，保留行内格式、文件芯片、悬停预览、流式淡入与 tabular-nums。
 func (a *view) buildMarkdownTable(
 	d *parser.Document, tableIdx int, opts *markdown.Options, msgID int, cwd, sessionID, paneID string,
 	pal ui.Reader[theme.Palette], isReplyBody bool,
@@ -356,7 +297,10 @@ func (a *view) buildMarkdownTable(
 		return a.baseMarkdownTheme(pal.Peek())
 	})
 	tableKey := formatTableKey(paneID, sessionID, msgID, b.Start)
-	initWrapped := a.app.Composer.MdTableWrap[tableKey]
+	initWrapped := true
+	if saved, ok := a.app.Composer.MdTableWrap[tableKey]; ok {
+		initWrapped = saved
+	}
 	readRed := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(pal)() }
 	reduced := ui.Untrack(readRed)
 
@@ -375,7 +319,8 @@ func (a *view) buildMarkdownTable(
 	wrapBox := ui.Box().Key("mdtbl-wrap-"+tableKey).Style(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RXS), s.BorderColor(cur.Line))
+			surf := markdownstyle.ResolveTableSurface(cur, a.watchMarkdownProfile())
+			return s.Of(s.Radius(surf.Radius), s.BorderColor(surf.Border))
 		}),
 	).OnHover(hoveredSig.Set)
 
@@ -404,35 +349,73 @@ func (a *view) buildMarkdownTable(
 		}
 		return sum
 	})
-	overflowMemo := ui.NewMemo(func() bool {
-		if wrappedSig.Get() {
-			return false
-		}
+	naturalOverflowMemo := ui.NewMemo(func() bool {
 		aw := availWMemo.Get()
 		return aw > 0 && naturalWMemo.Get() > aw+1
 	})
-	showActionsMemo := ui.NewMemo(func() bool { return overflowMemo.Get() || wrappedSig.Get() })
 
 	hscroll := kit.EnsureScroll(&rt.scroll)
 	var headRowSize ui.Reader[ui.Size]
 	gridCtx := mdTableGridCtx{
-		tableKey: tableKey, isReplyBody: isReplyBody, pal: pal, aligns: b.Align, mc: mc, colAnims: colAnims,
-		fontSize: th.FontSize, padX: padX, padY: padY, readProf: a.watchMarkdownProfile, wrappedSig: wrappedSig,
-		availWMemo: availWMemo, naturalWMemo: naturalWMemo, overflowMemo: overflowMemo,
+		tableKey: tableKey, pal: pal, aligns: b.Align, mc: mc, colAnims: colAnims,
+		fontSize: th.FontSize, padX: padX, padY: padY, readProf: a.watchMarkdownProfile,
+		wrappedSig: wrappedSig, availWMemo: availWMemo, naturalWMemo: naturalWMemo,
+		naturalOverflowMemo: naturalOverflowMemo,
 	}
+	wrappedMinTotalMemo := ui.NewMemo(func() float32 {
+		var sum float32
+		for i, col := range colAnims {
+			sum += gridCtx.wrappedMinWidth(i, col.Get())
+		}
+		return sum
+	})
+	scrollOverflowMemo := ui.NewMemo(func() bool {
+		aw := availWMemo.Get()
+		if aw <= 0 {
+			return false
+		}
+		if wrappedSig.Get() {
+			return wrappedMinTotalMemo.Get() > aw+1
+		}
+		return naturalWMemo.Get() > aw+1
+	})
+	showWrapToggleMemo := ui.NewMemo(func() bool {
+		return naturalOverflowMemo.Get() || !wrappedSig.Get()
+	})
+	gridCtx.wrappedMinTotalMemo = wrappedMinTotalMemo
+	gridCtx.scrollOverflowMemo = scrollOverflowMemo
+
+	markdownCopy := formatTableMarkdown(d, b.Align, mc)
+	tsvCopy := formatTableTSV(d, mc)
 
 	wrapBox.Children(func() {
 		buildMarkdownTableGrid(gridCtx, hscroll, &headRowSize)
 		thumbContentW := func() float32 {
 			if wrappedSig.Get() {
+				aw := availWMemo.Get()
+				minW := wrappedMinTotalMemo.Get()
+				if aw > 0 && minW > aw+1 {
+					return minW
+				}
 				return 0
 			}
 			return naturalWMemo.Get()
 		}
 		table.HorizontalScrollThumb("mdtbl-hthumb-"+tableKey, hscroll, availWMemo, thumbContentW, hoveredSig, reduced)
-		ui.Show(showActionsMemo, func() {
-			defaultH := th.FontSize*th.LineHeight + 2*padY
-			a.buildMarkdownTableWrapOverlay(pal, tableKey, defaultH, &headRowSize, hscroll, wrappedSig, hoveredSig, actionsHoveredSig, readRed)
+		a.buildMarkdownTableActions(mdTableActionsSpec{
+			pal:                pal,
+			readProf:           a.watchMarkdownProfile,
+			tableKey:           tableKey,
+			defaultH:           th.FontSize*th.LineHeight + 2*padY,
+			headRowSize:        &headRowSize,
+			hscroll:            hscroll,
+			wrappedSig:         wrappedSig,
+			hoveredSig:         hoveredSig,
+			actionsHoveredSig:  actionsHoveredSig,
+			showWrapToggleMemo: showWrapToggleMemo,
+			readRed:            readRed,
+			markdownText:       markdownCopy,
+			tsvText:            tsvCopy,
 		})
 	})
 }

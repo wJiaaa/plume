@@ -1,6 +1,6 @@
-// panel_toggle_scroll_jump_test.go 逐帧检查主对话停在底部跟随时开/关右侧面板：
+// panel_toggle_scroll_jump_test.go 逐帧检查主对话在停在底部跟随时开/关右侧面板：
 // 最后一条操作行底边到输入框顶边的净距恒定（误差 <= 0.5pt），打开时消息纵坐标只减不增、关闭时只增不减；
-// 减少动效时一步到位。设置 PLUME_DUMP_PANEL_TOGGLE_SHOTS 时输出打开面板过程的逐帧浅色截图。
+// 减少动效时一步到位。
 package shell
 
 import (
@@ -16,13 +16,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
-
-func dumpFrameIfSet(t *testing.T, dir, name string, tt *ui.Tester) {
-	t.Helper()
-	if dir != "" {
-		dumpMenuShot(t, dir, name, tt)
-	}
-}
 
 func longWrapParagraph(prefix string, idx int) string {
 	return fmt.Sprintf(

@@ -173,7 +173,7 @@ func (c *worktreeCell) get() map[string]bool       { return maps.Clone(c.fnCell.
 func (c *worktreeCell) peekClone() map[string]bool { return maps.Clone(c.peek()) }
 func (c *worktreeCell) set(v map[string]bool)      { c.fnCell.set(maps.Clone(v), worktreeEqual) }
 
-// Store 以全量细粒度 MyGo 1.0 信号单源持有全部 76 项用户偏好（主线程独占，零互斥锁）。
+// Store 以全量细粒度 MyGo 1.0 信号单源持有全部用户偏好（主线程独占，零互斥锁）。
 // 全部方法严格采用指针接收者 (*Store)，确保 &state.App{} 零值即可直接订阅与写入而不 panic 或悬空。
 type Store struct {
 	// 外观、字体、配色与动效信号（36 字段，方法定义于 store_appearance.go）。
@@ -214,7 +214,7 @@ type Store struct {
 	streamText        fnCell[optVal[syntax.StreamTextConfig]]
 	chatBackground    fnCell[optVal[chatBackgroundVal]]
 
-	// 通用、模型、侧栏、面板与插件信号（40 字段，方法定义于 store_general.go）。
+	// 通用、模型、侧栏、面板与插件信号（方法定义于 store_general.go）。
 	model                    cell[string]
 	imageModel               cell[string]
 	titleModel               cell[string]
@@ -255,6 +255,15 @@ type Store struct {
 	startPane                startCell
 	plugins                  fnCell[map[string]PluginPref]
 	worktreeByProject        worktreeCell
+
+	sessionCardsShowTimer       cell[bool]
+	sessionCardsClearDoneOnView cell[bool]
+
+	// 原生协作模块（开新会话 / 侧边聊天）偏好信号。
+	spawnOffersEnabled        optCell[bool]
+	spawnDismissedProposalIDs stringSliceCell
+	sideChatDefaultModel      cell[string]
+	sideChatConfirmCloseTab   optCell[bool]
 }
 
 // NewStore 用给定的持久化偏好 DTO 初始化并返回新的响应式 Store 值。
@@ -264,7 +273,7 @@ func NewStore(p Preferences) Store {
 	return s
 }
 
-// Load 将持久化偏好 DTO 差量写入全部 76 项内部信号；已有订阅连接不断开，未变化项不触发通知。
+// Load 将持久化偏好 DTO 差量写入全部内部信号；已有订阅连接不断开，未变化项不触发通知。
 func (s *Store) Load(p Preferences) {
 	if s != nil {
 		s.loadAppearance(p)
@@ -272,7 +281,7 @@ func (s *Store) Load(p Preferences) {
 	}
 }
 
-// Snapshot 无追踪（Peek）导出全部 76 项偏好的深拷贝 DTO，供持久化落盘与跨线程只读配置发布。
+// Snapshot 无追踪（Peek）导出全部偏好的深拷贝 DTO，供持久化落盘与跨线程只读配置发布。
 func (s *Store) Snapshot() Preferences {
 	if s == nil {
 		return Preferences{}
@@ -379,12 +388,14 @@ func clonePluginPref(v PluginPref) PluginPref {
 	return PluginPref{
 		Enabled:            optPtr(optFromPtr(v.Enabled)),
 		ExternalMCPGranted: optPtr(optFromPtr(v.ExternalMCPGranted)),
+		ToolsPinned:        optPtr(optFromPtr(v.ToolsPinned)),
 	}
 }
 func pluginsEqual(a, b map[string]PluginPref) bool {
 	return (a == nil) == (b == nil) && maps.EqualFunc(a, b, func(x, y PluginPref) bool {
 		return optFromPtr(x.Enabled) == optFromPtr(y.Enabled) &&
-			optFromPtr(x.ExternalMCPGranted) == optFromPtr(y.ExternalMCPGranted)
+			optFromPtr(x.ExternalMCPGranted) == optFromPtr(y.ExternalMCPGranted) &&
+			optFromPtr(x.ToolsPinned) == optFromPtr(y.ToolsPinned)
 	})
 }
 func retryToVal(p llm.RetryPolicy) retryPolicyVal {

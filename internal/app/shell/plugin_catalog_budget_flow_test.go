@@ -21,7 +21,6 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -35,7 +34,6 @@ var plan13BuiltinContractPluginIDs = []string{
 	"plume.spawn-session",
 	"plume.side-chat",
 	"plume.subagents",
-	"plume.image",
 	"plume.browser",
 	"plume.preview",
 }
@@ -114,7 +112,7 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 			len(h.app.extUI.RailPages(m)), len(h.app.extUI.PanelSpecs(m)))
 	}
 
-	// 4. 逐个热启用全部 10 个插件，验证目录、预编译槽位快照与 Agent 工具恢复。
+	// 4. 逐个热启用全部 15 个插件，验证目录、预编译槽位快照与 Agent 工具恢复。
 	for _, id := range plan13BuiltinContractPluginIDs {
 		if err := h.app.settings.dialog.Plugins.SetEnabled(id, true); err != nil {
 			t.Fatalf("热启用插件 %s 失败: %v", id, err)
@@ -125,7 +123,8 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 		h.tester.Frame()
 	}
 	h.applyUntil("全量热启用后预编译槽位与目录恢复", func() bool {
-		return h.app.extUI.HasPanelKind(prefs.CanonicalPanelKindSideChat) &&
+		return h.app.actions.IsPluginEnabled("plume.usage") &&
+			h.app.actions.IsPluginEnabled("plume.side-chat") &&
 			len(h.app.settings.dialog.Plugins.Catalog(m)) == len(plan13BuiltinContractPluginIDs)
 	})
 	h.settle()
@@ -144,7 +143,38 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 	t.Cleanup(func() { h.tester.SetLocale("") })
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(1280, 820)
-	registerRooms(t, h, attachContractPluginsForCollabE2E(t, h))
+	pluginRT := attachContractPluginsForCollabE2E(t, h)
+	const navPluginID = "vendor.plan13-nav"
+	const navRailPageID = "ext:" + navPluginID + ":board"
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              navPluginID,
+			Version:         "1.0.0",
+			DisplayName:     "导航看板",
+			Description:     "Cmd+K 与开始页槽位导航验证页",
+			API:             pluginapi.V2_15Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind:  pluginapi.UISlotPage,
+				ID:    "board",
+				Title: "导航看板",
+				Icon:  "grid",
+				Order: 45,
+			}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: navPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册测试导航独立页插件失败: %v", err)
+	}
+	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
+		t.Fatalf("刷新导航测试插件目录失败: %v", err)
+	}
+	h.app.extUI.InvalidateCatalogCache()
 	h.settle()
 
 	now := time.Now().UnixMilli()
@@ -157,45 +187,45 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 
 	m := locales.In("zh-Hans")
 
-	// 1. 验证 Cmd+K 收录纯契约插件独立页与异步缓存的插件命令条目，并在真实命令面板中导航打开插件页后按 Esc 退出。
-	var pageEntry *deskoverlays.CmdKEntry
+	// 1. 验证 Cmd+K 收录纯契约插件独立页与异步缓存的插件命令条目，并在真实命令面板中导航打开独立页后按 Esc 退出。
+	var boardEntry *deskoverlays.CmdKEntry
 	var foundPluginCmd bool
 	h.applyUntil("Cmd+K 汇总纯契约插件独立页与命令条目", func() bool {
-		pageEntry, foundPluginCmd = nil, false
+		boardEntry, foundPluginCmd = nil, false
 		entries := deskoverlays.CmdKEntries(&h.app.App, &h.app.desktop.overlays, m, "")
 		for i := range entries {
 			e := entries[i]
-			if e.Title == roomsTitle {
+			if strings.Contains(e.ID, navPluginID+":board") || e.Title == "导航看板" {
 				cp := e
-				pageEntry = &cp
+				boardEntry = &cp
 			}
-			if strings.HasPrefix(e.ID, "plugin-ext-cmd:") {
+			if strings.HasPrefix(e.ID, "plugin-ext-cmd:") || e.ID == "plugin-sidechat-toggle" || e.ID == "plugin-subagents-panel" {
 				foundPluginCmd = true
 			}
 		}
-		return pageEntry != nil && foundPluginCmd
+		return boardEntry != nil && foundPluginCmd
 	})
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("打开 Cmd+K 失败: %v", err)
 	}
 	h.settle()
-	h.tester.Type(roomsTitle)
+	h.tester.Type("导航看板")
 	h.settle()
-	if !h.tester.HasText(roomsTitle) {
-		t.Fatalf("Cmd+K 搜索应展示「房间」，texts=%q", h.tester.Texts())
+	if !h.tester.HasText("导航看板") {
+		t.Fatalf("Cmd+K 搜索应展示「导航看板」，texts=%q", h.tester.Texts())
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	// 移开停留在顶栏「搜索」按钮上的指针，避免原生 Tooltip 在 settle 停留后弹出并以 layerEscape 拦截后续独立页退出键。
 	h.tester.MoveTo(ui.Point{X: 640, Y: 410})
 	h.settle()
-	if pageEntry.Run == nil {
-		t.Fatal("插件页 Cmd+K 条目缺少 Run 回调")
+	if boardEntry.Run == nil {
+		t.Fatal("导航看板 Cmd+K 条目缺少 Run 回调")
 	}
-	pageEntry.Run()
+	boardEntry.Run()
 	h.settle()
-	if h.app.MainWindow().ActivePluginRailPage != roomsPageSurface {
-		t.Fatalf("通过 Cmd+K 导航应打开插件独立页 %q，实际=%q", roomsPageSurface, h.app.MainWindow().ActivePluginRailPage)
+	if h.app.MainWindow().ActivePluginRailPage != navRailPageID {
+		t.Fatalf("通过 Cmd+K 导航应打开独立页 %q，实际=%q", navRailPageID, h.app.MainWindow().ActivePluginRailPage)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -207,27 +237,27 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 	panelframe.OpenPanel(&h.app.panels.frame)
 	h.settle()
 	startSnap := h.app.actions.CollectStartPanePlugins(s1.ID, "", m)
-	foundInStart := false
+	foundBoardInStart := false
 	for _, rp := range startSnap.RailPages {
-		if rp.ID == roomsPageSurface {
-			foundInStart = true
+		if rp.ID == navRailPageID {
+			foundBoardInStart = true
 			break
 		}
 	}
-	if !foundInStart {
-		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", roomsPageSurface, startSnap.RailPages)
+	if !foundBoardInStart {
+		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", navRailPageID, startSnap.RailPages)
 	}
 
-	h.app.actions.OpenPluginSlot("plume.side-chat", "side-chat")
+	panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelSideChat)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(prefs.CanonicalPanelKindSideChat) {
-		t.Fatalf("openPluginSlot(side-chat) 应打开右侧侧边聊天面板，实际=%+v (ok=%v)", tab, ok)
+	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(state.PanelSideChat) {
+		t.Fatalf("LaunchPanelKind(PanelSideChat) 应打开右侧侧边聊天面板，实际=%+v (ok=%v)", tab, ok)
 	}
 
-	h.app.actions.OpenPluginSlot(roomsPluginID, roomsPageSlot)
+	h.app.actions.OpenPluginSlot(navPluginID, "board")
 	h.settle()
-	if h.app.MainWindow().ActivePluginRailPage != roomsPageSurface {
-		t.Fatalf("openPluginSlot(rooms) 应打开独立页 %q，实际=%q", roomsPageSurface, h.app.MainWindow().ActivePluginRailPage)
+	if h.app.MainWindow().ActivePluginRailPage != navRailPageID {
+		t.Fatalf("openPluginSlot(board) 应打开独立页 %q，实际=%q", navRailPageID, h.app.MainWindow().ActivePluginRailPage)
 	}
 	assertPlan13DiagnosticsClean(t, "场景3-CmdK与开始页导航", h.tester)
 }
@@ -267,14 +297,14 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 
 	// 叠加第 16 个外部形态纯契约插件（覆盖 page / panel / composer_above / tool_card / native_settings 槽位）。
 	const extID = "vendor.plan13-ext"
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              extID,
 			Version:         "1.0.0",
 			DisplayName:     "Plan13 基准扩展",
 			Description:     "120fps 多插件槽位帧预算验证扩展",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -384,7 +414,6 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 		_ = h.app.extUI.PanelSpecs(m)
 		_ = h.app.extUI.RailPages(m)
 		_ = h.app.extUI.MatchToolCard(stateplugins.ToolCardReq{ToolName: "plan13_probe"})
-		_ = h.app.extUI.MatchDeliveryRow(stateplugins.DeliveryRowReq{})
 		_ = h.app.extUI.MatchRequestCard(stateplugins.RequestCardReq{ToolName: "bash"})
 		_ = h.app.extUI.SessionBadges(stateplugins.SidebarSessionReq{SessionID: mainSess.ID}, m)
 		h.tester.Frame()

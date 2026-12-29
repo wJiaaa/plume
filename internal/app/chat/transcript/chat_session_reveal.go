@@ -174,24 +174,24 @@ func (row *turnRow) track(key string, el ui.Element) {
 	})
 }
 
-// turnSpan 是快照里合成一行的连续条目，起点为该回合的用户消息。
-type turnSpan struct {
+// rowSpan 是快照里合成一行的连续条目，起点为该回合的用户消息。
+type rowSpan struct {
 	msgID, start, lastRound int
 	items                   []state.TranscriptItem
 	row                     *turnRow
 }
 
 // spans 找出要合成一行的回合：正在输出的回合一直到末尾，其余已挂着的回合到自己的最后一轮为止。
-func (r turnRows) spans(items []state.TranscriptItem, activeIdx int) []turnSpan {
+func (r turnRows) spans(items []state.TranscriptItem, activeIdx int) []rowSpan {
 	starts := func(i int) bool {
 		return i == activeIdx || (items[i].Kind == state.ItemUser && items[i].Msg != nil && r[items[i].Msg.Id] != nil)
 	}
-	var out []turnSpan
+	var out []rowSpan
 	for i := 0; i < len(items); i++ {
 		if !starts(i) {
 			continue
 		}
-		sp := turnSpan{msgID: items[i].Msg.Id, start: i, lastRound: items[i].RoundIdx, row: r[items[i].Msg.Id]}
+		sp := rowSpan{msgID: items[i].Msg.Id, start: i, lastRound: items[i].RoundIdx, row: r[items[i].Msg.Id]}
 		if sp.row != nil {
 			sp.lastRound = max(sp.lastRound, sp.row.lastRound)
 		}
@@ -209,7 +209,7 @@ func (r turnRows) spans(items []state.TranscriptItem, activeIdx int) []turnSpan 
 	return out
 }
 
-func groupTurnRows(items []state.TranscriptItem, spans []turnSpan) []state.TranscriptItem {
+func groupTurnRows(items []state.TranscriptItem, spans []rowSpan) []state.TranscriptItem {
 	if len(spans) == 0 {
 		return items
 	}
@@ -225,13 +225,13 @@ func groupTurnRows(items []state.TranscriptItem, spans []turnSpan) []state.Trans
 	return append(out, items[at:]...)
 }
 
-func (sn transcriptSnap) turn(msgID int) turnSpan {
+func (sn transcriptSnap) turn(msgID int) rowSpan {
 	for _, sp := range sn.turns {
 		if sp.msgID == msgID {
 			return sp
 		}
 	}
-	return turnSpan{}
+	return rowSpan{}
 }
 
 // itemOf 返回列表第 row 行对应的第一个条目下标；整行回合占一行，却含多个条目。

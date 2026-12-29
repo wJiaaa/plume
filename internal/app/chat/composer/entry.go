@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/composer/mentions"
 	"plume/internal/app/chat/modelmenu"
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
@@ -96,6 +97,7 @@ type PluginSlotsHost struct {
 	HasMentionProviders    func() bool
 	MentionRevision        func() uint64
 	MentionItems           func(stateplugins.MentionQuery, locales.Messages) []stateplugins.MentionItem
+	MentionAggregator      *mentions.Aggregator
 	HasCommandProviders    func() bool
 	SlashCommands          func(sessionID string, m locales.Messages) []commands.Entry
 	ExecuteSlashCommand    func(sessionID, name, args string) stateplugins.CommandExecOutcome

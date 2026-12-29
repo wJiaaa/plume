@@ -33,7 +33,6 @@ type mountedIdentity struct {
 }
 
 type surfaceRecord struct {
-	images               packagedImages
 	key                  surfaceCacheKey
 	spec                 MountSpec
 	app                  *tsx.App
@@ -49,9 +48,15 @@ type surfaceRecord struct {
 	surfaceVisible       *ui.Signal[bool]
 	surfaceWidth         *ui.Signal[float64]
 	surfaceHeight        *ui.Signal[float64]
+	fontSize             *ui.Signal[float64]
+	permissionMode       *ui.Signal[string]
+	mountFailed          *ui.Signal[bool]
+	uiCtx                *ui.Context
 	bridge               *pluginHostBridge
 	createdSeq           uint64
 	initialSeqUsed       atomic.Bool
+	hasPanelScope        atomic.Bool
+	panelScopeSeq        atomic.Uint64
 	latestMountSeq       atomic.Uint64
 	lastStoppedGen       atomic.Uint64
 	unboundedResetEpoch  atomic.Uint64
@@ -61,6 +66,9 @@ type surfaceRecord struct {
 	windowIDAtomic       atomic.Pointer[string]
 	popoutAtomic         atomic.Bool
 	contextRaw           atomic.Pointer[[]byte]
+	lastToolCardRaw      atomic.Pointer[[]byte]
+	pendingToolCardRaw   atomic.Pointer[[]byte]
+	pendingSessionDelRaw atomic.Pointer[[]byte]
 	initialStateRaw      atomic.Pointer[[]byte]
 	identity             atomic.Pointer[mountedIdentity]
 	mounting             atomic.Pointer[mountFlight]
@@ -69,6 +77,7 @@ type surfaceRecord struct {
 	renderToken          atomic.Uint64
 	openOverlays         atomic.Int32
 	openModals           atomic.Int32
+	viewMounted          atomic.Bool
 	closed               atomic.Bool
 }
 
@@ -173,11 +182,14 @@ func (b *pluginHostBridge) Notify(message, tone string) {
 // Controller 仅在主 UI 线程读写，零互斥锁管理所有外部 TSX 视图表面的挂载缓存与清理；
 // liveSurfaces 以写时复制不可变快照暴露给后台事件推送与代际重置路径安全只读访问。
 type Controller struct {
-	host         Host
-	surfaces     map[string]*surfaceRecord
-	liveSurfaces atomic.Pointer[map[string]*surfaceRecord]
-	viewCache    atomic.Pointer[map[tsxViewCacheKey][]byte]
-	keepAlive    *PageKeepAlive
+	host            Host
+	surfaces        map[string]*surfaceRecord
+	liveSurfaces    atomic.Pointer[map[string]*surfaceRecord]
+	viewCache       atomic.Pointer[map[tsxViewCacheKey][]byte]
+	authorizedPaths atomic.Pointer[map[string]map[string]struct{}]
+	keepAlive       *PageKeepAlive
+	assetImages     pluginAssetImageStore
+	localStore      pluginLocalStore
 }
 
 // New 构造主线程独占的 TSX 视图宿主控制器。
@@ -208,11 +220,13 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 		if c.host.OnError != nil {
 			c.host.OnError(spec.PluginID, err)
 		}
-		renderFallbackCard(spec, err.Error(), fillHeight)
+		if spec.UISlot != uischema.SlotPageHeader {
+			renderFallbackCard(spec, err.Error(), fillHeight)
+		}
 		return
 	}
 
-	if spec.UISlot == uischema.SlotPage || spec.UISlot == uischema.SlotPageSidebar || spec.UISlot == uischema.SlotSettings {
+	if spec.UISlot == uischema.SlotPage || spec.UISlot == uischema.SlotPageSidebar || spec.UISlot == uischema.SlotPageHeader || spec.UISlot == uischema.SlotSettings {
 		token := rec.renderToken.Add(1)
 		sid := rec.key.surfaceID
 		ui.OnCleanup(func() {
@@ -220,11 +234,7 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 		})
 	}
 
-	containerStyle := []s.Attr{s.Width(s.Fill)}
-	if fillHeight {
-		containerStyle = append(containerStyle, s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip))
-	}
-	container := ui.Column().Key("ext-tsx-" + rec.key.surfaceID + "-" + rec.key.generation).Style(containerStyle...)
+	container := buildTSXSurfaceContainer(spec, rec, fillHeight)
 	syncSurfaceAmbientSignals(c, rec, container)
 	// 捕获阶段观测容器及子树内全部真实点击与按键事件（先于子元素 onClick 触发，不截留事件、不响应悬停），用于受信任手势窗口鉴权。
 	container.OnPressInside(func() {
@@ -243,6 +253,7 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 			return 0
 		})
 	})
+	rec.markViewMounted(c.host.MountUI != nil)
 }
 
 func (c *Controller) unmountSurfaceIfToken(surfaceID string, token uint64, reason string) {
@@ -293,13 +304,16 @@ func (c *Controller) UnmountMatching(match func(MountSpec) bool, reason string) 
 	}
 }
 
-// UnmountPlugin 关闭并清理属于目标插件的全部 TSX 实例，并清空其跨重挂载视图快照缓存。
+// UnmountPlugin 关闭并清理属于目标插件的全部 TSX 实例，并清空其视图快照缓存、路径白名单、静态图缓存与本地状态总线。
 func (c *Controller) UnmountPlugin(pluginID, reason string) {
 	pid := strings.TrimSpace(pluginID)
 	if c != nil && c.keepAlive != nil {
 		c.keepAlive.DropPlugin(pid)
 	}
 	c.clearViewCachePlugin(pid)
+	c.clearAuthorizedPluginPaths(pid)
+	c.assetImages.clearPlugin(pid)
+	c.localStore.clearPlugin(pid)
 	c.UnmountMatching(func(spec MountSpec) bool {
 		return spec.PluginID == pid
 	}, reason)
@@ -339,6 +353,9 @@ func (c *Controller) UnmountPluginBefore(pluginID string, maxMountSeq uint64, re
 			c.keepAlive.DropPlugin(pid)
 		}
 		c.clearViewCachePlugin(pid)
+		c.clearAuthorizedPluginPaths(pid)
+		c.assetImages.clearPlugin(pid)
+		c.localStore.clearPlugin(pid)
 	}
 	return clearedAll
 }
@@ -405,6 +422,9 @@ func (c *Controller) Close() {
 		c.keepAlive.Close()
 	}
 	c.viewCache.Store(nil)
+	c.authorizedPaths.Store(nil)
+	c.assetImages.clearAll()
+	c.localStore.clearAll()
 	removed := make([]*surfaceRecord, 0, len(c.surfaces))
 	for sid, rec := range c.surfaces {
 		delete(c.surfaces, sid)
@@ -488,8 +508,9 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	winHiddenSig := ui.NewSignal(winHiddenInitial)
 	surfVisibleInitial := c.keepAlive == nil || c.keepAlive.IsSurfaceVisible(key.surfaceID)
 	surfVisibleSig := ui.NewSignal(surfVisibleInitial)
-	surfWidthSig := ui.NewSignal(0.0)
+	surfWidthSig := ui.NewSignal(initialWidthForSpec(spec.Width))
 	surfHeightSig := ui.NewSignal(0.0)
+	fontSizeSig, permModeSig := initExtraAmbientSignals(&c.host)
 
 	var createdSeq uint64 = 1
 	if c.host.AllocateMountSeq != nil {
@@ -499,19 +520,22 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	}
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 
+	var rec *surfaceRecord
 	app := tsx.New(tsx.Options{
 		FS:          memFS,
 		Entry:       relEntry,
 		MemoryLimit: DefaultMemoryLimitBytes,
 		OnConsole:   makeSafeConsoleHandler(spec.PluginID, c.host.OnConsole),
 		OnError: func(runErr error) {
+			if spec.UISlot == uischema.SlotPageHeader && rec != nil {
+				rec.setMountFailed(true)
+			}
 			if c.host.OnError != nil {
 				c.host.OnError(spec.PluginID, runErr)
 			}
 		},
 	})
-	rec := &surfaceRecord{
-		images:         packagedImages{raw: memFS.images},
+	rec = &surfaceRecord{
 		key:            key,
 		spec:           spec,
 		app:            app,
@@ -526,6 +550,10 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 		surfaceVisible: surfVisibleSig,
 		surfaceWidth:   surfWidthSig,
 		surfaceHeight:  surfHeightSig,
+		fontSize:       fontSizeSig,
+		permissionMode: permModeSig,
+		mountFailed:    ui.NewSignal(false),
+		uiCtx:          uiCtx,
 		createdSeq:     createdSeq,
 		lifeCtx:        lifeCtx,
 		lifeCancel:     lifeCancel,
@@ -534,23 +562,14 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	rec.storeSessionID(cleanSID)
 	rec.storeWindowOwnership(spec.WindowID, spec.Popout)
 	rec.storeContextRaw(spec.InitialContext)
+	rec.initToolCardSnapshot(spec.InitialContext)
 	if cachedInit := c.loadViewCache(key.pluginID, key.generation, initStateCachePrefix+key.surfaceID); len(cachedInit) > 0 {
 		rec.initialStateRaw.Store(&cachedInit)
 	}
 	rec.bridge = &pluginHostBridge{host: &c.host, ctrl: c, rec: rec}
 
 	app.BindAs("PlumeHost", rec.bridge)
-	tsx.BindSignal(app, "darkMode", darkSig)
-	tsx.BindSignal(app, "locale", localeSig)
-	tsx.BindSignal(app, "pointerCursor", pointerSig)
-	tsx.BindSignal(app, "reducedMotion", reducedSig)
-	tsx.BindSignal(app, "sessionId", sessionSig)
-	tsx.BindSignal(app, "theme", themeSig)
-	tsx.BindSignal(app, "windowActive", winActiveSig)
-	tsx.BindSignal(app, "windowHidden", winHiddenSig)
-	tsx.BindSignal(app, "surfaceVisible", surfVisibleSig)
-	tsx.BindSignal(app, "surfaceWidth", surfWidthSig)
-	tsx.BindSignal(app, "surfaceHeight", surfHeightSig)
+	bindSurfaceSignals(app, rec)
 	registerPlumeWidgets(app, &c.host, rec)
 	rec.viewFn = app.ViewFunc(relEntry)
 
@@ -563,27 +582,6 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	return rec, nil
 }
 
-func (c *Controller) syncReusedSurfaceContext(cur *surfaceRecord, spec MountSpec) {
-	cur.storeWindowOwnership(spec.WindowID, spec.Popout)
-	nextSID := strings.TrimSpace(spec.SessionID)
-	if cur.currentSessionID() != nextSID {
-		cur.storeSessionID(nextSID)
-		// 因为 ensureSurface 运行在视图构建体内，严禁同步写信号，必须经 ui.Current().Post 切出构建期更新。
-		ui.Current().Post(func() {
-			if !cur.closed.Load() && cur.sessionID != nil && cur.sessionID.Peek() != nextSID {
-				cur.sessionID.Set(nextSID)
-			}
-		})
-	}
-	nextCtx := bytes.TrimSpace(spec.InitialContext)
-	if !bytes.Equal(cur.currentContextRaw(), nextCtx) {
-		cur.storeContextRaw(nextCtx)
-		if cur.app != nil {
-			cur.app.Emit("context", decodeJSONAny(nextCtx))
-		}
-	}
-}
-
 func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {
 	if rec == nil || !rec.closed.CompareAndSwap(false, true) {
 		return
@@ -591,6 +589,7 @@ func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {
 	if rec.lifeCancel != nil {
 		rec.lifeCancel()
 	}
+	rec.clearPanelScope(&c.host, reason == "view_unmounted")
 	if rec.openModals.Swap(0) > 0 && c.host.SetSurfaceModalOpen != nil {
 		c.host.SetSurfaceModalOpen(rec.spec.SurfaceID, false)
 	}
@@ -600,8 +599,8 @@ func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {
 	if c.host.ClearSurfaceGestures != nil {
 		c.host.ClearSurfaceGestures(rec.spec.SurfaceID)
 	}
-	if c.host.ReleaseChatPane != nil {
-		c.host.ReleaseChatPane(rec.spec.PluginID, rec.spec.SurfaceID)
+	if c.host.ReleaseChatSurface != nil {
+		c.host.ReleaseChatSurface(rec.spec.PluginID, rec.spec.SurfaceID)
 	}
 	if rec.app != nil {
 		rec.app.Close()

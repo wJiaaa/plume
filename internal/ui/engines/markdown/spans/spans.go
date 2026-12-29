@@ -120,6 +120,9 @@ type Builder struct {
 	codeOverhang  float32
 	codeBox       uint32
 	codeBoxSeq    uint32
+	styleCache    map[spanAttrKey]style.Attr
+	marginCache   map[spanMarginKey]style.Attr
+	fileLineCache map[fileLineAttrKey]style.Attr
 	// html is the stack of inline HTML tags open, as <b>.
 	html []string
 	// Notes numbers footnotes by their definitions' order.
@@ -194,16 +197,17 @@ func (sb *Builder) pushSpan(link int, sp ui.Span, isCode bool, codeOverhang floa
 	// 流式揭示可能把一段代码拆成多个 span，只在整段边缘留白，保留复制时的原文偏移。
 	if n := len(sb.p.SpanPool); n > 0 && sb.Theme.InlineCodeMargin > 0 {
 		prev := &sb.p.SpanPool[n-1]
+		settled := !sb.p.Fading
 		switch {
 		case isCode && !sb.inCode:
 			r, _ := utf8.DecodeLastRuneInString(prev.Text)
 			if m := sb.codeMargin(r, codeOverhang, false); m > 0 {
-				sp.Style = style.Of(sp.Style, style.MarginStart(m))
+				sp.Style = sb.internMarginStyle(sp.Style, true, m, settled)
 			}
 		case !isCode && sb.inCode:
 			r, _ := utf8.DecodeRuneInString(sp.Text)
 			if m := sb.codeMargin(r, sb.codeOverhang, true); m > 0 {
-				prev.Style = style.Of(prev.Style, style.MarginEnd(m))
+				prev.Style = sb.internMarginStyle(prev.Style, false, m, settled)
 			}
 		}
 	}

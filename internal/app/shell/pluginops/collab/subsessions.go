@@ -1,60 +1,39 @@
-// subsessions.go 承载协作子会话网关装配、父队列协调、会话启停同步与派生 Offer 审批入队/结案。
+// subsessions.go 将 capext 外部插件协议（CollabSubsessionOps）
+// 以极薄 DTO 转换直连至唯一的 L3 原生协作服务 turnctl/collab.Service，彻底消除双轨实现。
 package collab
 
 import (
-	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	"plume/internal/app/shell/turnhost"
-	"plume/internal/app/state"
-	statewf "plume/internal/app/state/workflow"
-	"plume/internal/core/agent"
+	turncollab "plume/internal/app/shell/turnctl/collab"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/commands"
 	"plume/internal/core/session"
-	corescripts "plume/internal/core/workspace/project/scripts"
-	"plume/internal/infra/locales"
-	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
+	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/subsessions"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
-// BindCapextDeps 将唯一 RolePolicyStore、子会话原子网关与父队列事务接入 capext.Deps。
+// BindCapextDeps 将 L3 原生协作服务经极薄协议适配器绑定至 capext.Deps。
 func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
-	if h == nil || deps == nil {
+	if h == nil || h.Service == nil || deps == nil {
 		return
 	}
-	cfg := subsessions.CollabSubsessionConfig{
-		Store:             store,
-		WorktreeCoord:     h.deps.WorktreeCoord,
-		SessionOps:        deps.SessionOps,
-		ApplyRolePolicy:   h.roles.ApplyForStore(store),
-		ClearRolePolicy:   h.roles.Clear,
-		HasRolePolicy:     h.roles.Has,
-		StartTurn:         h.StartSubsessionTurn,
-		SteerTurn:         h.SteerSubsessionTurn,
-		IsWaitingApproval: h.IsSessionWaitingApprovalSync,
-		StopSession:       h.StopSessionSync,
-		OnOfferPending:    h.OnSpawnOfferPending,
-		OnOfferResolved:   h.OnSpawnOfferResolved,
+	if store != nil {
+		h.Service.SetStoreOverride(store)
 	}
 	deps.WorktreeCoord = h.deps.WorktreeCoord
 	deps.StopSessionSync = h.StopSessionExpectedTurnSync
 	if h.rt != nil && h.rt.Collab != nil {
 		c := h.rt.Collab
-		cfg.TaskLedger = c.Tasks()
-		cfg.SpawnedReports = c.SpawnedReports()
-		cfg.CollabHub = c.Hub()
-		cfg.CauseTracker = c.Causes()
-		cfg.LetterLedger = c.Ledger()
-		deps.TaskLedger = cfg.TaskLedger
-		deps.SpawnedReports = cfg.SpawnedReports
+		deps.TaskLedger = c.Tasks()
+		deps.SpawnedReports = c.SpawnedReports()
 		if deps.PeerOps != nil {
 			peerOps := deps.PeerOps
 			c.SetApprovalProbe(func(ctx context.Context, sessionIDs []string) map[string]bool {
@@ -72,276 +51,342 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 			})
 		}
 	}
-	rt := h.rt
-	dispatchSessions := func(fn func()) {
-		if rt != nil {
-			rt.Dispatch(func() {
-				fn()
-				if h.app != nil {
-					h.app.PanelSignals().BumpFrame()
-					h.app.SidebarSignals().BumpSessions()
-					h.app.SyncAnyRunning()
-				}
-			})
-		}
-	}
-	if listToolsFn := deps.ListTools; listToolsFn != nil {
-		cfg.ListTools = func(ctx context.Context, sessionID string) ([]pluginapi.SubsessionToolInfo, error) {
-			metas, err := listToolsFn(ctx, sessionID)
+	var listToolsFn func(context.Context, string) ([]turncollab.ToolMetaSummary, error)
+	if rawList := deps.ListTools; rawList != nil {
+		listToolsFn = func(ctx context.Context, sid string) ([]turncollab.ToolMetaSummary, error) {
+			metas, err := rawList(ctx, sid)
 			if err != nil {
 				return nil, err
 			}
-			return capext.ToolMetasToSubsessionTools(metas), nil
-		}
-	}
-	if h.turns != nil && h.turns.RunWorktreeInit != nil {
-		runInit := h.turns.RunWorktreeInit
-		cfg.RunWorktreeInit = func(ctx context.Context, sessionID, projectID, projectRoot, worktreePath string) error {
-			_, err := runInit(ctx, corescripts.WorktreeInitRequest{
-				SessionID:    sessionID,
-				ProjectID:    projectID,
-				ProjectRoot:  projectRoot,
-				WorktreePath: worktreePath,
-			})
-			return err
-		}
-	}
-	cfg.OnSessionCreated = func(ctx context.Context, sum session.Summary) {
-		register := func() {
-			h.onSubsessionCreatedUI(sum)
-			if h.app != nil {
-				h.app.PanelSignals().BumpFrame()
-				h.app.SidebarSignals().BumpSessions()
-				if sig := h.app.SessionSignal(sum.ParentSessionID); sig != nil {
-					sig.BumpMeta()
-				}
-				h.app.SyncAnyRunning()
+			out := make([]turncollab.ToolMetaSummary, len(metas))
+			for i, m := range metas {
+				out[i] = turncollab.ToolMetaSummary{Name: m.Name, Kind: m.Kind, Plugin: m.Plugin, Category: m.Category}
 			}
-		}
-		if h.callUISync(ctx, register) != nil {
-			dispatchSessions(register)
+			return out, nil
 		}
 	}
-	cfg.OnSessionDeleted = func(_ context.Context, sessionID string) {
-		if sid := strings.TrimSpace(sessionID); sid != "" {
-			dispatchSessions(func() {
-				h.onSubsessionDeletedUI(sid)
-				if h.app != nil {
-					h.app.ForgetSessionSignal(sid)
+	var liveStatusesFn func(context.Context, []string) map[string]turncollab.PeerLiveInfo
+	var onLetterSentFn func(delivery.PeerLetter, delivery.LetterReceipt)
+	if peerOps := deps.PeerOps; peerOps != nil {
+		liveStatusesFn = func(ctx context.Context, ids []string) map[string]turncollab.PeerLiveInfo {
+			raw := peerOps.LiveStatuses(ctx, ids)
+			out := make(map[string]turncollab.PeerLiveInfo, len(raw))
+			for id, info := range raw {
+				out[id] = turncollab.PeerLiveInfo{
+					Running: info.Running, WaitingApproval: info.WaitingApproval, WaitingReason: info.WaitingReason,
+					ActiveTurnID: info.ActiveTurnID, Permission: info.Permission, InboundPolicy: info.InboundPolicy,
+					WorktreeBranch: info.WorktreeBranch, CurrentTodo: info.CurrentTodo,
 				}
-			})
+			}
+			return out
 		}
+		onLetterSentFn = peerOps.OnLetterSent
 	}
-	cfg.OnSessionReconcile = func(_ context.Context, sessionID string, deleteErr error) {
-		h.reconcileSubsessionDeleteFailure(sessionID, deleteErr)
-	}
-	deps.CollabSubsessionOps = subsessions.NewDefaultCollabSubsessionCoordinator(cfg)
-	deps.ParentQueueOps = h.NewParentQueueOps(store, deps.SessionOps)
+	h.Service.BindRuntimeCallbacks(listToolsFn, liveStatusesFn, onLetterSentFn)
+
+	deps.CollabSubsessionOps = &capextSubsessionAdapter{svc: h.Service}
+	deps.PeerSessionOps = &capextPeerAdapter{svc: h.Service}
 }
 
-// NewParentQueueOps 构造父队列协调器，直接对接 turnctl.Controller 的立即派发与两阶段转交入口。
-func (h *Host) NewParentQueueOps(store *session.Store, sessOps capext.SessionOps) capext.ParentQueueOps {
-	var ledger *delivery.TaskLedger
-	if h != nil && h.rt != nil && h.rt.Collab != nil {
-		ledger = h.rt.Collab.Tasks()
+type capextSubsessionAdapter struct {
+	svc *turncollab.Service
+}
+
+var _ subsessions.CollabSubsessionOps = (*capextSubsessionAdapter)(nil)
+
+func (a *capextSubsessionAdapter) Launch(ctx context.Context, req pluginapi.SubsessionLaunchRequest) (pluginapi.SubsessionLaunchResponse, error) {
+	scope := subsessions.ScopeFlagsFromContext(ctx)
+	var taskOrigin delivery.TaskOrigin
+	if strings.EqualFold(strings.TrimSpace(req.Owner), sideChatModuleID) {
+		taskOrigin = delivery.TaskOriginSidechat
 	}
-	notifyQueue := func() {
-		if h != nil && h.turns != nil {
-			h.turns.NotifyQueueChanged()
-		}
-	}
-	var sendNowFn func(context.Context, string, string) error
-	var transferFn func(context.Context, string, string, string) error
-	if h != nil && h.turns != nil {
-		sendNowFn = h.turns.SendCollabQueueItemNow
-		transferFn = h.turns.TransferCollabQueueItem
-	}
-	return capext.NewDefaultParentQueueOps(capext.ParentQueueConfig{
-		Store:             store,
-		TaskLedger:        ledger,
-		SessionOps:        sessOps,
-		StopSession:       h.StopSessionSync,
-		SendQueueItemNow:  sendNowFn,
-		TransferQueueItem: transferFn,
-		SyncQueueAppend: func(ctx context.Context, parentID string, item session.QueueItem) error {
-			return h.callUISync(ctx, func() {
-				if h.app == nil {
-					return
-				}
-				v := h.app.Views[parentID]
-				if v == nil || slices.ContainsFunc(v.Queue, func(cur session.QueueItem) bool { return cur.ID == item.ID }) {
-					return
-				}
-				if item.Steered {
-					v.Queue = delivery.InsertSteeredInSlice(v.Queue, item)
-				} else {
-					v.Queue = append(v.Queue, item)
-				}
-				v.QueueOpGen++
-				notifyQueue()
-			})
-		},
-		SyncQueueRemove: func(ctx context.Context, parentID string, removedIDs []string) error {
-			if len(removedIDs) == 0 {
-				return nil
-			}
-			return h.callUISync(ctx, func() {
-				if h.app == nil {
-					return
-				}
-				if v := h.app.Views[parentID]; v != nil {
-					before := len(v.Queue)
-					v.Queue = slices.DeleteFunc(v.Queue, func(cur session.QueueItem) bool {
-						return slices.Contains(removedIDs, cur.ID)
-					})
-					if len(v.Queue) != before {
-						v.QueueOpGen++
-						notifyQueue()
-					}
-				}
-			})
-		},
-		IsParentIdle: func(ctx context.Context, parentID string) bool {
-			var idle bool
-			return h.callUISync(ctx, func() {
-				if h.app == nil {
-					idle = true
-					return
-				}
-				v := h.app.Views[parentID]
-				idle = v == nil || (v.Cancel == nil && !v.Loading && !v.Truncating && !v.Compacting)
-			}) == nil && idle
-		},
-		PumpIdleQueueHead: func(ctx context.Context, parentID string) (string, bool) {
-			itemID, pumped := "", false
-			if h != nil && h.turns != nil {
-				// 推泵失败仅视为本轮未启动，交由上层保持排队状态。
-				_ = h.callUISync(ctx, func() {
-					if h.app != nil {
-						if v := h.app.Views[parentID]; v != nil {
-							itemID, pumped = h.turns.PumpIdleQueueHead(v)
-						}
-					}
-				})
-			}
-			return itemID, pumped
-		},
-		SendSession: func(ctx context.Context, parentID, text string) (string, error) {
-			return h.SendParentSync(ctx, parentID, text, commands.DeliveryFollowUp)
-		},
-		SteerSession: func(ctx context.Context, parentID, text string) error {
-			_, err := h.SendParentSync(ctx, parentID, text, commands.DeliverySteer)
-			return err
+	res, err := a.svc.Launch(ctx, turncollab.LaunchRequest{
+		CallerOwner:        subsessions.CollabCallerPluginFromContext(ctx),
+		ParentSessionID:    req.ParentSessionID,
+		ProjectID:          req.ProjectID,
+		CWD:                req.CWD,
+		Owner:              req.Owner,
+		Kind:               req.Kind,
+		TaskOrigin:         taskOrigin,
+		Title:              req.Title,
+		Name:               req.Name,
+		Prompt:             req.Prompt,
+		Model:              req.Model,
+		ThinkingEffort:     req.ThinkingEffort,
+		PinModel:           req.PinModel,
+		StartTurn:          req.StartTurn,
+		ForkFromSessionID:  req.ForkFromSessionID,
+		ForkUpToSeq:        req.ForkUpToSeq,
+		UseWorktree:        req.UseWorktree,
+		WorktreeBranch:     req.WorktreeBranch,
+		WorktreeBase:       req.WorktreeBase,
+		RunWorktreeInit:    req.RunWorktreeInit,
+		ReportBack:         req.ReportBack,
+		OriginLabel:        req.OriginLabel,
+		CallIn:             req.CallIn,
+		Role:               req.Role,
+		ReadOnly:           req.ReadOnly,
+		ToolAllowlist:      req.ToolAllowlist,
+		ToolDenylist:       req.ToolDenylist,
+		SystemPromptAppend: req.SystemPromptAppend,
+		TaskID:             req.TaskID,
+		ToolCallID:         req.ToolCallID,
+		Description:        req.Description,
+		Steward:            req.Steward,
+		PermissionMode:     req.PermissionMode,
+		ApprovalScope:      req.ApprovalScope,
+		PeerInbound:        req.PeerInbound,
+		ScopeFlags: turncollab.ScopeFlags{
+			Restricted:      scope.Restricted,
+			ReadOnly:        scope.ReadOnly,
+			IsolatedContext: scope.IsolatedContext,
+			RequireWorktree: scope.RequireWorktree,
 		},
 	})
+	if err != nil {
+		return pluginapi.SubsessionLaunchResponse{}, mapCollabErr(ctx, err)
+	}
+	var taskSnap *pluginapi.CollabTaskSnapshot
+	if res.Task != nil {
+		snap := taskRecordToAPI(*res.Task)
+		taskSnap = &snap
+	}
+	return pluginapi.SubsessionLaunchResponse{
+		OK: true, SessionID: res.SessionID, ParentSessionID: res.ParentSessionID, TaskID: res.TaskID,
+		Title: res.Title, Name: res.Name, CWD: res.CWD, Model: res.Model,
+		WorktreePath: res.WorktreePath, WorktreeBranch: res.WorktreeBranch, WorktreeBase: res.WorktreeBase,
+		TurnID: res.TurnID, Task: taskSnap,
+	}, nil
 }
 
-// StopSessionSync 经受控 UI 同步停止目标会话当前运行中的轮次。
-func (h *Host) StopSessionSync(ctx context.Context, sessionID string) error {
-	if h != nil && h.turns != nil {
-		return h.callUISync(ctx, func() { h.turns.StopSession(sessionID) })
-	}
-	return nil
-}
-
-// SendParentSync 经受控 UI 同步调用 turnctl.Controller.SendToSession 向父会话投递消息。
-func (h *Host) SendParentSync(ctx context.Context, parentID, text string, deliver commands.Delivery) (string, error) {
-	if h == nil || h.turns == nil {
-		return "", errors.New("turn controller unavailable")
-	}
-	if err := h.ensureHydratedSession(ctx, parentID); err != nil {
-		return "", err
-	}
-	var (
-		turnID  string
-		sendErr error
-	)
-	if err := h.callUISync(ctx, func() {
-		turnID, sendErr = h.turns.SendToSession(parentID, text, deliver)
-	}); err != nil {
-		return "", err
-	}
-	return turnID, sendErr
-}
-
-// OnSpawnOfferPending 将 spawnsession 发起的另开会话 Offer 推入统一审批队列并触发桌面提醒。
-func (h *Host) OnSpawnOfferPending(ctx context.Context, req subsessions.SubsessionOfferPendingRequest) error {
-	if h != nil && h.rt != nil && h.rt.HasDispatch() {
-		if err := turnhost.WaitForTrailingReplyReveal(ctx, h.app, h.rt.Dispatch, req.SessionID); err != nil {
-			return err
-		}
-	}
-	return h.callUISync(ctx, func() {
-		if h.app == nil {
-			return
-		}
-		var expiresAt time.Time
-		if req.ExpiresAtUnixMs > 0 {
-			expiresAt = time.UnixMilli(req.ExpiresAtUnixMs)
-		}
-		offerID, sid := req.OfferID, req.SessionID
-		pa := &state.PendingApproval{
-			Kind:        statewf.RequestKindOffer,
-			WaitingText: req.WaitingText,
-			ExpiresAt:   expiresAt,
-			Req: agent.ApprovalRequest{
-				ID:        offerID,
-				CallID:    req.ToolCallID,
-				SessionID: sid,
-				ToolName:  collabspawnsession.ToolSpawnSession,
-				Title:     req.Title,
-				Summary:   req.Title,
-			},
-			OnDismiss: func() {
-				h.InvokeUIRPCAsync(
-					collabspawnsession.PluginID,
-					collabspawnsession.OfferRequestSlotID,
-					sid,
-					"offer.dismiss",
-					map[string]any{"offerId": offerID},
-				)
-			},
-		}
-		h.app.AgentRuntime.Approvals = slices.DeleteFunc(h.app.AgentRuntime.Approvals, func(cur *state.PendingApproval) bool {
-			return cur != nil && cur.Req.ID == offerID
-		})
-		h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, pa)
-		h.app.SyncHumanWaitMetrics(sid, time.Now())
-		h.app.NotifyApprovalDesktop(sid, offerID, locales.NotifyDesktopApprovalTitle(), cmp.Or(req.Title, req.WaitingText))
-		h.app.SidebarSignals().BumpSessions()
-		h.app.BumpApprovals()
-		if sig := h.app.SessionSignal(sid); sig != nil {
-			sig.BumpMeta()
-		}
+func (a *capextSubsessionAdapter) Start(ctx context.Context, req pluginapi.SubsessionStartRequest) (pluginapi.SubsessionStartResponse, error) {
+	res, err := a.svc.Start(ctx, turncollab.StartRequest{
+		CallerOwner:    subsessions.CollabCallerPluginFromContext(ctx),
+		SessionID:      req.SessionID,
+		Prompt:         req.Prompt,
+		DisplayText:    strings.TrimSpace(req.DisplayText),
+		Model:          req.Model,
+		ThinkingEffort: req.ThinkingEffort,
+		IsContinue:     req.IsContinue,
+		Steer:          req.Steer,
+		TaskID:         req.TaskID,
+		PermissionMode: req.PermissionMode,
+		ApprovalScope:  req.ApprovalScope,
+		PeerInbound:    req.PeerInbound,
 	})
+	if err != nil {
+		return pluginapi.SubsessionStartResponse{}, mapCollabErr(ctx, err)
+	}
+	return pluginapi.SubsessionStartResponse{
+		OK: true, SessionID: res.SessionID, TurnID: res.TurnID, Steered: res.Steered,
+	}, nil
 }
 
-// OnSpawnOfferResolved 在 Offer 结案、超时或撤回时将其从审批队列移除并清理折叠态。
-func (h *Host) OnSpawnOfferResolved(ctx context.Context, req subsessions.SubsessionOfferResolvedRequest) error {
-	oid := strings.TrimSpace(req.OfferID)
-	if oid == "" {
+func (a *capextSubsessionAdapter) Wait(ctx context.Context, req pluginapi.SubsessionWaitRequest) (pluginapi.SubsessionWaitResponse, error) {
+	res, err := a.svc.Wait(ctx, turncollab.WaitRequest{
+		SessionID: req.SessionID, TaskID: req.TaskID, TimeoutMs: req.TimeoutMs,
+	})
+	if err != nil {
+		return pluginapi.SubsessionWaitResponse{}, mapCollabErr(ctx, err)
+	}
+	out := pluginapi.SubsessionWaitResponse{
+		SessionID: res.SessionID, TaskID: res.TaskID, State: pluginapi.CollabTaskState(res.State), TimedOut: res.TimedOut,
+	}
+	if res.SessionReport != nil {
+		raw, mErr := json.Marshal(res.SessionReport)
+		if mErr != nil {
+			return pluginapi.SubsessionWaitResponse{}, mapCollabErr(ctx, mErr)
+		}
+		out.Result = raw
+	}
+	if res.Task != nil {
+		snap := taskRecordToAPI(*res.Task)
+		out.Task = &snap
+	}
+	return out, nil
+}
+
+func (a *capextSubsessionAdapter) Report(ctx context.Context, req pluginapi.SubsessionReportRequest) (pluginapi.SubsessionReportResponse, error) {
+	res, err := a.svc.Report(ctx, turncollab.ReportRequest{SessionID: req.SessionID, TaskID: req.TaskID})
+	if err != nil {
+		return pluginapi.SubsessionReportResponse{}, mapCollabErr(ctx, err)
+	}
+	out := pluginapi.SubsessionReportResponse{
+		SessionID: res.SessionID, TaskID: res.TaskID, State: pluginapi.CollabTaskState(res.State),
+		Summary: res.Summary, ResultText: res.ResultText, ChangedFiles: res.ChangedFiles,
+	}
+	if res.SessionReport != nil {
+		raw, mErr := json.Marshal(res.SessionReport)
+		if mErr != nil {
+			return pluginapi.SubsessionReportResponse{}, mapCollabErr(ctx, mErr)
+		}
+		out.Report = raw
+	}
+	if res.Task != nil {
+		snap := taskRecordToAPI(*res.Task)
+		out.Task = &snap
+	}
+	return out, nil
+}
+
+func (a *capextSubsessionAdapter) RegisterTask(ctx context.Context, req pluginapi.SubsessionRegisterTaskRequest) (pluginapi.SubsessionRegisterTaskResponse, error) {
+	saved, ver, err := a.svc.RegisterTask(ctx, subsessions.CollabCallerPluginFromContext(ctx), apiToTaskRecord(req.Task))
+	if err != nil {
+		return pluginapi.SubsessionRegisterTaskResponse{}, mapCollabErr(ctx, err)
+	}
+	return pluginapi.SubsessionRegisterTaskResponse{Task: taskRecordToAPI(saved), Version: ver}, nil
+}
+
+func (a *capextSubsessionAdapter) UpdateTask(ctx context.Context, req pluginapi.SubsessionUpdateTaskRequest) (pluginapi.SubsessionUpdateTaskResponse, error) {
+	saved, ver, err := a.svc.UpdateTask(ctx, subsessions.CollabCallerPluginFromContext(ctx), turncollab.UpdateTaskRequest{
+		TaskID: req.TaskID, ParentSessionID: req.ParentSessionID, ChildSessionID: req.ChildSessionID,
+		State: delivery.TaskState(req.State), StopReason: req.StopReason, Error: req.Error,
+		ResultText: req.ResultText, Yielded: req.Yielded, YieldWarnings: req.YieldWarnings,
+		Resumable: req.Resumable, Reported: req.Reported, ResumedCount: req.ResumedCount,
+		CurrentActivity: req.CurrentActivity, ToolCallCount: req.ToolCallCount,
+		ActivityLog: req.ActivityLog, AppendActivity: req.AppendActivity,
+		AppendPrompt: req.AppendPrompt, MemoryOnly: req.MemoryOnly,
+	})
+	if err != nil {
+		return pluginapi.SubsessionUpdateTaskResponse{}, mapCollabErr(ctx, err)
+	}
+	return pluginapi.SubsessionUpdateTaskResponse{Task: taskRecordToAPI(saved), Version: ver}, nil
+}
+
+func (a *capextSubsessionAdapter) GetTask(ctx context.Context, req pluginapi.SubsessionGetTaskRequest) (pluginapi.SubsessionGetTaskResponse, error) {
+	rec, found, err := a.svc.GetTask(ctx, turncollab.GetTaskRequest{
+		TaskID: req.TaskID, ParentSessionID: req.ParentSessionID,
+		ChildSessionID: req.ChildSessionID, ToolCallID: req.ToolCallID, Query: req.Query,
+	})
+	if err != nil {
+		return pluginapi.SubsessionGetTaskResponse{}, mapCollabErr(ctx, err)
+	}
+	if !found {
+		return pluginapi.SubsessionGetTaskResponse{Found: false}, nil
+	}
+	snap := taskRecordToAPI(rec)
+	return pluginapi.SubsessionGetTaskResponse{Found: true, Task: &snap}, nil
+}
+
+func (a *capextSubsessionAdapter) ListTasks(ctx context.Context, req pluginapi.SubsessionListTasksRequest) (pluginapi.SubsessionListTasksResponse, error) {
+	recs, ver, err := a.svc.ListTasks(ctx, turncollab.ListTasksRequest{
+		ParentSessionID: req.ParentSessionID, Owner: req.Owner,
+		Origin: delivery.TaskOrigin(req.Origin), State: delivery.TaskState(req.State),
+		ActiveOnly: req.ActiveOnly, IncludeAll: req.IncludeAll,
+	})
+	if err != nil {
+		return pluginapi.SubsessionListTasksResponse{}, mapCollabErr(ctx, err)
+	}
+	out := make([]pluginapi.CollabTaskSnapshot, len(recs))
+	for i, r := range recs {
+		out[i] = taskRecordToAPI(r)
+	}
+	return pluginapi.SubsessionListTasksResponse{ParentSessionID: strings.TrimSpace(req.ParentSessionID), Tasks: out, Version: ver}, nil
+}
+
+func (a *capextSubsessionAdapter) CancelTask(ctx context.Context, req pluginapi.SubsessionCancelTaskRequest) (pluginapi.SubsessionCancelTaskResponse, error) {
+	res, err := a.svc.CancelTask(ctx, subsessions.CollabCallerPluginFromContext(ctx), turncollab.CancelTaskRequest{
+		TaskID: req.TaskID, ParentSessionID: req.ParentSessionID, ChildSessionID: req.ChildSessionID,
+		Reason: req.Reason, StopSession: req.StopSession, CancelAll: req.CancelAll,
+	})
+	if err != nil {
+		return pluginapi.SubsessionCancelTaskResponse{}, mapCollabErr(ctx, err)
+	}
+	out := pluginapi.SubsessionCancelTaskResponse{
+		OK: true, Cancelled: res.Cancelled, CancelledIDs: res.CancelledIDs,
+		StopErrors: res.StopErrors, Version: res.Version,
+	}
+	if res.Task != nil {
+		snap := taskRecordToAPI(*res.Task)
+		out.Task = &snap
+	}
+	return out, nil
+}
+
+func (a *capextSubsessionAdapter) ListTools(ctx context.Context, req pluginapi.SubsessionListToolsRequest) (pluginapi.SubsessionListToolsResponse, error) {
+	tools, err := a.svc.ListTools(ctx, turncollab.ListToolsRequest{
+		SessionID: req.SessionID, ReadOnly: req.ReadOnly, IncludeMCP: req.IncludeMCP,
+		Allowlist: req.Allowlist, Denylist: req.Denylist,
+	})
+	if err != nil {
+		return pluginapi.SubsessionListToolsResponse{}, mapCollabErr(ctx, err)
+	}
+	out := make([]pluginapi.SubsessionToolInfo, len(tools))
+	for i, t := range tools {
+		out[i] = pluginapi.SubsessionToolInfo{
+			Name: t.Name, Source: t.Source, PluginID: t.PluginID,
+			Category: t.Category, ReadOnly: t.ReadOnly, Mutating: t.Mutating,
+		}
+	}
+	return pluginapi.SubsessionListToolsResponse{Tools: out}, nil
+}
+
+func taskOriginToAPI(origin delivery.TaskOrigin) pluginapi.CollabTaskOrigin {
+	switch origin {
+	case "", delivery.TaskOriginLocal:
+		return pluginapi.CollabTaskOriginLocal
+	case delivery.TaskOriginProviderNative:
+		return pluginapi.CollabTaskOriginProviderNative
+	default:
+		return pluginapi.CollabTaskOriginPlugin
+	}
+}
+
+func taskRecordToAPI(r delivery.TaskRecord) pluginapi.CollabTaskSnapshot {
+	cp := r.Clone()
+	return pluginapi.CollabTaskSnapshot{
+		ID: cp.ID, ParentSessionID: cp.ParentSessionID, ChildSessionID: cp.ChildSessionID,
+		ToolCallID: cp.ToolCallID, Owner: cp.Owner, Origin: taskOriginToAPI(cp.Origin),
+		Agent: cp.Agent, Description: cp.Description, Prompt: cp.Prompt, CWD: cp.CWD,
+		Model: cp.Model, Thinking: cp.Thinking, PinModel: cp.PinModel, State: pluginapi.CollabTaskState(cp.State),
+		StopReason: cp.StopReason, Error: cp.Error, ResultText: cp.ResultText, Yielded: cp.Yielded,
+		YieldWarnings: cp.YieldWarnings, Resumable: cp.Resumable, Reported: cp.Reported,
+		ResumedCount: cp.ResumedCount, Provider: cp.Provider, NativeID: cp.NativeID,
+		NativeTurnID: cp.NativeTurnID, CurrentActivity: cp.CurrentActivity, ToolCallCount: cp.ToolCallCount,
+		ActivityLog: cp.ActivityLog, CreatedAt: cp.CreatedAt, StartedAt: cp.StartedAt,
+		UpdatedAt: cp.UpdatedAt, FinishedAt: cp.FinishedAt,
+	}
+}
+
+func apiToTaskRecord(s pluginapi.CollabTaskSnapshot) delivery.TaskRecord {
+	var rep *bool
+	if s.Reported != nil {
+		v := *s.Reported
+		rep = &v
+	}
+	return delivery.TaskRecord{
+		ID: s.ID, ParentSessionID: s.ParentSessionID, ChildSessionID: s.ChildSessionID,
+		ToolCallID: s.ToolCallID, Owner: s.Owner, Origin: delivery.TaskOrigin(s.Origin),
+		Agent: s.Agent, Description: s.Description, Prompt: s.Prompt, CWD: s.CWD,
+		Model: s.Model, Thinking: s.Thinking, PinModel: s.PinModel, State: delivery.TaskState(s.State),
+		StopReason: s.StopReason, Error: s.Error, ResultText: s.ResultText,
+		Yielded: slices.Clone(s.Yielded), YieldWarnings: slices.Clone(s.YieldWarnings),
+		Resumable: s.Resumable, Reported: rep, ResumedCount: s.ResumedCount, Provider: s.Provider,
+		NativeID: s.NativeID, NativeTurnID: s.NativeTurnID, CurrentActivity: s.CurrentActivity,
+		ToolCallCount: s.ToolCallCount, ActivityLog: slices.Clone(s.ActivityLog),
+		CreatedAt: s.CreatedAt, StartedAt: s.StartedAt, UpdatedAt: s.UpdatedAt, FinishedAt: s.FinishedAt,
+	}
+}
+
+func mapCollabErr(ctx context.Context, err error) error {
+	switch {
+	case err == nil:
 		return nil
+	case errors.Is(err, turncollab.ErrInvalidArgument):
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error())
+	case errors.Is(err, turncollab.ErrPermissionDenied):
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, err.Error())
+	case errors.Is(err, turncollab.ErrNotFound), errors.Is(err, wt.ErrWorktreeMissing), errors.Is(err, wt.ErrBaseMissing):
+		return pluginapi.NewError(pluginapi.CodeNotFound, err.Error())
+	case errors.Is(err, turncollab.ErrUnsupported), errors.Is(err, wt.ErrGitTooOldForMergeTree):
+		return pluginapi.NewError(pluginapi.CodeUnsupported, err.Error())
+	case errors.Is(err, turncollab.ErrBusy), errors.Is(err, wt.ErrSessionRunning), errors.Is(err, wt.ErrMainRepoBusy):
+		return pluginapi.NewError(pluginapi.CodeBusy, err.Error())
+	case errors.Is(err, turncollab.ErrRetryableQuota):
+		return pluginapi.NewRetryableError(pluginapi.CodeQuotaExceeded, err.Error(), 2000)
+	case errors.Is(err, turncollab.ErrQuotaExceeded):
+		return pluginapi.NewError(pluginapi.CodeQuotaExceeded, err.Error())
+	default:
+		return capimpl.MapErr(ctx, err)
 	}
-	return h.callUISync(ctx, func() {
-		if h.app == nil {
-			return
-		}
-		removedSID := ""
-		h.app.AgentRuntime.Approvals = slices.DeleteFunc(h.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool {
-			if pa != nil && pa.Req.ID == oid {
-				removedSID = pa.Req.SessionID
-				h.app.ClearCollapsedApprovalID(oid)
-				return true
-			}
-			return false
-		})
-		if removedSID != "" {
-			h.app.SyncHumanWaitMetrics(removedSID, time.Now())
-			if sig := h.app.SessionSignal(removedSID); sig != nil {
-				sig.BumpMeta()
-			}
-		}
-		h.app.SidebarSignals().BumpSessions()
-		h.app.BumpApprovals()
-	})
 }

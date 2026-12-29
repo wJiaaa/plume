@@ -1,15 +1,17 @@
-// portability_collab_test.go 验证 spawnsession / sidechat / subagents 三大协作纯契约插件在仓库外独立 Go 1.22.0 模块
-// 零源码改写编译后，经进程内 OriginBuiltin v1.0.0、官方 Ed25519 签名 v2.0.0 真实 OS SandboxLauncher 三独立子进程接替、
-// 第三方未授权密钥 v3.0.0 冒充拒载，以及卸载市场包后无损回落内置 v1.0.0 的完整端到端闭环。
+// portability_collab_test.go 在 V2_15Range 契约下端到端验证全部保留外部能力：
+// Host.DataDir() 握手隔离目录、HandlesOwnedSessionLinks 目录投影、sessions.subsession（含中立 CollabTaskOrigin
+// 与退役 offer/parent.enqueue 拒收）、sessions.peer（含非 Bots SessionKindStandalone 与 PeerInbound 收紧）、
+// Roles + model.context、session.observe.all + session.live、Steward（真实 turnID/脱敏审批/deny/拒 always_allow）、
+// model.complete（纯文本严格解码/超时/限流）、tools.sync（鉴权/限流/256KiB 上限）、瘦身 web.browser(5)/web.preview(8)+WebLease、
+// 以及 projects.list / models.list / permissions.read 只读脱敏查询。
 package pluginruntime
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,1059 +21,556 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/delivery"
-	"plume/internal/core/agent/guard"
-	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/core/workspace"
-	wt "plume/internal/core/workspace/gitutil/worktree"
-	"plume/internal/plugin/builtin/collab/sidechat"
-	"plume/internal/plugin/builtin/collab/spawnsession"
-	"plume/internal/plugin/builtin/collab/subagents"
-	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/runtime/capext"
-	"plume/internal/plugin/runtime/capext/subsessions"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
-const (
-	collabTriadOfficialKeyID   = "plume-official-collab-triad-k1"
-	collabTriadThirdPartyKeyID = "third-party-collab-triad-k1"
-	collabTriadSpoofID         = "plume.spoof-collab-triad"
-)
-
-type spawnApproveRPCResp struct {
-	OK             bool   `json:"ok"`
-	SessionID      string `json:"sessionId"`
-	WorktreePath   string `json:"worktreePath"`
-	WorktreeBranch string `json:"worktreeBranch"`
-}
-
-type collabTriadBinary struct {
-	bytes []byte
-	sha   string
-}
-
-type collabTriadBins struct {
-	spawn collabTriadBinary
-	side  collabTriadBinary
-	sub   collabTriadBinary
-}
-
-type collabTriadHarness struct {
-	repoDir        string
-	dataDir        string
-	pluginsDir     string
-	stagingDir     string
-	store          *session.Store
-	deliveryCoord  *delivery.Coordinator
-	wtCoord        *wt.Coordinator
-	subCoord       *subsessions.DefaultCollabSubsessionCoordinator
-	parentQueueOps *capext.DefaultParentQueueOps
-	rt             *Runtime
-	agentReg       *agent.Registry
-	wokeCh         chan string
-	failNextWTInit atomic.Bool
-
-	mu               sync.Mutex
-	rolledBackSID    string
-	rolledBackWTPath string
-	startedTurns     []subsessions.SubsessionTurnRequest
-	rolePolicies     map[string]subsessions.RoleToolPolicy
-	syncedQueueIDs   []string
-	childViews       map[string]pluginapi.ChildSessionViewState
-	composerViews    map[string]json.RawMessage
-	cardViews        map[string]json.RawMessage
-}
-
-func collabTriadMainSrc(modPath, subPkg, pluginID string) string {
-	return fmt.Sprintf(`package main
-
-import (
-	"context"
-	"os"
-
-	"%s/%s"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
-)
-
-func main() {
-	srv, _ := %s.NewServer(pluginapi.Identity{
-		ID:      "%s",
-		Version: "2.0.0",
-		API:     pluginapi.V2_13Range,
-	})
-	if err := srv.Run(context.Background()); err != nil {
-		os.Exit(1)
-	}
-}
-`, modPath, subPkg, subPkg, pluginID)
-}
-
-func buildCollabTriadBinaries(t *testing.T, repoRoot string) collabTriadBins {
-	t.Helper()
-	spawnB, spawnSHA := buildOutOfRepoPortablePlugin(
-		t,
-		repoRoot,
-		"example.com/portable-spawnsession",
-		"spawnsession",
-		"internal/plugin/builtin/collab/spawnsession",
-		collabTriadMainSrc("example.com/portable-spawnsession", "spawnsession", spawnsession.PluginID),
-	)
-	sideB, sideSHA := buildOutOfRepoPortablePlugin(
-		t,
-		repoRoot,
-		"example.com/portable-sidechat",
-		"sidechat",
-		"internal/plugin/builtin/collab/sidechat",
-		collabTriadMainSrc("example.com/portable-sidechat", "sidechat", sidechat.PluginID),
-	)
-	subB, subSHA := buildOutOfRepoPortablePlugin(
-		t,
-		repoRoot,
-		"example.com/portable-subagents",
-		"subagents",
-		"internal/plugin/builtin/collab/subagents",
-		collabTriadMainSrc("example.com/portable-subagents", "subagents", subagents.PluginID),
-	)
-	return collabTriadBins{
-		spawn: collabTriadBinary{bytes: spawnB, sha: spawnSHA},
-		side:  collabTriadBinary{bytes: sideB, sha: sideSHA},
-		sub:   collabTriadBinary{bytes: subB, sha: subSHA},
-	}
-}
-
-func collabTriadHostTools() []pluginapi.SubsessionToolInfo {
-	return []pluginapi.SubsessionToolInfo{
-		{Name: "read", ReadOnly: true},
-		{Name: "glob", ReadOnly: true},
-		{Name: "grep", ReadOnly: true},
-		{Name: "ls", ReadOnly: true},
-		{Name: "yield", ReadOnly: true},
-		{Name: "write", Mutating: true, Category: "write"},
-		{Name: "edit", Mutating: true, Category: "write"},
-		{Name: "bash", Mutating: true, Category: "shell"},
-		{Name: "run_command", Mutating: true, Category: "exec"},
-		{Name: "task", Mutating: true, Category: "delegate"},
-	}
-}
-
-func newCollabTriadHarness(
-	t *testing.T,
-	ctx context.Context,
-	policy pluginhost.TrustPolicy,
-) *collabTriadHarness {
-	t.Helper()
-	repoDir := initPortabilityGitRepo(t)
-	dataDir := e2eEvalDir(t.TempDir())
-	pluginsDir := filepath.Join(dataDir, "plugins")
-	stagingDir := filepath.Join(dataDir, ".plugin-staging")
-
+func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
 	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
-	e2eMust(t, err, "open collab triad session store")
-	t.Cleanup(func() { _ = store.Close() })
+	if err != nil {
+		t.Fatalf("session.Open: %v", err)
+	}
+	defer func() { _ = store.Close() }()
 
-	wokeCh := make(chan string, 16)
-	deliveryCoord := delivery.NewCoordinator(delivery.CoordinatorOptions{
-		Hub: delivery.CollabHubOptions{
-			Window: 5 * time.Millisecond,
-			OnWake: func(sessionID string, _ delivery.ReadyKind) {
-				select {
-				case wokeCh <- sessionID:
-				default:
-				}
+	const (
+		orchPluginID   = "com.acme.orchestrator"
+		unauthPluginID = "com.acme.ungranted"
+	)
+
+	standaloneSess, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		Title: "Orchestrator Standalone",
+		Owner: orchPluginID,
+	})
+	if err != nil || standaloneSess.SessionKind() != session.SessionKindStandalone {
+		t.Fatalf("expected non-Bots SessionKindStandalone, sum=%+v err=%v", standaloneSess, err)
+	}
+
+	sessOps := &stubPortabilitySessionOps{
+		approvalSummary: []map[string]any{
+			{"id": "appr-1", "sessionId": standaloneSess.ID, "title": "run [secret]", "protected": true, "toolInputPreview": "[redacted]"},
+		},
+		projects: []map[string]any{
+			{"id": "proj-1", "name": "Workspace A", "path": "/ws/a", "isDefault": true, "apiKey": "sk-must-redact"},
+		},
+		models: []map[string]any{
+			{
+				"id": "openai/gpt-5", "providerId": "openai", "modelId": "gpt-5", "name": "GPT-5",
+				"provider": "OpenAI", "contextTokens": 128000, "supportsTools": true,
+				"apiKey": "sk-model-secret", "baseURL": "https://internal.secret/v1",
 			},
 		},
-	})
-	t.Cleanup(deliveryCoord.Close)
-
-	wtCoord := wt.NewCoordinator(dataDir)
-	h := &collabTriadHarness{
-		repoDir:       repoDir,
-		dataDir:       dataDir,
-		pluginsDir:    pluginsDir,
-		stagingDir:    stagingDir,
-		store:         store,
-		deliveryCoord: deliveryCoord,
-		wtCoord:       wtCoord,
-		wokeCh:        wokeCh,
-		rolePolicies:  make(map[string]subsessions.RoleToolPolicy),
-		childViews:    make(map[string]pluginapi.ChildSessionViewState),
-		composerViews: make(map[string]json.RawMessage),
-		cardViews:     make(map[string]json.RawMessage),
 	}
+	subOps := &stubPortabilitySubsessionOps{}
+	peerOps := &stubPortabilityPeerOps{}
+	stewardOps := &stubPortabilityStewardOps{}
+	modelOps := &stubPortabilityModelOps{}
+	webHost := newStubPortableWebHost()
 
-	h.subCoord = subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
-		Store:          store,
-		TaskLedger:     deliveryCoord.Tasks(),
-		SpawnedReports: deliveryCoord.SpawnedReports(),
-		WorktreeCoord:  wtCoord,
-		ListTools: func(context.Context, string) ([]pluginapi.SubsessionToolInfo, error) {
-			return collabTriadHostTools(), nil
-		},
-		RunWorktreeInit: func(_ context.Context, sessionID, _, _, worktreePath string) error {
-			if !h.failNextWTInit.Load() {
-				return nil
-			}
-			// 失败注入点位于真实建树之后，确保回滚断言验证真实磁盘工作树与 SQLite 会话一并清理。
-			if _, statErr := os.Stat(worktreePath); statErr != nil {
-				return fmt.Errorf("expected worktree %q to exist before rollback: %w", worktreePath, statErr)
-			}
-			h.mu.Lock()
-			h.rolledBackSID = sessionID
-			h.rolledBackWTPath = worktreePath
-			h.mu.Unlock()
-			return errors.New("simulated worktree init failure")
-		},
-		ApplyRolePolicy: func(_ context.Context, p subsessions.RoleToolPolicy) error {
-			h.mu.Lock()
-			h.rolePolicies[p.SessionID] = p
-			h.mu.Unlock()
-			return nil
-		},
-		ClearRolePolicy: func(_ context.Context, sessionID string) error {
-			h.mu.Lock()
-			delete(h.rolePolicies, sessionID)
-			h.mu.Unlock()
-			return nil
-		},
-		StartTurn: func(_ context.Context, req subsessions.SubsessionTurnRequest) (string, error) {
-			turnID := "turn-sub-" + req.SessionID
-			h.deliveryCoord.BeginTurn(req.SessionID, turnID, delivery.TurnCause{
-				By:       delivery.CauseLaunch,
-				SourceID: req.ParentSessionID,
-				PluginID: spawnsession.PluginID,
-			})
-			h.mu.Lock()
-			h.startedTurns = append(h.startedTurns, req)
-			h.mu.Unlock()
-			return turnID, nil
-		},
-	})
-
-	h.parentQueueOps = capext.NewDefaultParentQueueOps(capext.ParentQueueConfig{
-		Store:      store,
-		TaskLedger: deliveryCoord.Tasks(),
-		SyncQueueAppend: func(_ context.Context, _ string, item session.QueueItem) error {
-			h.mu.Lock()
-			h.syncedQueueIDs = append(h.syncedQueueIDs, item.ID)
-			h.mu.Unlock()
-			return nil
-		},
-	})
-
-	sandboxLauncher := newRealSandboxLauncher(t)
-	var surfMu sync.Mutex
-	surfState := pluginsurface.NewState(nil)
-	rt := NewWithConfig(pluginhost.Config{
-		DataDir:    dataDir,
-		StagingDir: stagingDir,
-		PluginRoots: []pluginhost.PluginRoot{
-			{Origin: pluginhost.OriginMarket, Dir: pluginsDir},
-		},
-		Launcher:    sandboxLauncher,
-		TrustPolicy: policy,
-	}, func(fn func()) {
-		surfMu.Lock()
-		defer surfMu.Unlock()
-		fn()
-	})
-	t.Cleanup(func() {
-		_ = rt.Close(context.Background())
-		sandboxLauncher.assertZeroResidual(t)
-	})
-	rt.Attach(surfState.SetSurfaces)
-	rt.SetUIHTMLPublishCallback(func(pluginID, _ string, body pluginapi.UIPublishBody) {
-		if len(body.Payload) == 0 {
-			return
-		}
-		switch body.Event {
-		case "child_session.state", "child_session.updated":
-			var view pluginapi.ChildSessionViewState
-			if json.Unmarshal(body.Payload, &view) != nil {
-				return
-			}
-			h.mu.Lock()
-			h.childViews[pluginID+"|"+body.SurfaceID] = view
-			h.mu.Unlock()
-		case "composer.updated":
-			h.mu.Lock()
-			h.composerViews[pluginID+"|"+body.SurfaceID] = append(json.RawMessage(nil), body.Payload...)
-			h.mu.Unlock()
-		case "card.updated":
-			h.mu.Lock()
-			h.cardViews[pluginID+"|"+body.SurfaceID] = append(json.RawMessage(nil), body.Payload...)
-			h.mu.Unlock()
-		}
-	})
-
-	agentReg := agent.NewRegistry()
-	rt.BindAgent(agentReg)
+	reg := agent.NewRegistry()
+	rt := New(dataDir, nil)
+	defer func() { _ = rt.Close(context.Background()) }()
+	rt.BindAgent(reg)
 	rt.BindExtendedCapabilities(capext.Deps{
 		Store:               store,
-		PeerOps:             &portabilityPeerOps{live: map[string]capext.PeerLiveInfo{}},
-		CollabHub:           deliveryCoord.Hub(),
-		LetterLedger:        deliveryCoord.Ledger(),
-		CauseTracker:        deliveryCoord.Causes(),
-		PeerPacer:           guard.NewPeerPacer(),
-		TaskLedger:          deliveryCoord.Tasks(),
-		SpawnedReports:      deliveryCoord.SpawnedReports(),
-		WorktreeCoord:       wtCoord,
-		CollabSubsessionOps: h.subCoord,
-		ParentQueueOps:      h.parentQueueOps,
 		DataDir:             dataDir,
+		SessionOps:          sessOps,
+		DefaultModelOps:     stubPortabilityDefaultModelOps{},
+		CollabSubsessionOps: subOps,
+		PeerSessionOps:      peerOps,
+		StewardOps:          stewardOps,
+		ModelOps:            modelOps,
+		WebHost:             webHost,
+		GlobalPermission:    func(context.Context) (string, error) { return "auto", nil },
 	})
 
-	h.rt = rt
-	h.agentReg = agentReg
-	return h
-}
+	var (
+		gotDataDir   atomic.Value
+		liveFramesMu sync.Mutex
+		liveFrames   []pluginapi.SessionLiveFrame
+		liveFrameCh  = make(chan pluginapi.SessionLiveFrame, 4)
+		sawModelView atomic.Bool
+	)
 
-func (h *collabTriadHarness) getChildView(pluginID, surfaceID string) (pluginapi.ChildSessionViewState, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	v, ok := h.childViews[pluginID+"|"+surfaceID]
-	return v, ok
-}
-
-func (h *collabTriadHarness) getComposerView(pluginID, surfaceID string) (json.RawMessage, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	v, ok := h.composerViews[pluginID+"|"+surfaceID]
-	return v, ok
-}
-
-func (h *collabTriadHarness) hasStartedTurn(sessionID string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, req := range h.startedTurns {
-		if req.SessionID == sessionID {
-			return true
-		}
-	}
-	return false
-}
-
-func (h *collabTriadHarness) hasSyncedQueueID(queueItemID string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return slices.Contains(h.syncedQueueIDs, queueItemID)
-}
-
-func (h *collabTriadHarness) registerBuiltinCollabTriad(t *testing.T) {
-	t.Helper()
-	spawnM, spawnRun := spawnsession.ContractSpec(pluginapi.Identity{
-		ID: spawnsession.PluginID, Version: "1.0.0", API: pluginapi.V2_13Range,
-	})
-	e2eMust(t, h.rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
-		Manifest: spawnM, RunStream: spawnRun,
-	}), "register builtin plume.spawn-session@1.0.0")
-
-	sideM, sideRun := sidechat.ContractSpec(pluginapi.Identity{
-		ID: sidechat.PluginID, Version: "1.0.0", API: pluginapi.V2_13Range,
-	})
-	e2eMust(t, h.rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
-		Manifest: sideM, RunStream: sideRun,
-	}), "register builtin plume.side-chat@1.0.0")
-
-	subM, subRun := subagents.ContractSpec(pluginapi.Identity{
-		ID: subagents.PluginID, Version: "1.0.0", API: pluginapi.V2_13Range,
-	})
-	e2eMust(t, h.rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
-		Manifest: subM, RunStream: subRun,
-	}), "register builtin plume.subagents@1.0.0")
-}
-
-func installCollabTriadMarketPackages(
-	t *testing.T,
-	pluginsDir string,
-	bins collabTriadBins,
-	version, keyID string,
-	priv ed25519.PrivateKey,
-) {
-	t.Helper()
-	_, rawSpawnM := spawnsession.NewServer(pluginapi.Identity{
-		ID: spawnsession.PluginID, Version: version, API: pluginapi.V2_13Range,
-	})
-	assertExternalEmptyMountableRejected(t, rawSpawnM)
-	spawnM, spawnUI := attachPortableStubHTMLSlots(rawSpawnM)
-	installOfficialSignedPlumePlugin(t, pluginsDir, spawnM, bins.spawn.bytes, bins.spawn.sha, spawnUI, keyID, priv)
-
-	_, rawSideM := sidechat.NewServer(pluginapi.Identity{
-		ID: sidechat.PluginID, Version: version, API: pluginapi.V2_13Range,
-	})
-	var sideMulti bool
-	for _, sl := range rawSideM.UISlots {
-		if sl.ID == sidechat.PanelSlotID {
-			sideMulti = sl.MultiInstance
-		}
-	}
-	if !sideMulti {
-		t.Fatalf("sidechat %q slot must declare MultiInstance=true", sidechat.PanelSlotID)
-	}
-	assertExternalEmptyMountableRejected(t, rawSideM)
-	sideM, sideUI := attachPortableStubHTMLSlots(rawSideM)
-	installOfficialSignedPlumePlugin(t, pluginsDir, sideM, bins.side.bytes, bins.side.sha, sideUI, keyID, priv)
-
-	_, rawSubM := subagents.NewServer(pluginapi.Identity{
-		ID: subagents.PluginID, Version: version, API: pluginapi.V2_13Range,
-	})
-	assertExternalEmptyMountableRejected(t, rawSubM)
-	subM, subUI := attachPortableStubHTMLSlots(rawSubM)
-	installOfficialSignedPlumePlugin(t, pluginsDir, subM, bins.sub.bytes, bins.sub.sha, subUI, keyID, priv)
-}
-
-func verifySpawnSessionFlow(
-	t *testing.T,
-	ctx context.Context,
-	h *collabTriadHarness,
-	parentSID, phaseTag string,
-) {
-	t.Helper()
-	toolName := spawnsession.PluginID + "/" + spawnsession.ToolSpawnSession
-	tool, ok := h.agentReg.LookupFor(parentSID, toolName, h.rt.ToolFilter())
-	if !ok {
-		t.Fatalf("[%s] expected %s registered in agent.Registry", phaseTag, toolName)
-	}
-
-	spawnIn, err := json.Marshal(map[string]any{
-		"initiation":   "own_initiative",
-		"title":        "Isolate collab worktree " + phaseTag,
-		"name":         "wt-" + phaseTag,
-		"summary":      "Run isolated git worktree work for " + phaseTag + " without blocking the origin chat.",
-		"prompt":       "Apply isolated worktree verification for " + phaseTag + " and report back.",
-		"context":      "fresh",
-		"background":   "This session verifies end-to-end atomic subsession launch, isolated Git worktree creation, LIFO rollback on init failure, and automatic turn-finished report back.",
-		"use_worktree": true,
-	})
-	e2eMust(t, err, "marshal spawn_session input")
-
-	spawnCallID := "call-spawn-" + phaseTag
-	e2eMust(t, h.store.Append(ctx, parentSID, llm.Message{
-		Role: llm.RoleAssistant,
-		Content: []llm.Content{{
-			Type:  "tool_use",
-			ID:    spawnCallID,
-			Name:  toolName,
-			Input: spawnIn,
+	allowReadTools := []string{"read"}
+	orchManifest := pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              orchPluginID,
+		Version:         "1.0.0",
+		DisplayName:     "External Orchestrator",
+		API:             pluginapi.V2_15Range,
+		Runtime:         pluginapi.RuntimeNativeBin,
+		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapSessionsRead},
+			{Name: pluginapi.CapSessionsWrite},
+			{Name: pluginapi.CapSessionsSubsession},
+			{Name: pluginapi.CapSessionPeer},
+			{Name: pluginapi.CapSessionObserveAll},
+			{Name: pluginapi.CapSessionManage},
+			{Name: pluginapi.CapModelComplete},
+			{Name: pluginapi.CapToolsSync},
+			{Name: pluginapi.CapProjectsList},
+			{Name: pluginapi.CapModelsList},
+			{Name: pluginapi.CapPermissionsRead},
+			{Name: pluginapi.CapWebPreview},
+			{Name: pluginapi.CapBrowser},
+		},
+		Observe:       pluginapi.StewardObserveAll,
+		ObserveDrafts: true,
+		Manage:        pluginapi.StewardManageSessions,
+		Roles: []pluginapi.RoleDecl{{
+			ID:            "coordinator",
+			Duty:          "Coordinate sub-agents safely.",
+			PersonaPolicy: pluginapi.RolePersonaPolicyInherit,
+			AllowTools:    &allowReadTools,
 		}},
-	}), "append parent spawn_session tool_use")
-
-	out := tool.Execute(ctx, &agent.ToolContext{
-		CallID:     spawnCallID,
-		SessionID:  parentSID,
-		IsTopLevel: true,
-		Scope:      workspace.Scope{CWD: h.repoDir},
-	}, spawnIn)
-	if out.IsError {
-		t.Fatalf("[%s] spawn_session proposal failed: %+v", phaseTag, out)
+		Interceptors: []pluginapi.InterceptorDecl{{
+			Hook:  pluginapi.InterceptModelContext,
+			Phase: pluginapi.PhaseBefore,
+			Order: 15,
+		}},
+		UISlots: []pluginapi.UISlotDecl{{
+			Kind:                     pluginapi.UISlotPage,
+			ID:                       "hub",
+			Title:                    "Orchestrator Hub",
+			HandlesOwnedSessionLinks: true,
+		}},
+		Tools: []pluginapi.ToolDef{
+			{Name: "verify_suite", Description: "run full v2.14 contract suite", InputSchema: json.RawMessage(`{"type":"object"}`)},
+			{Name: "verify_quotas", Description: "probe model.complete and tools.sync limits", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		},
 	}
 
-	var propDet spawnsession.SpawnToolDetails
-	e2eMust(t, json.Unmarshal(out.Details, &propDet), "decode SpawnToolDetails")
-	if strings.Contains(string(out.Details), `"summaryCard"`) {
-		t.Fatalf("[%s] spawn_session details must not contain legacy summaryCard: %s", phaseTag, string(out.Details))
-	}
-	if propDet.ProposalID == "" || propDet.Status != string(spawnsession.ProposalPending) || !propDet.UseWorktree {
-		t.Fatalf("[%s] unexpected pending proposal details: %+v", phaseTag, propDet)
-	}
-
-	// 挂载主输入区上方联动条（composer_above），验证收到 composer.updated 事件（零声明式文档回流）。
-	composerSurf := "composer-spawn-" + phaseTag
-	_, compGen, err := h.rt.MountUI(ctx, spawnsession.PluginID, pluginapi.UIMountRequest{
-		SurfaceID: composerSurf,
-		SlotID:    spawnsession.ComposerAboveSlotID,
-		Kind:      pluginapi.UISlotComposerAbove,
-		SessionID: parentSID,
-		MountSeq:  1,
-	})
-	e2eMust(t, err, "mount spawnsession composer_above")
-	recordTestSurfaceMount(h.rt, spawnsession.PluginID, composerSurf, compGen, 1)
-	e2eWaitUntil(t, 5*time.Second, phaseTag+" spawnsession composer.updated published", func() bool {
-		_, ok := h.getComposerView(spawnsession.PluginID, composerSurf)
-		return ok
-	})
-
-	approveArgs, err := json.Marshal(map[string]any{
-		"proposalId": propDet.ProposalID,
-		"sessionId":  parentSID,
-	})
-	e2eMust(t, err, "marshal proposal.approve args")
-
-	// 先注入一次初始化脚本失败，验证原子 Launch 按 LIFO 彻底回滚新建 SQLite 会话与磁盘 Git 工作树。
-	h.mu.Lock()
-	h.rolledBackSID = ""
-	h.rolledBackWTPath = ""
-	h.mu.Unlock()
-	h.failNextWTInit.Store(true)
-	spawnGen, spawnSeq := ensureTestSurfaceMounted(t, ctx, h.rt, spawnsession.PluginID, spawnsession.OfferRequestSlotID, parentSID, "proposal.approve")
-	_, failErr := h.rt.InvokeUIRPC(ctx, spawnsession.PluginID, spawnGen, spawnSeq, pluginapi.UIRPCRequest{
-		SurfaceID: spawnsession.OfferRequestSlotID,
-		SessionID: parentSID,
-		Method:    "proposal.approve",
-		Args:      approveArgs,
-	})
-	h.failNextWTInit.Store(false)
-	if failErr == nil {
-		t.Fatalf("[%s] expected proposal.approve to fail when worktree init errors", phaseTag)
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
+		Manifest: orchManifest,
+		RunStream: func(runCtx context.Context, in io.Reader, out io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: orchManifest.ID, Version: orchManifest.Version})
+			_ = srv.OnStarted(func(_ context.Context, host *pluginsdk.Host) {
+				gotDataDir.Store(host.DataDir())
+			})
+			_ = srv.OnSessionLive(func(_ context.Context, frame pluginapi.SessionLiveFrame) error {
+				liveFramesMu.Lock()
+				liveFrames = append(liveFrames, frame)
+				liveFramesMu.Unlock()
+				select {
+				case liveFrameCh <- frame:
+				default:
+				}
+				return nil
+			})
+			_ = srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, func(_ context.Context, req pluginapi.HookInterceptRequest, _ *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+				if view, err := pluginapi.DecodeModelContextView(req.Payload); err == nil && view.SessionID == standaloneSess.ID {
+					sawModelView.Store(true)
+				}
+				patch, _ := json.Marshal(pluginapi.ModelContextPatch{
+					Upsert:     []pluginapi.ContextContribution{{Key: "orch.role", Lifetime: pluginapi.ContextLifetimeTurn, Text: "role duty"}},
+					AllowTools: &[]string{"read"},
+				})
+				return pluginapi.HookInterceptResponse{Patch: patch}, nil
+			})
+			_ = srv.Tool("verify_suite", json.RawMessage(`{"type":"object"}`), func(tctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+				if err := runExternalSuiteChecks(tctx, run, standaloneSess.ID, modelOps); err != nil {
+					return pluginapi.ToolResult{}, err
+				}
+				return pluginapi.ToolResult{Output: json.RawMessage(`{"ok":true}`)}, nil
+			})
+			_ = srv.Tool("verify_quotas", json.RawMessage(`{"type":"object"}`), func(tctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+				if err := runExternalQuotaChecks(tctx, run); err != nil {
+					return pluginapi.ToolResult{}, err
+				}
+				return pluginapi.ToolResult{Output: json.RawMessage(`{"ok":true}`)}, nil
+			})
+			return srv.RunStream(runCtx, in, out)
+		},
+	}); err != nil {
+		t.Fatalf("RegisterTestInProcessPlugin(orch): %v", err)
 	}
 
-	h.mu.Lock()
-	rbSID := h.rolledBackSID
-	rbPath := h.rolledBackWTPath
-	h.mu.Unlock()
-	if rbSID == "" || rbPath == "" {
-		t.Fatalf("[%s] expected RunWorktreeInit failure hook to capture rolled-back session & worktree", phaseTag)
+	// 注册未授权限的对照插件，验证 tools.sync 与只读上下文查询均被 capgate 拒收。
+	unauthManifest := pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              unauthPluginID,
+		Version:         "1.0.0",
+		DisplayName:     "Ungranted Probe",
+		API:             pluginapi.V2_15Range,
+		Runtime:         pluginapi.RuntimeNativeBin,
+		Tools:           []pluginapi.ToolDef{{Name: "probe_denied", Description: "verify denied", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 	}
-	if _, getErr := h.store.Get(ctx, rbSID); getErr == nil {
-		t.Fatalf("[%s] rollback leaked orphan session %s in SQLite", phaseTag, rbSID)
-	}
-	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
-		t.Fatalf("[%s] rollback leaked orphan worktree directory %s (err=%v)", phaseTag, rbPath, statErr)
-	}
-	if _, hasWT, wtErr := h.wtCoord.Engine().Store().GetSession(rbSID); wtErr == nil && hasWT {
-		t.Fatalf("[%s] rollback leaked worktree store record for %s", phaseTag, rbSID)
-	}
-
-	// 清除故障后再次审批同一提案，验证原子创建新顶层派生会话与真实隔离 Git 工作树。
-	approveResp := invokeUIRPCResult[spawnApproveRPCResp](t, ctx, h.rt, spawnsession.PluginID, pluginapi.UIRPCRequest{
-		SurfaceID: spawnsession.OfferRequestSlotID,
-		SessionID: parentSID,
-		Method:    "proposal.approve",
-		Args:      approveArgs,
-	})
-	childSID := approveResp.SessionID
-	if !approveResp.OK || childSID == "" || approveResp.WorktreePath == "" || approveResp.WorktreeBranch == "" {
-		t.Fatalf("[%s] proposal.approve response incomplete: %+v", phaseTag, approveResp)
-	}
-	if !h.hasStartedTurn(childSID) {
-		t.Fatalf("[%s] expected StartTurn invoked for spawned session %s", phaseTag, childSID)
-	}
-
-	childSum, err := h.store.Get(ctx, childSID)
-	e2eMust(t, err, "load spawned child session")
-	if childSum.SpawnedFromMeta == nil ||
-		childSum.SpawnedFromMeta.SessionID != parentSID ||
-		!childSum.SpawnedFromMeta.ReportBack ||
-		childSum.CWD == h.repoDir {
-		t.Fatalf("[%s] unexpected spawned session metadata: %+v", phaseTag, childSum)
-	}
-	if _, statErr := os.Stat(approveResp.WorktreePath); statErr != nil {
-		t.Fatalf("[%s] spawned worktree directory missing on disk: %v", phaseTag, statErr)
-	}
-	wtRec, hasWT, err := h.wtCoord.Engine().Store().GetSession(childSID)
-	e2eMust(t, err, "query worktree record")
-	if !hasWT || wtRec.Branch != approveResp.WorktreeBranch {
-		t.Fatalf("[%s] worktree store mismatch: hasWT=%v rec=%+v wantBranch=%s", phaseTag, hasWT, wtRec, approveResp.WorktreeBranch)
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
+		Manifest: unauthManifest,
+		RunStream: func(runCtx context.Context, in io.Reader, out io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: unauthManifest.ID, Version: unauthManifest.Version})
+			_ = srv.Tool("probe_denied", json.RawMessage(`{"type":"object"}`), func(tctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+				for _, fn := range []func() error{
+					func() error { _, e := run.Projects().List(tctx); return e },
+					func() error { _, e := run.Model().List(tctx); return e },
+					func() error { _, e := run.Permissions().Global(tctx); return e },
+				} {
+					var pe *pluginapi.Error
+					if err := fn(); !errors.As(err, &pe) || pe.Code != pluginapi.CodePermissionDenied {
+						return pluginapi.ToolResult{}, errors.New("expected permission_denied for ungranted capability")
+					}
+				}
+				// tools.sync 为无响应通知帧：发送后紧跟一次同步能力调用保证宿主已按序处理完该通知并记入拒绝审计。
+				if err := run.Host.SyncTools(tctx, []pluginapi.ToolDef{
+					{Name: "ungranted_dyn", Description: "must be rejected", InputSchema: json.RawMessage(`{"type":"object"}`)},
+				}); err != nil {
+					return pluginapi.ToolResult{}, err
+				}
+				_, _ = run.Permissions().Global(tctx)
+				return pluginapi.ToolResult{Output: json.RawMessage(`{"deniedAll":true}`)}, nil
+			})
+			return srv.RunStream(runCtx, in, out)
+		},
+	}); err != nil {
+		t.Fatalf("RegisterTestInProcessPlugin(unauth): %v", err)
 	}
 
-	// 写入派生会话最终回复并触发宿主轮末 FinishTurn 直判与 turn.finished 事件，验证自动回传直达源会话 CollabHub SpawnedReportItem。
-	marker := "spawn-report-marker-" + phaseTag
-	replyText := "Isolated worktree finished cleanly: " + marker
-	e2eMust(t, h.store.Append(ctx, childSID, llm.Message{
-		Role:    llm.RoleAssistant,
-		Content: []llm.Content{{Type: "text", Text: replyText}},
-	}), "append spawned assistant message")
-
-	spawnTurnID := "turn-sub-" + childSID
-	repRes := h.deliveryCoord.FinishTurn(ctx, delivery.FinishedTurn{
-		SessionID: childSID,
-		TurnID:    spawnTurnID,
-		Outcome:   "completed",
-		ReplyText: replyText,
-		Store:     h.store,
-	})
-	if !repRes.Reported || repRes.DestSessionID != parentSID || !repRes.Wake {
-		t.Fatalf("[%s] host FinishTurn did not dispatch spawned report: %+v", phaseTag, repRes)
-	}
-
-	h.rt.PublishLifecycle(ctx, pluginapi.HookEvent{
-		Name:      pluginapi.EventTurnFinished,
-		SessionID: childSID,
-		TurnID:    spawnTurnID,
-		Outcome:   pluginapi.OutcomeCompleted,
-	})
-
-	wakeTimer := time.NewTimer(8 * time.Second)
-	defer wakeTimer.Stop()
-	for woke := false; !woke; {
-		select {
-		case wokeSID := <-h.wokeCh:
-			if wokeSID == parentSID {
-				woke = true
-			}
-		case <-wakeTimer.C:
-			t.Fatalf("[%s] timed out waiting for CollabHub OnWake for %s", phaseTag, parentSID)
+	// 1. 确认 CatalogSnapshot 正确投影 HandlesOwnedSessionLinks，且重复或非 page 声明被清单解析拒绝。
+	foundHandles := false
+	for _, entry := range rt.CatalogSnapshot() {
+		if entry.ID == orchPluginID && len(entry.UISlots) == 1 && entry.UISlots[0].HandlesOwnedSessionLinks {
+			foundHandles = true
 		}
 	}
-	batch, hasBatch := h.deliveryCoord.Hub().Claim(parentSID, delivery.ClaimWake, delivery.InboundPolicyModeParity, "auto")
-	if !hasBatch || len(batch.Items) == 0 || batch.Items[0].Spawned == nil {
-		t.Fatalf("[%s] expected spawned report item in CollabHub, got ok=%v batch=%+v", phaseTag, hasBatch, batch)
+	if !foundHandles {
+		t.Fatalf("CatalogSnapshot did not project HandlesOwnedSessionLinks for %s", orchPluginID)
 	}
-	h.deliveryCoord.Hub().Ack(batch)
-	rep := batch.Items[0].Spawned
-	if rep.SpawnedID != childSID ||
-		rep.OriginID != parentSID ||
-		rep.Status != "done" ||
-		rep.Incomplete ||
-		!rep.Wake ||
-		!strings.Contains(rep.Body, marker) {
-		t.Fatalf("[%s] unexpected spawned report item: %+v", phaseTag, rep)
+
+	// 2. 启动插件并认领 Steward 独占代管。
+	if _, err := rt.EnsurePluginReady(ctx, orchPluginID); err != nil {
+		t.Fatalf("EnsurePluginReady(orch): %v", err)
+	}
+	wantDataDir, err := pluginapi.PluginDataDir(dataDir, orchPluginID)
+	if err != nil {
+		t.Fatalf("PluginDataDir: %v", err)
+	}
+	if got, _ := gotDataDir.Load().(string); got != wantDataDir {
+		t.Fatalf("Host.DataDir() = %q, want %q", got, wantDataDir)
+	}
+	if st, err := rt.ClaimSteward(orchPluginID); err != nil || !st.Active || st.PluginID != orchPluginID {
+		t.Fatalf("ClaimSteward failed: st=%+v err=%v", st, err)
+	}
+
+	// 3. 验证 Roles + model.context 拦截器返回最小视图补丁与 allowTools 收紧。
+	hooks := reg.Hooks()
+	if len(hooks) == 0 {
+		t.Fatal("expected registered model.context hook")
+	}
+	mcRes, err := hooks[0].TransformModelContext(ctx, agent.ModelContextInput{
+		SessionID: standaloneSess.ID,
+		ToolNames: []string{"read", "bash"},
+	})
+	if err != nil || !sawModelView.Load() || mcRes.AllowTools == nil || !slices.Equal(*mcRes.AllowTools, []string{"read"}) {
+		t.Fatalf("unexpected model.context result: res=%+v err=%v sawView=%v", mcRes, err, sawModelView.Load())
+	}
+
+	// 4. 验证 session.observe.all + session.live 帧推送。
+	if err := rt.EmitSessionLiveTo(orchPluginID, pluginapi.SessionLiveFrame{
+		SessionID: standaloneSess.ID,
+		Seq:       1,
+		Phase:     pluginapi.LivePhaseStreaming,
+		Running:   true,
+		TurnID:    "turn-live-1",
+		TextDelta: "hello live",
+	}); err != nil {
+		t.Fatalf("EmitSessionLiveTo: %v", err)
+	}
+	select {
+	case frame := <-liveFrameCh:
+		if frame.SessionID != standaloneSess.ID || frame.TextDelta != "hello live" {
+			t.Fatalf("unexpected live frame: %+v", frame)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for session.live frame")
+	}
+
+	// 5. 运行完整外部契约套件工具（覆盖 subsessions/peer/steward/model.complete/tools.sync/web.browser/web.preview/只读上下文查询）。
+	suiteTool, ok := reg.Lookup(orchPluginID + "/verify_suite")
+	if !ok {
+		t.Fatalf("tool %s/verify_suite not registered", orchPluginID)
+	}
+	out := suiteTool.Execute(ctx, &agent.ToolContext{SessionID: standaloneSess.ID, CallID: "call-suite-1"}, json.RawMessage(`{}`))
+	if out.IsError {
+		t.Fatalf("verify_suite failed: out=%+v", out)
+	}
+	if _, ok := reg.Lookup(orchPluginID + "/dyn_tool"); !ok {
+		t.Fatal("tools.sync must register dyn_tool in agent registry")
+	}
+	if !strings.Contains(stewardOps.lastPostNotice, orchPluginID) || stewardOps.lastDecision != "reject" {
+		t.Fatalf("steward assertions failed: notice=%q decision=%q", stewardOps.lastPostNotice, stewardOps.lastDecision)
+	}
+	if len(webHost.previewOps) != 8 || len(webHost.browserOps) != 5 {
+		t.Fatalf("expected 8 web.preview & 5 web.browser ops, got preview=%v browser=%v", webHost.previewOps, webHost.browserOps)
+	}
+
+	// 6. 验证未授权插件的只读上下文查询与 tools.sync 通知均被 capgate 拦截且未注入任何动态工具。
+	deniedBefore := rt.Host().Stats().DeniedCaps
+	deniedTool, ok := reg.Lookup(unauthPluginID + "/probe_denied")
+	if !ok {
+		t.Fatalf("tool %s/probe_denied not registered", unauthPluginID)
+	}
+	deniedOut := deniedTool.Execute(ctx, &agent.ToolContext{SessionID: standaloneSess.ID, CallID: "call-deny-1"}, json.RawMessage(`{}`))
+	if deniedOut.IsError {
+		t.Fatalf("probe_denied failed: out=%+v", deniedOut)
+	}
+	if _, leaked := reg.Lookup(unauthPluginID + "/ungranted_dyn"); leaked {
+		t.Fatal("ungranted tools.sync notify must not register dynamic tool")
+	}
+	if deniedAfter := rt.Host().Stats().DeniedCaps; deniedAfter < deniedBefore+5 {
+		t.Fatalf("expected DeniedCaps to record all 5 ungranted attempts (3 read RPC + 1 tools.sync + 1 barrier RPC), before=%d after=%d", deniedBefore, deniedAfter)
+	}
+
+	// 7. 验证 model.complete 限流与 tools.sync 4/s 限流（连发 9 次通知，尾部超限动态工具必被宿主丢弃）。
+	quotaTool, ok := reg.Lookup(orchPluginID + "/verify_quotas")
+	if !ok {
+		t.Fatalf("tool %s/verify_quotas not registered", orchPluginID)
+	}
+	quotaOut := quotaTool.Execute(ctx, &agent.ToolContext{SessionID: standaloneSess.ID, CallID: "call-quota-1"}, json.RawMessage(`{}`))
+	if quotaOut.IsError {
+		t.Fatalf("verify_quotas failed: out=%+v", quotaOut)
+	}
+	if _, ok := reg.Lookup(orchPluginID + "/dyn_burst_8"); ok {
+		t.Fatal("tools.sync burst beyond 4/s rate limit must drop trailing dyn_burst_8")
+	}
+
+	// 8. 停用插件时 WebLease 精确回收。
+	if err := rt.SetPluginEnabled(ctx, orchPluginID, false); err != nil {
+		t.Fatalf("SetPluginEnabled(false): %v", err)
+	}
+	webHost.mu.Lock()
+	revokedCount := len(webHost.revokeCalls)
+	webHost.mu.Unlock()
+	if revokedCount == 0 {
+		t.Fatal("disabling plugin must revoke its WebLease")
 	}
 }
 
-func verifySideChatFlow(
-	t *testing.T,
-	ctx context.Context,
-	h *collabTriadHarness,
-	parentSID, phaseTag string,
-) {
-	t.Helper()
-	surfaceID := "panel-sidechat-" + phaseTag
-	_, sideGen, err := h.rt.MountUI(ctx, sidechat.PluginID, pluginapi.UIMountRequest{
-		SurfaceID: surfaceID,
-		SlotID:    sidechat.PanelSlotID,
-		Kind:      pluginapi.UISlotPanel,
-		SessionID: parentSID,
-		MountSeq:  1,
+func runExternalSuiteChecks(ctx context.Context, run pluginsdk.ToolRun, standaloneSID string, modelOps *stubPortabilityModelOps) error {
+	// A. sessions.subsession（10 动作 + 中立 CollabTaskOrigin；拒绝已退役 offer_pending/offer_resolved 与 parent.enqueue）。
+	sub := run.Subsessions()
+	if _, err := sub.Launch(ctx, pluginapi.SubsessionLaunchRequest{ParentSessionID: standaloneSID, Title: "Child"}); err != nil {
+		return err
+	}
+	if _, err := sub.Start(ctx, pluginapi.SubsessionStartRequest{SessionID: "child-ext-1", Prompt: "go"}); err != nil {
+		return err
+	}
+	if _, err := sub.Wait(ctx, pluginapi.SubsessionWaitRequest{SessionID: "child-ext-1", TimeoutMs: 500}); err != nil {
+		return err
+	}
+	if _, err := sub.Report(ctx, pluginapi.SubsessionReportRequest{SessionID: "child-ext-1"}); err != nil {
+		return err
+	}
+	if _, err := sub.RegisterTask(ctx, pluginapi.SubsessionRegisterTaskRequest{
+		Task: pluginapi.CollabTaskSnapshot{ID: "t-plug", ParentSessionID: standaloneSID, Origin: pluginapi.CollabTaskOriginPlugin},
+	}); err != nil {
+		return err
+	}
+	if _, err := sub.UpdateTask(ctx, pluginapi.SubsessionUpdateTaskRequest{TaskID: "t-plug", State: pluginapi.CollabTaskStateDone}); err != nil {
+		return err
+	}
+	if _, err := sub.GetTask(ctx, pluginapi.SubsessionGetTaskRequest{TaskID: "t-plug"}); err != nil {
+		return err
+	}
+	if _, err := sub.ListTasks(ctx, pluginapi.SubsessionListTasksRequest{ParentSessionID: standaloneSID}); err != nil {
+		return err
+	}
+	if _, err := sub.CancelTask(ctx, pluginapi.SubsessionCancelTaskRequest{TaskID: "t-plug"}); err != nil {
+		return err
+	}
+	if _, err := sub.ListTools(ctx, pluginapi.SubsessionListToolsRequest{SessionID: standaloneSID}); err != nil {
+		return err
+	}
+	for _, retired := range []string{"offer_pending", "offer_resolved"} {
+		_, err := run.Host.Capability(ctx, pluginapi.CapSessionsSubsession, retired, run.Call.CallID, standaloneSID, json.RawMessage(`{"offerId":"x"}`))
+		var pe *pluginapi.Error
+		if !errors.As(err, &pe) || pe.Code != pluginapi.CodeInvalidArgument {
+			return errors.New("retired subsession offer action must fail with invalid_argument")
+		}
+	}
+	if _, err := run.Host.Capability(ctx, pluginapi.Capability("parent.enqueue"), "enqueue", run.Call.CallID, standaloneSID, json.RawMessage(`{"text":"x"}`)); err == nil {
+		return errors.New("retired parent.enqueue capability must be rejected")
+	}
+
+	// B. sessions.peer（含非 Bots SessionKindStandalone 与 PeerInbound 收紧，拒 accept）。
+	if _, err := run.Host.Capability(ctx, pluginapi.CapSessionsWrite, "set_peer_inbound", run.Call.CallID, standaloneSID, json.RawMessage(`{"peerInbound":"hold"}`)); err != nil {
+		return err
+	}
+	if _, err := run.Host.Capability(ctx, pluginapi.CapSessionsWrite, "set_peer_inbound", run.Call.CallID, standaloneSID, json.RawMessage(`{"peerInbound":"accept"}`)); err == nil {
+		return errors.New("external plugin must not loosen peerInbound to accept")
+	}
+	peer := run.PeerSessions()
+	if _, err := peer.List(ctx, pluginapi.PeerListRequest{}); err != nil {
+		return err
+	}
+	if _, err := peer.Read(ctx, pluginapi.PeerReadRequest{To: standaloneSID}); err != nil {
+		return err
+	}
+	if _, err := peer.Send(ctx, pluginapi.PeerSendRequest{To: standaloneSID, Message: "ping"}); err != nil {
+		return err
+	}
+	if _, err := peer.Receipts(ctx, pluginapi.PeerReceiptsRequest{}); err != nil {
+		return err
+	}
+	if _, err := peer.Stats(ctx); err != nil {
+		return err
+	}
+	if _, err := peer.Search(ctx, pluginapi.PeerSearchRequest{Query: "ping"}); err != nil {
+		return err
+	}
+	if _, err := peer.Stop(ctx, pluginapi.PeerStopRequest{To: standaloneSID}); err != nil {
+		return err
+	}
+	if _, err := peer.Detach(ctx, pluginapi.PeerDetachRequest{To: standaloneSID}); err != nil {
+		return err
+	}
+
+	// C. Steward（真实 turnID / 脱敏审批摘要 / deny / 拒 always_allow）。
+	postRes, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, "post", run.Call.CallID, standaloneSID, json.RawMessage(`{"text":"hello"}`))
+	if err != nil || !strings.Contains(string(postRes.Data), `"turn-real-99"`) {
+		return errors.New("steward post must return real turnID")
+	}
+	apprRes, err := run.Host.Capability(ctx, pluginapi.CapSessionsRead, "approval", run.Call.CallID, standaloneSID, json.RawMessage(`{}`))
+	if err != nil || !strings.Contains(string(apprRes.Data), `[redacted]`) {
+		return errors.New("approval summary must be redacted")
+	}
+	if _, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, "respond", run.Call.CallID, standaloneSID, json.RawMessage(`{"approvalId":"appr-1","decision":"deny"}`)); err != nil {
+		return err
+	}
+	if _, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, "respond", run.Call.CallID, standaloneSID, json.RawMessage(`{"approvalId":"appr-1","decision":"always_allow"}`)); err == nil {
+		return errors.New("steward always_allow must be rejected")
+	}
+
+	// D. model.complete（纯文本严格解码、拒 temperature、超时传播）。
+	comp, err := run.Model().Complete(ctx, pluginsdk.ModelCompleteRequest{
+		Messages: []pluginsdk.ModelMessage{{Role: "user", Content: "ping"}},
 	})
-	e2eMust(t, err, "mount sidechat panel")
-	recordTestSurfaceMount(h.rt, sidechat.PluginID, surfaceID, sideGen, 1)
-
-	cmdResp, found, err := h.rt.CommandHub().Execute(ctx, "/side", "Inspect parent queue flow for "+phaseTag, parentSID, h.repoDir)
-	e2eMust(t, err, "execute /side command")
-	if !found || !cmdResp.Handled {
-		t.Fatalf("[%s] /side command not handled: found=%v resp=%+v", phaseTag, found, cmdResp)
+	if err != nil || comp.Text != "ok:ping" {
+		return errors.New("model.complete valid call failed")
 	}
-	var cmdData struct {
-		ParentSessionID string `json:"parentSessionId"`
-		TabID           string `json:"tabId"`
-		SessionID       string `json:"sessionId"`
+	if _, err := run.Host.Capability(ctx, pluginapi.CapModelComplete, "complete", run.Call.CallID, standaloneSID,
+		json.RawMessage(`{"messages":[{"role":"user","content":"hi"}],"temperature":0.7}`)); err == nil {
+		return errors.New("model.complete must reject unknown temperature field")
 	}
-	e2eMust(t, json.Unmarshal(cmdResp.Data, &cmdData), "decode /side command response data")
-	sideSID := cmdData.SessionID
-	if sideSID == "" || cmdData.ParentSessionID != parentSID {
-		t.Fatalf("[%s] unexpected /side child session payload: %+v", phaseTag, cmdData)
-	}
-
-	sideSum, err := h.store.Get(ctx, sideSID)
-	e2eMust(t, err, "load sidechat child session")
-	if sideSum.ParentSessionID != parentSID || sideSum.Owner != sidechat.PluginID {
-		t.Fatalf("[%s] sidechat session linkage mismatch: %+v", phaseTag, sideSum)
-	}
-
-	dispatchToolName := sidechat.PluginID + "/" + sidechat.ToolDispatchTask
-	dispatchTool, ok := h.agentReg.LookupFor(sideSID, dispatchToolName, h.rt.ToolFilter())
-	if !ok {
-		t.Fatalf("[%s] expected %s registered in agent.Registry", phaseTag, dispatchToolName)
-	}
-	taskTitle := "Sidechat queued task " + phaseTag
-	taskInstruction := "Run parent SQLite queue check for " + phaseTag
-	dispatchIn, err := json.Marshal(map[string]any{
-		"title":       taskTitle,
-		"instruction": taskInstruction,
-		"direct":      true,
+	modelOps.blockSlow.Store(true)
+	tctx, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
+	_, timeoutErr := run.Model().Complete(tctx, pluginsdk.ModelCompleteRequest{
+		Messages: []pluginsdk.ModelMessage{{Role: "user", Content: "slow"}},
 	})
-	e2eMust(t, err, "marshal dispatch_task input")
-
-	out := dispatchTool.Execute(ctx, &agent.ToolContext{
-		CallID:     "call-sidechat-dispatch-" + phaseTag,
-		SessionID:  sideSID,
-		IsTopLevel: false,
-		Scope:      workspace.Scope{CWD: h.repoDir},
-	}, dispatchIn)
-	if out.IsError {
-		t.Fatalf("[%s] dispatch_task returned error: %+v", phaseTag, out)
+	cancel()
+	modelOps.blockSlow.Store(false)
+	if timeoutErr == nil {
+		return errors.New("model.complete must propagate caller timeout")
 	}
 
-	var det sidechat.DispatchCardDetails
-	e2eMust(t, json.Unmarshal(out.Details, &det), "decode DispatchCardDetails")
-	if strings.Contains(string(out.Details), `"summaryCard"`) {
-		t.Fatalf("[%s] dispatch_task details must not contain legacy summaryCard: %s", phaseTag, string(out.Details))
+	// E. tools.sync 正常同步（保留 verify_quotas 供后续限流校验）与 256 KiB 上限拦截。
+	if err := run.Host.SyncTools(ctx, []pluginapi.ToolDef{
+		{Name: "dyn_tool", Description: "dynamic", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: "verify_quotas", Description: "probe model.complete and tools.sync limits", InputSchema: json.RawMessage(`{"type":"object"}`)},
+	}); err != nil {
+		return err
 	}
-	if det.QueueItemID == "" || det.ParentID != parentSID || det.ChildID != sideSID || det.Status != "queued" {
-		t.Fatalf("[%s] unexpected dispatch_task details: %+v", phaseTag, det)
+	hugeDesc := strings.Repeat("x", pluginapi.MaxPayloadBytes)
+	if err := run.Host.SyncTools(ctx, []pluginapi.ToolDef{
+		{Name: "huge_tool", Description: hugeDesc, InputSchema: json.RawMessage(`{"type":"object"}`)},
+	}); err == nil {
+		return errors.New("tools.sync >256KiB must fail")
 	}
 
-	// 核验经 parent.enqueue/enqueue 原子写入 SQLite 父队列并同步到 ParentQueueOps.List。
-	listResp, err := h.parentQueueOps.List(ctx, pluginapi.ParentEnqueueListRequest{
-		ParentSessionID: parentSID,
-		ChildID:         sideSID,
-	})
-	e2eMust(t, err, "ParentQueueOps.List")
-	foundQueued := false
-	for _, it := range listResp.Items {
-		if it.QueueItemID == det.QueueItemID && it.ChildID == sideSID && it.Origin == "child" && it.Text == taskInstruction {
-			foundQueued = true
+	// F. 瘦身 web.preview（8 动作）与 web.browser（5 动作）。
+	wp := run.WebPreview()
+	if _, err := wp.Create(ctx, pluginapi.WebPreviewCreateRequest{Title: "A", HTML: "<p>a</p>"}); err != nil {
+		return err
+	}
+	if _, err := wp.Get(ctx, pluginapi.WebPreviewGetRequest{SnapshotID: "snap-1"}); err != nil {
+		return err
+	}
+	if _, err := wp.List(ctx, pluginapi.WebPreviewListRequest{Limit: 5}); err != nil {
+		return err
+	}
+	if _, err := wp.SetTweaks(ctx, pluginapi.WebPreviewSetTweaksRequest{SnapshotID: "snap-1", Values: map[string]any{"x": 1}}); err != nil {
+		return err
+	}
+	if _, err := wp.Capture(ctx, pluginapi.WebPreviewCaptureRequest{SnapshotID: "snap-1"}); err != nil {
+		return err
+	}
+	if _, err := wp.DrainDirty(ctx, pluginapi.WebPreviewDrainDirtyRequest{}); err != nil {
+		return err
+	}
+	if _, err := wp.Control(ctx, pluginapi.WebPreviewControlRequest{SnapshotID: "snap-1", Op: "close"}); err != nil {
+		return err
+	}
+	if err := wp.DeleteSession(ctx, pluginapi.WebPreviewDeleteSessionRequest{}); err != nil {
+		return err
+	}
+	wb := run.WebBrowser()
+	if _, err := wb.Open(ctx, pluginapi.WebBrowserOpenRequest{URL: "https://example.com"}); err != nil {
+		return err
+	}
+	if _, err := wb.Act(ctx, pluginapi.WebBrowserActRequest{Action: "click", Selector: "#go"}); err != nil {
+		return err
+	}
+	if _, err := wb.Tabs(ctx, pluginapi.WebBrowserTabsRequest{Op: "list"}); err != nil {
+		return err
+	}
+	if _, err := wb.Viewport(ctx, pluginapi.WebBrowserViewportRequest{TabID: "tab-1", Viewport: pluginapi.BrowserViewportSpec{Preset: "desktop"}}); err != nil {
+		return err
+	}
+	if _, err := wb.Screenshot(ctx, pluginapi.WebBrowserScreenshotRequest{TabID: "tab-1"}); err != nil {
+		return err
+	}
+
+	// G. 新增只读上下文查询（projects.list / models.list / permissions.read）与严格脱敏。
+	projs, err := run.Projects().List(ctx)
+	if err != nil || projs.Total != 1 || projs.Projects[0].ID != "proj-1" {
+		return errors.New("projects.list failed")
+	}
+	models, err := run.Model().List(ctx)
+	if err != nil || models.Total != 1 || models.DefaultModel != "openai/gpt-5" {
+		return errors.New("models.list failed")
+	}
+	if rawModels, _ := json.Marshal(models); strings.Contains(string(rawModels), "sk-model-secret") || strings.Contains(string(rawModels), "internal.secret") {
+		return errors.New("models.list leaked sensitive fields")
+	}
+	perm, err := run.Permissions().Global(ctx)
+	if err != nil || perm.Mode != "auto" {
+		return errors.New("permissions.read failed")
+	}
+	return nil
+}
+
+func runExternalQuotaChecks(ctx context.Context, run pluginsdk.ToolRun) error {
+	// model.complete 每秒限流桶上限 4，连发触发 CodeQuotaExceeded。
+	hitModelQuota := false
+	for i := 0; i < 6; i++ {
+		_, err := run.Model().Complete(ctx, pluginsdk.ModelCompleteRequest{
+			Messages: []pluginsdk.ModelMessage{{Role: "user", Content: "q"}},
+		})
+		var pe *pluginapi.Error
+		if errors.As(err, &pe) && pe.Code == pluginapi.CodeQuotaExceeded {
+			hitModelQuota = true
 			break
 		}
 	}
-	if !foundQueued {
-		t.Fatalf("[%s] ParentQueueOps.List missing dispatched queue item %s: %+v", phaseTag, det.QueueItemID, listResp.Items)
-	}
-	sqliteItems, err := h.store.ListQueue(ctx, parentSID)
-	e2eMust(t, err, "store.ListQueue")
-	if !slices.ContainsFunc(sqliteItems, func(it session.QueueItem) bool { return it.ID == det.QueueItemID }) {
-		t.Fatalf("[%s] SQLite parent queue missing item %s: %+v", phaseTag, det.QueueItemID, sqliteItems)
-	}
-	if !h.hasSyncedQueueID(det.QueueItemID) {
-		t.Fatalf("[%s] expected SyncQueueAppend callback fired for queue item %s", phaseTag, det.QueueItemID)
+	if !hitModelQuota {
+		return errors.New("expected model.complete rate limit quota_exceeded")
 	}
 
-	// 核验 MultiInstance 单行顶层多标签模式下，侧聊面板输出单子会话快照（去 Tabs/AllowAddTab/HeaderActions）与派单横幅。
-	wantBannerID := "dispatch-" + det.TaskID
-	e2eWaitUntil(t, 6*time.Second, phaseTag+" sidechat single-session ChildSessionViewState published with dispatch banner", func() bool {
-		view, exists := h.getChildView(sidechat.PluginID, surfaceID)
-		if !exists ||
-			view.ParentSessionID != parentSID ||
-			view.SessionID != sideSID ||
-			view.Mode != pluginapi.ChildSessionModeSingle ||
-			view.Origin != pluginapi.CollabTaskOriginSideChat ||
-			len(view.Tabs) != 0 ||
-			view.AllowAddTab ||
-			len(view.HeaderActions) != 0 {
-			return false
-		}
-		return slices.ContainsFunc(view.AboveComposerBanners, func(b pluginapi.ChildSessionBanner) bool {
-			return b.ID == wantBannerID && b.Title == taskTitle
-		})
-	})
-
-	// 核验 child_session.state RPC 返回该顶层标签 1:1 绑定的单个侧聊子会话快照。
-	stateResp := invokeUIRPCResult[pluginapi.ChildSessionViewState](t, ctx, h.rt, sidechat.PluginID, pluginapi.UIRPCRequest{
-		SurfaceID: surfaceID,
-		SessionID: parentSID,
-		Method:    "child_session.state",
-		Args:      json.RawMessage(`{"surfaceId":"` + surfaceID + `","sessionId":"` + parentSID + `"}`),
-	})
-	if stateResp.SessionID != sideSID || stateResp.Mode != pluginapi.ChildSessionModeSingle || len(stateResp.Tabs) != 0 {
-		t.Fatalf("[%s] unexpected sidechat child_session.state response: %+v", phaseTag, stateResp)
-	}
-}
-
-func assertSubagentReadOnlyToolInterception(
-	t *testing.T,
-	ctx context.Context,
-	agentReg *agent.Registry,
-	childSID, repoDir, phaseTag string,
-) {
-	t.Helper()
-	runBeforeHooks := func(toolName string) (*agent.ToolOutput, *agent.ToolContext) {
-		tc := &agent.ToolContext{
-			CallID:     "intercept-" + toolName + "-" + phaseTag,
-			SessionID:  childSID,
-			IsTopLevel: false,
-			Scope:      workspace.Scope{CWD: repoDir},
-		}
-		call := llm.Content{ID: tc.CallID, Name: toolName, Input: json.RawMessage(`{}`)}
-		for _, hook := range agentReg.Hooks() {
-			if hook.BeforeTool == nil {
-				continue
-			}
-			if denied := hook.BeforeTool(ctx, tc, call); denied != nil {
-				return denied, tc
-			}
-		}
-		return nil, tc
-	}
-
-	for _, forbidden := range []string{"write", "bash", "task"} {
-		out, _ := runBeforeHooks(forbidden)
-		if out == nil || !out.IsError || out.Status != "denied" {
-			t.Fatalf("[%s] read-only subagent must deny tool %q via BeforeTool interceptor, got %+v", phaseTag, forbidden, out)
+	// tools.sync 为无响应通知帧且每秒限流桶上限 4：连发 9 次并经一次同步查询冲刷通道，宿主侧校验尾部超限工具被丢弃。
+	for i := 0; i < 9; i++ {
+		if err := run.Host.SyncTools(ctx, []pluginapi.ToolDef{
+			{Name: fmt.Sprintf("dyn_burst_%d", i), Description: "burst", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		}); err != nil {
+			return err
 		}
 	}
-	readOut, readTC := runBeforeHooks("read")
-	if readOut != nil || !readTC.EffectiveReadOnly {
-		t.Fatalf("[%s] read-only subagent must allow read and enforce EffectiveReadOnly=true, got out=%+v ro=%v",
-			phaseTag, readOut, readTC.EffectiveReadOnly)
+	if _, err := run.Permissions().Global(ctx); err != nil {
+		return err
 	}
-}
-
-func verifySubagentsFlow(
-	t *testing.T,
-	ctx context.Context,
-	h *collabTriadHarness,
-	parentSID, phaseTag string,
-) {
-	t.Helper()
-	// 注入一条无本地子会话（ChildSessionID == ""）的 provider_native 外部引擎任务，验证面板统一可见。
-	nativeInput, err := json.Marshal(map[string]any{
-		"agent":       "codex-auditor",
-		"description": "Provider native audit " + phaseTag,
-		"prompt":      "Inspect provider native task visibility",
-	})
-	e2eMust(t, err, "marshal provider_native input")
-	nativeRec, nativeOK := h.deliveryCoord.Tasks().ApplyEngineEvent(delivery.EngineTaskEvent{
-		ParentSessionID: parentSID,
-		TurnID:          "turn-native-" + phaseTag,
-		Kind:            "tool_use_start",
-		ToolCallID:      "native-call-" + phaseTag,
-		Provider:        "codex",
-		ToolInput:       nativeInput,
-	})
-	if !nativeOK || nativeRec.ChildSessionID != "" || nativeRec.Origin != delivery.TaskOriginProviderNative {
-		t.Fatalf("[%s] failed to inject provider_native task: ok=%v rec=%+v", phaseTag, nativeOK, nativeRec)
-	}
-
-	surfaceID := "panel-subagents-" + phaseTag
-	_, subGen, err := h.rt.MountUI(ctx, subagents.PluginID, pluginapi.UIMountRequest{
-		SurfaceID: surfaceID,
-		SlotID:    subagents.PanelSlotID,
-		Kind:      pluginapi.UISlotPanel,
-		SessionID: parentSID,
-		MountSeq:  1,
-	})
-	e2eMust(t, err, "mount subagents panel")
-	recordTestSurfaceMount(h.rt, subagents.PluginID, surfaceID, subGen, 1)
-
-	// 1. 主会话调用 task 委派内置只读角色 review，验证只读工具过滤拒绝写工具。
-	taskToolName := subagents.PluginID + "/" + subagents.ToolTask
-	taskTool, ok := h.agentReg.LookupFor(parentSID, taskToolName, h.rt.ToolFilter())
-	if !ok {
-		t.Fatalf("[%s] expected %s registered in agent.Registry", phaseTag, taskToolName)
-	}
-	taskIn, err := json.Marshal(map[string]any{
-		"agent":       "review",
-		"description": "Read-only audit " + phaseTag,
-		"prompt":      "Review portability flow for " + phaseTag + " and yield structured findings.",
-	})
-	e2eMust(t, err, "marshal task input")
-
-	taskOut := taskTool.Execute(ctx, &agent.ToolContext{
-		CallID:     "call-subagent-task-" + phaseTag,
-		SessionID:  parentSID,
-		IsTopLevel: true,
-		Scope:      workspace.Scope{CWD: h.repoDir},
-	}, taskIn)
-	if taskOut.IsError {
-		t.Fatalf("[%s] subagents task dispatch failed: %+v", phaseTag, taskOut)
-	}
-
-	var taskDet subagents.TaskToolDetails
-	e2eMust(t, json.Unmarshal(taskOut.Details, &taskDet), "decode TaskToolDetails")
-	if strings.Contains(string(taskOut.Details), `"summaryCard"`) {
-		t.Fatalf("[%s] subagents task details must not contain legacy summaryCard: %s", phaseTag, string(taskOut.Details))
-	}
-	taskID := taskDet.TaskID
-	childSID := taskDet.SessionID
-	if taskID == "" || childSID == "" || taskDet.ChildSessionID != childSID || taskDet.Agent != "review" {
-		t.Fatalf("[%s] unexpected task details: %+v", phaseTag, taskDet)
-	}
-
-	// 验证 Launch 阶段下发到宿主的 RoleToolPolicy 强制只读且不含任何写/执行工具。
-	h.mu.Lock()
-	pol, hasPol := h.rolePolicies[childSID]
-	h.mu.Unlock()
-	if !hasPol || !pol.ReadOnly {
-		t.Fatalf("[%s] expected strict ReadOnly RoleToolPolicy applied for %s, got ok=%v pol=%+v", phaseTag, childSID, hasPol, pol)
-	}
-	for _, banned := range []string{"write", "edit", "bash", "run_command", "task"} {
-		if slices.Contains(pol.ToolAllowlist, banned) {
-			t.Fatalf("[%s] read-only allowlist leaked mutating/nested tool %q: %v", phaseTag, banned, pol.ToolAllowlist)
-		}
-		if !slices.Contains(pol.ToolDenylist, banned) {
-			t.Fatalf("[%s] read-only denylist missing %q: %v", phaseTag, banned, pol.ToolDenylist)
-		}
-	}
-	if !slices.Contains(pol.ToolAllowlist, "read") || !slices.Contains(pol.ToolAllowlist, subagents.ToolYield) {
-		t.Fatalf("[%s] read-only allowlist missing read/yield: %v", phaseTag, pol.ToolAllowlist)
-	}
-	assertSubagentReadOnlyToolInterception(t, ctx, h.agentReg, childSID, h.repoDir, phaseTag)
-
-	// 2. 子会话调用 yield 结构化回报，更新宿主 TaskLedger 并经 turn.finished 收敛为 done。
-	yieldToolName := subagents.PluginID + "/" + subagents.ToolYield
-	yieldTool, ok := h.agentReg.LookupFor(childSID, yieldToolName, h.rt.ToolFilter())
-	if !ok {
-		t.Fatalf("[%s] expected %s registered in agent.Registry", phaseTag, yieldToolName)
-	}
-	yieldSummary := "Structured review complete for " + phaseTag
-	yieldIn, err := json.Marshal(map[string]any{
-		"summary": yieldSummary,
-		"findings": []map[string]any{{
-			"file":     "internal/plugin/runtime/portability_collab_test.go:1",
-			"severity": "low",
-			"problem":  "Synthetic portability finding for " + phaseTag,
-			"failure":  "Used to assert structured yield propagation into TaskLedger and panel snapshot.",
-		}},
-	})
-	e2eMust(t, err, "marshal yield input")
-
-	yieldOut := yieldTool.Execute(ctx, &agent.ToolContext{
-		CallID:     "call-subagent-yield-" + phaseTag,
-		SessionID:  childSID,
-		IsTopLevel: false,
-		Scope:      workspace.Scope{CWD: h.repoDir},
-	}, yieldIn)
-	if yieldOut.IsError || !strings.Contains(yieldOut.Content, "Structured yield accepted") {
-		t.Fatalf("[%s] subagent yield failed: %+v", phaseTag, yieldOut)
-	}
-
-	h.rt.PublishLifecycle(ctx, pluginapi.HookEvent{
-		Name:      pluginapi.EventTurnFinished,
-		SessionID: childSID,
-		TurnID:    "turn-subagent-" + phaseTag,
-		Outcome:   pluginapi.OutcomeCompleted,
-	})
-
-	e2eWaitUntil(t, 8*time.Second, phaseTag+" TaskLedger updated with yielded payload and done state", func() bool {
-		rec, exists := h.deliveryCoord.Tasks().Get(taskID)
-		return exists &&
-			rec.State == delivery.TaskDone &&
-			rec.ChildSessionID == childSID &&
-			strings.Contains(string(rec.Yielded), yieldSummary) &&
-			strings.Contains(rec.ResultText, yieldSummary)
-	})
-
-	// 3. 验证 subagents 面板快照同时展示本地 yield 任务与 ChildSessionID=="" 的 provider_native 任务。
-	e2eWaitUntil(t, 6*time.Second, phaseTag+" subagents panel snapshot shows both local yielded task and provider_native task", func() bool {
-		view, exists := h.getChildView(subagents.PluginID, surfaceID)
-		if !exists || view.ParentSessionID != parentSID {
-			return false
-		}
-		hasLocal := slices.ContainsFunc(view.Tabs, func(tab pluginapi.ChildSessionTabItem) bool {
-			return tab.TaskID == taskID && tab.SessionID == childSID && tab.State == pluginapi.CollabTaskStateDone
-		})
-		hasNative := slices.ContainsFunc(view.Tabs, func(tab pluginapi.ChildSessionTabItem) bool {
-			return tab.TaskID == nativeRec.ID && tab.SessionID == ""
-		})
-		return hasLocal && hasNative &&
-			view.TaskID == taskID &&
-			strings.Contains(string(view.Yielded), yieldSummary)
-	})
-
-	// 切换选中 provider_native 任务，验证面板以无子会话只读详情模式渲染且 SessionID 保持为空。
-	selectArgs, err := json.Marshal(map[string]any{
-		"parentSessionId": parentSID,
-		"taskId":          nativeRec.ID,
-	})
-	e2eMust(t, err, "marshal subagents.select_task args")
-	selectResp := invokeUIRPCResult[struct {
-		OK        bool   `json:"ok"`
-		TaskID    string `json:"taskId"`
-		SessionID string `json:"sessionId"`
-		Mode      string `json:"mode"`
-	}](t, ctx, h.rt, subagents.PluginID, pluginapi.UIRPCRequest{
-		SurfaceID: surfaceID,
-		SessionID: parentSID,
-		Method:    subagents.RPCSelectTask,
-		Args:      selectArgs,
-	})
-	if !selectResp.OK || selectResp.TaskID != nativeRec.ID || selectResp.SessionID != "" ||
-		selectResp.Mode != pluginapi.ChildSessionModeReadOnlyDetail {
-		t.Fatalf("[%s] unexpected select_task response for provider_native: %+v", phaseTag, selectResp)
-	}
-
-	e2eWaitUntil(t, 6*time.Second, phaseTag+" subagents panel renders provider_native task in read_only_detail mode", func() bool {
-		view, exists := h.getChildView(subagents.PluginID, surfaceID)
-		return exists &&
-			view.TaskID == nativeRec.ID &&
-			view.SessionID == "" &&
-			view.Origin == pluginapi.CollabTaskOriginProviderNative &&
-			view.Mode == pluginapi.ChildSessionModeReadOnlyDetail &&
-			view.ReadOnly &&
-			view.ComposerDisabled
-	})
-}
-
-func runCollabTriadFlows(t *testing.T, ctx context.Context, h *collabTriadHarness, phaseTag string) {
-	t.Helper()
-	parentSess, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
-		ProjectID: "proj-collab-" + phaseTag,
-		CWD:       h.repoDir,
-		Title:     "Collab Parent " + phaseTag,
-	})
-	e2eMust(t, err, "create parent session "+phaseTag)
-
-	verifySpawnSessionFlow(t, ctx, h, parentSess.ID, phaseTag)
-	verifySideChatFlow(t, ctx, h, parentSess.ID, phaseTag)
-	verifySubagentsFlow(t, ctx, h, parentSess.ID, phaseTag)
-}
-
-func TestPortabilityCollab(t *testing.T) {
-	t.Setenv(pluginapi.EnvPluginLocale, "")
-	ctx := context.Background()
-	repoRoot := portabilityRepoRoot(t)
-
-	// 1. 零源码改写仓库外独立 Go 1.22.0 模块编译三大协作插件 v2.0.0 独立原生二进制。
-	bins := buildCollabTriadBinaries(t, repoRoot)
-
-	// 2. 构造官方 Ed25519（AllowReservedPlume=true）与未授权第三方（AllowReservedPlume=false）验签策略及真实宿主夹具。
-	policy, officialPriv := newOfficialPlumeTrustPolicy(t, collabTriadOfficialKeyID, []string{"plume.", "com.plumeai."})
-	thirdPartyPriv := addThirdPartyTrustKey(t, &policy, collabTriadThirdPartyKeyID, []string{"plume.", "thirdparty."})
-
-	h := newCollabTriadHarness(t, ctx, policy)
-	h.registerBuiltinCollabTriad(t)
-	e2eMust(t, h.rt.RefreshAndSync(ctx), "initial RefreshAndSync for builtin collab triad")
-
-	triadIDs := []string{spawnsession.PluginID, sidechat.PluginID, subagents.PluginID}
-	for _, pid := range triadIDs {
-		assertCatalogPhaseReady(t, h.rt, pid, pluginhost.OriginBuiltin)
-		if runningPID, running := h.rt.Host().RunningPID(pid); !running || runningPID != 0 {
-			t.Fatalf("builtin %q must run in-process with pid=0, got running=%v pid=%d", pid, running, runningPID)
-		}
-	}
-	if stats := h.rt.Host().Stats(); stats.RunningProcs != 0 {
-		t.Fatalf("builtin v1.0.0 collab triad must spawn 0 external procs, got %+v", stats)
-	}
-
-	// 3. Path A：进程内 OriginBuiltin v1.0.0 跑通全部三大协作业务闭环（含真实 Git 工作树建树与失败回滚）。
-	runCollabTriadFlows(t, ctx, h, "builtin-v1")
-
-	// 4. 安全对抗：第三方未授权密钥（AllowReservedPlume=false）签名 v3.0.0 冒充三大保留插件及伪造保留命名空间均严格拒载、零进程启动。
-	installCollabTriadMarketPackages(t, h.pluginsDir, bins, "3.0.0", collabTriadThirdPartyKeyID, thirdPartyPriv)
-	_, spoofManifest := spawnsession.NewServer(pluginapi.Identity{
-		ID: collabTriadSpoofID, Version: "3.0.0", API: pluginapi.V2_13Range,
-	})
-	spoofManifest, spoofUI := attachPortableStubHTMLSlots(spoofManifest)
-	installOfficialSignedPlumePlugin(t, h.pluginsDir, spoofManifest, bins.spawn.bytes, bins.spawn.sha, spoofUI, collabTriadThirdPartyKeyID, thirdPartyPriv)
-	e2eMust(t, h.rt.RefreshAndSync(ctx), "RefreshAndSync after third-party v3.0.0 spoof")
-	assertForgedBuiltinNamespaceRejected(t, h.rt, collabTriadSpoofID)
-	for _, pid := range triadIDs {
-		assertFallbackToBuiltinInProcess(t, h.rt, pid, "1.0.0")
-		assertCatalogPhaseReady(t, h.rt, pid, pluginhost.OriginBuiltin)
-	}
-	if stats := h.rt.Host().Stats(); stats.RunningProcs != 0 {
-		t.Fatalf("third-party v3.0.0 spoof must launch 0 external processes, got %+v", stats)
-	}
-
-	// 5. Path B：官方 Ed25519 签名 v2.0.0 在真实 OS SandboxLauncher 三独立子进程运行并跑通三大协作业务。
-	installCollabTriadMarketPackages(t, h.pluginsDir, bins, "2.0.0", collabTriadOfficialKeyID, officialPriv)
-	e2eMust(t, h.rt.RefreshAndSync(ctx), "RefreshAndSync for official v2.0.0 supersede")
-
-	pids := make(map[int]string, len(triadIDs))
-	for _, pid := range triadIDs {
-		extPID := assertOfficialMarketSupersedesBuiltin(t, h.rt, pid, "2.0.0")
-		if extPID <= 0 || extPID == os.Getpid() {
-			t.Fatalf("expected isolated external SandboxLauncher PID for %s, got %d (host=%d)", pid, extPID, os.Getpid())
-		}
-		if other, dup := pids[extPID]; dup {
-			t.Fatalf("expected distinct sandbox subprocess PIDs for %s and %s, both=%d", pid, other, extPID)
-		}
-		pids[extPID] = pid
-	}
-	if stats := h.rt.Host().Stats(); stats.RunningProcs != 3 {
-		t.Fatalf("expected 3 isolated sandbox RunningProcs for collab triad v2.0.0, got %+v", stats)
-	}
-	runCollabTriadFlows(t, ctx, h, "market-v2")
-
-	// 6. 无损回落：卸载官方 v2.0.0 市场包并刷新后，三外部进程 PID 全部归零，无损恢复内置 v1.0.0 并再次全通。
-	for _, pid := range append(slices.Clone(triadIDs), collabTriadSpoofID) {
-		e2eMust(t, os.RemoveAll(filepath.Join(h.pluginsDir, pid)), "uninstall market "+pid)
-	}
-	e2eMust(t, h.rt.RefreshAndSync(ctx), "RefreshAndSync after uninstalling market collab triad")
-
-	for _, pid := range triadIDs {
-		assertFallbackToBuiltinInProcess(t, h.rt, pid, "1.0.0")
-		assertCatalogPhaseReady(t, h.rt, pid, pluginhost.OriginBuiltin)
-		if entry, found := e2eFindEntry(h.rt, pid); !found || len(entry.Shadows) != 0 {
-			t.Fatalf("expected %s Shadows cleared after uninstall, found=%v shadows=%v", pid, found, entry.Shadows)
-		}
-	}
-	if stats := h.rt.Host().Stats(); stats.RunningProcs != 0 {
-		t.Fatalf("expected 0 external RunningProcs after builtin fallback, got %+v", stats)
-	}
-	runCollabTriadFlows(t, ctx, h, "fallback-v1")
+	return nil
 }

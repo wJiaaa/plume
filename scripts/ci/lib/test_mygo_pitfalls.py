@@ -547,7 +547,7 @@ func pinOpts() mygo.WindowOptions {
 	return mygo.WindowOptions{Frameless: true}
 }
 """,
-                "internal/app/shell/pluginops/web/viewport_stack.go": """package web
+                "internal/app/desktop/bridge/web/panelctrl/viewport_stack.go": """package panelctrl
 
 import (
 	s "github.com/egoist/mygo/style"
@@ -600,7 +600,7 @@ import "runtime"
 
 func badGate() bool { return runtime.GOOS == "darwin" }
 """,
-                "internal/app/shell/pluginops/web/viewport_stack.go": """package web
+                "internal/app/desktop/bridge/web/panelctrl/viewport_stack.go": """package panelctrl
 
 import (
 	s "github.com/egoist/mygo/style"

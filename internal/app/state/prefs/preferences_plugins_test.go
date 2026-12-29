@@ -230,3 +230,54 @@ func TestLoadPreferencesNormalizesPluginKeysAndEmptyEntries(t *testing.T) {
 		}
 	})
 }
+
+func TestPluginToolsPinnedRoundTripAndStoreSync(t *testing.T) {
+	p := DefaultPreferences()
+	if p.PluginToolsPinned("com.example.draw") {
+		t.Fatal("unset plugin must default ToolsPinned to false")
+	}
+	p.SetPluginToolsPinned("com.example.draw", true)
+	if !p.PluginToolsPinned("com.example.draw") {
+		t.Fatal("expected ToolsPinned=true after pin")
+	}
+	p.SetPluginToolsPinned("", true)
+	if _, exists := p.Plugins[""]; exists {
+		t.Fatal("SetPluginToolsPinned must ignore empty plugin id")
+	}
+
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal preferences failed: %v", err)
+	}
+	dir := t.TempDir()
+	if err := WritePreferences(dir, raw); err != nil {
+		t.Fatalf("WritePreferences failed: %v", err)
+	}
+	loaded, err := LoadPreferences(dir)
+	if err != nil {
+		t.Fatalf("LoadPreferences failed: %v", err)
+	}
+	if !loaded.PluginToolsPinned("com.example.draw") {
+		t.Fatal("round-trip lost ToolsPinned=true")
+	}
+
+	// 取消常驻后应清理空条目。
+	loaded.SetPluginToolsPinned("com.example.draw", false)
+	if loaded.PluginToolsPinned("com.example.draw") {
+		t.Fatal("expected ToolsPinned=false after unpin")
+	}
+	if loaded.Plugins != nil {
+		t.Fatalf("unpinning sole field should drop empty Plugins map, got=%+v", loaded.Plugins)
+	}
+
+	// Store 响应式包装：读写与取消应触发等值判定变更。
+	st := NewStore(DefaultPreferences())
+	st.SetPluginToolsPinned("com.example.draw", true)
+	if !st.PluginToolsPinned("com.example.draw") || !st.Snapshot().PluginToolsPinned("com.example.draw") {
+		t.Fatal("Store.SetPluginToolsPinned(true) did not persist to snapshot")
+	}
+	st.SetPluginToolsPinned("com.example.draw", false)
+	if st.PluginToolsPinned("com.example.draw") || st.Snapshot().PluginToolsPinned("com.example.draw") {
+		t.Fatal("Store.SetPluginToolsPinned(false) did not clear snapshot")
+	}
+}

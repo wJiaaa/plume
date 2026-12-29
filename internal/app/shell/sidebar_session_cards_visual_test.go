@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"context"
 	"encoding/json"
 	"image/png"
 	"os"
@@ -11,45 +10,19 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	setdialog "plume/internal/app/settings/dialog"
+	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
+	"plume/internal/app/sidebar/rail/sessioncards"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
-	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/infra/locales"
 )
 
 func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	h.app.Prefs.SetTheme("dark")
 	h.app.SetSidebarOpen(true)
-
-	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
-		return h.app.RT.Config().IsPluginEnabled(id, true)
-	})
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = pluginRT.Close(ctx)
-	})
-	h.app.pluginRT.Store(pluginRT)
-	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
-	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
-	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugins 失败: %v", err)
-	}
-	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.app.RT.Data.Store)
-	if err != nil {
-		t.Fatalf("wirePluginRuntimeV2 失败: %v", err)
-	}
-	t.Cleanup(unregV2)
-
-	h.applyUntil("plume.session-status-cards 预激活就绪", func() bool {
-		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.ID == "plume.session-status-cards" && e.Phase == "ready" {
-				return true
-			}
-		}
-		return false
-	})
 
 	now := time.Now()
 	h.app.ReplaceSessionList([]session.Summary{
@@ -60,9 +33,9 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	})
 	h.app.CommitActiveSession("sc-idle-1")
 	h.app.SyncStageNav()
-	waitStart := now.Add(-(time.Minute + 43*time.Second))
+	waitStart := now.Add(-(time.Minute + 43*time.Second + 100*time.Millisecond))
 	doneStart := now.Add(-3 * time.Minute)
-	doneEnd := now.Add(-33 * time.Second)
+	doneEnd := doneStart.Add(2*time.Minute + 27*time.Second)
 	attachTestSessionView(&h.app.App, "sc-wait-1", &state.SessionView{
 		Id:      "sc-wait-1",
 		Cancel:  func() {},
@@ -79,34 +52,16 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	})
 	h.app.SessionList.Activity["sc-done-1"] = state.ActivityDone
 
-	ctx := context.Background()
-	marshalTurnStarted := func(tid string, ts time.Time) json.RawMessage {
-		raw, _ := json.Marshal(pluginapi.TurnStartedPayload{TurnID: tid, TimestampMs: ts.UnixMilli()})
-		return raw
-	}
-	pluginRT.PublishLifecycle(ctx, pluginapi.HookEvent{
-		Name:      pluginapi.EventTurnStarted,
-		SessionID: "sc-wait-1",
-		TurnID:    "turn-wait-1",
-		Payload:   marshalTurnStarted("turn-wait-1", waitStart),
-	})
-	pluginRT.PublishLifecycle(ctx, pluginapi.HookEvent{
-		Name:      pluginapi.EventTurnStarted,
-		SessionID: "sc-run-1",
-		TurnID:    "turn-run-1",
-		Payload:   marshalTurnStarted("turn-run-1", now.Add(-45*time.Second)),
-	})
+	// 驱动原生主线程 Tracker：待审批、运行中、后台已完成三态。
+	h.app.recordSessionCardTurnStarted("sc-wait-1", waitStart)
+	h.app.recordSessionCardTurnStarted("sc-run-1", now.Add(-45*time.Second))
+	h.app.recordSessionCardTurnStarted("sc-done-1", doneStart)
+	h.app.recordSessionCardTurnFinished("sc-done-1", true, doneEnd)
 
-	h.notifyAll()
-	// 先等待已完成会话经 session.live 渲染出 02:27 胶囊，再注入待审批请求。
-	h.applyUntil("已完成 02:27 胶囊渲染就绪", func() bool {
-		return h.tester.HasText("02:27")
-	})
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "sc-wait-1", ToolName: "bash"}},
 	}
 	h.notifyAll()
-	// 等待纯契约插件经 InMemoryTransport + uibatch 投递两张卡片快照并完成渲染。
 	h.applyUntil("待审批 01:43 与已完成 02:27 胶囊渲染就绪", func() bool {
 		return h.tester.HasText("01:43") && h.tester.HasText("02:27")
 	})
@@ -173,8 +128,8 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 		t.Fatal("已完成会话卡片应渲染绿色描边/底色像素")
 	}
 
-	// 热停用插件后，待审批琥珀胶囊与绿色完成胶囊均立即消失并恢复默认侧栏样式。
-	if err := h.app.actions.SetPluginEnabled("plume.session-status-cards", false); err != nil {
+	// 热停用模块后，待审批琥珀胶囊与绿色完成胶囊均立即消失并恢复默认侧栏样式。
+	if err := h.app.actions.SetPluginEnabled(setsessioncards.PluginID, false); err != nil {
 		t.Fatalf("热停用 plume.session-status-cards 失败: %v", err)
 	}
 	h.applyUntil("热停用后清除所有会话状态卡片胶囊", func() bool {
@@ -184,4 +139,225 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	if h.tester.HasText("01:43") || h.tester.HasText("02:27") {
 		t.Fatalf("热停用后不应残留待审批或完成胶囊，实际文本=%q", h.tester.Texts())
 	}
+	assertPlan13DiagnosticsClean(t, "原生会话状态卡片视觉与热停用", h.tester)
+}
+
+func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
+	h := newSplitE2EHarness(t)
+	h.app.SetSidebarOpen(true)
+
+	now := time.Now()
+	sBg := seedTestSession(t, h, "后台回合会话", nil)
+	sCur := seedTestSession(t, h, "当前查看会话", nil)
+	sArch := seedTestSession(t, h, "即将归档会话", nil)
+	sDel := seedTestSession(t, h, "即将删除会话", nil)
+	h.app.CommitActiveSession(sCur.ID)
+	h.app.SyncStageNav()
+	h.settle()
+
+	// 1. 回合启动 -> 进入审批定格 -> 再次审批波动保持定格 -> 解除审批恢复运行 -> 完成落绿框。
+	h.app.publishTurnStarted(sBg.ID, "", "")
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true); dec.Status != sessioncards.Running || dec.PillText != "" {
+		t.Fatalf("回合启动应处于 Running 无胶囊，实际=%+v", dec)
+	}
+	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
+		{Req: agent.ApprovalRequest{ID: "nat-ap-1", SessionID: sBg.ID, ToolName: "bash"}},
+	}
+	h.app.BumpApprovals()
+	h.applyUntil("审批队列入队后进入 WaitingApproval", func() bool {
+		return h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true).Status == sessioncards.WaitingApproval
+	})
+	frozen := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true)
+	h.app.BumpApprovals()
+	h.tester.Frame()
+	if got := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true); got != frozen {
+		t.Fatalf("审批持续期间不应改变定格快照: got=%+v want=%+v", got, frozen)
+	}
+
+	// 审批进入 Answering 态时应立即退出 WaitingApproval，不等条目从队列移除。
+	h.app.AgentRuntime.Approvals[0].Answering = true
+	h.app.BumpApprovals()
+	h.applyUntil("审批标记 Answering 后立即恢复 Running", func() bool {
+		return h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true).Status == sessioncards.Running
+	})
+
+	h.app.AgentRuntime.Approvals = nil
+	h.app.BumpApprovals()
+	h.tester.Frame()
+
+	h.app.recordSessionCardTurnStarted(sBg.ID, now.Add(-72*time.Second))
+	h.app.recordSessionCardTurnFinished(sBg.ID, true, now)
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true); dec.Status != sessioncards.Done || dec.PillText != "01:12" {
+		t.Fatalf("后台会话完成应进入 Done 并带耗时胶囊 01:12，实际=%+v", dec)
+	}
+
+	// 2. 查看背景完成会话后，双向实时切换 ClearDoneOnView 无需重开会话即立刻隐现已查看绿卡。
+	h.app.Prefs.SetSessionCardsClearDoneOnView(true)
+	h.app.CommitActiveSession(sBg.ID)
+	h.settle()
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true); dec != (sessioncards.Decoration{}) {
+		t.Fatalf("开启查看清除时切入会话应立即隐藏绿框，实际=%+v", dec)
+	}
+	if h.tester.HasText("01:12") {
+		t.Fatalf("开启查看清除时侧栏不应显示已查看绿卡胶囊 01:12，texts=%q", h.tester.Texts())
+	}
+	h.app.Prefs.SetSessionCardsClearDoneOnView(false)
+	h.tester.Frame()
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, false); dec.Status != sessioncards.DoneViewed || dec.PillText != "01:12" {
+		t.Fatalf("关闭查看清除后已查看绿卡应立即恢复 DoneViewed，实际=%+v", dec)
+	}
+	if !h.tester.HasText("01:12") {
+		t.Fatalf("关闭查看清除后侧栏应立即恢复显示 01:12，texts=%q", h.tester.Texts())
+	}
+	h.app.Prefs.SetSessionCardsClearDoneOnView(true)
+	h.tester.Frame()
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true); dec != (sessioncards.Decoration{}) {
+		t.Fatalf("再次开启查看清除应立即隐藏已查看绿卡，实际=%+v", dec)
+	}
+	if h.tester.HasText("01:12") {
+		t.Fatalf("再次开启查看清除后侧栏应隐藏 01:12，texts=%q", h.tester.Texts())
+	}
+
+	// 3. 正在查看的当前会话完成回合时同步转为 DoneViewed：ClearDoneOnView=true 隐藏，切 false 立即显现。
+	h.app.CommitActiveSession(sCur.ID)
+	h.app.Prefs.SetSessionCardsClearDoneOnView(true)
+	h.app.publishTurnStarted(sCur.ID, "", "")
+	h.app.publishTurnFinished(sCur.ID, "completed")
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sCur.ID, true, true); dec != (sessioncards.Decoration{}) {
+		t.Fatalf("当前查看会话在 ClearDoneOnView=true 时完成应隐藏绿框，实际=%+v", dec)
+	}
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sCur.ID, true, false); dec.Status != sessioncards.DoneViewed {
+		t.Fatalf("当前查看会话在 ClearDoneOnView=false 时应直接呈现 DoneViewed，实际=%+v", dec)
+	}
+
+	// 4. 归档隐藏且取消归档无缝恢复；永久删除不可恢复。
+	h.app.recordSessionCardTurnStarted(sArch.ID, now.Add(-80*time.Second))
+	h.app.recordSessionCardTurnFinished(sArch.ID, true, now)
+	rawArch, _ := json.Marshal(pluginapi.SessionArchivedPayload{Archived: true})
+	h.app.publishLifecycle(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		SessionID: sArch.ID,
+		Payload:   rawArch,
+	})
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sArch.ID, true, true); dec != (sessioncards.Decoration{}) {
+		t.Fatalf("归档会话后应隐藏状态卡片，实际=%+v", dec)
+	}
+	rawUnarch, _ := json.Marshal(pluginapi.SessionArchivedPayload{Archived: false})
+	h.app.publishLifecycle(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		SessionID: sArch.ID,
+		Payload:   rawUnarch,
+	})
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sArch.ID, true, true); dec != (sessioncards.Decoration{Status: sessioncards.Done, PillText: "01:20"}) {
+		t.Fatalf("取消归档后应无缝恢复原完成卡片与耗时 01:20，实际=%+v", dec)
+	}
+	h.app.recordSessionCardTurnStarted(sDel.ID, now.Add(-10*time.Second))
+	h.app.recordSessionCardTurnFinished(sDel.ID, true, now)
+	h.app.publishSessionDeleted(sDel.ID, "", "")
+	h.app.publishLifecycle(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		SessionID: sDel.ID,
+		Payload:   rawUnarch,
+	})
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sDel.ID, true, false); dec != (sessioncards.Decoration{}) {
+		t.Fatalf("永久删除后不应被取消归档事件恢复，实际=%+v", dec)
+	}
+
+	// 5. 「设置 › 插件 › 内置」详情页渲染原生设置页，切换两个开关即时写入偏好并联动已查看绿卡。
+	m := locales.In("zh-Hans")
+	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, setsessioncards.PluginID)
+	h.settle()
+	if !h.tester.HasText(m.SessionCardsSettingsSection()) ||
+		!h.tester.HasText(m.SessionCardsShowTimerTitle()) ||
+		!h.tester.HasText(m.SessionCardsClearOnViewTitle()) {
+		t.Fatalf("设置详情页未渲染会话状态卡片原生开关，texts=%q", h.tester.Texts())
+	}
+	if err := h.tester.Click(m.SessionCardsShowTimerTitle()); err != nil {
+		t.Fatalf("点击耗时开关失败: %v", err)
+	}
+	h.settle()
+	if h.app.Prefs.SessionCardsShowTimer() {
+		t.Fatal("点击耗时开关后 SessionCardsShowTimer 应为 false")
+	}
+	if err := h.tester.Click(m.SessionCardsClearOnViewTitle()); err != nil {
+		t.Fatalf("点击查看清除开关失败: %v", err)
+	}
+	h.settle()
+	if h.app.Prefs.SessionCardsClearDoneOnView() {
+		t.Fatal("点击查看清除开关后 SessionCardsClearDoneOnView 应为 false")
+	}
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, h.app.Prefs.SessionCardsClearDoneOnView()); dec.Status != sessioncards.DoneViewed {
+		t.Fatalf("设置页关闭查看清除后已查看绿卡应立即可见，实际=%+v", dec)
+	}
+	h.app.Settings.SetOpen(false)
+	h.settle()
+	h.app.Prefs.SetSessionCardsShowTimer(true)
+	h.app.Prefs.SetSessionCardsClearDoneOnView(true)
+
+	// 6. 热停用期间不记录新回合状态；中途热启用回灌活跃运行中视图与待审批队列，同时跳过 Disposed 与 Answering。
+	sHotRun := seedTestSession(t, h, "热启用运行中会话", nil)
+	sHotWait := seedTestSession(t, h, "热启用待审批会话", nil)
+	sHotWaitNoView := seedTestSession(t, h, "热启用无视图审批会话", nil)
+	sHotAnswering := seedTestSession(t, h, "热启用已应答审批会话", nil)
+	sHotDisposed := seedTestSession(t, h, "热启用已销毁视图会话", nil)
+	if err := h.app.actions.SetPluginEnabled(setsessioncards.PluginID, false); err != nil {
+		t.Fatalf("热停用失败: %v", err)
+	}
+	h.app.publishTurnStarted(sBg.ID, "", "")
+	h.app.publishTurnFinished(sBg.ID, "completed")
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, false); dec != (sessioncards.Decoration{}) {
+		t.Fatalf("停用态不应记录新回合状态，实际=%+v", dec)
+	}
+	hotRunStart := time.Now().Add(-30 * time.Second)
+	hotWaitStart := time.Now().Add(-95 * time.Second)
+	attachTestSessionView(&h.app.App, sHotRun.ID, &state.SessionView{
+		Id:      sHotRun.ID,
+		Cancel:  func() {},
+		TurnRun: state.TurnRunMetrics{StartedAt: hotRunStart},
+	})
+	attachTestSessionView(&h.app.App, sHotWait.ID, &state.SessionView{
+		Id:      sHotWait.ID,
+		Cancel:  func() {},
+		TurnRun: state.TurnRunMetrics{StartedAt: hotWaitStart},
+	})
+	vHotDisposed := attachTestSessionView(&h.app.App, sHotDisposed.ID, &state.SessionView{
+		Id:      sHotDisposed.ID,
+		Cancel:  func() {},
+		TurnRun: state.TurnRunMetrics{StartedAt: hotRunStart},
+	})
+	vHotDisposed.Disposed = true
+	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
+		{Req: agent.ApprovalRequest{ID: "hot-ap-1", SessionID: sHotWait.ID, ToolName: "bash"}},
+		{Req: agent.ApprovalRequest{ID: "hot-ap-2", SessionID: sHotWaitNoView.ID, ToolName: "bash"}},
+		{Req: agent.ApprovalRequest{ID: "hot-ap-3", SessionID: sHotAnswering.ID, ToolName: "bash"}, Answering: true},
+	}
+	if err := h.app.actions.SetPluginEnabled(setsessioncards.PluginID, true); err != nil {
+		t.Fatalf("热启用失败: %v", err)
+	}
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sHotRun.ID, true, true); dec.Status != sessioncards.Running {
+		t.Fatalf("热启用应回灌活跃运行中视图为 Running，实际=%+v", dec)
+	}
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sHotWait.ID, true, true); dec.Status != sessioncards.WaitingApproval || dec.PillText == "" || dec.PillText == "00:00" {
+		t.Fatalf("热启用应基于视图起点回灌待审批会话并保留已运行耗时，实际=%+v", dec)
+	}
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sHotWaitNoView.ID, true, true); dec.Status != sessioncards.WaitingApproval || dec.PillText != "00:00" {
+		t.Fatalf("热启用时无视图的待审批会话应补建 WaitingApproval，实际=%+v", dec)
+	}
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sHotAnswering.ID, true, true); dec != (sessioncards.Decoration{}) {
+		t.Fatalf("热启用回灌审批应跳过 Answering=true 条目，实际=%+v", dec)
+	}
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sHotDisposed.ID, true, true); dec != (sessioncards.Decoration{}) {
+		t.Fatalf("热启用回灌视图应跳过 Disposed=true 视图，实际=%+v", dec)
+	}
+	h.app.publishTurnFinished(sHotRun.ID, "completed")
+	if dec := h.app.sidebar.rail.SessionCardDecoration(sHotRun.ID, true, true); dec.Status != sessioncards.Done || dec.PillText == "" || dec.PillText == "00:00" {
+		t.Fatalf("热启用回灌的运行中会话结束后应保留真实起点耗时，实际=%+v", dec)
+	}
+	h.app.AgentRuntime.Approvals = nil
+	h.app.Views[sHotRun.ID].Cancel = nil
+	h.app.Views[sHotWait.ID].Cancel = nil
+	h.app.Views[sHotDisposed.ID].Cancel = nil
+	h.app.BumpApprovals()
+	h.settle()
+	assertPlan13DiagnosticsClean(t, "原生会话状态卡片全链路与设置页", h.tester)
 }

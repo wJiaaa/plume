@@ -40,6 +40,16 @@ type cellWidth struct {
 	width float32
 }
 
+func mergeTableCellStyle(base, cell spanStyle) spanStyle {
+	if base.Color.IsSet() && !cell.Color.IsSet() {
+		cell.Color = base.Color
+	}
+	if base.Weight > 0 && cell.Weight == 0 {
+		cell.Weight = base.Weight
+	}
+	return cell
+}
+
 func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 	d := st.doc
 	th := &st.th
@@ -77,10 +87,6 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 		} else {
 			row.number.Set(rows.n)
 		}
-		s := base
-		if rb.Header {
-			s.Weight = th.StrongWeight
-		}
 		cells := st.kidsOf(row)
 		for cell := k + 1; cell < rb.Next && cells.n < cols; cell = d.Block(cell).Next {
 			cr := st.rowOf(row, cell, 0)
@@ -89,8 +95,9 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 			} else {
 				cr.number.Set(cells.n)
 			}
+			cellStyle := mergeTableCellStyle(base, cellSpanStyle(st, rb.Header))
 			wasBuilt, prevThemeRev := cr.built, cr.themeRev
-			built := st.syncPara(cr, cell, s)
+			built := st.syncPara(cr, cell, cellStyle)
 			if cr.plain == nil {
 				cr.plain = ui.NewSignal(paraPlainText(&cr.para))
 			}
@@ -100,7 +107,7 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 			cb := d.Block(cell)
 			cw, ok := ts.cells[cr]
 			if !ok || built && (cw.rev != cb.Revision() || cw.end != cb.End || cb.Healed() || !cr.para.Fading) {
-				cw = cellWidth{cb.Revision(), cb.End, st.measurePara(&cr.para, s)}
+				cw = cellWidth{cb.Revision(), cb.End, st.measurePara(&cr.para, cellStyle)}
 				ts.cells[cr] = cw
 			}
 			widths[cells.n] = max(widths[cells.n], min(cw.width, maxW)+2*padX+1)
@@ -247,10 +254,15 @@ func (st *viewState) syncCustomTableCells(r *blockRow, b *parser.Block) bool {
 
 func (st *viewState) measurePara(p *para, s spanStyle) float32 {
 	th := &st.th
+	fontSize := th.FontSize
+	if s.Size != 0 {
+		fontSize = s.Size
+	}
 	base := style.Of(
-		style.Font(th.Font), style.FontSize(th.FontSize),
+		style.Font(th.Font), style.FontSize(fontSize),
 		optAttr(s.Weight != 0, style.FontWeight(style.Weight(s.Weight))),
 		optAttr(s.Features != "", style.FontFeatures(s.Features)),
+		optAttr(s.LetterSpacing != 0, style.LetterSpacing(s.LetterSpacing)),
 	)
 	var total float32
 	for i := range p.Pieces {
@@ -263,15 +275,24 @@ func (st *viewState) measurePara(p *para, s spanStyle) float32 {
 }
 
 func (st *viewState) table(r *blockRow) {
-	th := &st.th
 	ts := r.tab
-	borderCol := st.themeColor(func(t *Theme) style.Color { return t.TableBorder })
 	sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Align(style.Start), style.AlignSelf(style.Stretch))
 	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{})
 	sc.Children(func() {
 		grid := ui.Column().Style(
-			style.BorderWidth(1), style.BorderColor(borderCol),
-			style.Radius(th.Em(0.3)), style.Overflow(style.Clip), style.NoShrink(true),
+			style.Dynamic(func() style.Attr {
+				st.watchTheme()
+				radius := st.th.TableRadius
+				if radius <= 0 {
+					radius = st.th.Em(0.3)
+				}
+				return style.Of(
+					style.BorderWidth(1),
+					style.BorderColor(st.th.TableBorder),
+					style.Radius(radius),
+				)
+			}),
+			style.Overflow(style.Clip), style.NoShrink(true),
 			ui.LivePose(func() style.Transform {
 				if ox := overX.Get(); ox != 0 {
 					return style.Transform{X: -ox}
@@ -305,9 +326,15 @@ func (st *viewState) table(r *blockRow) {
 					return s
 				}))
 				el.Draw(func(p *ui.Painter, b ui.Rect) {
-					if row.number.Peek() > 0 {
-						p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: 1}, st.th.TableBorder, 0)
+					n := row.number.Peek()
+					if n <= 0 {
+						return
 					}
+					lineCol := st.th.TableBorder
+					if n > 1 && st.th.TableRowDivider.IsSet() {
+						lineCol = st.th.TableRowDivider
+					}
+					p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: 1}, lineCol, 0)
 				})
 				st.repaintOnTheme(el)
 				el.Children(func() {
@@ -328,7 +355,9 @@ func (st *viewState) table(r *blockRow) {
 							return s
 						}))
 						box.Label(cell.plain)
-						box.Material(tableColumnRule{st: st, column: cell.number})
+						if !st.th.TableRowDivider.IsSet() {
+							box.Material(tableColumnRule{st: st, column: cell.number})
+						}
 						st.repaintOnTheme(box)
 						box.Children(func() {
 							align := style.Start
@@ -338,10 +367,11 @@ func (st *viewState) table(r *blockRow) {
 							case parser.AlignRight:
 								align = style.End
 							}
-							s := style.TextAlign(align)
-							if header {
-								s = style.Of(s, style.FontWeight(style.Weight(th.StrongWeight)))
-							}
+							s := style.Of(
+								style.TextAlign(align),
+								style.FontFeatures("tnum"),
+								optAttr(header && st.th.StrongWeight > 0, style.FontWeight(style.Weight(st.th.StrongWeight))),
+							)
 							cell.cellStyle = tableCellOverlayStyle{isCell: true, header: header, align: align}
 							st.text(cell, s)
 						})
@@ -372,14 +402,22 @@ func (st *viewState) customCellRow(cell int, header bool) (*blockRow, spanStyle)
 	return cr, s
 }
 
+// TableCellSpec 描述自定义表格单元格的测量与渲染选项。
+type TableCellSpec struct {
+	Cell   int
+	Header bool
+	Align  style.Alignment
+	Wrap   bool
+}
+
 // MeasureCell 测量当前 Markdown 视图中指定表格单元格的单行自然宽度（供 Options.Block 自定义表格调用）。
-func MeasureCell(cell int, header bool) float32 {
+func MeasureCell(spec TableCellSpec) float32 {
 	st := building
-	if st == nil || cell < 0 || cell >= st.doc.Len() {
+	if st == nil || spec.Cell < 0 || spec.Cell >= st.doc.Len() {
 		return 0
 	}
 	return ui.Untrack(func() float32 {
-		cr, s := st.customCellRow(cell, header)
+		cr, s := st.customCellRow(spec.Cell, spec.Header)
 		if !cr.para.Measured {
 			cr.para.Width = st.measurePara(&cr.para, s)
 			cr.para.Measured = true
@@ -389,13 +427,13 @@ func MeasureCell(cell int, header bool) float32 {
 }
 
 // RenderCell 在当前 Markdown 视图内渲染表格单元格，保留完整行内格式、链接、文件签、悬停提示与流式淡入。
-func RenderCell(cell int, header bool, align style.Alignment, wrap bool) ui.Element {
+func RenderCell(spec TableCellSpec) ui.Element {
 	st := building
-	if st == nil || cell < 0 || cell >= st.doc.Len() {
+	if st == nil || spec.Cell < 0 || spec.Cell >= st.doc.Len() {
 		return ui.Element{}
 	}
 	cr := ui.Untrack(func() *blockRow {
-		row, _ := st.customCellRow(cell, header)
+		row, _ := st.customCellRow(spec.Cell, spec.Header)
 		return row
 	})
 	if st.cur != nil && st.cur.key.kind == parser.Table {
@@ -423,16 +461,25 @@ func RenderCell(cell int, header bool, align style.Alignment, wrap bool) ui.Elem
 				first = false
 				return
 			}
-			if cur != prev && cell >= 0 && cell < st.doc.Len() {
-				st.syncPara(cr, cell, cellSpanStyle(st, header))
+			if cur != prev && spec.Cell >= 0 && spec.Cell < st.doc.Len() {
+				st.syncPara(cr, spec.Cell, cellSpanStyle(st, spec.Header))
 			}
 		})
 	}
-	cr.cellStyle = tableCellOverlayStyle{isCell: true, header: header, noWrap: !wrap, align: align}
+	cr.cellStyle = tableCellOverlayStyle{
+		isCell: true,
+		header: spec.Header,
+		noWrap: !spec.Wrap,
+		align:  spec.Align,
+	}
 	if cr.overlay != nil && cr.overlay.active {
 		st.syncParagraphStreamOverlay(cr, true, st.streamOverlayCfg, st.streamOverlayDark)
 	}
-	s := style.Of(style.TextAlign(align), style.FontFeatures("tnum"), optAttr(!wrap, style.NoWrap(true)))
+	s := style.Of(
+		style.TextAlign(spec.Align),
+		style.FontFeatures("tnum"),
+		optAttr(!spec.Wrap, style.NoWrap(true)),
+	)
 	return st.text(cr, s)
 }
 

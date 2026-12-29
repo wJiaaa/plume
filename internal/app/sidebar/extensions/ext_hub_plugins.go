@@ -1,10 +1,9 @@
 // ext_hub_plugins.go 渲染插件市场「插件 › 已安装」页（v2 原生插件来源卡与已保留配置段）、
-// 连接器卡片的展开子面板（工具与审批、就地编辑、插件变量填写）。
+// 自定义连接器就地编辑子面板及详情页插件查询/动作回调装配。
 package extensions
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -13,11 +12,11 @@ import (
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -168,166 +167,6 @@ func buildPluginReserveCard(lc extmarket.LiveColors, st *stateext.HubState, sig 
 			extmarket.BuildGalleryMetaTag(lc.R, icons.Sliders, func() string {
 				return locales.ExtReserveEnvCount(fmt.Sprintf("%d", entry.EnvCount))
 			}, nil, false)
-		})
-	})
-}
-
-func buildConnectorToolsPanel(
-	lc extmarket.LiveColors,
-	st *stateext.HubState,
-	sig *extmarket.HubSignals,
-	host HubHost,
-	serverID string,
-	readItem func() (stateext.ConnectorItem, bool),
-	ic Icons,
-) {
-	initItem, ok := readItem()
-	if !ok {
-		return
-	}
-	trustSig := ui.NewSignal(initItem.Config.TrustReadOnly)
-	extmarket.SyncSignalOnRev(sig.Rev, trustSig, func() bool {
-		if cur, ok := readItem(); ok {
-			return cur.Config.TrustReadOnly
-		}
-		return trustSig.Peek()
-	})
-	toolSubjects := ui.NewMemoFunc(func() []string {
-		_ = sig.Rev.Get()
-		cur, ok := readItem()
-		if !ok {
-			return nil
-		}
-		out := make([]string, len(cur.Tools))
-		for i, t := range cur.Tools {
-			out[i] = firstNonEmpty(t.Approval.Subject, t.Name)
-		}
-		return out
-	}, slices.Equal)
-	toolBox := theme.StyleOf(lc.R, func(cur theme.Palette) s.Attr {
-		return s.Of(s.Radius(cur.RSM), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
-	})
-
-	ui.Column().Key("ext-conn-tools-panel-" + serverID).Style(connectorSubPanelStyle(lc)...).Children(func() {
-		if !initItem.CanEditConfig() {
-			notice := locales.ExtConnectorExternalNotice
-			if initItem.IsPluginManaged() {
-				notice = locales.ExtConnectorPluginNotice
-			}
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				ui.Icon(ic.ShieldCheck).Style(s.Width(14), s.Height(14), s.TextColor(lc.InkFaint), s.NoShrink(true))
-				ui.Text(notice).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint))
-			})
-		} else {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
-				ui.Icon(ic.ShieldCheck).Style(s.Width(14), s.Height(14), s.TextColor(lc.InkMuted), s.NoShrink(true))
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-					ui.Text(locales.ExtConnectorTrustRO).Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink))
-					ui.Text(locales.ExtConnectorTrustROHint).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint))
-				})
-				form.Switch("ext-conn-trust-ro-"+serverID, locales.ExtConnectorTrustRO()+" "+initItem.Config.Name, trustSig, func(next bool) {
-					if host.OnToggleTrustReadOnly != nil {
-						if !applyHubErr(st, host.OnToggleTrustReadOnly(serverID, next)) {
-							if cur, ok := readItem(); ok {
-								trustSig.Set(cur.Config.TrustReadOnly)
-							}
-						}
-						sig.SyncFromState()
-					}
-				})
-			})
-		}
-		ui.Show(func() bool {
-			_ = sig.Rev.Get()
-			cur, ok := readItem()
-			return !ok || (len(cur.Tools) == 0 && len(cur.Status.Tools) == 0)
-		}, func() {
-			ui.Text(locales.ExtConnectorNoTools).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.InkFaint))
-		})
-		ui.For(toolSubjects, func(subj string) string { return subj }, func(subject string) {
-			cur, ok := readItem()
-			if !ok {
-				return
-			}
-			idx := -1
-			for i := range cur.Tools {
-				if firstNonEmpty(cur.Tools[i].Approval.Subject, cur.Tools[i].Name) == subject {
-					idx = i
-					break
-				}
-			}
-			if idx < 0 {
-				return
-			}
-			t := cur.Tools[idx]
-			allowSig := ui.NewSignal(cur.AlwaysAllowed[subject])
-			extmarket.SyncSignalOnRev(sig.Rev, allowSig, func() bool {
-				if latest, ok := readItem(); ok {
-					return latest.AlwaysAllowed[subject]
-				}
-				return allowSig.Peek()
-			})
-			ui.Row().Key("ext-conn-tool-" + serverID + "-" + subject).Style(connectorToolRowStyle(toolBox)...).Children(func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-						ui.Text(firstNonEmpty(t.RawName, t.Name)).Style(
-							s.Font("monospace"), s.FontSize(theme.FontCaption),
-							s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink), s.SingleLine(true),
-						)
-						if t.Approval.DestructiveHint {
-							display.Badge(display.BadgeSpec{Text: locales.ExtConnectorToolDestructive, Tone: display.BadgeDanger})
-						} else if t.Approval.EffectiveReadOnly || t.ReadOnly {
-							display.Badge(display.BadgeSpec{Text: locales.ExtConnectorToolReadOnly, Tone: display.BadgeSuccess})
-						}
-					})
-					if desc := strings.TrimSpace(t.Description); desc != "" {
-						ui.Text(desc).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted), s.MaxLines(2))
-					}
-				})
-				form.Switch("ext-conn-tool-allow-"+subject, locales.ExtConnectorAlwaysAllow()+" "+t.RawName, allowSig, func(next bool) {
-					if host.OnToggleToolAlwaysAllow == nil {
-						return
-					}
-					if !applyHubErr(st, host.OnToggleToolAlwaysAllow(serverID, subject, next)) {
-						if latest, ok := readItem(); ok {
-							allowSig.Set(latest.AlwaysAllowed[subject])
-						}
-					}
-					sig.SyncFromState()
-				})
-			})
-		})
-		ui.DynamicOn(func() string {
-			_ = sig.Rev.Get()
-			cur, ok := readItem()
-			if !ok || len(cur.Tools) > 0 || len(cur.Status.Tools) == 0 {
-				return ""
-			}
-			names := make([]string, len(cur.Status.Tools))
-			for i, b := range cur.Status.Tools {
-				names[i] = b.Name
-			}
-			return strings.Join(names, "\x00")
-		}, func(key string) {
-			if key == "" {
-				return
-			}
-			if cur, ok := readItem(); ok {
-				for _, brief := range cur.Status.Tools {
-					ui.Row().Key("ext-conn-brief-" + serverID + "-" + brief.Name).Style(connectorToolRowStyle(toolBox)...).Children(func() {
-						ui.Text(brief.Name).Style(
-							s.Font("monospace"), s.FontSize(theme.FontCaption),
-							s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink), s.SingleLine(true),
-						)
-						if brief.Description != "" {
-							ui.Text(brief.Description).Style(
-								s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted),
-								s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-							)
-						}
-					})
-				}
-			}
 		})
 	})
 }
@@ -522,5 +361,95 @@ func openPluginDetail(st *stateext.HubState, sig *extmarket.HubSignals, host Hub
 			host.OnLoadMarketReadme(entry)
 		}
 		sig.SyncFromState()
+	}
+}
+
+func pluginMetaFor(host HubHost, entry coremarket.Entry) (stateext.InstalledPluginMeta, bool) {
+	if entry.Kind != coremarket.KindPlugin {
+		return stateext.InstalledPluginMeta{}, false
+	}
+	curMeta, ok := host.pluginMeta()[entry.ID]
+	return curMeta, ok
+}
+
+func attachDetailPluginQueries(host HubHost, entry coremarket.Entry, cb *extmarket.DetailCallbacks) {
+	cb.ActiveOrigin = func() coremarket.PluginOrigin {
+		if curSrc, ok := findPluginSource(host.pluginSources(), entry.ID); ok {
+			return curSrc.Origin
+		}
+		return ""
+	}
+	cb.ExternalMCPGranted = func() bool {
+		if curMeta, ok := host.pluginMeta()[entry.ID]; ok {
+			return curMeta.ExternalMCPGranted
+		}
+		return false
+	}
+	cb.CanOpenPlugin = func() bool {
+		return entry.Kind == coremarket.KindPlugin && host.CanOpenPlugin != nil && host.CanOpenPlugin(entry.ID)
+	}
+	cb.OnOpenPlugin = func() bool {
+		if entry.Kind != coremarket.KindPlugin || host.OnOpenPlugin == nil {
+			return false
+		}
+		return host.OnOpenPlugin(entry.ID)
+	}
+	cb.PluginEnabled = func() (enabled bool, canToggle bool) {
+		if host.OnTogglePlugin == nil {
+			return false, false
+		}
+		curMeta, ok := pluginMetaFor(host, entry)
+		if !ok || (curMeta.Status == "" && curMeta.Phase == "" && !curMeta.DesiredEnabled) {
+			return false, false
+		}
+		return curMeta.DesiredEnabled, true
+	}
+	cb.PluginToolsPinned = func() (pinned bool, canPin bool) {
+		if host.OnSetPluginToolsPinned == nil {
+			return false, false
+		}
+		curMeta, ok := pluginMetaFor(host, entry)
+		if !ok || curMeta.Origin == string(coremarket.OriginBuiltin) || curMeta.ToolCount <= 0 || !curMeta.DesiredEnabled {
+			return false, false
+		}
+		return curMeta.ToolsPinned, true
+	}
+	cb.ServiceConflicts = func() []stateext.PluginServiceConflict {
+		if curMeta, ok := host.pluginMeta()[entry.ID]; ok {
+			return curMeta.ServiceConflicts
+		}
+		return nil
+	}
+}
+
+func attachDetailPluginActions(
+	st *stateext.HubState,
+	sig *extmarket.HubSignals,
+	host HubHost,
+	entry coremarket.Entry,
+	src coremarket.ResolvedPluginSource,
+	hasInlineSettings bool,
+	cb *extmarket.DetailCallbacks,
+) {
+	id := entry.ID
+	if entry.Kind == coremarket.KindPlugin && host.OnTogglePlugin != nil {
+		cb.OnTogglePlugin = func(enabled bool) error { return host.OnTogglePlugin(id, enabled) }
+	}
+	if entry.Kind == coremarket.KindPlugin && host.OnSetPluginToolsPinned != nil {
+		cb.OnSetPluginToolsPinned = func(pinned bool) error { return host.OnSetPluginToolsPinned(id, pinned) }
+	}
+	if src.Origin == coremarket.OriginLocal && host.OnUninstallLocalPlugin != nil {
+		cb.OnUninstallLocal = func() {
+			if err := host.OnUninstallLocalPlugin(id); err != nil {
+				st.ActionError = err.Error()
+				sig.SyncFromState()
+				return
+			}
+			st.Market.CloseDetail()
+			sig.SyncFromState()
+		}
+	}
+	if hasInlineSettings && host.BuildPluginInlineSettings != nil {
+		cb.BuildInlineSettings = func() bool { return host.BuildPluginInlineSettings(id) }
 	}
 }

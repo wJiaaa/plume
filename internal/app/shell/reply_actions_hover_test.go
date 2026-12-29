@@ -1,5 +1,5 @@
-// reply_actions_hover_test.go 在真实壳下验证主对话最后一轮的操作行悬停才显示且下方内容零跳动；
-// 设置 PLUME_DUMP_HOVER_SHOTS 时输出悬停前后关键帧 PNG（浅色）。
+// reply_actions_hover_test.go 在真实壳下验证主对话最后一轮回复的操作行改为悬停才显示且下方内容零跳动；
+// 设置 PLUME_DUMP_HOVER_SHOTS 时输出悬停前后关键帧 PNG（主对话浅色）。
 package shell
 
 import (

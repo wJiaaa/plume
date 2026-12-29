@@ -94,8 +94,9 @@ func BenchmarkViewStreamWithTableHook(b *testing.B) {
 					rb := d.Block(r)
 					ui.Row().Children(func() {
 						for cell := r + 1; cell < rb.Next; cell = d.Block(cell).Next {
-							_ = MeasureCell(cell, rb.Header)
-							RenderCell(cell, rb.Header, style.Start, true)
+							spec := TableCellSpec{Cell: cell, Header: rb.Header, Align: style.Start, Wrap: true}
+							_ = MeasureCell(spec)
+							RenderCell(spec)
 						}
 					})
 				}

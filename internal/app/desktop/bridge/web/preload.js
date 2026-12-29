@@ -735,7 +735,7 @@
   }
 
   // 顶层帧 SPA 路由变更监听：拦截 history.pushState / replaceState 与 popstate / hashchange，
-  // 轻量防抖并去重后记录与上报最新 location.href 与 document.title，避免单页应用登录后地址栏滞留旧路径。
+  // 轻量防抖并去重后记录最新 location.href 与 document.title，避免单页应用登录后地址栏滞留旧路径。
   const isTopFrame = (() => {
     try {
       return window === window.top;
@@ -767,12 +767,6 @@
     if (href === lastRouteState.url && title === lastRouteState.title) return;
     routeSeq++;
     lastRouteState = { url: href, title, seq: routeSeq };
-    const payload = stringifyJSON(lastRouteState);
-    try {
-      if (typeof window.__plumeReportRoute === "function") {
-        window.__plumeReportRoute(payload);
-      }
-    } catch (_) {}
   }
 
   function scheduleRouteChange() {

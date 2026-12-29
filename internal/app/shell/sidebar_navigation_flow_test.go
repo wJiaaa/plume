@@ -44,15 +44,14 @@ func dumpShortcutShot(t *testing.T, h *harness, name string) {
 func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	pluginRT := attachContractPluginsForCollabE2E(t, h)
-	registerRooms(t, h, pluginRT)
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.plumeai.test-notes",
 			Version:         "1.0.0",
 			DisplayName:     "便签",
 			Description:     "侧栏导航溢出测试用扩展独立页",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots: []pluginapi.UISlotDecl{{
@@ -60,20 +59,20 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-notes", Version: "1.0.0", API: pluginapi.V2_13Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-notes", Version: "1.0.0", API: pluginapi.V2_15Range})
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
 		t.Fatalf("注册测试扩展独立页失败: %v", err)
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.plumeai.test-board",
 			Version:         "1.0.0",
 			DisplayName:     "看板",
 			Description:     "侧栏导航溢出测试用第二扩展独立页",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots: []pluginapi.UISlotDecl{{
@@ -81,20 +80,20 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-board", Version: "1.0.0", API: pluginapi.V2_13Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-board", Version: "1.0.0", API: pluginapi.V2_15Range})
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
 		t.Fatalf("注册第二测试扩展独立页失败: %v", err)
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.plumeai.test-gallery",
 			Version:         "1.0.0",
 			DisplayName:     "画廊",
 			Description:     "侧栏导航溢出测试用画廊扩展独立页",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots: []pluginapi.UISlotDecl{{
@@ -102,11 +101,32 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-gallery", Version: "1.0.0", API: pluginapi.V2_13Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-gallery", Version: "1.0.0", API: pluginapi.V2_15Range})
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
 		t.Fatalf("注册画廊测试扩展独立页失败: %v", err)
+	}
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "com.plumeai.test-partners",
+			Version:         "1.0.0",
+			DisplayName:     "拍档",
+			Description:     "侧栏导航溢出测试用第四扩展独立页",
+			API:             pluginapi.V2_15Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind: pluginapi.UISlotPage, ID: "partners", Title: "拍档", Icon: "orbit", Order: 25,
+			}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-partners", Version: "1.0.0", API: pluginapi.V2_15Range})
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册拍档测试扩展独立页失败: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("刷新测试扩展目录失败: %v", err)
@@ -114,11 +134,11 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h.app.extUI.InvalidateCatalogCache()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SetSidebarOpen(true)
-	// 扩展独立页、画廊与房间均走纯契约运行时，按外部独立页槽位 ID 装配默认导航以验证双导航交互全链路。
+	// 扩展独立页、画廊与拍档均走纯契约运行时，按外部独立页槽位 ID 装配默认导航以验证双导航交互全链路。
 	const (
 		extNotesPageID   = "ext:com.plumeai.test-notes:notes"
 		extGalleryPageID = "ext:com.plumeai.test-gallery:gallery"
-		extRoomsPageID   = roomsPageSurface
+		extBotsPageID    = "ext:com.plumeai.test-partners:partners"
 		extBoardPageID   = "ext:com.plumeai.test-board:board"
 	)
 	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extBoardPageID})
@@ -199,8 +219,8 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}
 	dumpShortcutShot(t, h, "04_light_edit_picker_dual_nav")
 
-	// 态 5：在浮层里连续把「房间」「看板」「便签」归入快捷列表使其达到 5 项，验证浮层 Y 坐标 0px 移动！
-	for _, label := range []string{"房间 · 加入快捷列表", "移至快捷列表 看板", "移至快捷列表 便签"} {
+	// 态 5：在浮层里连续把「拍档」「看板」「便签」归入快捷列表使其达到 5 项，验证浮层 Y 坐标 0px 移动！
+	for _, label := range []string{"拍档 · 加入快捷列表", "移至快捷列表 看板", "移至快捷列表 便签"} {
 		if err := h.tester.Click(label); err != nil {
 			t.Fatalf("操作 %q 失败: %v", label, err)
 		}
@@ -232,7 +252,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h.settle()
 
 	// 恢复双入口默认，并将 5 项全部放入顶部导航测试入口一「更多顶部导航」溢出菜单。
-	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", extNotesPageID, extGalleryPageID, extRoomsPageID, extBoardPageID})
+	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", extNotesPageID, extGalleryPageID, extBotsPageID, extBoardPageID})
 	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("更多顶部导航"); err != nil {

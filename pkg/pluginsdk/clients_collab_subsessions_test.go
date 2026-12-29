@@ -1,5 +1,5 @@
-// clients_collab_subsessions_test.go 验证 SubsessionsClient 全部 10 动作、ParentQueueClient 全部 5 动作、
-// 参数早校验、能力鉴权与既有 Sessions().SpawnSubsession 兼容回归。
+// clients_collab_subsessions_test.go 验证 SubsessionsClient 全部 10 动作、参数早校验、能力鉴权，
+// 以及只读上下文查询客户端（Projects / Model.List / Permissions）与 DataDir 握手访问。
 package pluginsdk_test
 
 import (
@@ -66,7 +66,7 @@ func TestSubsessionsClientEndToEndAndValidation(t *testing.T) {
 		_, err = nilSub.ListTools(ctx, pluginapi.SubsessionListToolsRequest{})
 		assertPluginErrCode(t, err, pluginapi.CodeProcessExited, "nil SubsessionsClient")
 
-		// 2. 依次验证全部 10 动作（覆盖 ToolRun.Subsessions、Host.Subsessions 与既有 SpawnSubsession）。
+		// 2. 依次验证全部 10 动作（覆盖 ToolRun.Subsessions 与 Host.Subsessions）。
 		launched, err := run.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
 			ParentSessionID: "p1",
 			Owner:           "plume.subagents",
@@ -150,13 +150,6 @@ func TestSubsessionsClientEndToEndAndValidation(t *testing.T) {
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
-		legacySID, err := run.Sessions().SpawnSubsession(ctx, pluginsdk.SpawnSubsessionRequest{
-			Prompt: "legacy compatibility check",
-			Title:  "Legacy",
-		})
-		if err != nil {
-			return pluginapi.ToolResult{}, err
-		}
 
 		out, _ := json.Marshal(map[string]any{
 			"launched":    launched,
@@ -169,7 +162,6 @@ func TestSubsessionsClientEndToEndAndValidation(t *testing.T) {
 			"listedTasks": listedTasks,
 			"cancelled":   cancelled,
 			"tools":       toolsRes,
-			"legacySID":   legacySID,
 		})
 		return pluginapi.ToolResult{Output: out}, nil
 	}); err != nil {
@@ -223,8 +215,6 @@ func TestSubsessionsClientEndToEndAndValidation(t *testing.T) {
 			case pluginapi.SubsessionActionListTools:
 				b, _ := json.Marshal(pluginapi.SubsessionListToolsResponse{Tools: []pluginapi.SubsessionToolInfo{{Name: "read_file", ReadOnly: true}}})
 				return pluginapi.CapabilityResult{Data: b}, nil
-			case "spawn":
-				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"sessionId":"legacy-sub-1"}`)}, nil
 			default:
 				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unexpected action")
 			}
@@ -238,7 +228,6 @@ func TestSubsessionsClientEndToEndAndValidation(t *testing.T) {
 	wantActions := []string{
 		"launch", "start", "wait", "report",
 		"register_task", "update_task", "get_task", "list_tasks", "cancel_task", "list_tools",
-		"spawn",
 	}
 	if len(seenActions) != len(wantActions) {
 		t.Fatalf("seenActions = %v, want %v", seenActions, wantActions)
@@ -263,7 +252,6 @@ func TestSubsessionsClientEndToEndAndValidation(t *testing.T) {
 		ListedTasks pluginapi.SubsessionListTasksResponse    `json:"listedTasks"`
 		Cancelled   pluginapi.SubsessionCancelTaskResponse   `json:"cancelled"`
 		Tools       pluginapi.SubsessionListToolsResponse    `json:"tools"`
-		LegacySID   string                                   `json:"legacySID"`
 	}
 	if err := json.Unmarshal(res.Result.Output, &decoded); err != nil {
 		t.Fatalf("unmarshal output: %v", err)
@@ -271,173 +259,88 @@ func TestSubsessionsClientEndToEndAndValidation(t *testing.T) {
 	if decoded.Launched.SessionID != "child-9" || !decoded.Started.OK || decoded.Waited.State != pluginapi.CollabTaskStateDone ||
 		decoded.Reported.Summary != "ok" || decoded.Registered.Task.ChildSessionID != "" ||
 		decoded.Updated.Version != 2 || !decoded.GotTask.Found || len(decoded.ListedTasks.Tasks) != 1 ||
-		decoded.Cancelled.Cancelled != 1 || len(decoded.Tools.Tools) != 1 || decoded.LegacySID != "legacy-sub-1" {
+		decoded.Cancelled.Cancelled != 1 || len(decoded.Tools.Tools) != 1 {
 		t.Fatalf("unexpected decoded subsessions results: %+v", decoded)
 	}
 }
 
-func TestParentQueueClientEndToEndAndValidation(t *testing.T) {
-	var seenActions []string
-	var steerFlagSeen bool
-
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.parentq", Version: "1.0.0"})
-	if err := srv.Tool("pq_probe", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
-		// 1. 必填参数与投递模式早校验（不得发出宿主请求）。
-		_, err := run.ParentQueue().Enqueue(ctx, pluginapi.ParentEnqueueRequest{Text: "hi"})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "missing parent target in Enqueue")
-		_, err = run.ParentQueue().Enqueue(ctx, pluginapi.ParentEnqueueRequest{ParentSessionID: "p1", Text: "  "})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty text in Enqueue")
-		_, err = run.ParentQueue().Enqueue(ctx, pluginapi.ParentEnqueueRequest{ParentSessionID: "p1", Text: "hi", DeliverMode: "invalid"})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "invalid deliverMode in Enqueue")
-		_, err = run.ParentQueue().Send(ctx, pluginapi.ParentEnqueueRequest{SessionID: "p1", Text: ""})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty text in Send")
-		_, err = run.ParentQueue().Steer(ctx, pluginapi.ParentEnqueueRequest{Text: "steer"})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "missing target in Steer")
-		_, err = run.ParentQueue().Clear(ctx, pluginapi.ParentEnqueueClearRequest{})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "missing target in Clear")
-		_, err = run.ParentQueue().List(ctx, pluginapi.ParentEnqueueListRequest{})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "missing target in List")
-
-		var nilPQ *pluginsdk.ParentQueueClient
-		_, err = nilPQ.List(ctx, pluginapi.ParentEnqueueListRequest{ParentSessionID: "p1"})
-		assertPluginErrCode(t, err, pluginapi.CodeProcessExited, "nil ParentQueueClient")
-
-		// 2. 依次验证全部 5 动作（覆盖 ToolRun.ParentQueue 与 Host.ParentQueue）。
-		enq, err := run.ParentQueue().Enqueue(ctx, pluginapi.ParentEnqueueRequest{
-			ParentSessionID: "p1",
-			ChildID:         "side-1",
-			TaskID:          "sctask-1",
-			Origin:          "child",
-			Title:           "补充单测",
-			Text:            "补齐边界单测",
-			DeliverMode:     pluginapi.ParentDeliverModeEnqueue,
-			PumpIfIdle:      true,
-		})
-		if err != nil {
-			return pluginapi.ToolResult{}, err
+func TestReadOnlyContextQueryClientsAndCapabilityGrant(t *testing.T) {
+	newProbeServer := func() *pluginsdk.Server {
+		srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.ctxq", Version: "1.0.0"})
+		if err := srv.Tool("ctx_probe", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+			projs, err := run.Projects().List(ctx)
+			if err != nil {
+				return pluginapi.ToolResult{}, err
+			}
+			models, err := run.Model().List(ctx)
+			if err != nil {
+				return pluginapi.ToolResult{}, err
+			}
+			perm, err := run.Permissions().Global(ctx)
+			if err != nil {
+				return pluginapi.ToolResult{}, err
+			}
+			out, _ := json.Marshal(map[string]any{
+				"projects": projs,
+				"models":   models,
+				"perm":     perm,
+			})
+			return pluginapi.ToolResult{Output: out}, nil
+		}); err != nil {
+			t.Fatalf("Tool register: %v", err)
 		}
-		sent, err := run.Host.ParentQueue().Send(ctx, pluginapi.ParentEnqueueRequest{
-			SessionID: "p1",
-			Text:      "立即开始",
-		})
-		if err != nil {
-			return pluginapi.ToolResult{}, err
-		}
-		steered, err := run.ParentQueue().Steer(ctx, pluginapi.ParentEnqueueRequest{
-			ParentSessionID: "p1",
-			Text:            "优先检查并发边界",
-		})
-		if err != nil {
-			return pluginapi.ToolResult{}, err
-		}
-		listed, err := run.Host.ParentQueue().List(ctx, pluginapi.ParentEnqueueListRequest{
-			ParentSessionID: "p1",
-			Origin:          "child",
-		})
-		if err != nil {
-			return pluginapi.ToolResult{}, err
-		}
-		cleared, err := run.ParentQueue().Clear(ctx, pluginapi.ParentEnqueueClearRequest{
-			ParentSessionID: "p1",
-			ChildID:         "side-1",
-		})
-		if err != nil {
-			return pluginapi.ToolResult{}, err
-		}
-
-		out, _ := json.Marshal(map[string]any{
-			"enq":     enq,
-			"sent":    sent,
-			"steered": steered,
-			"listed":  listed,
-			"cleared": cleared,
-		})
-		return pluginapi.ToolResult{Output: out}, nil
-	}); err != nil {
-		t.Fatalf("Tool register: %v", err)
+		return srv
 	}
 
-	h := plugintest.New(t, srv,
-		plugintest.WithSessionID("side-1"),
-		plugintest.WithCapabilities(pluginapi.CapParentEnqueue),
-		plugintest.WithCapabilityHandler(pluginapi.CapParentEnqueue, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
-			seenActions = append(seenActions, req.Action)
-			switch req.Action {
-			case pluginapi.ParentEnqueueActionEnqueue:
-				b, _ := json.Marshal(pluginapi.ParentEnqueueResponse{
-					OK: true, ParentSessionID: "p1", QueueItemID: "q-1", Queued: true, Pumped: true, QueueLen: 1,
-				})
-				return pluginapi.CapabilityResult{Data: b}, nil
-			case pluginapi.ParentEnqueueActionSend:
-				b, _ := json.Marshal(pluginapi.ParentEnqueueResponse{OK: true, SessionID: "p1", TurnID: "turn-2"})
-				return pluginapi.CapabilityResult{Data: b}, nil
-			case pluginapi.ParentEnqueueActionSteer:
-				var in pluginapi.ParentEnqueueRequest
-				if err := json.Unmarshal(req.Payload, &in); err != nil {
-					return pluginapi.CapabilityResult{}, err
-				}
-				steerFlagSeen = in.Steer
-				b, _ := json.Marshal(pluginapi.ParentEnqueueResponse{OK: true, ParentSessionID: "p1"})
-				return pluginapi.CapabilityResult{Data: b}, nil
-			case pluginapi.ParentEnqueueActionList:
-				b, _ := json.Marshal(pluginapi.ParentEnqueueListResponse{
-					ParentSessionID: "p1",
-					Items:           []pluginapi.ParentEnqueueItem{{QueueItemID: "q-1", Text: "补齐边界单测", Origin: "child", ChildID: "side-1"}},
-					QueueLen:        1,
-				})
-				return pluginapi.CapabilityResult{Data: b}, nil
-			case pluginapi.ParentEnqueueActionClear:
-				b, _ := json.Marshal(pluginapi.ParentEnqueueClearResponse{OK: true, ParentSessionID: "p1", Cleared: 1, RemovedIDs: []string{"q-1"}, QueueLen: 0})
-				return pluginapi.CapabilityResult{Data: b}, nil
-			default:
-				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unexpected action")
-			}
+	// 1. 未授能力时必须返回 CodePermissionDenied。
+	deniedH := plugintest.New(t, newProbeServer())
+	_, err := deniedH.CallTool("ctx_probe", json.RawMessage(`{}`))
+	assertPluginErrCode(t, err, pluginapi.CodePermissionDenied, "context queries without grant")
+
+	// 2. 授齐三项只读能力后完整往返。
+	h := plugintest.New(t, newProbeServer(),
+		plugintest.WithCapabilities(pluginapi.CapProjectsList, pluginapi.CapModelsList, pluginapi.CapPermissionsRead),
+		plugintest.WithCapabilityHandler(pluginapi.CapProjectsList, func(_ context.Context, _ pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			b, _ := json.Marshal(pluginapi.ProjectsListResponse{
+				Projects: []pluginapi.ProjectInfo{{ID: "p1", Name: "Demo", Path: "/ws/demo", IsDefault: true}},
+				Total:    1,
+			})
+			return pluginapi.CapabilityResult{Data: b}, nil
+		}),
+		plugintest.WithCapabilityHandler(pluginapi.CapModelsList, func(_ context.Context, _ pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			b, _ := json.Marshal(pluginapi.ModelsListResponse{
+				Models:       []pluginapi.ModelInfo{{ID: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}},
+				DefaultModel: "openai/gpt-5",
+				Total:        1,
+			})
+			return pluginapi.CapabilityResult{Data: b}, nil
+		}),
+		plugintest.WithCapabilityHandler(pluginapi.CapPermissionsRead, func(_ context.Context, _ pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			b, _ := json.Marshal(pluginapi.PermissionProfile{Mode: "auto"})
+			return pluginapi.CapabilityResult{Data: b}, nil
 		}),
 	)
-
-	res, err := h.CallTool("pq_probe", json.RawMessage(`{}`))
+	res, err := h.CallTool("ctx_probe", json.RawMessage(`{}`))
 	if err != nil {
-		t.Fatalf("CallTool pq_probe failed: %v", err)
+		t.Fatalf("CallTool ctx_probe failed: %v", err)
 	}
-	wantActions := []string{"enqueue", "send", "steer", "list", "clear"}
-	if len(seenActions) != len(wantActions) {
-		t.Fatalf("seenActions = %v, want %v", seenActions, wantActions)
+	var got struct {
+		Projects pluginapi.ProjectsListResponse `json:"projects"`
+		Models   pluginapi.ModelsListResponse   `json:"models"`
+		Perm     pluginapi.PermissionProfile    `json:"perm"`
 	}
-	for i, a := range wantActions {
-		if seenActions[i] != a {
-			t.Fatalf("seenActions[%d] = %q, want %q", i, seenActions[i], a)
-		}
+	if err := json.Unmarshal(res.Result.Output, &got); err != nil {
+		t.Fatalf("unmarshal ctx_probe: %v", err)
 	}
-	if !steerFlagSeen {
-		t.Fatalf("expected Steer() to set steer=true in request payload")
-	}
-
-	var decoded struct {
-		Enq     pluginapi.ParentEnqueueResponse      `json:"enq"`
-		Sent    pluginapi.ParentEnqueueResponse      `json:"sent"`
-		Steered pluginapi.ParentEnqueueResponse      `json:"steered"`
-		Listed  pluginapi.ParentEnqueueListResponse  `json:"listed"`
-		Cleared pluginapi.ParentEnqueueClearResponse `json:"cleared"`
-	}
-	if err := json.Unmarshal(res.Result.Output, &decoded); err != nil {
-		t.Fatalf("unmarshal output: %v", err)
-	}
-	if !decoded.Enq.Queued || !decoded.Enq.Pumped || decoded.Sent.TurnID != "turn-2" ||
-		!decoded.Steered.OK || len(decoded.Listed.Items) != 1 || decoded.Cleared.Cleared != 1 {
-		t.Fatalf("unexpected decoded parent queue results: %+v", decoded)
+	if got.Projects.Total != 1 || got.Models.DefaultModel != "openai/gpt-5" || got.Perm.Mode != "auto" {
+		t.Fatalf("unexpected context query results: %+v", got)
 	}
 }
 
-func TestSubsessionsAndParentQueueRequireCapabilityGrant(t *testing.T) {
+func TestSubsessionsRequireCapabilityGrant(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.subdeny", Version: "1.0.0"})
 	if err := srv.Tool("try_sub", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		_, err := run.Subsessions().ListTools(ctx, pluginapi.SubsessionListToolsRequest{})
-		return pluginapi.ToolResult{}, err
-	}); err != nil {
-		t.Fatalf("Tool register: %v", err)
-	}
-	if err := srv.Tool("try_pq", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
-		_, err := run.ParentQueue().List(ctx, pluginapi.ParentEnqueueListRequest{ParentSessionID: "p1"})
 		return pluginapi.ToolResult{}, err
 	}); err != nil {
 		t.Fatalf("Tool register: %v", err)
@@ -446,6 +349,4 @@ func TestSubsessionsAndParentQueueRequireCapabilityGrant(t *testing.T) {
 	h := plugintest.New(t, srv)
 	_, err := h.CallTool("try_sub", json.RawMessage(`{}`))
 	assertPluginErrCode(t, err, pluginapi.CodePermissionDenied, "subsessions without grant")
-	_, err = h.CallTool("try_pq", json.RawMessage(`{}`))
-	assertPluginErrCode(t, err, pluginapi.CodePermissionDenied, "parent.enqueue without grant")
 }

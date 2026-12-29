@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -139,14 +140,15 @@ type Server struct {
 	onShutdown          ShutdownHandler
 
 	locale        atomic.Value
+	dataDir       atomic.Value
 	droppedEvents atomic.Uint64
 }
 
 // New 构造绑定编译期插件身份与 v2 协议版本范围的 Server。
-// 当 identity.API 为零值时默认补齐为纯 v2.13 区间（V2_13Range）。
+// 当 identity.API 为零值时默认补齐为纯 v2.15 区间（V2_15Range）。
 func New(identity pluginapi.Identity) *Server {
 	if identity.API == (pluginapi.VersionRange{}) {
-		identity.API = pluginapi.V2_13Range
+		identity.API = pluginapi.V2_15Range
 	}
 	srv := &Server{
 		identity:            identity,
@@ -165,6 +167,7 @@ func New(identity pluginapi.Identity) *Server {
 		engines:             make(map[string]EngineHandler),
 	}
 	srv.locale.Store(pluginapi.NormalizeLocale(os.Getenv(pluginapi.EnvPluginLocale)))
+	srv.dataDir.Store(strings.TrimSpace(os.Getenv(pluginapi.EnvPluginDataDir)))
 	return srv
 }
 

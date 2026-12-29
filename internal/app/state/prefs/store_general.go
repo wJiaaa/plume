@@ -1,4 +1,4 @@
-// store_general.go 提供 prefs.Store 全部 39 项通用、模型、侧栏、面板、环境卡、插件与工作树偏好的读写及派生访问器。
+// store_general.go 提供 prefs.Store 通用、模型、侧栏、面板、环境卡、插件与工作树偏好的读写及派生访问器。
 package prefs
 
 import (
@@ -41,6 +41,8 @@ func (s *Store) loadGeneral(p Preferences) {
 	s.preferredEditor.set(p.PreferredEditor)
 	s.collapseProjectOnArchive.set(p.CollapseProjectOnArchive)
 	s.sessionGroupsEnabled.setPtr(p.SessionGroupsEnabled)
+	s.sessionCardsShowTimer.set(p.SessionCardsShowTimer)
+	s.sessionCardsClearDoneOnView.set(p.SessionCardsClearDoneOnView)
 	s.environmentCard.setPtr(p.EnvironmentCard)
 	s.startPane.setPtr(p.StartPane)
 	s.SetPlugins(p.Plugins)
@@ -51,6 +53,10 @@ func (s *Store) loadGeneral(p Preferences) {
 	s.worktreeByProject.set(p.WorktreeByProject)
 	s.onboardingCompleted.set(p.OnboardingCompleted)
 	s.foxIntroCompleted.set(p.FoxIntroCompleted)
+	s.spawnOffersEnabled.setPtr(p.SpawnOffersEnabled)
+	s.spawnDismissedProposalIDs.set(NormalizeSpawnDismissedProposalIDs(p.SpawnDismissedProposalIDs))
+	s.sideChatDefaultModel.set(strings.TrimSpace(p.SideChatDefaultModel))
+	s.sideChatConfirmCloseTab.setPtr(p.SideChatConfirmCloseTab)
 }
 
 func (s *Store) snapshotGeneral(p *Preferences) {
@@ -85,6 +91,8 @@ func (s *Store) snapshotGeneral(p *Preferences) {
 	p.PreferredEditor = s.preferredEditor.peek()
 	p.ChatSplitRatio = s.chatSplitRatio.peek()
 	p.SessionGroupsEnabled = s.sessionGroupsEnabled.peekPtr()
+	p.SessionCardsShowTimer = s.sessionCardsShowTimer.peek()
+	p.SessionCardsClearDoneOnView = s.sessionCardsClearDoneOnView.peek()
 	p.MarketAutoUpdate = s.marketAutoUpdate.peekPtr()
 	p.EnvironmentCard = s.environmentCard.peekPtr()
 	p.StartPane = s.startPane.peekPtr()
@@ -94,6 +102,10 @@ func (s *Store) snapshotGeneral(p *Preferences) {
 	p.WorktreeByProject = s.worktreeByProject.peekClone()
 	p.OnboardingCompleted = s.onboardingCompleted.peek()
 	p.FoxIntroCompleted = s.foxIntroCompleted.peek()
+	p.SpawnOffersEnabled = s.spawnOffersEnabled.peekPtr()
+	p.SpawnDismissedProposalIDs = s.spawnDismissedProposalIDs.peekClone()
+	p.SideChatDefaultModel = s.sideChatDefaultModel.peek()
+	p.SideChatConfirmCloseTab = s.sideChatConfirmCloseTab.peekPtr()
 }
 
 // 原始通用、模型、侧栏、面板与功能开关字段响应式读写器（全部返回深拷贝，不暴露内部引用）。
@@ -175,6 +187,46 @@ func (s *Store) SetOnboardingCompleted(v bool)          { s.onboardingCompleted.
 func (s *Store) FoxIntroCompleted() bool                { return s.foxIntroCompleted.get() }
 func (s *Store) SetFoxIntroCompleted(v bool)            { s.foxIntroCompleted.set(v) }
 
+// SessionCardsShowTimer 订阅待审批和完成卡片的耗时显示偏好。
+func (s *Store) SessionCardsShowTimer() bool { return s.sessionCardsShowTimer.get() }
+
+// SetSessionCardsShowTimer 设置是否显示卡片耗时。
+func (s *Store) SetSessionCardsShowTimer(on bool) { s.sessionCardsShowTimer.set(on) }
+
+// SessionCardsClearDoneOnView 订阅查看会话后清除完成提示的偏好。
+func (s *Store) SessionCardsClearDoneOnView() bool { return s.sessionCardsClearDoneOnView.get() }
+
+// SetSessionCardsClearDoneOnView 设置查看后是否清除完成提示。
+func (s *Store) SetSessionCardsClearDoneOnView(on bool) { s.sessionCardsClearDoneOnView.set(on) }
+
+// SpawnOffersEnabled 返回是否启用「另开会话前先问我」（缺省开启）。
+func (s *Store) SpawnOffersEnabled() bool { return s.spawnOffersEnabled.or(true) }
+
+// SetSpawnOffersEnabled 更新「另开会话前先问我」偏好开关。
+func (s *Store) SetSpawnOffersEnabled(on bool) { s.spawnOffersEnabled.setVal(on) }
+
+// SpawnDismissedProposalIDs 返回持久化已忽略建议卡 ID 列表的深拷贝（FIFO 上限 200）。
+func (s *Store) SpawnDismissedProposalIDs() []string { return s.spawnDismissedProposalIDs.get() }
+
+// SetSpawnDismissedProposalIDs 清洗并按 FIFO 200 上限写入已忽略建议卡 ID 列表。
+func (s *Store) SetSpawnDismissedProposalIDs(ids []string) {
+	s.spawnDismissedProposalIDs.set(NormalizeSpawnDismissedProposalIDs(ids))
+}
+
+// SideChatDefaultModel 返回侧边聊天默认模型 ID（空串表示跟随当前主会话）。
+func (s *Store) SideChatDefaultModel() string { return s.sideChatDefaultModel.get() }
+
+// SetSideChatDefaultModel 更新侧边聊天默认模型 ID（空串表示跟随当前主会话）。
+func (s *Store) SetSideChatDefaultModel(modelID string) {
+	s.sideChatDefaultModel.set(strings.TrimSpace(modelID))
+}
+
+// SideChatConfirmCloseTab 返回关闭非空侧边聊天标签前是否二次确认（缺省开启）。
+func (s *Store) SideChatConfirmCloseTab() bool { return s.sideChatConfirmCloseTab.or(true) }
+
+// SetSideChatConfirmCloseTab 更新关闭非空侧边聊天标签前的确认开关。
+func (s *Store) SetSideChatConfirmCloseTab(on bool) { s.sideChatConfirmCloseTab.setVal(on) }
+
 // 兼容 Preferences 全部既有通用、功能开关与策略派生方法。
 
 func (s *Store) AutoTitleEnabled() bool     { return s.autoTitle.or(true) }
@@ -191,6 +243,8 @@ func (s *Store) IsSplitViewEnabled() bool            { return s.splitViewEnabled
 func (s *Store) SetSplitViewEnabled(on bool)         { s.splitViewEnabled.setVal(on) }
 func (s *Store) IsNativeUIEnabled() bool             { return s.nativeUIEnabled.or(true) }
 func (s *Store) SetNativeUIEnabled(on bool)          { s.nativeUIEnabled.setVal(on) }
+func (s *Store) IsSpawnOffersEnabled() bool          { return s.spawnOffersEnabled.or(true) }
+func (s *Store) IsSideChatConfirmCloseTab() bool     { return s.sideChatConfirmCloseTab.or(true) }
 func (s *Store) EnvironmentCardPrefs() envview.Prefs { return s.environmentCard.norm() }
 func (s *Store) StartPanePrefs() StartPanePrefs {
 	return s.startPane.get(startPaneEqual).val.Normalized()
@@ -366,6 +420,14 @@ func (s *Store) PluginExternalMCPGranted(id string) bool {
 }
 func (s *Store) SetPluginExternalMCPGranted(id string, granted bool) {
 	s.mutatePlugins(func(p *Preferences) { p.SetPluginExternalMCPGranted(id, granted) })
+}
+
+// PluginToolsPinned / SetPluginToolsPinned 响应式读写外部插件工具常驻直曝偏好。
+func (s *Store) PluginToolsPinned(id string) bool {
+	return s.pluginsPrefs().PluginToolsPinned(id)
+}
+func (s *Store) SetPluginToolsPinned(id string, pinned bool) {
+	s.mutatePlugins(func(p *Preferences) { p.SetPluginToolsPinned(id, pinned) })
 }
 
 // WorktreeEnabledForProject / SetWorktreeForProject 响应式读写项目级默认工作树偏好。

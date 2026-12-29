@@ -70,24 +70,30 @@ func TestAllowedURLPolicy(t *testing.T) {
 	if DefaultCatalogURL != "https://wjiaaa.github.io/plume-plugins/registry-v2.json" {
 		t.Fatalf("DefaultCatalogURL 应指向全新 v2 索引，got=%q", DefaultCatalogURL)
 	}
-	if DefaultHostSDKVersion != "2.14.0" {
-		t.Fatalf("DefaultHostSDKVersion 应与宿主协议上限 v2.14 对齐为 2.14.0，got=%q", DefaultHostSDKVersion)
+	if DefaultHostSDKVersion != "2.15.0" {
+		t.Fatalf("DefaultHostSDKVersion 应与当前宿主 v2.15 契约对齐为 2.15.0，got=%q", DefaultHostSDKVersion)
 	}
 	sdkDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(sdkDir, "dist"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(sdkDir, "dist", "build.json"), []byte(`{"sdkVersion":"2.13.0"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if compat := CheckSDKCompat(sdkDir, DefaultHostSDKVersion); compat.Status != SDKCompatMatch || compat.Notice != "" {
-		t.Fatalf("宿主区间内的 2.13.0 插件应算匹配且不出提示，got=%+v", compat)
-	}
 	if err := os.WriteFile(filepath.Join(sdkDir, "dist", "build.json"), []byte(`{"sdkVersion":"2.15.0"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if compat := CheckSDKCompat(sdkDir, DefaultHostSDKVersion); compat.Status != SDKCompatNewer || !strings.Contains(compat.Notice, "2.15.0") {
-		t.Fatalf("2.15.0 插件应判定为 SDKCompatNewer 并提示较新版本，got=%+v", compat)
+	if compat := CheckSDKCompat(sdkDir, DefaultHostSDKVersion); compat.Status != SDKCompatMatch || compat.Notice != "" {
+		t.Fatalf("2.15.0 插件应与默认宿主 SDK 完全匹配且无误报提示，got=%+v", compat)
+	}
+	if err := os.WriteFile(filepath.Join(sdkDir, "dist", "build.json"), []byte(`{"sdkVersion":"2.14.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if compat := CheckSDKCompat(sdkDir, DefaultHostSDKVersion); compat.Status != SDKCompatOlder || !strings.Contains(compat.Notice, "2.14.0") {
+		t.Fatalf("2.14.0 插件应判定为 SDKCompatOlder 并提示较旧版本，got=%+v", compat)
+	}
+	if err := os.WriteFile(filepath.Join(sdkDir, "dist", "build.json"), []byte(`{"sdkVersion":"2.16.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if compat := CheckSDKCompat(sdkDir, DefaultHostSDKVersion); compat.Status != SDKCompatNewer || !strings.Contains(compat.Notice, "2.16.0") {
+		t.Fatalf("2.16.0 插件应判定为 SDKCompatNewer 并提示较新版本，got=%+v", compat)
 	}
 	for _, okURL := range []string{
 		DefaultCatalogURL,

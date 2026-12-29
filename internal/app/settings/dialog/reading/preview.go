@@ -208,11 +208,8 @@ func previewMarkdownTheme(st *State, r ui.Reader[theme.Palette], prof markdownst
 		codeInk = p.Ink
 	}
 	codeSurf := markdownstyle.ResolveCodeSurface(p, prof, sunkCodeBg, codeInk)
+	tableSurf := markdownstyle.ResolveTableSurface(p, prof)
 
-	var stripe s.Color
-	if prof.Params.TableZebra {
-		stripe = p.Ink.Alpha(theme.Lerp(0.036, 0.048, d))
-	}
 	quoteBar := p.LineSoft
 	if prof.Params.QuoteTone == markdownstyle.QuoteAccent {
 		quoteBar = p.Accent.Alpha(theme.Lerp(0.62, 0.72, d))
@@ -254,9 +251,11 @@ func previewMarkdownTheme(st *State, r ui.Reader[theme.Palette], prof markdownst
 		CodeColors:            codeColors,
 		CodeWrapSet:           true,
 		CodeWrap:              prof.Params.CodeWrap,
-		TableBorder:           p.Line,
-		TableHeader:           p.Card,
-		TableStripe:           stripe,
+		TableBorder:           tableSurf.Border,
+		TableHeader:           tableSurf.HeaderBg,
+		TableStripe:           tableSurf.Zebra,
+		TableRowDivider:       tableSurf.RowDivider,
+		TableRadius:           tableSurf.Radius,
 		TableCellPadding:      markdownstyle.TableCellPaddingEm(prof.Params.TableDensity),
 		ImageRadius:           p.RSM,
 	}

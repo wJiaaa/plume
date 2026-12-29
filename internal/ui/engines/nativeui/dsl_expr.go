@@ -289,119 +289,6 @@ func (e *exprParser) parseUnary() (any, error) {
 	return e.parsePower()
 }
 
-// parsePower 支持数学写法 x^2 与 x**2，右结合且优先于负号与乘除。
-func (e *exprParser) parsePower() (any, error) {
-	base, err := e.parsePrimary()
-	if err != nil || (!e.match("^") && !e.match("**")) {
-		return base, err
-	}
-	exp, err := e.parseUnary()
-	if err != nil {
-		return nil, err
-	}
-	b, err := toFloatWithBudget(base, e.budget)
-	if err != nil {
-		return nil, err
-	}
-	n, err := toFloatWithBudget(exp, e.budget)
-	return math.Pow(b, n), err
-}
-
-func (e *exprParser) parsePrimary() (any, error) {
-	if err := e.budget.tick(); err != nil {
-		return nil, err
-	}
-	e.skipWS()
-	if e.pos >= len(e.src) {
-		return nil, fmt.Errorf("unexpected end of expression")
-	}
-	ch := e.src[e.pos]
-	if ch == '(' || ch == '[' || ch == '{' {
-		v, err := e.parseBracketed(ch)
-		if err != nil {
-			return nil, err
-		}
-		return e.resolvePath(v)
-	}
-	if ch == '"' || ch == '\'' {
-		s, next, err := scanQuoted(e.src, e.pos, ch)
-		e.pos = next
-		return s, err
-	}
-	if ch == '`' {
-		return e.parseTemplate(false)
-	}
-	if ch >= '0' && ch <= '9' {
-		start := e.pos
-		for e.pos < len(e.src) && ((e.src[e.pos] >= '0' && e.src[e.pos] <= '9') || e.src[e.pos] == '.') {
-			e.pos++
-		}
-		return strconv.ParseFloat(e.src[start:e.pos], 64)
-	}
-	start := e.pos
-	ident := e.readIdent()
-	if ident == "" {
-		bad, _ := utf8.DecodeRuneInString(e.src[start:])
-		return nil, fmt.Errorf("unexpected char %q", bad)
-	}
-	// 当 total-used 作为整体不在当前作用域时，回退至首个 '-' 前交由 parseAdd 处理减法。
-	if dash := strings.IndexByte(ident, '-'); dash > 0 {
-		if _, exists := e.scope[ident]; !exists {
-			e.pos = start + dash
-			ident = ident[:dash]
-		}
-	}
-	if ident == "String" && strings.HasPrefix(e.src[e.pos:], ".raw`") {
-		e.pos += len(".raw")
-		return e.parseTemplate(true)
-	}
-	// 兼容 Math.sin(x) 写法：Math 不是变量时跳过前缀直接读取函数名。
-	if ident == "Math" && e.scope[ident] == nil && e.match(".") {
-		ident = e.readIdent()
-	}
-	switch ident {
-	case "true":
-		return true, nil
-	case "false":
-		return false, nil
-	case "null", "nil":
-		return nil, nil
-	}
-	if e.match("(") {
-		v, err := e.evalWhitelistCall(ident)
-		if err != nil {
-			return nil, err
-		}
-		return e.resolvePath(v)
-	}
-	if v, ok := e.scope[ident]; ok {
-		return e.resolvePath(v)
-	}
-	if v, ok := mathConstants[ident]; ok {
-		return v, nil
-	}
-	e.budget.noteMissing(ident)
-	return e.resolvePath(nil)
-}
-
-func (e *exprParser) parseBracketed(open byte) (any, error) {
-	switch open {
-	case '[':
-		return e.parseArrayLiteral()
-	case '{':
-		return e.parseObjectLiteral()
-	}
-	e.pos++ // skip '('
-	v, err := e.parseTernary()
-	if err != nil {
-		return nil, err
-	}
-	if !e.match(")") {
-		return nil, fmt.Errorf("unclosed '('")
-	}
-	return v, nil
-}
-
 func (e *exprParser) parseArrayLiteral() (any, error) {
 	if err := e.enter(); err != nil {
 		return nil, err
@@ -605,44 +492,120 @@ func (e *exprParser) evalMapCall() (any, error) {
 	return out, nil
 }
 
-// bracketState 报告算式里有没有不在括号和引号内的逗号，以及列表末尾漏写的方括号（points={[[0,0],[1,2]}）。
-func bracketState(expr string) (comma bool, missing string) {
-	var stack []byte
-	quote := byte(0)
-	for i := range len(expr) {
-		switch c := expr[i]; {
-		case quote != 0:
-			if c == quote && expr[i-1] != '\\' {
-				quote = 0
-			}
-		case c == '"' || c == '\'' || c == '`':
-			quote = c
-		case strings.IndexByte("([{", c) >= 0:
-			stack = append(stack, c)
-		case strings.IndexByte(")]}", c) >= 0:
-			stack = stack[:max(0, len(stack)-1)]
-		case c == ',' && len(stack) == 0:
-			return true, ""
-		}
+// parsePower 支持数学写法 x^2 与 x**2，右结合且优先于负号与乘除。
+func (e *exprParser) parsePower() (any, error) {
+	base, err := e.parsePrimary()
+	if err != nil || (!e.match("^") && !e.match("**")) {
+		return base, err
 	}
-	if quote != 0 || strings.Trim(string(stack), "[") != "" {
-		return false, ""
+	exp, err := e.parseUnary()
+	if err != nil {
+		return nil, err
 	}
-	return false, strings.Repeat("]", len(stack))
+	b, err := toFloatWithBudget(base, e.budget)
+	if err != nil {
+		return nil, err
+	}
+	n, err := toFloatWithBudget(exp, e.budget)
+	return math.Pow(b, n), err
 }
 
-// innerQuotes 接着读引号里又用了同种引号的文字，如 label="把旋转"摊平"：高度"；s 与 next 是读到第一个闭引号时的内容和位置。
-func innerQuotes(src, s string, next int, quote byte) (string, int) {
-	mark := string(quote)
-	for next < len(src) && src[next] >= utf8.RuneSelf {
-		more, end, err := scanQuoted(src, next-1, quote)
-		if err != nil || strings.ContainsAny(more, "<>\n") {
-			break
+func (e *exprParser) parsePrimary() (any, error) {
+	if err := e.budget.tick(); err != nil {
+		return nil, err
+	}
+	e.skipWS()
+	if e.pos >= len(e.src) {
+		return nil, fmt.Errorf("unexpected end of expression")
+	}
+	ch := e.src[e.pos]
+	if ch == '(' || ch == '[' || ch == '{' {
+		v, err := e.parseBracketed(ch)
+		if err != nil {
+			return nil, err
 		}
-		s, next = s+mark+more, end
+		return e.resolvePath(v)
 	}
-	if next < len(src) && src[next] == quote && strings.Count(s, mark)%2 == 1 {
-		return s + mark, next + 1
+	if ch == '"' || ch == '\'' {
+		s, next, err := scanQuoted(e.src, e.pos, ch)
+		e.pos = next
+		return s, err
 	}
-	return s, next
+	if ch == '`' {
+		return e.parseTemplate(false)
+	}
+	if ch >= '0' && ch <= '9' {
+		start := e.pos
+		for e.pos < len(e.src) && ((e.src[e.pos] >= '0' && e.src[e.pos] <= '9') || e.src[e.pos] == '.') {
+			e.pos++
+		}
+		return strconv.ParseFloat(e.src[start:e.pos], 64)
+	}
+	return e.parseName()
+}
+
+// parseName 读取以名称开头的一项：变量、函数调用、常量或模板字符串。
+func (e *exprParser) parseName() (any, error) {
+	start := e.pos
+	ident := e.readIdent()
+	if ident == "" {
+		bad, _ := utf8.DecodeRuneInString(e.src[start:])
+		return nil, fmt.Errorf("unexpected char %q", bad)
+	}
+	// 当 total-used 作为整体不在当前作用域时，回退至首个 '-' 前交由 parseAdd 处理减法。
+	if dash := strings.IndexByte(ident, '-'); dash > 0 {
+		if _, exists := e.scope[ident]; !exists {
+			e.pos = start + dash
+			ident = ident[:dash]
+		}
+	}
+	if ident == "String" && strings.HasPrefix(e.src[e.pos:], ".raw`") {
+		e.pos += len(".raw")
+		return e.parseTemplate(true)
+	}
+	// 兼容 Math.sin(x) 写法：Math 不是变量时跳过前缀直接读取函数名。
+	if ident == "Math" && e.scope[ident] == nil && e.match(".") {
+		ident = e.readIdent()
+	}
+	switch ident {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	case "null", "nil":
+		return nil, nil
+	}
+	if e.match("(") {
+		v, err := e.evalWhitelistCall(ident)
+		if err != nil {
+			return nil, err
+		}
+		return e.resolvePath(v)
+	}
+	if v, ok := e.scope[ident]; ok {
+		return e.resolvePath(v)
+	}
+	if v, ok := mathConstants[ident]; ok {
+		return v, nil
+	}
+	e.budget.noteMissing(ident)
+	return e.resolvePath(nil)
+}
+
+func (e *exprParser) parseBracketed(open byte) (any, error) {
+	switch open {
+	case '[':
+		return e.parseArrayLiteral()
+	case '{':
+		return e.parseObjectLiteral()
+	}
+	e.pos++ // skip '('
+	v, err := e.parseTernary()
+	if err != nil {
+		return nil, err
+	}
+	if !e.match(")") {
+		return nil, fmt.Errorf("unclosed '('")
+	}
+	return v, nil
 }

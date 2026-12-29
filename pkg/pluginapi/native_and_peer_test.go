@@ -24,7 +24,7 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 	if !ValidUISlotKind(UISlotStartPaneItem) {
 		t.Fatal("expected UISlotStartPaneItem valid")
 	}
-	if IsMountableViewSlot(UISlotStartPaneItem) || IsMountableViewSlot(UISlotComposerItem) || IsMountableViewSlot(UISlotPageSidebar) {
+	if IsMountableViewSlot(UISlotStartPaneItem) || IsMountableViewSlot(UISlotComposerItem) || IsMountableViewSlot(UISlotPageSidebar) || IsMountableViewSlot(UISlotPageHeader) {
 		t.Fatal("light slots must not be treated as mountable view slots")
 	}
 
@@ -218,12 +218,12 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 			slot: UISlotDecl{Kind: UISlotDocumentViewer, ID: "dv1", Extensions: []string{".md"}},
 		},
 		{
-			name: "external agent_delivery without entry",
-			slot: UISlotDecl{Kind: UISlotAgentDelivery, ID: "ad1"},
-		},
-		{
 			name: "external conversation_card without entry",
 			slot: UISlotDecl{Kind: UISlotConversationCard, ID: "cc1"},
+		},
+		{
+			name: "non-page slot declaring handlesOwnedSessionLinks",
+			slot: UISlotDecl{Kind: UISlotPanel, ID: "p2", Entry: "ui/panel.html", HandlesOwnedSessionLinks: true},
 		},
 	}
 	for _, tc := range badSlotCases {
@@ -461,7 +461,7 @@ func TestCapSessionPeerTypesAndManifestSchema(t *testing.T) {
 		t.Fatalf("manifest-v2.schema.json invalid strict JSON: %v", err)
 	}
 	schemaText := string(schemaBytes)
-	for _, token := range []string{`"sessions.peer"`, `"start_pane_item"`, `"presentation"`, `"html"`, `"tsx"`} {
+	for _, token := range []string{`"sessions.peer"`, `"start_pane_item"`, `"page_header"`, `"presentation"`, `"html"`, `"tsx"`} {
 		if !strings.Contains(schemaText, token) {
 			t.Fatalf("manifest-v2.schema.json missing %s", token)
 		}
@@ -493,7 +493,7 @@ func TestSupportsUISlotPresentationAndTSXMatrix(t *testing.T) {
 		if !SupportsUISlotPresentation(kind, PresentationTSX) {
 			t.Fatalf("expected SupportsUISlotPresentation(%s, tsx) == true", kind)
 		}
-		if kind == UISlotModal || kind == UISlotPageSidebar {
+		if kind == UISlotModal || kind == UISlotPageSidebar || kind == UISlotPageHeader {
 			if SupportsUISlotPresentation(kind, PresentationHTML) {
 				t.Fatalf("%s must not support explicit html presentation", kind)
 			}
@@ -517,7 +517,7 @@ func TestSupportsUISlotPresentationAndTSXMatrix(t *testing.T) {
 			slots[0].Tools = []string{"demo_tool"}
 		case UISlotCodeBlock:
 			slots[0].Languages = []string{"mermaid"}
-		case UISlotPageSidebar:
+		case UISlotPageSidebar, UISlotPageHeader:
 			slots[0].PageID = "host-page"
 			slots = append([]UISlotDecl{{Kind: UISlotPage, ID: "host-page", Title: "Page", Presentation: PresentationTSX, Entry: "ui/Slot.tsx"}}, slots...)
 		}

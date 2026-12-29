@@ -19,7 +19,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/protocol"
+
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	"plume/internal/app/desktop/bridge/web/pagekit"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -178,13 +180,14 @@ type PageCreateRequest struct {
 	OnBeforeLoad     func(pg *mygo.Page) error
 }
 
-// BrowserPageCreateRequest 描述内置浏览器标签页的创建参数（携带五元组绑定与策略上下文）。
+// BrowserPageCreateRequest 描述内置浏览器标签页的创建参数（携带五元组绑定、策略上下文与可选休眠会话快照）。
 type BrowserPageCreateRequest struct {
-	Binding    PageBinding
-	Target     ResolvedTarget
-	PolicyOpts PolicyOptions
-	Factory    WebViewFactory
-	FromAgent  bool
+	Binding      PageBinding
+	Target       ResolvedTarget
+	PolicyOpts   PolicyOptions
+	Factory      WebViewFactory
+	FromAgent    bool
+	SessionState []byte
 }
 
 // PageDriver 抽象底层 WebView 页面与浏览器会话创建驱动，允许生产 MyGo 驱动与无头测试夹具互换。
@@ -585,3 +588,28 @@ func (m *BrowserManager) invalidateSurfaceMountSeq(lease Lease, surfaceID string
 		m.notifyChange()
 	}
 }
+
+// newPreviewWebView 按用途创建网页：检查用的放进看不见的窗口，正文中的把滚轮交给对话。
+// 网页背后是窗口底色或系统材质，不是正文，因此底色一律铺成与正文相同的实色，不用透明网页。
+func (d *MyGoDriver) newPreviewWebView(req PageCreateRequest) (CheckWindow, error) {
+	opts := mygo.WebViewOptions{
+		BackgroundColor: d.pageColor(), ScrollToContainer: req.Inline,
+		Page: mygo.PageOptions{
+			Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true,
+		},
+	}
+	if req.IsCheck && d.svc != nil && d.svc.opts.NewCheckWebView != nil {
+		return d.svc.opts.NewCheckWebView(opts, pagekit.CheckWidth, pagekit.CheckHeight)
+	}
+	factory := req.Factory
+	if factory == nil && d.svc != nil {
+		factory = d.svc.opts.DefaultNewWebView
+	}
+	if factory == nil {
+		return CheckWindow{}, nil
+	}
+	wv, err := factory(opts)
+	return CheckWindow{WebView: wv}, err
+}
+
+func (d *MyGoDriver) pageColor() string { return d.svc.pageTheme().Page }

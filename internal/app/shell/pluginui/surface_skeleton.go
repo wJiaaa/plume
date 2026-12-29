@@ -4,6 +4,8 @@ package pluginui
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -14,10 +16,19 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/tsxhost"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
+)
+
+const (
+	// EventHostToolCardUpdated 重导出外部 TSX tool_card 通用上下文更新宿主事件名。
+	EventHostToolCardUpdated = tsxhost.EventHostToolCardUpdated
+	// EventHostSessionDeleted 重导出会话删除时向归属外部 TSX tool_card 推送的通用宿主事件名。
+	EventHostSessionDeleted = tsxhost.EventHostSessionDeleted
 )
 
 const (
@@ -326,20 +337,10 @@ func (m *Manager) IsNativeSlotUsable(surfaceID, generation string) bool {
 }
 
 func (a *ExternalUIAdapter) declarativeNativeSettingsSlots(pluginID string) []ExternalSlotEntry {
-	if a == nil || a.cfg.Manager == nil {
+	if a == nil {
 		return nil
 	}
-	nativeSlots := a.slotsByKind(pluginapi.UISlotNativeSettings, pluginID)
-	if len(nativeSlots) == 0 {
-		return nil
-	}
-	out := make([]ExternalSlotEntry, 0, len(nativeSlots))
-	for _, e := range nativeSlots {
-		if _, ok := a.cfg.Manager.LookupNativeView(e); !ok {
-			out = append(out, e)
-		}
-	}
-	return out
+	return a.slotsByKind(pluginapi.UISlotNativeSettings, pluginID)
 }
 
 func (a *ExternalUIAdapter) renderNativeSettingsSkeleton(pluginID string, nativeSlots []ExternalSlotEntry) {
@@ -350,7 +351,7 @@ func (a *ExternalUIAdapter) renderNativeSettingsSkeleton(pluginID string, native
 	ver := ui.NewSignal(mgr.UIVersion())
 	lastResetVer := mgr.nativeMountResetVersion()
 	ui.OnCleanup(mgr.watchUI(ui.Current(), func() {
-		// 因为授权切换或插件重启会经 ClearNativeMounts 清理旧代际挂载记录，
+		// 因为授权切换或插件重启会经 ClearStoppedInstanceMounts 清理旧代际挂载记录，
 		// 所以在配置区保持展开时监听 nativeMountResetVersion 变化，并按实时目录幂等补发 MountUI。
 		if nextResetVer := mgr.nativeMountResetVersion(); nextResetVer != lastResetVer {
 			lastResetVer = nextResetVer
@@ -367,7 +368,7 @@ func (a *ExternalUIAdapter) renderNativeSettingsSkeleton(pluginID string, native
 		} else {
 			docs = a.cfg.Surfaces.SurfacesForSlot(uischema.SlotNativeSettings)
 		}
-		if len(a.filterDeclarativeSurfaces(pluginapi.UISlotNativeSettings, docs)) > 0 {
+		if len(docs) > 0 {
 			return false
 		}
 		for _, e := range a.declarativeNativeSettingsSlots(pluginID) {
@@ -511,4 +512,129 @@ func renderHTMLSurfaceFallback(
 			Subtitle: func() string { return sub },
 		})
 	})
+}
+
+func indexPageBoundSlots(cache *slotCatalogCache, kind pluginapi.UISlotKind, list []ExternalSlotEntry) {
+	if kind == pluginapi.UISlotPageHeader {
+		for _, e := range list {
+			if e.Slot.PageID != "" && e.Slot.Presentation == pluginapi.PresentationTSX {
+				pageKey := externalSlotKey(e.PluginID, e.Slot.PageID)
+				if _, exists := cache.pageHeaderByPageID[pageKey]; !exists {
+					cache.pageHeaderByPageID[pageKey] = e
+				}
+			}
+		}
+		return
+	}
+	for _, e := range list {
+		if e.Slot.PageID != "" {
+			pageKey := externalSlotKey(e.PluginID, e.Slot.PageID)
+			if _, exists := cache.pageSidebarByPageID[pageKey]; !exists {
+				cache.pageSidebarByPageID[pageKey] = e
+			}
+		}
+	}
+}
+
+func pageIDForTSXSlot(e ExternalSlotEntry, sid string) string {
+	switch e.Slot.Kind {
+	case pluginapi.UISlotPage:
+		return strings.TrimSpace(sid)
+	case pluginapi.UISlotPageHeader, pluginapi.UISlotPageSidebar:
+		if pid := strings.TrimSpace(e.Slot.PageID); pid != "" {
+			return externalSlotKey(e.PluginID, pid)
+		}
+	}
+	return ""
+}
+
+func (a *ExternalUIAdapter) findPageHeaderSlot(pageID string) (ExternalSlotEntry, bool) {
+	if a == nil || !strings.HasPrefix(pageID, externalSlotPrefix) {
+		return ExternalSlotEntry{}, false
+	}
+	snap := a.catalogSnapshot()
+	if snap == nil {
+		return ExternalSlotEntry{}, false
+	}
+	e, ok := snap.pageHeaderByPageID[pageID]
+	return e, ok
+}
+
+// HasTSXRailPageHeader 报告目标外部插件独立页是否声明了 TSX page_header 顶行页头槽位。
+func (a *ExternalUIAdapter) HasTSXRailPageHeader(pageID string) bool {
+	e, ok := a.findPageHeaderSlot(strings.TrimSpace(pageID))
+	return ok && e.Slot.Presentation == pluginapi.PresentationTSX
+}
+
+// BuildTSXRailPageHeader 在主窗口 40px 顶行内挂载目标外部独立页的 TSX page_header 槽位。
+func (a *ExternalUIAdapter) BuildTSXRailPageHeader(pageID string) bool {
+	if a == nil {
+		return false
+	}
+	e, ok := a.findPageHeaderSlot(strings.TrimSpace(pageID))
+	if !ok || e.Slot.Presentation != pluginapi.PresentationTSX {
+		return false
+	}
+	sid := externalSlotKey(e.PluginID, e.Slot.ID)
+	sessionID := ""
+	if a.cfg.Manager != nil {
+		sessionID = a.cfg.Manager.CurrentSessionID()
+	}
+	return a.mountTSXSlot(e, sid, uischema.SlotPageHeader, sessionID, a.resolveWindowID("", false), false, nil, true)
+}
+
+// DispatchTSXToolCardUpdate 向指定已挂载或冷挂载在途的外部 TSX UISlotToolCard 表面原位推送最新工具卡上下文。
+func (m *Manager) DispatchTSXToolCardUpdate(surfaceID string, raw json.RawMessage) (handled, pushed bool) {
+	if m == nil {
+		return false, false
+	}
+	if h := m.tsxHooks.Load(); h != nil && h.updateToolCard != nil {
+		return h.updateToolCard(surfaceID, raw)
+	}
+	return false, false
+}
+
+// DispatchHostEventToSessionSlot 向指定槽位类型与归属会话的活跃外部 TSX 表面推送通用宿主事件（如 host.session.deleted）。
+func (m *Manager) DispatchHostEventToSessionSlot(slot pluginapi.UISlotKind, sessionID, event string, payload json.RawMessage) int {
+	if m == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(event) == "" {
+		return 0
+	}
+	return m.dispatchTSXHostEvent(slot, "", sessionID, event, payload)
+}
+
+func (m *Manager) dispatchTSXHostEvent(slot pluginapi.UISlotKind, pluginID, sessionID, event string, payload json.RawMessage) int {
+	if m == nil {
+		return 0
+	}
+	if h := m.tsxHooks.Load(); h != nil && h.dispatchHostEvent != nil {
+		return h.dispatchHostEvent(slot, pluginID, sessionID, event, payload)
+	}
+	return 0
+}
+
+// IsLiveToolCard 报告目标工具调用卡片是否由支持原位事件推送的外部 TSX UISlotToolCard 承接。
+func (a *ExternalUIAdapter) IsLiveToolCard(req stateplugins.ToolCardReq) bool {
+	e, ok := a.matchToolCard(req.ToolName)
+	return ok && e.Slot.Presentation == pluginapi.PresentationTSX && pluginapi.SupportsUISlotPresentation(e.Slot.Kind, pluginapi.PresentationTSX)
+}
+
+// SyncToolCard 将最新 ToolCardReq 上下文原位推送至已挂载或冷挂载在途的外部 TSX UISlotToolCard 表面（零重建）。
+func (a *ExternalUIAdapter) SyncToolCard(req stateplugins.ToolCardReq) bool {
+	e, ok := a.matchToolCard(req.ToolName)
+	if !ok || e.Slot.Presentation != pluginapi.PresentationTSX {
+		return false
+	}
+	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), firstNonEmptyStr(req.CallID, req.SessionID, "card"))
+	initCtx := buildToolCardContext(req)
+	if a.cfg.Manager != nil {
+		handled, _ := a.cfg.Manager.DispatchTSXToolCardUpdate(sid, initCtx)
+		if handled {
+			return true
+		}
+	}
+	if a.tsxHost != nil {
+		handled, _ := a.tsxHost.UpdateToolCardContext(sid, initCtx)
+		return handled
+	}
+	return false
 }

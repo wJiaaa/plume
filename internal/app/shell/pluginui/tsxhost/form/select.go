@@ -27,6 +27,7 @@ type plumeSelectProps struct {
 	FillWidth   bool    `json:"fillWidth,omitempty"`
 	Monospace   bool    `json:"monospace,omitempty"`
 	Disabled    bool    `json:"disabled,omitempty"`
+	DimDisabled bool    `json:"dimDisabled,omitempty"`
 }
 
 type plumeSelectOption struct {
@@ -90,6 +91,7 @@ func mountPlumeSelect(p tsx.Props, h Hooks) {
 	height := float32(p.Float("height", 0))
 	fillWidth := p.Bool("fillWidth", false)
 	mono := p.Bool("monospace", false)
+	dimDisabled := p.Bool("dimDisabled", true)
 	onChange := p.Callback("onChange")
 
 	parsedOpts := ui.NewMemoFunc(func() []plumeSelectOption {
@@ -150,7 +152,7 @@ func mountPlumeSelect(p tsx.Props, h Hooks) {
 				FillWidth:   fillWidth,
 				Height:      height,
 				Monospace:   mono,
-				Disabled:    st.disabled,
+				Disabled:    st.disabled && dimDisabled,
 			},
 			MenuWidth: menuWidth,
 			MinWidth:  minWidth,
@@ -182,6 +184,9 @@ func mountPlumeSelect(p tsx.Props, h Hooks) {
 				return out
 			},
 		})
+		if !dimDisabled {
+			el.Disabled(st.disabled).DimDisabled(false)
+		}
 		p.ApplyStyle(el)
 	})
 }

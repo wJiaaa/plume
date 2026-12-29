@@ -23,7 +23,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
 	corewf "plume/internal/core/agent/workflow"
@@ -438,6 +438,7 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		subDir := t.TempDir()
 		h.app.ReplaceSessionList([]session.Summary{{ID: "s-sub-t4", Title: "Sub Chat", CWD: subDir, UpdatedAt: time.Now().UnixMilli()}})
 		h.app.CommitActiveSession("s-sub-t4")
+		h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-sub-t4"})
 		attachTestSessionView(&h.app.App, "s-sub-t4", &state.SessionView{Id: "s-sub-t4"})
 		h.app.AgentRuntime.SidebarNav.SwitchTo(stateext.PageChats)
 		h.app.SyncStageNav()
@@ -446,10 +447,12 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		sb.BumpShortcuts()
 		sb.BumpSessions()
 		h.settle()
-		panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
+		zhSubEmpty := locales.In("zh-Hans").SubagentsEmptyTitle()
+		enSubEmpty := locales.In("en").SubagentsEmptyTitle()
+		panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelSubagents)
 		h.applyUntil("子智能体面板中文文案渲染就绪", func() bool {
 			h.tester.Advance(16 * time.Millisecond)
-			return h.tester.HasText("暂无子智能体任务")
+			return h.tester.HasText(zhSubEmpty)
 		})
 		assertT4HasAnyTextOrLabel(t, "子智能体面板-中文", h.tester, "子智能体")
 
@@ -457,15 +460,15 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		pluginRT.SetLocale("en")
 		h.applyUntil("子智能体面板英文文案渲染就绪", func() bool {
 			h.tester.Advance(16 * time.Millisecond)
-			return h.tester.HasText("No subagent tasks yet")
+			return h.tester.HasText(enSubEmpty)
 		})
-		assertT4HasAnyTextOrLabel(t, "子智能体面板-英文", h.tester, "No subagent tasks yet")
+		assertT4HasAnyTextOrLabel(t, "子智能体面板-英文", h.tester, enSubEmpty)
 
 		h.tester.SetLocale("zh-Hans")
 		pluginRT.SetLocale("zh-Hans")
 		h.applyUntil("子智能体面板切回中文文案渲染就绪", func() bool {
 			h.tester.Advance(16 * time.Millisecond)
-			return h.tester.HasText("暂无子智能体任务")
+			return h.tester.HasText(zhSubEmpty)
 		})
 		assertT4HasAnyTextOrLabel(t, "子智能体面板-回中文", h.tester, "子智能体")
 		if h.viewRuns != rootBefore {

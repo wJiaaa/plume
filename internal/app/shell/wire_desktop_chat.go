@@ -15,7 +15,12 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/tools/sidechatcards"
+	"plume/internal/app/chat/tools/spawncards"
+	"plume/internal/app/chat/tools/subagentcards"
+	"plume/internal/app/chat/tools/webcards"
 	chattranscript "plume/internal/app/chat/transcript"
+	deskweb "plume/internal/app/desktop/bridge/web"
 	deskmedia "plume/internal/app/desktop/media"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
@@ -26,13 +31,18 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/pluginops/actions"
+	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
+	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/webpage"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/approval"
@@ -71,9 +81,10 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.markdown = chatmd.Host{
 		FileLink: &a.chat.filelink, IsPluginEnabled: a.actions.IsPluginEnabled,
-		MatchCodeBlock:    func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.MatchCodeBlock(req) },
-		BuildCodeBlock:    func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.BuildCodeBlock(req) },
-		DismissChoiceCard: bind2(s, turnhost.DismissChoiceCard),
+		HandlesOwnedSessionLinks: func(owner string) bool { return a.extUI != nil && a.extUI.HandlesOwnedSessionLinks(owner) },
+		MatchCodeBlock:           func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.MatchCodeBlock(req) },
+		BuildCodeBlock:           func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.BuildCodeBlock(req) },
+		DismissChoiceCard:        bind2(s, turnhost.DismissChoiceCard),
 		OpenBlockInPanel: func(sid, blockID, title string, build func()) {
 			panelpreview.OpenBlockPreview(s, &a.panels.preview, sid, blockID, title, build)
 		},
@@ -88,8 +99,14 @@ func (a *app) wireChatHosts() {
 		OpenSingleMarkdownImageLightbox:   bind3(s, deskoverlays.OpenSingleMarkdownImageLightbox),
 		OpenMediaRef:                      a.actions.OpenAuthorizedMediaLightbox,
 		OpenSession:                       a.sessions.OpenSession,
-		OpenSplitSession:                  func(sid string) bool { return a.stage != nil && a.stage.OpenSplit(sid) },
-		OpenURL:                           a.actions.OpenURL, RecordNativeUIDiagnostic: s.RecordNativeUIDiagnostic,
+		OpenSplitSession: func(sid string) bool {
+			if a.stage != nil && a.stage.OpenSplit(sid) {
+				a.recordSessionCardViewed(sid)
+				return true
+			}
+			return false
+		},
+		OpenURL: a.actions.OpenURL, RecordNativeUIDiagnostic: s.RecordNativeUIDiagnostic,
 		RunCommandInTerminal: bind1H(s, &a.panels.terminal, panelterminal.RunCommandInTerminal),
 		SaveNativeUIState:    bind3(s, turnhost.SaveNativeUIState),
 		SendChoiceCardMessage: func(sid, cardKey, text string, reply workflow.OutcomeReply) {
@@ -132,46 +149,14 @@ func (a *app) wireChatHosts() {
 		},
 		ResolvePlanApproval: resolvePlanApproval, RetryTurnFromTodo: s.RequestRetryConfirmation,
 		StopCurrent: a.turns.StopCurrent, StopSession: a.turns.StopSession,
-		MatchToolCard:    func(req stateplugins.ToolCardReq) bool { return a.extUI.MatchToolCard(req) },
-		BuildToolCard:    func(req stateplugins.ToolCardReq) { a.extUI.BuildToolCard(req) },
-		MatchDeliveryRow: func(req stateplugins.DeliveryRowReq) bool { return a.extUI.MatchDeliveryRow(req) },
-		BuildDeliveryRow: func(req stateplugins.DeliveryRowReq) { a.extUI.BuildDeliveryRow(req) },
+		MatchToolCard:    a.matchChatToolCard,
+		BuildToolCard:    a.buildChatToolCard,
+		IsLiveToolCard:   a.isLiveChatToolCard,
+		SyncToolCard:     a.syncLiveChatToolCard,
+		MatchDeliveryRow: a.matchChatDeliveryRow,
+		BuildDeliveryRow: a.buildChatDeliveryRow,
 	}
-	a.chat.tools = chattools.Host{
-		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),
-		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.watchAnyOverlayOpen,
-		HasModalBackdropOpen: a.watchModalBackdropOpen, OpenBrowserPanel: a.web.OpenBrowserPanel,
-		OpenFilePreview: a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
-		OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },
-		OpenURL:                 a.actions.OpenURL,
-		PanelFocusWithin:        func() bool { return panelframe.PanelFocusWithin(&a.panels.frame) },
-		RefreshProjectConfigFor: bind1H(s, &a.sidebar.projects, sidebarproj.RefreshProjectConfigFor),
-		SetSessionPermission: func(sid string, choice agent.PermissionMode) {
-			sessionops.SetSessionPermissionAsync(s, sid, choice, func(targetSID string, _ bool) {
-				if targetSID != "" {
-					a.turns.ApplySessionPermissionChange(targetSID)
-					a.collab.RejudgeSessionOnUI(targetSID)
-				}
-			})
-		},
-		SetDefaultPermission: a.setDefaultPermission,
-		ResolveElicitation:   bind2HR(s, &a.turnHost, turnhost.ResolveElicitation),
-		ResolveAskUser:       bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
-		ResolvePlanApproval:  resolvePlanApproval, SessionActions: a.sessions,
-		MatchRequestCard: func(req stateplugins.RequestCardReq) bool {
-			if a.isProtectedPendingRequest(req.RequestID) {
-				return false
-			}
-			return a.extUI.MatchRequestCard(req)
-		},
-		BuildRequestCard: func(req stateplugins.RequestCardReq) bool {
-			if a.isProtectedPendingRequest(req.RequestID) {
-				return false
-			}
-			return a.extUI.BuildRequestCard(req)
-		},
-		CleanupRequestCard: func(id string) { a.extUI.CleanupRequestCard(id) },
-	}
+	a.chat.tools = a.buildChatToolsHost()
 	a.chat.running = chatrun.Host{
 		HasWelcomeLine:     func() bool { return a.extUI.HasWelcomeLine() },
 		CurrentWelcomeLine: func(locale string) (string, bool) { return a.extUI.CurrentWelcomeLine(locale) },
@@ -182,7 +167,19 @@ func (a *app) wireChatHosts() {
 	a.chat.transcript = chattranscript.Host{
 		FocusPane: a.sessions.FocusPane, Composer: &a.chat.composer, Markdown: &a.chat.markdown,
 		Running: &a.chat.running, Tools: &a.chat.tools, Cards: &a.chat.cards,
-		AddQuote:                a.sessions.AddQuote,
+		AddQuote: a.sessions.AddQuote,
+		CanAskInSideChat: func(sessionID string) bool {
+			if !a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) || a.collabSideChat == nil {
+				return false
+			}
+			if sid := strings.TrimSpace(sessionID); sid != "" {
+				if sum, ok := a.FindSession(sid); ok && sum.IsChild() {
+					return false
+				}
+			}
+			return true
+		},
+		AskInSideChat:           a.askInSideChatFromSelection,
 		ExportSessionDiagnostic: a.sessions.ExportSessionDiagnostic,
 		BuildBackdropLayer:      bind1H(s, &a.appearanceHost, appearancehost.BuildBackdropLayer),
 		SyncSessionWindowDraft:  bind1(s, deskwin.SyncSessionWindowDraftByID),
@@ -215,10 +212,61 @@ func (a *app) wireChatHosts() {
 			})
 		},
 		TaskProjection:  a.collab.TaskProjection(),
-		SelectedTaskID:  a.collab.SelectedSubagentTaskID,
+		SelectedTaskID:  a.collab.TaskProjection().SelectedTaskID,
 		OnOpenTask:      a.collab.OpenSubagentTask,
 		OnStopTask:      a.collab.StopSubagentTask,
 		PluginSlotsHost: a.chatTranscriptPluginSlots(),
+	}
+}
+
+func (a *app) buildChatToolsHost() chattools.Host {
+	s := &a.App
+	resolvePlanApproval := bind2H(s, &a.turnHost, turnhost.ResolvePlanApproval)
+	return chattools.Host{
+		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),
+		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.watchAnyOverlayOpen,
+		HasModalBackdropOpen: a.watchModalBackdropOpen,
+		OpenBrowserPanel:     a.openChatBrowserPanel,
+		OpenFilePreview:      a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
+		OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },
+		OpenURL:                 a.actions.OpenURL,
+		PanelFocusWithin:        func() bool { return panelframe.PanelFocusWithin(&a.panels.frame) },
+		RefreshProjectConfigFor: bind1H(s, &a.sidebar.projects, sidebarproj.RefreshProjectConfigFor),
+		SetSessionPermission: func(sid string, choice agent.PermissionMode) {
+			sessionops.SetSessionPermissionAsync(s, sid, choice, func(targetSID string, _ bool) {
+				if targetSID != "" {
+					a.turns.ApplySessionPermissionChange(targetSID)
+					a.collab.RejudgeSessionOnUI(targetSID)
+				}
+			})
+		},
+		SetDefaultPermission: a.setDefaultPermission,
+		ResolveElicitation:   bind2HR(s, &a.turnHost, turnhost.ResolveElicitation),
+		ResolveAskUser:       bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
+		ResolvePlanApproval:  resolvePlanApproval, SessionActions: a.sessions,
+		MatchRequestCard: func(req stateplugins.RequestCardReq) bool {
+			if a.isProtectedPendingRequest(req.RequestID) {
+				return false
+			}
+			if spawncards.MatchOfferCard(req, a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID)) {
+				return true
+			}
+			return a.extUI.MatchRequestCard(req)
+		},
+		BuildRequestCard: func(req stateplugins.RequestCardReq) bool {
+			if a.isProtectedPendingRequest(req.RequestID) {
+				return false
+			}
+			if spawncards.MatchOfferCard(req, a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID)) {
+				spawncards.BuildOffer(spawncards.OfferCardSpec{
+					RequestCardReq: req,
+					Coordinator:    a.spawnOfferCoord,
+				}, a.buildSpawnCardHost())
+				return true
+			}
+			return a.extUI.BuildRequestCard(req)
+		},
+		CleanupRequestCard: func(id string) { a.extUI.CleanupRequestCard(id) },
 	}
 }
 
@@ -306,10 +354,169 @@ func (a *app) setDefaultPermission(mode agent.PermissionMode) {
 }
 
 func (a *app) onActiveSessionChanged(sessionID string) {
+	a.recordSessionCardViewed(sessionID)
 	if a.collab != nil {
 		a.collab.SyncAwaitingForSession(sessionID)
 	}
 	if a.pluginUIMgr != nil {
 		a.pluginUIMgr.NotifySessionChanged(sessionID)
+	}
+}
+
+func (a *app) convertDeskPreviewSnapshot(snap deskweb.PreviewSnapshot, fallbackSID string) webpage.Snapshot {
+	out := webpage.Snapshot{
+		ID: snap.ID, SessionID: cmp.Or(snap.SessionID, fallbackSID), Title: snap.Title,
+		SourceKind: string(snap.SourceKind), Height: snap.Height, Published: snap.Published,
+	}
+	if a.webPanelCtrl != nil {
+		if svc := a.webPanelCtrl.Service(); svc != nil {
+			out.InPanel = svc.PreviewHost().IsMovedToPanel(snap.ID)
+			out.Height = cmp.Or(svc.PreviewHost().PageHeight(snap.ID), snap.Height)
+		}
+	}
+	return out
+}
+
+func (a *app) matchChatToolCard(req stateplugins.ToolCardReq) bool {
+	return a.isBuiltinNativeToolCard(req) || (a.extUI != nil && a.extUI.MatchToolCard(req))
+}
+
+func (a *app) buildChatToolCard(req stateplugins.ToolCardReq) {
+	if chattools.MatchPreviewToolCard(req, a.webTools != nil && a.webTools.PreviewEnabled()) {
+		chattools.BuildPreviewToolCard(req, a.buildWebPreviewCardHost(req))
+		return
+	}
+	if spawncards.MatchToolCard(req, a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID)) {
+		spawncards.BuildToolCard(spawncards.ToolCardSpec{ToolCardReq: req}, a.buildSpawnCardHost())
+		return
+	}
+	if a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) && sidechatcards.MatchToolCard(req) {
+		sidechatcards.BuildCard(sidechatcards.CardSpec{ToolCardReq: req}, a.buildSideChatCardHost())
+		return
+	}
+	if a.isNativeCollabModuleEnabled(subagent.ModuleID) && collabdata.MatchesTaskCardTool(req.ToolName) {
+		subagentcards.BuildTaskCard(subagentcards.CardSpec{ToolCardReq: req}, a.buildSubagentCardHost())
+		return
+	}
+	if a.extUI != nil {
+		a.extUI.BuildToolCard(req)
+	}
+}
+
+func (a *app) isBuiltinNativeToolCard(req stateplugins.ToolCardReq) bool {
+	if chattools.MatchPreviewToolCard(req, a.webTools != nil && a.webTools.PreviewEnabled()) {
+		return true
+	}
+	if spawncards.MatchToolCard(req, a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID)) {
+		return true
+	}
+	if a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) && sidechatcards.MatchToolCard(req) {
+		return true
+	}
+	return a.isNativeCollabModuleEnabled(subagent.ModuleID) && collabdata.MatchesTaskCardTool(req.ToolName)
+}
+
+func (a *app) isLiveChatToolCard(req stateplugins.ToolCardReq) bool {
+	return !a.isBuiltinNativeToolCard(req) && a.extUI != nil && a.extUI.IsLiveToolCard(req)
+}
+
+func (a *app) syncLiveChatToolCard(req stateplugins.ToolCardReq) bool {
+	return !a.isBuiltinNativeToolCard(req) && a.extUI != nil && a.extUI.SyncToolCard(req)
+}
+
+func toSubagentDeliverySpec(req stateplugins.DeliveryRowReq) subagentcards.DeliverySpec {
+	return subagentcards.DeliverySpec{
+		DeliveryRowSnapshot: collabdata.DeliveryRowSnapshot{
+			SessionID:     req.SessionID,
+			DeliveryKind:  req.DeliveryKind,
+			SourceSession: req.SourceSession,
+			ToolCallID:    req.ToolCallID,
+			Status:        req.Status,
+			Summary:       req.Summary,
+			Body:          req.Body,
+		},
+		PaneID:     req.PaneID,
+		MessageSeq: req.MessageSeq,
+		Details:    req.Details,
+		Width:      req.Width,
+	}
+}
+
+func (a *app) matchChatDeliveryRow(req stateplugins.DeliveryRowReq) bool {
+	return a.isNativeCollabModuleEnabled(subagent.ModuleID) &&
+		subagentcards.ParseDeliveryRowSnapshot(toSubagentDeliverySpec(req)).IsSubagentDelivery()
+}
+
+func (a *app) buildChatDeliveryRow(req stateplugins.DeliveryRowReq) {
+	spec := toSubagentDeliverySpec(req)
+	if a.isNativeCollabModuleEnabled(subagent.ModuleID) &&
+		subagentcards.ParseDeliveryRowSnapshot(spec).IsSubagentDelivery() {
+		subagentcards.BuildDeliveryRow(spec, a.buildSubagentCardHost())
+	}
+}
+
+func (a *app) openChatBrowserPanel(sid string) {
+	if a.webPanelCtrl != nil {
+		a.webPanelCtrl.OpenBrowserPanel(sid)
+	}
+}
+
+func (a *app) buildWebPreviewCardHost(req stateplugins.ToolCardReq) webcards.Host {
+	ctrl := a.webPanelCtrl
+	if ctrl == nil {
+		return webcards.Host{}
+	}
+	surfaceKey := "webpreview-card:" + cmp.Or(strings.TrimSpace(req.PaneID), "main") + ":" + strings.TrimSpace(req.CallID)
+	return webcards.Host{
+		GetSnapshot: func(sessionID, snapshotID string) (webcards.Snapshot, bool) {
+			snap, ok := ctrl.PreviewGet(snapshotID)
+			out := a.convertDeskPreviewSnapshot(snap, sessionID)
+			// 侧栏标签一打开就算移过去了，不等它在后台把网页开好，否则对话会把网页抢回来。
+			out.InPanel = out.InPanel || a.panels.webpreview.TabShowing(snapshotID) > 0
+			return out, ok
+		},
+		WatchLocal: ctrl.WatchPreview,
+		WatchTheme: ctrl.WatchPageTheme,
+		BuildViewport: func(snapshotID string) {
+			ctrl.BuildPreviewViewport(surfaceKey, snapshotID, 0, req.Popout)
+		},
+		WebViewAvailable: func() bool { return a.ensureWebService() != nil },
+		IsLive:           ctrl.PreviewHasLiveHandle,
+		IsHovered:        ctrl.PreviewHovered,
+		Poster:           ctrl.PreviewPosterBitmap,
+		MarkGesture:      ctrl.PreviewMarkUserGesture,
+		SyncMount: func(info webcards.MountInfo) {
+			ctrl.SyncSurfaceMount(surfaceKey, 0, 1, info.WindowID, info.Popout, req.NewWebView, false)
+		},
+		Activate: func(sessionID, snapshotID string, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				return ctrl.PreviewActivateInChat(ctx, sessionID, surfaceKey, snapshotID)
+			}, done)
+		},
+		// 先打开侧栏标签，由它在自己的窗口里打开网页；对话这边等网页真的移过去才收起。
+		MoveToPanel: func(sessionID, snapshotID string, done func(error)) {
+			a.openNativeWebPreviewPanel(sessionID, snapshotID)
+			done(nil)
+		},
+		ReturnToChat: func(_, snapshotID string, done func(error)) {
+			if tabID := a.panels.webpreview.TabShowing(snapshotID); tabID > 0 && a.panelCtrl != nil {
+				a.panelCtrl.Close(tabID, true)
+			}
+			ctrl.RunPageAction(func(context.Context) error {
+				ctrl.PreviewReturnFromPanel(snapshotID)
+				return nil
+			}, done)
+		},
+		Reload: func(sessionID, snapshotID string, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				return ctrl.PreviewReload(ctx, sessionID, surfaceKey, snapshotID)
+			}, done)
+		},
+		CopyPicture: func(_, snapshotID string, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				_, err := ctrl.PreviewCaptureFullPage(ctx, snapshotID, true)
+				return err
+			}, done)
+		},
 	}
 }

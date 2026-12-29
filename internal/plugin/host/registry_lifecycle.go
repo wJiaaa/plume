@@ -425,32 +425,41 @@ func (h *Host) applyToolsSync(pluginID string, inst *runningInstance, tools []pl
 	if h == nil || h.closed.Load() || inst == nil {
 		return
 	}
+	deny := func() {
+		h.deniedCaps.Add(1)
+		h.reportDiagnostic("tools.sync", pluginID, pluginapi.NewError(pluginapi.CodePermissionDenied, "tools.sync requires instance and current manifest grants"))
+	}
+	if !hasCapabilityGrant(inst.manifest.Capabilities, pluginapi.CapToolsSync) {
+		deny()
+		return
+	}
 	cloned := cloneToolDefs(tools)
-	instanceGen := inst.instanceGen
 	var syncSeq uint64
-	updated := false
+	var revoked bool
 
 	h.mu.Lock()
-	if !h.closed.Load() {
-		if ep := h.externals[pluginID]; ep != nil {
-			ep.mu.Lock()
-			if ep.activeInst == inst && !ep.userDisabled && !ep.waitingDeps {
-				ep.dynamicTools = cloned
-				ep.hasDynamicTools = true
-				ep.tools, ep.toolAliases = buildToolMaps(cloned)
-				ep.toolsSyncSeq++
-				syncSeq = ep.toolsSyncSeq
-				updated = true
-			}
-			ep.mu.Unlock()
+	if ep := h.externals[pluginID]; ep != nil && !h.closed.Load() {
+		ep.mu.Lock()
+		// 热更新可能已撤销旧实例的授权，提交时必须在目录锁内复核当前清单。
+		revoked = ep.current == nil || !hasCapabilityGrant(ep.current.Manifest.Capabilities, pluginapi.CapToolsSync)
+		if !revoked && ep.activeInst == inst && !ep.userDisabled && !ep.waitingDeps {
+			ep.dynamicTools = cloned
+			ep.hasDynamicTools = true
+			ep.tools, ep.toolAliases = buildToolMaps(cloned)
+			ep.toolsSyncSeq++
+			syncSeq = ep.toolsSyncSeq
 		}
-		if updated {
+		ep.mu.Unlock()
+		if syncSeq != 0 {
 			h.rebuildCatalogLocked()
 		}
 	}
 	h.mu.Unlock()
 
-	if !updated {
+	if revoked {
+		deny()
+	}
+	if syncSeq == 0 {
 		return
 	}
 	// 先完成带代际与单调序号校验的 Agent 工具桥接同步，再对外发布目录变化，避免目录回调观测到新 ToolCount 但工具注册表滞后。
@@ -458,7 +467,7 @@ func (h *Host) applyToolsSync(pluginID string, inst *runningInstance, tools []pl
 	cb := h.onToolsSync
 	h.cbMu.RUnlock()
 	if cb != nil {
-		cb(pluginID, instanceGen, syncSeq, cloneToolDefs(cloned))
+		cb(pluginID, inst.instanceGen, syncSeq, cloneToolDefs(cloned))
 	}
 	h.notifyCatalogChanged()
 }

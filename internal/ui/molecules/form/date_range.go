@@ -21,8 +21,8 @@ type DateRangeSpec struct {
 	Key        string
 	Start      *ui.Signal[string]
 	End        *ui.Signal[string]
-	StartLabel string
-	EndLabel   string
+	StartLabel func() string    // 可选起始日期标签读取器（nil 或空串时回落默认英文占位标签）
+	EndLabel   func() string    // 可选结束日期标签读取器（nil 或空串时回落默认英文占位标签）
 	ErrorText  func() string    // 可选内联错误文案读取器（nil 或空白时不显示错误）
 	Open       *ui.Signal[bool] // 可选：由调用方接管日历弹层开关信号，便于宿主弹窗协调 Escape/外侧关闭
 	Presets    []DateRangePreset
@@ -32,7 +32,7 @@ type DateRangeSpec struct {
 // DateRangePreset 描述一键填入的快捷日期区间（如近 7 天、近 30 天）。
 type DateRangePreset struct {
 	Key   string
-	Label string
+	Label func() string
 	Days  int
 }
 
@@ -110,13 +110,21 @@ func (st *dateRangeState) syncViewMonth(slot uint8, now time.Time) {
 func DateRangePicker(spec DateRangeSpec) {
 	r := theme.Reader()
 	c := ui.Current()
-	startLabel := spec.StartLabel
-	if startLabel == "" {
-		startLabel = "Start (YYYY-MM-DD)"
+	startLabelFn := func() string {
+		if spec.StartLabel != nil {
+			if v := strings.TrimSpace(spec.StartLabel()); v != "" {
+				return v
+			}
+		}
+		return "Start (YYYY-MM-DD)"
 	}
-	endLabel := spec.EndLabel
-	if endLabel == "" {
-		endLabel = "End (YYYY-MM-DD)"
+	endLabelFn := func() string {
+		if spec.EndLabel != nil {
+			if v := strings.TrimSpace(spec.EndLabel()); v != "" {
+				return v
+			}
+		}
+		return "End (YYYY-MM-DD)"
 	}
 	startSig := spec.Start
 	if startSig == nil {
@@ -177,8 +185,8 @@ func DateRangePicker(spec DateRangeSpec) {
 					inputKey: spec.Key + "-start",
 					calKey:   spec.Key + "-start-cal",
 					value:    startSig,
-					label:    startLabel,
-					calLabel: func() string { return calendarTriggerLabel(c.Locale(), startLabel) },
+					label:    startLabelFn,
+					calLabel: func() string { return calendarTriggerLabel(c.Locale(), startLabelFn()) },
 					invalid:  invalidFn,
 					active:   func() bool { return st.open.Get() && st.activeSlot.Get() == dateSlotStart },
 					open:     st.open,
@@ -207,8 +215,8 @@ func DateRangePicker(spec DateRangeSpec) {
 					inputKey: spec.Key + "-end",
 					calKey:   spec.Key + "-end-cal",
 					value:    endSig,
-					label:    endLabel,
-					calLabel: func() string { return calendarTriggerLabel(c.Locale(), endLabel) },
+					label:    endLabelFn,
+					calLabel: func() string { return calendarTriggerLabel(c.Locale(), endLabelFn()) },
 					invalid:  invalidFn,
 					active:   func() bool { return st.open.Get() && st.activeSlot.Get() == dateSlotEnd },
 					open:     st.open,
@@ -272,7 +280,7 @@ func DateRangePicker(spec DateRangeSpec) {
 	})
 
 	overlay.PopoverHost(st.open.Get, func() {
-		renderDateRangeCalendarPopover(spec, st, startLabel, endLabel, c.Now().In(time.Local), setOpen)
+		renderDateRangeCalendarPopover(spec, st, startLabelFn, endLabelFn, c.Now().In(time.Local), setOpen)
 	})
 }
 
@@ -281,7 +289,7 @@ type dateSlotSpec struct {
 	inputKey    string
 	calKey      string
 	value       *ui.Signal[string]
-	label       string
+	label       func() string
 	calLabel    func() string
 	invalid     func() bool
 	active      func() bool

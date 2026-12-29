@@ -189,7 +189,9 @@ func (b StartPageBackground) Normalize() StartPageBackground {
 		out.Preset = StartPageBgPresetMist
 	}
 	out.CustomFile = CleanSafeAssetName(out.CustomFile)
-	if out.Mode == StartPageBgModeCustom && out.CustomFile == "" {
+	if out.Mode != StartPageBgModeCustom {
+		out.CustomFile = ""
+	} else if out.CustomFile == "" {
 		out.Mode = StartPageBgModeNone
 	}
 	if out.Blur != nil {
@@ -248,7 +250,9 @@ func NormalizeStartPageApp(raw StartPageApp, idx int) (StartPageApp, bool) {
 		mode = StartPageIconModeAuto
 	}
 	iconFile := CleanSafeAssetName(raw.IconFile)
-	if mode == StartPageIconModeImage && iconFile == "" {
+	if mode == StartPageIconModeText {
+		iconFile = ""
+	} else if mode == StartPageIconModeImage && iconFile == "" {
 		mode = StartPageIconModeAuto
 	}
 	iconColor := strings.ToLower(strings.TrimSpace(raw.IconColor))
@@ -437,8 +441,9 @@ func ReadStartPageUploadFile(srcPath string) ([]byte, error) {
 	return raw, nil
 }
 
-// SaveStartPageAssetToDir 将用户上传或抓取的图片字节安全原子写入起始页资产目录并返回安全文件名。
-func SaveStartPageAssetToDir(dir, kind, ext string, data []byte) (string, error) {
+// SaveStartPageAssetToDir 将用户上传或抓取的图片字节安全原子写入起始页资产目录并返回安全文件名；
+// 落盘成功后若传入 replaceFiles，则同步清理对应旧资产文件防止磁盘孤儿泄漏。
+func SaveStartPageAssetToDir(dir, kind, ext string, data []byte, replaceFiles ...string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New("browser: startpage asset dir unavailable")
 	}
@@ -466,7 +471,17 @@ func SaveStartPageAssetToDir(dir, kind, ext string, data []byte) (string, error)
 	if err := atomicfile.WritePrivate(dst, data); err != nil {
 		return "", err
 	}
-	return name, nil
+	var cleanErrs []error
+	for _, old := range replaceFiles {
+		cleanOld := CleanSafeAssetName(old)
+		if cleanOld == "" || cleanOld == name {
+			continue
+		}
+		if err := DeleteStartPageAssetFromDir(dir, cleanOld); err != nil {
+			cleanErrs = append(cleanErrs, err)
+		}
+	}
+	return name, errors.Join(cleanErrs...)
 }
 
 // ReadStartPageAssetFromDir 从起始页本地资产目录安全读取图片字节（严格防路径穿越与软链逃逸）。
@@ -540,6 +555,9 @@ func UpsertStartPageApp(apps []StartPageApp, app StartPageApp) (StartPageApp, []
 		}
 	} else {
 		norm.ID = "app-" + RandomHex(6)
+	}
+	if len(out) >= MaxStartPageApps {
+		return StartPageApp{}, apps, ErrStartPageAppsFull
 	}
 	out = append(out, norm)
 	return norm, out, nil

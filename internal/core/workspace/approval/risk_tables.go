@@ -182,7 +182,7 @@ func isMustAskWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bool
 	}
 	expanded := expandShellHomePrefix(rawTarget, homeDir)
 	abs := workspace.ExpandAndAbs(scope.CWD, expanded)
-	if workspace.IsProjectPlumeConfigPath(abs) {
+	if workspace.IsPlumeProtectedConfigOrSkillsPath(abs) {
 		return true
 	}
 	if workspace.IsScratchPath(scope.ScratchDirs, abs) {

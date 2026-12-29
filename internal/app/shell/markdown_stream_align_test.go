@@ -182,7 +182,8 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 		t.Fatalf("点击 源码文件 后文件面板状态异常：%#v (ok=%v)", tab, ok)
 	}
 
-	// 3. 点击表格内外部链接，应通过 Services.OpenURL 记录到 OpenedURLs。
+	// 3. 关闭内置浏览器后点击表格内外部链接，应降级调用 Services.OpenURL 并记录到 OpenedURLs。
+	h.app.Prefs.SetPluginEnabled("plume.browser", false)
 	extLink = findLink("官方文档")
 	clickRect(extLink.Bounds)
 	opened := h.tester.OpenedURLs()
@@ -225,15 +226,64 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 			return ui.AccessInfo{}
 		}
 
-		// 未悬停时先拍底部边缘像素快照，随后悬停表格推进动画，核实底边自绘横滚滑块确实显现。
-		tblBefore := findTable()
-		wrapLeft := tblBefore.Bounds.X
-		bottomStripY := int(tblBefore.Bounds.Y + tblBefore.Bounds.H - 4)
+		// 默认以自动折行态渲染：idle 时「横向滚动」按钮仍在无障碍树中且可聚焦，键盘聚焦后应重新显现。
+		tblWrappedInit := findTable()
+		wrapLeft := tblWrappedInit.Bounds.X
+		h.tester.MoveTo(ui.Point{X: 8, Y: 8})
+		h.tester.Advance(250 * time.Millisecond)
+		idleScroll, ok := h.tester.AccessNamed("横向滚动")
+		if !ok || !idleScroll.Focusable || idleScroll.Disabled {
+			t.Fatalf("idle 宽表的横向滚动按钮应保持可达且可聚焦：ok=%v acc=%+v", ok, idleScroll)
+		}
+		idleImage := cloneRGBA(h.tester.Image())
+		focusedScroll := false
+		for range 40 {
+			h.tester.Key(0, ui.KeyTab)
+			h.tester.Frame()
+			if acc, found := h.tester.AccessNamed("横向滚动"); found && acc.Focused {
+				focusedScroll = true
+				break
+			}
+		}
+		if !focusedScroll {
+			t.Fatal("Tab 应能聚焦 idle 状态下隐藏的横向滚动按钮")
+		}
+		focusedImage := h.tester.Image()
+		focusPixels := 0
+		for y := int(idleScroll.Bounds.Y) - 2; y < int(idleScroll.Bounds.Y+idleScroll.Bounds.H)+2 && y < focusedImage.Bounds().Max.Y; y++ {
+			for x := int(idleScroll.Bounds.X) - 2; x < int(idleScroll.Bounds.X+idleScroll.Bounds.W)+2 && x < focusedImage.Bounds().Max.X; x++ {
+				if x >= 0 && y >= 0 && idleImage.RGBAAt(x, y) != focusedImage.RGBAAt(x, y) {
+					focusPixels++
+				}
+			}
+		}
+		if focusPixels == 0 {
+			t.Fatal("键盘聚焦横向滚动按钮后应恢复视觉显现")
+		}
+
+		// 点击「横向滚动」切入单行横滚态：先拍 idle 底部快照，再悬停核实底边自绘横滚滑块显露并可拖拽滚动。
+		h.tester.MoveTo(ui.Point{X: wrapLeft + 48, Y: tblWrappedInit.Bounds.Y + 18})
+		h.tester.Frame()
+		if err := h.tester.Click("横向滚动"); err != nil {
+			t.Fatalf("点击横向滚动按钮失败：%v", err)
+		}
+		h.settle()
+		tblScroll := findTable()
+		firstScroll, ok1 := h.tester.Find("维度")
+		lastScroll, ok2 := h.tester.Find("补充说明")
+		if !ok1 || !ok2 {
+			t.Fatalf("切入横向滚动后未找到表头首末列：ok1=%v ok2=%v", ok1, ok2)
+		}
+		if scrollW := (lastScroll.X + lastScroll.W) - firstScroll.X; scrollW <= tblWrappedInit.Bounds.W+20 {
+			t.Fatalf("切入横向滚动后表格应恢复溢出宽度：wrappedW=%.1f scrollW=%.1f", tblWrappedInit.Bounds.W, scrollW)
+		}
+
+		bottomStripY := int(tblScroll.Bounds.Y + tblScroll.Bounds.H - 4)
 		h.tester.MoveTo(ui.Point{X: 8, Y: 8})
 		h.tester.Advance(250 * time.Millisecond)
 		imgIdle := cloneRGBA(h.tester.Image())
 
-		h.tester.MoveTo(ui.Point{X: wrapLeft + 48, Y: tblBefore.Bounds.Y + 18})
+		h.tester.MoveTo(ui.Point{X: wrapLeft + 48, Y: tblScroll.Bounds.Y + 18})
 		h.tester.Advance(250 * time.Millisecond)
 		imgHovered := cloneRGBA(h.tester.Image())
 
@@ -257,7 +307,7 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 		if !ok {
 			t.Fatal("未找到表头首列「维度」")
 		}
-		dragY := tblBefore.Bounds.Y + tblBefore.Bounds.H - 4
+		dragY := tblScroll.Bounds.Y + tblScroll.Bounds.H - 4
 		dragStartX := wrapLeft + 24
 		h.tester.MoveTo(ui.Point{X: dragStartX, Y: dragY})
 		h.tester.Frame()
@@ -275,61 +325,16 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 			t.Fatalf("拖拽底边自绘横滚滑块应水平滚动表格：beforeX=%.1f afterX=%.1f", firstColBefore.X, firstColAfter.X)
 		}
 
-		// idle 时按钮仍在无障碍树中且可聚焦，但视觉上隐藏；键盘聚焦后应重新显现。
-		h.tester.MoveTo(ui.Point{X: 8, Y: 8})
-		h.tester.Advance(250 * time.Millisecond)
-		idleWrap, ok := h.tester.AccessNamed("自动换行")
-		if !ok || !idleWrap.Focusable || idleWrap.Disabled {
-			t.Fatalf("idle 表格的自动换行按钮应保持可达且可聚焦：ok=%v acc=%+v", ok, idleWrap)
-		}
-		idleImage := cloneRGBA(h.tester.Image())
-		focusedWrap := false
-		for range 40 {
-			h.tester.Key(0, ui.KeyTab)
-			h.tester.Frame()
-			if acc, found := h.tester.AccessNamed("自动换行"); found && acc.Focused {
-				focusedWrap = true
-				break
-			}
-		}
-		if !focusedWrap {
-			t.Fatal("Tab 应能聚焦 idle 状态下隐藏的自动换行按钮")
-		}
-		focusedImage := h.tester.Image()
-		focusPixels := 0
-		for y := int(idleWrap.Bounds.Y) - 2; y < int(idleWrap.Bounds.Y+idleWrap.Bounds.H)+2 && y < focusedImage.Bounds().Max.Y; y++ {
-			for x := int(idleWrap.Bounds.X) - 2; x < int(idleWrap.Bounds.X+idleWrap.Bounds.W)+2 && x < focusedImage.Bounds().Max.X; x++ {
-				if x >= 0 && y >= 0 && idleImage.RGBAAt(x, y) != focusedImage.RGBAAt(x, y) {
-					focusPixels++
-				}
-			}
-		}
-		if focusPixels == 0 {
-			t.Fatal("键盘聚焦自动换行按钮后应恢复视觉显现")
-		}
-
-		// 悬停并切换自动换行 / 横向滚动应正常工作。
-		h.tester.MoveTo(ui.Point{X: wrapLeft + 48, Y: tblBefore.Bounds.Y + 18})
+		// 再次点击「自动换行」切回默认折行态，高度应明显高于单行横滚态。
+		h.tester.MoveTo(ui.Point{X: wrapLeft + 48, Y: tblScroll.Bounds.Y + 18})
 		h.tester.Frame()
 		if err := h.tester.Click("自动换行"); err != nil {
 			t.Fatalf("点击自动换行按钮失败：%v", err)
 		}
 		h.settle()
-		tblWrapped := findTable()
-		if tblWrapped.Bounds.H <= tblBefore.Bounds.H+10 {
-			t.Fatalf("切换自动换行后表格高度应增加：beforeH=%.1f wrappedH=%.1f", tblBefore.Bounds.H, tblWrapped.Bounds.H)
-		}
-		if err := h.tester.Click("横向滚动"); err != nil {
-			t.Fatalf("点击横向滚动切回失败：%v", err)
-		}
-		h.settle()
-		firstRestored, ok1 := h.tester.Find("维度")
-		lastRestored, ok2 := h.tester.Find("补充说明")
-		if !ok1 || !ok2 {
-			t.Fatalf("切回横向滚动后未找到表头首末列：ok1=%v ok2=%v", ok1, ok2)
-		}
-		if restoredW := (lastRestored.X + lastRestored.W) - firstRestored.X; restoredW <= tblWrapped.Bounds.W+20 {
-			t.Fatalf("切回横向滚动后表格应恢复溢出宽度：wrappedW=%.1f restoredW=%.1f", tblWrapped.Bounds.W, restoredW)
+		tblWrappedAgain := findTable()
+		if tblWrappedAgain.Bounds.H <= tblScroll.Bounds.H+10 {
+			t.Fatalf("切回自动换行后表格高度应增加：scrollH=%.1f wrappedH=%.1f", tblScroll.Bounds.H, tblWrappedAgain.Bounds.H)
 		}
 	})
 
@@ -408,19 +413,24 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 			h.tester.Advance(33 * time.Millisecond)
 		}
 		finalW := firstColWidth()
-		if finalW <= initialW+20 {
-			t.Fatalf("流式追加宽行后首列宽度应明显增长：initialW=%.1f finalW=%.1f", initialW, finalW)
+		if finalW <= resizedW+20 {
+			t.Fatalf("流式追加宽行后首列宽度应较 resize 后明显增长：resizedW=%.1f finalW=%.1f", resizedW, finalW)
 		}
-		// 校验过渡过程中存在中间宽度帧（说明列宽通过 AnimateTo 平滑递增，而非单帧瞬跳）。
-		hasIntermediate := false
+		// 折行态下首列会先随首列吐字平滑扩张，再随次列吐字平滑回让至最终平衡宽；
+		// 校验过渡过程中存在多个既非起点也非终点的不同中间宽度帧（说明列宽通过 AnimateTo 平滑演进，而非单帧瞬跳）。
+		intermediateDistinct := 0
+		var lastMid float32 = -1
 		for _, w := range samples {
-			if w > initialW+2 && w < finalW-2 {
-				hasIntermediate = true
-				break
+			if math.Abs(float64(w-resizedW)) > 2 && math.Abs(float64(w-finalW)) > 2 {
+				if lastMid < 0 || math.Abs(float64(w-lastMid)) > 2 {
+					intermediateDistinct++
+					lastMid = w
+				}
 			}
 		}
-		if !hasIntermediate {
-			t.Fatalf("流式表格列宽增长应经过平滑过渡中间帧：initialW=%.1f finalW=%.1f samples=%v", initialW, finalW, samples)
+		if intermediateDistinct < 3 {
+			t.Fatalf("流式表格列宽增长应经过平滑过渡中间帧：resizedW=%.1f finalW=%.1f distinct=%d samples=%v",
+				resizedW, finalW, intermediateDistinct, samples)
 		}
 	})
 }

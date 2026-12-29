@@ -8,11 +8,15 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/panel/files"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
 	"plume/internal/app/panel/terminal"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -44,6 +48,9 @@ func (c *Controller) disposeTab(ref statewf.PanelTabRef) {
 	kind := state.PanelTabKind(ref.Kind)
 	if leaf := c.leafForKind(kind); leaf != nil {
 		leaf.Dispose(ref.ID)
+		if (kind == state.PanelBrowser || kind == state.PanelWebPreview || kind == state.PanelSubagents) && c.host != nil && c.host.CleanupPanelTab != nil {
+			c.host.CleanupPanelTab(ref.ID, ref.Kind)
+		}
 		return
 	}
 	if !isBuiltinPanelKind(kind) && c.host != nil && c.host.CleanupPanelTab != nil {
@@ -72,16 +79,24 @@ func (c *Controller) updateLeafTabOwner(ref statewf.PanelTabRef) {
 		return
 	}
 	switch state.PanelTabKind(ref.Kind) {
+	case state.PanelBrowser:
+		panelbrowser.UpdateTabOwner(c.host.Browser, ref.ID, ref.Owner)
 	case state.PanelFiles:
 		files.UpdateTabOwner(c.host.Files, ref.ID, ref.Owner)
 	case state.PanelGit:
 		git.UpdateTabOwner(c.host.Git, ref.ID, ref.Owner)
 	case state.PanelPreview, state.PanelReview:
 		preview.UpdateTabOwner(c.host.Preview, ref.ID, ref.Owner)
+	case state.PanelSideChat:
+		panelsidechat.UpdateTabOwner(c.host.SideChat, ref.ID, ref.Owner)
+	case state.PanelSubagents:
+		panelsubagents.UpdateTabOwner(c.host.Subagents, ref.ID, ref.Owner)
 	case state.PanelTerminal:
 		terminal.UpdateTabOwner(c.host.Terminal, ref.ID, ref.Owner)
 	case state.PanelPlan:
 		plan.UpdateTabOwner(c.host.Plan, ref.ID, ref.Owner)
+	case state.PanelWebPreview:
+		panelwebpreview.UpdateTabOwner(c.host.WebPreview, ref.ID, ref.Owner)
 	}
 }
 
@@ -125,11 +140,22 @@ func (c *Controller) persistForTabID(tabID int) {
 	}
 }
 
+func (c *Controller) wireNativeWebLeafHosts(h *Host) {
+	if bh := h.Browser; bh != nil && bh.OnPersistNeeded == nil {
+		bh.OnPersistNeeded = c.persistForTabID
+	}
+	if wph := h.WebPreview; wph != nil && wph.OnPersistNeeded == nil {
+		wph.OnPersistNeeded = c.persistForTabID
+	}
+}
+
 func (c *Controller) wireLeafHosts(a *state.App) {
 	if c == nil || c.host == nil {
 		return
 	}
 	h := c.host
+	c.wireNativeWebLeafHosts(h)
+	c.wireNativeCollabLeafHosts(h)
 
 	if fh := h.Files; fh != nil {
 		if fh.EnsureFilesTab == nil {

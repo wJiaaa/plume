@@ -2020,6 +2020,8 @@
   "mdContextOpenBrowser": "在浏览器中打开",
   "mdContextCopyLink": "复制链接",
   "mdTableScrollX": "横向滚动",
+  "mdTableCopyMarkdown": "复制 Markdown",
+  "mdTableCopyTSV": "复制表格",
   "mdRunInTerminal": "在终端运行",
   "mdCopyCode": "复制代码",
   "permAskDetail": "编辑文件和运行会改动东西的命令时始终询问",
@@ -5647,6 +5649,7 @@
   "browserPluginName": "内置浏览器",
   "browserPluginDesc": "在右侧面板内直接浏览网页、调试元素，并为 Agent 提供受控网页交互工具。",
   "browserPanelTitle": "浏览器",
+  "browserTabSleeping": "已休眠",
   "browserNewTab": "新建标签页",
   "browserCloseTab": "关闭标签页",
   "browserNewWindow": "新建浏览器窗口",
@@ -5802,9 +5805,23 @@
   "previewWebClickToActivate": "继续操作",
   "previewWebMovedToPanelNotice": "正在侧栏里显示",
   "previewWebReturnToChat": "放回对话",
-  "previewWebCopySuccess": "已将整页截图复制到剪贴板",
-  "previewWebCopyTooTall": "页面高度超过 32767 px，无法拼接为单张 PNG",
+  "previewWebCopyFailed": "图片没有复制成功，请再试一次",
   "previewWebReload": "重新加载",
+  "previewWebWidthComputer": "电脑",
+  "previewWebWidthPhone": "手机",
+  "previewWebToolChecked": "检查通过",
+  "previewWebToolProblems": "有 {count} 处要改",
+  "@previewWebToolProblems": {
+    "description": "Tool row summary after a page check found problems.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "previewWebToolBlocked": "还有问题要改，暂不展示",
+  "previewWebToolShown": "已展示：{title}",
   "previewWebUnavailable": "现在打不开这个页面，请再试一次",
   "gitP8CommitGenerating": "正在生成提交说明…",
   "gitP8CommitGeneratingShort": "正在生成…",
@@ -6355,89 +6372,7 @@
     }
   },
   "annotateTextPlaceholder": "输入标注文字…",
-  "imgGenPluginName": "AI 生图与画廊",
-  "imgGenPluginDesc": "在对话中生成或编辑图片，并在活动栏画廊按天浏览全部作品与衍生谱系。",
-  "imgGenGenerating": "正在生成图片",
-  "imgGenGeneratingCount": "正在生成 {count} 张图片…",
-  "@imgGenGeneratingCount": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "2"
-      }
-    }
-  },
-  "imgGenStageBrief": "正在理解需求",
-  "imgGenStageDraft": "勾勒初稿",
-  "imgGenStageScene": "铺陈画面",
-  "imgGenStageDetail": "打磨细节",
-  "imgGenStageFinish": "最后润色",
-  "imgGenRetrying": "连接不稳，正在重试",
-  "imgGenEditBtn": "编辑",
-  "imgGenDownloadBtn": "下载",
-  "imgGenLoadFailed": "图片加载失败",
-  "imgGenPartial": "{count} 张没有生成出来",
-  "@imgGenPartial": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "1"
-      }
-    }
-  },
-  "imgGenFailedTitle": "图片没有生成出来",
-  "imgGenQuotaSpent": "{model} 的额度用完了",
-  "@imgGenQuotaSpent": {
-    "placeholders": {
-      "model": {
-        "type": "String",
-        "example": "gpt-image-1"
-      }
-    }
-  },
-  "imgGenResetsIn": "约 {time} 后恢复",
-  "@imgGenResetsIn": {
-    "placeholders": {
-      "time": {
-        "type": "String",
-        "example": "12m"
-      }
-    }
-  },
-  "imgGenNotAllowed": "这个密钥不能使用 {model}",
-  "@imgGenNotAllowed": {
-    "placeholders": {
-      "model": {
-        "type": "String",
-        "example": "gpt-image-1"
-      }
-    }
-  },
-  "imgGenNotAllowedHint": "到服务商后台给这个密钥开放该模型，或改用包含它的分组地址",
-  "imgGenRefused": "这次请求被内容安全策略拒绝了",
-  "imgGenRefusedHint": "同样的请求再发也会被拒，换个说法或去掉它不允许的内容",
-  "imgGenHoverEdit": "编辑",
-  "imgGenHoverDownload": "下载",
-  "imgGenMenuOpenInTab": "在新标签页中打开图片",
-  "imgGenMenuAddToChat": "添加到聊天",
   "imgGenMenuView": "查看大图",
-  "imgGenMenuCopy": "复制图片",
-  "imgGenMenuDownload": "下载副本",
-  "imgGenMenuRevealFinder": "在访达中显示",
-  "imgGenMenuRevealExplorer": "在资源管理器中显示",
-  "imgGenMenuRevealOther": "在文件管理器中显示",
-  "imgGenMenuEdit": "基于此图继续编辑",
-  "imgGenCopiedToast": "已复制图片到剪贴板",
-  "imgGenSavedToast": "已保存图片：{name}",
-  "@imgGenSavedToast": {
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "image.png"
-      }
-    }
-  },
-  "imgGenEditDraftSent": "已将改图草稿带入对话",
   "galleryCopied": "已复制",
   "shotActionDone": "完成",
   "shotActionCancel": "取消",
@@ -6560,7 +6495,8 @@
   "sessionCardsPluginDesc": "为待审批会话展示琥珀色描边卡片与定格计时胶囊、为已完成会话展示绿色卡片与耗时胶囊，运行中保持原生样式。",
   "sessionCardsSettingsSection": "侧栏会话卡片",
   "sessionCardsShowTimerTitle": "显示耗时胶囊",
-  "sessionCardsShowTimerDetail": "在待审批与已完成卡片中显示本轮耗时胶囊（MM:SS）",
+  "sessionCardsShowTimerDetail": "等待审批时显示定格的耗时，回合完成后显示总耗时。",
+  "sessionCardsDone": "已完成",
   "sessionCardsClearOnViewTitle": "查看会话后清除完成绿框",
   "sessionCardsClearOnViewDetail": "关闭后，刚完成的会话在下次发送前会继续保留绿色完成卡片",
   "railMeterMoreStatus": "更多状态",
@@ -7670,9 +7606,72 @@
   "extConnectorExternalNotice": "该连接器由外部资源库只读托管，仅支持管理下方单工具「始终允许」权限。",
   "extConnectorPluginNotice": "该连接器由插件 .mcp.json 声明，可启停、填写变量并管理下方单工具「始终允许」权限。",
   "extConnectorTrustROHint": "开启后，带只读注解且非破坏性的工具在非严格审批模式下免逐次确认。",
-  "extConnectorNoTools": "当前未暴露任何工具（请先连接服务器）。",
-  "extConnectorToolDestructive": "破坏性",
-  "extConnectorToolReadOnly": "只读注解",
+  "extConnectorNoTools": "暂无可用工具",
+  "extConnectorToolDestructive": "高风险",
+  "extConnectorToolReadOnly": "只读",
+  "extConnectorGroupWrite": "变更",
+  "extConnectorToolsSubtitle": "开启后调用时免逐次确认",
+  "extConnectorToolSwitchAria": "免确认 {name}",
+  "@extConnectorToolSwitchAria": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extConnectorToolsCount": "工具 {count}",
+  "@extConnectorToolsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "extConnectorApprovalProgress": "审批 {allowed}/{total}",
+  "@extConnectorApprovalProgress": {
+    "placeholders": {
+      "allowed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "extConnectorToolsUnconnected": "未连接",
+  "extConnectorToolsSearch": "搜索工具…",
+  "extConnectorToolsEmptyFilter": "没有匹配的工具",
+  "extConnectorBatchAllowAll": "打开全部",
+  "extConnectorBatchAllowRO": "放行只读",
+  "extConnectorBatchReset": "关闭全部",
+  "extConnectorDangerConfirmTitle": "允许高风险工具免确认？",
+  "extConnectorDangerConfirmAllTitle": "允许全部工具免确认？",
+  "extConnectorDangerConfirmAllDetail": "包含 {count} 个高风险工具，开启后调用将不再逐次确认。",
+  "@extConnectorDangerConfirmAllDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "extConnectorDangerConfirmAction": "仍然开启",
+  "extConnectorToolsReconnecting": "连接恢复中，暂不可修改审批",
+  "extConnectorBatchAllowedNotice": "已放行 {count} 项",
+  "@extConnectorBatchAllowedNotice": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "extConnectorBatchResetNotice": "已重置 {count} 项",
+  "@extConnectorBatchResetNotice": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "memSwitchAria": "开关：{title}",
   "extMarketOfflineCached": "无法连接在线目录，当前显示已缓存条目：{reason}",
   "@extMarketOfflineCached": {
@@ -9491,5 +9490,703 @@
   "chatFindPlaceholder": "在当前会话中查找…",
   "chatFindPrev": "上一个匹配",
   "chatFindNext": "下一个匹配",
-  "chatFindClose": "关闭查找"
+  "chatFindClose": "关闭查找",
+  "browserStartSaveFailed": "保存起始页更改失败：{reason}",
+  "@browserStartSaveFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "browserStartDeleteFavoriteDetail": "此操作会从浏览器起始页和收藏夹中移除该快捷网址。",
+  "browserSettingsCustomEnginesTitle": "自定义搜索引擎",
+  "browserSettingsCustomEnginesDesc": "添加、编辑或删除自定义搜索引擎，并与浏览器起始页实时同步。",
+  "browserSettingsCustomEnginesEmpty": "暂无自定义搜索引擎",
+  "browserSettingsEngineAdd": "添加搜索引擎",
+  "browserSettingsEngineEdit": "编辑搜索引擎",
+  "browserSettingsEngineDelete": "删除搜索引擎",
+  "browserCmdURLOrQueryHint": "[网址或关键词]",
+  "browserCmdOpenDesc": "在内置浏览器中打开网址、本地 HTML 文件或搜索",
+  "browserCmdNewTabDesc": "在内置浏览器中新建标签页",
+  "browserCmdDevToolsDesc": "切换当前内置浏览器标签页的开发者工具",
+  "browserCmdSettingsDesc": "打开内置浏览器设置页",
+  "browserCmdModuleDisabled": "内置浏览器模块已停用。",
+  "browserCmdDevToolsToggled": "已切换浏览器开发者工具。",
+  "browserCmdSettingsOpened": "已打开浏览器设置。",
+  "browserCmdPanelOpened": "已展开内置浏览器面板。",
+  "browserCmdNewTabOpened": "已新建浏览器标签页。",
+  "browserCmdOpenedPage": "已在内置浏览器打开：{target}",
+  "@browserCmdOpenedPage": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "browserCmdDriverUnavailable": "内置浏览器 WebView 驱动不可用。",
+  "browserCmdInvalidAddress": "无效的网址或本地 HTML 路径，请检查后重试。",
+  "browserCmdInvalidLocalHTML": "仅支持打开已存在的本机单个 .html 或 .htm 文件。",
+  "browserCmdPathTraversal": "路径包含非法目录穿越，已拦截。",
+  "browserCmdSensitivePath": "该本机路径位于受保护或敏感目录，内置浏览器已拦截。",
+  "browserCmdTabLimitReached": "当前会话已达到 {max} 个标签页上限，请先关闭部分标签页。",
+  "@browserCmdTabLimitReached": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "browserCmdOpenFailed": "打开页面失败：{reason}",
+  "@browserCmdOpenFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionsPluginName": "会话互通",
+  "sessionsPluginDesc": "允许同项目、同 Git 仓库或同源派生链的未归档顶层会话互相查阅、无打扰只读与单向发信。",
+  "sessionsSettingsStatsTitle": "活跃回执统计",
+  "sessionsSettingsTotalBadge": "回执 {total} / {max}",
+  "@sessionsSettingsTotalBadge": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionsSettingsPairsBadge": "限流对 {active} / {max}",
+  "@sessionsSettingsPairsBadge": {
+    "placeholders": {
+      "active": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionsStateQueued": "排队中",
+  "sessionsStateAwaiting": "等待批准",
+  "sessionsStateHeld": "等对方开口",
+  "sessionsStateDelivered": "已送达",
+  "sessionsStateReplied": "已回复",
+  "sessionsStateRefused": "已拒收",
+  "sessionsStateUndelivered": "未送达",
+  "sessionsSettingsVisibilityTitle": "可见性隔离规则",
+  "sessionsSettingsVisibilityRule1": "仅允许未归档的顶层会话互通（自动排除子智能体、侧边聊天与已归档会话）。",
+  "sessionsSettingsVisibilityRule2": "满足以下任一条件互相可见：同一非空项目、同一 Git 仓库（含主仓/worktree/子目录）或互为派生连通链。",
+  "sessionsSettingsVisibilityRule3": "散聊与无项目主目录会话互相严格不可见，防止跨上下文串话。",
+  "sessionsSettingsLimitsTitle": "限流与防循环护栏",
+  "sessionsSettingsLimitMaxChars": "单封上限 20,000 字",
+  "sessionsSettingsLimitDedup": "30s 原文去重",
+  "sessionsSettingsLimitBucket": "令牌桶 30 / 回充 0.5/s（LRU 256 对）",
+  "sessionsSettingsLimitAutoWake": "连续自动唤醒上限 10 轮",
+  "sessionsSettingsLimitReadPage": "只读分页 12,000 字/页",
+  "sessionsCmdInspectTitle": "查看会话互通状态",
+  "sessionsCmdInspectDesc": "查看可见同级会话、关联组、回执统计与限流配额对",
+  "spawnPluginName": "开新会话与移交",
+  "spawnPluginDesc": "允许助手按需建议或开启新顶层会话、移交进行中任务、自动回传阶段汇报并在完成后归档。",
+  "spawnOfferHeadline": "要另开一个会话吗？",
+  "spawnOfferNeverAsk": "以后不再问",
+  "spawnOfferNeverTip": "以后都在当前对话里做，不再弹这张卡",
+  "spawnOfferStayHere": "就在这里做",
+  "spawnOfferOpenNew": "开新会话",
+  "spawnOfferNewTip": "另开一个会话去做这件事，这个对话接着做手上的事",
+  "spawnOfferMoreOptions": "更多选项",
+  "spawnOfferWaitingText": "等你选要不要另开会话",
+  "spawnOfferOffered": "问过要不要另开会话",
+  "spawnOfferChoiceNew": "另开会话",
+  "spawnOfferChoiceHere": "就在这里做",
+  "spawnOfferStep2Incomplete": "新会话未自动开启，可点重试手动启动。",
+  "spawnCardNoted": "建议了新会话",
+  "spawnCardModelDefault": "默认模型",
+  "spawnCardStart": "开始",
+  "spawnCardStarting": "正在开启…",
+  "spawnCardStartTip": "在这个项目里另开一个会话去做，当前对话不动",
+  "spawnCardDismissTip": "收起这条建议",
+  "spawnCardInherited": "在原对话里提的",
+  "spawnCardDismissed": "已收起",
+  "spawnCardWithdrawn": "已撤回",
+  "spawnCardExpired": "已过期",
+  "spawnCardFailed": "没跑完",
+  "spawnSettingsOffersLabel": "另开会话前先问我",
+  "spawnSettingsOffersDesc": "你在对话里提了一件和手上的事无关的新任务时，先问你要另开一个会话，还是就在当前对话里做。",
+  "spawnSettingsDismissedCount": "已忽略建议 {count} / {max}",
+  "@spawnSettingsDismissedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "spawnSettingsClearDismissed": "清空已忽略记录",
+  "spawnSettingsClearedToast": "已清空忽略的会话建议记录。",
+  "spawnSettingsActiveLinks": "已绑定回传会话 {count}",
+  "@spawnSettingsActiveLinks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "spawnCmdViewLinkedTitle": "跳转到关联会话",
+  "spawnCmdViewLinkedDesc": "打开当前对话派生出的最高优先级关联会话（等待审批优先于运行中）",
+  "spawnCmdOpenLinkedTitle": "打开关联会话",
+  "spawnCmdNoLinked": "当前会话暂无关联会话。",
+  "sideChatPanelTitle": "侧边聊天",
+  "sideChatEmptySubtitle": "围绕当前对话聊一聊",
+  "sideChatComposerPlaceholder": "问点关于这个会话的事",
+  "sideChatStartButton": "开始侧边聊天",
+  "sideChatDefaultTabTitle": "侧聊 {index}",
+  "@sideChatDefaultTabTitle": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "sideChatQuoteAction": "在侧边聊天中提问",
+  "sideChatQueueAction": "在侧边聊天中打开",
+  "sideChatCloseConfirmTitle": "关闭侧边聊天？",
+  "sideChatCloseConfirmDetail": "这个侧边聊天将被删除，且无法恢复。",
+  "sideChatCloseConfirmDontAsk": "不再询问",
+  "sideChatCloseConfirmButton": "关闭侧边聊天",
+  "sideChatTaskRunNowTip": "立即执行",
+  "sideChatTaskWithdrawTip": "撤回这个任务",
+  "sideChatTaskRetryTip": "重试或继续",
+  "sideChatTaskRemoveTip": "从列表移除",
+  "sideChatDispatchBadge": "任务交办",
+  "sideChatDispatchPreparing": "准备任务交办…",
+  "sideChatDispatchToMain": "交给主会话",
+  "sideChatDispatchToMainTip": "排进主会话的队列，它做完手上的活再做",
+  "sideChatDispatchContinue": "交给「{title}」接着做",
+  "@sideChatDispatchContinue": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sideChatDispatchContinueTip": "把要改的发给这个会话，在它已有的改动上接着做",
+  "sideChatDispatchToNew": "开新会话",
+  "sideChatDispatchToNewTip": "在这个项目里另开一个会话去做，主会话不动",
+  "sideChatDispatchDoHere": "在这里做",
+  "sideChatDispatchDoHereTip": "就在这个侧边聊天里做",
+  "sideChatDispatchReportBack": "做完送回",
+  "sideChatDispatchReportBackOnTip": "做完送回：它每做完一轮，结果交回这个侧边聊天（点了关掉）",
+  "sideChatDispatchReportBackOffTip": "做完不送回：结果只留在那个会话里（点了打开）",
+  "sideChatDispatchModelLabel": "模型",
+  "sideChatDispatchDoneMain": "已交给主会话",
+  "sideChatDispatchDoneExisting": "已交给「{title}」",
+  "@sideChatDispatchDoneExisting": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sideChatDispatchDoneNew": "新会话",
+  "sideChatDispatchDoneHere": "在这里做",
+  "sideChatDispatchDoneDismissed": "已忽略",
+  "sideChatDispatchDoneStopped": "已中断",
+  "sideChatDispatchStatusFailed": "没跑完",
+  "sideChatDispatchOpenSession": "打开目标会话",
+  "sideChatSettingsFollowMainHint": "开启后新建侧边聊天自动沿用当前主会话模型，关闭后使用下方指定的默认模型。",
+  "sideChatSettingsConfirmCloseLabel": "关闭标签前确认",
+  "sideChatSettingsConfirmCloseHint": "关闭已有消息的侧边聊天会删除该子会话，开启后关闭前弹出确认框。",
+  "sideChatSettingsSavedNotice": "侧边聊天设置已保存",
+  "sideChatSettingsShortcutsLabel": "快捷入口",
+  "sideChatSettingsShortcutPanel": "开关面板",
+  "sideChatSettingsShortcutBtw": "主框提问",
+  "subagentsPanelTitle": "子智能体",
+  "subagentsSubtaskFallback": "子任务",
+  "subagentsStateQueued": "排队中",
+  "subagentsStateReconnecting": "重连中",
+  "subagentsStopTooltip": "停止这个子智能体（不会影响主对话）",
+  "subagentsElapsedRunning": "已运行 {duration}",
+  "@subagentsElapsedRunning": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsElapsedDone": "运行了 {duration}",
+  "@subagentsElapsedDone": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsCallCount": "{count} 次调用",
+  "@subagentsCallCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subagentsBriefTitle": "主智能体交代的任务",
+  "subagentsShowAll": "展开全部",
+  "subagentsNoFinalOutput": "没有最终回报",
+  "subagentsReportHeading": "回报给主智能体",
+  "subagentsReportIncomplete": "未完成的回报",
+  "subagentsReportUnsent": "已保存，未送达主智能体",
+  "subagentsCopyReport": "复制报告",
+  "subagentsYieldWarningsCount": "这份结果有 {count} 处不符合约定的格式",
+  "@subagentsYieldWarningsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subagentsFlagPassed": "通过",
+  "subagentsFlagFailed": "没通过",
+  "subagentsFlagYes": "是",
+  "subagentsFlagNo": "否",
+  "subagentsEmptyValue": "无",
+  "subagentsActivityHeading": "执行过程",
+  "subagentsActivityStepCount": "{count} 条记录",
+  "@subagentsActivityStepCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subagentsActivityRunningExternal": "正在外部引擎中运行…",
+  "subagentsNativeManagedBy": "由 {engine} 自主运行，请在主对话中沟通",
+  "@subagentsNativeManagedBy": {
+    "placeholders": {
+      "engine": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsNativeManagedGeneric": "由外部引擎自主运行，请在主对话中沟通",
+  "subagentsModelBadgeTip": "子智能体使用各自角色配置的模型",
+  "subagentsComposerSteerPH": "向运行中的子智能体插话调整方向…",
+  "subagentsComposerQueuedPH": "子智能体排队中，开始运行后可插话调整",
+  "subagentsComposerFinishedPH": "该子任务已结束",
+  "subagentsComposerNativePH": "外部引擎子智能体为只读视图",
+  "subagentsEmptyNoSession": "先打开一个对话",
+  "subagentsEmptyTitle": "还没有派出子智能体",
+  "subagentsEmptySubtitle": "可在输入框输入 @explore / @review 提及角色，或让助手并行派发后台子任务。",
+  "subagentsEmptyComposerPH": "派出子智能体后可在此查看并与运行中的任务插话",
+  "subagentsWayBackContinue": "接着跑",
+  "subagentsWayBackRedispatch": "重新派发",
+  "subagentsWayBackPlaced": "已放入输入框",
+  "subagentsWayBackTooltip": "填入主对话输入框，你可以修改后再发",
+  "subagentsWayBackToast": "已放入父会话输入框，确认后手动发送",
+  "subagentsWayBackDraftResume": "请用 task 的 resume 继续子智能体 @{agent}「{desc}」（ID：{id}），保留它的上下文与原身份，接着完成未做完的工作。",
+  "@subagentsWayBackDraftResume": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      },
+      "id": {
+        "type": "String"
+      },
+      "desc": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsWayBackDraftFresh": "请重新派发 @{agent} 子任务：{desc}",
+  "@subagentsWayBackDraftFresh": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      },
+      "desc": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsCardViewInPanel": "在右侧面板查看",
+  "subagentsCardDispatchFailed": "子任务派发失败",
+  "subagentsDeliveryFromOne": "消息来自 @{agent}",
+  "@subagentsDeliveryFromOne": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsDeliveryFromMany": "消息来自 {count} 个子智能体",
+  "@subagentsDeliveryFromMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subagentsDeliveryFromGeneric": "消息来自子智能体",
+  "subagentsDeliveryBackgroundGeneric": "后台任务已回报",
+  "subagentsDeliveryOutcomeFailed": "出错",
+  "subagentsDeliveryOutcomeIncomplete": "没做完",
+  "subagentsDeliveryFailedCount": "{count} 个出错",
+  "@subagentsDeliveryFailedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subagentsDeliveryTooltipOne": "{label}（@{agent}）",
+  "@subagentsDeliveryTooltipOne": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsSettingsSearchPH": "搜索智能体...",
+  "subagentsSettingsGroupInstalled": "已安装",
+  "subagentsSettingsGroupBuiltin": "内置智能体",
+  "subagentsSettingsEmpty": "没有找到智能体",
+  "subagentsSettingsEmptyDetail": "填写调用名、用途和指令，保存后返回列表。",
+  "subagentsSettingsNoDesc": "暂无描述",
+  "subagentsSettingsAllTools": "全部工具",
+  "subagentsSettingsToolCount": "{count} 个工具",
+  "@subagentsSettingsToolCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subagentsSettingsBuiltinCustomized": "内置 · 已自定义",
+  "subagentsSettingsProjectTag": "项目",
+  "subagentsSettingsWorkspaceTag": "工作区",
+  "subagentsSettingsDuplicateFor": "将 {name} 复制为新智能体",
+  "@subagentsSettingsDuplicateFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsSettingsDeleteFor": "删除 {name}",
+  "@subagentsSettingsDeleteFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsSettingsRestoreFor": "恢复 {name} 的内置指令",
+  "@subagentsSettingsRestoreFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsSettingsRemoveOverrideFor": "移除 {name} 的项目覆盖",
+  "@subagentsSettingsRemoveOverrideFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsSettingsEditNamed": "编辑 {name}",
+  "@subagentsSettingsEditNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsSettingsEnableNamed": "启用 {name}",
+  "@subagentsSettingsEnableNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsSettingsSavedNext": "已保存，下次派发时生效",
+  "subagentsSettingsLoading": "正在加载子智能体...",
+  "subagentsSettingsFollowDef": "按定义默认",
+  "subagentsSettingsConfigInvalidTip": "请重新选择模型或思考等级，避免派发失败。",
+  "subagentsSettingsScopeUser": "用户",
+  "subagentsSettingsScopeBuiltin": "内置",
+  "subagentsSettingsScopeWorkspace": "工作区",
+  "subagentsSettingsScopeCurrentWS": "当前工作区",
+  "subagentsSettingsScopeLabel": "查看的项目",
+  "subagentsSettingsRemoveConfirm": "删除子智能体「{name}」？",
+  "@subagentsSettingsRemoveConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsSettingsRemoveDetail": "该自定义角色定义将被永久删除，操作不可撤销。",
+  "subagentsSettingsConfirmDelete": "确认删除",
+  "subagentsSettingsSaving": "正在保存...",
+  "subagentsSettingsAddTitle": "新建子智能体",
+  "subagentsSettingsEditTitle": "编辑 @{name}",
+  "@subagentsSettingsEditTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsSettingsSaveAsCustom": "保存为你的自定义版本，内置原版仍可恢复。",
+  "subagentsSettingsEditorIntro": "指令和工具决定智能体如何完成任务，保存后用于下一次执行。",
+  "subagentsSettingsNameLabel": "调用名",
+  "subagentsSettingsPurposeLabel": "用途",
+  "subagentsSettingsScopeFieldLabel": "生效范围",
+  "subagentsSettingsScopeFixed": "复制后可更换作用域",
+  "subagentsSettingsInstructionsLabel": "指令",
+  "subagentsSettingsAllowedTools": "允许的工具",
+  "subagentsSettingsAllToolsOpt": "全部工具",
+  "subagentsSettingsCustomToolsOpt": "自定义工具",
+  "subagentsSettingsToolsNote": "控制该智能体可以调用的工具范围。",
+  "subagentsSettingsPurposePH": "展示给模型的简短说明",
+  "subagentsSettingsInstructionsPH": "描述这个智能体的角色、边界和规则...",
+  "subagentsSettingsDraftNote": "离开设置时草稿会保留到本次应用关闭。命令执行和文件写入取决于所选工具；会话的审批规则仍然生效。",
+  "subagentsSettingsAdvancedTitle": "高级定义 · 保留现有配置",
+  "subagentsSettingsAdvancedNote": "定义里写的默认模型和输出结构随指令保留。本机单独指定的模型优先。",
+  "subagentsSettingsUnsaved": "还有未保存的改动",
+  "subagentsSettingsKeepEditing": "继续编辑",
+  "subagentsSettingsDiscard": "放弃改动",
+  "subagentsSettingsAllProjects": "全部项目",
+  "subagentsSettingsCurrentProject": "当前项目",
+  "subagentsSettingsPickAvatar": "换个形象",
+  "subagentsSettingsShuffleAvatar": "随机换一个",
+  "subagentsSettingsAvatarShapes": "形状",
+  "subagentsSettingsAvatarColors": "颜色",
+  "subagentsSettingsAvatarTaken": "@{name} 正在使用",
+  "@subagentsSettingsAvatarTaken": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsSettingsErrNameReq": "请填写调用名",
+  "subagentsSettingsErrBadName": "调用名不可用：使用小写字母、数字、连字符或下划线",
+  "subagentsSettingsErrPromptReq": "请填写指令内容",
+  "subagentsSettingsErrSaveFailed": "保存子智能体失败",
+  "subagentsSettingsErrDeleteFailed": "删除子智能体失败",
+  "subagentsSettingsErrLoadFailed": "加载子智能体列表失败",
+  "sessionsInspectSummary": "会话互通：可见同伴 {peers} 个（同组关联 {linked} 个）· 回执 {total}/{max}（排队 {queued} / 待批 {awaiting} / 暂存 {held} / 送达 {delivered} / 已回复 {replied} / 已拒收 {refused} / 未送达 {undelivered}）· 限流对 {pairs}/{maxPairs}",
+  "@sessionsInspectSummary": {
+    "placeholders": {
+      "peers": {
+        "type": "int"
+      },
+      "linked": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "queued": {
+        "type": "int"
+      },
+      "awaiting": {
+        "type": "int"
+      },
+      "held": {
+        "type": "int"
+      },
+      "delivered": {
+        "type": "int"
+      },
+      "replied": {
+        "type": "int"
+      },
+      "refused": {
+        "type": "int"
+      },
+      "undelivered": {
+        "type": "int"
+      },
+      "pairs": {
+        "type": "int"
+      },
+      "maxPairs": {
+        "type": "int"
+      }
+    }
+  },
+  "spawnSummarySuggested": "建议新会话：{title}",
+  "@spawnSummarySuggested": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "spawnSummaryOffersDisabled": "已关闭另开会话询问",
+  "spawnSummaryOfferCancelled": "已取消询问",
+  "spawnSummaryOfferTimedOut": "询问已超时",
+  "spawnSummaryStayHereNeverAsk": "在此会话继续（不再询问）",
+  "spawnSummaryUserChoseNew": "用户同意开新会话",
+  "spawnSummaryStayHere": "在当前会话继续",
+  "spawnSummaryHandedOff": "已移交至新会话：{title}",
+  "@spawnSummaryHandedOff": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "spawnSummaryProposalWithdrawn": "已撤回建议卡",
+  "spawnSummaryAutoArchive": "本轮结束后自动归档",
+  "spawnSummaryStarted": "已开启新会话：{title}",
+  "@spawnSummaryStarted": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "subagentsRoleGeneralLabel": "通用",
+  "subagentsRoleGeneralDesc": "通用研究与代码修改",
+  "subagentsRoleExploreLabel": "探索",
+  "subagentsRoleExploreDesc": "只读搜索与代码定位",
+  "subagentsRoleReviewLabel": "审阅",
+  "subagentsRoleReviewDesc": "检查代码缺陷与风险",
+  "subagentsRoleVerifyLabel": "验证",
+  "subagentsRoleVerifyDesc": "执行检查并报告结果",
+  "subagentsRolePlanLabel": "规划",
+  "subagentsRolePlanDesc": "只读分析与实施规划",
+  "subagentsRolePlanReviewLabel": "审方案",
+  "subagentsRolePlanReviewDesc": "只读核实一份实施计划能否照做",
+  "subagentsRoleSimpleLabel": "轻量",
+  "subagentsRoleSimpleDesc": "量大但机械、边界清楚的改动，批量做完",
+  "subagentsRoleReasonLabel": "深思",
+  "subagentsRoleReasonDesc": "先想清楚再动手的难题",
+  "subagentsKeySummary": "结论",
+  "subagentsKeyConclusion": "结论",
+  "subagentsKeyFindings": "发现的问题",
+  "subagentsKeyFiles": "相关文件",
+  "subagentsKeyArchitecture": "结构关系",
+  "subagentsKeyReport": "报告",
+  "subagentsKeyFailures": "失败项",
+  "subagentsKeyCommand": "命令",
+  "subagentsKeySteps": "步骤",
+  "subagentsKeyStages": "阶段",
+  "subagentsKeyPlan": "计划",
+  "subagentsKeyRisks": "风险",
+  "subagentsKeyUnknowns": "待确认",
+  "subagentsKeyProblem": "问题",
+  "subagentsKeyFailure": "失败",
+  "subagentsKeyWhy": "原因",
+  "subagentsKeyMessage": "信息",
+  "subagentsKeyLocation": "位置",
+  "subagentsKeyName": "名称",
+  "subagentsKeyWhat": "内容",
+  "subagentsKeyPassed": "结果",
+  "subagentsKeyVerdict": "结论",
+  "subagentsSeverityCritical": "严重",
+  "subagentsSeverityHigh": "高",
+  "subagentsSeverityError": "错误",
+  "subagentsSeverityMedium": "中",
+  "subagentsSeverityWarning": "警告",
+  "subagentsSeverityLow": "低",
+  "subagentsSeverityInfo": "提示",
+  "subagentsSeverityNote": "备注",
+  "subagentsColorBlue": "蓝",
+  "subagentsColorGreen": "绿",
+  "subagentsColorPink": "粉",
+  "subagentsColorTeal": "青",
+  "subagentsColorViolet": "紫",
+  "subagentsColorBrown": "棕",
+  "subagentsColorOrange": "橙",
+  "subagentsColorRed": "红",
+  "subagentsColorYellow": "黄",
+  "subagentsColorIndigo": "靛蓝",
+  "subagentsColorLime": "青柠",
+  "subagentsColorSky": "天蓝",
+  "subagentsColorRose": "玫红",
+  "subagentsColorMint": "薄荷",
+  "subagentsColorCoral": "珊瑚",
+  "subagentsColorPlum": "梅紫",
+  "sideChatPluginDesc": "在主对话旁打开独立侧边聊天标签页，自动同步主会话增量、不污染主上下文，并支持划选提问与任务交办。",
+  "subagentsPluginDesc": "委派独立上下文的子智能体并行探索、审阅、规划与验证，并统一在任务中心与右侧面板追踪进度与结构化汇报。",
+  "sideChatSlashDesc": "在右侧打开侧边聊天并提问（不污染主会话）",
+  "sideChatCmdToggleTitle": "打开 / 收起侧边聊天",
+  "sideChatCmdToggleDesc": "打开或收起右侧侧边聊天面板",
+  "sideChatCmdNewTabTitle": "新建侧边聊天标签",
+  "sideChatCmdNewTabDesc": "为当前对话新建一个独立侧边聊天顶层标签",
+  "subagentsCmdToggleTitle": "打开 / 收起子智能体面板",
+  "subagentsCmdToggleDesc": "切换右侧子智能体详情面板",
+  "subagentsCmdStopAllTitle": "停止当前会话全部运行中子智能体",
+  "subagentsCmdStopAllDesc": "停止当前主会话下全部排队或运行中的子智能体任务",
+  "subagentsCmdStoppedAll": "已停止 {count} 个子智能体任务",
+  "@subagentsCmdStoppedAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subagentsCmdNoActiveToStop": "当前会话没有运行中的子智能体任务",
+  "toolVerbListSessions": "列出同级会话",
+  "toolVerbReadSession": "读取会话",
+  "toolVerbSendMessage": "发送消息",
+  "toolVerbSearchSessions": "搜索会话",
+  "toolVerbStopSession": "停止派生会话",
+  "toolVerbDetachSession": "解绑派生会话",
+  "fileUndoInProgressReason": "正在退回文件变更，请稍候完成后再试",
+  "settingsPluginsReasonDependencyMissing": "缺少必需的依赖服务或关联插件，请先安装并启用对应依赖。",
+  "settingsPluginsReasonDependencyMissingDetail": "缺少必需的依赖服务或关联插件，请先安装并启用对应依赖。（{detail}）",
+  "@settingsPluginsReasonDependencyMissingDetail": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsPluginsReasonQuotaExceeded": "插件超出运行配额或常驻实例上限，请稍后重试或停用空闲插件。",
+  "settingsPluginsReasonQuotaExceededDetail": "插件超出运行配额或常驻实例上限，请稍后重试或停用空闲插件。（{detail}）",
+  "@settingsPluginsReasonQuotaExceededDetail": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionDeleteChatWsTitle": "临时工作区包含 {count} 个文件",
+  "@sessionDeleteChatWsTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionDeleteChatWsToggleText": "同时删除临时工作区文件（默认保留）",
+  "sessionDeleteChatWsToggleLabel": "同时删除临时工作区文件",
+  "settingsChatWsTitle": "聊天临时工作区",
+  "settingsChatWsDescPrefix": "无项目聊天写脚本或运行命令时使用的默认沙箱目录：",
+  "settingsChatWsResetDefault": "恢复默认",
+  "settingsChatWsResetToast": "已恢复默认聊天临时工作区目录",
+  "settingsChatWsChooseFolder": "更改目录",
+  "settingsChatWsDialogTitle": "选择聊天临时工作区根目录",
+  "settingsChatWsInvalidToast": "该目录不可作为聊天临时工作区（请勿选择系统目录、主目录本身或 Plume 数据目录）",
+  "settingsChatWsUpdatedToast": "已更新聊天临时工作区目录"
 }

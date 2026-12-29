@@ -47,7 +47,7 @@ func writeSignedPluginWithSlots(t *testing.T, dir, id string, slots []pluginapi.
 		ID:              id,
 		Version:         "1.0.0",
 		DisplayName:     "ToolLine Ext",
-		API:             pluginapi.V2_13Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{
 			target: {Path: artPath, SHA256: hex.EncodeToString(sum[:])},
@@ -225,7 +225,7 @@ func makeInProcLiveStream(frames chan<- pluginapi.SessionLiveFrame, started *ato
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: 13},
+					Selected:       pluginapi.Version{Major: 2, Minor: 15},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 				})
@@ -279,14 +279,14 @@ func TestSessionLiveHubBroadcastDirectedAndNoColdStart(t *testing.T) {
 			ID:              id,
 			Version:         "1.0.0",
 			DisplayName:     id,
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: mode},
 			Observe:         obs,
 			ObserveDrafts:   allowDrafts,
 			Capabilities:    caps,
 		}
-		if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+		if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 			Manifest:  m,
 			RunStream: makeInProcLiveStream(ch, starts),
 		}); err != nil {
@@ -454,7 +454,7 @@ func makeInProcHostActionStream(sendReqs <-chan pluginapi.UIHostActionRequest, r
 					}
 					resp, _ := json.Marshal(pluginapi.HelloResponse{
 						PluginID: req.PluginID, PluginVersion: req.PluginVersion, ManifestSHA256: req.ManifestSHA256,
-						Selected: pluginapi.Version{Major: 2, Minor: 13}, Nonce: req.Nonce, Concurrency: req.Concurrency,
+						Selected: pluginapi.Version{Major: 2, Minor: 15}, Nonce: req.Nonce, Concurrency: req.Concurrency,
 					})
 					if err := writeEnv(pluginapi.Envelope{V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: resp}); err != nil {
 						return err
@@ -479,13 +479,13 @@ func TestHostActionSendGestureGuardAndInstanceGeneration(t *testing.T) {
 	sendReqs := make(chan pluginapi.UIHostActionRequest, 1)
 	results := make(chan error, 1)
 	const pid = "plume.send-guard"
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              pid,
 			Version:         "1.0.0",
 			DisplayName:     "Send Guard",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapUIHostAction}},
@@ -495,12 +495,11 @@ func TestHostActionSendGestureGuardAndInstanceGeneration(t *testing.T) {
 				{Kind: pluginapi.UISlotToolCard, ID: "card-tool", Tools: []string{"t1"}},
 				{Kind: pluginapi.UISlotRequestCard, ID: "card-req", Tools: []string{"t1"}},
 				{Kind: pluginapi.UISlotConversationCard, ID: "card-conv"},
-				{Kind: pluginapi.UISlotAgentDelivery, ID: "card-deliv"},
 			},
 		},
 		RunStream: makeInProcHostActionStream(sendReqs, results),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 
 	var bridgeCalls atomic.Int32

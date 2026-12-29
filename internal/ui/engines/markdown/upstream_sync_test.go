@@ -393,3 +393,102 @@ func TestUpstreamSyncSetImageWithoutLoadImageHotRefreshAndCleanup(t *testing.T) 
 	waitImageColor(t, tt, "Preview", blue, 200)
 	assertCleanTester(t, tt)
 }
+
+func TestLinkFocusPreservedAcrossParagraphEditsAndStyledSpans(t *testing.T) {
+	// 1. 静态视图：粗体多属性样式链接在段尾追加文字、以及段首插入新链接后，原聚焦链接仍保持键盘焦点且复用同一 pieceRow。
+	src := ui.NewSignal("See [**Target**](https://example.com/target) now")
+	var clicked string
+	var v *ViewElement
+	tt := ui.NewTester(func() {
+		v = View(src, &Options{
+			OnLink: func(url string) { clicked = url },
+		})
+	}, 600, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if !tt.Focused("Target") {
+		t.Fatal("初始 Tab 应聚焦 Target 链接")
+	}
+	var targetRow *pieceRow
+	for _, row := range v.st.root.kidRows()[0].pieces.Peek() {
+		if row.kind&pieceLink != 0 && row.link.dest == "https://example.com/target" {
+			targetRow = row
+			break
+		}
+	}
+	if targetRow == nil {
+		t.Fatal("未找到 Target 链接对应的 pieceRow")
+	}
+
+	// 段尾追加文字：styled link 的 style.Of 组合经驻留后 sameSpan 为 true，不应重建 pieceRow 或丢焦。
+	src.Set("See [**Target**](https://example.com/target) now with extra words")
+	tt.Frame()
+	if !tt.Focused("Target") {
+		t.Fatal("段尾追加文字后粗体链接丢失键盘焦点")
+	}
+
+	// 段首保持同首字节就地插入一个新链接：matchPieces 应按段尾偏移与目标精准保活原 Target 行。
+	src.Set("See [Earlier](https://example.com/earlier) and [**Target**](https://example.com/target) now with extra words")
+	tt.Frame()
+	if !tt.Focused("Target") {
+		t.Fatal("段首插入新链接后原聚焦链接丢失焦点")
+	}
+	var keptTargetRow *pieceRow
+	for _, row := range v.st.root.kidRows()[0].pieces.Peek() {
+		if row.kind&pieceLink != 0 && row.link.dest == "https://example.com/target" {
+			keptTargetRow = row
+			break
+		}
+	}
+	if keptTargetRow != targetRow {
+		t.Fatal("段首插入新链接后应复用原有 Target *pieceRow 指针以维持节点身份")
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if clicked != "https://example.com/target" {
+		t.Fatalf("按回车应激活原 Target 链接，实际 clicked=%q", clicked)
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestRemovedFocusedLinkDoesNotTransferFocusToReplacement(t *testing.T) {
+	// 流式视图中，已聚焦链接被替换为不同目标的新链接时，不得复用旧 *pieceRow 把焦点串移到新链接。
+	src := ui.NewSignal("Check [Old](https://example.com/old) here")
+	done := ui.NewSignal(false)
+	var v *ViewElement
+	tt := ui.NewTester(func() {
+		v = Stream(src, done, &Options{
+			Reveal: &Reveal{Unit: ByWord, Direct: true, Fade: -1},
+		})
+	}, 600, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if !tt.Focused("Old") {
+		t.Fatal("初始应聚焦 Old 链接")
+	}
+	var oldRow *pieceRow
+	for _, row := range v.st.root.kidRows()[0].pieces.Peek() {
+		if row.kind&pieceLink != 0 {
+			oldRow = row
+			break
+		}
+	}
+
+	src.Set("Check [Other](https://example.com/other) here")
+	tt.Frame()
+	for _, row := range v.st.root.kidRows()[0].pieces.Peek() {
+		if row.kind&pieceLink != 0 && row == oldRow {
+			t.Fatal("不同目标的新链接不应复用已删除链接的 *pieceRow")
+		}
+	}
+	if tt.Focused("Other") {
+		t.Fatal("删除原聚焦链接后焦点不应串移到新链接 Other")
+	}
+	assertCleanTester(t, tt)
+}

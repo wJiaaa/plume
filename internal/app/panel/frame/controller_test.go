@@ -20,7 +20,6 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -162,7 +161,7 @@ func TestControllerActivateScopeRestoreVisibilityAndDeferredQueue(t *testing.T) 
 						{Kind: string(state.PanelPreview), Key: "preview:" + missingFile, RestoreVersion: 1, RestoreBlob: missingBlob}, // 缺文件：Restore 失败跳过不留坏标签
 						{Kind: string(state.PanelFiles), Key: string(state.PanelFiles), RestoreVersion: 1},
 						{Kind: string(state.PanelPreview), Key: "preview:" + existingFile, RestoreVersion: 1, RestoreBlob: validBlob},
-						{Kind: stateprefs.CanonicalPanelKindSideChat, Key: stateprefs.CanonicalPanelKindSideChat}, // 未加载插件：进入延迟队列
+						{Kind: "ext:com.demo.ext:panel", Key: "ext:com.demo.ext:panel"}, // 未加载插件：进入延迟队列
 					},
 				},
 				"sess-2": {
@@ -758,7 +757,6 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 	if _, ok := a.Prefs.PanelSessions()["sess-drag"]; !ok || a.Prefs.PanelSessions()["sess-drag"].Width != 0 {
 		t.Fatalf("双击重置后偏好宽度应同步归零：%+v", a.Prefs.PanelSessions()["sess-drag"])
 	}
-	_ = stateprefs.BuiltinPanelOwner
 	assertNoReactiveIssues(t, tt)
 }
 

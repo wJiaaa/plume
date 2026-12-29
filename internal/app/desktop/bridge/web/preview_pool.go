@@ -4,6 +4,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +13,9 @@ import (
 
 	"plume/internal/app/desktop/bridge/web/pagekit"
 )
+
+// ErrPreviewBusy 表示同一预览槽正在创建，调用方可稍后重试。
+var ErrPreviewBusy = errors.New("preview: surface creation in progress, retry later")
 
 // ActivateInChat 激活对话流卡片 WebView（超出 4 槽上限时按 LRU 拍静帧并销毁最久未用 WebView）。
 func (h *PreviewHost) ActivateInChat(ctx context.Context, lease Lease, sessionID, surfaceID, snapID string) (PageHandle, error) {
@@ -103,15 +107,33 @@ func (h *PreviewHost) activateSurface(
 	}
 	h.destroyHandle(oldPanel)
 	h.destroyHandle(oldSlotHandle)
-	if existing != nil || !needCreate {
+	if existing != nil {
 		return existing, nil
+	}
+	if !needCreate {
+		return nil, ErrPreviewBusy
 	}
 
 	binding := PageBinding{
 		Lease: normLease, SessionID: sid, ResourceID: id, SurfaceID: surf, MountSeq: mountSeq,
 	}
 	wv, err := h.createSandboxedHandle(ctx, binding, false, !isPanel, factory, nil)
+	if !h.commitSurface(binding, isPanel, cardSeq, createGen, wv) {
+		h.destroyHandle(wv)
+		if err != nil {
+			return nil, err
+		}
+		if wv == nil {
+			return nil, ErrDriverUnavailable
+		}
+		return nil, ErrLeaseRevoked
+	}
+	return wv, nil
+}
 
+// 慢建页期间卡片可能已被释放或换窗，只有仍属本次挂载的句柄才能进入保活池。
+func (h *PreviewHost) commitSurface(binding PageBinding, isPanel bool, cardSeq, createGen uint64, wv PageHandle) bool {
+	id := binding.ResourceID
 	var (
 		keep    bool
 		evicted []evictedPreviewHandle
@@ -126,8 +148,8 @@ func (h *PreviewHost) activateSurface(
 		sl := rt.slot(isPanel)
 		sl.creating = false
 		modeOK := (isPanel && rt.movedToPanel) || (!isPanel && rt.activeInChat && !rt.movedToPanel)
-		alive := err == nil && wv != nil && !next.disposed && next.gen == createGen &&
-			h.svc.IsLeaseActive(normLease) && h.svc.CurrentSurfaceMountSeq(normLease, surf) == mountSeq
+		alive := wv != nil && !wv.IsDestroyed() && !next.disposed && next.gen == createGen &&
+			h.svc.CurrentSurfaceMountSeq(binding.Lease, binding.SurfaceID) == binding.MountSeq
 		keep = alive && modeOK && (sl.wv == nil || sl.wv.IsDestroyed())
 		if keep {
 			next.touchSeq++
@@ -141,15 +163,11 @@ func (h *PreviewHost) activateSurface(
 		}
 		return true
 	})
-	if !keep {
-		h.destroyHandle(wv)
-		return nil, err
-	}
 	h.captureAndDestroyEvicted(evicted)
 	for _, ev := range evicted {
 		h.notifyCard(ev.snapshotID)
 	}
-	return wv, nil
+	return keep
 }
 
 func evictExcessPreviewPoolLocked(st *previewHostState, isPanel bool, keepID string) []evictedPreviewHandle {
@@ -522,31 +540,6 @@ type PreviewPageEvent struct {
 	HasHover bool
 	Inside   bool
 }
-
-// newPreviewWebView 按用途创建网页：检查用的放进看不见的窗口，正文中的把滚轮交给对话。
-// 网页背后是窗口底色或系统材质，不是正文，因此底色一律铺成与正文相同的实色，不用透明网页。
-func (d *MyGoDriver) newPreviewWebView(req PageCreateRequest) (CheckWindow, error) {
-	opts := mygo.WebViewOptions{
-		BackgroundColor: d.pageColor(), ScrollToContainer: req.Inline,
-		Page: mygo.PageOptions{
-			Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true,
-		},
-	}
-	if req.IsCheck && d.svc != nil && d.svc.opts.NewCheckWebView != nil {
-		return d.svc.opts.NewCheckWebView(opts, pagekit.CheckWidth, pagekit.CheckHeight)
-	}
-	factory := req.Factory
-	if factory == nil && d.svc != nil {
-		factory = d.svc.opts.DefaultNewWebView
-	}
-	if factory == nil {
-		return CheckWindow{}, nil
-	}
-	wv, err := factory(opts)
-	return CheckWindow{WebView: wv}, err
-}
-
-func (d *MyGoDriver) pageColor() string { return d.svc.pageTheme().Page }
 
 func (h *PreviewHost) theme() pagekit.Theme { return h.svc.pageTheme() }
 

@@ -254,30 +254,6 @@ func (f *fakeWebHost) BrowserScreenshot(ctx context.Context, lease WebLease, _ p
 	}, nil
 }
 
-func (f *fakeWebHost) BrowserSettings(_ context.Context, lease WebLease, req pluginapi.WebBrowserSettingsRequest) (pluginapi.WebBrowserSettingsResponse, error) {
-	f.mu.Lock()
-	f.lastBrowser = "settings:" + req.Op
-	f.mu.Unlock()
-	if err := f.popErr(lease); err != nil {
-		return pluginapi.WebBrowserSettingsResponse{}, err
-	}
-	return pluginapi.WebBrowserSettingsResponse{
-		Settings: pluginapi.BrowserSettingsView{DefaultOpenLinks: true, SearchEngine: "bing"},
-	}, nil
-}
-
-func (f *fakeWebHost) BrowserLinkRoute(ctx context.Context, lease WebLease, _ pluginapi.WebBrowserLinkRouteRequest) (pluginapi.WebBrowserLinkRouteResponse, error) {
-	f.mu.Lock()
-	f.lastBrowser = "link_route"
-	f.lastCtxSess = WebSessionIDFromContext(ctx)
-	f.mu.Unlock()
-	if err := f.popErr(lease); err != nil {
-		return pluginapi.WebBrowserLinkRouteResponse{}, err
-	}
-	tab := sampleTab("tab-1", "sess-1")
-	return pluginapi.WebBrowserLinkRouteResponse{Route: "in_app", Scheme: "https", Tab: &tab, Handled: true}, nil
-}
-
 func invokeWebCap(
 	t *testing.T,
 	r *capimpl.Router,
@@ -366,7 +342,7 @@ func TestCapWebPreviewAndBrowserAllActions(t *testing.T) {
 		t.Fatalf("expected fallback sessionId sess-42, got %q", host.lastSessID)
 	}
 
-	// 2. web.browser 全 7 项动作
+	// 2. web.browser 全 5 项自动化动作
 	browserCases := []struct {
 		action  string
 		payload any
@@ -377,9 +353,6 @@ func TestCapWebPreviewAndBrowserAllActions(t *testing.T) {
 		{pluginapi.WebBrowserActionTabs, pluginapi.WebBrowserTabsRequest{Op: "new"}},
 		{pluginapi.WebBrowserActionViewport, pluginapi.WebBrowserViewportRequest{TabID: "tab-1", Viewport: pluginapi.BrowserViewportSpec{Preset: "desktop", Zoom: 1.0}}},
 		{pluginapi.WebBrowserActionScreenshot, pluginapi.WebBrowserScreenshotRequest{TabID: "tab-1"}},
-		{pluginapi.WebBrowserActionSettings, pluginapi.WebBrowserSettingsRequest{Op: "get"}},
-		{pluginapi.WebBrowserActionSettings, pluginapi.WebBrowserSettingsRequest{Op: "update", Settings: &pluginapi.BrowserSettingsView{DefaultOpenLinks: true, DefaultZoom: 1.0, SearchEngine: "bing"}}},
-		{pluginapi.WebBrowserActionLinkRoute, pluginapi.WebBrowserLinkRouteRequest{URL: "https://example.com/guide"}},
 	}
 	for _, tc := range browserCases {
 		raw, err := invokeWebCap(t, r, pluginapi.CapBrowser, tc.action, caller, "sess-99", tc.payload)
@@ -540,7 +513,6 @@ func TestCapWebSessionIDContextPropagation(t *testing.T) {
 		{"browser_act", pluginapi.CapBrowser, pluginapi.WebBrowserActionAct, "sess-act-2", pluginapi.WebBrowserActRequest{Action: "read"}},
 		{"browser_viewport", pluginapi.CapBrowser, pluginapi.WebBrowserActionViewport, "sess-vp-3", pluginapi.WebBrowserViewportRequest{Viewport: pluginapi.BrowserViewportSpec{Preset: "desktop"}}},
 		{"browser_screenshot", pluginapi.CapBrowser, pluginapi.WebBrowserActionScreenshot, "sess-shot-4", pluginapi.WebBrowserScreenshotRequest{}},
-		{"browser_link_route", pluginapi.CapBrowser, pluginapi.WebBrowserActionLinkRoute, "sess-link-5", pluginapi.WebBrowserLinkRouteRequest{URL: "https://example.com"}},
 	}
 	for _, tc := range checks {
 		host.lastCtxSess = ""

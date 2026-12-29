@@ -163,6 +163,10 @@ func (r *SearchRunner) Close() {
 	if ptr := r.reapCancel.Swap(nil); ptr != nil && *ptr != nil {
 		(*ptr)()
 	}
+	r.drainPool()
+}
+
+func (r *SearchRunner) drainPool() {
 	for {
 		select {
 		case sl := <-r.pool:
@@ -218,10 +222,12 @@ func (r *SearchRunner) Search(ctx context.Context, req websearch.SearchRequest) 
 			return websearch.SearchResult{}, false, nil
 		}
 		if wall := browserdata.DetectWall(parsed.WallSignals); wall.Wall != WallNone {
-			r.handoffVerificationToPanel(firstNonEmptyString(parsed.URL, searchURL))
+			if allowSearchSlotNavigation(slot.navPol.Load(), parsed.URL) {
+				r.handoffVerificationToPanel(parsed.URL)
+			}
 			return websearch.SearchResult{}, true, &websearch.SearchError{
 				Code:    websearch.ErrCodeRateLimited,
-				Message: fmt.Sprintf("搜索引擎触发了人机验证（%s），已在右侧内置浏览器为你打开验证页，请完成验证后重试。", firstNonEmptyString(wall.Provider, "Verification")),
+				Message: fmt.Sprintf("搜索引擎触发了人机验证（%s），请在右侧内置浏览器完成验证后重试。", firstNonEmptyString(wall.Provider, "Verification")),
 			}
 		}
 		if len(parsed.Sources) > 0 || strings.TrimSpace(parsed.Answer) != "" {
@@ -366,14 +372,7 @@ func (r *SearchRunner) releaseSlot(slot *searchSlot) {
 	select {
 	case r.pool <- slot:
 		if r.closed.Load() {
-			for {
-				select {
-				case sl := <-r.pool:
-					sl.destroy()
-				default:
-					return
-				}
-			}
+			r.drainPool()
 		}
 	default:
 		slot.destroy()
@@ -490,29 +489,22 @@ func (r *SearchRunner) evictIdleSlots(now time.Time) {
 }
 
 func (r *SearchRunner) handoffVerificationToPanel(rawURL string) {
-	if r.svc == nil || r.svc.opts.PostUI == nil || strings.TrimSpace(rawURL) == "" {
+	svc := r.svc
+	if svc == nil || svc.opts.PostUI == nil || svc.opts.OnOpenVerificationTab == nil || svc.opts.ActiveSessionID == nil {
 		return
 	}
-	r.svc.opts.PostUI(func() {
-		sid := ""
-		if r.svc.opts.ActiveSessionID != nil {
-			sid = strings.TrimSpace(r.svc.opts.ActiveSessionID())
-		}
-		target, err := ResolveTarget(rawURL, r.svc.policyOptionsFor(sid, nil))
-		if err != nil {
+	target, err := ResolveTarget(rawURL, PolicyOptions{})
+	if err != nil || target.Kind != TargetHTTP {
+		return
+	}
+	svc.opts.PostUI(func() {
+		if r.closed.Load() || svc.closed.Load() || !r.enabled.Load() {
 			return
 		}
-		if _, _, err := r.svc.browserMgr.OpenTab(r.svc.lifeCtx, sid, target, true, false); err == nil {
-			if r.svc.opts.OnBrowserRevealPanel != nil {
-				r.svc.opts.OnBrowserRevealPanel(sid)
-			}
-		}
+		// ActiveSessionID 须在主线程读 state.App；交由权威面板控制器确定租约与目标表面并在后台建页。
+		sid := strings.TrimSpace(svc.opts.ActiveSessionID())
+		svc.opts.OnOpenVerificationTab(sid, target)
 	})
-}
-
-func isBlankOrUncommittedURL(raw string) bool {
-	low := strings.ToLower(strings.TrimSpace(raw))
-	return low == "" || low == "about:blank" || low == "about:srcdoc"
 }
 
 func buildAgentSearchURL(st BrowserSettings, query, topic string) string {
@@ -539,22 +531,6 @@ func allowSearchSlotNavigation(pol *slotNavPolicy, rawURL string) bool {
 	return isAllowedEngineHost(pol.engineID, pol.origin, host)
 }
 
-func isAllowedEngineHost(engineID, configuredOrigin, host string) bool {
-	switch strings.ToLower(strings.TrimSpace(engineID)) {
-	case "bing":
-		return host == "bing.com" || strings.HasSuffix(host, ".bing.com") || strings.HasSuffix(host, ".microsoft.com")
-	case "google":
-		return strings.Contains(host, ".google.") || strings.HasPrefix(host, "google.") || strings.HasSuffix(host, ".gstatic.com")
-	case "duckduckgo":
-		return host == "duckduckgo.com" || strings.HasSuffix(host, ".duckduckgo.com")
-	case "baidu":
-		return host == "baidu.com" || strings.HasSuffix(host, ".baidu.com")
-	default:
-		_, _, cfgHost, ok := NormalizeOrigin(configuredOrigin)
-		return ok && strings.TrimPrefix(host, "www.") == strings.TrimPrefix(cfgHost, "www.")
-	}
-}
-
 func buildRenderedPage(p articleEvalPayload, fallbackURL string) websearch.RenderedPage {
 	finalURL := firstNonEmptyString(p.URL, fallbackURL)
 	if strings.TrimSpace(p.HTML) != "" {
@@ -574,13 +550,6 @@ func drainNotify(ch chan struct{}) {
 	case <-ch:
 	default:
 	}
-}
-
-func firstNonEmptyString(a, b string) string {
-	if strings.TrimSpace(a) != "" {
-		return strings.TrimSpace(a)
-	}
-	return strings.TrimSpace(b)
 }
 
 func pollSlotEval[T any](

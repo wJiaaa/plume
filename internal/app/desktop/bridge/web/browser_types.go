@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"maps"
 	"strings"
 	"time"
 
@@ -208,46 +208,39 @@ func closeBrowserHandles(handles []BrowserPageHandle) {
 	}
 }
 
-func evictExcessSessions(st *browserManagerState) []BrowserPageHandle {
-	type cand struct {
-		sid   string
-		touch int64
+func newBrowserManagerState() *browserManagerState {
+	return &browserManagerState{
+		sessions: map[string]*sessionPool{}, turnActive: map[string]bool{}, agentLocks: map[string]AgentLockState{},
+		approvedOrigins: map[string]map[string]struct{}{}, approvedFiles: map[string]map[string]struct{}{},
 	}
-	var evictable []cand
-	for sid, pool := range st.sessions {
-		if st.turnActive[sid] || len(pool.visibleSurfaces) > 0 {
-			continue
-		}
-		for _, t := range pool.tabs {
-			if t.loaded && t.handle != nil {
-				evictable = append(evictable, cand{sid: sid, touch: pool.lastTouched})
-				break
-			}
-		}
+}
+
+func cloneNestedSet(src map[string]map[string]struct{}) map[string]map[string]struct{} {
+	out := make(map[string]map[string]struct{}, len(src))
+	for k, inner := range src {
+		out[k] = maps.Clone(inner)
 	}
-	if len(evictable) <= MaxWarmSessions {
-		return nil
+	return out
+}
+
+func (s *browserManagerState) clone() *browserManagerState {
+	out := &browserManagerState{
+		epoch: s.epoch, sessions: make(map[string]*sessionPool, len(s.sessions)),
+		turnActive: maps.Clone(s.turnActive), agentLocks: maps.Clone(s.agentLocks),
+		approvedOrigins: cloneNestedSet(s.approvedOrigins), approvedFiles: cloneNestedSet(s.approvedFiles),
 	}
-	slices.SortFunc(evictable, func(a, b cand) int {
-		if a.touch > b.touch {
-			return -1
-		}
-		if a.touch < b.touch {
-			return 1
-		}
-		return strings.Compare(a.sid, b.sid)
-	})
-	var toClose []BrowserPageHandle
-	for _, c := range evictable[MaxWarmSessions:] {
-		for _, t := range st.sessions[c.sid].tabs {
-			if t.handle != nil {
-				toClose = append(toClose, t.handle)
-				t.handle, t.loaded = nil, false
-				t.lastPushedLock = browserdata.LockPushSig{}
-			}
+	for sid, pool := range s.sessions {
+		if pool != nil {
+			out.sessions[sid] = pool.clone()
 		}
 	}
-	return toClose
+	if out.turnActive == nil {
+		out.turnActive = map[string]bool{}
+	}
+	if out.agentLocks == nil {
+		out.agentLocks = map[string]AgentLockState{}
+	}
+	return out
 }
 
 func tabToInfo(pool *sessionPool, t *managedTab) (TabInfo, BrowserPageHandle) {
@@ -260,7 +253,8 @@ func tabToInfo(pool *sessionPool, t *managedTab) (TabInfo, BrowserPageHandle) {
 		ID: t.id, SessionID: t.sessionID, SurfaceID: t.surfaceID, WindowKey: t.windowKey, URL: t.url, Title: t.title, LocalPath: t.target.LocalPath,
 		ActiveForUser: pool.userActiveID == t.id, ActiveForBot: pool.agentActiveID == t.id || len(t.leases) > 0,
 		ActiveAgents: browserdata.SnapshotTabLeases(t.leases),
-		Loaded:       t.loaded && t.handle != nil, Creating: t.creating, Viewport: t.viewport, LastPopupLogin: popupCopy,
+		Loaded:       t.loaded && t.handle != nil, Sleeping: t.slept && !t.loaded && t.handle == nil && !t.creating,
+		Creating: t.creating, Viewport: t.viewport, LastPopupLogin: popupCopy,
 	}, t.handle
 }
 
@@ -299,6 +293,11 @@ type MediaControlPage interface {
 	IsAudioMuted() bool
 }
 
+// SessionStatePage 是可选的页面会话状态快照接口，供标签休眠前抓取后退栈与滚动位置。
+type SessionStatePage interface {
+	SessionState() ([]byte, error)
+}
+
 // 多智能体协作、墙检测、视口/快照/动作与起始页配置类型别名（与 browserdata 共享权威定义，零跨包复制）。
 type (
 	AgentActor          = browserdata.AgentActor
@@ -327,9 +326,16 @@ type (
 	ActRequest          = browserdata.ActRequest
 	ActOutcome          = browserdata.ActOutcome
 	ScreenshotResult    = browserdata.ScreenshotResult
+	TabInfo             = browserdata.TabInfo
+	BrowserPanelTabSnap = browserdata.BrowserPanelTabSnap
 )
 
 const (
+	// MaxHiddenBrowserTabs 限制全应用非屏幕可见后台浏览器标签的同时保活数量。
+	MaxHiddenBrowserTabs = browserdata.MaxHiddenBrowserTabs
+	// BrowserTabIdleTTL 限制后台浏览器标签的最长空闲保活时长。
+	BrowserTabIdleTTL = browserdata.BrowserTabIdleTTL
+
 	LockPhaseActing   = browserdata.LockPhaseActing
 	LockPhaseThinking = browserdata.LockPhaseThinking
 	LockPhaseQueued   = browserdata.LockPhaseQueued
@@ -350,27 +356,6 @@ const (
 	MaxCustomViewportHeight = browserdata.MaxCustomViewportHeight
 )
 
-// TabInfo 是对外暴露的只读标签页元信息快照。
-type TabInfo struct {
-	ID             string            `json:"id"`
-	SessionID      string            `json:"sessionId"`
-	SurfaceID      string            `json:"surfaceId,omitempty"`
-	WindowKey      string            `json:"windowKey,omitempty"`
-	URL            string            `json:"url"`
-	Title          string            `json:"title"`
-	LocalPath      string            `json:"localPath,omitempty"`
-	ActiveForUser  bool              `json:"activeForUser"`
-	ActiveForBot   bool              `json:"activeForAgent"`
-	ActiveAgents   []AgentLease      `json:"activeAgents,omitempty"`
-	Loaded         bool              `json:"loaded"`
-	Loading        bool              `json:"loading"`
-	Audible        bool              `json:"audible,omitempty"`
-	AudioMuted     bool              `json:"audioMuted,omitempty"`
-	Creating       bool              `json:"creating,omitempty"`
-	Viewport       ViewportSpec      `json:"viewport"`
-	LastPopupLogin *PopupLoginResult `json:"lastPopupLogin,omitempty"`
-}
-
 // PreparedOpenTab 保存 PrepareOpenTab 同步预留的标签页槽位状态，供后台协程完成建页。
 type PreparedOpenTab struct {
 	Info            TabInfo
@@ -382,19 +367,8 @@ type PreparedOpenTab struct {
 	createdNewTab   bool
 	prevUserActive  string
 	prevAgentActive string
-	toEvict         []BrowserPageHandle
-}
-
-// BrowserPanelTabSnap 描述内置浏览器单个网页标签的只读快照，供每轮 <workspace_panel_state> 动态上下文采样。
-type BrowserPanelTabSnap struct {
-	TabID         string
-	Title         string
-	URL           string
-	LocalPath     string
-	Active        bool
-	Loading       bool
-	ViewportLabel string
-	AgentCount    int
+	toEvict         []evictedTabHandle
+	nextSleepDue    time.Time
 }
 
 func waitStableWithQuickProbe(ctx context.Context, h BrowserPageHandle, qp QuickProbePage, maxWait time.Duration) (PageSnapshot, error) {

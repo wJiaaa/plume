@@ -106,14 +106,17 @@ func (rec *surfaceRecord) importImage(host *Host, paths []string, deliver func(F
 	})
 }
 
-func (rec *surfaceRecord) deliverPathResult(res PathPickResult, deliver func(PathPickResult)) {
+func (rec *surfaceRecord) deliverPathResult(allowAttachmentWhitelist bool, res PathPickResult, deliver func(PathPickResult)) {
 	if rec != nil {
 		if rec.closed.Load() {
 			return
 		}
-		// 与选图一致：仅在用户明确选中或拖入合法非软链路径时刷新瞬态手势激活，避免浏览超时误拒后续 RPC。
+		// 与选图一致：仅在用户明确选中或拖入合法非软链路径时刷新瞬态手势激活，并登记常规文件至插件附件白名单。
 		if res.Status == "ok" && len(res.Paths) > 0 {
 			rec.markTrustedInput()
+			if allowAttachmentWhitelist && rec.bridge != nil && rec.bridge.ctrl != nil {
+				rec.bridge.ctrl.authorizePluginPaths(rec.spec.PluginID, res.Paths)
+			}
 		}
 	}
 	if deliver != nil {
@@ -141,7 +144,7 @@ func (rec *surfaceRecord) pickPaths(host *Host, opts PathPickOptions, deliver fu
 		surfID = rec.spec.SurfaceID
 	}
 	host.PickPaths(pluginID, gen, surfID, opts, func(res PathPickResult) {
-		rec.deliverPathResult(res, deliver)
+		rec.deliverPathResult(!opts.Directory, res, deliver)
 	})
 }
 
@@ -165,7 +168,7 @@ func (rec *surfaceRecord) authorizeDroppedFiles(host *Host, paths []string, deli
 		surfID = rec.spec.SurfaceID
 	}
 	host.AuthorizeDroppedFiles(pluginID, gen, surfID, paths, func(res PathPickResult) {
-		rec.deliverPathResult(res, deliver)
+		rec.deliverPathResult(true, res, deliver)
 	})
 }
 
@@ -289,6 +292,7 @@ func (b *pluginHostBridge) eagerMount() {
 		parent = context.Background()
 	}
 	if _, err := b.ensureMounted(parent); err != nil && !b.rec.closed.Load() && !errors.Is(err, context.Canceled) {
+		b.rec.setMountFailed(true)
 		b.reportError(err)
 	}
 }
@@ -347,6 +351,7 @@ func (b *pluginHostBridge) ensureMountedMode(ctx context.Context, syncSiblings b
 					b.ctrl.saveViewCache(b.rec.spec.PluginID, b.rec.spec.Generation, initStateCachePrefix+b.rec.spec.SurfaceID, initialState)
 				}
 				b.rec.identity.Store(id)
+				b.rec.setMountFailed(false)
 				emitState = initialState
 			}
 		}
@@ -354,21 +359,29 @@ func (b *pluginHostBridge) ensureMountedMode(ctx context.Context, syncSiblings b
 		flight.err = err
 		b.rec.mounting.CompareAndSwap(flight, nil)
 		close(flight.done)
-		// 必须在 identity 提交并唤醒单飞等待者之后再发射 mounted 事件，
-		// 避免插件侧 onEvent("mounted") 或并发 ui.publish 误读到未提交的空身份。
-		if err == nil && id != nil && len(emitState) > 0 && !b.rec.closed.Load() && b.rec.app != nil {
-			b.rec.app.Emit("mounted", map[string]any{
-				"initialState":       decodeJSONAny(emitState),
-				"instanceGeneration": id.instanceGen,
-				"mountSeq":           id.mountSeq,
-			})
-		}
-		// 因为同插件常由多个联动表面组成（如 page + page_sidebar），子进程重启后任一表面被交互唤醒时，
-		// 须在首次 RPC 前把同插件仍在屏且待重挂的兄弟表面一并补挂到新代际，确保跨表面 ui.publish 首点即达。
-		if err == nil && id != nil && syncSiblings {
-			b.remountResetSiblings(ctx)
-		}
+		b.finishMountCommit(ctx, id, emitState, err, syncSiblings)
 		return flight.id, flight.err
+	}
+}
+
+func (b *pluginHostBridge) finishMountCommit(ctx context.Context, id *mountedIdentity, emitState []byte, err error, syncSiblings bool) {
+	// 必须在 identity 提交并唤醒单飞等待者之后再发射 mounted 事件，
+	// 避免插件侧 onEvent("mounted") 或并发 ui.publish 误读到未提交的空身份。
+	if err == nil && id != nil && len(emitState) > 0 && !b.rec.closed.Load() && b.rec.app != nil {
+		b.rec.app.Emit("mounted", map[string]any{
+			"initialState":       decodeJSONAny(emitState),
+			"instanceGeneration": id.instanceGen,
+			"mountSeq":           id.mountSeq,
+		})
+	}
+	// 冷挂载提交（或失败收尾）后自动投递在途合批的 host.tool_card.updated / host.session.deleted，绝不丢失终态。
+	if !b.rec.closed.Load() && b.rec.viewMounted.Load() {
+		b.rec.scheduleFlushPendingHostEvents()
+	}
+	// 因为同插件常由多个联动表面组成（如 page + page_sidebar），子进程重启后任一表面被交互唤醒时，
+	// 须在首次 RPC 前把同插件仍在屏且待重挂的兄弟表面一并补挂到新代际，确保跨表面 ui.publish 首点即达。
+	if err == nil && id != nil && syncSiblings {
+		b.remountResetSiblings(ctx)
 	}
 }
 

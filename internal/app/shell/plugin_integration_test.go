@@ -243,14 +243,14 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		evMu.Unlock()
 		return nil
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
-			ID:              "plume.shell-demo",
+			ID:              "com.test.shell-demo",
 			Version:         "1.0.0",
 			DisplayName:     "壳层演示插件",
 			Description:     "验证设置页与壳层事件广播集成",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -264,7 +264,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "plume.shell-demo", Version: "1.0.0"})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.test.shell-demo", Version: "1.0.0"})
 			doc := uischema.Document{
 				SchemaVersion: uischema.SchemaVersion,
 				Slot:          uischema.SlotNativeSettings,
@@ -284,7 +284,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin failed: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin failed: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {
@@ -293,18 +293,18 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	t.Cleanup(unregV2)
 	demoPhase := func() string {
 		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.ID == "plume.shell-demo" {
+			if e.ID == "com.test.shell-demo" {
 				return e.Phase
 			}
 		}
 		return ""
 	}
-	h.applyUntil("plume.shell-demo 就绪并发布设置面", func() bool {
+	h.applyUntil("com.test.shell-demo 就绪并发布设置面", func() bool {
 		return h.app.extUI != nil &&
-			h.app.extUI.HasPluginSettings("plume.shell-demo") &&
+			h.app.extUI.HasPluginSettings("com.test.shell-demo") &&
 			h.app.PluginSurfaces.HasSlot(uischema.SlotNativeSettings) &&
 			demoPhase() == "ready" &&
-			pluginRT.InstanceGen("plume.shell-demo") > 0
+			pluginRT.InstanceGen("com.test.shell-demo") > 0
 	})
 
 	// 1. 打开设置并切到「插件」页，验证导航项、列表、二级详情页、面包屑与 Esc 返回、热切换开关及深链直达。
@@ -320,6 +320,17 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	rowRect, ok := h.tester.Find("壳层演示插件")
 	if !ok {
 		t.Fatalf("未找到测试插件行「壳层演示插件」，texts=%q", h.tester.Texts())
+	}
+	for range 8 {
+		if rowRect.Center().Y < 620 {
+			break
+		}
+		h.tester.Scroll(ui.Point{X: 700, Y: 400}, 0, 240)
+		h.settle()
+		rowRect, ok = h.tester.Find("壳层演示插件")
+		if !ok {
+			t.Fatalf("滚动设置插件列表后未找到「壳层演示插件」，texts=%q", h.tester.Texts())
+		}
 	}
 	var cfgBounds ui.Rect
 	foundCfg := false
@@ -348,29 +359,29 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	if h.tester.HasText(m.SettingsPluginsEmptyExternal()) {
 		t.Fatalf("进入插件二级详情页后不应同时展示列表分组，实际文本：%q", h.tester.Texts())
 	}
-	genBefore := pluginRT.InstanceGen("plume.shell-demo")
+	genBefore := pluginRT.InstanceGen("com.test.shell-demo")
 	if genBefore == 0 {
-		t.Fatal("停用前 plume.shell-demo 实例代际应大于 0")
+		t.Fatal("停用前 com.test.shell-demo 实例代际应大于 0")
 	}
 	if err := h.tester.Click(m.SettingsPluginsToggleLabel("壳层演示插件")); err != nil {
 		t.Fatalf("点击插件开关失败: %v", err)
 	}
 	h.applyUntil("设置页停用同步更新运行时、偏好与设置面清理", func() bool {
-		return !h.app.actions.IsPluginEnabled("plume.shell-demo") &&
-			!h.app.Prefs.PluginEnabled("plume.shell-demo", true) &&
+		return !h.app.actions.IsPluginEnabled("com.test.shell-demo") &&
+			!h.app.Prefs.PluginEnabled("com.test.shell-demo", true) &&
 			!h.app.PluginSurfaces.HasSlot(uischema.SlotNativeSettings) &&
 			demoPhase() != "ready" &&
-			pluginRT.InstanceGen("plume.shell-demo") == 0
+			pluginRT.InstanceGen("com.test.shell-demo") == 0
 	})
 	h.settle()
 	if err := h.tester.Click(m.SettingsPluginsToggleLabel("壳层演示插件")); err != nil {
 		t.Fatalf("重新启用插件失败: %v", err)
 	}
 	h.applyUntil("重新启用后新代际实例就绪并恢复设置面", func() bool {
-		return h.app.actions.IsPluginEnabled("plume.shell-demo") &&
+		return h.app.actions.IsPluginEnabled("com.test.shell-demo") &&
 			h.app.PluginSurfaces.HasSlot(uischema.SlotNativeSettings) &&
 			demoPhase() == "ready" &&
-			pluginRT.InstanceGen("plume.shell-demo") > genBefore
+			pluginRT.InstanceGen("com.test.shell-demo") > genBefore
 	})
 	h.settle()
 	// Esc 在详情页先退回列表页，不关闭整个设置弹窗。
@@ -383,7 +394,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	h.app.CloseSettings()
 	h.notifyAll()
 	h.settle()
-	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, "plume.shell-demo")
+	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, "com.test.shell-demo")
 	h.settle()
 	if !h.app.Settings.SettingsOpen || !h.tester.HasText("壳层插件专属配置内容") {
 		t.Fatalf("OpenPluginSettings 深链应直达插件二级详情页: open=%v texts=%q", h.app.Settings.SettingsOpen, h.tester.Texts())
@@ -498,7 +509,7 @@ func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
 		Version:         "1.0.0",
 		DisplayName:     "Persist Demo",
 		Description:     "验证停用状态经 InitialEnabledFn 跨重启持久化",
-		API:             pluginapi.V2_13Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{

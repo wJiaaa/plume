@@ -339,10 +339,18 @@ func (d *MyGoDriver) NewBrowserPage(ctx context.Context, req BrowserPageCreateRe
 	if factory == nil || !mygo.WebViewAvailable() {
 		return newFallbackPage(req.Target.URL, req.Target.DisplayLabel), nil
 	}
-	// 无论 http/https 还是本地 HTML，均先建 about:blank 并完成守卫挂接、初始 agentMode 与令牌绑定，再 LoadURL，杜绝首跳竞态。
+	// 休眠的 http/https 用户页优先复用内存 SessionState 恢复后退栈与滚动位置；其余路径仍先建 about:blank 防首跳竞态。
+	pageOpts := buildBrowserPageOptions(d.BrowserSession())
+	initURL := "about:blank"
+	restoringState := false
+	if len(req.SessionState) > 0 && req.Target.Kind == TargetHTTP && !req.FromAgent {
+		pageOpts.SessionState = req.SessionState
+		initURL = req.Target.URL
+		restoringState = true
+	}
 	wv, err := factory(mygo.WebViewOptions{
-		URL:  "about:blank",
-		Page: buildBrowserPageOptions(d.BrowserSession()),
+		URL:  initURL,
+		Page: pageOpts,
 	})
 	if err != nil || wv == nil {
 		return newFallbackPage(req.Target.URL, req.Target.DisplayLabel), nil
@@ -359,12 +367,12 @@ func (d *MyGoDriver) NewBrowserPage(ctx context.Context, req BrowserPageCreateRe
 			bp.updateState(func(s *browserPageState) { s.localToken = tok })
 			navURL = localURL
 		}
-		// 因为初始建页是 about:blank，所以先置入加载态与令牌再挂接事件，确保迟到的空白页回调绝不覆写目标 URL。
+		// 因为初始建页是 about:blank 或异步恢复 SessionState，所以先置入加载态与令牌再挂接事件。
 		if strings.TrimSpace(navURL) != "" {
 			bp.updateState(func(s *browserPageState) { s.loading = true })
 		}
 		bp.wireEvents()
-		if strings.TrimSpace(navURL) != "" {
+		if !restoringState && strings.TrimSpace(navURL) != "" {
 			if lErr := pg.LoadURL(navURL); lErr != nil {
 				bp.Close()
 				return nil, lErr

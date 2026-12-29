@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/settings/appearance"
 	commandsview "plume/internal/app/settings/commands"
+	browserset "plume/internal/app/settings/dialog/browser"
 	"plume/internal/app/settings/dialog/defaultmodels"
 	memset "plume/internal/app/settings/dialog/memory"
 	motionview "plume/internal/app/settings/dialog/motion"
@@ -17,7 +18,10 @@ import (
 	pluginsview "plume/internal/app/settings/dialog/plugins"
 	readingview "plume/internal/app/settings/dialog/reading"
 	searchset "plume/internal/app/settings/dialog/searchindex"
+	sessionsset "plume/internal/app/settings/dialog/sessions"
+	spawnset "plume/internal/app/settings/dialog/spawnsession"
 	streamview "plume/internal/app/settings/dialog/streaming"
+	subagentset "plume/internal/app/settings/dialog/subagents"
 	usageset "plume/internal/app/settings/dialog/usage"
 	worktreeset "plume/internal/app/settings/dialog/worktree"
 	"plume/internal/app/settings/models"
@@ -36,29 +40,32 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// PluginSlotsHost 定义设置页所需的统一插件目录、启停控制、设置主体挂载、常规页嵌入行与左侧动态导航窄回调契约。
+// PluginSlotsHost 定义设置页所需的统一插件目录、启停控制、设置主体挂载与左侧动态导航窄回调契约。
 type PluginSlotsHost struct {
-	Catalog                func(m locales.Messages) []stateplugins.PluginOverview
-	SetEnabled             func(pluginID string, enabled bool) error
-	IsEnabled              func(pluginID string) bool
-	HasSettings            func(pluginID string) bool
-	IsHTMLSettings         func(pluginID string) bool
-	HasChildOverlay        func(pluginID string) bool
-	HasModalOverlay        func(pluginID string) bool
-	BuildSettings          func(pluginID string)
-	BuildGeneralSettings   func()
-	RefreshGeneralSettings func()
-	SettingsNavEntries     func(m locales.Messages) []stateplugins.SettingsNavEntry
+	Catalog            func(m locales.Messages) []stateplugins.PluginOverview
+	SetEnabled         func(pluginID string, enabled bool) error
+	SetToolsPinned     func(pluginID string, pinned bool) error
+	IsEnabled          func(pluginID string) bool
+	HasSettings        func(pluginID string) bool
+	IsHTMLSettings     func(pluginID string) bool
+	HasChildOverlay    func(pluginID string) bool
+	HasModalOverlay    func(pluginID string) bool
+	BuildSettings      func(pluginID string)
+	SettingsNavEntries func(m locales.Messages) []stateplugins.SettingsNavEntry
 }
 
 // Host 定义设置弹窗主容器与常规/归档/扩展子页所需的跨大域回调契约。
 type Host struct {
-	Appearance *appearance.Host
-	Models     *models.Host
-	Providers  *setproviders.Host
-	Storage    *storage.Host
-	Plugins    *PluginSlotsHost
-	Worktree   *wt.Coordinator
+	Appearance        *appearance.Host
+	Models            *models.Host
+	Providers         *setproviders.Host
+	Storage           *storage.Host
+	Plugins           *PluginSlotsHost
+	Worktree          *wt.Coordinator
+	BrowserSettings   browserset.Host
+	SessionsSettings  sessionsset.Host
+	SpawnSettings     spawnset.Host
+	SubagentsSettings subagentset.Host
 
 	ActiveWorktreeSessionIDs      func(ctx context.Context) map[string]bool
 	ChangeLocale                  func(tag string)
@@ -77,9 +84,7 @@ type Host struct {
 	RevealWorktreeRoot            func(sessionID string) error
 	SetDefaultPermission          func(mode agent.PermissionMode)
 	SetSessionArchived            func(id string, archived bool)
-	SetSideChatDefaultModel       func(modelID string) error
 	SetSplitViewEnabled           func(enabled bool)
-	SideChatDefaultModel          func() (modelID string, enabled bool)
 	ToggleCmdK                    func()
 	ToggleOpenAtLogin             func(enabled bool)
 
@@ -95,6 +100,8 @@ type Host struct {
 	memory                  *memset.State
 	usage                   *usageset.State
 	worktree                *worktreeset.State
+	browser                 *browserset.State
+	subagents               *subagentset.State
 	pluginsView             *pluginsview.State
 	streaming               *streamview.State
 	motion                  *motionview.State
@@ -187,6 +194,26 @@ func (h *Host) worktreeState() *worktreeset.State {
 		h.worktree = worktreeset.NewState()
 	}
 	return h.worktree
+}
+
+func (h *Host) browserState() *browserset.State {
+	if h == nil {
+		return browserset.NewState()
+	}
+	if h.browser == nil {
+		h.browser = browserset.NewState()
+	}
+	return h.browser
+}
+
+func (h *Host) subagentsState() *subagentset.State {
+	if h == nil {
+		return subagentset.NewState()
+	}
+	if h.subagents == nil {
+		h.subagents = subagentset.NewState()
+	}
+	return h.subagents
 }
 
 func (h *Host) pluginsState() *pluginsview.State {

@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/shell/pluginui"
@@ -34,6 +36,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
 )
 
 type chromeTestProfile struct {
@@ -211,14 +214,128 @@ func assertPanelHeaderRequiredControls(t *testing.T, h *harness, ctx string, che
 	}
 }
 
-// seedChromeGroup 打开测试插件「房间」的独立页并加一个以 projectDir 为项目的房间，返回它的面板作用域键与项目目录。
-func seedChromeGroup(t *testing.T, h *harness, groupName, projectDir string) (scopeKey, resolvedDir string) {
+const (
+	chromeGroupPluginID    = "com.acme.chrome-group"
+	chromeGroupPageSlotID  = "main"
+	chromeGroupSideSlotID  = "sidebar"
+	chromeGroupPageSurface = "ext:" + chromeGroupPluginID + ":" + chromeGroupPageSlotID
+)
+
+type chromeGroupItem struct {
+	id         string
+	name       string
+	projectDir string
+}
+
+func mountChromeGroupRailPage(t *testing.T, h *harness, pageTitle string, items []chromeGroupItem, extraBtn string) {
+	t.Helper()
+	h.tester.SetLocale("zh-Hans")
+	pluginRT, rtWrap := attachTSXTestRuntimeForHarness(t, h)
+
+	var sidebarBtns strings.Builder
+	if extraBtn != "" {
+		fmt.Fprintf(&sidebarBtns, "      <PlumeButton text=%q onClick={() => {}} />\n", extraBtn)
+	}
+	for _, it := range items {
+		if it.projectDir == "" {
+			fmt.Fprintf(&sidebarBtns, "      <PlumeButton text=%q onClick={() => { PlumeHost.setPanelScope({ key: \"__clear__\" }) }} />\n", it.name)
+			continue
+		}
+		scopeRaw, _ := json.Marshal(map[string]any{
+			"key":            it.id,
+			"defaultProject": it.projectDir,
+			"projects": []map[string]string{{
+				"id":   "p-" + it.id,
+				"name": filepath.Base(it.projectDir),
+				"dir":  it.projectDir,
+			}},
+		})
+		fmt.Fprintf(&sidebarBtns, "      <PlumeButton text=%q onClick={() => { PlumeHost.setPanelScope(%s) }} />\n", it.name, string(scopeRaw))
+	}
+	pageSrc := `
+import { Column, Text } from "mygo/ui"
+export default function ChromePage() {
+  return <Column style={{ width: "fill", height: "fill", padding: 16 }}><Text>ChromePage</Text></Column>
+}
+`
+	sidebarSrc := fmt.Sprintf(`
+import { Column } from "mygo/ui"
+import { PlumeButton, PlumeHost } from "mygo/go"
+export default function ChromeSidebar() {
+  return (
+    <Column style={{ width: "fill", gap: 4, padding: 8 }}>
+%s    </Column>
+  )
+}
+`, sidebarBtns.String())
+
+	assets := rtWrap.stageFiles(t, chromeGroupPluginID, "g1", map[string]string{
+		"Page.tsx":    pageSrc,
+		"Sidebar.tsx": sidebarSrc,
+	})
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              chromeGroupPluginID,
+			Version:         "1.0.0",
+			DisplayName:     pageTitle,
+			Description:     "三端顶栏与面板布局验收独立页",
+			API:             pluginapi.V2_15Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{
+				{Kind: pluginapi.UISlotPage, ID: chromeGroupPageSlotID, Title: pageTitle, Icon: "orbit", Presentation: pluginapi.PresentationTSX, Entry: "ui/Page.tsx", Order: 45, DefaultNavSlot: pluginapi.NavSlotShortcutList},
+				{Kind: pluginapi.UISlotPageSidebar, ID: chromeGroupSideSlotID, PageID: chromeGroupPageSlotID, Title: pageTitle + "侧栏", Presentation: pluginapi.PresentationTSX, Entry: "ui/Sidebar.tsx"},
+			},
+			UIAssets: assets,
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: chromeGroupPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
+			_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil })
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册顶栏验收独立页插件失败: %v", err)
+	}
+	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
+		t.Fatalf("刷新顶栏验收独立页目录失败: %v", err)
+	}
+	h.app.extUI.BindTSXInteraction(pluginui.TSXInteractionHooks{
+		CloseSidebarDrawer: h.app.closeCompactSidebarDrawer,
+		SetPanelScope: func(pid, pageID, sid string, spec *pluginui.TSXPanelScopeSpec) {
+			if spec != nil && spec.Key == "__clear__" {
+				h.app.setTSXPanelScope(pid, pageID, pageID, nil)
+				return
+			}
+			if spec != nil {
+				h.app.setTSXPanelScope(pid, pageID, pageID, spec)
+				return
+			}
+			h.app.setTSXPanelScope(pid, pageID, sid, nil)
+		},
+	})
+	h.app.extUI.InvalidateCatalogCache()
+	h.app.actions.OpenRailPage(chromeGroupPageSurface)
+	h.notifyAll()
+	h.settle()
+}
+
+func seedChromeGroup(t *testing.T, h *harness, groupName, projectDir string) (groupID, resolvedDir string) {
 	t.Helper()
 	if err := os.MkdirAll(projectDir, 0o755); err != nil {
 		t.Fatalf("创建测试项目目录失败: %v", err)
 	}
-	openRoomsShell(t, h).add(testRoom{Name: "小狐"}, testRoom{Name: "小猫"}, testRoom{Name: groupName, Dir: projectDir})
-	return roomScopeKey(groupName), projectDir
+	resolvedDir = projectDir
+	if eval, err := filepath.EvalSymlinks(projectDir); err == nil {
+		resolvedDir = eval
+	}
+	groupID = "g-chrome"
+	mountChromeGroupRailPage(t, h, "协作", []chromeGroupItem{{
+		id:         groupID,
+		name:       groupName,
+		projectDir: resolvedDir,
+	}}, "")
+	return groupID, resolvedDir
 }
 
 func setupChromeHarness(t *testing.T, prof chromeTestProfile) (h *harness, chat1, chat2 string, groupName string) {
@@ -319,7 +436,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 					h.app.sessions.OpenSession("")
 				case "group":
 					h.app.AgentRuntime.LeaveExtensions()
-					h.app.actions.OpenRailPage(roomsPageSurface)
+					h.app.actions.OpenRailPage(chromeGroupPageSurface)
 					h.app.SetSidebarOpen(true)
 					h.tester.Resize(1240, 760)
 					h.notifySidebarWithLayout()
@@ -465,7 +582,8 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 				} else {
 					tabName = "group-narrow.go"
 					const groupName = "最窄面板群"
-					scopeKey, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "narrow-project-dir"))
+					groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "narrow-project-dir"))
+					scopeKey := state.PanelScopeKey(chromeGroupPageSurface, groupID)
 					h.app.Prefs.SetPanelSession(scopeKey, state.SavedPanelState{Width: 10})
 					h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
 					h.applyUntil("群出现在侧栏", func() bool {
@@ -602,7 +720,8 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 		groupName = "切换器不缩群"
 		branch    = "feature/chrome-toprow-shrink"
 	)
-	scopeKey, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "long-project-workspace"))
+	groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "long-project-workspace"))
+	scopeKey := state.PanelScopeKey(chromeGroupPageSurface, groupID)
 	h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: branch})
 	h.applyUntil("群出现在侧栏", func() bool {
 		h.tester.Frame()
@@ -776,7 +895,7 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 				h.app.LeavePluginRailPage()
 				h.app.sessions.OpenSession(s1)
 			} else {
-				h.app.actions.OpenRailPage(roomsPageSurface)
+				h.app.actions.OpenRailPage(chromeGroupPageSurface)
 				h.app.SetSidebarOpen(true)
 				h.notifySidebarWithLayout()
 				h.applyUntil("群出现在侧栏", func() bool {
@@ -1542,7 +1661,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 	for _, prof := range profiles {
 		t.Run(prof.name+"/tab-switch-stable", func(t *testing.T) {
 			// A. 只有一个短名标签、空间放得下时，切换器保持自然宽。
-			// 放进独立子测试，避免 hs 与下文 h 两个壳并存。
+			// 放进独立子测试，避免 hs 与下文 h 并存并共用包级 botsWorkspaces["win:main"]。
 			var swShortFit, swShortNat ui.AccessInfo
 			if !t.Run("short-fit", func(t *testing.T) {
 				hs := newHarness(t)
@@ -1898,7 +2017,7 @@ func TestWindowResizeDividerMonotonicAllPlatforms(t *testing.T) {
 	for _, prof := range mainChromeProfiles {
 		t.Run(prof.name, func(t *testing.T) {
 			h, _, _, groupName := setupChromeHarness(t, prof)
-			h.app.actions.OpenRailPage(roomsPageSurface)
+			h.app.actions.OpenRailPage(chromeGroupPageSurface)
 			h.app.SetSidebarOpen(true)
 			h.tester.Resize(1240, 760)
 			h.notifySidebarWithLayout()
@@ -1975,11 +2094,11 @@ func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
 			h.settle()
 
 			const groupName = "最小滚动群"
-			scopeKey, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "plume-short"))
+			groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "plume-short"))
 			if h.app.Prefs.PanelSessions() == nil {
 				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
 			}
-			h.app.Prefs.SetPanelSession(scopeKey, state.SavedPanelState{Width: 700})
+			h.app.Prefs.SetPanelSession(state.PanelScopeKey(chromeGroupPageSurface, groupID), state.SavedPanelState{Width: 700})
 			h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
 			h.applyUntil("群出现在侧栏", func() bool {
 				h.tester.Frame()
@@ -2363,4 +2482,327 @@ func TestDumpChrome4Fix2Screenshots(t *testing.T) {
 	th.settle()
 	waitPreviewFileLoaded(t, th, "gamma-very-long-preview-tab-three.go")
 	saveChromeShot(t, th, dir, "windows_tsx_rail_panel_1240")
+}
+
+const (
+	chromeTSXHeaderAlphaTitle = "AlphaHdrTitle"
+	chromeTSXHeaderAlphaBtn   = "AlphaHdrAction"
+	chromeTSXHeaderBetaTitle  = "BetaHdrTitle"
+	chromeTSXHeaderBetaBtn    = "BetaHdrAction"
+)
+
+func setupChromeTSXPageHeaderHarness(
+	t *testing.T,
+	prof chromeTestProfile,
+	reduceMotion string,
+) (h *harness, chatID, alphaPageKey, betaPageKey, ownSID, foreignSID, archivedSID string, rt *chromeTSXFakeRuntime) {
+	t.Helper()
+	h, s1, _, _ := setupChromeHarness(t, prof)
+	h.app.Prefs.SetReduceMotion(reduceMotion)
+	chatID = s1
+
+	const (
+		alphaPlugin = "com.acme.chrome-hdr-alpha"
+		betaPlugin  = "com.acme.chrome-hdr-beta"
+	)
+	alphaPageKey = "ext:" + alphaPlugin + ":main"
+	betaPageKey = "ext:" + betaPlugin + ":main"
+
+	ownSID, foreignSID, archivedSID = "sess-hdr-own", "sess-hdr-foreign", "sess-hdr-archived"
+	for _, sum := range []session.Summary{
+		{ID: ownSID, Title: "Alpha自有会话", Owner: alphaPlugin},
+		{ID: foreignSID, Title: "他插件会话", Owner: "com.other.plugin"},
+		{ID: archivedSID, Title: "Alpha归档会话", Owner: alphaPlugin, Archived: true},
+	} {
+		h.app.InsertSessionSummary(sum, len(h.app.Sessions))
+	}
+
+	projA := filepath.Join(t.TempDir(), "alpha-project-workspace")
+	projB := filepath.Join(t.TempDir(), "beta-project-workspace")
+	_ = os.MkdirAll(projA, 0o755)
+	_ = os.MkdirAll(projB, 0o755)
+
+	rt = newChromeTSXFakeRuntime()
+	alphaPageSrc := `
+import { Column, Text, createEffect } from "mygo/ui"
+import { PlumeHost, useSignal } from "mygo/go"
+
+export default function AlphaPage() {
+  const [surfaceVisible] = useSignal<boolean>("surfaceVisible")
+  createEffect(() => {
+    if (!surfaceVisible()) return
+    PlumeHost.setPanelScope({
+      key: "alpha-scope",
+      defaultProject: "` + filepath.ToSlash(projA) + `",
+      projects: [
+        { id: "p-alpha", name: "Alpha-Very-Long-Workspace", dir: "` + filepath.ToSlash(projA) + `" },
+        { id: "p-beta", name: "Beta-Workspace", dir: "` + filepath.ToSlash(projB) + `" }
+      ],
+      sessions: [
+        { id: "` + ownSID + `", label: "Alpha Own", member: "Alpha", dir: "` + filepath.ToSlash(projA) + `" },
+        { id: "` + chatID + `", label: "Main Leak", member: "User", dir: "` + filepath.ToSlash(projA) + `" },
+        { id: "` + foreignSID + `", label: "Foreign Leak", member: "Other", dir: "` + filepath.ToSlash(projA) + `" },
+        { id: "` + archivedSID + `", label: "Archived Leak", member: "Alpha", dir: "` + filepath.ToSlash(projA) + `" }
+      ]
+    })
+  })
+  return (
+    <Column style={{ width: "fill", height: "fill", padding: 20 }}>
+      <Text>AlphaPageBody</Text>
+    </Column>
+  )
+}
+`
+	alphaHdrSrc := `
+import { Row, Text, Show, createSignal } from "mygo/ui"
+import { PlumeButton } from "mygo/go"
+
+export default function AlphaHeader() {
+  const [empty, setEmpty] = createSignal(false)
+  return (
+    <Row style={{ gap: 6, align: "center" }}>
+      <Show when={() => !empty()}>
+        <Row style={{ gap: 6, align: "center" }}>
+          <Text>` + chromeTSXHeaderAlphaTitle + `</Text>
+          <PlumeButton text="` + chromeTSXHeaderAlphaBtn + `" size="sm" onClick={() => setEmpty(true)} />
+        </Row>
+      </Show>
+    </Row>
+  )
+}
+`
+	betaPageSrc := `
+import { Column, Text } from "mygo/ui"
+export default function BetaPage() {
+  return <Column style={{ width: "fill", height: "fill", padding: 20 }}><Text>BetaPageBody</Text></Column>
+}
+`
+	betaHdrSrc := `
+import { Row, Text } from "mygo/ui"
+import { PlumeButton } from "mygo/go"
+export default function BetaHeader() {
+  return (
+    <Row style={{ gap: 6, align: "center" }}>
+      <Text>` + chromeTSXHeaderBetaTitle + `</Text>
+      <PlumeButton text="` + chromeTSXHeaderBetaBtn + `" size="sm" onClick={() => {}} />
+    </Row>
+  )
+}
+`
+	rt.stage(t, alphaPlugin, "gen-1", map[string]string{"Page.tsx": alphaPageSrc, "Header.tsx": alphaHdrSrc})
+	rt.stage(t, betaPlugin, "gen-1", map[string]string{"Page.tsx": betaPageSrc, "Header.tsx": betaHdrSrc})
+
+	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+		Runtime:     rt,
+		SessionIDFn: func() string { return chatID },
+	})
+	t.Cleanup(mgr.Close)
+	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
+		Manager:  mgr,
+		Surfaces: h.app.PluginSurfaces,
+		CatalogFn: func() []pluginui.ExternalSlotEntry {
+			return []pluginui.ExternalSlotEntry{
+				{
+					PluginID: alphaPlugin, Origin: "market", DisplayName: "Alpha页", Generation: "gen-1", EnabledOrder: 1,
+					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "main", Title: "Alpha页", Icon: "layers", Presentation: pluginapi.PresentationTSX, Entry: "ui/Page.tsx"},
+				},
+				{
+					PluginID: alphaPlugin, Origin: "market", DisplayName: "Alpha页", Generation: "gen-1", EnabledOrder: 1,
+					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageHeader, ID: "hdr", PageID: "main", Title: "Alpha页头", Presentation: pluginapi.PresentationTSX, Entry: "ui/Header.tsx"},
+				},
+				{
+					PluginID: betaPlugin, Origin: "market", DisplayName: "Beta页", Generation: "gen-1", EnabledOrder: 2,
+					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "main", Title: "Beta页", Icon: "sparkles", Presentation: pluginapi.PresentationTSX, Entry: "ui/Page.tsx"},
+				},
+				{
+					PluginID: betaPlugin, Origin: "market", DisplayName: "Beta页", Generation: "gen-1", EnabledOrder: 2,
+					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageHeader, ID: "hdr", PageID: "main", Title: "Beta页头", Presentation: pluginapi.PresentationTSX, Entry: "ui/Header.tsx"},
+				},
+			}
+		},
+	})
+	h.app.bindTSXInteraction(adapter, nil)
+	h.app.pluginUIMgr = mgr
+	h.app.extUI = adapter
+	h.replaceTester(func() *ui.Tester {
+		return ui.NewTester(func() {
+			h.viewRuns++
+			h.ctx = ui.Current()
+			h.app.view()
+		}, 1240, 760)
+	})
+	h.app.platformOS = prof.goos
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(prof.bar)
+	h.tester.Resize(1240, 760)
+	t.Cleanup(func() {
+		adapter.CloseTSXHost()
+		h.app.extUI = nil
+	})
+	h.notifySidebarWithLayout()
+	h.settle()
+	return h, chatID, alphaPageKey, betaPageKey, ownSID, foreignSID, archivedSID, rt
+}
+
+func assertTSXPageHeaderHidden(t *testing.T, h *harness, title, btnText, ctx string) {
+	t.Helper()
+	if h.tester.HasText(title) {
+		t.Errorf("%s: 隐藏态仍可见页头文本 %q", ctx, title)
+	}
+	for _, info := range h.tester.AccessAll() {
+		if info.Bounds.W <= 0.5 || info.Bounds.H <= 0.5 {
+			continue
+		}
+		if info.Name == title || info.Name == btnText {
+			t.Errorf("%s: 隐藏态读屏仍可读到页头控件 %q (%+v)", ctx, info.Name, info.Bounds)
+		}
+	}
+}
+
+func TestTSXPageHeaderChromeLayoutMatrix(t *testing.T) {
+	sideStates := []bool{true, false}
+	panelStates := []string{"closed", "open", "max"}
+	updStates := []string{"none", "available", "downloading"}
+	widths := []float32{1240, 900, 760}
+
+	for _, prof := range mainChromeProfiles {
+		t.Run(prof.name, func(t *testing.T) {
+			h, chatID, alphaKey, betaKey, ownSID, _, _, _ := setupChromeTSXPageHeaderHarness(t, prof, "on")
+			h.app.actions.OpenRailPage(alphaKey)
+			waitChromeTSXText(t, h, chromeTSXHeaderAlphaTitle)
+			h.applyUntil("等待 PlumeHost.setPanelScope 生效", func() bool {
+				pumpHarnessUpdates(h)
+				h.tester.Frame()
+				return h.app.PanelScope() != nil
+			})
+
+			// 校验 PlumeHost.setPanelScope 已过滤跨插件/主对话/归档会话。
+			gotSess := h.app.PanelScopeSessions()
+			if len(gotSess) != 1 || gotSess[0].ID != ownSID {
+				t.Fatalf("%s: setPanelScope 应仅保留自有活跃会话 %q，实际=%+v", prof.name, ownSID, gotSess)
+			}
+
+			openPreviewTabs(t, h,
+				"alpha-very-long-preview-tab-one.go",
+				"beta-very-long-preview-tab-two.go",
+				"gamma-very-long-preview-tab-three.go",
+			)
+			h.setPanelOpen(false)
+			h.notifyWithLayout()
+			h.settle()
+
+			checked := 0
+			for _, sideOpen := range sideStates {
+				for _, panelSt := range panelStates {
+					for _, upd := range updStates {
+						for _, winW := range widths {
+							ctx := fmt.Sprintf("%s/tsx-page-header/side=%v/panel=%s/upd=%s/w=%.0f", prof.name, sideOpen, panelSt, upd, winW)
+							h.app.SetSidebarOpen(sideOpen)
+							h.tester.Resize(winW, 760)
+							applyChromeUpdateState(h, upd)
+							switch panelSt {
+							case "closed":
+								panelframe.SetPanelMaximized(&h.app.panels.frame, false)
+								h.setPanelOpen(false)
+							case "open":
+								panelframe.SetPanelMaximized(&h.app.panels.frame, false)
+								h.setPanelOpen(true)
+							case "max":
+								h.setPanelOpen(true)
+								panelframe.SetPanelMaximized(&h.app.panels.frame, true)
+							}
+							h.notifySidebarWithLayout()
+							h.settle()
+
+							assertTopChromeInvariants(t, h, prof, winW, ctx)
+							if panelSt != "max" {
+								if btn, ok := h.tester.AccessByRole(ui.RoleButton, chromeTSXHeaderAlphaBtn); ok && btn.Bounds.W > 0.5 {
+									if btn.Bounds.Y < -0.5 || btn.Bounds.Y+btn.Bounds.H > kit.MainToolbarHeight+0.5 {
+										t.Errorf("%s: TSX page_header 按钮越出 40px 顶行: %+v", ctx, btn.Bounds)
+									}
+								}
+							} else {
+								assertTSXPageHeaderHidden(t, h, chromeTSXHeaderAlphaTitle, chromeTSXHeaderAlphaBtn, ctx+"/maximized")
+							}
+							if panelSt == "open" || panelSt == "max" {
+								physicallyImpossible760 := panelSt == "open" && winW == 760 && sideOpen && prof.rightZone > 0
+								if !physicallyImpossible760 {
+									assertPanelHeaderRequiredControls(t, h, ctx, winW >= kit.CompactWindowWidth || panelSt == "max")
+								}
+								assertPanelTabsWithinList(t, h, ctx, panelSt == "open" && winW == 1240)
+							}
+							checked++
+						}
+					}
+				}
+			}
+
+			// 顶行空白区可拖拽，页头交互按钮不可拖拽；切至空态后空白区保持可拖拽。
+			panelframe.SetPanelMaximized(&h.app.panels.frame, false)
+			h.setPanelOpen(false)
+			applyChromeUpdateState(h, "none")
+			h.app.SetSidebarOpen(true)
+			h.tester.Resize(1240, 760)
+			h.notifySidebarWithLayout()
+			h.settle()
+
+			hdrBtn, ok := h.tester.AccessByRole(ui.RoleButton, chromeTSXHeaderAlphaBtn)
+			if !ok {
+				t.Fatalf("%s: 找不到 TSX page_header 按钮 %q", prof.name, chromeTSXHeaderAlphaBtn)
+			}
+			if h.tester.DragRegionAt(hdrBtn.Bounds.Center()) {
+				t.Errorf("%s: TSX page_header 按钮中心不应命中拖拽区", prof.name)
+			}
+			emptyPt := ui.Point{X: hdrBtn.Bounds.X + hdrBtn.Bounds.W + 80, Y: kit.MainToolbarHeight / 2}
+			if !h.tester.DragRegionAt(emptyPt) {
+				t.Errorf("%s: TSX page_header 右侧空白区 %+v 应保持可拖拽", prof.name, emptyPt)
+			}
+
+			// 切至另一个 TSX 独立页（开启动效）：逐帧校验零重影（不会同帧出现两套页头文字或按钮）。
+			h.app.Prefs.SetReduceMotion("off")
+			h.app.actions.OpenRailPage(betaKey)
+			h.notifyWithLayout()
+			for step := 0; step < 22; step++ {
+				pumpHarnessUpdates(h)
+				h.tester.Advance(16 * time.Millisecond)
+				h.tester.Frame()
+				hasAlpha := h.tester.HasText(chromeTSXHeaderAlphaTitle)
+				hasBeta := h.tester.HasText(chromeTSXHeaderBetaTitle)
+				if hasAlpha && hasBeta {
+					t.Fatalf("%s: 切页第 %d 帧出现 page_header 双层重影（Alpha 与 Beta 同时可见）", prof.name, step)
+				}
+			}
+			waitChromeTSXText(t, h, chromeTSXHeaderBetaTitle)
+			assertTSXPageHeaderHidden(t, h, chromeTSXHeaderAlphaTitle, chromeTSXHeaderAlphaBtn, prof.name+"/after-switch-to-beta")
+
+			// 切回 Alpha 后点击按钮令其进入空态：控件消失且原按钮位置变为可拖拽区。
+			h.app.Prefs.SetReduceMotion("on")
+			h.app.actions.OpenRailPage(alphaKey)
+			h.notifyWithLayout()
+			h.settle()
+			waitChromeTSXText(t, h, chromeTSXHeaderAlphaTitle)
+			if err := h.tester.Click(chromeTSXHeaderAlphaBtn); err != nil {
+				t.Fatalf("%s: 点击 Alpha 页头切空态失败: %v", prof.name, err)
+			}
+			h.settle()
+			assertTSXPageHeaderHidden(t, h, chromeTSXHeaderAlphaTitle, chromeTSXHeaderAlphaBtn, prof.name+"/empty-state")
+			if !h.tester.DragRegionAt(hdrBtn.Bounds.Center()) {
+				t.Errorf("%s: 页头空态后顶行空白区应保持可拖拽", prof.name)
+			}
+
+			// 切离至主对话：页头不可见，且 PlumeHost.setPanelScope 自动清零恢复主对话作用域。
+			h.app.sessions.OpenSession(chatID)
+			h.notifyWithLayout()
+			h.settle()
+			assertTSXPageHeaderHidden(t, h, chromeTSXHeaderAlphaTitle, chromeTSXHeaderAlphaBtn, prof.name+"/left-to-chat")
+			assertTSXPageHeaderHidden(t, h, chromeTSXHeaderBetaTitle, chromeTSXHeaderBetaBtn, prof.name+"/left-to-chat-beta")
+			if h.app.PanelScope() != nil {
+				t.Fatalf("%s: 切离 TSX 页后主对话面板作用域应已清零，实际=%+v", prof.name, h.app.PanelScope())
+			}
+			if h.app.PanelSessionID() != chatID {
+				t.Fatalf("%s: 切离 TSX 页后 PanelSessionID 应恢复主对话 %q，实际=%q", prof.name, chatID, h.app.PanelSessionID())
+			}
+			t.Logf("%s: tsx-page-header 核验 %d 个组合 + 拖拽/零重影/空态/作用域恢复全部通过", prof.name, checked)
+		})
+	}
 }

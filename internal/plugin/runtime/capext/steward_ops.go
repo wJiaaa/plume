@@ -1,4 +1,5 @@
-// steward_ops.go 实现 Steward 独占代管能力（session.manage）、只读脱敏 engine.list 能力与统一审计日志包装。
+// steward_ops.go 实现 Steward 独占代管能力（session.manage）、只读脱敏上下文查询（engine.list / projects.list /
+// models.list / permissions.read）与统一审计日志包装。
 package capext
 
 import (
@@ -32,6 +33,21 @@ func registerEngineListHandler(r *capimpl.Router, deps Deps) {
 	}
 	registerAudited(r, deps, pluginapi.CapEngineList, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 		return handleEngineList(ctx, deps, req)
+	})
+}
+
+func registerContextQueryHandlers(r *capimpl.Router, deps Deps) {
+	if r == nil {
+		return
+	}
+	registerAudited(r, deps, pluginapi.CapProjectsList, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		return handleProjectsList(ctx, deps, req)
+	})
+	registerAudited(r, deps, pluginapi.CapModelsList, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		return handleModelsList(ctx, deps, req)
+	})
+	registerAudited(r, deps, pluginapi.CapPermissionsRead, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		return handlePermissionsRead(ctx, deps, req)
 	})
 }
 
@@ -280,5 +296,238 @@ func stewardNormalizeDecision(raw string) (string, error) {
 	default:
 		// 硬拦截 always_allow / always 及任何非 once/reject 决策，杜绝 Steward 授予「以后不再问」。
 		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "steward cannot grant always_allow")
+	}
+}
+
+func requireReadonlyContextGrant(ctx context.Context, req capgate.Request, cap pluginapi.Capability) error {
+	if err := capgate.ContextError(ctx); err != nil {
+		return err
+	}
+	if !capimpl.IsSafeID(strings.TrimSpace(req.Caller.PluginID)) {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("%s requires valid caller pluginId", cap))
+	}
+	if !hasCapGrant(req.Caller.Capabilities, cap) {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("capability %q is not granted", cap))
+	}
+	var unused struct{}
+	return capimpl.DecodePayload(req.Payload, &unused)
+}
+
+func handleProjectsList(ctx context.Context, deps Deps, req capgate.Request) (json.RawMessage, error) {
+	if a := strings.ToLower(strings.TrimSpace(req.Action)); a != "" && a != "list" {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown projects.list action %q", req.Action))
+	}
+	if err := requireReadonlyContextGrant(ctx, req, pluginapi.CapProjectsList); err != nil {
+		return nil, err
+	}
+	if deps.SessionOps == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "project listing is not configured")
+	}
+	raw, err := deps.SessionOps.ListProjects(ctx)
+	if err != nil {
+		return nil, capimpl.MapErr(ctx, err)
+	}
+	items, err := projectSafeProjects(raw)
+	if err != nil {
+		return nil, err
+	}
+	return capimpl.MarshalJSON(pluginapi.ProjectsListResponse{
+		Projects: items,
+		Total:    len(items),
+	})
+}
+
+func projectSafeProjects(raw any) ([]pluginapi.ProjectInfo, error) {
+	if raw == nil {
+		return []pluginapi.ProjectInfo{}, nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to encode project catalog")
+	}
+	var wire []struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Path      string `json:"path"`
+		IsDefault bool   `json:"isDefault"`
+	}
+	if err := json.Unmarshal(encoded, &wire); err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "unexpected project catalog payload")
+	}
+	items := make([]pluginapi.ProjectInfo, 0, len(wire))
+	for _, p := range wire {
+		id := strings.TrimSpace(p.ID)
+		name := strings.TrimSpace(p.Name)
+		if id == "" && name == "" {
+			continue
+		}
+		items = append(items, pluginapi.ProjectInfo{
+			ID:        id,
+			Name:      name,
+			Path:      strings.TrimSpace(p.Path),
+			IsDefault: p.IsDefault,
+		})
+	}
+	return items, nil
+}
+
+func handleModelsList(ctx context.Context, deps Deps, req capgate.Request) (json.RawMessage, error) {
+	if a := strings.ToLower(strings.TrimSpace(req.Action)); a != "" && a != "list" {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown models.list action %q", req.Action))
+	}
+	if err := requireReadonlyContextGrant(ctx, req, pluginapi.CapModelsList); err != nil {
+		return nil, err
+	}
+	if deps.SessionOps == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "model listing is not configured")
+	}
+	raw, err := deps.SessionOps.ListModels(ctx)
+	if err != nil {
+		return nil, capimpl.MapErr(ctx, err)
+	}
+	projected, err := projectSafeModels(raw)
+	if err != nil {
+		return nil, err
+	}
+	// 严禁把纯生图模型混入对话 Models 列表，防止污染外部对话插件下拉框。
+	items := make([]pluginapi.ModelInfo, 0, len(projected))
+	for _, m := range projected {
+		if m.ImageOutput {
+			continue
+		}
+		items = append(items, m)
+	}
+	defaultModel := ""
+	if deps.DefaultModelOps != nil {
+		if dm, dmErr := deps.DefaultModelOps.GetDefaultModel(ctx); dmErr == nil {
+			defaultModel = strings.TrimSpace(dm)
+		}
+	}
+	var (
+		imageItems        []pluginapi.ModelInfo
+		defaultImageModel string
+	)
+	imgOps := deps.ImageModelCatalogOps
+	if imgOps == nil {
+		if fallback, ok := deps.SessionOps.(ImageModelCatalogOps); ok {
+			imgOps = fallback
+		}
+	}
+	if imgOps != nil {
+		rawImg, imgErr := imgOps.ListImageModels(ctx)
+		if imgErr != nil {
+			return nil, capimpl.MapErr(ctx, imgErr)
+		}
+		projectedImg, projErr := projectSafeModels(rawImg)
+		if projErr != nil {
+			return nil, projErr
+		}
+		if len(projectedImg) > 0 {
+			imageItems = make([]pluginapi.ModelInfo, len(projectedImg))
+			for i, m := range projectedImg {
+				m.ImageOutput = true
+				imageItems[i] = m
+			}
+		}
+		if dim, dimErr := imgOps.DefaultImageModel(ctx); dimErr == nil {
+			defaultImageModel = strings.TrimSpace(dim)
+		}
+		if defaultImageModel == "" && len(imageItems) > 0 {
+			defaultImageModel = imageItems[0].ID
+		}
+	}
+	return capimpl.MarshalJSON(pluginapi.ModelsListResponse{
+		Models:            items,
+		DefaultModel:      defaultModel,
+		ImageModels:       imageItems,
+		DefaultImageModel: defaultImageModel,
+		Total:             len(items),
+	})
+}
+
+func projectSafeModels(raw any) ([]pluginapi.ModelInfo, error) {
+	if raw == nil {
+		return []pluginapi.ModelInfo{}, nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to encode model catalog")
+	}
+	// 严格按白名单字段投影脱敏，绝不透传底层可能携带的 API Key、Token、Header 或 BaseURL。
+	var wire []struct {
+		ID               string `json:"id"`
+		ProviderID       string `json:"providerId"`
+		ModelID          string `json:"modelId"`
+		Name             string `json:"name"`
+		Provider         string `json:"provider"`
+		ContextTokens    int    `json:"contextTokens"`
+		SupportsThinking bool   `json:"supportsThinking"`
+		SupportsImages   bool   `json:"supportsImages"`
+		SupportsTools    bool   `json:"supportsTools"`
+		ImageOutput      bool   `json:"imageOutput"`
+		ExternalEngine   bool   `json:"externalEngine"`
+		IsExternalEngine bool   `json:"isExternalEngine"`
+		HarnessID        string `json:"harnessId"`
+		AgentID          string `json:"agentId"`
+	}
+	if err := json.Unmarshal(encoded, &wire); err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "unexpected model catalog payload")
+	}
+	items := make([]pluginapi.ModelInfo, 0, len(wire))
+	for _, m := range wire {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			continue
+		}
+		harnessID := pickFirst(m.HarnessID, m.AgentID)
+		items = append(items, pluginapi.ModelInfo{
+			ID:               id,
+			ProviderID:       strings.TrimSpace(m.ProviderID),
+			ModelID:          strings.TrimSpace(m.ModelID),
+			Name:             capimpl.SanitizeEngineText(pickFirst(m.Name, m.ModelID)),
+			Provider:         capimpl.SanitizeEngineText(m.Provider),
+			ContextTokens:    m.ContextTokens,
+			SupportsThinking: m.SupportsThinking,
+			SupportsImages:   m.SupportsImages,
+			SupportsTools:    m.SupportsTools,
+			ImageOutput:      m.ImageOutput,
+			ExternalEngine:   m.ExternalEngine || m.IsExternalEngine,
+			HarnessID:        harnessID,
+		})
+	}
+	return items, nil
+}
+
+func handlePermissionsRead(ctx context.Context, deps Deps, req capgate.Request) (json.RawMessage, error) {
+	if a := strings.ToLower(strings.TrimSpace(req.Action)); a != "" && a != "get" && a != "global" {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown permissions.read action %q", req.Action))
+	}
+	if err := requireReadonlyContextGrant(ctx, req, pluginapi.CapPermissionsRead); err != nil {
+		return nil, err
+	}
+	if deps.GlobalPermission == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "global permission query is not configured")
+	}
+	rawMode, err := deps.GlobalPermission(ctx)
+	if err != nil {
+		return nil, capimpl.MapErr(ctx, err)
+	}
+	mode, ok := normalizeGlobalPermissionMode(rawMode)
+	if !ok {
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "unexpected global permission mode")
+	}
+	return capimpl.MarshalJSON(pluginapi.PermissionProfile{Mode: mode})
+}
+
+func normalizeGlobalPermissionMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "ask":
+		return "ask", true
+	case "auto", "full":
+		return "auto", true
+	case "bypass":
+		return "bypass", true
+	default:
+		return "", false
 	}
 }

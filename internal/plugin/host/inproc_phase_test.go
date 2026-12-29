@@ -4,7 +4,6 @@ package pluginhost
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,7 +19,6 @@ import (
 )
 
 type testInProcServerOpts struct {
-	minor       uint16 // 插件清单写的最高小版本；0 表示和宿主一样新
 	beforeHello func(ctx context.Context) error
 	onStateSync func(pluginapi.StateSyncBody)
 	onToolCall  func(ctx context.Context, call pluginapi.ToolCall, sendNotify func(op pluginapi.Op, body any) error) (pluginapi.ToolResult, error)
@@ -86,7 +84,7 @@ func makeInProcRunStream(opts testInProcServerOpts) func(ctx context.Context, in
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: cmp.Or(opts.minor, req.API.MaxMinor)},
+					Selected:       pluginapi.Version{Major: 2, Minor: req.API.MaxMinor},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 					Features:       []string{pluginapi.FeatureUIMountSeq},

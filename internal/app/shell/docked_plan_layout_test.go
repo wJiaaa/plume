@@ -25,7 +25,6 @@ import (
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/workflow"
@@ -186,7 +185,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	sess, view, ledger := seedMultiRoundPlanSession(t, h)
 	dumpDir := os.Getenv("PLUME_DUMP_008_PNG")
 
-	// 1. 验证 7 只并发子智能体通过纯契约 NativeViewSummaryCard 呈现紧凑摘要单行（标题完整无挤压、无历史杂音）。
+	// 1. 验证 7 只并发子智能体通过原生子智能体卡片呈现紧凑摘要单行（标题完整无挤压、无历史杂音）。
 	r1RowAcc, ok := h.tester.AccessByRole(ui.RoleButton, "explore · Vue 3 组件库路由与状态管理重构方案深度审计")
 	if !ok {
 		t.Fatalf("未找到纯契约子智能体摘要单行，texts=%q", h.tester.Texts())
@@ -288,17 +287,15 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	}
 
 	// 切为运行中态（含 1 只运行中子智能体），验证运行中胶囊底边高于展开态停靠计划卡顶边（0px 压盖）。
-	_ = ledger.UpsertMemory(delivery.TaskRecord{
-		ID: "r2-sa-2", ParentSessionID: sess.ID, ChildSessionID: "child-r2-sa-2", ToolCallID: "call-r2-sa-2",
-		Agent: "general", Description: "复核底部停靠计划卡默认收起与零压盖留白", State: delivery.TaskRunning,
-		CreatedAt: time.Now().Add(-20 * time.Second).UnixMilli(), StartedAt: time.Now().Add(-20 * time.Second).UnixMilli(),
-	})
+	if _, ok := ledger.BeginResume("r2-sa-2", "复核底部停靠计划卡默认收起与零压盖留白"); !ok {
+		t.Fatal("BeginResume 恢复运行中子智能体 r2-sa-2 失败")
+	}
 	view.Cancel = func() {}
 	view.Messages[len(view.Messages)-1].Done = false
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
 	h.applyUntil("活跃子智能体由 0 → 1 时自动展开右侧子 Agent 面板", func() bool {
-		_, ok := h.findPanelTab(state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
+		_, ok := h.findPanelTab(state.PanelSubagents)
 		return h.app.panelCtrl.IsPanelOpen() && ok
 	})
 	h.tester.Advance(160 * time.Millisecond)
@@ -378,7 +375,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 		t.Fatalf("点击子智能体原生摘要单行失败：%v（texts=%q）", err, h.tester.Texts())
 	}
 	h.applyUntil("点击摘要卡「查看子智能体」直达纯契约子智能体右侧面板", func() bool {
-		_, ok := h.findPanelTab(state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
+		_, ok := h.findPanelTab(state.PanelSubagents)
 		return h.app.panelCtrl.IsPanelOpen() && ok
 	})
 	_ = fmt.Sprint(sess.ID)

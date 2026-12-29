@@ -75,10 +75,9 @@ func TestPluginsHostToggleMarketAutoUpdatePersistsAndSyncsUpdater(t *testing.T) 
 func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(t *testing.T) {
 	memStore := corememory.NewStore(t.TempDir(), nil)
 	imgTrue := true
-	var savedSideModel string
-	sideEnabled := true
 
 	app := &state.App{
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		RT: &state.Runtime{
 			Ext: &state.ExtensionHub{
 				ExtBundle: &toolsext.Bundle{
@@ -111,12 +110,7 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		},
 	}
 	v := newView(app, &Host{
-		Providers:            &setproviders.Host{},
-		SideChatDefaultModel: func() (string, bool) { return savedSideModel, sideEnabled },
-		SetSideChatDefaultModel: func(id string) error {
-			savedSideModel = id
-			return nil
-		},
+		Providers: &setproviders.Host{},
 	})
 
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
@@ -205,8 +199,8 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		t.Fatalf("选择侧边聊天默认模型失败：%v", err)
 	}
 	tester.Frame()
-	if savedSideModel != "anthropic/claude-haiku-4-5" || v.hasExtSettingsChildOverlay() {
-		t.Fatalf("侧边聊天默认模型应写入并收起弹层：saved=%q childOverlay=%v", savedSideModel, v.hasExtSettingsChildOverlay())
+	if app.Prefs.SideChatDefaultModel() != "anthropic/claude-haiku-4-5" || v.hasExtSettingsChildOverlay() {
+		t.Fatalf("侧边聊天默认模型应写入 Prefs 并收起弹层：saved=%q childOverlay=%v", app.Prefs.SideChatDefaultModel(), v.hasExtSettingsChildOverlay())
 	}
 
 	// 6. 验证原「常规」页不再出现自动标题模型和默认生图模型。
@@ -448,6 +442,8 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 			wantBodyText = m.UsageRange7D()
 		case "plume.worktree":
 			wantBodyText = m.WtSettingsRootLabel()
+		case "plume.browser":
+			wantBodyText = m.BrowserSettingsDefaultOpenTitle()
 		}
 
 		t.Run(tc.name+"/host_enabled", func(t *testing.T) {
@@ -587,9 +583,8 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 
 	var toggledID string
 	var toggledEnabled bool
-	sideEnabled := true
+	app.Prefs.SetSideChatDefaultModel("openai/gpt-5")
 	host := newNarrowSettingsHost()
-	host.SideChatDefaultModel = func() (string, bool) { return "openai/gpt-5", sideEnabled }
 	host.Plugins = &PluginSlotsHost{
 		SettingsNavEntries: func(locales.Messages) []stateplugins.SettingsNavEntry {
 			return []stateplugins.SettingsNavEntry{{
@@ -605,7 +600,7 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 			toggledID = pluginID
 			toggledEnabled = enabled
 			if pluginID == "plume.side-chat" {
-				sideEnabled = enabled
+				app.Prefs.SetPluginEnabled(pluginID, enabled)
 			}
 			return nil
 		},
@@ -647,74 +642,20 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 			toggledID, toggledEnabled, app.Settings.SideChatEnabled())
 	}
 
-	// 未注入 Plugins 或 SideChat 回调时须安全返回错误/零值且不回退读旧偏好。
+	// 未注入 Plugins.SetEnabled 时须安全返回错误；侧边聊天模型直读直写宿主 Prefs（零插件 KV 回调）。
 	bare := newView(app, &Host{})
 	if err := bare.pluginsHost().SetEnabled("plume.side-chat", true); !errors.Is(err, errPluginToggleUnavailable) {
 		t.Fatalf("未注入 Plugins.SetEnabled 时应返回 errPluginToggleUnavailable，got=%v", err)
 	}
-	if gotID, gotOn := bare.sideChatDefaultModelValue(); gotID != "" || gotOn {
-		t.Fatalf("未注入 SideChatDefaultModel 时应返回 (\"\", false)，got=(%q, %v)", gotID, gotOn)
+	if gotID, gotOn := bare.sideChatDefaultModelValue(); gotID != "openai/gpt-5" || gotOn {
+		t.Fatalf("侧边聊天停用后直读 Prefs 应保留模型且 enabled=false，got=(%q, %v)", gotID, gotOn)
 	}
-	if err := bare.saveSideChatDefaultModel("openai/gpt-5"); err != nil {
-		t.Fatalf("未注入 SetSideChatDefaultModel 时应返回 nil，got=%v", err)
+	if err := bare.saveSideChatDefaultModel("anthropic/claude-haiku-4-5"); err != nil {
+		t.Fatalf("直写 Prefs 侧聊默认模型失败：%v", err)
 	}
-}
-
-func TestGeneralSettingsPluginRowsEmbeddedAndDeferredPrewarm(t *testing.T) {
-	app := newNarrowSettingsApp(t)
-	app.Settings.SetOpen(false)
-	app.Settings.SetSection(state.SecGeneral)
-
-	refreshCalls := 0
-	host := newNarrowSettingsHost()
-	host.Plugins = &PluginSlotsHost{
-		RefreshGeneralSettings: func() {
-			refreshCalls++
-		},
-		BuildGeneralSettings: func() {
-			r := theme.Reader()
-			ui.Text("embedded-general-plugin-row").Style(
-				s.FontSize(theme.FontBody),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			)
-		},
+	if got := app.Prefs.SideChatDefaultModel(); got != "anthropic/claude-haiku-4-5" {
+		t.Fatalf("直写 Prefs 侧聊默认模型未生效：got=%q", got)
 	}
-
-	tester := ui.NewTester(func() {
-		p := theme.Compute(true, theme.AccentBlue, 0.5)
-		p.Reduced = true
-		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildSettingsOverlay(app, host)
-	}, 1080, 760)
-	defer tester.Close()
-	tester.SetDark(true)
-	tester.SetLocale("zh-Hans")
-	tester.Frame()
-
-	// 设置弹窗未打开（含预热）时不得提前唤醒 general_settings 插件。
-	if refreshCalls != 0 {
-		t.Fatalf("设置弹窗未打开时不应调用 RefreshGeneralSettings，got=%d", refreshCalls)
-	}
-
-	// 打开常规设置页后，应按需触发一次刷新并在行为分组内渲染插件行。
-	app.Settings.SetOpen(true)
-	tester.Frame()
-	tester.Frame()
-
-	if refreshCalls != 1 {
-		t.Fatalf("打开常规设置页后应触发 1 次 RefreshGeneralSettings，got=%d", refreshCalls)
-	}
-	if !tester.HasText("embedded-general-plugin-row") {
-		t.Fatalf("常规设置页未渲染嵌入的插件设置行，texts=%q", tester.Texts())
-	}
-
-	// 插件目录热更新时应再次触发增量刷新以唤醒新启用插件。
-	app.PluginsSignals().BumpCatalog()
-	tester.Frame()
-	if refreshCalls != 2 {
-		t.Fatalf("插件目录 CatalogRev 更新后应再次触发 RefreshGeneralSettings，got=%d", refreshCalls)
-	}
-	assertCleanDialogInternalSignals(t, tester)
 }
 
 func TestPluginNativeSettingsChildOverlayGuardBlocksSettingsClose(t *testing.T) {
@@ -722,8 +663,6 @@ func TestPluginNativeSettingsChildOverlayGuardBlocksSettingsClose(t *testing.T) 
 		sec     state.SettingsSectionID
 		wantPID string
 	}{
-		{sec: state.SecAgents, wantPID: "plume.subagents"},
-		{sec: state.SecBrowser, wantPID: "plume.browser"},
 		{sec: state.SecPlugins, wantPID: ""},
 		{sec: state.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom"), wantPID: "vendor.custom"},
 	}

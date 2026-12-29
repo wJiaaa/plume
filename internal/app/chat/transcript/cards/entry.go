@@ -36,6 +36,8 @@ type Host struct {
 	StopSession                 func(sessionID string)
 	MatchToolCard               func(stateplugins.ToolCardReq) bool
 	BuildToolCard               func(stateplugins.ToolCardReq)
+	IsLiveToolCard              func(stateplugins.ToolCardReq) bool
+	SyncToolCard                func(stateplugins.ToolCardReq) bool
 	MatchDeliveryRow            func(stateplugins.DeliveryRowReq) bool
 	BuildDeliveryRow            func(stateplugins.DeliveryRowReq)
 }

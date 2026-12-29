@@ -8,9 +8,9 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/sidebar/projects"
+	"plume/internal/app/sidebar/rail/sessioncards"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
@@ -18,7 +18,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -71,53 +70,11 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 	const tol float32 = 0.5
 
 	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
-	zh := locales.In("zh-Hans")
-	surfState := pluginsurface.NewState(nil)
-	surfState.SetSurfaces([]pluginsurface.Surface{
-		{
-			Owner:      "plume.session-status-cards",
-			Generation: "g1",
-			SessionID:  "s-approval",
-			Revision:   1,
-			Document: uischema.Document{
-				SchemaVersion: uischema.SchemaVersion,
-				Slot:          uischema.SlotSessionMark,
-				ID:            "row:s-approval",
-				Priority:      55,
-				SessionMark: &uischema.SessionMarkSpec{
-					Tone:              uischema.ToneWarning,
-					PillText:          "05:03",
-					PillTooltip:       zh.SidebarStatusApproval(),
-					PillMono:          true,
-					TrailingIcon:      "circle-help",
-					TrailingTooltip:   zh.SidebarStatusApproval(),
-					HideLeadingStatus: true,
-					HideUpdatedAt:     true,
-				},
-			},
-		},
-		{
-			Owner:      "plume.session-status-cards",
-			Generation: "g1",
-			SessionID:  "s-done",
-			Revision:   1,
-			Document: uischema.Document{
-				SchemaVersion: uischema.SchemaVersion,
-				Slot:          uischema.SlotSessionMark,
-				ID:            "row:s-done",
-				Priority:      55,
-				SessionMark: &uischema.SessionMarkSpec{
-					Tone:              uischema.ToneSuccess,
-					PillIcon:          "check",
-					PillText:          "02:27",
-					PillTooltip:       zh.SidebarStatusDoneUnread(),
-					PillMono:          true,
-					HideLeadingStatus: true,
-					HideUpdatedAt:     true,
-				},
-			},
-		},
-	})
+	var cards sessioncards.Tracker
+	cards.OnTurnStarted("s-approval", now.Add(-303*time.Second))
+	cards.OnApprovalChanged("s-approval", true, now)
+	cards.OnTurnStarted("s-done", now.Add(-147*time.Second))
+	cards.OnTurnFinished("s-done", true, now)
 	a := &state.App{
 		SidebarOpen: true,
 		Projects: []project.Project{
@@ -131,8 +88,8 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"s-plain": {Id: "s-plain", Cancel: func() {}},
 		},
-		SessionList:    sidebarsess.NewSessionListState(),
-		PluginSurfaces: surfState,
+		SessionList: sidebarsess.NewSessionListState(),
+		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	a.SessionList.Activity["s-done"] = state.ActivityDone
 
@@ -144,8 +101,9 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 		Sessions: sessHost,
 	}
 	h := &Host{
-		Projects: projHost,
-		Sessions: sessHost,
+		SessionCardDecoration: cards.DecorationFor,
+		Projects:              projHost,
+		Sessions:              sessHost,
 		PluginSlotsHost: PluginSlotsHost{
 			SidebarBadges: func(req stateplugins.SidebarSessionReq, _ locales.Messages) []stateplugins.SidebarBadge {
 				if req.SessionID != "s-plain" {

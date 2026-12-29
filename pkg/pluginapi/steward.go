@@ -66,35 +66,6 @@ func (s StewardControlState) RelayNotice() string {
 	return "由「" + name + "」代管转话（来源未经本机用户核实；已禁止「以后不再问」）"
 }
 
-// StewardTurnNotice 描述由代管插件发起或转话的单回合归属元数据。
-type StewardTurnNotice struct {
-	SessionRef  string `json:"sessionRef"`
-	PluginID    string `json:"pluginId"`
-	DisplayName string `json:"displayName"`
-	RelayOrigin string `json:"relayOrigin,omitempty"`
-	Unverified  bool   `json:"unverified"`
-}
-
-// Validate 校验代管回合通知的字段合法性；代管转话必须显式保留 Unverified=true 语义并过滤控制字符。
-func (n StewardTurnNotice) Validate() error {
-	if !manifestcheck.IsValidOpaqueRef(n.SessionRef) {
-		return NewError(CodeInvalidArgument, "invalid steward sessionRef")
-	}
-	if !manifestcheck.IsValidPluginID(n.PluginID) {
-		return NewError(CodeInvalidArgument, "invalid steward pluginId")
-	}
-	if n.DisplayName != "" && !manifestcheck.IsValidDisplayText(n.DisplayName, 1, 80) {
-		return NewError(CodeInvalidArgument, "invalid steward displayName")
-	}
-	if n.RelayOrigin != "" && !manifestcheck.IsValidDisplayText(n.RelayOrigin, 1, 128) {
-		return NewError(CodeInvalidArgument, "invalid steward relayOrigin")
-	}
-	if !n.Unverified {
-		return NewError(CodeInvalidArgument, "steward relayed turn must remain marked unverified")
-	}
-	return nil
-}
-
 const (
 	// MaxLiveActiveTools 限制单帧 SessionLiveFrame 携带的活跃工具槽位最大数量（超出时由 ActiveToolsTotal 体现总数）。
 	MaxLiveActiveTools = 16

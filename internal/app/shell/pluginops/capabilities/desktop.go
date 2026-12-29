@@ -22,6 +22,7 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/images"
+	"plume/internal/infra/redact"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/media"
 )
@@ -49,11 +50,23 @@ type DesktopDeps struct {
 	ReloadSessions       func()
 	OpenPlanPanel        func(sessionID, reqID, title, filePath, markdown string)
 	FormatModels         func([]state.ComposerModel) []map[string]any
+	ListImageModels      func() []state.ComposerModel
+	GetDefaultImageModel func() string
 	ResolveTurnModel     func(want string) (agent.Model, string)
-	RunTextCompletion    func(ctx context.Context, model agent.Model, system string, msgs []llm.Message, maxTokens int) (text string, inTok, outTok int, err error)
+	RunTextCompletion    func(
+		ctx context.Context,
+		model agent.Model,
+		system string,
+		msgs []llm.Message,
+		maxTokens int,
+		responseFormat *llm.ResponseFormat,
+	) (text string, inTok, outTok int, err error)
 	ResolveImageEndpoint func(want string) (baseURL, apiKey, modelID string)
 	GetDefaultModel      func() string
 	SetDefaultModel      func(fullID string) error
+	ExternalWeb          ExternalWebOps
+	IsSessionReadOnly    func(sessionID string) bool
+	WriteClipboardPNG    func(pngBytes []byte) error
 }
 
 // Desktop 在纯后端 *Backend 之上叠加需经 Runtime.CallUI 切回主线程的桌面会话、模型与计划面板能力。
@@ -65,11 +78,12 @@ type Desktop struct {
 }
 
 var (
-	_ capext.SessionOps      = (*Desktop)(nil)
-	_ capext.PeerOps         = (*Desktop)(nil)
-	_ capext.ModelOps        = (*Desktop)(nil)
-	_ capext.DefaultModelOps = (*Desktop)(nil)
-	_ capext.ChangesOps      = (*Desktop)(nil)
+	_ capext.SessionOps           = (*Desktop)(nil)
+	_ capext.PeerOps              = (*Desktop)(nil)
+	_ capext.ModelOps             = (*Desktop)(nil)
+	_ capext.DefaultModelOps      = (*Desktop)(nil)
+	_ capext.ImageModelCatalogOps = (*Desktop)(nil)
+	_ capext.ChangesOps           = (*Desktop)(nil)
 )
 
 // NewDesktop 基于既有 *Backend 构造桌面能力宿主。若 backend 为 nil，将自动基于 deps.App 构造最小纯后端实例以防空指针解引用。
@@ -299,6 +313,14 @@ func (d *Desktop) CompactSession(ctx context.Context, sid, inst string) (any, er
 	return map[string]any{"scheduled": err == nil, "sessionId": sid}, err
 }
 
+// GlobalPermission 在主线程读取当前用户配置的规范化全局权限档位（"ask" / "auto" / "bypass"）。
+func (d *Desktop) GlobalPermission(ctx context.Context) (mode string, err error) {
+	err = d.runUI(ctx, func() {
+		mode = string(d.app.Prefs.ResolvedPermissionMode())
+	})
+	return mode, err
+}
+
 // ListProjects 在主线程复制并返回当前已登记的工作区项目列表快照。
 func (d *Desktop) ListProjects(ctx context.Context) (out any, err error) {
 	err = d.runUI(ctx, func() { out = slices.Clone(d.app.Projects) })
@@ -372,27 +394,85 @@ func (d *Desktop) ListModels(ctx context.Context) (out any, err error) {
 	return out, err
 }
 
+// ListImageModels 在主线程读取并格式化当前可用的只读生图模型目录；未注入时回退纯后端供应商列表。
+func (d *Desktop) ListImageModels(ctx context.Context) (out any, err error) {
+	if d == nil || d.deps.ListImageModels == nil || d.deps.FormatModels == nil {
+		return d.Backend.ListImageModels(ctx)
+	}
+	err = d.runUI(ctx, func() { out = d.deps.FormatModels(d.deps.ListImageModels()) })
+	return out, err
+}
+
+// DefaultImageModel 在主线程读取当前生效的默认生图模型 ID（项目覆写 > 全局默认 > 首个已启用生图模型）；未注入时回退纯后端解析。
+func (d *Desktop) DefaultImageModel(ctx context.Context) (string, error) {
+	if d == nil || d.deps.GetDefaultImageModel == nil {
+		return d.Backend.DefaultImageModel(ctx)
+	}
+	var cur string
+	err := d.runUI(ctx, func() { cur = strings.TrimSpace(d.deps.GetDefaultImageModel()) })
+	return cur, err
+}
+
 // PendingApproval 在主线程收集指定会话（或全部会话）当前挂起的审批与人工请求只读摘要。
 func (d *Desktop) PendingApproval(ctx context.Context, sid string) (any, error) {
 	out := make([]map[string]any, 0)
 	err := d.runUI(ctx, func() {
+		steward := d.deps.Steward
+		if steward == nil {
+			steward = NewSteward(StewardDeps{App: d.app})
+		}
 		for _, pa := range d.app.AgentRuntime.Approvals {
-			if pa == nil || (sid != "" && pa.Req.SessionID != sid) {
+			if pa == nil || pa.Answering || (sid != "" && pa.Req.SessionID != sid) {
 				continue
 			}
-			out = append(out, map[string]any{
-				"id":        pa.Req.ID,
-				"callId":    pa.Req.CallID,
-				"sessionId": pa.Req.SessionID,
-				"kind":      string(pa.Kind),
-				"toolName":  pa.Req.ToolName,
-				"title":     pa.Req.Title,
-				"summary":   pa.Req.Summary,
-				"expiresAt": pa.ExpiresAt.UTC().Format(time.RFC3339),
-			})
+			out = append(out, approvalSummary(pa, steward.IsProtectedPluginApproval(pa)))
 		}
 	})
 	return out, err
+}
+
+func approvalSummary(pa *state.PendingApproval, protected bool) map[string]any {
+	req := pa.Req
+	out := map[string]any{
+		"id": req.ID, "callId": req.CallID, "sessionId": req.SessionID,
+		"kind": string(pa.Kind), "toolName": req.ToolName,
+		"expiresAt":    pa.ExpiresAt.UTC().Format(time.RFC3339),
+		"mustAskHuman": req.MustAskHuman, "isEscalation": req.IsEscalation,
+		"allowAlways": req.AllowAlways, "protected": protected,
+	}
+	preview := func(text string) string {
+		if text == "" {
+			return ""
+		}
+		if protected {
+			return redact.Placeholder
+		}
+		// 先脱敏再按 UTF-8 截断，避免截断密钥前缀导致匹配失效。
+		clipped, _ := redact.ClipUTF8Bytes(redact.Text(text), 384)
+		return clipped
+	}
+	out["title"] = preview(req.Title)
+	out["summary"] = preview(req.Summary)
+	if len(req.ToolInput) > 0 {
+		// 工具的任意参数值都可能含凭据，预览仅列出已知字段名。
+		var fields map[string]json.RawMessage
+		names := []string{}
+		if !protected && json.Unmarshal(req.ToolInput, &fields) == nil {
+			for _, name := range []string{"command", "path", "file_path", "url", "query", "content", "args", "cwd"} {
+				if _, ok := fields[name]; ok {
+					names = append(names, name)
+				}
+			}
+		}
+		out["toolInputPreview"] = cmp.Or(strings.Join(names, ", "), redact.Placeholder)
+	}
+	if pa.AskPayload != nil && len(pa.AskPayload.Questions) > 0 {
+		out["questionPreview"] = preview(pa.AskPayload.Questions[0].Question)
+	}
+	if pp := pa.PlanPayload; pp != nil {
+		out["planPreview"] = preview(cmp.Or(pp.Plan, pp.Goal, pp.Title))
+	}
+	return out
 }
 
 // Complete 在主线程解析可用的直连 API 文本模型，并在后台协程执行无重试纯文本补全。
@@ -409,7 +489,16 @@ func (d *Desktop) Complete(ctx context.Context, req capext.ModelCompleteRequest)
 	}); err != nil || model == nil {
 		return capext.ModelCompleteResponse{}, cmp.Or(err, ErrNoModelConfigured)
 	}
-	text, inTok, outTok, err := d.deps.RunTextCompletion(ctx, model, req.System, req.Messages, req.MaxTokens)
+	var rf *llm.ResponseFormat
+	if req.ResponseFormat != nil {
+		rf = &llm.ResponseFormat{
+			Type:   strings.TrimSpace(req.ResponseFormat.Type),
+			Name:   strings.TrimSpace(req.ResponseFormat.Name),
+			Schema: req.ResponseFormat.Schema,
+			Strict: req.ResponseFormat.Strict,
+		}
+	}
+	text, inTok, outTok, err := d.deps.RunTextCompletion(ctx, model, req.System, req.Messages, req.MaxTokens, rf)
 	return capext.ModelCompleteResponse{
 		Text:         text,
 		Model:        modelID,

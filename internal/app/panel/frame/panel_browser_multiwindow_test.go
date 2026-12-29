@@ -9,12 +9,10 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
-	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/infra/locales"
 )
 
-const testBrowserPanelKind = state.PanelTabKind("ext:plume.browser:browser-panel")
+const testBrowserPanelKind = state.PanelBrowser
 
 func newMultiBrowserPanelTestCtrl() (*Controller, *int) {
 	focusedPopoutID := 0
@@ -23,18 +21,6 @@ func newMultiBrowserPanelTestCtrl() (*Controller, *int) {
 		CurrentID: "sess-1",
 	}
 	h := &Host{
-		PluginSlotsHost: PluginSlotsHost{
-			PluginPanelSpecs: func(locales.Messages) []stateplugins.PluginPanelSpec {
-				return []stateplugins.PluginPanelSpec{{
-					Kind:     string(testBrowserPanelKind),
-					Title:    "浏览器",
-					Multiple: true,
-				}}
-			},
-			HasPluginPanelKind: func(kind string) bool {
-				return kind == string(testBrowserPanelKind)
-			},
-		},
 		FocusPopoutWindowByTabID: func(tabID int) bool {
 			focusedPopoutID = tabID
 			return true

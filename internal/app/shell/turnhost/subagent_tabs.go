@@ -292,7 +292,7 @@ func SubagentDefaultPanelTitle(en bool) string {
 }
 
 func isEnglishMessages(m locales.Messages) bool {
-	return strings.EqualFold(strings.TrimSpace(m.CommonStop()), "Stop")
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.Locale())), "en")
 }
 
 // SubagentTaskDisplayTitle 返回单个子智能体任务的展示标题：优先使用 Description，其次提炼 Prompt 首句，再回退角色名或默认标题。

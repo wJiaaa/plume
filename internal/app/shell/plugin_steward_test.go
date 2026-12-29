@@ -31,6 +31,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/host/capgate"
 	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -109,6 +110,10 @@ func TestSessionStewardGateAndTrustedPersistence(t *testing.T) {
 		Backend: backend,
 		Desktop: desktop,
 		Steward: h.app.steward,
+		ExtraDeps: func(deps *capext.Deps) error {
+			h.app.collab.BindCapextDeps(deps, h.store)
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("capabilities.Bind failed: %v", err)
@@ -215,13 +220,13 @@ func TestHostPlanServiceUsesStoredPlanAndOpensPanel(t *testing.T) {
 		t.Fatalf("capabilities.Bind failed: %v", err)
 	}
 	t.Cleanup(unregCap)
-	if err := rt.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.plan-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Plan Probe",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -636,13 +641,13 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	}
 
 	liveCh := make(chan pluginapi.SessionLiveFrame, 64)
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.steward-live",
 			Version:         "1.0.0",
 			DisplayName:     "Steward Live Probe",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Observe:         pluginapi.StewardObserveAll,

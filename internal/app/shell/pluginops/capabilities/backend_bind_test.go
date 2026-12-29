@@ -27,6 +27,7 @@ import (
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
+	"plume/internal/plugin/host/capgate"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/media"
@@ -407,7 +408,7 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 		ResolveTurnModel: func(string) (agent.Model, string) {
 			return stubDirectModel{reply: "ok-direct"}, "openai/gpt-5"
 		},
-		RunTextCompletion: func(ctx context.Context, model agent.Model, _ string, msgs []llm.Message, _ int) (string, int, int, error) {
+		RunTextCompletion: func(ctx context.Context, model agent.Model, _ string, msgs []llm.Message, _ int, _ *llm.ResponseFormat) (string, int, int, error) {
 			msg, err := model.Stream(ctx, msgs, nil)
 			return msg.Text(), msg.Usage.Input, msg.Usage.Output, err
 		},
@@ -431,6 +432,40 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 	if _, err := desktop.CompactSession(ctx, "s1", "short"); err != nil || compactedSID != "s1" {
 		t.Fatalf("CompactSession failed: compacted=%q err=%v", compactedSID, err)
 	}
+	assertDesktopModelAndLiveStatus(t, desktop, app)
+
+	// 4. LaunchSession + queryOrOpenPlan。
+	launched, err := desktop.LaunchSession(ctx, json.RawMessage(`{"Title":"desk-s","Prompt":"hello"}`))
+	if err != nil || reloaded != 1 {
+		t.Fatalf("Desktop.LaunchSession failed: reloaded=%d err=%v", reloaded, err)
+	}
+	sid := launched.(session.Summary).ID
+	details, _ := json.Marshal(workflow.PlanDetails{PlanID: "p2", Title: "Desk Plan", Plan: "# Desk", Status: "approved"})
+	if err := store.Append(ctx, sid, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "tool_result", Name: "submit_plan", ToolUseID: "c2", Details: details}},
+	}); err != nil {
+		t.Fatalf("append plan: %v", err)
+	}
+	rawPlan, err := desktop.queryOrOpenPlan(ctx, "p", sid, true)
+	if err != nil || openedPlan != sid+":Desk Plan" || !strings.Contains(string(rawPlan), `"opened":true`) {
+		t.Fatalf("queryOrOpenPlan failed: opened=%q raw=%s err=%v", openedPlan, rawPlan, err)
+	}
+
+	// 5. UIDispatchErr 区分已取消 ctx 与无调度器。
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := UIDispatchErr(cancelCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("UIDispatchErr(canceled) got %v, want context.Canceled", err)
+	}
+	if err := UIDispatchErr(context.Background()); err == nil || !strings.Contains(err.Error(), "ui dispatch unavailable") {
+		t.Fatalf("UIDispatchErr(bg) got %v", err)
+	}
+}
+
+func assertDesktopModelAndLiveStatus(t *testing.T, desktop *Desktop, app *state.App) {
+	t.Helper()
+	ctx := context.Background()
 	projs, err := desktop.ListProjects(ctx)
 	if err != nil || len(projs.([]project.Project)) != 1 {
 		t.Fatalf("ListProjects failed: %+v err=%v", projs, err)
@@ -461,33 +496,6 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 		t.Fatal("OnLetterSent must bump session MessagesRev for both peer sessions")
 	}
 
-	// 4. LaunchSession + queryOrOpenPlan。
-	launched, err := desktop.LaunchSession(ctx, json.RawMessage(`{"Title":"desk-s","Prompt":"hello"}`))
-	if err != nil || reloaded != 1 {
-		t.Fatalf("Desktop.LaunchSession failed: reloaded=%d err=%v", reloaded, err)
-	}
-	sid := launched.(session.Summary).ID
-	details, _ := json.Marshal(workflow.PlanDetails{PlanID: "p2", Title: "Desk Plan", Plan: "# Desk", Status: "approved"})
-	if err := store.Append(ctx, sid, llm.Message{
-		Role:    llm.RoleUser,
-		Content: []llm.Content{{Type: "tool_result", Name: "submit_plan", ToolUseID: "c2", Details: details}},
-	}); err != nil {
-		t.Fatalf("append plan: %v", err)
-	}
-	rawPlan, err := desktop.queryOrOpenPlan(ctx, "p", sid, true)
-	if err != nil || openedPlan != sid+":Desk Plan" || !strings.Contains(string(rawPlan), `"opened":true`) {
-		t.Fatalf("queryOrOpenPlan failed: opened=%q raw=%s err=%v", openedPlan, rawPlan, err)
-	}
-
-	// 5. UIDispatchErr 区分已取消 ctx 与无调度器。
-	cancelCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	if err := UIDispatchErr(cancelCtx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("UIDispatchErr(canceled) got %v, want context.Canceled", err)
-	}
-	if err := UIDispatchErr(context.Background()); err == nil || !strings.Contains(err.Error(), "ui dispatch unavailable") {
-		t.Fatalf("UIDispatchErr(bg) got %v", err)
-	}
 }
 
 func TestGitOpsStatusLogDiff(t *testing.T) {
@@ -527,5 +535,159 @@ func TestGitOpsStatusLogDiff(t *testing.T) {
 	diff, err := ops.Diff(ctx, repo, false, "hello.txt")
 	if err != nil || !strings.Contains(diff, "+line2") {
 		t.Fatalf("GitOps.Diff unexpected: diff=%q err=%v", diff, err)
+	}
+}
+
+func TestBackendAndDesktopModelsListImageCatalogSeparationAndPriority(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatalf("open session store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: store})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+
+	provReg := providers.NewRegistry(providers.NewStore(dataDir))
+	if err := provReg.SaveProvider(llm.ProviderConfig{
+		ID:      "openai",
+		Name:    "OpenAI",
+		API:     llm.APIOpenAIResponses,
+		BaseURL: "https://secret-openai.internal/v1",
+		APIKey:  "sk-secret-openai-key",
+		Enabled: true,
+		Models: []llm.ProviderModel{
+			{ModelID: "gpt-5", Name: "GPT-5", ContextWindow: 128000, SupportsTools: true},
+			{ModelID: "gpt-image-1", Name: "GPT Image 1"},
+		},
+	}); err != nil {
+		t.Fatalf("save openai provider: %v", err)
+	}
+	imgFlag := true
+	if err := provReg.SaveProvider(llm.ProviderConfig{
+		ID:      "studio",
+		Name:    "Studio",
+		API:     llm.APIOpenAIResponses,
+		BaseURL: "https://secret-studio.internal/v1",
+		APIKey:  "sk-secret-studio-key",
+		Enabled: true,
+		Models: []llm.ProviderModel{
+			{ModelID: "custom-painter", Name: "Custom Painter", ImageOutput: &imgFlag},
+		},
+	}); err != nil {
+		t.Fatalf("save studio provider: %v", err)
+	}
+
+	pluginRT := pluginruntime.New(dataDir, nil)
+	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
+
+	backend := NewBackend(BackendDeps{
+		RT:          rt,
+		PluginRT:    pluginRT,
+		Store:       store,
+		DataDir:     dataDir,
+		ProviderReg: provReg,
+	})
+	unwire, err := Bind(BindOptions{Backend: backend})
+	if err != nil {
+		t.Fatalf("Bind backend failed: %v", err)
+	}
+	t.Cleanup(unwire)
+
+	gate := capgate.NewGate(pluginRT.CapRouter(), capgate.QuotaConfig{})
+	caller := capgate.CallerIdentity{
+		PluginID: "com.plumeai.image",
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapModelsList},
+		},
+	}
+
+	// 1. 纯后端模式：纯生图模型严禁混入聊天 Models，ImageModels 完整投影且遵循全局默认 > 首个已启用生图模型，零凭据泄露。
+	raw, err := gate.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapModelsList, Action: "list"})
+	if err != nil {
+		t.Fatalf("headless models.list failed: %v", err)
+	}
+	for _, secret := range []string{"sk-secret-openai-key", "sk-secret-studio-key", "secret-openai.internal", "secret-studio.internal"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("headless models.list leaked secret %q: %s", secret, string(raw))
+		}
+	}
+	var resp pluginapi.ModelsListResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("unmarshal headless models.list: %v", err)
+	}
+	if len(resp.Models) != 1 || resp.Models[0].ID != "openai/gpt-5" || resp.Models[0].ImageOutput {
+		t.Fatalf("headless chat Models polluted or missing: %+v", resp.Models)
+	}
+	if len(resp.ImageModels) != 2 || !resp.ImageModels[0].ImageOutput || !resp.ImageModels[1].ImageOutput {
+		t.Fatalf("headless ImageModels mismatch: %+v", resp.ImageModels)
+	}
+	if resp.DefaultImageModel != resp.ImageModels[0].ID {
+		t.Fatalf("headless DefaultImageModel should fallback to first enabled image model %q, got %q", resp.ImageModels[0].ID, resp.DefaultImageModel)
+	}
+
+	rt.PublishConfig(state.BuildRuntimeConfig(state.Preferences{ImageModel: "studio/custom-painter"}))
+	raw2, err := gate.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapModelsList, Action: "list"})
+	if err != nil {
+		t.Fatalf("headless models.list after global default failed: %v", err)
+	}
+	var resp2 pluginapi.ModelsListResponse
+	if err := json.Unmarshal(raw2, &resp2); err != nil || resp2.DefaultImageModel != "studio/custom-painter" {
+		t.Fatalf("expected global default studio/custom-painter, got %s err=%v", string(raw2), err)
+	}
+
+	// 2. 桌面模式：项目覆写优先级高于全局默认，且对话 Models 与 ImageModels 严格隔离。
+	deskRT := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: store, Dispatch: func(fn func()) { fn() }})
+	t.Cleanup(func() { deskRT.Close(time.Second, nil, nil) })
+	app := &state.App{
+		RT: deskRT,
+		Models: []state.ComposerModel{
+			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
+		},
+	}
+	projectOverride := "openai/gpt-image-1"
+	deskPluginRT := pluginruntime.New(dataDir, func(fn func()) { fn() })
+	t.Cleanup(func() { _ = deskPluginRT.Close(ctx) })
+	deskBackend := NewBackend(BackendDeps{RT: deskRT, PluginRT: deskPluginRT, Store: store, DataDir: dataDir, ProviderReg: provReg})
+	desktop := NewDesktop(deskBackend, DesktopDeps{
+		App: app,
+		FormatModels: func(models []state.ComposerModel) []map[string]any {
+			out := make([]map[string]any, 0, len(models))
+			for _, m := range models {
+				out = append(out, map[string]any{
+					"id": m.Id, "providerId": m.ProviderID, "modelId": m.ModelID,
+					"name": m.Name, "provider": m.Provider, "imageOutput": m.ImageOutput,
+				})
+			}
+			return out
+		},
+		ListImageModels: func() []state.ComposerModel {
+			return []state.ComposerModel{
+				{Id: "openai/gpt-image-1", ProviderID: "openai", ModelID: "gpt-image-1", Name: "GPT Image 1", Provider: "OpenAI", ImageOutput: true},
+				{Id: "studio/custom-painter", ProviderID: "studio", ModelID: "custom-painter", Name: "Custom Painter", Provider: "Studio", ImageOutput: true},
+			}
+		},
+		GetDefaultImageModel: func() string { return projectOverride },
+	})
+	unwireDesk, err := Bind(BindOptions{Backend: deskBackend, Desktop: desktop})
+	if err != nil {
+		t.Fatalf("Bind desktop failed: %v", err)
+	}
+	t.Cleanup(unwireDesk)
+
+	deskGate := capgate.NewGate(deskPluginRT.CapRouter(), capgate.QuotaConfig{})
+	deskRaw, err := deskGate.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapModelsList, Action: "list"})
+	if err != nil {
+		t.Fatalf("desktop models.list failed: %v", err)
+	}
+	var deskResp pluginapi.ModelsListResponse
+	if err := json.Unmarshal(deskRaw, &deskResp); err != nil {
+		t.Fatalf("unmarshal desktop models.list: %v", err)
+	}
+	if len(deskResp.Models) != 1 || deskResp.Models[0].ID != "openai/gpt-5" ||
+		len(deskResp.ImageModels) != 2 || deskResp.DefaultImageModel != "openai/gpt-image-1" {
+		t.Fatalf("desktop models.list mismatch: %s", string(deskRaw))
 	}
 }

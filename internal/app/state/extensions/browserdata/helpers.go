@@ -29,10 +29,6 @@ const (
 
 	// DefaultSearchEngineID 是内置浏览器默认搜索引擎标识。
 	DefaultSearchEngineID = "bing"
-	// CustomSearchEngineID 是历史自定义 URL 搜索引擎标识。
-	CustomSearchEngineID = "custom"
-	// DefaultCustomSearchTmpl 是自定义搜索引擎缺省模板。
-	DefaultCustomSearchTmpl = "https://www.bing.com/search?q=%s"
 )
 
 // PausePageMediaJS 在页面隐藏或切换时异步暂停页面及同源 iframe 中的音视频解码。
@@ -170,9 +166,6 @@ func SearchEngineLabel(id string) string {
 			return e.Name
 		}
 	}
-	if strings.EqualFold(id, CustomSearchEngineID) {
-		return "Custom URL"
-	}
 	return "Bing"
 }
 
@@ -182,26 +175,22 @@ func BuiltinZoomPresets() []float64 {
 }
 
 // BuildSearchURL 根据当前搜索引擎 ID、自定义引擎列表与关键词生成合法搜索 URL。
-func BuildSearchURL(engineID, customURL string, customEngines []SearchEnginePreset, query string) string {
+func BuildSearchURL(engineID string, customEngines []SearchEnginePreset, query string) string {
 	q := url.QueryEscape(strings.TrimSpace(query))
-	tmpl := DefaultCustomSearchTmpl
-	if engineID == CustomSearchEngineID && customURL != "" {
-		tmpl = customURL
-	} else {
-		matched := false
-		for _, c := range customEngines {
-			if c.ID == engineID && strings.TrimSpace(c.Template) != "" {
-				tmpl = c.Template
-				matched = true
-				break
-			}
+	tmpl := BuiltinSearchEngines()[0].Template
+	matched := false
+	for _, c := range customEngines {
+		if c.ID == engineID && strings.TrimSpace(c.Template) != "" {
+			tmpl = c.Template
+			matched = true
+			break
 		}
-		if !matched {
-			for _, p := range BuiltinSearchEngines() {
-				if p.ID == engineID {
-					tmpl = p.Template
-					break
-				}
+	}
+	if !matched {
+		for _, p := range BuiltinSearchEngines() {
+			if p.ID == engineID {
+				tmpl = p.Template
+				break
 			}
 		}
 	}
@@ -232,6 +221,7 @@ func IsSafeChromeProfileDir(name string) bool {
 
 // InspectCapture 表示元素检视模式捕获到的页面元素结构化信息。
 type InspectCapture struct {
+	TabID     string            `json:"tabId,omitempty"`
 	URL       string            `json:"url"`
 	Title     string            `json:"title"`
 	Selector  string            `json:"selector"`

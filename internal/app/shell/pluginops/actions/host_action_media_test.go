@@ -216,19 +216,19 @@ func TestHostActionAttachMediaRefsCapabilityGate(t *testing.T) {
 		for _, c := range caps {
 			grants = append(grants, pluginapi.CapabilityGrant{Name: c, Reason: "test"})
 		}
-		if rerr := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		if rerr := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 			Manifest: pluginapi.Manifest{
 				ManifestVersion: pluginapi.ManifestVersion,
 				ID:              id,
 				Version:         "1.0.0",
 				DisplayName:     id,
-				API:             pluginapi.V2_13Range,
+				API:             pluginapi.V2_15Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 				Capabilities:    grants,
 			},
 			RunStream: func(rCtx context.Context, r io.Reader, w io.Writer) error {
-				srv := pluginsdk.New(pluginapi.Identity{ID: id, Version: "1.0.0", API: pluginapi.V2_13Range})
+				srv := pluginsdk.New(pluginapi.Identity{ID: id, Version: "1.0.0", API: pluginapi.V2_15Range})
 				return srv.RunStream(rCtx, r, w)
 			},
 		}); rerr != nil {

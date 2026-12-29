@@ -42,7 +42,7 @@ func TestMediaAssetConstantsAndManifestSchemaCleanup(t *testing.T) {
 			Entry:        "ui/GalleryPage.tsx",
 		},
 	})
-	m.API = V2_13Range
+	m.API = V2_15Range
 	m.UIAssets = []AssetDigest{
 		{Path: "ui/diff.html", SHA256: strings.Repeat("b", 64)},
 		{Path: "ui/GalleryPage.tsx", SHA256: strings.Repeat("c", 64)},

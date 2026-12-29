@@ -23,7 +23,8 @@ import (
 
 // EnqueueSteeredToView 将消息作为步骤边界插话项插入队首插话段并同步到 DeliveryBus 与 SQLite。
 func (t *Controller) EnqueueSteeredToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) bool {
-	return t.enqueueSteeredToViewWithOutcome(view, text, "", images, nil, fileRefs...)
+	_, ok := t.enqueueSteeredToViewWithOutcome(view, text, "", images, nil, fileRefs...)
+	return ok
 }
 
 func (t *Controller) enqueueSteeredToViewWithOutcome(
@@ -32,7 +33,7 @@ func (t *Controller) enqueueSteeredToViewWithOutcome(
 	images []llm.Content,
 	outcomeReply *session.RecordOutcomeReply,
 	fileRefs ...llm.FileAttachment,
-) bool {
+) (string, bool) {
 	a := t.App
 	item := sessionops.NewQueueItem(text, images, fileRefs...)
 	if displayText != "" {
@@ -42,20 +43,20 @@ func (t *Controller) enqueueSteeredToViewWithOutcome(
 	item.OutcomeReply = cloneOutcomeReply(outcomeReply)
 	view.Queue = delivery.InsertSteeredInSlice(view.Queue, item)
 	if !t.acceptQueueInsert(view, item) {
-		return false
+		return "", false
 	}
 	if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
 		a.RT.Agent.DeliveryBus().PushSteered(view.Id, item)
 	}
 	t.notifyQueueChangedFor(view)
 	t.dispatchEngineSteerAsync(view, item)
-	return true
+	return item.ID, true
 }
 
 // 先登记内存项以便同步宿主回填元数据。拒收时只撤回本次插入，保留前序写入的有效代际。
 func (t *Controller) acceptQueueInsert(view *state.SessionView, item session.QueueItem) bool {
 	view.QueueOpGen++
-	if t.persistQueueItemWithGen(view, item, 0, view.QueueOpGen) {
+	if t.persistQueueItemWithGen(view, item, false, view.QueueOpGen) {
 		return true
 	}
 	view.Queue = slices.DeleteFunc(view.Queue, func(cur session.QueueItem) bool { return cur.ID == item.ID })
@@ -76,7 +77,8 @@ func (t *Controller) enqueueToViewWithDelivery(
 	deliveryMeta *session.RecordDeliveryMeta,
 	fileRefs ...llm.FileAttachment,
 ) bool {
-	return t.enqueueToViewWithDeliveryAndOutcome(view, text, "", images, isHuman, deliveryMeta, nil, fileRefs...)
+	_, ok := t.enqueueToViewWithDeliveryAndOutcome(view, text, "", images, isHuman, deliveryMeta, nil, fileRefs...)
+	return ok
 }
 
 func (t *Controller) enqueueToViewWithDeliveryAndOutcome(
@@ -87,7 +89,7 @@ func (t *Controller) enqueueToViewWithDeliveryAndOutcome(
 	deliveryMeta *session.RecordDeliveryMeta,
 	outcomeReply *session.RecordOutcomeReply,
 	fileRefs ...llm.FileAttachment,
-) bool {
+) (string, bool) {
 	item := sessionops.NewQueueItem(text, images, fileRefs...)
 	if displayText != "" {
 		item.DisplayText = displayText
@@ -102,10 +104,41 @@ func (t *Controller) enqueueToViewWithDeliveryAndOutcome(
 	}
 	view.Queue = append(view.Queue, item)
 	if !t.acceptQueueInsert(view, item) {
-		return false
+		return "", false
 	}
 	t.notifyQueueChangedFor(view)
-	return true
+	return item.ID, true
+}
+
+func cloneOutcomeReply(in *session.RecordOutcomeReply) *session.RecordOutcomeReply {
+	if in == nil {
+		return nil
+	}
+	cp := *in
+	return &cp
+}
+
+func queuedTurnMeta(item session.QueueItem) (turnLaunchMeta, delivery.TurnCause) {
+	cause := delivery.TurnCause{By: delivery.CauseRuntime, SourceID: item.ChildID, PluginID: item.FromPlugin}
+	if item.Delivery != nil {
+		cause.SourceID = cmp.Or(cause.SourceID, item.Delivery.SourceSession)
+		cause.PluginID = cmp.Or(cause.PluginID, item.Delivery.FromPlugin)
+	}
+	switch {
+	case item.Origin == "peer":
+		cause.By = delivery.CausePeer
+	case cause.SourceID != "", item.Origin == "child", item.Origin == "subagent",
+		delivery.IsBackgroundDeliveryRecord(session.Record{Origin: item.Origin, Delivery: item.Delivery}):
+		cause.By = delivery.CauseReport
+	case cause.PluginID == "" && (item.Origin == "" || item.Origin == "user"):
+		cause.By = delivery.CauseHuman
+	}
+	return turnLaunchMeta{
+		origin:       item.Origin,
+		fromPlugin:   cause.PluginID,
+		displayText:  item.DisplayText,
+		outcomeReply: cloneOutcomeReply(item.OutcomeReply),
+	}, cause
 }
 
 // PrependToQueue 在维护 [0, steeredCount) 全为 Steered 不变量的前提下将队列项放回最前可用位置。
@@ -126,7 +159,7 @@ func (t *Controller) PrependToQueue(view *state.SessionView, item session.QueueI
 		if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
 			a.RT.Agent.DeliveryBus().PushSteered(view.Id, item)
 		}
-		t.persistQueueItemWithGen(view, item, 0, opGen)
+		t.persistQueueItemWithGen(view, item, true, opGen)
 		t.notifyQueueChangedFor(view)
 		return
 	}
@@ -141,7 +174,7 @@ func (t *Controller) PrependToQueue(view *state.SessionView, item session.QueueI
 	view.Queue = next
 	view.QueueOpGen++
 	opGen := view.QueueOpGen
-	t.persistQueueItemWithGen(view, item, len(view.Queue)-1-steeredCount, opGen)
+	t.persistQueueItemWithGen(view, item, true, opGen)
 	t.notifyQueueChangedFor(view)
 }
 

@@ -337,6 +337,10 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 		)
 	}
 	forceDeferred := lc.IsSessionDeferred != nil && lc.IsSessionDeferred(req.SessionID)
+	var pinnedTools map[string]bool
+	if lc.IsPluginToolsPinned != nil {
+		pinnedTools = collectPinnedPluginTools(poolDefs, poolMetas, k.Registry(), lc.IsPluginToolsPinned)
+	}
 	pool := agent.PlanToolPool(agent.ToolPoolInput{
 		SessionID:     req.SessionID,
 		ContextEpoch:  execState.Version.Epoch,
@@ -345,6 +349,7 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 		Registry:      k.Registry(),
 		HasToolLimit:  hasStepLimit,
 		AllowedTools:  stepAllowed,
+		PinnedTools:   pinnedTools,
 		ForceDeferred: forceDeferred,
 	})
 	if pool.AutoDeferred && !forceDeferred && lc.MarkSessionDeferred != nil && req.SessionID != "" {
@@ -571,4 +576,49 @@ func (h *DefaultHarness) applyStepModelContextPatches(
 		patchState.Apply(hk, res, nowMs)
 	}
 	return patchState
+}
+
+// collectPinnedPluginTools 将已开启常驻直曝的外部插件下未显式声明 Defer 的合规工具收集为 PinnedTools 集合；
+// SessionToolFilter 与 Role.DenyTools/AllowedTools 仍由外层过滤与 PlanToolPool 严格裁决。
+func collectPinnedPluginTools(
+	defs []llm.ToolDefinition,
+	metas []prompt.ToolMeta,
+	reg *agent.Registry,
+	isPinned func(pluginID string) bool,
+) map[string]bool {
+	if isPinned == nil || len(defs) == 0 {
+		return nil
+	}
+	metaByName := make(map[string]prompt.ToolMeta, len(metas))
+	for _, m := range metas {
+		if m.Name != "" {
+			metaByName[m.Name] = m
+		}
+	}
+	var out map[string]bool
+	for _, def := range defs {
+		name := strings.TrimSpace(def.Name)
+		if name == "" || name == agent.ProxyToolSearch || name == agent.ProxyToolCall {
+			continue
+		}
+		meta := metaByName[name]
+		// 显式声明 Defer: true 或 MCP 工具保留各自边界，不因插件级常驻越权直曝。
+		if meta.Defer || strings.HasPrefix(name, "mcp__") || meta.Category == "mcp" {
+			continue
+		}
+		pid := strings.TrimSpace(meta.Plugin)
+		if pid == "" && reg != nil {
+			if regMeta, ok := reg.ToolRegistrationMeta(name); ok {
+				pid = strings.TrimSpace(regMeta.PluginID)
+			}
+		}
+		if pid == "" || !isPinned(pid) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]bool)
+		}
+		out[name] = true
+	}
+	return out
 }

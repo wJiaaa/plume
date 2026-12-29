@@ -353,7 +353,7 @@ func serveScreenshotProbeStream(pluginID string, onInvoke func(pluginapi.ToolCal
 					PluginID:       pluginID,
 					PluginVersion:  "1.0.0",
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: 13},
+					Selected:       pluginapi.Version{Major: 2, Minor: 15},
 					Nonce:          req.Nonce,
 					Concurrency:    4,
 				})
@@ -417,14 +417,14 @@ func TestPluginScreenshotUnifiedMediaPipeline(t *testing.T) {
 		defer cancel()
 		_ = pluginRT.Close(closeCtx)
 	})
-	const probeID = "plume.shot-probe"
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	const probeID = "com.test.shot-probe"
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              probeID,
 			DisplayName:     "Shot Probe",
 			Version:         "1.0.0",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapMediaRW}},
@@ -446,7 +446,7 @@ func TestPluginScreenshotUnifiedMediaPipeline(t *testing.T) {
 			}
 		}),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {

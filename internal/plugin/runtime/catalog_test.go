@@ -106,7 +106,7 @@ func (l *hookCaptureLauncher) Launch(_ context.Context, _ pluginhost.VerifiedIma
 				if derr != nil {
 					return
 				}
-				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_13Range)
+				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_15Range)
 				if nerr != nil {
 					return
 				}
@@ -215,7 +215,7 @@ func writeSignedExternalPluginAt(t *testing.T, dir, id, version, displayName str
 		ID:              id,
 		Version:         version,
 		DisplayName:     displayName,
-		API:             pluginapi.V2_13Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{
@@ -350,13 +350,13 @@ func TestPublishLifecycleValidationDefaultsCancelAndObservation(t *testing.T) {
 	defer rt.Close(context.Background())
 
 	obsCh := make(chan pluginapi.SessionLiveFrame, 8)
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.lifecycle-obs",
 			Version:         "1.0.0",
 			DisplayName:     "Lifecycle Observer",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Observe:         pluginapi.StewardObserveAll,
@@ -837,13 +837,13 @@ func TestCatalogSnapshotExposesClonedRoles(t *testing.T) {
 	defer rt.Close(context.Background())
 
 	emptyTools := []string{}
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.roles-demo",
 			Version:         "1.0.0",
 			DisplayName:     "Roles Demo",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Roles: []pluginapi.RoleDecl{
 				{
@@ -863,7 +863,7 @@ func TestCatalogSnapshotExposesClonedRoles(t *testing.T) {
 			return nil
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

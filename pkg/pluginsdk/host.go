@@ -25,6 +25,14 @@ func (h *Host) Locale() string {
 	return h.peer.server.Locale()
 }
 
+// DataDir 返回宿主为当前插件分配的只读隔离数据目录（<DataDir>/plugin-data/<pluginID>）；未配置时返回空串。
+func (h *Host) DataDir() string {
+	if h == nil || h.peer == nil || h.peer.server == nil {
+		return ""
+	}
+	return h.peer.server.DataDir()
+}
+
 // Capability 经 capability.request 向宿主 CapabilityRouter 发起受控能力请求。
 func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, action, callID, sessionID string, payload json.RawMessage) (pluginapi.CapabilityResult, error) {
 	if h == nil || h.peer == nil {
@@ -61,6 +69,23 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 	if err != nil {
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode capability request")
 	}
+	budgetMs := capabilityBudget(capability, action)
+	// sendRequest 优先采用调用方的 deadline，长上下文也必须受补全硬顶约束。
+	if capability == pluginapi.CapModelComplete {
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) > time.Duration(budgetMs)*time.Millisecond {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, time.Duration(budgetMs)*time.Millisecond)
+			defer cancel()
+		}
+	}
+	respBody, err := h.peer.sendRequest(ctx, pluginapi.OpCapabilityRequest, reqBody, budgetMs)
+	if err != nil {
+		return pluginapi.CapabilityResult{}, err
+	}
+	return pluginapi.DecodeCapabilityResult(respBody)
+}
+
+func capabilityBudget(capability pluginapi.Capability, action string) int {
 	budgetMs := defaultCapabilityBudget
 	switch capability {
 	case pluginapi.CapHumanRequest, pluginapi.CapScreenCapture:
@@ -72,8 +97,9 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 		}
 	case pluginapi.CapApprovalRequest, pluginapi.CapApprovalAskLayer:
 		budgetMs = defaultApprovalRequestBudget
+	case pluginapi.CapModelComplete:
+		return pluginapi.MaxModelCompleteTimeoutMs
 	case pluginapi.CapModelImage,
-		pluginapi.CapModelComplete,
 		pluginapi.CapProcessExec,
 		pluginapi.CapProcessEscalate,
 		pluginapi.CapNetFetch,
@@ -88,20 +114,19 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 		case pluginapi.WebPreviewActionCreate, pluginapi.WebPreviewActionCapture:
 			budgetMs = 60000
 		}
+	case pluginapi.CapDocumentsExtract, pluginapi.CapWebSearch:
+		// 因为文档文字层抽取与外部搜索请求合法耗时可超过默认 10 秒，所以分配 60 秒客户端超时预算。
+		budgetMs = 60000
 	case pluginapi.CapBrowser:
-		// 因为 open 与 act(eval) 需等待人工审批或长步骤导航，screenshot/settings 需等待截图或 Chrome 同步，所以分配长超时预算。
+		// 因为 open 与 act(eval) 需等待人工审批或长步骤导航，screenshot 需等待截图完成，所以分配长超时预算。
 		switch action {
 		case pluginapi.WebBrowserActionOpen, pluginapi.WebBrowserActionAct:
 			budgetMs = defaultApprovalRequestBudget
-		case pluginapi.WebBrowserActionScreenshot, pluginapi.WebBrowserActionSettings:
+		case pluginapi.WebBrowserActionScreenshot:
 			budgetMs = 60000
 		}
 	}
-	respBody, err := h.peer.sendRequest(ctx, pluginapi.OpCapabilityRequest, reqBody, budgetMs)
-	if err != nil {
-		return pluginapi.CapabilityResult{}, err
-	}
-	return pluginapi.DecodeCapabilityResult(respBody)
+	return budgetMs
 }
 
 // ToolProgress 向宿主发送 tool.progress 流式进度通知，供宿主向前端展示实时阶段与进度。
@@ -453,6 +478,12 @@ func (h *Host) PeerSessions() *PeerSessionsClient { return &PeerSessionsClient{h
 
 // Model 返回绑定到当前 Host 的宿主模型与花销管线客户端。
 func (h *Host) Model() *ModelClient { return &ModelClient{host: h} }
+
+// Projects 返回绑定到当前 Host 的工作区项目只读查询客户端（projects.list）。
+func (h *Host) Projects() *ProjectsClient { return &ProjectsClient{host: h} }
+
+// Permissions 返回绑定到当前 Host 的全局权限档位只读查询客户端（permissions.read）。
+func (h *Host) Permissions() *PermissionsClient { return &PermissionsClient{host: h} }
 
 // Media 返回绑定到当前 Host 的会话媒体读写客户端。
 func (h *Host) Media() *MediaClient { return &MediaClient{host: h} }

@@ -1,5 +1,4 @@
-// view_cache.go 管理内置原生视图快照缓存（SWR）、声明式底槽/模态编排桥接、
-// 外部 TSX 宿主委派与卡片类视图槽位的统一呈现分发（declarative -> tsx -> html）。
+// view_cache.go 管理声明式底槽/模态编排桥接、外部 TSX 宿主委派与卡片类视图槽位的统一呈现分发（tsx -> html）。
 package pluginui
 
 import (
@@ -17,80 +16,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/ui/engines/pluginsurface"
 )
-
-type viewCacheKey struct {
-	pluginID   string
-	generation string
-	windowID   string
-	slotKey    string
-}
-
-func (m *Manager) bindViewCache(pluginID, generation, windowID string) *pluginsurface.ViewCache {
-	pid := strings.TrimSpace(pluginID)
-	if m == nil || m.st == nil || pid == "" {
-		return nil
-	}
-	gen := firstNonEmptyStr(generation, "gen0")
-	win := firstNonEmptyStr(windowID, "main")
-	return &pluginsurface.ViewCache{
-		Load: func(slotKey string) (any, bool) {
-			sk := strings.TrimSpace(slotKey)
-			if sk == "" {
-				return nil, false
-			}
-			m.mu.RLock()
-			defer m.mu.RUnlock()
-			if m.st == nil || m.st.closed || m.st.viewCache == nil {
-				return nil, false
-			}
-			v, ok := m.st.viewCache[viewCacheKey{
-				pluginID:   pid,
-				generation: gen,
-				windowID:   win,
-				slotKey:    sk,
-			}]
-			return v, ok
-		},
-		Save: func(slotKey string, value any) {
-			sk := strings.TrimSpace(slotKey)
-			if sk == "" {
-				return
-			}
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			if m.st == nil || m.st.closed {
-				return
-			}
-			ck := viewCacheKey{
-				pluginID:   pid,
-				generation: gen,
-				windowID:   win,
-				slotKey:    sk,
-			}
-			if value == nil {
-				delete(m.st.viewCache, ck)
-				return
-			}
-			if m.st.viewCache == nil {
-				m.st.viewCache = map[viewCacheKey]any{}
-			}
-			m.st.viewCache[ck] = value
-		},
-	}
-}
-
-func clearPluginViewCacheLocked(st *managerState, pluginID string) {
-	if st == nil || len(st.viewCache) == 0 {
-		return
-	}
-	for k := range st.viewCache {
-		if k.pluginID == pluginID {
-			delete(st.viewCache, k)
-		}
-	}
-}
 
 // TSXMediaHooks 封装 shell 层向外部 TSX 视图注入的受控图片缩略图与异步选图/拖放导入回调（零反向依赖）。
 type TSXMediaHooks = tsxhost.MediaBridge
@@ -107,7 +33,9 @@ func (m *Manager) updateTSXHooks(mutate func(cur *tsxManagerHooks)) {
 		next = *cur
 	}
 	mutate(&next)
-	if next.publish == nil && next.unmountCard == nil && next.identity == nil && next.waitIdentity == nil && next.windowOwner == nil {
+	if next.publish == nil && next.unmountCard == nil && next.identity == nil &&
+		next.waitIdentity == nil && next.windowOwner == nil &&
+		next.dispatchHostEvent == nil && next.updateToolCard == nil {
 		m.tsxHooks.Store(nil)
 		return
 	}
@@ -137,11 +65,13 @@ func (m *Manager) setTSXControllerHooks(ctrl *tsxhost.Controller) {
 		return
 	}
 	m.tsxHooks.Store(&tsxManagerHooks{
-		publish:      ctrl.DispatchPublishEvent,
-		unmountCard:  ctrl.UnmountSurface,
-		identity:     ctrl.SurfaceIdentity,
-		waitIdentity: ctrl.WaitSurfaceIdentity,
-		windowOwner:  ctrl.SurfaceWindowOwnership,
+		publish:           ctrl.DispatchPublishEvent,
+		unmountCard:       ctrl.UnmountSurface,
+		identity:          ctrl.SurfaceIdentity,
+		waitIdentity:      ctrl.WaitSurfaceIdentity,
+		windowOwner:       ctrl.SurfaceWindowOwnership,
+		dispatchHostEvent: ctrl.DispatchHostEvent,
+		updateToolCard:    ctrl.UpdateToolCardContext,
 	})
 }
 
@@ -495,12 +425,12 @@ type externalSlotMountReq struct {
 }
 
 // mountExternalCardSlot 按统一呈现契约分发卡片/查看器槽位（tsx -> html），
-// 对不支持 TSX 的槽位（如 document_viewer）与未注册原生视图的 builtin 槽位直接走安全回退，绝不误落至 WebView HTML。
+// 对不支持 TSX 的槽位（如 document_viewer）或缺少入口资源的声明直接走安全回退，绝不误落至 WebView HTML。
 func (a *ExternalUIAdapter) mountExternalCardSlot(req externalSlotMountReq) bool {
-	if a.mountTSXSlot(req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.windowID, req.popout, req.initCtx, false) {
+	if a.mountTSXSlotWithWidth(req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.windowID, req.popout, req.initCtx, req.width, false) {
 		return true
 	}
-	if req.entry.Slot.Presentation == pluginapi.PresentationTSX || strings.TrimSpace(req.entry.Origin) == "builtin" {
+	if req.entry.Slot.Presentation == pluginapi.PresentationTSX || strings.TrimSpace(req.entry.Slot.Entry) == "" {
 		if req.fallback != nil {
 			req.fallback()
 		}
@@ -522,6 +452,20 @@ func (a *ExternalUIAdapter) mountTSXSlot(
 	initCtx json.RawMessage,
 	fillHeight bool,
 ) bool {
+	return a.mountTSXSlotWithWidth(e, sid, uiSlot, sessionID, windowID, popout, initCtx, 0, fillHeight)
+}
+
+func (a *ExternalUIAdapter) mountTSXSlotWithWidth(
+	e ExternalSlotEntry,
+	sid string,
+	uiSlot uischema.SlotKind,
+	sessionID string,
+	windowID string,
+	popout bool,
+	initCtx json.RawMessage,
+	width float32,
+	fillHeight bool,
+) bool {
 	if e.Slot.Presentation != pluginapi.PresentationTSX || !pluginapi.SupportsUISlotPresentation(e.Slot.Kind, pluginapi.PresentationTSX) {
 		return false
 	}
@@ -536,6 +480,7 @@ func (a *ExternalUIAdapter) mountTSXSlot(
 		Generation:     e.Generation,
 		SurfaceID:      sid,
 		SlotID:         e.Slot.ID,
+		PageID:         pageIDForTSXSlot(e, sid),
 		SlotKind:       e.Slot.Kind,
 		UISlot:         uiSlot,
 		Entry:          e.Slot.Entry,
@@ -544,6 +489,7 @@ func (a *ExternalUIAdapter) mountTSXSlot(
 		SessionID:      sessionID,
 		WindowID:       windowID,
 		Popout:         popout,
+		Width:          width,
 		InitialContext: initCtx,
 	}, fillHeight)
 	return true
@@ -590,7 +536,7 @@ func (a *ExternalUIAdapter) buildComposerItemsWithFallback(sessionID string) boo
 		}
 		var out []nativeslots.StaticComposerButton
 		for _, e := range slots {
-			if e.Origin == "builtin" || strings.TrimSpace(e.Slot.Icon) == "" {
+			if strings.TrimSpace(e.Slot.Icon) == "" {
 				continue
 			}
 			if _, has := liveOwned[e.PluginID+"\x00"+e.Slot.ID]; has {

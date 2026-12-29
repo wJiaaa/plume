@@ -38,6 +38,7 @@ var anthropicThinkingLadder = []AnthropicThinkingReplay{
 var anthropicDroppedParamsAllowlist = []llm.DroppedParam{
 	llm.ParamCacheControl,
 	llm.ParamSampling,
+	llm.ParamResponseFormat,
 }
 
 type pendingReplayWitness struct {

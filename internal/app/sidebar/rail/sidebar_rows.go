@@ -15,7 +15,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
-	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -66,44 +65,9 @@ type sessionRowViewCtx struct {
 	shell      *ui.Element
 	revealMemo *ui.Memo[bool]
 	showFold   *ui.Memo[bool]
-	refreshTk  *ui.Signal[uint64]
-	decMemo    *ui.Memo[pluginsurface.SessionRowDecoration]
+	decMemo    *ui.Memo[rowDecorations]
 	openMenuAt func(pt ui.Point)
 	openMenuEl func(src ui.Element)
-}
-
-func bindSessionRowRefreshTimer(c *ui.Context, refreshTick *ui.Signal[uint64], decMemo *ui.Memo[pluginsurface.SessionRowDecoration]) {
-	var cancelRefresh func()
-	stopRefresh := func() {
-		if cancelRefresh != nil {
-			cancelRefresh()
-			cancelRefresh = nil
-		}
-	}
-	var armRefresh func(d time.Duration)
-	armRefresh = func(d time.Duration) {
-		stopRefresh()
-		if d <= 0 {
-			return
-		}
-		cancelRefresh = c.After(d, func() {
-			cancelRefresh = nil
-			refreshTick.Set(refreshTick.Peek() + 1)
-			if cur := decMemo.Peek(); cur.Active && cur.RefreshAfterMs > 0 {
-				armRefresh(time.Duration(cur.RefreshAfterMs) * time.Millisecond)
-			}
-		})
-	}
-	ui.OnCleanup(stopRefresh)
-	refreshDurMemo := ui.NewMemo(func() time.Duration {
-		d := decMemo.Get()
-		if !d.Active || d.RefreshAfterMs <= 0 {
-			return 0
-		}
-		return time.Duration(d.RefreshAfterMs) * time.Millisecond
-	})
-	armRefresh(ui.Untrack(refreshDurMemo.Get))
-	ui.Watch(refreshDurMemo.Get, func(next, _ time.Duration) { armRefresh(next) })
 }
 
 func (a *view) latestSessionSummary(fallback session.Summary) session.Summary {
@@ -160,7 +124,7 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 					sidebarsess.DrawThreadBranchConnector(ctx.r.Peek().InkFaint)
 				}
 				a.buildSessionRowLeadingStatus(ctx)
-				titleColor := func() s.Color { return sidebarRowTitleColor(ctx.decMemo.Get(), ctx.r.Get()) }
+				titleColor := func() s.Color { return ctx.r.Get().Ink }
 				anim.TitleRevealText(anim.TitleRevealSpec{
 					Key:       ctx.rowKey + "-title",
 					Text:      ctx.titleFn,
@@ -187,22 +151,16 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 							_ = sec.EnsureComposer().ComposerSignals().WatchDraftRev()
 						}
 						ps := a.app.PluginsSignals()
-						_, _, _ = ps.WatchSessionMark(), ps.WatchLightSlots(), ps.WatchCatalog()
-						dec := ctx.decMemo.Get()
-						var widgetTick uint64
-						if dec.Active && dec.RefreshAfterMs > 0 {
-							widgetTick = ctx.refreshTk.Get()
-						}
+						_, _ = ps.WatchLightSlots(), ps.WatchCatalog()
 						curSummary := a.latestSessionSummary(ctx.summary)
 						return a.computeSidebarTrailKey(
 							curSummary, ctx.opts, ctx.selected(), ctx.collapsed(),
-							dec, a.app.ReduceMotion() || palRed(),
-							widgetTick, ctx.c.Locale(),
+							ctx.decMemo.Get(), a.app.ReduceMotion() || palRed(), ctx.c.Locale(),
 						)
 					}, func(tk sidebarTrailKey) {
 						curSummary := a.latestSessionSummary(ctx.summary)
 						a.buildSidebarRowTrailing(
-							ctx.c, ctx.rowKey, curSummary, ctx.opts, tk.sel, tk.col, ctx.decMemo.Peek(),
+							ctx.c, ctx.rowKey, curSummary, ctx.opts, tk.sel, tk.col, tk.decorations,
 							tk.reduced, ctx.now, ctx.r, locales.In(tk.locale),
 						)
 					})
@@ -276,7 +234,7 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 
 func (a *view) buildSessionRowLeadingStatus(ctx *sessionRowViewCtx) {
 	ui.Show(func() bool {
-		d := ctx.decMemo.Get()
+		d := ctx.decMemo.Get().primary
 		return !d.Active || !d.HideLeadingStatus || ctx.hasKids()
 	}, func() {
 		statusWrap := ui.Box().Key(ctx.rowKey+"-status-wrap").Style(
@@ -398,7 +356,6 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	hoveredSig := ui.NewSignal(false)
 	pressedSig := ui.NewSignal(false)
 	kbModeSig := ui.NewSignal(false)
-	refreshTick := ui.NewSignal[uint64](0)
 
 	menuOpenRaw := func() bool {
 		mn := a.app.SessionList.Menu
@@ -431,23 +388,14 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	revealMemo := ui.NewMemo(func() bool { return hoveredSig.Get() || kbFocused.Get() || menuOpen() })
 	showFoldMemo := ui.NewMemo(func() bool { return hasChildren() && (hoveredSig.Get() || kbFocused.Get()) })
 
-	decMemo := ui.NewMemo(func() pluginsurface.SessionRowDecoration {
-		_ = refreshTick.Get()
-		_ = a.app.SidebarSignals().WatchSessions()
-		_ = a.app.PluginsSignals().WatchSessionMark()
-		if a.app.PluginSurfaces == nil {
-			return pluginsurface.SessionRowDecoration{}
-		}
-		_ = a.app.PluginSurfaces.Rev()
-		dec, _ := a.app.PluginSurfaces.SessionRowDecoration(summary.ID)
-		return dec
+	decMemo := ui.NewMemo(func() rowDecorations {
+		return a.sessionRowDecorations(sessionID, c)
 	})
-	bindSessionRowRefreshTimer(c, refreshTick, decMemo)
 
 	shellAttrs := []s.Attr{
 		s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(sidebarRowShellAttr(decMemo.Get(), selected(), revealMemo.Get(), pressedSig.Get(), cur), theme.HoverAttr(cur.Animating))
+			return s.Of(sidebarRowShellAttr(decMemo.Get().primary, selected(), revealMemo.Get(), pressedSig.Get(), cur), theme.HoverAttr(cur.Animating))
 		}),
 	}
 	if opts.canDrag {
@@ -484,7 +432,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		c: c, r: r, rowKey: rowKey, sessionID: sessionID, titleFn: titleFn, rawTitleFn: rawTitleFn, summary: summary, now: now, opts: opts,
 		hasKids: hasChildren, reducedFn: reducedFn, hoveredSig: hoveredSig, pressedSig: pressedSig, kbModeSig: kbModeSig,
 		menuOpenFn: menuOpen, menuRawFn: menuOpenRaw, collapsed: collapsed, selected: selected, shell: &shell,
-		revealMemo: revealMemo, showFold: showFoldMemo, refreshTk: refreshTick, decMemo: decMemo,
+		revealMemo: revealMemo, showFold: showFoldMemo, decMemo: decMemo,
 		openMenuAt: openContextMenuAt, openMenuEl: openContextMenuFromEl,
 	}
 	shell.Children(func() {

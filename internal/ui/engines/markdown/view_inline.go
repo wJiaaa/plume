@@ -37,25 +37,27 @@ type paraLink struct {
 // pieceRow 是 RichText 中单个稳定行内片段（连续文字 run 或内联对象框）的响应式状态；
 // 稳态段落（fixed 为真）直接持有常量值而不分配细粒度信号，内容变更时整体替换为新 pieceRow。
 type pieceRow struct {
-	kind  uint8
-	spans *ui.Signal[[]ui.Span]
-	cur   []ui.Span
-	link  paraLink
-	tip   *ui.Signal[string]
-	obj   mathObject
-	sz    [3]float32
-	size  *ui.Signal[[3]float32]
-	el    ui.Element
-	bar   FileActionPlacement
-	fixed bool
+	kind     uint8
+	spans    *ui.Signal[[]ui.Span]
+	cur      []ui.Span
+	link     paraLink
+	tip      *ui.Signal[string]
+	at, tail int
+	obj      mathObject
+	sz       [3]float32
+	size     *ui.Signal[[3]float32]
+	el       ui.Element
+	bar      FileActionPlacement
+	fixed    bool
 }
 
 type pieceSpec struct {
-	kind  uint8
-	spans []ui.Span
-	link  paraLink
-	obj   mathObject
-	size  [3]float32
+	kind     uint8
+	spans    []ui.Span
+	link     paraLink
+	at, tail int
+	obj      mathObject
+	size     [3]float32
 }
 
 // syncPara 按需重建块 j 的段落 spans，并将变化增量下发到对应 blockRow 的 pieceRow 信号列表。
@@ -135,12 +137,9 @@ func (st *viewState) syncPieces(r *blockRow, j int) {
 	if r.pieces != nil {
 		cur = r.pieces.Peek()
 	}
-	keeps := func(k int, sp pieceSpec) bool {
-		return k < len(cur) && cur[k].kind == sp.kind && (!cur[k].fixed || cur[k].shows(sp))
-	}
 	same := len(cur) == len(specs)
 	for k, sp := range specs {
-		if !same || !keeps(k, sp) {
+		if !same || !canReusePiece(cur[k], sp) {
 			same = false
 			break
 		}
@@ -149,16 +148,17 @@ func (st *viewState) syncPieces(r *blockRow, j int) {
 	if !same {
 		fixed := st.settled()
 		rows = make([]*pieceRow, len(specs))
-		for k, sp := range specs {
-			if keeps(k, sp) {
-				rows[k] = cur[k]
-			} else {
+		if len(cur) == 0 {
+			for k, sp := range specs {
 				rows[k] = newPieceRow(sp.kind, fixed)
 			}
+		} else {
+			matchPieces(rows, cur, specs, fixed)
 		}
 	}
 	for k, sp := range specs {
 		row := rows[k]
+		row.at, row.tail = sp.at, sp.tail
 		if sp.kind&pieceLink != 0 {
 			row.link = sp.link
 			if row.tip != nil {
@@ -223,6 +223,7 @@ func (st *viewState) buildPieceSpecs(p *para, j int) []pieceSpec {
 	if st.search.Query != "" {
 		specs = highlightPieceSpecs(specs, st.search, st.search.ActiveBlockIdx == j)
 	}
+	assignPieceSpecPositions(specs)
 	return specs
 }
 
@@ -517,8 +518,14 @@ func (st *viewState) follow(l *paraLink) {
 
 func (st *viewState) text(r *blockRow, s style.Attr) ui.Element {
 	el := ui.RichText(func() {
-		ui.For(r.pieces, func(row *pieceRow) *pieceRow { return row }, func(row *pieceRow) {
-			st.piece(r, row)
+		ui.DynamicOn(func() *pieceRow { return plainPiece(r.pieces.Get()) }, func(plain *pieceRow) {
+			if plain != nil {
+				st.piece(r, plain)
+				return
+			}
+			ui.For(r.pieces, pieceRowKey, func(row *pieceRow) {
+				st.piece(r, row)
+			})
 		})
 	}).Style(s)
 	r.textEl = el

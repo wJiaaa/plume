@@ -33,6 +33,7 @@ type Host struct {
 	Reduced                  bool
 	Catalog                  func(locale string) []stateplugins.PluginOverview
 	SetEnabled               func(pluginID string, enabled bool) error
+	SetToolsPinned           func(pluginID string, pinned bool) error
 	CanRenderSettings        func(pluginID string) bool
 	BuildSettingsBody        func(pluginID string) bool
 	OnOpenDetail             func(pluginID string)

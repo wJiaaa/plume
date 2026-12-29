@@ -1,26 +1,17 @@
-// sessions_sub.go 实现子会话生命周期能力网关（sessions.subsession：launch/start/wait/report/task/tools/offer）
-// 与会话压缩、插话、发信/写草稿及停止能力；Launch 与 Start 统一收敛至 subsessions.NormalizeLaunchPolicy 策略源。
+// sessions_sub.go 实现子会话生命周期能力网关（sessions.subsession：launch/start/wait/report/task/tools）
+// 与会话压缩、插话、发信/写草稿及停止能力；子会话动作全部走 CollabSubsessionOps 单一权威协作轨道。
 package capext
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capimpl"
-)
-
-const (
-	sessDefaultWaitTimeout = subsessions.DefaultWaitTimeout
-	sessMaxWaitTimeout     = subsessions.MaxWaitTimeout
-	sessMaxWaitTimeoutMs   = subsessions.MaxWaitTimeoutMs
 )
 
 type sessRefPayload struct {
@@ -30,54 +21,24 @@ type sessRefPayload struct {
 	Instructions string  `json:"instructions,omitempty"`
 }
 
-func (h *sessionHandler) resolveCollabSubsessionOps() subsessions.CollabSubsessionOps {
-	if h.deps.CollabSubsessionOps != nil {
-		return h.deps.CollabSubsessionOps
-	}
-	if h.deps.TaskLedger == nil && h.deps.ListTools == nil {
-		return nil
-	}
-	var listFn func(context.Context, string) ([]pluginapi.SubsessionToolInfo, error)
-	if h.deps.ListTools != nil {
-		rawList := h.deps.ListTools
-		listFn = func(ctx context.Context, sid string) ([]pluginapi.SubsessionToolInfo, error) {
-			metas, err := rawList(ctx, sid)
-			if err != nil {
-				return nil, err
-			}
-			return ToolMetasToSubsessionTools(metas), nil
-		}
-	}
-	return subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
-		Store:          h.deps.Store,
-		TaskLedger:     h.deps.TaskLedger,
-		SpawnedReports: h.deps.SpawnedReports,
-		CollabHub:      h.deps.CollabHub,
-		CauseTracker:   h.deps.CauseTracker,
-		LetterLedger:   h.deps.LetterLedger,
-		SessionOps:     h.deps.SessionOps,
-		ListTools:      listFn,
-	})
-}
-
 func (h *sessionHandler) enforceOwnedSubsessionAction(ctx context.Context, req capgate.Request, action string) error {
 	scope := capgate.CapabilityScope(req.Caller, pluginapi.CapSessionsSubsession)
 	if !subsessions.IsOwnedSubsessionScope(scope) {
 		return nil
 	}
 	switch action {
-	case "launch":
+	case pluginapi.SubsessionActionLaunch:
 		if h.deps.CollabSubsessionOps == nil {
 			return pluginapi.NewError(pluginapi.CodeUnsupported, "collab subsession operations are required for scoped launch")
 		}
 		return nil
-	case "start", "wait", "report":
+	case pluginapi.SubsessionActionStart, pluginapi.SubsessionActionWait, pluginapi.SubsessionActionReport:
 		sid, err := resolvePayloadSessionID(req.Payload, req.SessionID)
 		if err != nil {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "scoped subsession "+action+" requires explicit owned sessionId")
 		}
 		return requireOwnedSessionByStore(ctx, h.deps.Store, req.Caller, sid)
-	case "list_tools":
+	case pluginapi.SubsessionActionListTools:
 		if sid, err := resolvePayloadSessionID(req.Payload, req.SessionID); err == nil && sid != "" {
 			return requireOwnedSessionByStore(ctx, h.deps.Store, req.Caller, sid)
 		}
@@ -96,73 +57,56 @@ func (h *sessionHandler) handleSubsession(ctx context.Context, req capgate.Reque
 		return nil, err
 	}
 	switch action {
-	case "launch", "spawn":
-		if h.deps.CollabSubsessionOps != nil {
-			return h.collabSubLaunch(ctx, h.deps.CollabSubsessionOps, req)
+	case pluginapi.SubsessionActionLaunch:
+		if h.deps.CollabSubsessionOps == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "collab subsession operations are not configured")
 		}
-		if _, err := h.requireOps(); err != nil {
-			return nil, err
+		return h.collabSubLaunch(ctx, h.deps.CollabSubsessionOps, req)
+	case pluginapi.SubsessionActionStart:
+		if h.deps.CollabSubsessionOps == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "collab subsession operations are not configured")
 		}
-		return h.subLaunch(ctx, req)
-	case "start":
-		if h.deps.CollabSubsessionOps != nil {
-			return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionStartRequest) (pluginapi.SubsessionStartResponse, error) {
-				in.SessionID = pickFirst(in.SessionID, req.SessionID)
-				pol, err := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, in.PermissionMode, in.ApprovalScope, in.PeerInbound)
-				if err != nil {
-					return pluginapi.SubsessionStartResponse{}, err
-				}
-				in.PermissionMode = pol.PermissionMode
-				in.ApprovalScope = pol.ApprovalScope
-				in.PeerInbound = pol.PeerInbound
-				return h.deps.CollabSubsessionOps.Start(subsessions.WithCollabCallerPlugin(c, req.Caller.PluginID), in)
-			})
+		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionStartRequest) (pluginapi.SubsessionStartResponse, error) {
+			in.SessionID = pickFirst(in.SessionID, req.SessionID)
+			pol, err := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, in.PermissionMode, in.ApprovalScope, in.PeerInbound)
+			if err != nil {
+				return pluginapi.SubsessionStartResponse{}, err
+			}
+			in.PermissionMode = pol.PermissionMode
+			in.ApprovalScope = pol.ApprovalScope
+			in.PeerInbound = pol.PeerInbound
+			return h.deps.CollabSubsessionOps.Start(subsessions.WithCollabCallerPlugin(c, req.Caller.PluginID), in)
+		})
+	case pluginapi.SubsessionActionWait:
+		if h.deps.CollabSubsessionOps == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "collab subsession operations are not configured")
 		}
-		if _, err := h.requireOps(); err != nil {
-			return nil, err
+		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionWaitRequest) (pluginapi.SubsessionWaitResponse, error) {
+			if strings.TrimSpace(in.SessionID) == "" && strings.TrimSpace(in.TaskID) == "" {
+				in.SessionID = strings.TrimSpace(req.SessionID)
+			}
+			return h.deps.CollabSubsessionOps.Wait(subsessions.WithCollabCallerPlugin(c, req.Caller.PluginID), in)
+		})
+	case pluginapi.SubsessionActionReport:
+		if h.deps.CollabSubsessionOps == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "collab subsession operations are not configured")
 		}
-		return h.subStart(ctx, req)
-	case "wait":
-		if h.deps.CollabSubsessionOps != nil {
-			return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionWaitRequest) (pluginapi.SubsessionWaitResponse, error) {
-				if strings.TrimSpace(in.SessionID) == "" && strings.TrimSpace(in.TaskID) == "" {
-					in.SessionID = strings.TrimSpace(req.SessionID)
-				}
-				return h.deps.CollabSubsessionOps.Wait(c, in)
-			})
-		}
-		if _, err := h.requireOps(); err != nil {
-			return nil, err
-		}
-		return h.subWait(ctx, req)
-	case "report":
-		if h.deps.CollabSubsessionOps != nil {
-			return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionReportRequest) (pluginapi.SubsessionReportResponse, error) {
-				if strings.TrimSpace(in.SessionID) == "" && strings.TrimSpace(in.TaskID) == "" {
-					in.SessionID = strings.TrimSpace(req.SessionID)
-				}
-				return h.deps.CollabSubsessionOps.Report(c, in)
-			})
-		}
-		if _, err := h.requireOps(); err != nil {
-			return nil, err
-		}
-		return h.subReport(ctx, req)
+		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionReportRequest) (pluginapi.SubsessionReportResponse, error) {
+			if strings.TrimSpace(in.SessionID) == "" && strings.TrimSpace(in.TaskID) == "" {
+				in.SessionID = strings.TrimSpace(req.SessionID)
+			}
+			return h.deps.CollabSubsessionOps.Report(subsessions.WithCollabCallerPlugin(c, req.Caller.PluginID), in)
+		})
 	case pluginapi.SubsessionActionRegisterTask,
 		pluginapi.SubsessionActionUpdateTask,
 		pluginapi.SubsessionActionGetTask,
 		pluginapi.SubsessionActionListTasks,
 		pluginapi.SubsessionActionCancelTask,
 		pluginapi.SubsessionActionListTools:
-		ops := h.resolveCollabSubsessionOps()
-		if ops == nil {
+		if h.deps.CollabSubsessionOps == nil {
 			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "collab subsession operations are not configured")
 		}
-		return h.handleCollabSubsessionTaskOrTool(ctx, ops, action, req)
-	case subsessions.SubsessionActionOfferPending:
-		return h.handleCollabSubsessionOfferPending(ctx, req)
-	case subsessions.SubsessionActionOfferResolved:
-		return h.handleCollabSubsessionOfferResolved(ctx, req)
+		return h.handleCollabSubsessionTaskOrTool(ctx, h.deps.CollabSubsessionOps, action, req)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown sessions.subsession action %q", req.Action))
 	}
@@ -173,6 +117,8 @@ func (h *sessionHandler) collabSubLaunch(ctx context.Context, ops subsessions.Co
 	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
+	// 无条件注入调用方插件身份，确保非 owned-* 作用域的派生也能命中声明式角色边界与默认角色收紧。
+	ctx = subsessions.WithCollabCallerPlugin(ctx, req.Caller.PluginID)
 	var scopeErr error
 	ctx, in, scopeErr = subsessions.PrepareScopedLaunch(ctx, req.Caller, in)
 	if scopeErr != nil {
@@ -205,16 +151,25 @@ func (h *sessionHandler) handleCollabSubsessionTaskOrTool(
 	action string,
 	req capgate.Request,
 ) (json.RawMessage, error) {
+	callerID := strings.TrimSpace(req.Caller.PluginID)
 	switch action {
 	case pluginapi.SubsessionActionRegisterTask:
 		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionRegisterTaskRequest) (pluginapi.SubsessionRegisterTaskResponse, error) {
-			if strings.TrimSpace(in.Task.Owner) == "" && strings.TrimSpace(req.Caller.PluginID) != "" {
-				in.Task.Owner = strings.TrimSpace(req.Caller.PluginID)
+			if callerID != "" {
+				if reqOwner := strings.TrimSpace(in.Task.Owner); reqOwner != "" && reqOwner != callerID {
+					return pluginapi.SubsessionRegisterTaskResponse{}, pluginapi.NewError(
+						pluginapi.CodePermissionDenied,
+						fmt.Sprintf("cannot register task under foreign owner %q", reqOwner),
+					)
+				}
+				in.Task.Owner = callerID
 			}
-			return ops.RegisterTask(subsessions.WithCollabCallerPlugin(c, req.Caller.PluginID), in)
+			return ops.RegisterTask(subsessions.WithCollabCallerPlugin(c, callerID), in)
 		})
 	case pluginapi.SubsessionActionUpdateTask:
-		return invokeWorktreeOp(ctx, req.Payload, ops.UpdateTask)
+		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionUpdateTaskRequest) (pluginapi.SubsessionUpdateTaskResponse, error) {
+			return ops.UpdateTask(subsessions.WithCollabCallerPlugin(c, callerID), in)
+		})
 	case pluginapi.SubsessionActionGetTask:
 		return invokeWorktreeOp(ctx, req.Payload, ops.GetTask)
 	case pluginapi.SubsessionActionListTasks:
@@ -229,7 +184,7 @@ func (h *sessionHandler) handleCollabSubsessionTaskOrTool(
 			if in.CancelAll && strings.TrimSpace(in.ParentSessionID) == "" {
 				in.ParentSessionID = strings.TrimSpace(req.SessionID)
 			}
-			return ops.CancelTask(subsessions.WithCollabCallerPlugin(c, req.Caller.PluginID), in)
+			return ops.CancelTask(subsessions.WithCollabCallerPlugin(c, callerID), in)
 		})
 	case pluginapi.SubsessionActionListTools:
 		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionListToolsRequest) (pluginapi.SubsessionListToolsResponse, error) {
@@ -239,190 +194,6 @@ func (h *sessionHandler) handleCollabSubsessionTaskOrTool(
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown sessions.subsession action %q", action))
 	}
-}
-
-func (h *sessionHandler) handleCollabSubsessionOfferPending(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in subsessions.SubsessionOfferPendingRequest) (subsessions.SubsessionOfferPendingResponse, error) {
-		in.SessionID = pickFirst(in.SessionID, req.SessionID)
-		if coord, ok := h.deps.CollabSubsessionOps.(*subsessions.DefaultCollabSubsessionCoordinator); ok && coord != nil {
-			return coord.OfferPending(c, in)
-		}
-		return (&subsessions.DefaultCollabSubsessionCoordinator{}).OfferPending(c, in)
-	})
-}
-
-func (h *sessionHandler) handleCollabSubsessionOfferResolved(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in subsessions.SubsessionOfferResolvedRequest) (subsessions.SubsessionOfferResolvedResponse, error) {
-		in.SessionID = pickFirst(in.SessionID, req.SessionID)
-		if coord, ok := h.deps.CollabSubsessionOps.(*subsessions.DefaultCollabSubsessionCoordinator); ok && coord != nil {
-			return coord.OfferResolved(c, in)
-		}
-		return (&subsessions.DefaultCollabSubsessionCoordinator{}).OfferResolved(c, in)
-	})
-}
-
-func (h *sessionHandler) subLaunch(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	var obj map[string]json.RawMessage
-	if err := capimpl.DecodePayload(req.Payload, &obj); err != nil {
-		return nil, err
-	}
-	trimmed := bytes.TrimSpace(req.Payload)
-	if len(trimmed) == 0 {
-		trimmed = []byte("{}")
-	}
-	cp := append(json.RawMessage(nil), trimmed...)
-	var launch struct {
-		Steward        string `json:"steward"`
-		PermissionMode string `json:"permissionMode"`
-		ApprovalScope  string `json:"approvalScope"`
-		PeerInbound    string `json:"peerInbound"`
-	}
-	if err := json.Unmarshal(cp, &launch); err != nil {
-		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid launch params")
-	}
-	pol, err := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, launch.PermissionMode, launch.ApprovalScope, launch.PeerInbound)
-	if err != nil {
-		return nil, err
-	}
-	cp = rewriteLaunchPolicyFields(cp, obj, pol)
-	if launch.Steward != "" {
-		if req.Caller.Manage != pluginapi.StewardManageSessions || !hasCapability(req.Caller, pluginapi.CapSessionManage) {
-			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "session stewardship requires session.manage and manage=sessions")
-		}
-		ctx = capgate.WithStewardPlugin(ctx, req.Caller.PluginID)
-	}
-	res, err := h.deps.SessionOps.LaunchSession(ctx, cp)
-	if err != nil {
-		return nil, capimpl.MapErr(ctx, err)
-	}
-	return sessMarshalLaunchResult(res)
-}
-
-func rewriteLaunchPolicyFields(raw json.RawMessage, obj map[string]json.RawMessage, pol subsessions.LaunchPolicy) json.RawMessage {
-	if obj == nil {
-		return raw
-	}
-	changed := false
-	hasPerm := false
-	hasScope := false
-	hasInbound := false
-	// Go json.Unmarshal 大小写不敏感，必须清除全部大小写变体键后再回写规范小写字段，防止绕过策略清洗与命名空间隔离。
-	for k := range obj {
-		if strings.EqualFold(k, "permissionMode") {
-			delete(obj, k)
-			hasPerm = true
-			changed = true
-			continue
-		}
-		if strings.EqualFold(k, "approvalScope") {
-			delete(obj, k)
-			hasScope = true
-			changed = true
-			continue
-		}
-		if strings.EqualFold(k, "peerInbound") {
-			delete(obj, k)
-			hasInbound = true
-			changed = true
-		}
-	}
-	if hasPerm && pol.PermissionMode != "" {
-		if encoded, err := json.Marshal(pol.PermissionMode); err == nil {
-			obj["permissionMode"] = encoded
-		}
-	}
-	if hasScope && pol.ApprovalScope != "" {
-		if encoded, err := json.Marshal(pol.ApprovalScope); err == nil {
-			obj["approvalScope"] = encoded
-		}
-	}
-	if hasInbound && pol.PeerInbound != "" {
-		if encoded, err := json.Marshal(pol.PeerInbound); err == nil {
-			obj["peerInbound"] = encoded
-		}
-	}
-	if !changed {
-		return raw
-	}
-	rebuilt, err := json.Marshal(obj)
-	if err != nil {
-		return raw
-	}
-	return rebuilt
-}
-
-func (h *sessionHandler) subStart(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	var in struct {
-		SessionID      *string `json:"sessionId,omitempty"`
-		Prompt         string  `json:"prompt"`
-		Text           string  `json:"text,omitempty"`
-		PermissionMode string  `json:"permissionMode,omitempty"`
-		ApprovalScope  string  `json:"approvalScope,omitempty"`
-		PeerInbound    string  `json:"peerInbound,omitempty"`
-	}
-	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
-		return nil, err
-	}
-	sid, err := resolveSessionID(in.SessionID, req.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	prompt, err := validateText(pickFirst(in.Prompt, in.Text), "subsession start")
-	if err != nil {
-		return nil, err
-	}
-	pol, err := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, in.PermissionMode, in.ApprovalScope, in.PeerInbound)
-	if err != nil {
-		return nil, err
-	}
-	if err := subsessions.ApplyLaunchPolicy(ctx, h.deps.Store, sid, pol); err != nil {
-		return nil, err
-	}
-	res, err := h.deps.SessionOps.StartSession(ctx, sid, prompt)
-	if err != nil {
-		return nil, capimpl.MapErr(ctx, err)
-	}
-	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "result": res})
-}
-
-func (h *sessionHandler) subWait(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	var in struct {
-		SessionID *string `json:"sessionId,omitempty"`
-		TimeoutMs *int64  `json:"timeoutMs,omitempty"`
-	}
-	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
-		return nil, err
-	}
-	sid, err := resolveSessionID(in.SessionID, req.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	timeout := sessDefaultWaitTimeout
-	if in.TimeoutMs != nil {
-		if *in.TimeoutMs <= 0 || *in.TimeoutMs > sessMaxWaitTimeoutMs {
-			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("timeoutMs must be in (0, %d]", sessMaxWaitTimeoutMs))
-		}
-		timeout = time.Duration(*in.TimeoutMs) * time.Millisecond
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	res, err := h.deps.SessionOps.WaitSession(waitCtx, sid, timeout)
-	if err != nil {
-		return nil, capimpl.MapErr(waitCtx, err)
-	}
-	return capimpl.MarshalJSON(map[string]any{"sessionId": sid, "result": res})
-}
-
-func (h *sessionHandler) subReport(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	sid, err := resolvePayloadSessionID(req.Payload, req.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	rep, err := h.deps.SessionOps.ReportSession(ctx, sid)
-	if err != nil {
-		return nil, capimpl.MapErr(ctx, err)
-	}
-	return capimpl.MarshalJSON(map[string]any{"sessionId": sid, "report": rep})
 }
 
 func (h *sessionHandler) writeCompact(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -524,31 +295,6 @@ func (h *sessionHandler) writeStop(ctx context.Context, req capgate.Request) (js
 	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid})
 }
 
-func sessMarshalLaunchResult(res any) (json.RawMessage, error) {
-	if res == nil {
-		return capimpl.MarshalJSON(map[string]any{"ok": true})
-	}
-	switch v := res.(type) {
-	case string:
-		return capimpl.MarshalJSON(map[string]any{"sessionId": v})
-	case session.Summary:
-		return capimpl.MarshalJSON(map[string]any{"sessionId": v.ID, "session": v})
-	case *session.Summary:
-		if v == nil {
-			return capimpl.MarshalJSON(map[string]any{"ok": true})
-		}
-		return capimpl.MarshalJSON(map[string]any{"sessionId": v.ID, "session": v})
-	}
-	raw, err := capimpl.MarshalJSON(res)
-	if err != nil {
-		return nil, err
-	}
-	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '{' {
-		return raw, nil
-	}
-	return capimpl.MarshalJSON(map[string]any{"result": res})
-}
-
 func hasCapability(caller capgate.CallerIdentity, capability pluginapi.Capability) bool {
 	for _, grant := range caller.Capabilities {
 		if grant.Name == capability {
@@ -561,22 +307,4 @@ func hasCapability(caller capgate.CallerIdentity, capability pluginapi.Capabilit
 // SessionStewardFromContext 暴露可信能力路由确认的单会话代管归属，供桌面适配器落盘。
 func SessionStewardFromContext(ctx context.Context) string {
 	return capgate.StewardPluginFromContext(ctx)
-}
-
-// ToolMetasToSubsessionTools 将宿主通用工具元数据列表转换为带读写/变更分类的 SubsessionToolInfo 列表。
-func ToolMetasToSubsessionTools(metas []ToolMetaSummary) []pluginapi.SubsessionToolInfo {
-	out := make([]pluginapi.SubsessionToolInfo, 0, len(metas))
-	for _, m := range metas {
-		mut := subsessions.IsWriteOrExecToolName(m.Name, m.Category) || strings.EqualFold(strings.TrimSpace(m.Kind), "edit")
-		ro := !mut && subsessions.IsKnownReadOnlyToolName(m.Name)
-		out = append(out, pluginapi.SubsessionToolInfo{
-			Name:     m.Name,
-			Source:   m.Kind,
-			PluginID: m.Plugin,
-			Category: m.Category,
-			ReadOnly: ro,
-			Mutating: mut,
-		})
-	}
-	return out
 }

@@ -1,0 +1,341 @@
+// controller.go 管理一张网页卡：出现即打开、被让位后退回静态画面、移到侧栏与放回、140ms 拖宽防抖及真手势上报。
+package webcards
+
+import (
+	"math"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/kit/webpage"
+	"plume/internal/infra/locales"
+)
+
+const (
+	resizeDebounce = 140 * time.Millisecond
+	defaultHeight  = 320
+
+	actionActivate = "activate"
+	actionMove     = "move_to_panel"
+	actionReturn   = "return"
+	actionReload   = "reload"
+	actionCopy     = "copy"
+)
+
+type widthRenderState struct {
+	effectiveW float32
+	debouncing bool
+}
+
+type cardController struct {
+	spec    CardSpec
+	host    Host
+	ctx     *ui.Context
+	cardKey string
+	snapID  string
+	snap    Snapshot
+
+	disposed    bool
+	viewportGen uint64
+	activated   bool // 本次挂载是否打开过网页；宿主收回后退回静态画面，不自动抢回，避免多块网页互相挤占
+	busyAction  string
+	failure     func() string // 最近一次动作没做成时给用户看的话
+
+	committedW       float32
+	pendingW         float32
+	widthTimerCancel func()
+
+	revSig    *ui.Signal[uint64]
+	widthSig  *ui.Signal[widthRenderState]
+	heightSig *ui.Signal[float32]
+	hoverSig  *ui.Signal[bool]
+}
+
+func newCardController(spec CardSpec, host Host, cardKey string, seed Snapshot) *cardController {
+	c := ui.Current()
+	initW := readWidthUntracked(spec, c)
+	return &cardController{
+		spec: spec, host: host, ctx: c, cardKey: cardKey, snapID: seed.ID, snap: seed,
+		committedW: initW, pendingW: initW,
+		revSig:    ui.NewSignal[uint64](0),
+		widthSig:  ui.NewSignal(widthRenderState{effectiveW: initW}),
+		heightSig: ui.NewSignal(cardHeight(seed.Height)),
+		hoverSig:  ui.NewSignal(false),
+	}
+}
+
+// cardHeight 取网页内容的高度；还不知道时先留出默认高度。
+func cardHeight(h int) float32 {
+	if h <= 0 {
+		return defaultHeight
+	}
+	return float32(h)
+}
+
+func (cc *cardController) bindLifecycle() {
+	var unsubLocal func()
+	if cc.host.WatchLocal != nil {
+		unsubLocal = cc.host.WatchLocal(cc.ctx, func() {
+			if !cc.disposed {
+				cc.refreshFromHost()
+			}
+		})
+	}
+	if cc.host.WatchTheme != nil {
+		cc.host.WatchTheme()
+	}
+	ui.OnCleanup(func() {
+		cc.disposed = true
+		cc.cancelWidthTimer()
+		if unsubLocal != nil {
+			unsubLocal()
+		}
+	})
+
+	if cc.spec.WidthReader != nil || cc.spec.Width <= 0 {
+		firstWidth := true
+		ui.Watch(cc.readWidth, func(nextW, _ float32) {
+			if firstWidth {
+				firstWidth = false
+				return
+			}
+			if !cc.disposed {
+				cc.onWidthChanged(nextW)
+			}
+		})
+	}
+
+	// 只看卡片是否可见；切走窗口不收起网页，回来时操作进度还在。
+	firstVis := true
+	ui.Watch(cc.readVisible, func(vis, _ bool) {
+		if firstVis {
+			firstVis = false
+			return
+		}
+		if cc.disposed {
+			return
+		}
+		cc.commitWidth(cc.peekWidth())
+		if vis {
+			cc.activateInPlace()
+		}
+		cc.bump()
+	})
+
+	// 构建期内直接写 Signal 会触发 OwnedWrites，首屏同步经 Post 延后执行。
+	cc.ctx.Post(func() {
+		if cc.disposed {
+			return
+		}
+		cc.syncMount()
+		cc.refreshFromHost()
+		cc.activateInPlace()
+	})
+}
+
+func (cc *cardController) bump() {
+	if !cc.disposed {
+		cc.revSig.Set(cc.revSig.Peek() + 1)
+	}
+}
+
+func (cc *cardController) readWidth() float32 {
+	if cc.spec.WidthReader != nil {
+		return cc.spec.WidthReader.Get()
+	}
+	if cc.spec.Width > 0 {
+		return cc.spec.Width
+	}
+	return cc.ctx.Size().Get().Width
+}
+
+func readWidthUntracked(spec CardSpec, c *ui.Context) float32 {
+	return ui.Untrack(func() float32 {
+		if spec.WidthReader != nil {
+			return spec.WidthReader.Get()
+		}
+		if spec.Width > 0 {
+			return spec.Width
+		}
+		return c.Size().Get().Width
+	})
+}
+
+func (cc *cardController) peekWidth() float32 { return readWidthUntracked(cc.spec, cc.ctx) }
+
+func (cc *cardController) readVisible() bool {
+	return (cc.spec.Shown == nil || cc.spec.Shown.Get()) && !cc.ctx.WindowHidden().Get()
+}
+
+func (cc *cardController) hasViewport() bool {
+	return cc.host.BuildViewport != nil && (cc.host.WebViewAvailable == nil || cc.host.WebViewAvailable())
+}
+
+// isLive 报告网页当前是否真的开着；同时打开的网页有上限，最久没看的会让位并退回静态画面。
+func (cc *cardController) isLive() bool {
+	return cc.activated && !cc.snap.InPanel && cc.hasViewport() && (cc.host.IsLive == nil || cc.host.IsLive(cc.snapID))
+}
+
+func (cc *cardController) refreshFromHost() {
+	wasInPanel := cc.snap.InPanel
+	if cc.host.GetSnapshot != nil {
+		if latest, ok := cc.host.GetSnapshot(cc.spec.SessionID, cc.snapID); ok {
+			if latest.Height <= 0 {
+				latest.Height = cc.snap.Height
+			}
+			cc.snap = latest
+		}
+	}
+	cc.heightSig.Set(cardHeight(cc.snap.Height))
+	if cc.host.IsHovered != nil {
+		cc.hoverSig.Set(cc.host.IsHovered(cc.snapID))
+	}
+	if wasInPanel != cc.snap.InPanel {
+		cc.onPlaceChanged()
+	}
+	cc.bump()
+}
+
+// onPlaceChanged 在网页进出侧栏时贴合当前列宽；放回对话后接着可用，不需要用户再点一下。
+func (cc *cardController) onPlaceChanged() {
+	cc.activated = false
+	cc.commitWidth(cc.peekWidth())
+	cc.activateInPlace()
+}
+
+func (cc *cardController) syncMount() {
+	if cc.host.SyncMount != nil {
+		cc.host.SyncMount(MountInfo{SurfaceKey: cc.cardKey, WindowID: strings.TrimSpace(cc.spec.WindowID), Popout: cc.spec.Popout})
+	}
+}
+
+func (cc *cardController) cancelWidthTimer() {
+	if cc.widthTimerCancel != nil {
+		cc.widthTimerCancel()
+		cc.widthTimerCancel = nil
+	}
+}
+
+func (cc *cardController) commitWidth(w float32) {
+	cc.cancelWidthTimer()
+	if w > 0 {
+		cc.committedW, cc.pendingW = w, w
+	}
+	cc.widthSig.Set(widthRenderState{effectiveW: cc.committedW})
+}
+
+// onWidthChanged 拖宽时先停在旧宽度，停手后再让网页重排一次；没打开网页时直接贴合。
+func (cc *cardController) onWidthChanged(nextW float32) {
+	if nextW <= 0 {
+		return
+	}
+	if !cc.isLive() || !ui.Untrack(cc.readVisible) || cc.committedW <= 0 || math.Abs(float64(nextW-cc.committedW)) < 1 {
+		cc.commitWidth(nextW)
+		return
+	}
+	cc.pendingW = nextW
+	cc.widthSig.Set(widthRenderState{effectiveW: cc.committedW, debouncing: true})
+	cc.cancelWidthTimer()
+	cc.widthTimerCancel = cc.ctx.After(resizeDebounce, func() {
+		if !cc.disposed {
+			cc.commitWidth(cc.pendingW)
+		}
+	})
+}
+
+// run 执行一个动作；同名动作没做完不重复发，卡片已经卸下时不再理会结果。
+func (cc *cardController) run(name string, act PageAction, finished func(ok bool)) {
+	if cc.disposed || act == nil || cc.busyAction == name {
+		finished(false)
+		return
+	}
+	cc.busyAction = name
+	cc.bump()
+	act(cc.spec.SessionID, cc.snapID, func(err error) {
+		if cc.disposed {
+			return
+		}
+		if cc.busyAction == name {
+			cc.busyAction = ""
+		}
+		cc.failure = nil
+		if err != nil {
+			cc.failure = failureText(name)
+		}
+		finished(err == nil)
+		cc.bump()
+	})
+}
+
+// activateInPlace 让正文中的网页直接可用，不需要用户先点一下；它不授予页面任何手势权限。
+func (cc *cardController) activateInPlace() {
+	if cc.snap.InPanel || !cc.hasViewport() || !ui.Untrack(cc.readVisible) || cc.isLive() {
+		return
+	}
+	cc.run(actionActivate, cc.host.Activate, func(ok bool) {
+		if ok {
+			cc.activated = true
+			cc.viewportGen++
+		}
+	})
+}
+
+func (cc *cardController) moveToPanel() {
+	cc.run(actionMove, cc.host.MoveToPanel, func(ok bool) {
+		if ok && !cc.snap.InPanel {
+			cc.snap.InPanel = true
+			cc.onPlaceChanged()
+		}
+	})
+}
+
+func (cc *cardController) returnToChat() {
+	cc.run(actionReturn, cc.host.ReturnToChat, func(ok bool) {
+		if ok && cc.snap.InPanel {
+			cc.snap.InPanel = false
+			cc.onPlaceChanged()
+		}
+	})
+}
+
+func (cc *cardController) reload() {
+	// 开着的网页原地重新加载，不换视口，画面不会闪；已经关掉的重新打开后视口自然出现。
+	cc.run(actionReload, cc.host.Reload, func(ok bool) { cc.activated = cc.activated || ok })
+}
+
+func failureText(name string) func() string {
+	if name == actionCopy {
+		return locales.PreviewWebCopyFailed
+	}
+	return locales.PreviewWebUnavailable
+}
+
+func (cc *cardController) copyPicture(done func(ok bool)) {
+	cc.run(actionCopy, cc.host.CopyPicture, done)
+}
+
+func (cc *cardController) recover() {
+	cc.failure = nil
+	cc.refreshFromHost()
+	if cc.isLive() {
+		cc.reload()
+		return
+	}
+	cc.activateInPlace()
+}
+
+// forgetHover 在网页收起后清掉它上报的悬停，否则操作按钮会一直停在那里。
+func (cc *cardController) forgetHover() {
+	cc.ctx.Post(func() {
+		if !cc.disposed {
+			cc.hoverSig.Set(false)
+		}
+	})
+}
+
+func (cc *cardController) observeLiveGesture(ev ui.InputEvent) {
+	if cc.host.MarkGesture != nil && webpage.IsRealGestureEvent(ev) {
+		cc.host.MarkGesture(cc.snapID)
+	}
+}

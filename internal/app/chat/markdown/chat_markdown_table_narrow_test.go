@@ -69,7 +69,7 @@ func TestMarkdownTableWrappedNineColumnsScrollsRealOverflow(t *testing.T) {
 			if x := ui.Untrack(rt.scroll.X); x < 30 || after.X >= before.X-20 {
 				t.Fatalf("折行真实溢出拖拽应移动内容：X=%.1f before=%+v after=%+v", x, before, after)
 			}
-			tt.Scroll(ui.Point{X: rect.X + 40, Y: rect.Y + 30}, 200, 0)
+			tt.Scroll(ui.Point{X: rect.X + 40, Y: rect.Y + 30}, 450, 0)
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 			last, ok := tt.Find(vals[ncols-1])

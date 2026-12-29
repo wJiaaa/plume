@@ -3,6 +3,7 @@ package frame
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -10,14 +11,19 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/panel/files"
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
 	"plume/internal/app/panel/terminal"
+	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/atoms/layout"
 )
@@ -198,6 +204,9 @@ func ensureLeafHosts(h *Host) {
 	if h == nil {
 		return
 	}
+	if h.Browser == nil {
+		h.Browser = &panelbrowser.Host{}
+	}
 	if h.Files == nil {
 		h.Files = &files.Host{}
 	}
@@ -210,19 +219,51 @@ func ensureLeafHosts(h *Host) {
 	if h.Preview == nil {
 		h.Preview = &preview.Host{}
 	}
+	if h.SideChat == nil {
+		h.SideChat = &panelsidechat.Host{}
+	}
+	if h.Subagents == nil {
+		h.Subagents = &panelsubagents.Host{}
+	}
 	if h.Terminal == nil {
 		h.Terminal = &terminal.Host{}
+	}
+	if h.WebPreview == nil {
+		h.WebPreview = &panelwebpreview.Host{}
 	}
 }
 
 func (c *Controller) registerBuiltinLeaves(a *state.App) {
+	c.leaves[state.PanelBrowser] = panelbrowser.NewLeaf(a, c.host.Browser)
 	c.leaves[state.PanelFiles] = files.NewLeaf(a, c.host.Files)
 	c.leaves[state.PanelGit] = git.NewLeaf(a, c.host.Git)
 	prevLeaf := preview.NewLeaf(a, c.host.Preview)
 	c.leaves[state.PanelPreview] = prevLeaf
 	c.leaves[state.PanelReview] = prevLeaf
+	c.leaves[state.PanelSideChat] = panelsidechat.NewLeaf(a, c.host.SideChat)
+	c.leaves[state.PanelSubagents] = panelsubagents.NewLeaf(a, c.host.Subagents)
 	c.leaves[state.PanelTerminal] = terminal.NewLeaf(a, c.host.Terminal)
 	c.leaves[state.PanelPlan] = plan.NewLeaf(a, c.host.Plan)
+	c.leaves[state.PanelWebPreview] = panelwebpreview.NewLeaf(a, c.host.WebPreview)
+}
+
+func (c *Controller) wireNativeCollabLeafHosts(h *Host) {
+	if sch := h.SideChat; sch != nil {
+		if sch.ForceClosePanelTab == nil {
+			sch.ForceClosePanelTab = func(tabID int) { c.Close(tabID, true) }
+		}
+		if sch.RequestClosePanelTab == nil {
+			sch.RequestClosePanelTab = func(tabID int) { c.Close(tabID, false) }
+		}
+		if sch.OnPersistNeeded == nil {
+			sch.OnPersistNeeded = c.persistForTabID
+		}
+	}
+	if sah := h.Subagents; sah != nil {
+		if sah.OnPersistNeeded == nil {
+			sah.OnPersistNeeded = c.persistForTabID
+		}
+	}
 }
 
 // RegisterLeaf 注册或替换指定面板种类的 statewf.LeafPanel 实现（传 nil 表示取消注册），便于扩展或测试注入替身。
@@ -453,4 +494,125 @@ func (c *Controller) VisibleTabIDsByKind(kind state.PanelTabKind) []int {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+func (c *Controller) allocateUniqueTabKey(
+	layout *scopeLayout,
+	kindStr, explicitKey string,
+	blob json.RawMessage,
+) string {
+	used := map[string]struct{}{}
+	if layout != nil {
+		for _, ref := range layout.Tabs {
+			if ref.Key != "" {
+				used[ref.Key] = struct{}{}
+			}
+		}
+		for _, def := range layout.DeferredTabs {
+			if def.Key != "" {
+				used[def.Key] = struct{}{}
+			}
+		}
+	}
+	for _, dt := range c.detached {
+		if dt != nil && dt.Ref.Key != "" {
+			used[dt.Ref.Key] = struct{}{}
+		}
+	}
+	return allocateKeyWithUsed(kindStr, explicitKey, blob, used)
+}
+
+func allocateKeyWithUsed(kindStr, explicitKey string, blob json.RawMessage, used map[string]struct{}) string {
+	if explicitKey != "" {
+		if _, exists := used[explicitKey]; !exists {
+			return explicitKey
+		}
+	}
+	switch kindStr {
+	case string(state.PanelTerminal):
+		for n := 1; ; n++ {
+			cand := fmt.Sprintf("terminal:%d", n)
+			if _, exists := used[cand]; !exists {
+				return cand
+			}
+		}
+	case string(state.PanelPreview):
+		if fp := extractPreviewBlobPath(blob); fp != "" {
+			base := "preview:" + fp
+			if _, exists := used[base]; !exists {
+				return base
+			}
+			for n := 2; ; n++ {
+				cand := fmt.Sprintf("%s#%d", base, n)
+				if _, exists := used[cand]; !exists {
+					return cand
+				}
+			}
+		}
+		for n := 1; ; n++ {
+			cand := fmt.Sprintf("preview:%d", n)
+			if _, exists := used[cand]; !exists {
+				return cand
+			}
+		}
+	default:
+		base := kindStr
+		if base == "" {
+			base = "tab"
+		}
+		if _, exists := used[base]; !exists {
+			return base
+		}
+		for n := 2; ; n++ {
+			cand := fmt.Sprintf("%s:%d", base, n)
+			if _, exists := used[cand]; !exists {
+				return cand
+			}
+		}
+	}
+}
+
+func extractPreviewBlobPath(blob json.RawMessage) string {
+	if len(blob) == 0 {
+		return ""
+	}
+	var payload struct {
+		FilePath string `json:"filePath"`
+	}
+	if err := stateprefs.DecodePanelRestoreBlob(blob, &payload); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(payload.FilePath)
+}
+
+// RebindTabKey 将指定停靠或弹出标签的稳定 Key 原地更新为 newKey（若不与同作用域已有标签冲突），
+// 供空侧聊标签首次绑定 sideSessionId 后复用既有 ref.ID 而不再克隆重复标签。
+func (c *Controller) RebindTabKey(tabID int, newKey string) bool {
+	trimmed := strings.TrimSpace(newKey)
+	if c == nil || tabID <= 0 || trimmed == "" {
+		return false
+	}
+	if sid, layout, idx := c.findDockedTab(tabID); layout != nil && idx >= 0 {
+		for i, ref := range layout.Tabs {
+			if i != idx && ref.Key == trimmed {
+				return false
+			}
+		}
+		if layout.Tabs[idx].Key == trimmed {
+			return true
+		}
+		layout.Tabs[idx].Key = trimmed
+		c.PersistScope(sid)
+		return true
+	}
+	if dt := c.detached[tabID]; dt != nil {
+		for id, other := range c.detached {
+			if id != tabID && other != nil && other.Ref.Key == trimmed {
+				return false
+			}
+		}
+		dt.Ref.Key = trimmed
+		return true
+	}
+	return false
 }

@@ -1,4 +1,4 @@
-// extensions_hub_modals.go 定义扩展中心的技能遮蔽对比、技能编辑/删除确认、连接器工具展开/OAuth 进行中
+// extensions_hub_modals.go 定义扩展中心的技能遮蔽对比、技能编辑/删除确认、连接器工具与审批弹窗/OAuth 进行中
 // 以及插件配置段预留提取方法。
 package extensions
 
@@ -87,13 +87,26 @@ func (s *HubState) HubScrollState() *ui.ScrollState {
 	return ensureScroll(&s.HubScroll)
 }
 
-// ToggleServerToolsExpanded 切换指定 MCP 服务器卡片下方的单工具审批列表展开状态。
-func (s *HubState) ToggleServerToolsExpanded(serverID string) {
-	if s == nil || strings.TrimSpace(serverID) == "" {
+// OpenToolsModal 打开指定 MCP 连接器的「工具与审批」模态弹窗。
+func (s *HubState) OpenToolsModal(serverID string) {
+	if s == nil {
+		return
+	}
+	id := strings.TrimSpace(serverID)
+	if id == "" {
 		return
 	}
 	s.EnsureInit()
-	s.ExpandedServerTools[serverID] = !s.ExpandedServerTools[serverID]
+	s.SelectedServerID = id
+	s.ToolsModalServerID = id
+}
+
+// CloseToolsModal 关闭当前打开的连接器「工具与审批」模态弹窗。
+func (s *HubState) CloseToolsModal() {
+	if s == nil {
+		return
+	}
+	s.ToolsModalServerID = ""
 }
 
 // SetOAuthInFlight 标记指定远程 MCP 服务器是否正在进行 OAuth 2.0 授权登录。

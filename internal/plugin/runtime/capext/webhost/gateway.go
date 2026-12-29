@@ -96,8 +96,6 @@ type WebHost interface {
 	BrowserTabs(ctx context.Context, lease WebLease, req pluginapi.WebBrowserTabsRequest) (pluginapi.WebBrowserTabsResponse, error)
 	BrowserViewport(ctx context.Context, lease WebLease, req pluginapi.WebBrowserViewportRequest) (pluginapi.BrowserTabView, error)
 	BrowserScreenshot(ctx context.Context, lease WebLease, req pluginapi.WebBrowserScreenshotRequest) (pluginapi.WebBrowserScreenshotResponse, error)
-	BrowserSettings(ctx context.Context, lease WebLease, req pluginapi.WebBrowserSettingsRequest) (pluginapi.WebBrowserSettingsResponse, error)
-	BrowserLinkRoute(ctx context.Context, lease WebLease, req pluginapi.WebBrowserLinkRouteRequest) (pluginapi.WebBrowserLinkRouteResponse, error)
 
 	RevokeLease(lease WebLease)
 	IsLeaseRevoked(lease WebLease) bool
@@ -296,12 +294,6 @@ func (h *webCapHandler) handleBrowser(ctx context.Context, req capgate.Request) 
 		return runWebStatefulResp(ctx, h, lease, req.Payload, nil, func(in pluginapi.WebBrowserScreenshotRequest) (pluginapi.WebBrowserScreenshotResponse, error) {
 			return h.svc.BrowserScreenshot(ctx, lease, in)
 		})
-	case pluginapi.WebBrowserActionSettings:
-		return h.handleBrowserSettings(ctx, lease, req.Payload)
-	case pluginapi.WebBrowserActionLinkRoute:
-		return runWebStatefulResp(ctx, h, lease, req.Payload, nil, func(in pluginapi.WebBrowserLinkRouteRequest) (pluginapi.WebBrowserLinkRouteResponse, error) {
-			return h.svc.BrowserLinkRoute(ctx, lease, in)
-		})
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported web.browser action %q", req.Action))
 	}
@@ -322,23 +314,6 @@ func (h *webCapHandler) handleBrowserTabs(ctx context.Context, lease WebLease, r
 			return marshalValidatedWeb(resp)
 		}
 		if in.Op == "new" || in.Op == "switch" {
-			return h.runStateful(lease, exec)
-		}
-		return exec()
-	})
-}
-
-func (h *webCapHandler) handleBrowserSettings(ctx context.Context, lease WebLease, raw json.RawMessage) (json.RawMessage, error) {
-	return withWebReq(raw, nil, func(in pluginapi.WebBrowserSettingsRequest) (json.RawMessage, error) {
-		exec := func() (json.RawMessage, error) {
-			resp, err := h.svc.BrowserSettings(ctx, lease, in)
-			if err != nil {
-				return nil, h.mapErr(ctx, err)
-			}
-			normalizeBrowserSettingsResp(&resp)
-			return marshalValidatedWeb(resp)
-		}
-		if in.Op != "get" && in.Op != "list_profiles" {
 			return h.runStateful(lease, exec)
 		}
 		return exec()
@@ -463,12 +438,6 @@ func normalizeBrowserActResp(out *pluginapi.WebBrowserActResponse) {
 	}
 	if out.Page != nil {
 		normalizeBrowserOpenResp(out.Page)
-	}
-}
-
-func normalizeBrowserSettingsResp(out *pluginapi.WebBrowserSettingsResponse) {
-	if out.Settings.ChromeProfiles == nil {
-		out.Settings.ChromeProfiles = []pluginapi.BrowserChromeProfileView{}
 	}
 }
 

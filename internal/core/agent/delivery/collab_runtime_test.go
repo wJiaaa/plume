@@ -1,4 +1,4 @@
-// collab_runtime_test.go 验证 CauseTracker、LetterLedger、SpawnedReportTracker、ChildTaskTracker 与 CollabHub 的核心不变量与并发安全。
+// collab_runtime_test.go 验证 CauseTracker、LetterLedger、SpawnedReportTracker、TaskLedger 与 CollabHub 的核心不变量与并发安全。
 package delivery
 
 import (
@@ -281,44 +281,58 @@ func TestSpawnedReportsFormattingWakeRulesAndApprovalProbeSiblings(t *testing.T)
 	}
 }
 
-func TestChildTaskTrackerLifecycleAndParentStop(t *testing.T) {
-	tr := NewChildTaskTracker()
-	tr.Enqueue(ChildTask{ID: "t1", ParentID: "p1", ChildID: "c1", Title: "写测试"})
-	tr.Enqueue(ChildTask{ID: "t2", ParentID: "p1", ChildID: "c2", Title: "跑编译"})
-	tr.Enqueue(ChildTask{ID: "t3", ParentID: "p1", ChildID: "c3", Title: "已完结"})
-	tr.Enqueue(ChildTask{ID: "t4", ParentID: "p2", ChildID: "c4", Title: "他父任务"})
+func TestManagedChildrenLifecycleAndParentStop(t *testing.T) {
+	coord := NewCoordinator(CoordinatorOptions{})
+	t.Cleanup(coord.Close)
+	tr := coord.Tasks()
+	first := TaskRecord{ID: "t1", ParentSessionID: "p1", ChildSessionID: "c1", Description: "写测试"}
+	third := TaskRecord{ID: "t3", ParentSessionID: "p1", ChildSessionID: "c3", Description: "已完结"}
+	upsertTask(t, tr, first)
+	upsertTask(t, tr, TaskRecord{ID: "t2", ParentSessionID: "p1", ChildSessionID: "c2", Description: "跑编译"})
+	upsertTask(t, tr, third)
+	upsertTask(t, tr, TaskRecord{ID: "t4", ParentSessionID: "p2", ChildSessionID: "c4", Description: "他父任务"})
 
-	if _, ok := tr.MarkRunning("t1"); !ok {
+	first.State = TaskRunning
+	upsertTask(t, tr, first)
+	if got, ok := tr.Get(first.ID); !ok || got.State != TaskRunning {
 		t.Fatal("t1 应成功切为 running")
 	}
-	if _, ok := tr.Complete("t3"); !ok {
+	third.State = TaskDone
+	upsertTask(t, tr, third)
+	if got, ok := tr.Get(third.ID); !ok || got.State != TaskDone {
 		t.Fatal("t3 应成功完成")
 	}
 	if cnt, sum := tr.PendingSummary("p1"); cnt != 2 || !strings.Contains(sum, "写测试") {
 		t.Fatalf("PendingSummary 应返回 2 个在途任务：cnt=%d sum=%q", cnt, sum)
 	}
 
-	cancelled := tr.CancelByParentStop("p1")
+	cancelled := coord.OnSessionStopped("p1")
 	if len(cancelled) != 2 {
-		t.Fatalf("CancelByParentStop 应取消 p1 下 2 条未终结任务，got=%d", len(cancelled))
+		t.Fatalf("OnSessionStopped 应取消 p1 下 2 条未终结任务，got=%d", len(cancelled))
 	}
-	if got, _ := tr.Get("t1"); got.Status != ChildTaskCancelled || got.CancelledBy != "parent_stop" {
-		t.Fatalf("t1 应标记为 parent_stop 取消：%+v", got)
+	if got, _ := tr.Get("t1"); got.State != TaskStopped || got.StopReason != TaskStopParentStopped {
+		t.Fatalf("t1 应标记为 parent_stopped 取消：%+v", got)
 	}
-	if _, ok := tr.MarkRunning("t1"); ok {
-		t.Fatal("已取消任务不得被 MarkRunning 复活")
+	if err := tr.UpsertMemory(first); err == nil {
+		t.Fatal("迟到的流式更新不得复活已取消任务")
 	}
-	if got, _ := tr.Get("t3"); got.Status != ChildTaskDone {
+	if err := tr.Upsert(first); err == nil {
+		t.Fatal("迟到的运行态更新不得复活已取消任务")
+	}
+	if got, ok := tr.Get(first.ID); !ok || got.State != TaskStopped {
+		t.Fatalf("迟到更新破坏了取消记录：%+v", got)
+	}
+	if got, _ := tr.Get("t3"); got.State != TaskDone {
 		t.Fatalf("已完成的 t3 不得被覆写为取消：%+v", got)
 	}
-	if got, _ := tr.Get("t4"); got.Status != ChildTaskQueued {
+	if got, _ := tr.Get("t4"); got.State != TaskQueued {
 		t.Fatalf("其他父会话任务 t4 不得受影响：%+v", got)
 	}
-	if len(tr.ListForChild("c1")) != 1 || len(tr.ListForParent("p1")) != 3 {
-		t.Fatal("ListForChild / ListForParent 返回数量异常")
+	if got, ok := tr.FindBySession("c1"); !ok || got.ID != first.ID || len(tr.ListForParent("p1")) != 3 {
+		t.Fatal("FindBySession / ListForParent 返回数量异常")
 	}
 
-	tr.ForgetSession("p1")
+	coord.ForgetSession("p1", "")
 	if len(tr.ListForParent("p1")) != 0 || len(tr.ListForParent("p2")) != 1 {
 		t.Fatal("ForgetSession 应仅清理 p1 关联任务")
 	}
@@ -483,7 +497,7 @@ func TestCollabRuntimeConcurrentSafety(t *testing.T) {
 	clk := newFakeClock(time.Date(2026, 12, 5, 14, 0, 0, 0, time.UTC))
 	ledger := NewLetterLedger()
 	causes := NewCauseTracker()
-	tasks := NewChildTaskTracker()
+	tasks := NewTaskLedger()
 	reports := NewSpawnedReportTracker()
 	reports.SetClock(clk.Now)
 	reports.SetAfterFunc(clk.AfterFunc)
@@ -510,9 +524,12 @@ func TestCollabRuntimeConcurrentSafety(t *testing.T) {
 				_, _ = causes.CurrentSnapshot(sid)
 
 				tid := fmt.Sprintf("task-%d-%d", id, i)
-				tasks.Enqueue(ChildTask{ID: tid, ParentID: sid, ChildID: "c", Title: "work"})
-				tasks.MarkRunning(tid)
-				tasks.Complete(tid)
+				for _, state := range []TaskState{TaskQueued, TaskRunning, TaskDone} {
+					rec := TaskRecord{ID: tid, ParentSessionID: sid, ChildSessionID: "c", Description: "work", State: state}
+					if err := tasks.Upsert(rec); err != nil {
+						t.Error(err)
+					}
+				}
 
 				lid := fmt.Sprintf("ltr-%d-%d", id, i)
 				ltr := PeerLetter{ID: lid, FromSessionID: "other", FromMode: "auto", ToSessionID: sid, Text: "hello"}

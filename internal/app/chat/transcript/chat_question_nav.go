@@ -3,6 +3,7 @@ package transcript
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -569,6 +570,40 @@ func backToBottomButton(key string, pal ui.Reader[theme.Palette], readMsgs func(
 				ui.Box().Style(s.Position(s.Absolute), s.Top(5), s.Right(5), s.Width(6), s.Height(6), s.Radius(3), s.Background(palAccent(pal))).IgnoreInput(true)
 			})
 		},
+	})
+}
+
+// BuildBackToBottom 给插件原生视图的消息流渲染与主对话同款的「回到底部」浮钮：贴在父节点底部居中，
+// 离底超过主对话同样的距离才出现；点按后用主对话同样的滑行回到底部（减少动效时直接到底），再调用 onReturn。
+func BuildBackToBottom(a *state.App, key string, scroll *ui.ScrollState, unread func() bool, onReturn func()) {
+	if scroll == nil {
+		return
+	}
+	if unread == nil {
+		unread = func() bool { return false }
+	}
+	c := ui.Current()
+	readMsgs := func() locales.Messages {
+		if c != nil {
+			return locales.In(c.Locale())
+		}
+		return locales.In("")
+	}
+	away := func() bool { return scroll.MaxY()-scroll.Y() > backToLatestThreshold }
+	goBottom := func() {
+		if a != nil && a.ReduceMotion() {
+			scroll.ScrollTo(0, math.MaxFloat32)
+		} else {
+			scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: anim.ReturnGlideDuration, Ease: ui.EaseOut})
+		}
+		if onReturn != nil {
+			onReturn()
+		}
+	}
+	ui.Row().Key(key+"-wrap").Style(
+		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(theme.Space12), s.Height(32), s.Justify(s.Center), s.ZIndex(30),
+	).PassThrough(true).Children(func() {
+		ui.Show(away, func() { backToBottomButton(key, theme.Reader(), readMsgs, unread, goBottom) })
 	})
 }
 

@@ -9,6 +9,7 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	railmeters "plume/internal/app/sidebar/rail/meters"
+	"plume/internal/app/sidebar/rail/sessioncards"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -60,6 +61,9 @@ type Host struct {
 	Worktree *wt.Coordinator
 
 	PluginSlotsHost
+
+	// SessionCardDecoration 在行的响应式作用域中读取原生状态，外部 session_mark 独立求值。
+	SessionCardDecoration func(sessionID string, showTimer, clearDoneOnView bool) sessioncards.Decoration
 
 	HasModalBackdropOpen          func() bool
 	IsSessionHighlightedInSidebar func(sessionID string) bool

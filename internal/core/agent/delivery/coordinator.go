@@ -1,5 +1,4 @@
-// coordinator.go 将多会话协作所需的唤醒中枢、轮次来源、来信账本、派生汇报、子任务追踪与统一任务中心账本收敛为高内聚协调器。
-// 核心入口：Coordinator（NewCoordinator、Hub/Causes/Ledger/SpawnedReports/ChildTasks/Tasks、SetStore、SetApprovalProbe、BeginTurn、FinishTurn、PromoteHumanSteer、OnSessionTruncated/Stopped/Archived/Deleted、ForgetSession、Close）。
+// coordinator.go 编排协作唤醒、轮次来源、来信回执、派生汇报与任务账本的会话生命周期。
 package delivery
 
 import (
@@ -14,7 +13,7 @@ import (
 )
 
 // CoordinatorOptions 配置协作协调器的唤醒中枢选项、可选持久化任务账本、会话存储、审批探针与统一时钟。
-// 若 Clock 非空，将自动同步注入给未单独指定时钟的 CollabHub、LetterLedger、SpawnedReportTracker、ChildTaskTracker 与 TaskLedger；
+// 若 Clock 非空，将自动同步注入给未单独指定时钟的 CollabHub、LetterLedger、SpawnedReportTracker 与 TaskLedger；
 // 若 Hub.AfterFunc 非空，也将同步注入给 SpawnedReportTracker；
 // 若 Hub.Ledger / Tasks 非空则复用外部实例，否则内部新建。
 type CoordinatorOptions struct {
@@ -25,12 +24,12 @@ type CoordinatorOptions struct {
 	Clock         func() time.Time
 }
 
-// Coordinator 是 L1 协作投递层的高内聚编排门面，统一持有并协调六个线程安全协作子组件：
+// Coordinator 是 L1 协作投递层的高内聚编排门面，统一持有并协调五个线程安全协作子组件：
 // CollabHub（聚批唤醒与三段式边界投递）、CauseTracker（轮次防提权因果与已读集合）、LetterLedger（互通来信回执账本）、
-// SpawnedReportTracker（派生汇报 CarryWake 与兄弟聚批）、ChildTaskTracker（父子任务生命周期）及 TaskLedger（宿主统一任务中心账本）。
+// SpawnedReportTracker（派生汇报 CarryWake 与兄弟聚批）及 TaskLedger（宿主统一任务中心账本）。
 //
 // 并发契约：
-//   - 六个子组件指针在 NewCoordinator 构造期一次性落定且永不变更，读取子组件句柄无锁并发安全；
+//   - 五个子组件指针在 NewCoordinator 构造期一次性落定且永不变更，读取子组件句柄无锁并发安全；
 //   - 各子组件内部各自维护互斥锁，Coordinator 自身不额外叠加外层大锁，杜绝跨组件回调重入导致的 ABBA 死锁；
 //   - 关停状态由 closeOnce 与 atomic.Bool 共同保护，Close 幂等且可由任意协程安全并发调用；
 //   - 跨包边界：Coordinator 直接通过 PendingSummary 满足 guard.PendingWaiters 契约，不反向依赖 core/agent/guard。
@@ -39,7 +38,6 @@ type Coordinator struct {
 	causes         *CauseTracker
 	ledger         *LetterLedger
 	spawnedReports *SpawnedReportTracker
-	childTasks     *ChildTaskTracker
 	tasks          *TaskLedger
 	clock          func() time.Time
 	store          atomic.Pointer[session.Store]
@@ -59,7 +57,6 @@ func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 		causes = NewCauseTracker()
 	}
 	spawnedReports := NewSpawnedReportTracker()
-	childTasks := NewChildTaskTracker()
 	tasks := opts.Tasks
 	if tasks == nil {
 		tasks = NewTaskLedger()
@@ -72,7 +69,6 @@ func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 	if opts.Clock != nil {
 		ledger.SetClock(opts.Clock)
 		spawnedReports.SetClock(opts.Clock)
-		childTasks.SetClock(opts.Clock)
 		tasks.SetClock(opts.Clock)
 		if opts.Hub.Clock == nil {
 			opts.Hub.Clock = opts.Clock
@@ -96,7 +92,6 @@ func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 		causes:         causes,
 		ledger:         ledger,
 		spawnedReports: spawnedReports,
-		childTasks:     childTasks,
 		tasks:          tasks,
 		clock:          clock,
 	}
@@ -161,14 +156,6 @@ func (c *Coordinator) SpawnedReports() *SpawnedReportTracker {
 	return c.spawnedReports
 }
 
-// ChildTasks 返回父子协作任务追踪器句柄；协调器为 nil 时返回 nil。
-func (c *Coordinator) ChildTasks() *ChildTaskTracker {
-	if c == nil {
-		return nil
-	}
-	return c.childTasks
-}
-
 // Tasks 返回宿主统一任务中心账本句柄；协调器为 nil 时返回 nil。
 func (c *Coordinator) Tasks() *TaskLedger {
 	if c == nil {
@@ -177,60 +164,30 @@ func (c *Coordinator) Tasks() *TaskLedger {
 	return c.tasks
 }
 
-// PendingSummary 统计父会话当前仍在排队或运行中的托管子任务数量与简要标题列表（按任务 ID 去重，排除外部引擎原生子任务），
-// 直接实现 guard.PendingWaiters 契约而无需引入对 core/agent/guard 的依赖。
+// PendingSummary 为等待守护提供托管子任务摘要，原生任务由外部引擎自行等待。
 func (c *Coordinator) PendingSummary(parentID string) (int, string) {
-	pid := strings.TrimSpace(parentID)
-	if c == nil || pid == "" {
-		return 0, ""
-	}
-	seen := make(map[string]bool)
+	return c.Tasks().PendingSummary(parentID)
+}
+
+// PendingSummary 按登记顺序统计活跃托管任务，最多列出三个标题。
+func (l *TaskLedger) PendingSummary(parentID string) (int, string) {
 	var labels []string
 	count := 0
-
-	if c.childTasks != nil {
-		for _, task := range c.childTasks.ListForParent(pid) {
-			if task.Status.IsTerminal() {
-				continue
-			}
-			seen[task.ID] = true
-			count++
-			if len(labels) < 3 {
-				labels = append(labels, cmp.Or(strings.TrimSpace(task.Title), task.ID))
-			}
+	for _, task := range l.ListForParent(parentID) {
+		if !task.State.IsActive() || task.IsProviderNative() {
+			continue
 		}
-	}
-	if c.tasks != nil {
-		for _, task := range c.tasks.ListForParent(pid) {
-			if !task.State.IsActive() || task.IsProviderNative() || seen[task.ID] {
-				continue
-			}
-			seen[task.ID] = true
-			count++
-			if len(labels) < 3 {
-				labels = append(labels, formatPendingTaskLabel(task))
-			}
+		count++
+		if len(labels) < 3 {
+			labels = append(labels, formatPendingTaskLabel(task))
 		}
-	}
-	if count == 0 {
-		return 0, ""
 	}
 	return count, strings.Join(labels, ", ")
 }
 
-// ActiveParentIDs 一次性返回存在活跃托管子任务的全部父会话 ID 集合（含本地 ChildTasks 与非原生 TaskLedger）。
+// ActiveParentIDs 返回存在活跃托管子任务的全部父会话 ID。
 func (c *Coordinator) ActiveParentIDs() map[string]struct{} {
-	if c == nil {
-		return nil
-	}
-	parents := c.childTasks.ActiveParentIDs()
-	for pid := range c.tasks.ActiveManagedParentIDs() {
-		if parents == nil {
-			parents = make(map[string]struct{})
-		}
-		parents[pid] = struct{}{}
-	}
-	return parents
+	return c.Tasks().ActiveManagedParentIDs()
 }
 
 func formatPendingTaskLabel(task TaskRecord) string {
@@ -274,7 +231,7 @@ func (c *Coordinator) BeginTurn(sessionID, turnID string, cause TurnCause) TurnC
 		cause = c.causes.Begin(sid, tid, cause)
 	}
 	if cause.By == CauseHuman && c.hub != nil {
-		c.hub.SetStopped(sid, false)
+		c.resumeAfterHumanInput(sid)
 	}
 	return cause
 }
@@ -289,8 +246,53 @@ func (c *Coordinator) PromoteHumanSteer(sessionID string) {
 		c.causes.PromoteHuman(sid)
 	}
 	if c.hub != nil {
-		c.hub.SetStopped(sid, false)
+		c.resumeAfterHumanInput(sid)
 	}
+}
+
+// 队列项没有跨会话链令牌，真实人类输入开启新链时同步重置该会话的缺省额度。
+func (c *Coordinator) resumeAfterHumanInput(sid string) {
+	h := c.hub
+	h.SetStopped(sid, false)
+	h.mu.Lock()
+	if quota := h.chainWakes[batchWakeChain(sid, nil)]; quota != nil {
+		quota.count = 0
+		clear(quota.notified)
+	}
+	h.mu.Unlock()
+}
+
+// TryQueueWake 为非人类队首预占一次自动唤醒额度，锁外启动，拒启时归还额度。
+func (c *Coordinator) TryQueueWake(sessionID string, start func() bool) bool {
+	h := c.Hub()
+	if h == nil || start == nil {
+		return false
+	}
+	key := batchWakeChain(sessionID, nil)
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return false
+	}
+	if h.chainCountLocked(key) >= AutoWakeLimit {
+		notify := h.markChainNotifiedLocked(key, sessionID)
+		onLimit := h.opts.OnAutoWakeLimitHit
+		h.mu.Unlock()
+		if notify && onLimit != nil {
+			onLimit(sessionID)
+		}
+		return false
+	}
+	h.incChainCountLocked(key)
+	h.mu.Unlock()
+
+	if start() {
+		return true
+	}
+	h.mu.Lock()
+	h.decChainCountLocked(key)
+	h.mu.Unlock()
+	return false
 }
 
 // ApproveLetter 人工放行一封处于 LetterAwaiting 状态的跨会话来信（Trusted=true）并送入 CollabHub 调度。
@@ -330,23 +332,13 @@ func (c *Coordinator) RejudgeAwaiting(sessionID string, policy InboundPolicy, to
 	return promoted
 }
 
-// OnSessionTruncated 在父会话撤回或编辑截断时，级联取消 TaskLedger 与 ChildTaskTracker 下全部活跃任务。
+// OnSessionTruncated 在父会话撤回或编辑截断时级联取消全部活跃任务，包括原生任务。
 func (c *Coordinator) OnSessionTruncated(sessionID string) []TaskRecord {
-	sid := strings.TrimSpace(sessionID)
-	if c == nil || sid == "" {
-		return nil
-	}
-	if c.childTasks != nil {
-		c.childTasks.CancelForParent(sid, TaskStopParentTruncated)
-	}
-	if c.tasks != nil {
-		return c.tasks.OnSessionTruncated(sid)
-	}
-	return nil
+	return c.Tasks().OnSessionTruncated(sessionID)
 }
 
 // OnSessionStopped 在会话被用户停止时同步通知协作中枢保留来信/丢弃普通回报，并级联取消该父会话下全部活跃任务。
-func (c *Coordinator) OnSessionStopped(sessionID string) []ChildTask {
+func (c *Coordinator) OnSessionStopped(sessionID string) []TaskRecord {
 	sid := strings.TrimSpace(sessionID)
 	if c == nil || sid == "" {
 		return nil
@@ -354,16 +346,10 @@ func (c *Coordinator) OnSessionStopped(sessionID string) []ChildTask {
 	if c.hub != nil {
 		c.hub.SetStopped(sid, true)
 	}
-	if c.tasks != nil {
-		c.tasks.OnSessionStopped(sid)
-	}
-	if c.childTasks != nil {
-		return c.childTasks.CancelByParentStop(sid)
-	}
-	return nil
+	return c.Tasks().OnSessionStopped(sid)
 }
 
-// OnSessionArchived 在会话归档时结清协作中枢在途投递与来信账本中发往该会话的未读来信。
+// OnSessionArchived 停止活跃任务并结清在途投递和未读来信，保留任务历史。
 func (c *Coordinator) OnSessionArchived(sessionID string) []LetterReceipt {
 	sid := strings.TrimSpace(sessionID)
 	if c == nil || sid == "" {
@@ -372,18 +358,19 @@ func (c *Coordinator) OnSessionArchived(sessionID string) []LetterReceipt {
 	if c.hub != nil {
 		c.hub.CancelSession(sid, CancelClosed)
 	}
+	c.Tasks().OnSessionStopped(sid)
 	if c.ledger != nil {
 		return c.ledger.CloseForSession(sid, "session_archived")
 	}
 	return nil
 }
 
-// OnSessionDeleted 在会话永久删除时原子级顺序清理全部六个协作组件中的会话状态。
+// OnSessionDeleted 在会话永久删除时原子级顺序清理全部五个协作组件中的会话状态。
 func (c *Coordinator) OnSessionDeleted(sessionID string) []LetterReceipt {
 	return c.ForgetSession(sessionID, "session_deleted")
 }
 
-// ForgetSession 释放指定会话在全部六个协作组件中的状态并结清发往该会话的未读来信。
+// ForgetSession 释放指定会话在全部五个协作组件中的状态并结清发往该会话的未读来信。
 // reason 为空时默认使用 "session_closed"。
 func (c *Coordinator) ForgetSession(sessionID, reason string) []LetterReceipt {
 	sid := strings.TrimSpace(sessionID)
@@ -400,12 +387,7 @@ func (c *Coordinator) ForgetSession(sessionID, reason string) []LetterReceipt {
 	if c.ledger != nil {
 		closed = c.ledger.CloseForSession(sid, reason)
 	}
-	if c.tasks != nil {
-		c.tasks.OnSessionDeleted(sid)
-	}
-	if c.childTasks != nil {
-		c.childTasks.ForgetSession(sid)
-	}
+	c.Tasks().OnSessionDeleted(sid)
 	if c.causes != nil {
 		c.causes.Clear(sid)
 	}

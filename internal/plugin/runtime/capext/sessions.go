@@ -62,7 +62,6 @@ func registerSessionHandlers(r *capimpl.Router, deps Deps) {
 	registerAudited(r, deps, pluginapi.CapBgJobsTrack, h.handleBgJobsTrack)
 	registerAudited(r, deps, pluginapi.CapWakeupsSchedule, h.handleWakeupsSchedule)
 	registerAudited(r, deps, pluginapi.CapDeliverySend, h.handleDeliverySend)
-	registerAudited(r, deps, pluginapi.CapParentEnqueue, h.handleParentEnqueue)
 	registerAudited(r, deps, pluginapi.CapToolsList, h.handleToolsList)
 }
 

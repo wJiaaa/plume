@@ -129,7 +129,7 @@ func collectAllExpandedCommands(cmd string) ([]string, bool) {
 }
 
 // assessBypassSelfProtection 判定命令是否命中完全访问（bypass）下唯一不豁免的自保护红线：
-// 1. 写入、删除、重命名或非只读触及任意 .plume/config.json（先于 ScratchDirs 校验真实路径）；
+// 1. 写入、删除、重命名或非只读触及任意 .plume/config.json 或 .plume/skills/*（先于 ScratchDirs 校验真实路径）；
 // 2. 写入或非只读触及非 ScratchDirs 的 Plume DataDir（纯只读命令与安全拷贝、托管媒体只读拷出不触发）。
 func assessBypassSelfProtection(cmd string, scope workspace.Scope, homeDir string) CommandRisk {
 	if CommandWritesProjectPlumeConfig(cmd, scope) {

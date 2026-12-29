@@ -255,15 +255,8 @@ func (m *Manager) consumeGestureInternal(
 			return false
 		}
 		if rec.mountSeq > 0 {
-			if rec.tsxSurface {
-				if !tsxActive || tsxPID != pluginID || tsxSeq != rec.mountSeq {
-					return false
-				}
-			} else {
-				inst := m.st.nativeInstances[rec.surfaceID]
-				if inst == nil || inst.pluginID != pluginID || inst.mountSeq != rec.mountSeq {
-					return false
-				}
+			if !rec.tsxSurface || !tsxActive || tsxPID != pluginID || tsxSeq != rec.mountSeq {
+				return false
 			}
 		}
 		if !rec.declarative {
@@ -471,7 +464,7 @@ func (m *Manager) WaitSurfaceMounted(ctx context.Context, pluginID, surfaceID st
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if gen, seq, _, err := m.WaitSurfaceIdentity(ctx, pluginID, surfaceID); err == nil {
+	if gen, seq, err := m.WaitSurfaceIdentity(ctx, pluginID, surfaceID); err == nil {
 		return gen, seq, nil
 	} else if !isSurfaceNotFoundErr(err) {
 		return "", 0, err
@@ -483,7 +476,7 @@ func (m *Manager) WaitSurfaceMounted(ctx context.Context, pluginID, surfaceID st
 		case <-ctx.Done():
 			return "", 0, ctx.Err()
 		case <-ticker.C:
-			if gen, seq, _, err := m.WaitSurfaceIdentity(ctx, pluginID, surfaceID); err == nil {
+			if gen, seq, err := m.WaitSurfaceIdentity(ctx, pluginID, surfaceID); err == nil {
 				return gen, seq, nil
 			} else if !isSurfaceNotFoundErr(err) {
 				return "", 0, err

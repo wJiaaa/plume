@@ -92,15 +92,11 @@ const (
 	SessionMessagesViewCompact = "compact"
 )
 
-// V2_13Range 是 Plume v2.13 协议版本区间 [2.13, 2.13]（零兼容壳清旧：引入声明式 RoleDecl 与最小读取/命名空间写入 model.context 契约，不再兼容 v2.0–v2.12）。
-var V2_13Range = VersionRange{Major: 2, MinMinor: 13, MaxMinor: 13}
+// V2_15Range 是 Plume v2.15 协议版本区间 [2.15, 2.15]（零兼容壳清旧：整合 v2.14 外部受控浏览器/预览与通用 TSX 工作台原语清旧，并新增 SubsessionStartRequest.DisplayText，不再兼容 v2.0–v2.14）。
+var V2_15Range = VersionRange{Major: 2, MinMinor: 15, MaxMinor: 15}
 
-// V2_14Range 是 Plume v2.14 协议版本区间 [2.14, 2.14]：线协议与 v2.13 相同，新增 TSX 控件
-// PlumeModelSelect、PlumeSessionRequests、PlumePanelScope 与 SubsessionStartRequest.DisplayText。用到它们的插件声明这个区间，旧宿主会判为不兼容而不是装上后打不开。
-var V2_14Range = VersionRange{Major: 2, MinMinor: 14, MaxMinor: 14}
-
-// HostAPIRange 是当前宿主支持的 v2 API 版本区间 [2.13, 2.14]。
-var HostAPIRange = VersionRange{Major: 2, MinMinor: V2_13Range.MinMinor, MaxMinor: V2_14Range.MaxMinor}
+// HostAPIRange 是当前宿主支持的 v2 API 版本区间。
+var HostAPIRange = V2_15Range
 
 // ContextLifetimeEpoch 等常量定义插件上下文贡献允许声明的生命周期枚举（epoch 进 S3 基线，turn/step 进 H2 事件流）。
 const (
@@ -387,7 +383,9 @@ const (
 	CapBgJobsTrack          Capability = "bgjobs.track"
 	CapWakeupsSchedule      Capability = "wakeups.schedule"
 	CapDeliverySend         Capability = "delivery.send"
-	CapParentEnqueue        Capability = "parent.enqueue"
+	CapProjectsList         Capability = "projects.list"
+	CapModelsList           Capability = "models.list"
+	CapPermissionsRead      Capability = "permissions.read"
 	CapSettingsRead         Capability = "settings.read"
 	CapSettingsWrite        Capability = "settings.write"
 	CapStoreRead            Capability = "store.read"
@@ -403,6 +401,9 @@ const (
 	CapSessionManage        Capability = "session.manage"
 	CapModelComplete        Capability = "model.complete"
 	CapModelImage           Capability = "model.image"
+	CapDocumentsExtract     Capability = "documents.extract"
+	CapUsageRead            Capability = "usage.read"
+	CapWebSearch            Capability = "web.search"
 	CapMediaRW              Capability = "media.rw"
 	CapResourcesRegister    Capability = "resources.register"
 	CapNetFetch             Capability = "net.fetch"
@@ -426,11 +427,13 @@ func ValidCapability(c Capability) bool {
 		CapWorkspaceRead, CapWorkspaceWrite, CapWorkspaceFileLock, CapWorkspaceFileWrite, CapWorkspaceGit,
 		CapScratchWrite, CapArtifactSpill, CapChangesInclude, CapChangesManage,
 		CapProcessExec, CapProcessEscalate, CapProcessStdio,
-		CapBgJobsTrack, CapWakeupsSchedule, CapDeliverySend, CapParentEnqueue,
+		CapBgJobsTrack, CapWakeupsSchedule, CapDeliverySend,
+		CapProjectsList, CapModelsList, CapPermissionsRead,
 		CapSettingsRead, CapSettingsWrite, CapStoreRead, CapStoreWrite, CapSessionStoreRead, CapSessionStoreWrite,
 		CapSecretsSeal, CapSecretsUnseal,
 		CapSessionsRead, CapSessionsWrite, CapSessionsSubsession, CapSessionPeer, CapSessionObserveAll, CapSessionManage,
 		CapModelComplete, CapModelImage,
+		CapDocumentsExtract, CapUsageRead, CapWebSearch,
 		CapMediaRW, CapResourcesRegister, CapNetFetch, CapSystemTrash,
 		CapUIPublish, CapUIHostAction, CapUINotifications, CapEngineList,
 		CapAppearanceRead, CapAppearanceWrite,

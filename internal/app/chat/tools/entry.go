@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmd "plume/internal/app/chat/markdown"
+	"plume/internal/app/chat/tools/webcards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -241,7 +242,8 @@ func decodeToolJSONMap(raw json.RawMessage) map[string]any {
 }
 
 func toolLangFromMessages(m locales.Messages) string {
-	if strings.Contains(m.MenuAboutApp(), "关于") {
+	loc := strings.ToLower(strings.TrimSpace(m.Locale()))
+	if loc == "" || strings.HasPrefix(loc, "zh") {
 		return "zh-Hans"
 	}
 	return "en"
@@ -427,6 +429,16 @@ func formatSubagentToolLabel(m locales.Messages, tc *state.ToolCallEntry, runnin
 	default:
 		return ToolCallLabel{}, false
 	}
+}
+
+// MatchPreviewToolCard 报告工具调用卡片请求是否属于已启用的原生交互网页预览工具（preview）。
+func MatchPreviewToolCard(req stateplugins.ToolCardReq, enabled bool) bool {
+	return enabled && strings.EqualFold(strings.TrimSpace(req.ToolName), "preview")
+}
+
+// BuildPreviewToolCard 在对话流内渲染原生交互网页预览工具卡片，直接复用 ToolCardReq 契约零字段手抄。
+func BuildPreviewToolCard(req stateplugins.ToolCardReq, host webcards.Host) {
+	webcards.BuildCard(webcards.CardSpec{ToolCardReq: req}, host)
 }
 
 type askStepDraft struct {

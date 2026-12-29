@@ -25,11 +25,10 @@ import (
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/session"
-	opsessioncards "plume/internal/plugin/builtin/ops/sessioncards"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
-	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/extproviders"
 )
 
@@ -45,7 +44,7 @@ const (
 	mygoUIImportPath        = "github.com/egoist/mygo/ui"
 	expectedDeletedFieldCnt = 14
 	expectedDeletedImpCnt   = 4
-	expectedPluginOpsLeaves = 4
+	expectedPluginOpsLeaves = 3
 )
 
 type shellBoundarySpec struct {
@@ -119,26 +118,14 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"plume/internal/core/agent/prompt",             // I003
 			"plume/internal/plugin/runtime/extproviders",   // I004
 		},
-		// 主壳根包仅保留两个对外启动/注册入口，禁止新增或回流导出类型别名。
+		// 主壳根包仅保留唯一对外启动入口 Run，禁止新增或回流导出函数/类型别名。
 		AllowedRootExports: stringSet(
 			"Run",
-			"RegisterBuiltinContractPlugins",
 		),
-		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
-		// 主壳根包仅允许导入静态绑定所需的 5 个原生视图包（ops/usage 与 vcs/worktree 已收归本体，不含 web/preview、已退役 collab/sessions 及已迁出的 collab/bots、ops/ssh、collab/review、vcs/pullrequests）。
-		AllowedRootPluginViews: stringSet(
-			"plume/internal/app/pluginviews/collab/sidechat",
-			"plume/internal/app/pluginviews/collab/spawnsession",
-			"plume/internal/app/pluginviews/collab/subagents",
-			"plume/internal/app/pluginviews/ops/image",
-			"plume/internal/app/pluginviews/web/browser",
-		),
-		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
-		// turnhost 仅允许导入子窗格协作所需的 2 个原生视图包。
-		AllowedTurnhostPluginViews: stringSet(
-			"plume/internal/app/pluginviews/collab/sidechat",
-			"plume/internal/app/pluginviews/collab/subagents",
-		),
+		// 与 scripts/ci/lib/check_imports.py 对齐：internal/app/pluginviews/** 已彻底物理退役归零。
+		AllowedRootPluginViews: stringSet(),
+		// 与 scripts/ci/lib/check_imports.py 对齐：turnhost -> pluginviews 已彻底归零。
+		AllowedTurnhostPluginViews: stringSet(),
 		// turnhost 严禁残留已退役浏览器控制器或宿主导出类型/别名。
 		RetiredTurnhostExports: []string{
 			"BrowserPanelController",
@@ -154,8 +141,7 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 		PluginOpsSameDomain: map[string]map[string]bool{
 			"pluginops/capabilities": stringSet("turnhost", "turnhost/sessionops"),
 			"pluginops/actions":      stringSet("pluginui", "turnhost", "turnhost/sessionops"),
-			"pluginops/collab":       stringSet("sessionctl", "turnctl", "turnhost"),
-			"pluginops/web":          stringSet("pluginui", "turnhost", "turnhost/sessionops"),
+			"pluginops/collab":       stringSet("sessionctl", "turnctl", "turnctl/collab", "turnhost"),
 		},
 		// 与 scripts/ci/lib/check_imports.py 中 PLUGINOPS_ALLOWED_TARGET_DOMAINS 对齐。
 		PluginOpsAllowedDomains: map[string]map[string]bool{
@@ -168,10 +154,6 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"pluginops/collab": unionStringSets(coreDomains, stringSet(
 				"infra", "ui", "pkg:pluginapi", "pkg:uischema", "plugin/runtime", "app/state", "app/state/*",
 			)),
-			"pluginops/web": stringSet(
-				"infra", "ui", "core/session", "core/workspace", "core/commands",
-				"pkg:pluginapi", "pkg:uischema", "plugin/runtime", "app/state",
-			),
 		},
 		// 与 scripts/ci/lib/check_imports.py 中 PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW 对齐。
 		PluginOpsExactAllow: map[string]map[string]bool{
@@ -179,31 +161,9 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"pluginops/actions": stringSet(
 				"plume/internal/app/desktop/media",
 				"plume/internal/app/desktop/bridge/web",
-				"plume/internal/app/pluginviews/ops/image",
-				"plume/internal/plugin/builtin/ops/image",
 			),
 			"pluginops/collab": stringSet(
-				"plume/internal/app/chat/transcript",
-				"plume/internal/app/pluginviews/collab/sidechat",
-				"plume/internal/app/pluginviews/collab/spawnsession",
-				"plume/internal/app/pluginviews/collab/subagents",
 				"plume/internal/plugin/engine",
-				"plume/internal/plugin/builtin/collab/sidechat",
-				"plume/internal/plugin/builtin/collab/spawnsession",
-				"plume/internal/plugin/builtin/collab/subagents",
-			),
-			"pluginops/web": stringSet(
-				"plume/internal/app/desktop/bridge/web",
-				"plume/internal/app/desktop/bridge/web/chromesync",
-				"plume/internal/plugin/builtin/web/browser",
-				"plume/internal/plugin/builtin/web/preview",
-				"plume/internal/app/pluginviews/web/browser",
-				"plume/internal/app/pluginviews/web/preview",
-				"plume/internal/app/state/extensions/browserdata",
-				"plume/internal/app/state/extensions/plugins",
-				"plume/internal/app/state/kit",
-				"plume/internal/app/state/prefs",
-				"plume/internal/app/state/workflow",
 			),
 		},
 	}
@@ -237,7 +197,6 @@ func validateBoundarySpec(spec shellBoundarySpec) error {
 		"pluginops/capabilities",
 		"pluginops/actions",
 		"pluginops/collab",
-		"pluginops/web",
 	}
 	if len(spec.PluginOpsSameDomain) != expectedPluginOpsLeaves ||
 		len(spec.PluginOpsAllowedDomains) != expectedPluginOpsLeaves ||
@@ -374,11 +333,8 @@ func classifyShellBoundaryDomain(pkg string) (domain string, shellRel string, ok
 	if pkg == retiredStateViewsPrefix || strings.HasPrefix(pkg, retiredStateViewsPrefix+"/") {
 		return "", "", false
 	}
-	if pkg == pluginViewsImportPrefix {
+	if pkg == pluginViewsImportPrefix || strings.HasPrefix(pkg, pluginViewsImportPrefix+"/") {
 		return "", "", false
-	}
-	if strings.HasPrefix(pkg, pluginViewsImportPrefix+"/") {
-		return "app/pluginviews", "", true
 	}
 	if pkg == "plume" {
 		return "root", "", true
@@ -713,7 +669,10 @@ func checkShellCompositionBoundary(shellDir string, spec shellBoundarySpec) []st
 		}
 	}
 
-	// 3. 扫描 5 个 pluginops/* 叶子包的最小同域/跨域导入边界。
+	// 3. 扫描 3 个 pluginops/* 叶子包的最小同域/跨域导入边界，并确认已退役的 pluginops/web 不复存在。
+	if _, err := os.Stat(filepath.Join(shellDir, "pluginops", "web")); err == nil {
+		violations = append(violations, "retired pluginops/web directory must not exist")
+	}
 	leaves := make([]string, 0, len(spec.PluginOpsSameDomain))
 	for leaf := range spec.PluginOpsSameDomain {
 		leaves = append(leaves, leaf)
@@ -770,8 +729,11 @@ func checkShellCompositionBoundary(shellDir string, spec shellBoundarySpec) []st
 	// 4. 校验 capabilities.NewBackend 与 BackendDeps 签名绝不依赖 *state.App 或任何窗口类型。
 	violations = append(violations, checkCapabilitiesBackendSignature(filepath.Join(shellDir, "pluginops", "capabilities"))...)
 
-	// 5. 校验 pluginops/collab 生产代码严禁直接赋值兄弟控制器回调 WakeCollabSession / OnSessionLoaded。
+	// 5. 校验 pluginops/collab 与 turnctl/collab 生产代码严禁直接赋值兄弟控制器回调 WakeCollabSession / OnSessionLoaded。
 	violations = append(violations, checkCollabNoControllerCallbackWrites(filepath.Join(shellDir, "pluginops", "collab"))...)
+	if info, statErr := os.Stat(filepath.Join(shellDir, "turnctl", "collab")); statErr == nil && info.IsDir() {
+		violations = append(violations, checkCollabNoControllerCallbackWrites(filepath.Join(shellDir, "turnctl", "collab"))...)
+	}
 
 	return violations
 }
@@ -828,7 +790,6 @@ type app struct {
 }
 
 func Run() {}
-func RegisterBuiltinContractPlugins() {}
 `)
 	writeBoundaryFile(t, dir, "turnhost/snapshot.go", `package turnhost
 
@@ -865,12 +826,6 @@ import "plume/internal/app/shell/pluginui"
 var _ = pluginui.ExternalSlotEntry{}
 `)
 	writeBoundaryFile(t, dir, "pluginops/collab/host.go", `package collab
-
-import "plume/internal/app/shell/turnhost"
-
-var _ turnhost.BrowserPanelTabSnapshot
-`)
-	writeBoundaryFile(t, dir, "pluginops/web/host.go", `package web
 
 import "plume/internal/app/shell/turnhost"
 
@@ -963,14 +918,14 @@ var _ = sshalias.Service{}
 		}{
 			{
 				name:     "reverse_root_shell_import",
-				relPath:  "pluginops/web/backref.go",
-				code:     "package web\n\nimport _ \"plume/internal/app/shell\"\n",
+				relPath:  "pluginops/actions/backref.go",
+				code:     "package actions\n\nimport _ \"plume/internal/app/shell\"\n",
 				wantText: "reverse-imports root shell",
 			},
 			{
 				name:     "sibling_pluginops_import",
 				relPath:  "pluginops/actions/sibling.go",
-				code:     "package actions\n\nimport _ \"plume/internal/app/shell/pluginops/web\"\n",
+				code:     "package actions\n\nimport _ \"plume/internal/app/shell/pluginops/collab\"\n",
 				wantText: "sibling/parent pluginops",
 			},
 			{
@@ -983,13 +938,13 @@ var _ = sshalias.Service{}
 				name:     "capabilities_disallowed_pluginview_import",
 				relPath:  "pluginops/capabilities/bad_view.go",
 				code:     "package capabilities\n\nimport _ \"plume/internal/app/pluginviews/ops/image\"\n",
-				wantText: "disallowed cross-domain import",
+				wantText: "unclassified or retired package",
 			},
 			{
 				name:     "collab_disallowed_other_pluginview_import",
 				relPath:  "pluginops/collab/bad_view.go",
-				code:     "package collab\n\nimport _ \"plume/internal/app/pluginviews/web/browser\"\n",
-				wantText: "disallowed cross-domain import",
+				code:     "package collab\n\nimport _ \"plume/internal/app/pluginviews/ops/image\"\n",
+				wantText: "unclassified or retired package",
 			},
 			{
 				name:     "actions_retired_state_views_import",
@@ -1000,7 +955,7 @@ var _ = sshalias.Service{}
 			{
 				name:     "root_disallowed_pluginview_import",
 				relPath:  "bad_root_view.go",
-				code:     "package shell\n\nimport _ \"plume/internal/app/pluginviews/web/preview\"\n",
+				code:     "package shell\n\nimport _ \"plume/internal/app/pluginviews/ops/retired\"\n",
 				wantText: "disallowed pluginviews package",
 			},
 			{
@@ -1130,9 +1085,9 @@ func NewBackend(deps BackendDeps, win *mg.Window) *Backend { return &Backend{} }
 		}
 
 		missingLeaf := defaultShellBoundarySpec()
-		delete(missingLeaf.PluginOpsSameDomain, "pluginops/web")
+		delete(missingLeaf.PluginOpsSameDomain, "pluginops/collab")
 		if violations := checkShellCompositionBoundary(dir, missingLeaf); len(violations) == 0 || !strings.Contains(violations[0], "pluginops leaves") {
-			t.Fatalf("pluginops 五叶子清单漏项必须报错失败，got=%v", violations)
+			t.Fatalf("pluginops 叶子清单漏项必须报错失败，got=%v", violations)
 		}
 	})
 
@@ -1292,8 +1247,8 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	// 必须从已经装配完成的内核取过滤器，单测策略表无法发现后续接线将其覆盖。
 	const sid = "role-policy-after-wire"
 	tool := &m2ScopeProbeTool{}
-	policy := subsessions.RoleToolPolicy{SessionID: sid, Role: "reviewer", ToolDenylist: []string{tool.Definition().Name}}
-	if err := a.collab.RolePolicies().Apply(ctx, policy); err != nil {
+	policy := rolepolicy.RoleSpec{ID: "reviewer", DenyTools: []string{tool.Definition().Name}}
+	if err := a.collab.RolePolicies().Apply(sid, policy); err != nil {
 		t.Fatal(err)
 	}
 	if a.RT.Agent.SessionToolFilter()(sid, tool) {
@@ -1537,32 +1492,17 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		}
 	})
 
-	t.Run("bootstrap_builtin_mid_init_failure_rolls_back", func(t *testing.T) {
+	t.Run("bootstrap_builtin_zero_contract_plugins", func(t *testing.T) {
 		a, _, pluginRT, dataDir, _ := newBoundaryCompositionApp(t)
 
-		// 预注册冲突的内置插件 ID，使 initPluginUIManager 成功后在 RegisterBuiltinContractPlugins 阶段中途失败。
-		dupManifest, dupRun := opsessioncards.ContractSpec(pluginapi.Identity{ID: opsessioncards.PluginID, Version: "1.0.0"})
-		if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
-			Manifest:  dupManifest,
-			RunStream: dupRun,
-		}); err != nil {
-			t.Fatalf("pre-register conflicting builtin plugin: %v", err)
+		if err := a.bootstrapBuiltinPlugins(pluginRT, dataDir); err != nil {
+			t.Fatalf("A020: bootstrapBuiltinPlugins 应干净完成基础宿主初始化，got=%v", err)
 		}
-
-		before := pluginRT.CatalogSnapshot()
-		err := a.bootstrapBuiltinPlugins(pluginRT, dataDir)
-		after := pluginRT.CatalogSnapshot()
-		if len(after) != len(before) || len(after) != 1 || after[0].ID != dupManifest.ID {
-			t.Fatalf("A020：失败后应仅保留原插件，目录数量 %d → %d", len(before), len(after))
+		if got := pluginRT.CatalogSnapshot(); len(got) != 0 {
+			t.Fatalf("A020: 退役内置契约插件后 bootstrapBuiltinPlugins 不得再注册任何内置契约插件，got=%+v", got)
 		}
-		if a.screenHost != nil || a.web.Service() != nil {
-			t.Fatal("A020：失败后不应残留设备服务")
-		}
-		if err == nil {
-			t.Fatal("A020: bootstrapBuiltinPlugins 中途注册冲突必须向启动入口返回明确错误")
-		}
-		if a.pluginUIMgr != nil {
-			t.Fatal("A020: bootstrapBuiltinPlugins 中途失败后必须逆序回滚并清空已初始化的 pluginUIMgr")
+		if a.pluginUIMgr == nil || a.screenHost == nil {
+			t.Fatal("A020: bootstrapBuiltinPlugins 必须初始化 pluginUIMgr 与 screenHost")
 		}
 	})
 

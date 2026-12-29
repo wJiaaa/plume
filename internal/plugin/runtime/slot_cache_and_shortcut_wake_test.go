@@ -85,15 +85,15 @@ func TestSendShortcutTriggeredWakesSleepingPluginAndIssuesGesture(t *testing.T) 
 		_ = rt.Close(ctx)
 	})
 
-	const pid = "plume.shortcut-wake-probe"
+	const pid = "com.test.shortcut-wake-probe"
 	received := make(chan pluginapi.ShortcutTriggeredEvent, 1)
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              pid,
 			DisplayName:     "Shortcut Wake Probe",
 			Version:         "1.0.0",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -104,7 +104,7 @@ func TestSendShortcutTriggeredWakesSleepingPluginAndIssuesGesture(t *testing.T) 
 			},
 		},
 		RunStream: func(ctx context.Context, in io.Reader, out io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: pid, Version: "1.0.0", API: pluginapi.V2_13Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: pid, Version: "1.0.0", API: pluginapi.V2_15Range})
 			_ = srv.OnShortcut(func(_ context.Context, ev pluginapi.ShortcutTriggeredEvent, _ *pluginsdk.Host) error {
 				select {
 				case received <- ev:
@@ -115,7 +115,7 @@ func TestSendShortcutTriggeredWakesSleepingPluginAndIssuesGesture(t *testing.T) 
 			return srv.RunStream(ctx, in, out)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

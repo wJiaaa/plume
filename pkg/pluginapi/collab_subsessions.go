@@ -1,16 +1,7 @@
-// collab_subsessions.go 定义 child_session 通用子会话视图状态载荷、
-// CapSessionsSubsession（"sessions.subsession"）父子任务调度动作与强类型 DTO、
-// 以及 CapParentEnqueue（"parent.enqueue"）父会话排队投递动作与强类型 DTO。
+// collab_subsessions.go 定义 CapSessionsSubsession（"sessions.subsession"）父子任务调度动作与强类型 DTO。
 package pluginapi
 
 import "encoding/json"
-
-// ChildSessionModeSingle 等常量定义 child_session 宿主原生视图支持的三种通用展示形态。
-const (
-	ChildSessionModeSingle         = "single"
-	ChildSessionModeTabs           = "tabs"
-	ChildSessionModeReadOnlyDetail = "readonly_detail"
-)
 
 // SubsessionActionLaunch 等常量定义 sessions.subsession 能力路由支持的全部 10 个动作名。
 const (
@@ -62,144 +53,21 @@ func (s CollabTaskState) IsTerminal() bool {
 // CollabTaskOrigin 表示协作任务的创建与运行来源枚举。
 type CollabTaskOrigin string
 
-// CollabTaskOriginLocal 等常量定义协作任务的全部 4 种合法来源分类。
+// CollabTaskOriginLocal 等常量定义协作任务的全部 3 种中立来源分类。
 const (
 	CollabTaskOriginLocal          CollabTaskOrigin = "local"
 	CollabTaskOriginProviderNative CollabTaskOrigin = "provider_native"
-	CollabTaskOriginSideChat       CollabTaskOrigin = "sidechat"
-	CollabTaskOriginSpawn          CollabTaskOrigin = "spawn"
+	CollabTaskOriginPlugin         CollabTaskOrigin = "plugin"
 )
 
 // ValidCollabTaskOrigin 报告 o 是否为合法的协作任务来源枚举值。
 func ValidCollabTaskOrigin(o CollabTaskOrigin) bool {
 	switch o {
-	case CollabTaskOriginLocal, CollabTaskOriginProviderNative,
-		CollabTaskOriginSideChat, CollabTaskOriginSpawn:
+	case CollabTaskOriginLocal, CollabTaskOriginProviderNative, CollabTaskOriginPlugin:
 		return true
 	default:
 		return false
 	}
-}
-
-// ParentEnqueueActionEnqueue 等常量定义 parent.enqueue 能力路由支持的全部 5 个动作名。
-const (
-	ParentEnqueueActionEnqueue = "enqueue"
-	ParentEnqueueActionSend    = "send"
-	ParentEnqueueActionSteer   = "steer"
-	ParentEnqueueActionClear   = "clear"
-	ParentEnqueueActionList    = "list"
-)
-
-// ParentDeliverModeEnqueue 等常量定义父会话投递请求的显式投递模式取值。
-const (
-	ParentDeliverModeEnqueue = "enqueue"
-	ParentDeliverModeSend    = "send"
-	ParentDeliverModeSteer   = "steer"
-)
-
-// ValidParentDeliverMode 报告 mode 是否为合法的父会话投递模式枚举值。
-func ValidParentDeliverMode(mode string) bool {
-	switch mode {
-	case ParentDeliverModeEnqueue, ParentDeliverModeSend, ParentDeliverModeSteer:
-		return true
-	default:
-		return false
-	}
-}
-
-// ChildSessionBadge 描述 child_session 宿主原生视图顶部或标签旁的通用状态徽章（零 PluginID 硬编码）。
-type ChildSessionBadge struct {
-	ID      string `json:"id,omitempty"`
-	Label   string `json:"label"`
-	Tone    string `json:"tone,omitempty"`
-	Icon    string `json:"icon,omitempty"`
-	Tooltip string `json:"tooltip,omitempty"`
-}
-
-// ChildSessionAction 描述 child_session 宿主原生视图头部、空态或横幅中的通用可触发动作按钮。
-type ChildSessionAction struct {
-	ID       string `json:"id"`
-	Label    string `json:"label"`
-	Icon     string `json:"icon,omitempty"`
-	Tone     string `json:"tone,omitempty"`
-	Tooltip  string `json:"tooltip,omitempty"`
-	Disabled bool   `json:"disabled,omitempty"`
-	Active   bool   `json:"active,omitempty"`
-	Confirm  string `json:"confirm,omitempty"`
-}
-
-// ChildSessionBanner 描述显示在 child_session 视图顶部或输入框上方的状态条、提示条或派单进度条。
-type ChildSessionBanner struct {
-	ID        string               `json:"id,omitempty"`
-	Tone      string               `json:"tone,omitempty"`
-	Icon      string               `json:"icon,omitempty"`
-	Title     string               `json:"title,omitempty"`
-	Text      string               `json:"text"`
-	DismissID string               `json:"dismissId,omitempty"`
-	Actions   []ChildSessionAction `json:"actions,omitempty"`
-}
-
-// ChildSessionTabItem 描述多标签 child_session 原生视图中的单个标签条目与会话/任务状态摘要。
-type ChildSessionTabItem struct {
-	ID              string              `json:"id"`
-	SessionID       string              `json:"sessionId,omitempty"`
-	TaskID          string              `json:"taskId,omitempty"`
-	Title           string              `json:"title"`
-	Subtitle        string              `json:"subtitle,omitempty"`
-	Icon            string              `json:"icon,omitempty"`
-	State           CollabTaskState     `json:"state,omitempty"`
-	Tone            string              `json:"tone,omitempty"`
-	Unread          bool                `json:"unread,omitempty"`
-	WaitingApproval bool                `json:"waitingApproval,omitempty"`
-	Closable        bool                `json:"closable,omitempty"`
-	Badges          []ChildSessionBadge `json:"badges,omitempty"`
-}
-
-// ChildSessionViewState 描述 child_session 子会话视图的通用渲染状态。
-// 同时覆盖单子会话视图、多标签侧聊视图以及无真实子会话（provider_native）的子智能体只读详情，零 PluginID 硬编码。
-type ChildSessionViewState struct {
-	Mode                 string                `json:"mode,omitempty"`
-	PaneID               string                `json:"paneId,omitempty"`
-	ParentSessionID      string                `json:"parentSessionId,omitempty"`
-	SessionID            string                `json:"sessionId,omitempty"`
-	TaskID               string                `json:"taskId,omitempty"`
-	Title                string                `json:"title,omitempty"`
-	Subtitle             string                `json:"subtitle,omitempty"`
-	Icon                 string                `json:"icon,omitempty"`
-	State                CollabTaskState       `json:"state,omitempty"`
-	Origin               CollabTaskOrigin      `json:"origin,omitempty"`
-	Provider             string                `json:"provider,omitempty"`
-	MascotState          string                `json:"mascotState,omitempty"`
-	ReadOnly             bool                  `json:"readOnly,omitempty"`
-	SteerMode            bool                  `json:"steerMode,omitempty"`
-	ComposerDisabled     bool                  `json:"composerDisabled,omitempty"`
-	ReadOnlyModelBadge   bool                  `json:"readOnlyModelBadge,omitempty"`
-	ModelBadgeTip        string                `json:"modelBadgeTip,omitempty"`
-	Popout               bool                  `json:"popout,omitempty"`
-	Placeholder          string                `json:"placeholder,omitempty"`
-	ClaimApprovals       bool                  `json:"claimApprovals,omitempty"`
-	ClaimOwner           string                `json:"claimOwner,omitempty"`
-	Tabs                 []ChildSessionTabItem `json:"tabs,omitempty"`
-	ActiveTabID          string                `json:"activeTabId,omitempty"`
-	AllowAddTab          bool                  `json:"allowAddTab,omitempty"`
-	AddTabActionID       string                `json:"addTabActionId,omitempty"`
-	SelectTabActionID    string                `json:"selectTabActionId,omitempty"`
-	CloseTabActionID     string                `json:"closeTabActionId,omitempty"`
-	Badges               []ChildSessionBadge   `json:"badges,omitempty"`
-	HeaderActions        []ChildSessionAction  `json:"headerActions,omitempty"`
-	TopBanners           []ChildSessionBanner  `json:"topBanners,omitempty"`
-	AboveComposerBanners []ChildSessionBanner  `json:"aboveComposerBanners,omitempty"`
-	Prompt               string                `json:"prompt,omitempty"`
-	CurrentActivity      string                `json:"currentActivity,omitempty"`
-	ActivityLog          []string              `json:"activityLog,omitempty"`
-	ResultText           string                `json:"resultText,omitempty"`
-	ErrorText            string                `json:"errorText,omitempty"`
-	Yielded              json.RawMessage       `json:"yielded,omitempty"`
-	YieldWarnings        []string              `json:"yieldWarnings,omitempty"`
-	EmptyTitle           string                `json:"emptyTitle,omitempty"`
-	EmptyDescription     string                `json:"emptyDescription,omitempty"`
-	EmptyActions         []ChildSessionAction  `json:"emptyActions,omitempty"`
-	UpdatedAtUnixMs      int64                 `json:"updatedAtUnixMs,omitempty"`
 }
 
 // CollabTaskSnapshot 描述任务中心账本中单条协作任务的完整只读快照。
@@ -494,81 +362,4 @@ type SubsessionListToolsRequest struct {
 // SubsessionListToolsResponse 描述按角色权限过滤后的子会话可用工具元信息列表（sessions.subsession/list_tools）。
 type SubsessionListToolsResponse struct {
 	Tools []SubsessionToolInfo `json:"tools"`
-}
-
-// ParentEnqueueRequest 描述子会话或协作插件向父会话排队投递、立即发送或插话的请求载荷（parent.enqueue/{enqueue,send,steer}）。
-type ParentEnqueueRequest struct {
-	ParentSessionID string `json:"parentSessionId,omitempty"`
-	SessionID       string `json:"sessionId,omitempty"`
-	ChildID         string `json:"childId,omitempty"`
-	TaskID          string `json:"taskId,omitempty"`
-	Origin          string `json:"origin,omitempty"`
-	Title           string `json:"title,omitempty"`
-	Text            string `json:"text"`
-	DisplayText     string `json:"displayText,omitempty"`
-	Steer           bool   `json:"steer,omitempty"`
-	DeliverMode     string `json:"deliverMode,omitempty"`
-	PumpIfIdle      bool   `json:"pumpIfIdle,omitempty"`
-}
-
-// ParentEnqueueResponse 描述父会话队列写入、发送或空转推泵后的确认响应（parent.enqueue/{enqueue,send,steer}）。
-type ParentEnqueueResponse struct {
-	OK              bool   `json:"ok"`
-	ParentSessionID string `json:"parentSessionId,omitempty"`
-	SessionID       string `json:"sessionId,omitempty"`
-	TurnID          string `json:"turnId,omitempty"`
-	QueueItemID     string `json:"queueItemId,omitempty"`
-	Queued          bool   `json:"queued,omitempty"`
-	Pumped          bool   `json:"pumped,omitempty"`
-	QueueLen        int    `json:"queueLen,omitempty"`
-}
-
-// ParentEnqueueClearRequest 描述按父会话、来源、子会话或任务维度清理父队列条目的请求载荷（parent.enqueue/clear）。
-type ParentEnqueueClearRequest struct {
-	ParentSessionID string `json:"parentSessionId,omitempty"`
-	SessionID       string `json:"sessionId,omitempty"`
-	ChildID         string `json:"childId,omitempty"`
-	TaskID          string `json:"taskId,omitempty"`
-	QueueItemID     string `json:"queueItemId,omitempty"`
-	Origin          string `json:"origin,omitempty"`
-}
-
-// ParentEnqueueClearResponse 描述清理父会话队列条目后的统计计数与剩余长度（parent.enqueue/clear）。
-type ParentEnqueueClearResponse struct {
-	OK              bool     `json:"ok"`
-	ParentSessionID string   `json:"parentSessionId,omitempty"`
-	SessionID       string   `json:"sessionId,omitempty"`
-	Cleared         int      `json:"cleared"`
-	RemovedIDs      []string `json:"removedIds,omitempty"`
-	QueueLen        int      `json:"queueLen,omitempty"`
-}
-
-// ParentEnqueueItem 描述父会话队列中的单条可追踪排队条目快照。
-type ParentEnqueueItem struct {
-	QueueItemID string `json:"queueItemId"`
-	Text        string `json:"text"`
-	Title       string `json:"title,omitempty"`
-	DisplayText string `json:"displayText,omitempty"`
-	Origin      string `json:"origin,omitempty"`
-	ChildID     string `json:"childId,omitempty"`
-	TaskID      string `json:"taskId,omitempty"`
-	FromPlugin  string `json:"fromPlugin,omitempty"`
-	Steered     bool   `json:"steered,omitempty"`
-	CreatedAt   int64  `json:"createdAt,omitempty"`
-}
-
-// ParentEnqueueListRequest 描述列举父会话待执行排队条目的请求载荷（parent.enqueue/list）。
-type ParentEnqueueListRequest struct {
-	ParentSessionID string `json:"parentSessionId,omitempty"`
-	SessionID       string `json:"sessionId,omitempty"`
-	ChildID         string `json:"childId,omitempty"`
-	Origin          string `json:"origin,omitempty"`
-}
-
-// ParentEnqueueListResponse 描述父会话当前排队条目列表及队列总长度（parent.enqueue/list）。
-type ParentEnqueueListResponse struct {
-	ParentSessionID string              `json:"parentSessionId,omitempty"`
-	SessionID       string              `json:"sessionId,omitempty"`
-	Items           []ParentEnqueueItem `json:"items"`
-	QueueLen        int                 `json:"queueLen"`
 }

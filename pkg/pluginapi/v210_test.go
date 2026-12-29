@@ -16,7 +16,7 @@ func v212BaseManifest() Manifest {
 		ID:              "com.example.v212hooks",
 		Version:         "1.0.0",
 		DisplayName:     "V212 Hooks",
-		API:             V2_13Range,
+		API:             V2_15Range,
 		Runtime:         RuntimeNativeBin,
 		Artifacts: map[string]Artifact{
 			"darwin-arm64": {

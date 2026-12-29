@@ -9,7 +9,7 @@ import (
 func TestSlotKindClassification(t *testing.T) {
 	htmlSlots := []SlotKind{
 		SlotPage, SlotPanel, SlotSettings, SlotToolCard, SlotRequestCard,
-		SlotCodeBlock, SlotDocumentViewer, SlotAgentDelivery, SlotConversationCard,
+		SlotCodeBlock, SlotDocumentViewer, SlotConversationCard,
 	}
 	for _, s := range htmlSlots {
 		if !s.IsHTMLSurface() || s.IsNativeSlot() || !s.Valid() {
@@ -21,7 +21,7 @@ func TestSlotKindClassification(t *testing.T) {
 	nativeSlots := []SlotKind{
 		SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
-		SlotWelcomeLine, SlotComposerHint, SlotNativeSettings, SlotGeneralSettings,
+		SlotWelcomeLine, SlotComposerHint, SlotNativeSettings,
 		SlotRailMeter, SlotStartPaneItem, SlotSidebarFooter,
 	}
 	for _, s := range nativeSlots {
@@ -31,53 +31,17 @@ func TestSlotKindClassification(t *testing.T) {
 		}
 	}
 
-	for _, tsxOnly := range []SlotKind{SlotPageSidebar, SlotModal} {
+	for _, tsxOnly := range []SlotKind{SlotPageSidebar, SlotPageHeader, SlotModal} {
 		if tsxOnly.IsHTMLSurface() || tsxOnly.IsNativeSlot() || !tsxOnly.Valid() {
 			t.Fatalf("tsx/native-only slot %q classification broken: html=%v native=%v valid=%v",
 				tsxOnly, tsxOnly.IsHTMLSurface(), tsxOnly.IsNativeSlot(), tsxOnly.Valid())
 		}
 	}
 
-	for _, bad := range []SlotKind{"", "card", "form", "unknown"} {
+	for _, bad := range []SlotKind{"", "card", "form", "unknown", "general_settings", "agent_delivery", "queue_action"} {
 		if bad.Valid() || bad.IsHTMLSurface() || bad.IsNativeSlot() {
-			t.Fatalf("invalid slot %q should not be valid", bad)
+			t.Fatalf("invalid or retired slot %q should not be valid", bad)
 		}
-	}
-}
-
-func TestGeneralSettingsDocumentValidation(t *testing.T) {
-	validDoc := Document{
-		SchemaVersion: SchemaVersion,
-		Slot:          SlotGeneralSettings,
-		ID:            "general-settings",
-		Icon:          "git-fork",
-		Nodes: []Node{
-			{Kind: NodeToggle, ID: "offers_enabled", Label: "另开会话前先问我", Value: true, Tooltip: "说明文字", SubmitOnChange: true},
-		},
-	}
-	if err := validDoc.Validate(); err != nil {
-		t.Fatalf("valid general_settings doc rejected: %v", err)
-	}
-
-	hiddenDoc := Document{
-		SchemaVersion: SchemaVersion,
-		Slot:          SlotGeneralSettings,
-		ID:            "general-settings",
-		Icon:          "git-fork",
-		Disabled:      true,
-	}
-	if err := hiddenDoc.Validate(); err != nil {
-		t.Fatalf("disabled empty general_settings doc should be allowed for dynamic hide: %v", err)
-	}
-
-	emptyEnabled := Document{
-		SchemaVersion: SchemaVersion,
-		Slot:          SlotGeneralSettings,
-		ID:            "general-settings",
-		Icon:          "git-fork",
-	}
-	if err := emptyEnabled.Validate(); err == nil {
-		t.Fatal("enabled general_settings doc with empty nodes must be rejected")
 	}
 }
 
@@ -95,54 +59,6 @@ func TestEnvPositionValid(t *testing.T) {
 		if bad.Valid() {
 			t.Fatalf("expected EnvPosition %q to be invalid", bad)
 		}
-	}
-}
-
-func TestHTMLSurfaceSpecValidate(t *testing.T) {
-	validSpecs := []HTMLSurfaceSpec{
-		{Slot: SlotPage, ID: "board", Title: "看板", Entry: "ui/index.html", Icon: "layout", Order: 10},
-		{Slot: SlotPanel, ID: "inspector", Title: "检查器", Entry: "ui/panels/inspector.html", MultiInstance: true, PreferredHeight: 420},
-		{Slot: SlotSettings, ID: "prefs", Title: "插件设置", Entry: "ui/settings.htm"},
-		{Slot: SlotToolCard, ID: "jira_card", Title: "工单卡", Entry: "ui/tool-card.html", Tools: []string{"com.example.jira:issue_get", "issue_list"}, PreferredHeight: 280},
-		{Slot: SlotCodeBlock, ID: "mermaid_view", Title: "流程图", Entry: "ui/code/mermaid.html", Languages: []string{"mermaid", "c++"}},
-		{Slot: SlotDocumentViewer, ID: "pdf_view", Title: "PDF 预览", Entry: "ui/viewer.html", Extensions: []string{".pdf", ".drawio"}},
-		{Slot: SlotRequestCard, ID: "ask", Title: "确认", Entry: "ui/request.html"},
-		{Slot: SlotAgentDelivery, ID: "deliver", Title: "交付卡", Entry: "ui/delivery.html"},
-		{Slot: SlotConversationCard, ID: "summary", Title: "总结卡", Entry: "ui/card.html"},
-	}
-	for _, sp := range validSpecs {
-		if err := sp.Validate(); err != nil {
-			t.Fatalf("expected valid HTMLSurfaceSpec %q, got error: %v", sp.ID, err)
-		}
-	}
-
-	invalidSpecs := []struct {
-		name string
-		spec HTMLSurfaceSpec
-	}{
-		{"native_slot", HTMLSurfaceSpec{Slot: SlotComposerChip, ID: "x", Title: "X", Entry: "ui/index.html"}},
-		{"outside_ui_dir", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "dist/index.html"}},
-		{"path_traversal", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "ui/../secret.html"}},
-		{"hidden_segment", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "ui/.hidden/index.html"}},
-		{"non_html_ext", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "ui/app.js"}},
-		{"absolute_path", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "/ui/index.html"}},
-		{"query_in_entry", HTMLSurfaceSpec{Slot: SlotPanel, ID: "x", Title: "X", Entry: "ui/index.html?a=1"}},
-		{"doc_viewer_no_exts", HTMLSurfaceSpec{Slot: SlotDocumentViewer, ID: "v", Title: "V", Entry: "ui/v.html"}},
-		{"doc_viewer_bad_ext", HTMLSurfaceSpec{Slot: SlotDocumentViewer, ID: "v", Title: "V", Entry: "ui/v.html", Extensions: []string{"pdf"}}},
-		{"panel_with_exts", HTMLSurfaceSpec{Slot: SlotPanel, ID: "p", Title: "P", Entry: "ui/p.html", Extensions: []string{".pdf"}}},
-		{"code_block_no_langs", HTMLSurfaceSpec{Slot: SlotCodeBlock, ID: "c", Title: "C", Entry: "ui/c.html"}},
-		{"tool_card_no_tools", HTMLSurfaceSpec{Slot: SlotToolCard, ID: "t", Title: "T", Entry: "ui/t.html"}},
-		{"duplicate_tools", HTMLSurfaceSpec{Slot: SlotToolCard, ID: "t", Title: "T", Entry: "ui/t.html", Tools: []string{"a", "a"}}},
-		{"height_too_small", HTMLSurfaceSpec{Slot: SlotPanel, ID: "p", Title: "P", Entry: "ui/p.html", PreferredHeight: 20}},
-		{"height_too_large", HTMLSurfaceSpec{Slot: SlotPanel, ID: "p", Title: "P", Entry: "ui/p.html", PreferredHeight: 5000}},
-		{"order_out_of_range", HTMLSurfaceSpec{Slot: SlotPanel, ID: "p", Title: "P", Entry: "ui/p.html", Order: 99999}},
-	}
-	for _, tc := range invalidSpecs {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.spec.Validate(); err == nil {
-				t.Fatalf("expected HTMLSurfaceSpec %s to fail", tc.name)
-			}
-		})
 	}
 }
 
@@ -363,7 +279,7 @@ func TestRailMeterDocumentDecodeAndRefreshAction(t *testing.T) {
 }
 
 func TestPageSidebarAndModalRejectedAsDeclarativeDocuments(t *testing.T) {
-	for _, slot := range []SlotKind{SlotPageSidebar, SlotModal} {
+	for _, slot := range []SlotKind{SlotPageSidebar, SlotPageHeader, SlotModal} {
 		if slot.IsNativeSlot() || slot.IsHTMLSurface() || !slot.Valid() {
 			t.Fatalf("slot %q classification mismatch: native=%v html=%v valid=%v",
 				slot, slot.IsNativeSlot(), slot.IsHTMLSurface(), slot.Valid())

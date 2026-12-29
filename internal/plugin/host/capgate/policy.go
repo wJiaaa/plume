@@ -45,37 +45,47 @@ func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string,
 		if caller.Observe != pluginapi.StewardObserveAll {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "session.observe.all requires observe=all scope")
 		}
-	case pluginapi.CapEngineList:
-		if a := strings.ToLower(strings.TrimSpace(action)); a != "" && a != "list" {
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported engine.list action %q", action))
-		}
-	case pluginapi.CapTelemetryObserve:
-		if a := strings.ToLower(strings.TrimSpace(action)); a != "" && a != pluginapi.TelemetryObserveActionList {
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported telemetry.observe action %q", action))
-		}
-	case pluginapi.CapProviderDefaultModel:
-		a := strings.ToLower(strings.TrimSpace(action))
-		if a != pluginapi.ProviderDefaultModelActionGet && a != pluginapi.ProviderDefaultModelActionSet {
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported provider.default_model action %q", action))
-		}
 	case pluginapi.CapMCPExternalManage:
 		if !caller.ExternalMCPGranted {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "mcp.external_manage requires explicit user authorization")
 		}
-	case pluginapi.CapAlarmsManage:
-		switch strings.ToLower(strings.TrimSpace(action)) {
-		case pluginapi.AlarmActionSet, pluginapi.AlarmActionGet, pluginapi.AlarmActionList, pluginapi.AlarmActionClear:
-		default:
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported alarms.manage action %q", action))
-		}
-	case pluginapi.CapUINotifications:
-		switch strings.ToLower(strings.TrimSpace(action)) {
-		case pluginapi.NotificationActionUpsert, pluginapi.NotificationActionRemove, pluginapi.NotificationActionList, pluginapi.NotificationActionClear:
-		default:
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported ui.notifications action %q", action))
-		}
 	case pluginapi.CapSessionsRead, pluginapi.CapSessionsWrite, pluginapi.CapSessionsSubsession:
 		return checkSessionScopedAccess(cap, grant.Scope, action)
+	case pluginapi.CapUsageRead:
+		return checkUsageReadAccess(grant.Scope, action)
+	default:
+		return checkCapabilityAction(cap, action)
+	}
+	return nil
+}
+
+var allowedCapabilityActions = map[pluginapi.Capability]map[string]struct{}{
+	pluginapi.CapEngineList:           {"": {}, "list": {}},
+	pluginapi.CapProjectsList:         {"": {}, "list": {}},
+	pluginapi.CapModelsList:           {"": {}, "list": {}},
+	pluginapi.CapPermissionsRead:      {"": {}, "get": {}, "global": {}},
+	pluginapi.CapDocumentsExtract:     {"": {}, pluginapi.DocumentsExtractActionExtract: {}},
+	pluginapi.CapUsageRead:            {"": {}, pluginapi.UsageReadActionSummary: {}, pluginapi.UsageReadActionHourly: {}},
+	pluginapi.CapWebSearch:            {"": {}, pluginapi.WebSearchActionSearch: {}},
+	pluginapi.CapTelemetryObserve:     {"": {}, pluginapi.TelemetryObserveActionList: {}},
+	pluginapi.CapProviderDefaultModel: {pluginapi.ProviderDefaultModelActionGet: {}, pluginapi.ProviderDefaultModelActionSet: {}},
+	pluginapi.CapAlarmsManage: {
+		pluginapi.AlarmActionSet: {}, pluginapi.AlarmActionGet: {},
+		pluginapi.AlarmActionList: {}, pluginapi.AlarmActionClear: {},
+	},
+	pluginapi.CapUINotifications: {
+		pluginapi.NotificationActionUpsert: {}, pluginapi.NotificationActionRemove: {},
+		pluginapi.NotificationActionList: {}, pluginapi.NotificationActionClear: {},
+	},
+}
+
+func checkCapabilityAction(cap pluginapi.Capability, rawAction string) error {
+	allowed, constrained := allowedCapabilityActions[cap]
+	if !constrained {
+		return nil
+	}
+	if _, ok := allowed[strings.ToLower(strings.TrimSpace(rawAction))]; !ok {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported %s action %q", cap, rawAction))
 	}
 	return nil
 }
@@ -87,6 +97,24 @@ func CapabilityScope(caller CallerIdentity, cap pluginapi.Capability) string {
 		return ""
 	}
 	return strings.ToLower(strings.TrimSpace(grant.Scope))
+}
+
+func checkUsageReadAccess(rawScope, rawAction string) error {
+	if err := checkCapabilityAction(pluginapi.CapUsageRead, rawAction); err != nil {
+		return err
+	}
+	scope := strings.ToLower(strings.TrimSpace(rawScope))
+	if scope == "" {
+		return nil
+	}
+	if scope != "owned" {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("unsupported usage.read scope %q", rawScope))
+	}
+	action := strings.ToLower(strings.TrimSpace(rawAction))
+	if action == "" || action == pluginapi.UsageReadActionSummary {
+		return nil
+	}
+	return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("usage.read action %q is not permitted by scope %q", rawAction, scope))
 }
 
 func checkSessionScopedAccess(cap pluginapi.Capability, rawScope, rawAction string) error {
@@ -109,7 +137,7 @@ func checkSessionScopedAccess(cap pluginapi.Capability, rawScope, rawAction stri
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("unsupported sessions.write scope %q", rawScope))
 		}
 		switch action {
-		case "stop", "archive":
+		case "stop", "archive", "set_peer_inbound":
 			return nil
 		}
 	case pluginapi.CapSessionsSubsession:
@@ -313,9 +341,17 @@ type QuotaLimiter struct {
 	window      time.Duration
 	now         func() time.Time
 
-	mu            sync.Mutex
-	buckets       map[string][]time.Time
-	streamBuckets map[string][]time.Time
+	mu               sync.Mutex
+	buckets          map[string][]time.Time
+	streamBuckets    map[string][]time.Time
+	syncBuckets      map[string][]time.Time
+	modelBuckets     map[string][]time.Time
+	docsBuckets      map[string][]time.Time
+	searchBuckets    map[string][]time.Time
+	modelActive      map[string]int
+	docsActive       map[string]int
+	searchActive     map[string]int
+	searchGlobalBusy int
 }
 
 // NewQuotaLimiter 按给定配置构造每插件滑动窗口限流器，非正配置回退为默认 60 req / 1s。
@@ -334,6 +370,13 @@ func NewQuotaLimiter(cfg QuotaConfig) *QuotaLimiter {
 		now:           time.Now,
 		buckets:       make(map[string][]time.Time),
 		streamBuckets: make(map[string][]time.Time),
+		syncBuckets:   make(map[string][]time.Time),
+		modelBuckets:  make(map[string][]time.Time),
+		docsBuckets:   make(map[string][]time.Time),
+		searchBuckets: make(map[string][]time.Time),
+		modelActive:   make(map[string]int),
+		docsActive:    make(map[string]int),
+		searchActive:  make(map[string]int),
 	}
 }
 
@@ -350,24 +393,83 @@ func (l *QuotaLimiter) Allow(pluginID string) error {
 	return l.allowLocked(l.buckets, pluginID, l.maxRequests)
 }
 
-// AllowCapability 按能力与动作选择限流桶：process.stdio/write 走独立高吞吐流式桶（默认 600 req/s，按配置等比缩放），其余能力沿用普通配额桶。
+// AllowCapability 将流式写、目录更新及付费补全分桶，避免耗尽普通请求的配额。
 func (l *QuotaLimiter) AllowCapability(pluginID string, cap pluginapi.Capability, action string) error {
 	if l == nil {
 		return nil
 	}
-	if cap == pluginapi.CapProcessStdio && action == "write" {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch cap {
+	case pluginapi.CapToolsSync:
+		// 目录重建持有全局写锁，每个插件每窗口最多更新四次。
+		return l.allowLocked(l.syncBuckets, pluginID, min(l.maxRequests, 4))
+	case pluginapi.CapModelComplete:
+		return l.allowLocked(l.modelBuckets, pluginID, min(l.maxRequests, 4))
+	case pluginapi.CapDocumentsExtract:
+		return l.allowLocked(l.docsBuckets, pluginID, min(l.maxRequests, 8))
+	case pluginapi.CapWebSearch:
+		// 网页搜索可能复用内置浏览器或受限外部源，每插件收紧为每窗口最多 2 次请求。
+		return l.allowLocked(l.searchBuckets, pluginID, min(l.maxRequests, 2))
+	case pluginapi.CapProcessStdio:
+		if action == "write" {
+			limit := l.maxRequests * processStdioWriteQuotaMultiplier
+			if limit <= 0 || limit < l.maxRequests {
+				limit = DefaultQuotaMaxRequests * processStdioWriteQuotaMultiplier
+			}
+			return l.allowLocked(l.streamBuckets, pluginID, limit)
+		}
+	}
+	return l.allowLocked(l.buckets, pluginID, l.maxRequests)
+}
+
+// 长补全可跨越多个限流窗口，每插件最多保留两个在途请求，退出处理器时归还。
+func (l *QuotaLimiter) acquireModel(pluginID string) (func(), error) {
+	return l.acquireActive(l.modelActive, pluginID, 2, "model.complete concurrency limit exceeded")
+}
+
+// 文档抽字涉及大体积 PDF/ZIP 解压，每插件最多 2 个并发在途请求以防打满宿主机 CPU。
+func (l *QuotaLimiter) acquireDocuments(pluginID string) (func(), error) {
+	return l.acquireActive(l.docsActive, pluginID, 2, "documents.extract concurrency limit exceeded")
+}
+
+// 网页搜索在用户使用内置浏览器搜索后端时会共用标签页，因此同时施加单插件与全宿主 2 并发硬顶。
+func (l *QuotaLimiter) acquireWebSearch(pluginID string) (func(), error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.searchActive[pluginID] >= 2 || l.searchGlobalBusy >= 2 {
+		return nil, pluginapi.NewRetryableError(pluginapi.CodeQuotaExceeded, "web.search concurrency limit exceeded", 1000)
+	}
+	l.searchActive[pluginID]++
+	l.searchGlobalBusy++
+	return func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if l.streamBuckets == nil {
-			l.streamBuckets = make(map[string][]time.Time)
+		l.searchActive[pluginID]--
+		if l.searchActive[pluginID] <= 0 {
+			delete(l.searchActive, pluginID)
 		}
-		limit := l.maxRequests * processStdioWriteQuotaMultiplier
-		if limit <= 0 || limit < l.maxRequests {
-			limit = DefaultQuotaMaxRequests * processStdioWriteQuotaMultiplier
+		if l.searchGlobalBusy > 0 {
+			l.searchGlobalBusy--
 		}
-		return l.allowLocked(l.streamBuckets, pluginID, limit)
+	}, nil
+}
+
+func (l *QuotaLimiter) acquireActive(active map[string]int, pluginID string, limit int, msg string) (func(), error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if active[pluginID] >= limit {
+		return nil, pluginapi.NewRetryableError(pluginapi.CodeQuotaExceeded, msg, 1000)
 	}
-	return l.Allow(pluginID)
+	active[pluginID]++
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		active[pluginID]--
+		if active[pluginID] <= 0 {
+			delete(active, pluginID)
+		}
+	}, nil
 }
 
 func (l *QuotaLimiter) allowLocked(buckets map[string][]time.Time, pluginID string, limit int) error {
@@ -405,7 +507,7 @@ func (l *QuotaLimiter) allowLocked(buckets map[string][]time.Time, pluginID stri
 	return nil
 }
 
-// Reset 清除指定插件的限流滑动窗口计数状态（含普通桶与流式写桶）。
+// Reset 清除指定插件的限流滑动窗口计数状态，不提前释放仍在执行的补全槽位。
 func (l *QuotaLimiter) Reset(pluginID string) {
 	if l == nil {
 		return
@@ -413,5 +515,9 @@ func (l *QuotaLimiter) Reset(pluginID string) {
 	l.mu.Lock()
 	delete(l.buckets, pluginID)
 	delete(l.streamBuckets, pluginID)
+	delete(l.modelBuckets, pluginID)
+	delete(l.docsBuckets, pluginID)
+	delete(l.searchBuckets, pluginID)
+	delete(l.syncBuckets, pluginID)
 	l.mu.Unlock()
 }

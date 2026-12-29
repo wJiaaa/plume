@@ -16,6 +16,7 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
 )
 
 func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
@@ -90,9 +91,14 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 	if targetRect.Y-(quoteBtn.Y+quoteBtn.H) > 36 {
 		t.Fatalf("浮条距离目标行过远（疑似跑回顶部）：quoteBtn=%+v target=%+v list=%+v", quoteBtn, targetRect, listRect)
 	}
-	quoteCenterX := quoteBtn.X + quoteBtn.W/2
-	if math.Abs(float64(quoteCenterX-clickX)) > 24 {
-		t.Fatalf("浮条水平中心应靠近双击位置：quoteCenterX=%.1f clickX=%.1f quoteBtn=%+v", quoteCenterX, clickX, quoteBtn)
+	barMinX, barMaxX := quoteBtn.X, quoteBtn.X+quoteBtn.W
+	if sideBtn, hasSide := h.tester.Find(locales.In("zh-Hans").SideChatQuoteAction()); hasSide {
+		barMinX = min(barMinX, sideBtn.X)
+		barMaxX = max(barMaxX, sideBtn.X+sideBtn.W)
+	}
+	barCenterX := (barMinX + barMaxX) / 2
+	if math.Abs(float64(barCenterX-clickX)) > 24 {
+		t.Fatalf("浮条水平中心应靠近双击位置：barCenterX=%.1f clickX=%.1f quoteBtn=%+v bar=[%.1f,%.1f]", barCenterX, clickX, quoteBtn, barMinX, barMaxX)
 	}
 
 	// 2. 滚动消息流：浮条随选区纵坐标同步移动，滚出视口时隐藏。

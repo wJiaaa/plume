@@ -338,7 +338,7 @@ export default function SimpleView() {
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
 			tt.Frame()
-			if _, gen, _, _, ok := mgr.ActiveSurfaceIdentity(surfaceID); ok && gen == "inst-evict-1" {
+			if _, gen, _, ok := mgr.ActiveSurfaceIdentity(surfaceID); ok && gen == "inst-evict-1" {
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -395,6 +395,181 @@ export default function SimpleView() {
 	waitUnmounted(p3SidebarID)
 	if kept := adapter.tsxKeepAlive.KeptPagesPeek(); len(kept) != 0 {
 		t.Fatalf("expected empty keep-alive pool after idle eviction, got %v", kept)
+	}
+}
+
+func TestTSXRailPageHeaderJoinsKeepAliveAndEvictsCleanly(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	var mu sync.Mutex
+	mounted := map[string]int{}
+	unmounted := map[string]int{}
+	var hdrVisHistory []bool
+
+	rt.mountFn = func(_ context.Context, _ string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+		mu.Lock()
+		mounted[req.SurfaceID]++
+		mu.Unlock()
+		return nil, "inst-hdr-ka", nil
+	}
+	rt.unmountFn = func(_, _ string, body pluginapi.UIUnmountBody) error {
+		mu.Lock()
+		unmounted[body.SurfaceID]++
+		mu.Unlock()
+		return nil
+	}
+	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		if req.Method == "hdr.vis" {
+			var in struct {
+				Visible bool `json:"visible"`
+			}
+			_ = json.Unmarshal(req.Args, &in)
+			mu.Lock()
+			hdrVisHistory = append(hdrVisHistory, in.Visible)
+			mu.Unlock()
+		}
+		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+	}
+
+	const pluginID = "com.acme.hdrka"
+	pageSrc := `
+import { Column, Text } from "mygo/ui"
+export default function Page() {
+  return <Column style={{ width: "fill", height: "fill" }}><Text>HdrKAPage</Text></Column>
+}
+`
+	hdrSrc := `
+import { Row, Text, createSignal, createEffect } from "mygo/ui"
+import { PlumeButton, PlumeHost, useSignal } from "mygo/go"
+export default function Header() {
+  const [surfaceVisible] = useSignal<boolean>("surfaceVisible")
+  const [n, setN] = createSignal(0)
+  createEffect(() => {
+    void PlumeHost.rpc("hdr.vis", { visible: surfaceVisible() }).catch(() => {})
+  })
+  return (
+    <Row style={{ gap: 6, align: "center" }}>
+      <Text>{() => "hdr-state:" + String(n()) + ":vis:" + String(surfaceVisible())}</Text>
+      <PlumeButton text="BumpHdr" onClick={() => setN(n() + 1)} />
+    </Row>
+  )
+}
+`
+	stageMultiTSXFixture(t, rt, pluginID, "gen-1", map[string]string{
+		"Page.tsx":   pageSrc,
+		"Header.tsx": hdrSrc,
+	})
+	pageID := externalSlotKey(pluginID, "main")
+	hdrSurfID := externalSlotKey(pluginID, "top")
+	catalog := []ExternalSlotEntry{
+		{
+			PluginID: pluginID, DisplayName: "HdrKA", Generation: "gen-1", Origin: "local",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "main", Title: "Main", Presentation: pluginapi.PresentationTSX, Entry: "ui/Page.tsx"},
+		},
+		{
+			PluginID: pluginID, DisplayName: "HdrKA", Generation: "gen-1", Origin: "local",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageHeader, ID: "top", PageID: "main", Title: "Top", Presentation: pluginapi.PresentationTSX, Entry: "ui/Header.tsx"},
+		},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:   mgr,
+		Surfaces:  pluginsurface.NewState(nil),
+		CatalogFn: func() []ExternalSlotEntry { return catalog },
+	})
+	defer adapter.CloseTSXHost()
+	adapter.SetTSXPageKeepAliveLimits(2, 80*time.Millisecond)
+
+	activePage := ui.NewSignal(pageID)
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
+		c := ui.Current()
+		first := true
+		ui.Watch(activePage.Get, func(next, _ string) {
+			if first {
+				first = false
+				if next != "" && c != nil {
+					c.Post(func() { adapter.SyncActiveTSXRailPage(next) })
+				}
+				return
+			}
+			adapter.SyncActiveTSXRailPage(next)
+		})
+		keptPages := ui.NewMemoFunc(adapter.KeptTSXRailPages, slices.Equal)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Align(s.Center)).Children(func() {
+				BuildTSXPageHeaderStack(TSXPageHeaderStackSpec{
+					ActivePageID: activePage.Get,
+					KeptPageIDs:  adapter.KeptTSXRailPageHeaders,
+					ReduceMotion: func() bool { return true },
+					RenderHeader: func(pid string) { adapter.BuildTSXRailPageHeader(pid) },
+				})
+			})
+			ui.Box().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+				ui.For(keptPages, func(id string) string { return id }, func(pid string) {
+					ui.Box().Key("pg-"+pid).Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
+						return activePage.Get() != pid
+					}).Children(func() {
+						adapter.BuildRailPage(pid, 0, 0)
+					})
+				})
+			})
+		})
+	}, 640, 400)
+	defer tt.Close()
+
+	waitForTestText(t, tt, "hdr-state:0:vis:true")
+	if err := tt.Click("BumpHdr"); err != nil {
+		t.Fatalf("click BumpHdr: %v", err)
+	}
+	waitForTestText(t, tt, "hdr-state:1:vis:true")
+
+	// 切离后页头 surfaceVisible 转 false 且不立即卸载。
+	activePage.Set("")
+	tt.Frame()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		mu.Lock()
+		gotFalse := len(hdrVisHistory) > 0 && !hdrVisHistory[len(hdrVisHistory)-1]
+		mu.Unlock()
+		if gotFalse {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if tt.HasText("hdr-state:1:vis:false") || tt.HasText("hdr-state:1:vis:true") {
+		t.Fatal("hidden page_header must not remain visible after leaving page")
+	}
+
+	// 切回后无重挂载且保留页头状态。
+	activePage.Set(pageID)
+	waitForTestText(t, tt, "hdr-state:1:vis:true")
+	mu.Lock()
+	hdrMounts := mounted[hdrSurfID]
+	mu.Unlock()
+	if hdrMounts != 1 {
+		t.Fatalf("expected page_header mounted once across hide/show, got %d", hdrMounts)
+	}
+
+	// 切离后等待空闲超时（80ms）：page 与 page_header 必须同步淘汰并发送 UnmountUI。
+	activePage.Set("")
+	tt.Frame()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		mu.Lock()
+		done := unmounted[pageID] > 0 && unmounted[hdrSurfID] > 0
+		mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mu.Lock()
+	pUn, hUn := unmounted[pageID], unmounted[hdrSurfID]
+	mu.Unlock()
+	if pUn == 0 || hUn == 0 {
+		t.Fatalf("expected both page and page_header unmounted after idle TTL, got page=%d header=%d", pUn, hUn)
 	}
 }
 

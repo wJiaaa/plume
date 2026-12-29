@@ -42,7 +42,7 @@ func TestHostCatalogExposesClonedRolesAndRejectsLegacyMinor(t *testing.T) {
 			ID:              "com.test.role-provider",
 			Version:         "1.0.0",
 			DisplayName:     "Role Provider",
-			API:             pluginapi.V2_13Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Roles: []pluginapi.RoleDecl{
 				{
@@ -59,7 +59,7 @@ func TestHostCatalogExposesClonedRolesAndRejectsLegacyMinor(t *testing.T) {
 			},
 		},
 		RunStream: func(rctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.test.role-provider", Version: "1.0.0", API: pluginapi.V2_13Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.test.role-provider", Version: "1.0.0", API: pluginapi.V2_15Range})
 			return srv.RunStream(rctx, r, w)
 		},
 	}); err != nil {
@@ -99,7 +99,7 @@ func TestHostModelContextCapabilityGatingAndPatchEnforcement(t *testing.T) {
 				ID:              id,
 				Version:         "1.0.0",
 				DisplayName:     id,
-				API:             pluginapi.V2_13Range,
+				API:             pluginapi.V2_15Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				Capabilities:    caps,
 				Interceptors: []pluginapi.InterceptorDecl{
@@ -107,7 +107,7 @@ func TestHostModelContextCapabilityGatingAndPatchEnforcement(t *testing.T) {
 				},
 			},
 			RunStream: func(rctx context.Context, r io.Reader, w io.Writer) error {
-				srv := pluginsdk.New(pluginapi.Identity{ID: id, Version: "1.0.0", API: pluginapi.V2_13Range})
+				srv := pluginsdk.New(pluginapi.Identity{ID: id, Version: "1.0.0", API: pluginapi.V2_15Range})
 				_ = srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, func(_ context.Context, req pluginapi.HookInterceptRequest, _ *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
 					view, decErr := pluginapi.DecodeModelContextView(req.Payload)
 					if decErr != nil {

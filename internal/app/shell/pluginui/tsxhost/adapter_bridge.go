@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -35,20 +37,29 @@ type InteractionBridge struct {
 	PickPaths             func(owner, generation, surfaceID string, opts PathPickOptions, deliver func(PathPickResult))
 	AuthorizeDroppedFiles func(owner, generation, surfaceID string, paths []string, deliver func(PathPickResult))
 	CloseSidebarDrawer    func()
+	SetPanelScope         func(pluginID, pageID, surfaceID string, scope *PanelScopeSpec)
 }
 
-// ChatPaneBridge 封装壳层向外部 TSX 视图注入的受限专属会话聊天窗格回调（强制 Owner == pluginID）。
+// ChatPaneBridge 封装壳层向外部 TSX 视图注入的受限专属会话聊天窗格与多 Agent 高复用原生宿主原语回调（强制 Owner == pluginID）。
 type ChatPaneBridge struct {
-	Build          func(pluginID, surfaceID string, opts ChatPaneOptions)
-	SendPrompt     func(pluginID, surfaceID, scopeKey, text string) bool
-	DraftPrompt    func(pluginID, surfaceID, scopeKey, text string) bool
-	ReleaseSurface func(pluginID, surfaceID string)
-	// NewModelSelect 为 <PlumeModelSelect> 建一个模型菜单渲染器。
-	NewModelSelect func(pluginID, surfaceID string) func(ModelSelectOptions)
-	// BuildRequests 为 <PlumeSessionRequests> 渲染插件名下会话的请求卡。
-	BuildRequests func(pluginID, surfaceID string, opts SessionRequestsOptions)
-	// DeclarePanelScope 为 <PlumePanelScope> 记下独立页的右侧面板作用域。
-	DeclarePanelScope func(pluginID, surfaceID string, spec PanelScopeSpec)
+	Build                func(pluginID, surfaceID string, opts ChatPaneOptions)
+	SendPrompt           func(pluginID, surfaceID, sessionID, text string) bool
+	DraftPrompt          func(pluginID, surfaceID, sessionID, text string) bool
+	ReleasePane          func(pluginID, surfaceID, paneID string)
+	ReleaseSurface       func(pluginID, surfaceID string)
+	BuildRequests        func(pluginID, surfaceID string, opts RequestsOptions)
+	BuildTurnTools       func(pluginID, surfaceID string, opts TurnToolsOptions)
+	ModelCatalog         func() ModelCatalogSnapshot
+	BuildAttachmentStrip func(pluginID, surfaceID, key string, paths func() []string, onRemove func(string))
+	BuildSentAttachments func(pluginID, surfaceID, key, sessionID string, paths []string)
+	BuildBackToBottom    func(key string, scroll *ui.ScrollState, unread func() bool, onReturn func())
+	BuildMarkdown        func(pluginID, surfaceID string, opts MarkdownOptions)
+	BuildListRow         func(spec pluginsurface.ListRowSpec)
+	FontSize             func() float32
+	PermissionMode       func() string
+	Projects             func() []HostProjectInfo
+	OpenSessionLink      func(sessionID string)
+	OpenMarkdownImage    func(url, alt string)
 }
 
 // TerminalBridge 封装壳层向外部 TSX 视图注入的通用流式原生终端渲染、字号与配色热更新及脱敏截尾回调。
@@ -57,25 +68,6 @@ type TerminalBridge struct {
 	SetFont     func(pluginID, streamID string, fontSize float32)
 	SetTheme    func(pluginID, streamID, themeJSON string)
 	CaptureTail func(pluginID, streamID string, maxLines int) (string, error)
-}
-
-func (b ChatPaneBridge) newModelSelect(pluginID, surfaceID string) func(ModelSelectOptions) {
-	if b.NewModelSelect == nil {
-		return nil
-	}
-	return b.NewModelSelect(pluginID, surfaceID)
-}
-
-func (b ChatPaneBridge) buildRequests(pluginID, surfaceID string, opts SessionRequestsOptions) {
-	if b.BuildRequests != nil {
-		b.BuildRequests(pluginID, surfaceID, opts)
-	}
-}
-
-func (b ChatPaneBridge) declarePanelScope(pluginID, surfaceID string, spec PanelScopeSpec) {
-	if b.DeclarePanelScope != nil {
-		b.DeclarePanelScope(pluginID, surfaceID, spec)
-	}
 }
 
 // AdapterDeps 描述上层插件 UI 适配器创建 tsxhost.Controller 所需的窄回调集合。
@@ -138,7 +130,7 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 		}
 		return deps.Terminal()
 	}
-	return New(Host{
+	host := Host{
 		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
 			if deps.StagedUIAssets == nil {
 				return "", "", nil, false
@@ -270,63 +262,15 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 			}
 			inter.AuthorizeDroppedFiles(pluginID, generation, surfaceID, paths, deliver)
 		},
-		BuildChatPane: func(pluginID, surfaceID string, opts ChatPaneOptions) {
-			if cp := readChatPane(); cp.Build != nil {
-				cp.Build(pluginID, surfaceID, opts)
-			}
-		},
-		SendChatPanePrompt: func(pluginID, surfaceID, scopeKey, text string) bool {
-			if cp := readChatPane(); cp.SendPrompt != nil {
-				return cp.SendPrompt(pluginID, surfaceID, scopeKey, text)
-			}
-			return false
-		},
-		DraftChatPanePrompt: func(pluginID, surfaceID, scopeKey, text string) bool {
-			if cp := readChatPane(); cp.DraftPrompt != nil {
-				return cp.DraftPrompt(pluginID, surfaceID, scopeKey, text)
-			}
-			return false
-		},
-		ReleaseChatPane: func(pluginID, surfaceID string) {
-			if cp := readChatPane(); cp.ReleaseSurface != nil {
-				cp.ReleaseSurface(pluginID, surfaceID)
-			}
-		},
-		NewModelSelect: func(pluginID, surfaceID string) func(ModelSelectOptions) {
-			return readChatPane().newModelSelect(pluginID, surfaceID)
-		},
-		BuildSessionRequests: func(pluginID, surfaceID string, opts SessionRequestsOptions) {
-			readChatPane().buildRequests(pluginID, surfaceID, opts)
-		},
-		DeclarePanelScope: func(pluginID, surfaceID string, spec PanelScopeSpec) {
-			readChatPane().declarePanelScope(pluginID, surfaceID, spec)
-		},
-		BuildTerminal: func(pluginID, surfaceID, streamID string, fontSize float32) {
-			if tb := readTerminal(); tb.Build != nil {
-				tb.Build(pluginID, surfaceID, streamID, fontSize)
-			}
-		},
-		SetTerminalFont: func(pluginID, streamID string, fontSize float32) {
-			if tb := readTerminal(); tb.SetFont != nil {
-				tb.SetFont(pluginID, streamID, fontSize)
-			}
-		},
-		SetTerminalTheme: func(pluginID, streamID, themeJSON string) {
-			if tb := readTerminal(); tb.SetTheme != nil {
-				tb.SetTheme(pluginID, streamID, themeJSON)
-			}
-		},
-		CaptureTerminalTail: func(pluginID, streamID string, maxLines int) (string, error) {
-			tb := readTerminal()
-			if tb.CaptureTail == nil {
-				return "", errors.New("host terminal capture unavailable")
-			}
-			return tb.CaptureTail(pluginID, streamID, maxLines)
-		},
 		EditorTheme: deps.EditorTheme,
 		CloseSidebarDrawer: func() {
 			if inter := readInteraction(); inter.CloseSidebarDrawer != nil {
 				inter.CloseSidebarDrawer()
+			}
+		},
+		SetPanelScope: func(pluginID, pageID, surfaceID string, scope *PanelScopeSpec) {
+			if inter := readInteraction(); inter.SetPanelScope != nil {
+				inter.SetPanelScope(pluginID, pageID, surfaceID, scope)
 			}
 		},
 		OnModalStyleChanged: deps.OnModalStyleChanged,
@@ -349,5 +293,161 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 		Locale:    deps.Locale,
 		OnConsole: deps.OnConsole,
 		OnError:   deps.OnError,
-	})
+	}
+	attachAdapterChatPaneHost(&host, readChatPane)
+	attachAdapterTerminalHost(&host, readTerminal)
+	return New(host)
+}
+
+func attachAdapterWorkbenchHost(h *Host, readChatPane func() ChatPaneBridge) {
+	h.BuildListRow = func(spec pluginsurface.ListRowSpec) {
+		if cp := readChatPane(); cp.BuildListRow != nil {
+			cp.BuildListRow(spec)
+		}
+	}
+	h.FontSize = func() float32 {
+		if cp := readChatPane(); cp.FontSize != nil {
+			return cp.FontSize()
+		}
+		return 14
+	}
+	h.PermissionMode = func() string {
+		if cp := readChatPane(); cp.PermissionMode != nil {
+			return cp.PermissionMode()
+		}
+		return ""
+	}
+	h.Projects = func() []HostProjectInfo {
+		if cp := readChatPane(); cp.Projects != nil {
+			return cp.Projects()
+		}
+		return nil
+	}
+}
+
+func hostModelsFromCatalog(cat ModelCatalogSnapshot) []HostModelInfo {
+	out := make([]HostModelInfo, 0, len(cat.Models))
+	for _, m := range cat.Models {
+		if id := strings.TrimSpace(m.ID); id != "" {
+			out = append(out, HostModelInfo{
+				ID:       id,
+				ModelID:  strings.TrimSpace(m.ModelID),
+				Name:     strings.TrimSpace(m.Name),
+				Provider: strings.TrimSpace(m.Provider),
+				Window:   strings.TrimSpace(m.Window),
+				Engine:   m.IsExternalEngine,
+			})
+		}
+	}
+	return out
+}
+
+func attachAdapterChatPaneHost(h *Host, readChatPane func() ChatPaneBridge) {
+	h.BuildChatPane = func(pluginID, surfaceID string, opts ChatPaneOptions) {
+		if cp := readChatPane(); cp.Build != nil {
+			cp.Build(pluginID, surfaceID, opts)
+		}
+	}
+	h.SendChatPanePrompt = func(pluginID, surfaceID, sessionID, text string) bool {
+		if cp := readChatPane(); cp.SendPrompt != nil {
+			return cp.SendPrompt(pluginID, surfaceID, sessionID, text)
+		}
+		return false
+	}
+	h.DraftChatPanePrompt = func(pluginID, surfaceID, sessionID, text string) bool {
+		if cp := readChatPane(); cp.DraftPrompt != nil {
+			return cp.DraftPrompt(pluginID, surfaceID, sessionID, text)
+		}
+		return false
+	}
+	h.ReleaseChatPane = func(pluginID, surfaceID, paneID string) {
+		if cp := readChatPane(); cp.ReleasePane != nil {
+			cp.ReleasePane(pluginID, surfaceID, paneID)
+		}
+	}
+	h.ReleaseChatSurface = func(pluginID, surfaceID string) {
+		if cp := readChatPane(); cp.ReleaseSurface != nil {
+			cp.ReleaseSurface(pluginID, surfaceID)
+		}
+	}
+	h.BuildRequests = func(pluginID, surfaceID string, opts RequestsOptions) {
+		if cp := readChatPane(); cp.BuildRequests != nil {
+			cp.BuildRequests(pluginID, surfaceID, opts)
+		}
+	}
+	h.BuildTurnTools = func(pluginID, surfaceID string, opts TurnToolsOptions) {
+		if cp := readChatPane(); cp.BuildTurnTools != nil {
+			cp.BuildTurnTools(pluginID, surfaceID, opts)
+		}
+	}
+	h.ModelCatalog = func() ModelCatalogSnapshot {
+		if cp := readChatPane(); cp.ModelCatalog != nil {
+			return cp.ModelCatalog()
+		}
+		return ModelCatalogSnapshot{}
+	}
+	h.BuildAttachmentStrip = func(pluginID, surfaceID, key string, paths func() []string, onRemove func(string)) bool {
+		if cp := readChatPane(); cp.BuildAttachmentStrip != nil {
+			cp.BuildAttachmentStrip(pluginID, surfaceID, key, paths, onRemove)
+			return true
+		}
+		return false
+	}
+	h.BuildSentAttachments = func(pluginID, surfaceID, key, sessionID string, paths []string) bool {
+		if cp := readChatPane(); cp.BuildSentAttachments != nil {
+			cp.BuildSentAttachments(pluginID, surfaceID, key, sessionID, paths)
+			return true
+		}
+		return false
+	}
+	h.BuildBackToBottom = func(key string, scroll *ui.ScrollState, unread func() bool, onReturn func()) bool {
+		if cp := readChatPane(); cp.BuildBackToBottom != nil {
+			cp.BuildBackToBottom(key, scroll, unread, onReturn)
+			return true
+		}
+		return false
+	}
+	h.BuildMarkdown = func(pluginID, surfaceID string, opts MarkdownOptions) bool {
+		if cp := readChatPane(); cp.BuildMarkdown != nil {
+			cp.BuildMarkdown(pluginID, surfaceID, opts)
+			return true
+		}
+		return false
+	}
+	h.OpenSessionLink = func(sessionID string) {
+		if cp := readChatPane(); cp.OpenSessionLink != nil {
+			cp.OpenSessionLink(sessionID)
+		}
+	}
+	h.OpenMarkdownImage = func(url, alt string) {
+		if cp := readChatPane(); cp.OpenMarkdownImage != nil {
+			cp.OpenMarkdownImage(url, alt)
+		}
+	}
+	attachAdapterWorkbenchHost(h, readChatPane)
+}
+
+func attachAdapterTerminalHost(h *Host, readTerminal func() TerminalBridge) {
+	h.BuildTerminal = func(pluginID, surfaceID, streamID string, fontSize float32) {
+		if tb := readTerminal(); tb.Build != nil {
+			tb.Build(pluginID, surfaceID, streamID, fontSize)
+		}
+	}
+	h.SetTerminalFont = func(pluginID, streamID string, fontSize float32) {
+		if tb := readTerminal(); tb.SetFont != nil {
+			tb.SetFont(pluginID, streamID, fontSize)
+		}
+	}
+	h.SetTerminalTheme = func(pluginID, streamID, themeJSON string) {
+		if tb := readTerminal(); tb.SetTheme != nil {
+			tb.SetTheme(pluginID, streamID, themeJSON)
+		}
+	}
+	h.CaptureTerminalTail = func(pluginID, streamID string, maxLines int) (string, error) {
+		tb := readTerminal()
+		if tb.CaptureTail == nil {
+			return "", errors.New("host terminal capture unavailable")
+		}
+		return tb.CaptureTail(pluginID, streamID, maxLines)
+	}
 }
