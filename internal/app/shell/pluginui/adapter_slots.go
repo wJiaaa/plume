@@ -54,10 +54,9 @@ func (a *ExternalUIAdapter) InterceptClosePanelTabInWindow(tabID int, kind, wind
 		return false
 	}
 	sid := panelSurfaceID(kind, tabID, e.Slot.MultiInstance)
-	instPluginID, _, _, _, active := a.cfg.Manager.ActiveSurfaceIdentity(sid)
+	instPluginID, _, _, active := a.cfg.Manager.ActiveSurfaceIdentity(sid)
 	useActiveSurface := active && instPluginID == e.PluginID
-	useStaticBuiltin := !active && strings.TrimSpace(e.Origin) == "builtin" && a.cfg.Manager.activePluginGeneration(e.PluginID) != ""
-	if !useActiveSurface && !useStaticBuiltin {
+	if !useActiveSurface {
 		return false
 	}
 	ownerWinID := strings.TrimSpace(windowID)
@@ -270,7 +269,7 @@ func (a *ExternalUIAdapter) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return a.HasToolCard(req.ToolName)
 }
 
-// BuildToolCard 渲染插件自定义工具调用卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
+// BuildToolCard 渲染外部插件自定义工具调用卡片（按契约挂载 tsx/html 视图）。
 func (a *ExternalUIAdapter) BuildToolCard(req stateplugins.ToolCardReq) {
 	e, ok := a.matchToolCard(req.ToolName)
 	if !ok {
@@ -282,17 +281,10 @@ func (a *ExternalUIAdapter) BuildToolCard(req stateplugins.ToolCardReq) {
 	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), firstNonEmptyStr(req.CallID, req.SessionID, "card"))
 	initCtx := buildToolCardContext(req)
 	winID := a.resolveWindowID(req.WindowID, req.Popout)
-	nvCtx := a.nativeViewCtxFromEntry(e, sid, req.SessionID, req.PaneID, initCtx, req.Width, 0)
-	nvCtx.Shown = true
-	nvCtx.Popout = req.Popout
-	nvCtx.WindowID = winID
-	if a.mountNativeView(e, nvCtx) {
-		return
-	}
 	a.mountExternalCardSlot(externalSlotMountReq{
 		entry: e, surfaceID: sid, uiSlot: uischema.SlotToolCard, sessionID: req.SessionID,
 		popout: req.Popout, windowID: winID, newWV: req.NewWebView, initCtx: initCtx,
-		width: 0, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
+		width: req.Width, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
 	})
 }
 
@@ -320,7 +312,7 @@ func (a *ExternalUIAdapter) HandlesOwnedSessionLinks(ownerPluginID string) bool 
 }
 
 // FocusRailPageSession 将目标独立会话 ID 以通用契约（host.focus_session 实时事件或初始上下文 focusSessionId）
-// 投递给声明了 handlesOwnedSessionLinks 的插件独立页，覆盖内置原生、TSX 与 HTML 三类渲染形态。
+// 投递给声明了 handlesOwnedSessionLinks 的外部插件独立页（覆盖 TSX 与 HTML 渲染形态）。
 func (a *ExternalUIAdapter) FocusRailPageSession(pageID, sessionID string) bool {
 	pageID = strings.TrimSpace(pageID)
 	sid := strings.TrimSpace(sessionID)
@@ -334,9 +326,7 @@ func (a *ExternalUIAdapter) FocusRailPageSession(pageID, sessionID string) bool 
 	dispatched := false
 	if a.cfg.Manager != nil {
 		if raw, err := marshalRaw(map[string]any{"focusSessionId": sid}); err == nil {
-			if a.cfg.Manager.DispatchHostNativeViewEvent(pageID, e.Slot.ID, "host.focus_session", raw) {
-				dispatched = true
-			} else if instPluginID, instGen, mountSeq, _, active := a.cfg.Manager.ActiveSurfaceIdentity(pageID); active && instPluginID == e.PluginID && mountSeq > 0 {
+			if instPluginID, instGen, mountSeq, active := a.cfg.Manager.ActiveSurfaceIdentity(pageID); active && instPluginID == e.PluginID && mountSeq > 0 {
 				evBody := pluginapi.UIPublishBody{
 					SurfaceID: pageID, MountSeq: mountSeq, Event: "host.focus_session", Payload: raw,
 				}
@@ -402,29 +392,21 @@ func (a *ExternalUIAdapter) clearPendingPageFocusForPlugin(pluginID string) {
 	}
 }
 
-// BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 tsx/html 视图，
+// BuildRailPage 渲染目标外部插件独立主舞台页面（按契约挂载 tsx/html 视图），
 // 并自动将待聚焦的独立会话 ID（focusSessionId）注入初始上下文。
 func (a *ExternalUIAdapter) BuildRailPage(pageID string, width, height float32) {
 	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
 		winID := a.resolveWindowID("", false)
 		focusSID := a.consumePendingPageFocus(pageID)
-		initCtx := a.buildRailPageInitialContext(pageID, focusSID, false)
-		nvCtx := a.nativeViewCtxFromEntry(e, pageID, "", "", initCtx, width, height)
-		nvCtx.WindowID = winID
-		nvCtx.Shown = true
-		if a.mountNativeView(e, nvCtx) {
-			return
-		}
-		tsxCtx := a.buildRailPageInitialContext(pageID, focusSID, true)
-		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), winID, false, tsxCtx, true) {
-			return
-		}
-		if strings.TrimSpace(e.Origin) == "builtin" {
-			return
+		if e.Slot.Presentation == pluginapi.PresentationTSX {
+			tsxCtx := a.buildRailPageInitialContext(pageID, focusSID, true)
+			if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), winID, false, tsxCtx, true) {
+				return
+			}
 		}
 		desc := descriptorFromEntry(e, pageID, uischema.SlotPage, "")
 		desc.WindowID = winID
-		desc.InitialContext = initCtx
+		desc.InitialContext = a.buildRailPageInitialContext(pageID, focusSID, false)
 		a.mountPane("ext-rail-page-"+pageID, desc, width, height)
 	}
 }

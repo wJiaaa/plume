@@ -216,7 +216,7 @@ func TestHostActionAttachMediaRefsCapabilityGate(t *testing.T) {
 		for _, c := range caps {
 			grants = append(grants, pluginapi.CapabilityGrant{Name: c, Reason: "test"})
 		}
-		if rerr := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		if rerr := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 			Manifest: pluginapi.Manifest{
 				ManifestVersion: pluginapi.ManifestVersion,
 				ID:              id,

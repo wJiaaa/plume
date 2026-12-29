@@ -385,9 +385,17 @@ func handleModelsList(ctx context.Context, deps Deps, req capgate.Request) (json
 	if err != nil {
 		return nil, capimpl.MapErr(ctx, err)
 	}
-	items, err := projectSafeModels(raw)
+	projected, err := projectSafeModels(raw)
 	if err != nil {
 		return nil, err
+	}
+	// 严禁把纯生图模型混入对话 Models 列表，防止污染外部对话插件下拉框。
+	items := make([]pluginapi.ModelInfo, 0, len(projected))
+	for _, m := range projected {
+		if m.ImageOutput {
+			continue
+		}
+		items = append(items, m)
 	}
 	defaultModel := ""
 	if deps.DefaultModelOps != nil {
@@ -395,10 +403,45 @@ func handleModelsList(ctx context.Context, deps Deps, req capgate.Request) (json
 			defaultModel = strings.TrimSpace(dm)
 		}
 	}
+	var (
+		imageItems        []pluginapi.ModelInfo
+		defaultImageModel string
+	)
+	imgOps := deps.ImageModelCatalogOps
+	if imgOps == nil {
+		if fallback, ok := deps.SessionOps.(ImageModelCatalogOps); ok {
+			imgOps = fallback
+		}
+	}
+	if imgOps != nil {
+		rawImg, imgErr := imgOps.ListImageModels(ctx)
+		if imgErr != nil {
+			return nil, capimpl.MapErr(ctx, imgErr)
+		}
+		projectedImg, projErr := projectSafeModels(rawImg)
+		if projErr != nil {
+			return nil, projErr
+		}
+		if len(projectedImg) > 0 {
+			imageItems = make([]pluginapi.ModelInfo, len(projectedImg))
+			for i, m := range projectedImg {
+				m.ImageOutput = true
+				imageItems[i] = m
+			}
+		}
+		if dim, dimErr := imgOps.DefaultImageModel(ctx); dimErr == nil {
+			defaultImageModel = strings.TrimSpace(dim)
+		}
+		if defaultImageModel == "" && len(imageItems) > 0 {
+			defaultImageModel = imageItems[0].ID
+		}
+	}
 	return capimpl.MarshalJSON(pluginapi.ModelsListResponse{
-		Models:       items,
-		DefaultModel: defaultModel,
-		Total:        len(items),
+		Models:            items,
+		DefaultModel:      defaultModel,
+		ImageModels:       imageItems,
+		DefaultImageModel: defaultImageModel,
+		Total:             len(items),
 	})
 }
 
@@ -421,6 +464,7 @@ func projectSafeModels(raw any) ([]pluginapi.ModelInfo, error) {
 		SupportsThinking bool   `json:"supportsThinking"`
 		SupportsImages   bool   `json:"supportsImages"`
 		SupportsTools    bool   `json:"supportsTools"`
+		ImageOutput      bool   `json:"imageOutput"`
 		ExternalEngine   bool   `json:"externalEngine"`
 		IsExternalEngine bool   `json:"isExternalEngine"`
 		HarnessID        string `json:"harnessId"`
@@ -446,6 +490,7 @@ func projectSafeModels(raw any) ([]pluginapi.ModelInfo, error) {
 			SupportsThinking: m.SupportsThinking,
 			SupportsImages:   m.SupportsImages,
 			SupportsTools:    m.SupportsTools,
+			ImageOutput:      m.ImageOutput,
 			ExternalEngine:   m.ExternalEngine || m.IsExternalEngine,
 			HarnessID:        harnessID,
 		})

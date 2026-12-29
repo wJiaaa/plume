@@ -176,11 +176,12 @@ func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceI
 	if !shouldMount {
 		return
 	}
+	sessionID := m.CurrentSessionID()
 	go func() {
 		ctx, cancel := context.WithTimeout(m.lifeCtx, mountRPCTimeout)
 		defer cancel()
 		_, instGen, err := m.cfg.Runtime.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
-			SurfaceID: surfaceID, SlotID: slotID, Kind: kind, MountSeq: mountSeq,
+			SurfaceID: surfaceID, SlotID: slotID, Kind: kind, SessionID: sessionID, MountSeq: mountSeq,
 		})
 		if err != nil {
 			now := m.now()
@@ -238,34 +239,6 @@ func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceI
 	}()
 }
 
-func (m *Manager) failPendingNativeMount(surfaceID string, inst *nativeViewInstance, err error, report bool) {
-	if m == nil || m.st == nil || inst == nil {
-		return
-	}
-	cleaned := false
-	now := m.now()
-	m.mu.Lock()
-	inst.mountErr = err
-	inst.pendingEvents = nil
-	inst.readyEvents = nil
-	closeNativeSubscribersLocked(inst)
-	if m.st.nativeInstances[surfaceID] == inst {
-		delete(m.st.nativeInstances, surfaceID)
-		clearSurfaceGesturesLocked(m.st, surfaceID)
-		if report && m.lifeCtx.Err() == nil && !errors.Is(err, context.Canceled) {
-			m.recordMountFailureLocked(inst.pluginID, surfaceID, inst.generation, now, isMountBusyErr(err))
-		}
-		cleaned = true
-	}
-	m.mu.Unlock()
-	if report {
-		m.reportError(inst.pluginID, err)
-	}
-	if cleaned {
-		m.invalidate()
-	}
-}
-
 // CurrentMountSeq 无锁返回管理器当前已分配的最新单调 MountSeq，供停用与卸载回调同步采样清理水位。
 func (m *Manager) CurrentMountSeq() uint64 {
 	if m == nil {
@@ -274,21 +247,9 @@ func (m *Manager) CurrentMountSeq() uint64 {
 	return m.mountSeqAtomic.Load()
 }
 
-// NativeSurfaceClearEpoch 返回指定原生表面因实例停止清理而被重置的单调世代号，供已打开原生视图按页精准重挂。
-func (m *Manager) NativeSurfaceClearEpoch(surfaceID string) uint64 {
-	sid := strings.TrimSpace(surfaceID)
-	if m == nil || m.st == nil || sid == "" {
-		return 0
-	}
-	m.mu.RLock()
-	epoch := m.st.nativeClearSeq[sid]
-	m.mu.RUnlock()
-	return epoch
-}
-
-// ClearNativeMounts 在插件实例停止或空闲回收后按精确实例代际清理原生槽位、宿主原生视图与隔离 HTML 视图挂载状态。
+// ClearStoppedInstanceMounts 在插件实例停止或空闲回收后按精确实例代际清理声明式轻槽位与隔离 HTML 视图挂载状态。
 // stoppedGen > 0 时登记已停代际拦截在途旧代提交，且仅回收归属该已停代际的实例，绝不误伤更新代际实例或 PTY 终端中继。
-func (m *Manager) ClearNativeMounts(pluginID string, stoppedGen, activeGen uint64) {
+func (m *Manager) ClearStoppedInstanceMounts(pluginID string, stoppedGen, activeGen uint64) {
 	pid := strings.TrimSpace(pluginID)
 	if m == nil || m.st == nil || pid == "" {
 		return
@@ -297,9 +258,6 @@ func (m *Manager) ClearNativeMounts(pluginID string, stoppedGen, activeGen uint6
 	if stoppedGen > 0 {
 		stoppedTag = fmt.Sprintf("inst:%s:%d", pid, stoppedGen)
 	}
-	var cancelled []context.CancelFunc
-	var removedHTML []*surfaceInstance
-	changed := false
 	m.mu.Lock()
 	if stoppedTag != "" {
 		markInstanceGenRevokedLocked(m.st, pid, stoppedTag)
@@ -307,74 +265,12 @@ func (m *Manager) ClearNativeMounts(pluginID string, stoppedGen, activeGen uint6
 	} else if activeGen == 0 {
 		clearPluginLastPanelMountsLocked(m.st, pid, "", UnmountAllMountSeq)
 	}
-	hasSurvivingNative := false
-	for id, inst := range m.st.nativeInstances {
-		if inst == nil || inst.pluginID != pid {
-			continue
-		}
-		shouldRemove := false
-		if stoppedGen > 0 {
-			// 因为新代际可能已抢先发起或提交挂载，所以仅清理明确归属已停代际的实例；在途旧挂载由 commitPendingNativeMount 按已停代际表拦截。
-			shouldRemove = inst.mountCommitted && inst.instanceGeneration == stoppedTag
-		} else if activeGen == 0 {
-			shouldRemove = true
-		}
-		if !shouldRemove {
-			hasSurvivingNative = true
-			continue
-		}
-		if inst.mountCancel != nil {
-			cancelled = append(cancelled, inst.mountCancel)
-		}
-		closeNativeSubscribersLocked(inst)
-		inst.pendingEvents = nil
-		inst.readyEvents = nil
-		delete(m.st.nativeInstances, id)
-		if m.st.nativeClearSeq == nil {
-			m.st.nativeClearSeq = map[string]uint64{}
-		}
-		m.st.nativeClearSeq[id]++
-		clearSurfaceGesturesLocked(m.st, id)
-		clearSurfaceOverlaysLocked(m.st, id)
+	removedHTML, changed := detachStoppedHTMLInstancesLocked(m.st, pid, stoppedGen, activeGen, stoppedTag)
+	if clearStoppedNativeMountsLocked(m.st, pid, stoppedTag) {
+		m.nativeMountVer.Add(1)
 		changed = true
 	}
-	for id, inst := range m.st.instances {
-		if inst == nil || inst.desc.PluginID != pid {
-			continue
-		}
-		shouldRemove := false
-		if stoppedGen > 0 {
-			shouldRemove = inst.instanceGeneration == stoppedTag
-		} else if activeGen == 0 {
-			shouldRemove = true
-		}
-		if !shouldRemove {
-			continue
-		}
-		if stale := detachSurfaceLocked(m.st, id); stale != nil {
-			removedHTML = append(removedHTML, stale)
-		}
-		clearSurfaceGesturesLocked(m.st, id)
-		clearSurfaceOverlaysLocked(m.st, id)
-		changed = true
-	}
-	// 按精确已停代际清理绑定该代际的原生轻槽位去重记录，即使新代际已活跃也不阻塞轻槽位重挂。
-	if stoppedTag != "" {
-		prefix := externalSlotPrefix + pid + ":"
-		nmRemoved := false
-		for k, rec := range m.st.nativeMounts {
-			if strings.HasPrefix(k, prefix) && rec.instanceGen == stoppedTag {
-				delete(m.st.nativeMounts, k)
-				nmRemoved = true
-			}
-		}
-		if nmRemoved {
-			m.nativeMountVer.Add(1)
-			changed = true
-		}
-	}
-	// 仅当不存在更新活跃实例且无残留新代际原生挂载时，才清理目录级去重标记、退避与快照缓存。
-	if !hasSurvivingNative && (activeGen == 0 || (stoppedGen > 0 && activeGen == stoppedGen)) {
+	if activeGen == 0 || (stoppedGen > 0 && activeGen == stoppedGen) {
 		if clearPluginNativeMountsLocked(m.st, pid) {
 			m.nativeMountVer.Add(1)
 			changed = true
@@ -382,12 +278,8 @@ func (m *Manager) ClearNativeMounts(pluginID string, stoppedGen, activeGen uint6
 		if clearPluginOverlaysLocked(m.st, pid) {
 			changed = true
 		}
-		clearPluginViewCacheLocked(m.st, pid)
 	}
 	m.mu.Unlock()
-	for _, cancel := range cancelled {
-		cancel()
-	}
 	if len(removedHTML) > 0 {
 		m.teardownAll(removedHTML, "instance_stopped")
 	}
@@ -396,18 +288,41 @@ func (m *Manager) ClearNativeMounts(pluginID string, stoppedGen, activeGen uint6
 	}
 }
 
-func dropRevokedNativeMountLocked(st *managerState, surfaceID string, inst *nativeViewInstance) {
-	inst.mountErr = context.Canceled
-	inst.pendingEvents = nil
-	inst.readyEvents = nil
-	closeNativeSubscribersLocked(inst)
-	delete(st.nativeInstances, surfaceID)
-	if st.nativeClearSeq == nil {
-		st.nativeClearSeq = map[string]uint64{}
+func detachStoppedHTMLInstancesLocked(st *managerState, pid string, stoppedGen, activeGen uint64, stoppedTag string) ([]*surfaceInstance, bool) {
+	var removed []*surfaceInstance
+	changed := false
+	for id, inst := range st.instances {
+		if inst == nil || inst.desc.PluginID != pid {
+			continue
+		}
+		shouldRemove := (stoppedGen > 0 && inst.instanceGeneration == stoppedTag) || (stoppedGen == 0 && activeGen == 0)
+		if !shouldRemove {
+			continue
+		}
+		if stale := detachSurfaceLocked(st, id); stale != nil {
+			removed = append(removed, stale)
+		}
+		clearSurfaceGesturesLocked(st, id)
+		clearSurfaceOverlaysLocked(st, id)
+		changed = true
 	}
-	st.nativeClearSeq[surfaceID]++
-	clearSurfaceGesturesLocked(st, surfaceID)
-	clearSurfaceOverlaysLocked(st, surfaceID)
+	return removed, changed
+}
+
+// clearStoppedNativeMountsLocked 按精确已停代际清理声明式轻槽位去重记录，即使新代际已活跃也不阻塞轻槽位重挂。
+func clearStoppedNativeMountsLocked(st *managerState, pid, stoppedTag string) bool {
+	if stoppedTag == "" {
+		return false
+	}
+	prefix := externalSlotPrefix + pid + ":"
+	removed := false
+	for k, rec := range st.nativeMounts {
+		if strings.HasPrefix(k, prefix) && rec.instanceGen == stoppedTag {
+			delete(st.nativeMounts, k)
+			removed = true
+		}
+	}
+	return removed
 }
 
 func (m *Manager) unmountPluginTracked(pluginID string, maxMountSeq uint64) (clearedAll bool, removedSurfaces map[string]struct{}) {
@@ -415,7 +330,6 @@ func (m *Manager) unmountPluginTracked(pluginID string, maxMountSeq uint64) (cle
 		return false, nil
 	}
 	var removed []*surfaceInstance
-	var removedNative []*nativeViewInstance
 	var stoppedRelays []*ptyRelay
 	clearedAll = true
 	metaChanged, nativeMountDeleted := false, false
@@ -431,27 +345,6 @@ func (m *Manager) unmountPluginTracked(pluginID string, maxMountSeq uint64) (cle
 		}
 		removed = append(removed, detachSurfaceLocked(m.st, id))
 		delete(m.st.heights, id)
-		clearSurfaceGesturesLocked(m.st, id)
-		clearSurfaceOverlaysLocked(m.st, id)
-		delete(m.st.lastPanelMounts, id)
-		removedSurfaces[id] = struct{}{}
-		if clearSurfaceSlotMetaLocked(m.st, id) {
-			metaChanged = true
-		}
-	}
-	for id, inst := range m.st.nativeInstances {
-		if inst == nil || inst.pluginID != pluginID {
-			continue
-		}
-		if inst.mountSeq > maxMountSeq {
-			clearedAll = false
-			continue
-		}
-		closeNativeSubscribersLocked(inst)
-		inst.pendingEvents = nil
-		inst.readyEvents = nil
-		removedNative = append(removedNative, inst)
-		delete(m.st.nativeInstances, id)
 		clearSurfaceGesturesLocked(m.st, id)
 		clearSurfaceOverlaysLocked(m.st, id)
 		delete(m.st.lastPanelMounts, id)
@@ -487,7 +380,6 @@ func (m *Manager) unmountPluginTracked(pluginID string, maxMountSeq uint64) (cle
 		}
 		clearPluginGesturesLocked(m.st, pluginID)
 		clearPluginOverlaysLocked(m.st, pluginID)
-		clearPluginViewCacheLocked(m.st, pluginID)
 		if clearPluginSlotMetaLocked(m.st, pluginID) {
 			metaChanged = true
 		}
@@ -508,10 +400,7 @@ func (m *Manager) unmountPluginTracked(pluginID string, maxMountSeq uint64) (cle
 	if len(removed) > 0 {
 		m.teardownAll(removed, "plugin_disabled")
 	}
-	if len(removedNative) > 0 {
-		m.teardownNativeViewAll(removedNative, "plugin_disabled")
-	}
-	if len(removed) > 0 || len(removedNative) > 0 || len(stoppedRelays) > 0 {
+	if len(removed) > 0 || len(stoppedRelays) > 0 {
 		m.invalidate()
 	}
 	return clearedAll, removedSurfaces
@@ -619,7 +508,7 @@ func (m *Manager) verifyPanelCloseIdentity(pluginID, surfaceID, wantGen string, 
 	if m == nil || m.st == nil || pluginID == "" || surfaceID == "" {
 		return "", 0, false
 	}
-	curPID, curGen, curSeq, _, active := m.ActiveSurfaceIdentity(surfaceID)
+	curPID, curGen, curSeq, active := m.ActiveSurfaceIdentity(surfaceID)
 	if active {
 		if curPID != pluginID {
 			return "", 0, false

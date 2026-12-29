@@ -119,7 +119,7 @@ export default function Panel() {
 	tab1SID := panelSurfaceID(panelKey, 1, true)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, gen, _, _, ok := mgr.ActiveSurfaceIdentity(tab1SID); ok && gen == "inst-gen-1" {
+		if _, gen, _, ok := mgr.ActiveSurfaceIdentity(tab1SID); ok && gen == "inst-gen-1" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -262,7 +262,7 @@ export default function ReqCard() {
 
 	// 验证 TSX 手势令牌绑定 mountSeq、卸载即吊销、且受 20 次/10s 限频保护。
 	reqSID := externalSlotKey(pluginID, "ask") + ":req-99"
-	_, instGen, mountSeq, _, ok := mgr.ActiveSurfaceIdentity(reqSID)
+	_, instGen, mountSeq, ok := mgr.ActiveSurfaceIdentity(reqSID)
 	if !ok || mountSeq == 0 {
 		t.Fatalf("expected active TSX request_card identity, ok=%v seq=%d", ok, mountSeq)
 	}

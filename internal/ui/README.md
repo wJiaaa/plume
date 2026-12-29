@@ -86,9 +86,9 @@ Tier 3 · engines (12)  : thinking (0) | backdrop (0)
 
 ---
 
-## 四、内置插件原生视图常用组件速查
+## 四、应用域原生视图常用组件速查
 
-内置插件的原生视图叶子（`internal/app/pluginviews/**`）只能导入 MyGo、`internal/ui/**`、`internal/infra/locales` 与 `pkg/pluginapi`（`scripts/ci/check_builtin_views.py` 强制）。写界面时先在下表找现成组件，找不到再组合 `primitive.ClickableBox` 与令牌，不要在视图里手写第二套。
+各业务应用域（`internal/app/{chat,desktop,panel,settings,sidebar}/**`）编写原生界面时先在下表找现成组件，找不到再组合 `primitive.ClickableBox` 与令牌，不要在业务层手写第二套（已退役的 `internal/app/pluginviews/**` 与内置原生插件视图已清零，外部插件 UI 统一通过 TSX / HTML / 声明式槽位接入）。
 
 | 需求 | 组件 | 包 | 说明 |
 | :--- | :--- | :--- | :--- |

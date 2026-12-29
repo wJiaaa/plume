@@ -359,21 +359,29 @@ func (b *pluginHostBridge) ensureMountedMode(ctx context.Context, syncSiblings b
 		flight.err = err
 		b.rec.mounting.CompareAndSwap(flight, nil)
 		close(flight.done)
-		// 必须在 identity 提交并唤醒单飞等待者之后再发射 mounted 事件，
-		// 避免插件侧 onEvent("mounted") 或并发 ui.publish 误读到未提交的空身份。
-		if err == nil && id != nil && len(emitState) > 0 && !b.rec.closed.Load() && b.rec.app != nil {
-			b.rec.app.Emit("mounted", map[string]any{
-				"initialState":       decodeJSONAny(emitState),
-				"instanceGeneration": id.instanceGen,
-				"mountSeq":           id.mountSeq,
-			})
-		}
-		// 因为同插件常由多个联动表面组成（如 page + page_sidebar），子进程重启后任一表面被交互唤醒时，
-		// 须在首次 RPC 前把同插件仍在屏且待重挂的兄弟表面一并补挂到新代际，确保跨表面 ui.publish 首点即达。
-		if err == nil && id != nil && syncSiblings {
-			b.remountResetSiblings(ctx)
-		}
+		b.finishMountCommit(ctx, id, emitState, err, syncSiblings)
 		return flight.id, flight.err
+	}
+}
+
+func (b *pluginHostBridge) finishMountCommit(ctx context.Context, id *mountedIdentity, emitState []byte, err error, syncSiblings bool) {
+	// 必须在 identity 提交并唤醒单飞等待者之后再发射 mounted 事件，
+	// 避免插件侧 onEvent("mounted") 或并发 ui.publish 误读到未提交的空身份。
+	if err == nil && id != nil && len(emitState) > 0 && !b.rec.closed.Load() && b.rec.app != nil {
+		b.rec.app.Emit("mounted", map[string]any{
+			"initialState":       decodeJSONAny(emitState),
+			"instanceGeneration": id.instanceGen,
+			"mountSeq":           id.mountSeq,
+		})
+	}
+	// 冷挂载提交（或失败收尾）后自动投递在途合批的 host.tool_card.updated / host.session.deleted，绝不丢失终态。
+	if !b.rec.closed.Load() && b.rec.viewMounted.Load() {
+		b.rec.scheduleFlushPendingHostEvents()
+	}
+	// 因为同插件常由多个联动表面组成（如 page + page_sidebar），子进程重启后任一表面被交互唤醒时，
+	// 须在首次 RPC 前把同插件仍在屏且待重挂的兄弟表面一并补挂到新代际，确保跨表面 ui.publish 首点即达。
+	if err == nil && id != nil && syncSiblings {
+		b.remountResetSiblings(ctx)
 	}
 }
 

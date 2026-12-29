@@ -22,7 +22,7 @@ def _write_file(root: str, rel: str, content: str) -> None:
 
 
 def _build_minimal_valid_repo(root: str) -> None:
-    """构造满足 ADR-0005 全量红线的最小合法合成仓库（含 5 大域与 internal/app 精确 8 域）。"""
+    """构造满足 ADR-0005 全量红线的最小合法合成仓库（含 5 大域与 internal/app 精确 7 域）。"""
     _write_file(root, "main.go", "package main\n\nfunc main() {}\n")
     _write_file(root, "automation_e2e.go", "//go:build e2e\n\npackage main\n")
     _write_file(root, "resources/icon.png", "PNG")
@@ -33,8 +33,6 @@ def _build_minimal_valid_repo(root: str) -> None:
     for app_dom in sorted(cpl.ALLOWED_APP_DOMAINS):
         if app_dom == "shell":
             _write_file(root, "internal/app/shell/app.go", "package shell\n")
-        elif app_dom == "pluginviews":
-            _write_file(root, "internal/app/pluginviews/ops/image/view.go", "package image\n")
         else:
             os.makedirs(os.path.join(root, "internal", "app", app_dom), exist_ok=True)
 
@@ -45,7 +43,6 @@ class TestPackageLayoutGate(unittest.TestCase):
             "chat",
             "desktop",
             "panel",
-            "pluginviews",
             "settings",
             "shell",
             "sidebar",
@@ -54,8 +51,12 @@ class TestPackageLayoutGate(unittest.TestCase):
         self.assertEqual(cpl.ALLOWED_APP_DOMAINS, expected)
         self.assertNotIn("internal/app", cpl.EXACT_RELAXED_FANOUT_DIRS)
         self.assertNotIn("internal/plugin/builtin/collab", cpl.EXACT_RELAXED_FANOUT_DIRS)
+        self.assertNotIn("internal/plugin/builtin/ops", cpl.EXACT_RELAXED_FANOUT_DIRS)
+        self.assertNotIn("internal/plugin/builtin", cpl.EXACT_RELAXED_FANOUT_DIRS)
         self.assertIn("internal/app/state/extensions/views", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertIn("internal/app/shell/builtin", cpl.RETIRED_FORBIDDEN_DIRS)
+        self.assertIn("internal/app/pluginviews", cpl.RETIRED_FORBIDDEN_DIRS)
+        self.assertIn("internal/plugin/builtin/ops", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertEqual(cpl.MAX_PKG_PROD_FILES, 20)
         self.assertEqual(
             cpl.EXACT_RELAXED_PKG_FILES,
@@ -64,19 +65,19 @@ class TestPackageLayoutGate(unittest.TestCase):
             },
         )
 
-    def test_valid_eight_app_domains_pass(self):
+    def test_valid_seven_app_domains_pass(self):
         with tempfile.TemporaryDirectory(prefix="plume-layout-ok-") as root:
             _build_minimal_valid_repo(root)
             errors, stats = cpl.check_layout(root)
-            self.assertEqual(errors, [], f"期望最小合法 8 应用域仓库通过，但报错: {errors}")
-            self.assertEqual(stats["pkg_count"], 2)
+            self.assertEqual(errors, [], f"期望最小合法 7 应用域仓库通过，但报错: {errors}")
+            self.assertEqual(stats["pkg_count"], 1)
 
-    def test_rejects_unknown_ninth_app_domain(self):
+    def test_rejects_unknown_eighth_app_domain(self):
         with tempfile.TemporaryDirectory(prefix="plume-layout-extra-") as root:
             _build_minimal_valid_repo(root)
             os.makedirs(os.path.join(root, "internal", "app", "foo"), exist_ok=True)
             errors, _ = cpl.check_layout(root)
-            self.assertTrue(errors, "期望拒绝第 9 个未登记目录 internal/app/foo")
+            self.assertTrue(errors, "期望拒绝第 8 个未登记目录 internal/app/foo")
             joined = "\n".join(errors)
             self.assertIn("foo", joined)
             self.assertIn("internal/app/", joined)
@@ -84,47 +85,41 @@ class TestPackageLayoutGate(unittest.TestCase):
     def test_rejects_missing_app_domain(self):
         with tempfile.TemporaryDirectory(prefix="plume-layout-missing-") as root:
             _build_minimal_valid_repo(root)
-            shutil.rmtree(os.path.join(root, "internal", "app", "pluginviews"))
+            shutil.rmtree(os.path.join(root, "internal", "app", "sidebar"))
             errors, _ = cpl.check_layout(root)
-            self.assertTrue(errors, "期望拒绝缺失必需应用域 internal/app/pluginviews")
-            self.assertIn("pluginviews", "\n".join(errors))
+            self.assertTrue(errors, "期望拒绝缺失必需应用域 internal/app/sidebar")
+            self.assertIn("sidebar", "\n".join(errors))
 
-    def test_rejects_retired_state_extensions_views_dir_and_files(self):
-        with tempfile.TemporaryDirectory(prefix="plume-layout-retired-empty-") as root:
-            _build_minimal_valid_repo(root)
-            os.makedirs(os.path.join(root, "internal", "app", "state", "extensions", "views"), exist_ok=True)
-            errors, _ = cpl.check_layout(root)
-            self.assertTrue(errors, "期望拒绝已退役空目录 internal/app/state/extensions/views")
-            self.assertIn("internal/app/state/extensions/views", "\n".join(errors))
-
-        with tempfile.TemporaryDirectory(prefix="plume-layout-retired-go-") as root:
-            _build_minimal_valid_repo(root)
-            _write_file(
-                root,
-                "internal/app/state/extensions/views/ops/ssh/legacy.go",
-                "package ssh\n",
-            )
-            errors, _ = cpl.check_layout(root)
-            self.assertTrue(errors, "期望拒绝已退役目录及 Go 文件回添")
-            joined = "\n".join(errors)
-            self.assertIn("internal/app/state/extensions/views", joined)
-            self.assertIn("legacy.go", joined)
-
-    def test_rejects_flat_go_file_in_pluginviews_root(self):
-        with tempfile.TemporaryDirectory(prefix="plume-layout-flat-") as root:
-            _build_minimal_valid_repo(root)
-            _write_file(root, "internal/app/pluginviews/root.go", "package pluginviews\n")
-            errors, _ = cpl.check_layout(root)
-            self.assertTrue(errors, "期望拒绝 internal/app/pluginviews/ 根目录平铺 .go 文件")
-            self.assertIn("internal/app/pluginviews", "\n".join(errors))
+    def test_rejects_retired_dirs_and_files(self):
+        for rel_dir, sample_go in (
+            ("internal/app/state/extensions/views", "internal/app/state/extensions/views/ops/ssh/legacy.go"),
+            ("internal/app/pluginviews", "internal/app/pluginviews/ops/image/view.go"),
+            ("internal/plugin/builtin/ops", "internal/plugin/builtin/ops/image/server.go"),
+        ):
+            with self.subTest(retired_empty=rel_dir):
+                with tempfile.TemporaryDirectory(prefix="plume-layout-retired-empty-") as root:
+                    _build_minimal_valid_repo(root)
+                    os.makedirs(os.path.join(root, *rel_dir.split("/")), exist_ok=True)
+                    errors, _ = cpl.check_layout(root)
+                    self.assertTrue(errors, f"期望拒绝已退役空目录 {rel_dir}")
+                    self.assertIn(rel_dir, "\n".join(errors))
+            with self.subTest(retired_go=sample_go):
+                with tempfile.TemporaryDirectory(prefix="plume-layout-retired-go-") as root:
+                    _build_minimal_valid_repo(root)
+                    _write_file(root, sample_go, "package legacy\n")
+                    errors, _ = cpl.check_layout(root)
+                    self.assertTrue(errors, f"期望拒绝已退役目录及 Go 文件回添 {sample_go}")
+                    joined = "\n".join(errors)
+                    self.assertIn(rel_dir, joined)
+                    self.assertIn(os.path.basename(sample_go), joined)
 
     def test_enforces_fanout_limit_on_non_relaxed_subdirs(self):
         with tempfile.TemporaryDirectory(prefix="plume-layout-fanout-") as root:
             _build_minimal_valid_repo(root)
             for idx in range(8):
-                os.makedirs(os.path.join(root, "internal", "app", "pluginviews", f"g{idx}"), exist_ok=True)
+                os.makedirs(os.path.join(root, "internal", "app", "chat", f"g{idx}"), exist_ok=True)
             errors, _ = cpl.check_layout(root)
-            self.assertTrue(errors, "期望拒绝非放宽目录 internal/app/pluginviews/ 扇出超 7")
+            self.assertTrue(errors, "期望拒绝非放宽目录 internal/app/chat/ 扇出超 7")
             self.assertIn("扇出宽度", "\n".join(errors))
 
     def test_rejects_retired_phase2_deleted_files(self):
@@ -158,7 +153,7 @@ class TestPackageLayoutGate(unittest.TestCase):
 
         cases = (
             ("internal/app/state", "state", 31, "30"),
-            ("internal/app/pluginviews/collab/demo", "demo", 21, "20"),
+            ("internal/app/sidebar/demo", "demo", 21, "20"),
             ("internal/app/state/sub", "sub", 21, "20"),
             ("internal/app/chat/demo", "demo", 21, "20"),
         )

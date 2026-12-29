@@ -14,7 +14,7 @@
 
 - **全仓原子化分层与零泥球红线**：
   - 根目录仅允许 `main.go`（≤ 30 行，仅调 `shell.Run()`）与 `automation_e2e.go`；`resources/` 仅保留 `icon.png`。
-  - `internal/` 仅允许 5 个顶层大域：`infra/`、`core/`、`plugin/`、`ui/`、`app/`；全仓任意非叶子代码目录直接子目录扇出默认 **≤ 7**（仅精确非递归集合放宽宽度，见 [spec/tech/architecture-layout.md](spec/tech/architecture-layout.md)）。
+  - `internal/` 仅允许 5 个顶层大域：`infra/`、`core/`、`plugin/`、`ui/`、`app/`；`internal/app/` 仅允许精确 **7** 个应用域（`chat`/`desktop`/`panel`/`settings`/`shell`/`sidebar`/`state`，主仓 0 内置契约插件与 0 内置原生视图）；全仓任意非叶子代码目录直接子目录扇出默认 **≤ 7**（仅精确非递归集合放宽宽度，见 [spec/tech/architecture-layout.md](spec/tech/architecture-layout.md)）。
   - 全仓**任意 Go 包手写生产 `.go` 文件数默认 ≤ 20**（仅精确非递归特批 `internal/app/state` 放宽至 30），新增领域能力落 `internal/core/<domain>`，通用 UI 落 `internal/ui/{tokens,atoms,molecules,engines}/`，垂直交互功能落 `internal/app/<domain>/<atom>`。
 - **单文件 ≤ 650 行**：所有手写生产 `.go` 文件严格不超过 650 行。
 - **零横向耦合**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大业务域严禁横向 `import`，跨大域联动统一经各包最小显式单轨 `Host` 子契约由 `internal/app/shell/wire*.go` 装配。

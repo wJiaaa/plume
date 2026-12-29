@@ -117,7 +117,7 @@ func TestRuntimeLifecycleSequencesCatalogToolsAndErrorsConsistent(t *testing.T) 
 	reg := agent.NewRegistry()
 	rt.BindAgent(reg)
 
-	const pluginID = "plume.boundary-probe"
+	const pluginID = "com.test.boundary-probe"
 	const toolName = "probe_ping"
 	const qualifiedTool = pluginID + "/" + toolName
 
@@ -138,7 +138,7 @@ func TestRuntimeLifecycleSequencesCatalogToolsAndErrorsConsistent(t *testing.T) 
 			InputSchema: []byte(`{"type":"object","properties":{}}`),
 		}},
 	}
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: manifest,
 		RunStream: func(runCtx context.Context, r io.Reader, w io.Writer) error {
 			if failStartup.Load() {
@@ -151,7 +151,7 @@ func TestRuntimeLifecycleSequencesCatalogToolsAndErrorsConsistent(t *testing.T) 
 			return srv.RunStream(runCtx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 
 	var mu sync.Mutex
@@ -243,11 +243,11 @@ func TestRuntimeLifecycleSequencesCatalogToolsAndErrorsConsistent(t *testing.T) 
 	}
 
 	// 2b. 声明真实缺失服务依赖的插件：目录呈现 unavailable/degraded + 可查 Reason，记录可查诊断错误，且不向对话暴露工具。
-	const depPluginID = "plume.missing-dep-probe"
+	const depPluginID = "com.test.missing-dep-probe"
 	mu.Lock()
 	beforeDepDiagCount := len(recordedErrors)
 	mu.Unlock()
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              depPluginID,
@@ -267,7 +267,7 @@ func TestRuntimeLifecycleSequencesCatalogToolsAndErrorsConsistent(t *testing.T) 
 			return pluginsdk.New(pluginapi.Identity{ID: depPluginID, Version: "1.0.0"}).RunStream(runCtx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(dep): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(dep): %v", err)
 	}
 	if rt.IsPluginEnabled(depPluginID) {
 		t.Fatal("plugin with missing dependency must not be active")
@@ -451,9 +451,9 @@ func TestRuntimeCodexRegressions(t *testing.T) {
 	rt.BindProviderRegistry(provReg)
 
 	// 1. Codex #1: ProviderHub.RegisterPlugin 在 syncSubsystems 锁外冷启动插件（经 provider.list 触发宿主状态跃迁）绝不自锁 syncMu。
-	const provPluginID = "plume.codex-provider"
+	const provPluginID = "com.test.codex-provider"
 	var provStarts atomic.Int32
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              provPluginID,
@@ -475,7 +475,7 @@ func TestRuntimeCodexRegressions(t *testing.T) {
 			return srv.RunStream(runCtx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(provider): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(provider): %v", err)
 	}
 	if provStarts.Load() == 0 {
 		t.Fatal("expected provider plugin cold-start during RegisterPlugin without syncMu deadlock")
@@ -491,10 +491,10 @@ func TestRuntimeCodexRegressions(t *testing.T) {
 	}
 
 	// 2. Codex #6 & #12: 熔断期停用后冷却到期前重新启用仍自动按冷却恢复；tools.sync 先同步 Agent 工具再发目录通知。
-	const cbPluginID = "plume.codex-circuit"
+	const cbPluginID = "com.test.codex-circuit"
 	var failStart atomic.Bool
 	failStart.Store(true)
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              cbPluginID,
@@ -527,7 +527,7 @@ func TestRuntimeCodexRegressions(t *testing.T) {
 			return srv.RunStream(runCtx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(circuit): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(circuit): %v", err)
 	}
 	for i := 0; i < 2; i++ {
 		if _, err := rt.Host().CallToolWithContext(ctx, cbPluginID+"/ping", pluginapi.ToolCall{Tool: "ping"}, nil); err == nil {
@@ -586,12 +586,12 @@ func TestRuntimeCodexRegressions(t *testing.T) {
 	strictAgentReg := agent.NewRegistry()
 	rtStrict.BindAgent(strictAgentReg)
 
-	const retiredPluginID = "plume.codex-retired"
-	const peerPluginID = "plume.codex-peer"
+	const retiredPluginID = "com.test.codex-retired"
+	const peerPluginID = "com.test.codex-peer"
 	var runSeq atomic.Int32
 	gen1Started := make(chan struct{}, 1)
 	gen1Crash := make(chan struct{})
-	if err := rtStrict.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rtStrict.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              retiredPluginID,
@@ -632,9 +632,9 @@ func TestRuntimeCodexRegressions(t *testing.T) {
 			return err
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(retired): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(retired): %v", err)
 	}
-	if err := rtStrict.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rtStrict.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              peerPluginID,
@@ -648,7 +648,7 @@ func TestRuntimeCodexRegressions(t *testing.T) {
 			return pluginsdk.New(pluginapi.Identity{ID: peerPluginID, Version: "1.0.0"}).RunStream(runCtx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(peer): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(peer): %v", err)
 	}
 	gen1Done := make(chan error, 1)
 	go func() {

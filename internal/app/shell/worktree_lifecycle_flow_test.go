@@ -137,7 +137,7 @@ func setupPlan09Harness(t *testing.T, configure func(a *app) error) (*harness, *
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugins 失败: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins 失败: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {

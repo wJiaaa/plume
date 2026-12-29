@@ -457,7 +457,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 		t.Fatalf("源会话应保留关联派生会话卡片，texts=%q", h.tester.Texts())
 	}
 
-	// 7. 结束第 6 步后台汇报唤醒回合后切回人类新回合，验证真实对话流 BuildRequestCard（UISlotRequestCard + NativeViewSummaryCard）渲染另开会话确认卡并点击「开新会话」放行。
+	// 7. 结束第 6 步后台汇报唤醒回合后切回人类新回合，验证真实对话流 BuildRequestCard 渲染另开会话确认卡并点击「开新会话」放行。
 	h.app.turns.StopSession(originSum.ID)
 	// 因为 StopSession 仅同步取消上下文，后台回合退出时执行 finishBusTurn -> CauseTracker.FinishTurn 后才经主线程 FinishReply 清空 Cancel，
 	// 所以这里必须先等源会话回到空闲态再调用 RecordHumanTurnStart，防止延迟 FinishTurn 覆盖 CauseHuman 触发反链式拒绝。

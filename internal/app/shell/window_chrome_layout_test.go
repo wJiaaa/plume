@@ -22,7 +22,6 @@ import (
 	"testing"
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
@@ -38,8 +37,6 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
 type chromeTestProfile struct {
@@ -233,8 +230,50 @@ type chromeGroupItem struct {
 func mountChromeGroupRailPage(t *testing.T, h *harness, pageTitle string, items []chromeGroupItem, extraBtn string) {
 	t.Helper()
 	h.tester.SetLocale("zh-Hans")
-	pluginRT := attachContractPluginsForCollabE2E(t, h)
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	pluginRT, rtWrap := attachTSXTestRuntimeForHarness(t, h)
+
+	var sidebarBtns strings.Builder
+	if extraBtn != "" {
+		fmt.Fprintf(&sidebarBtns, "      <PlumeButton text=%q onClick={() => {}} />\n", extraBtn)
+	}
+	for _, it := range items {
+		if it.projectDir == "" {
+			fmt.Fprintf(&sidebarBtns, "      <PlumeButton text=%q onClick={() => { PlumeHost.setPanelScope({ key: \"__clear__\" }) }} />\n", it.name)
+			continue
+		}
+		scopeRaw, _ := json.Marshal(map[string]any{
+			"key":            it.id,
+			"defaultProject": it.projectDir,
+			"projects": []map[string]string{{
+				"id":   "p-" + it.id,
+				"name": filepath.Base(it.projectDir),
+				"dir":  it.projectDir,
+			}},
+		})
+		fmt.Fprintf(&sidebarBtns, "      <PlumeButton text=%q onClick={() => { PlumeHost.setPanelScope(%s) }} />\n", it.name, string(scopeRaw))
+	}
+	pageSrc := `
+import { Column, Text } from "mygo/ui"
+export default function ChromePage() {
+  return <Column style={{ width: "fill", height: "fill", padding: 16 }}><Text>ChromePage</Text></Column>
+}
+`
+	sidebarSrc := fmt.Sprintf(`
+import { Column } from "mygo/ui"
+import { PlumeButton, PlumeHost } from "mygo/go"
+export default function ChromeSidebar() {
+  return (
+    <Column style={{ width: "fill", gap: 4, padding: 8 }}>
+%s    </Column>
+  )
+}
+`, sidebarBtns.String())
+
+	assets := rtWrap.stageFiles(t, chromeGroupPluginID, "g1", map[string]string{
+		"Page.tsx":    pageSrc,
+		"Sidebar.tsx": sidebarSrc,
+	})
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              chromeGroupPluginID,
@@ -245,9 +284,10 @@ func mountChromeGroupRailPage(t *testing.T, h *harness, pageTitle string, items 
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots: []pluginapi.UISlotDecl{
-				{Kind: pluginapi.UISlotPage, ID: chromeGroupPageSlotID, Title: pageTitle, Icon: "orbit", Order: 45, DefaultNavSlot: pluginapi.NavSlotShortcutList},
-				{Kind: pluginapi.UISlotPageSidebar, ID: chromeGroupSideSlotID, PageID: chromeGroupPageSlotID, Title: pageTitle + "侧栏"},
+				{Kind: pluginapi.UISlotPage, ID: chromeGroupPageSlotID, Title: pageTitle, Icon: "orbit", Presentation: pluginapi.PresentationTSX, Entry: "ui/Page.tsx", Order: 45, DefaultNavSlot: pluginapi.NavSlotShortcutList},
+				{Kind: pluginapi.UISlotPageSidebar, ID: chromeGroupSideSlotID, PageID: chromeGroupPageSlotID, Title: pageTitle + "侧栏", Presentation: pluginapi.PresentationTSX, Entry: "ui/Sidebar.tsx"},
 			},
+			UIAssets: assets,
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: chromeGroupPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
@@ -257,60 +297,23 @@ func mountChromeGroupRailPage(t *testing.T, h *harness, pageTitle string, items 
 	}); err != nil {
 		t.Fatalf("注册顶栏验收独立页插件失败: %v", err)
 	}
-	activeName := ui.NewSignal("")
-	if err := h.app.pluginUIMgr.RegisterNativeView(
-		pluginui.NativeViewKey{PluginID: chromeGroupPluginID, Slot: pluginapi.UISlotPage, SlotID: chromeGroupPageSlotID},
-		func(pluginsurface.View) {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-				ui.Text(activeName.Get)
-			})
-		},
-	); err != nil {
-		t.Fatalf("注册顶栏验收独立页视图失败: %v", err)
-	}
-	if err := h.app.pluginUIMgr.RegisterNativeView(
-		pluginui.NativeViewKey{PluginID: chromeGroupPluginID, Slot: pluginapi.UISlotPageSidebar, SlotID: chromeGroupSideSlotID},
-		func(pluginsurface.View) {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(8)).Children(func() {
-				if extraBtn != "" {
-					action.Button(action.ButtonSpec{
-						Key:     "chrome-grp-extra",
-						Label:   func() string { return extraBtn },
-						OnClick: func() {},
-					})
-				}
-				for _, it := range items {
-					item := it
-					action.Button(action.ButtonSpec{
-						Key:   "chrome-grp-" + item.id,
-						Label: func() string { return item.name },
-						OnClick: func() {
-							activeName.Set(item.name)
-							if item.projectDir == "" {
-								h.app.declareRailPanelScope(chromeGroupPageSurface, state.PanelScope{})
-								return
-							}
-							h.app.declareRailPanelScope(chromeGroupPageSurface, state.PanelScope{
-								Key:     item.id,
-								Owner:   chromeGroupPluginID,
-								Default: item.projectDir,
-								Projects: []state.PanelScopeProject{{
-									ID:   "p-" + item.id,
-									Name: filepath.Base(item.projectDir),
-									Dir:  item.projectDir,
-								}},
-							})
-						},
-					})
-				}
-			})
-		},
-	); err != nil {
-		t.Fatalf("注册顶栏验收独立页侧栏视图失败: %v", err)
-	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("刷新顶栏验收独立页目录失败: %v", err)
 	}
+	h.app.extUI.BindTSXInteraction(pluginui.TSXInteractionHooks{
+		CloseSidebarDrawer: h.app.closeCompactSidebarDrawer,
+		SetPanelScope: func(pid, pageID, sid string, spec *pluginui.TSXPanelScopeSpec) {
+			if spec != nil && spec.Key == "__clear__" {
+				h.app.setTSXPanelScope(pid, pageID, pageID, nil)
+				return
+			}
+			if spec != nil {
+				h.app.setTSXPanelScope(pid, pageID, pageID, spec)
+				return
+			}
+			h.app.setTSXPanelScope(pid, pageID, sid, nil)
+		},
+	})
 	h.app.extUI.InvalidateCatalogCache()
 	h.app.actions.OpenRailPage(chromeGroupPageSurface)
 	h.notifyAll()

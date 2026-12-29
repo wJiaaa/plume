@@ -30,11 +30,11 @@ func TestVisibleCardsSyncCacheAndCatalogInvalidation(t *testing.T) {
 			{Kind: pluginapi.UISlotCodeBlock, ID: "code-card", Title: "Code"},
 		},
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest:  manifest,
 		RunStream: serveSimplePluginStream(manifest.ID, manifest.Version, nil, nil, nil),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

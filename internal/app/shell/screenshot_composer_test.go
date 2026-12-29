@@ -417,8 +417,8 @@ func TestPluginScreenshotUnifiedMediaPipeline(t *testing.T) {
 		defer cancel()
 		_ = pluginRT.Close(closeCtx)
 	})
-	const probeID = "plume.shot-probe"
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	const probeID = "com.test.shot-probe"
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              probeID,
@@ -446,7 +446,7 @@ func TestPluginScreenshotUnifiedMediaPipeline(t *testing.T) {
 			}
 		}),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {

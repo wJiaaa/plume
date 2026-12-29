@@ -66,6 +66,9 @@ type surfaceRecord struct {
 	windowIDAtomic       atomic.Pointer[string]
 	popoutAtomic         atomic.Bool
 	contextRaw           atomic.Pointer[[]byte]
+	lastToolCardRaw      atomic.Pointer[[]byte]
+	pendingToolCardRaw   atomic.Pointer[[]byte]
+	pendingSessionDelRaw atomic.Pointer[[]byte]
 	initialStateRaw      atomic.Pointer[[]byte]
 	identity             atomic.Pointer[mountedIdentity]
 	mounting             atomic.Pointer[mountFlight]
@@ -74,6 +77,7 @@ type surfaceRecord struct {
 	renderToken          atomic.Uint64
 	openOverlays         atomic.Int32
 	openModals           atomic.Int32
+	viewMounted          atomic.Bool
 	closed               atomic.Bool
 }
 
@@ -249,6 +253,7 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 			return 0
 		})
 	})
+	rec.markViewMounted(c.host.MountUI != nil)
 }
 
 func (c *Controller) unmountSurfaceIfToken(surfaceID string, token uint64, reason string) {
@@ -503,7 +508,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	winHiddenSig := ui.NewSignal(winHiddenInitial)
 	surfVisibleInitial := c.keepAlive == nil || c.keepAlive.IsSurfaceVisible(key.surfaceID)
 	surfVisibleSig := ui.NewSignal(surfVisibleInitial)
-	surfWidthSig := ui.NewSignal(0.0)
+	surfWidthSig := ui.NewSignal(initialWidthForSpec(spec.Width))
 	surfHeightSig := ui.NewSignal(0.0)
 	fontSizeSig, permModeSig := initExtraAmbientSignals(&c.host)
 
@@ -557,6 +562,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	rec.storeSessionID(cleanSID)
 	rec.storeWindowOwnership(spec.WindowID, spec.Popout)
 	rec.storeContextRaw(spec.InitialContext)
+	rec.initToolCardSnapshot(spec.InitialContext)
 	if cachedInit := c.loadViewCache(key.pluginID, key.generation, initStateCachePrefix+key.surfaceID); len(cachedInit) > 0 {
 		rec.initialStateRaw.Store(&cachedInit)
 	}
@@ -574,27 +580,6 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 		go rec.bridge.eagerMount()
 	}
 	return rec, nil
-}
-
-func (c *Controller) syncReusedSurfaceContext(cur *surfaceRecord, spec MountSpec) {
-	cur.storeWindowOwnership(spec.WindowID, spec.Popout)
-	nextSID := strings.TrimSpace(spec.SessionID)
-	if cur.currentSessionID() != nextSID {
-		cur.storeSessionID(nextSID)
-		// 因为 ensureSurface 运行在视图构建体内，严禁同步写信号，必须经 ui.Current().Post 切出构建期更新。
-		ui.Current().Post(func() {
-			if !cur.closed.Load() && cur.sessionID != nil && cur.sessionID.Peek() != nextSID {
-				cur.sessionID.Set(nextSID)
-			}
-		})
-	}
-	nextCtx := bytes.TrimSpace(spec.InitialContext)
-	if !bytes.Equal(cur.currentContextRaw(), nextCtx) {
-		cur.storeContextRaw(nextCtx)
-		if cur.app != nil {
-			cur.app.Emit("context", decodeJSONAny(nextCtx))
-		}
-	}
 }
 
 func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {

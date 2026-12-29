@@ -20,6 +20,7 @@ import (
 	setdialog "plume/internal/app/settings/dialog"
 	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
 	"plume/internal/app/shell/pluginops/capabilities"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/screenhost"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
@@ -502,13 +503,17 @@ func (a *app) publishSessionDeleted(sessionID, owner, cwd string) {
 	if a == nil {
 		return
 	}
-	a.recordSessionCardRemoved(sessionID)
-	a.syncNativeCollabSessionDeleted(sessionID)
+	sid := strings.TrimSpace(sessionID)
+	a.recordSessionCardRemoved(sid)
+	a.syncNativeCollabSessionDeleted(sid)
+	if a.pluginUIMgr != nil && sid != "" {
+		if raw, err := json.Marshal(map[string]string{"sessionId": sid}); err == nil {
+			a.pluginUIMgr.DispatchHostEventToSessionSlot(pluginapi.UISlotToolCard, sid, pluginui.EventHostSessionDeleted, raw)
+		}
+	}
 	if rt := a.pluginRT.Load(); rt != nil {
 		rt.PublishSessionDeleted(a.lifecycleCtx(), pluginruntime.DeletedSessionSnapshot{
-			SessionID: strings.TrimSpace(sessionID),
-			Owner:     strings.TrimSpace(owner),
-			CWD:       strings.TrimSpace(cwd),
+			SessionID: sid, Owner: strings.TrimSpace(owner), CWD: strings.TrimSpace(cwd),
 		})
 	}
 }

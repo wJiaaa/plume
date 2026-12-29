@@ -14,9 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
-	"plume/internal/app/shell/pluginui"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
 func hasShellStatusRole(tt *ui.Tester) bool {
@@ -50,12 +48,17 @@ func dumpRailSwitchShot(t *testing.T, h *harness, name string) {
 func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "zh-Hans")
 	h := newSplitE2EHarness(t)
-	pluginRT := attachContractPluginsForCollabE2E(t, h)
+	pluginRT, rtWrap := attachTSXTestRuntimeForHarness(t, h)
 	const (
 		testWorkspacePluginID = "com.plumeai.test-workspace"
 		testGalleryPluginID   = "com.plumeai.test-gallery"
 	)
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+
+	wsAssets := rtWrap.stageFiles(t, testWorkspacePluginID, "g1", map[string]string{
+		"Workspace.tsx":        `import { Text } from "mygo/ui"; export default function W() { return <Text>工作区测试空态</Text> }`,
+		"WorkspaceSidebar.tsx": `import { Text } from "mygo/ui"; export default function S() { return <Text>新建工作区项</Text> }`,
+	})
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              testWorkspacePluginID,
@@ -69,9 +72,10 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 				{Name: pluginapi.CapUIPublish},
 			},
 			UISlots: []pluginapi.UISlotDecl{
-				{Kind: pluginapi.UISlotPage, ID: "workspace", Title: "工作区", Icon: "orbit", Order: 15},
-				{Kind: pluginapi.UISlotPageSidebar, ID: "workspace-sidebar", PageID: "workspace", Title: "工作区侧栏"},
+				{Kind: pluginapi.UISlotPage, ID: "workspace", Title: "工作区", Icon: "orbit", Presentation: pluginapi.PresentationTSX, Entry: "ui/Workspace.tsx", Order: 15},
+				{Kind: pluginapi.UISlotPageSidebar, ID: "workspace-sidebar", PageID: "workspace", Title: "工作区侧栏", Presentation: pluginapi.PresentationTSX, Entry: "ui/WorkspaceSidebar.tsx"},
 			},
+			UIAssets: wsAssets,
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: testWorkspacePluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
@@ -81,23 +85,11 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("注册测试工作区独立页失败: %v", err)
 	}
-	if err := h.app.pluginUIMgr.RegisterNativeView(
-		pluginui.NativeViewKey{PluginID: testWorkspacePluginID, Slot: pluginapi.UISlotPage, SlotID: "workspace"},
-		func(pluginsurface.View) {
-			ui.Text("工作区测试空态")
-		},
-	); err != nil {
-		t.Fatalf("注册测试工作区主页原生视图失败: %v", err)
-	}
-	if err := h.app.pluginUIMgr.RegisterNativeView(
-		pluginui.NativeViewKey{PluginID: testWorkspacePluginID, Slot: pluginapi.UISlotPageSidebar, SlotID: "workspace-sidebar"},
-		func(pluginsurface.View) {
-			ui.Text("新建工作区项")
-		},
-	); err != nil {
-		t.Fatalf("注册测试工作区侧栏原生视图失败: %v", err)
-	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+
+	galAssets := rtWrap.stageFiles(t, testGalleryPluginID, "g1", map[string]string{
+		"Gallery.tsx": `import { Text } from "mygo/ui"; export default function G() { return <Text>外置画廊测试页</Text> }`,
+	})
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              testGalleryPluginID,
@@ -111,12 +103,15 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 				{Name: pluginapi.CapUIPublish},
 			},
 			UISlots: []pluginapi.UISlotDecl{{
-				Kind:  pluginapi.UISlotPage,
-				ID:    "gallery",
-				Title: "画廊",
-				Icon:  "images",
-				Order: 20,
+				Kind:         pluginapi.UISlotPage,
+				ID:           "gallery",
+				Title:        "画廊",
+				Icon:         "images",
+				Presentation: pluginapi.PresentationTSX,
+				Entry:        "ui/Gallery.tsx",
+				Order:        20,
 			}},
+			UIAssets: galAssets,
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: testGalleryPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
@@ -125,14 +120,6 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 		},
 	}); err != nil {
 		t.Fatalf("注册测试画廊独立页失败: %v", err)
-	}
-	if err := h.app.pluginUIMgr.RegisterNativeView(
-		pluginui.NativeViewKey{PluginID: testGalleryPluginID, Slot: pluginapi.UISlotPage, SlotID: "gallery"},
-		func(pluginsurface.View) {
-			ui.Text("外置画廊测试页")
-		},
-	); err != nil {
-		t.Fatalf("注册测试画廊原生视图失败: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("刷新插件目录失败: %v", err)
@@ -179,7 +166,8 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 	}
 	h.applyUntil("画廊页落定", func() bool {
 		h.tester.Frame()
-		return h.app.MainWindow().ActivePluginRailPage == galleryPageID
+		return h.app.MainWindow().ActivePluginRailPage == galleryPageID &&
+			h.tester.HasText("外置画廊测试页")
 	})
 	h.settle()
 	if hasShellStatusRole(h.tester) {

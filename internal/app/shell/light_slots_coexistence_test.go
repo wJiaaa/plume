@@ -291,7 +291,7 @@ func TestLinkOpenerCoexistencePriorityFallbackAndRemount(t *testing.T) {
 			Runtime:         pluginapi.RuntimeNativeBin,
 			UISlots:         []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotLinkOpener, ID: "open", Title: "Open", Order: order}},
 		}
-		if err := rt.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		if err := rt.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 			Manifest: m,
 			RunStream: func(runCtx context.Context, in io.Reader, out io.Writer) error {
 				srv := pluginsdk.New(pluginapi.Identity{ID: m.ID, Version: m.Version})
@@ -305,7 +305,7 @@ func TestLinkOpenerCoexistencePriorityFallbackAndRemount(t *testing.T) {
 				return srv.RunStream(runCtx, in, out)
 			},
 		}); err != nil {
-			t.Fatalf("RegisterBuiltinContractPlugin(%s): %v", id, err)
+			t.Fatalf("RegisterTestInProcessPlugin(%s): %v", id, err)
 		}
 	}
 

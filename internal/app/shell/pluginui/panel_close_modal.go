@@ -1,5 +1,5 @@
 // panel_close_modal.go 承载外部插件面板关闭确认弹窗（含「不再询问」开关与确认删除 RPC 闭环）、
-// 标签真实关闭时的 SlotMeta/UnmountUI 清理，以及内置核心独立页/面板的双语标题预编译、快捷键与会话可用性元数据。
+// 标签真实关闭时的 SlotMeta/UnmountUI 清理，以及插件独立页/面板的双语标题预编译与快捷键元数据。
 package pluginui
 
 import (
@@ -47,7 +47,7 @@ const (
 type panelClosePrompt struct {
 	pluginID, surfaceID, kind, windowID, instanceGen, title, message string
 	confirmLabel, dontAskLabel                                       string
-	showDontAsk, isNative, hadActiveSurface                          bool
+	showDontAsk, hadActiveSurface                                    bool
 	tabID                                                            int
 	mountSeq                                                         uint64
 	confirmClose                                                     func()
@@ -103,7 +103,7 @@ func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
 	canonicalSID := panelSurfaceID(kind, tabID, multi)
 
 	unmountedCanonical := false
-	if _, _, _, _, active := mgr.ActiveSurfaceIdentity(canonicalSID); active {
+	if _, _, _, active := mgr.ActiveSurfaceIdentity(canonicalSID); active {
 		unmountedCanonical = true
 	}
 	mgr.UnmountSurface(tabSID, "panel_closed")
@@ -113,18 +113,6 @@ func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
 	if found && e.Slot.Presentation == pluginapi.PresentationTSX {
 		a.cleanupTSXSurface(canonicalSID, "panel_closed")
 		unmountedCanonical = true
-	}
-	if seq := mgr.NativeViewMountSeq(tabSID); seq > 0 {
-		if mgr.UnmountNativeView(tabSID, seq, "panel_closed") && tabSID == canonicalSID {
-			unmountedCanonical = true
-		}
-	}
-	if !multi {
-		if seq := mgr.NativeViewMountSeq(kind); seq > 0 {
-			if mgr.UnmountNativeView(kind, seq, "panel_closed") && kind == canonicalSID {
-				unmountedCanonical = true
-			}
-		}
 	}
 	// 仅在真正关闭标签时清理动态标题与未读点，确保普通切标签卸载后后台标签元信息仍保留。
 	mgr.ClearSurfaceSlotMeta(tabSID)
@@ -239,16 +227,14 @@ func (a *ExternalUIAdapter) confirmPanelCloseRPC(prompt *panelClosePrompt, dontA
 	if !valid {
 		return false
 	}
-	if !prompt.isNative {
-		if raw, err := marshalRaw(map[string]any{
-			"tabId": prompt.tabID, "surfaceId": prompt.surfaceID, "dontAskAgain": dontAsk,
-		}); err == nil && mountSeq > 0 {
-			evBody := pluginapi.UIPublishBody{
-				SurfaceID: prompt.surfaceID, MountSeq: mountSeq, Event: "closeConfirmed", Payload: raw,
-			}
-			a.cfg.Manager.DispatchHTMLPublishEvent(prompt.pluginID, instGen, evBody)
-			a.cfg.Manager.DispatchTSXPublishEvent(prompt.pluginID, instGen, evBody)
+	if raw, err := marshalRaw(map[string]any{
+		"tabId": prompt.tabID, "surfaceId": prompt.surfaceID, "dontAskAgain": dontAsk,
+	}); err == nil && mountSeq > 0 {
+		evBody := pluginapi.UIPublishBody{
+			SurfaceID: prompt.surfaceID, MountSeq: mountSeq, Event: "closeConfirmed", Payload: raw,
 		}
+		a.cfg.Manager.DispatchHTMLPublishEvent(prompt.pluginID, instGen, evBody)
+		a.cfg.Manager.DispatchTSXPublishEvent(prompt.pluginID, instGen, evBody)
 	}
 	if !a.cfg.Manager.HasRuntime() {
 		return true
@@ -275,12 +261,11 @@ func (a *ExternalUIAdapter) runPanelBeforeCloseCheck(
 ) (*panelClosePrompt, panelCloseCheckOutcome, error) {
 	var instGen string
 	var mountSeq uint64
-	isNative := strings.TrimSpace(e.Origin) == "builtin"
 	ctx, cancel := context.WithTimeout(context.Background(), panelCloseGuardTimeout)
 	defer cancel()
 	if useActiveSurface {
 		var waitErr error
-		instGen, mountSeq, isNative, waitErr = a.cfg.Manager.WaitSurfaceIdentity(ctx, e.PluginID, sid)
+		instGen, mountSeq, waitErr = a.cfg.Manager.WaitSurfaceIdentity(ctx, e.PluginID, sid)
 		if waitErr != nil {
 			return nil, panelCloseFailed, waitErr
 		}
@@ -330,19 +315,17 @@ func (a *ExternalUIAdapter) runPanelBeforeCloseCheck(
 		title:        firstNonEmptyStr(res.Title, e.Slot.Title, e.DisplayName, e.PluginID),
 		message:      firstNonEmptyStr(res.Message, res.Reason),
 		confirmLabel: strings.TrimSpace(res.ConfirmLabel), dontAskLabel: strings.TrimSpace(res.DontAskLabel),
-		showDontAsk: showDontAsk, isNative: isNative,
+		showDontAsk: showDontAsk,
 	}, panelCloseConfirm, nil
 }
 
 func (a *ExternalUIAdapter) activatePanelClosePrompt(prompt *panelClosePrompt) {
 	a.setClosePrompt(prompt)
 	a.notifyClosePromptChanged()
-	if !prompt.isNative {
-		a.cfg.Manager.DispatchHTMLEvent(prompt.pluginID, prompt.surfaceID, "beforeClose", map[string]any{"tabId": prompt.tabID, "surfaceId": prompt.surfaceID})
-	}
+	a.cfg.Manager.DispatchHTMLEvent(prompt.pluginID, prompt.surfaceID, "beforeClose", map[string]any{"tabId": prompt.tabID, "surfaceId": prompt.surfaceID})
 }
 
-func applyBuiltinPanelSpecMetadata(e ExternalSlotEntry, spec *stateplugins.PluginPanelSpec) {
+func applyPanelSpecShortcut(e ExternalSlotEntry, spec *stateplugins.PluginPanelSpec) {
 	if spec == nil {
 		return
 	}
@@ -501,7 +484,7 @@ func compilePanelSpecs(list []ExternalSlotEntry) (zhSpecs, enSpecs []stateplugin
 			Multiple:    e.Slot.MultiInstance,
 			Order:       e.Slot.Order,
 		}
-		applyBuiltinPanelSpecMetadata(e, &zhSpec)
+		applyPanelSpecShortcut(e, &zhSpec)
 		enSpec := zhSpec
 		enSpec.Title = enTitle
 		enSpec.Description = enDesc
@@ -514,105 +497,4 @@ func compilePanelSpecs(list []ExternalSlotEntry) (zhSpecs, enSpecs []stateplugin
 		return zhSpecs, zhSpecs, kindSet
 	}
 	return zhSpecs, slices.Clip(enSpecs), kindSet
-}
-
-func (a *ExternalUIAdapter) mountNativeView(e ExternalSlotEntry, nvCtx NativeViewContext) bool {
-	if a == nil || a.cfg.Manager == nil {
-		return false
-	}
-	renderer, ok := a.cfg.Manager.LookupNativeView(e)
-	if !ok {
-		return false
-	}
-	uiCtx := ui.Current()
-	if uiCtx == nil {
-		return a.mountNativeViewOnce(e, nvCtx, renderer)
-	}
-	mgr := a.cfg.Manager
-	sid := strings.TrimSpace(nvCtx.SurfaceID)
-	epochSig := ui.NewSignal(mgr.NativeSurfaceClearEpoch(sid))
-	// 因为实例重启/崩溃清理该表面后外层面板 DynamicOn 不重建，所以仅在当前表面清除世代递增时精准重挂，零波及其他面板。
-	ui.OnCleanup(mgr.watchUI(uiCtx, func() {
-		if next := mgr.NativeSurfaceClearEpoch(sid); epochSig.Peek() != next {
-			epochSig.Set(next)
-		}
-	}))
-	slotKey := externalSlotKey(e.PluginID, e.Slot.ID)
-	initialOK, firstRun := false, true
-	ui.DynamicOn(epochSig.Get, func(epoch uint64) {
-		curEntry, curCtx, curRenderer := e, nvCtx, renderer
-		if !firstRun && epoch > 0 {
-			a.InvalidateCatalogCache()
-			latest, stillEnabled := a.findSlot(e.Slot.Kind, slotKey)
-			if !stillEnabled || latest.Origin != e.Origin {
-				return
-			}
-			latestRenderer, hasRenderer := mgr.LookupNativeView(latest)
-			if !hasRenderer {
-				return
-			}
-			curEntry, curRenderer = latest, latestRenderer
-			curCtx.DisplayName = latest.DisplayName
-			curCtx.Generation = latest.Generation
-		}
-		mounted := a.mountNativeViewOnce(curEntry, curCtx, curRenderer)
-		if firstRun {
-			firstRun, initialOK = false, mounted
-		}
-	})
-	return initialOK
-}
-
-func (a *ExternalUIAdapter) mountNativeViewOnce(e ExternalSlotEntry, nvCtx NativeViewContext, renderer NativeViewRenderer) bool {
-	uiCtx := ui.Current()
-	nvCtx.UICtx = uiCtx
-	mountSeq, mounted := a.cfg.Manager.EnsureNativeViewMounted(nvCtx)
-	if !mounted {
-		return false
-	}
-	var measuredSize ui.Reader[ui.Size]
-	wrapRender := func(render func()) { render() }
-	if uiCtx != nil {
-		switch e.Slot.Kind {
-		case pluginapi.UISlotPage, pluginapi.UISlotPanel:
-			// 因为外层面板或窗口缩放时不会重建视图子树，所以在构建期绑定容器 Size() 驱动 v.Width/v.Height 实时更新。
-			box := ui.Column().Key("ext-nv-box-"+sanitizeSurfaceSegment(nvCtx.SurfaceID)).Style(
-				s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip),
-			)
-			measuredSize = box.Size()
-			wrapRender = func(render func()) { box.Children(render) }
-		case pluginapi.UISlotToolCard:
-			box := ui.Column().Key("ext-nv-box-"+sanitizeSurfaceSegment(nvCtx.SurfaceID)).Style(
-				s.Width(s.Fill), s.MinWidth(0),
-			)
-			measuredSize = box.Size()
-			wrapRender = func(render func()) { box.Children(render) }
-		}
-	}
-	view := a.cfg.Manager.buildNativeView(nvCtx, mountSeq, uiCtx, measuredSize)
-	// 先登记卸载清理，再构建视图子树：MyGo 清理时先执行子视图 OnCleanup 停用信号，再精确卸载本次 MountSeq。
-	if uiCtx != nil {
-		mgr := a.cfg.Manager
-		sid := view.SurfaceID
-		var cancelFallback func()
-		mgr.mu.RLock()
-		if inst := mgr.st.nativeInstances[sid]; inst != nil && inst.mountSeq == mountSeq {
-			cancelFallback = inst.mountCancel
-		}
-		mgr.mu.RUnlock()
-		released := false
-		ui.OnCleanup(func() {
-			if released {
-				return
-			}
-			released = true
-			if !mgr.ReleaseNativeViewMount(sid, mountSeq, "view_unmounted") && cancelFallback != nil {
-				cancelFallback()
-			}
-		})
-	}
-	wrapRender(func() {
-		renderer(view)
-	})
-	return true
 }

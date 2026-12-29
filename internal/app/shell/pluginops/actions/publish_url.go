@@ -18,7 +18,7 @@ import (
 )
 
 // Publish 接收带真实实例代际标签的 ui.publish 视图事件：
-// 先经 pluginruntime.Runtime 核验当前活跃实例代际，再分发至 pluginui.Manager 的原生与隔离 HTML/TSX 视图。
+// 先经 pluginruntime.Runtime 核验当前活跃实例代际，再分发至 pluginui.Manager 的隔离 HTML 与 TSX 视图。
 func (h *Host) Publish(pluginID, instanceGeneration string, body pluginapi.UIPublishBody) {
 	if h == nil || h.closed.Load() {
 		return
@@ -29,7 +29,6 @@ func (h *Host) Publish(pluginID, instanceGeneration string, body pluginapi.UIPub
 		}
 	}
 	if mgr := h.pluginUIMgr(); mgr != nil {
-		_ = mgr.DispatchNativeViewEvent(pluginID, instanceGeneration, body)
 		mgr.DispatchHTMLPublishEvent(pluginID, instanceGeneration, body)
 		mgr.DispatchTSXPublishEvent(pluginID, instanceGeneration, body)
 	}

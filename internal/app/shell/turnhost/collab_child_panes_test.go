@@ -1,4 +1,4 @@
-// collab_child_panes_test.go 验证 CollabVerifyChildOwnership 在写入前校验父会话与插件 Owner 归属，
+// collab_child_panes_test.go 验证 VerifyChildSessionOwnership 在写入前校验父会话与插件 Owner 归属，
 // 确保错父、错 Owner、已释放视图与仅存账本场景零越界修改，合法首帧回查按单一集合入口补齐摘要与视图。
 package turnhost
 
@@ -11,10 +11,9 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
-func TestCollabVerifyChildOwnership(t *testing.T) {
+func TestVerifyChildSessionOwnership(t *testing.T) {
 	ctx := context.Background()
 	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
 	if err != nil {
@@ -72,13 +71,13 @@ func TestCollabVerifyChildOwnership(t *testing.T) {
 
 	// 1. 错父会话、错 Owner 均须在任何状态写入前拒绝（不污染 Sessions 与 Views）。
 	revBefore := a.SessionListRevision()
-	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSideChatPluginID, OwnerSessionID: parentA.ID}, sideChildB.ID, false) {
+	if VerifyChildSessionOwnership(a, collabSideChatPluginID, parentA.ID, "", sideChildB.ID, false) {
 		t.Fatal("错父会话的侧聊子会话必须被拒绝")
 	}
-	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSideChatPluginID, OwnerSessionID: parentA.ID}, subChildA.ID, false) {
+	if VerifyChildSessionOwnership(a, collabSideChatPluginID, parentA.ID, "", subChildA.ID, false) {
 		t.Fatal("plume.side-chat 视图不得挂载 Owner=plume.subagents 的子会话")
 	}
-	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSideChatPluginID, OwnerSessionID: parentA.ID}, opsChildA.ID, false) {
+	if VerifyChildSessionOwnership(a, collabSideChatPluginID, parentA.ID, "", opsChildA.ID, false) {
 		t.Fatal("plume.side-chat 视图不得挂载 Owner=com.example.ops 的子会话")
 	}
 	// 即使 TaskLedger 误登记了冲突 Owner 的会话，plume.subagents 视图也必须拒绝冲突 Owner。
@@ -86,13 +85,13 @@ func TestCollabVerifyChildOwnership(t *testing.T) {
 		ID: "t-conflict", ParentSessionID: parentA.ID, ChildSessionID: opsChildA.ID,
 		Owner: collabSubagentsPluginID, Origin: delivery.TaskOriginLocal, State: delivery.TaskRunning,
 	})
-	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSubagentsPluginID, OwnerSessionID: parentA.ID}, opsChildA.ID, true) {
+	if VerifyChildSessionOwnership(a, collabSubagentsPluginID, parentA.ID, "", opsChildA.ID, true) {
 		t.Fatal("plume.subagents 必须显式拒绝 Owner=com.example.ops 的冲突会话")
 	}
-	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSubagentsPluginID, OwnerSessionID: parentA.ID}, sideChildA.ID, true) {
+	if VerifyChildSessionOwnership(a, collabSubagentsPluginID, parentA.ID, "", sideChildA.ID, true) {
 		t.Fatal("plume.subagents 必须显式拒绝 Owner=plume.side-chat 的冲突会话")
 	}
-	if CollabVerifyChildOwnership(a, pluginsurface.View{OwnerSessionID: parentA.ID}, opsChildA.ID, false) {
+	if VerifyChildSessionOwnership(a, "", parentA.ID, "", opsChildA.ID, false) {
 		t.Fatal("无头夹具（PluginID 为空）也必须拒绝显式冲突 Owner（com.example.ops）")
 	}
 	if a.SessionListRevision() != revBefore || len(a.Sessions) != 2 || len(a.Views) != 1 {
@@ -100,13 +99,13 @@ func TestCollabVerifyChildOwnership(t *testing.T) {
 	}
 
 	// 2. 合法侧聊与子智能体首帧回查：校验通过后仅补齐摘要，绝不预占未水合空壳视图（交由 ChildPane 走 ShowSession 读库）。
-	if !CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSideChatPluginID, OwnerSessionID: parentA.ID}, sideChildA.ID, false) {
+	if !VerifyChildSessionOwnership(a, collabSideChatPluginID, parentA.ID, "", sideChildA.ID, false) {
 		t.Fatal("合法 plume.side-chat 子会话首帧回查应通过")
 	}
 	if _, ok := a.FindSession(sideChildA.ID); !ok || a.Views[sideChildA.ID] != nil {
 		t.Fatalf("侧聊首帧回查通过后应补齐摘要且不预占空壳视图: views=%+v", a.Views)
 	}
-	if !CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSubagentsPluginID, SessionID: parentA.ID}, subChildA.ID, true) {
+	if !VerifyChildSessionOwnership(a, collabSubagentsPluginID, "", parentA.ID, subChildA.ID, true) {
 		t.Fatal("合法 plume.subagents 子会话首帧回查应通过")
 	}
 	if _, ok := a.FindSession(subChildA.ID); !ok || a.Views[subChildA.ID] != nil {
@@ -118,11 +117,11 @@ func TestCollabVerifyChildOwnership(t *testing.T) {
 		ID: "t-unowned", ParentSessionID: parentA.ID, ChildSessionID: unownedSubChildA.ID,
 		Owner: collabSubagentsPluginID, Origin: delivery.TaskOriginLocal, State: delivery.TaskRunning,
 	})
-	if !CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSubagentsPluginID, OwnerSessionID: parentA.ID}, unownedSubChildA.ID, true) {
+	if !VerifyChildSessionOwnership(a, collabSubagentsPluginID, parentA.ID, "", unownedSubChildA.ID, true) {
 		t.Fatal("空 Owner 但命中有效 TaskLedger 归属的子智能体应通过校验")
 	}
 	if _, ok := a.FindSession(unownedSubChildA.ID); !ok || a.Views[unownedSubChildA.ID] != nil {
-		t.Fatal("命中 Store 且通过 TaskLedger 归属校验的会话应补齐摘要且不预占空壳视图")
+		t.Fatalf("命中 Store 且通过 TaskLedger 归属校验的会话应补齐摘要且不预占空壳视图")
 	}
 
 	// 4. 仅存在于 TaskLedger 而不在数据库/内存中的子会话：不凭空伪造数据库摘要。
@@ -131,7 +130,7 @@ func TestCollabVerifyChildOwnership(t *testing.T) {
 		Owner: collabSubagentsPluginID, Origin: delivery.TaskOriginLocal, State: delivery.TaskRunning,
 	})
 	revBeforeLedger := a.SessionListRevision()
-	if !CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSubagentsPluginID, OwnerSessionID: parentA.ID}, "ledger-only-child", true) {
+	if !VerifyChildSessionOwnership(a, collabSubagentsPluginID, parentA.ID, "", "ledger-only-child", true) {
 		t.Fatal("合法 TaskLedger 本地子任务归属应返回 true")
 	}
 	if _, ok := a.FindSession("ledger-only-child"); ok || a.SessionListRevision() != revBeforeLedger || a.Views["ledger-only-child"] != nil {
@@ -141,7 +140,7 @@ func TestCollabVerifyChildOwnership(t *testing.T) {
 	// 5. 已释放视图必须被拒绝。
 	disposedView, _ := a.EnsureSessionView(sideChildA.ID)
 	disposedView.Disposed = true
-	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSideChatPluginID, OwnerSessionID: parentA.ID}, sideChildA.ID, false) {
+	if VerifyChildSessionOwnership(a, collabSideChatPluginID, parentA.ID, "", sideChildA.ID, false) {
 		t.Fatal("已释放子会话视图必须拒绝挂载")
 	}
 
@@ -155,7 +154,7 @@ func TestCollabVerifyChildOwnership(t *testing.T) {
 	a.SessionList.PendingDeletes = map[string]bool{pendingChildA.ID: true}
 	revBeforePending := a.SessionListRevision()
 	sessionsBeforePending := len(a.Sessions)
-	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSideChatPluginID, OwnerSessionID: parentA.ID}, pendingChildA.ID, false) {
+	if VerifyChildSessionOwnership(a, collabSideChatPluginID, parentA.ID, "", pendingChildA.ID, false) {
 		t.Fatal("处于 PendingDeletes 的子会话必须拒绝补载")
 	}
 	if _, ok := a.FindSession(pendingChildA.ID); ok || a.Views[pendingChildA.ID] != nil ||

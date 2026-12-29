@@ -493,7 +493,7 @@ func TestHostPublishGenerationFenceAndWebForward(t *testing.T) {
 
 	manifest := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
-		ID:              "plume.browser",
+		ID:              "com.test.browser-probe",
 		DisplayName:     "Browser Probe",
 		Version:         "1.0.0",
 		API:             pluginapi.V2_15Range,
@@ -504,11 +504,11 @@ func TestHostPublishGenerationFenceAndWebForward(t *testing.T) {
 			{Name: "browser-probe", Prefix: "/", Description: "Probe browser runtime"},
 		},
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest:  manifest,
 		RunStream: serveSimplePluginStream(manifest.ID, manifest.Version, nil, nil, nil),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

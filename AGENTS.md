@@ -15,8 +15,8 @@
 - **[MUST] 工作区与 Git 安全**：不覆盖或回滚用户已有改动；未经用户明确要求，禁止破坏性 Git 操作（`reset --hard`、`checkout --`、强推）或私自 `commit`/`push`。
 - **[MUST] 同步、本地安装与发版走固定流程**：同步 `dev`/`main`、覆盖安装本地 `Plume.app`、GitHub 发版统一按 `.agents/skills/plume-release-ops` 执行（脚本默认只预演）；合并主干、推送、覆盖安装、发版须先经用户确认。
 - **[MUST] 架构防腐化与插件优先（CI 盲区硬约束）**：
-  - **新功能默认走纯契约插件**：除非缺少它应用无法启动或无法完成核心对话主链路，否则新功能默认按 `pkg/pluginsdk` 走纯契约插件（内置与市场同构）；严禁恢复 `internal/app/shell/builtin/` 或把本该独立的新功能塞进 `internal/app/{chat,desktop,panel,settings,sidebar,shell}`，确需进核心须先说明原因并经用户确认。
-  - **门禁、白名单与存量上限只降不升**：`scripts/ci/lib/check_imports.py` 双向核验纯契约内置插件白名单 `APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS`。未经用户明确批准，严禁上调冻结上限、恢复按文件分配违规额度的机制、放宽该脚本的任何白名单，或削弱既有门禁与防回归断言。
+  - **新功能默认走外置纯契约插件**：除非缺少它应用无法启动或无法完成核心对话主链路，否则新功能默认按 `pkg/pluginsdk` 走外置纯契约插件（官方/第三方市场）；主仓已彻底退役内置契约插件与内置原生视图（0 内置契约插件、0 内置原生视图），严禁恢复 `internal/app/shell/builtin/`、`internal/app/pluginviews/` 或 `internal/plugin/builtin/ops/`，也严禁把本该独立的新功能塞进 `internal/app/{chat,desktop,panel,settings,sidebar,shell}`，确需进核心须先说明原因并经用户确认。
+  - **门禁、白名单与存量上限只降不升**：`scripts/ci/lib/check_imports.py` 双向核验纯契约内置插件白名单 `APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS`（终态精确为空 `frozenset()`，全仓 0 内部生产包允许导入 `pkg/pluginsdk`）。未经用户明确批准，严禁上调冻结上限、恢复按文件分配违规额度的机制、放宽该脚本的任何白名单，或削弱既有门禁与防回归断言。
   - **克制扩张 `pkg/pluginapi` 与 `pkg/uischema`**：新增公共能力或协议字段前，须确认具备跨 `≥ 2` 个不同插件的通用复用价值；单插件专属状态、交互与定制逻辑留在插件自身 WebView 或私有存储中，不为单一功能污染公共契约。
   - **严禁绕过提交与日常门禁**：本地 `.githooks/pre-commit` 已前置 9 项轻量静态/AST 规范门禁，严禁擅自使用 `git commit --no-verify` 绕过钩子或跳过日常 `make check-fast` 校验。
 - **[MUST] 零干扰后台 E2E（按需触发，默认不跑）**：日常开发、常规修复与多会话 / Swarm 并行节点**默认不跑后台 E2E**；仅当用户明确要求或改动触及无头单测无法覆盖的原生窗口/渲染交互时才按需执行，且严禁使用 `CGEvent`、`osascript`、`cliclick`、前台置顶或屏幕截屏抢占用户鼠标与焦点，统一使用 `-tags=e2e` 配合 `scripts/e2e/bg_driver.py`。
@@ -37,9 +37,9 @@ Plume 是基于 Go `1.27.4` 与 MyGo `v1.0.0-beta.17.0.20261227025211-c94ff993df
 - `pkg/`：独立纯 Go 标准库契约子模块（`module github.com/wJiaaa/plume/pkg`，Go `1.22.0`，零第三方、零 cgo）。
 - `internal/infra/`（L0）：零业务、零 GUI 基础设施底座（资源、多语、网络防 SSRF、平台/OTA、统一存储）。
 - `internal/core/`（L1）：零 GUI 核心业务领域（LLM、Provider、工作区、SQLite 会话、Agent 主循环、命令/市场、换肤）。
-- `internal/plugin/`（L1/L3）：内置插件内核、外部插件 v2 宿主、受控进程启动器（`launcher`）、运行时桥接与 `plume-plugin` CLI。
+- `internal/plugin/`（L1/L3）：外部插件 v2 宿主、受控进程启动器（`launcher`）、运行时桥接、`plume-plugin` CLI 与纯文档解析库 `builtin/documents`（0 内置契约插件）。
 - `internal/ui/`（L2）：四级原子设计原生 UI 体系（`tokens → atoms → molecules → engines`，零 `*app`、零业务依赖）。
-- `internal/app/`（L3）：共享状态内核 `state/` + 五大零横向互引业务域（`panel`/`settings`/`desktop`/`sidebar`/`chat`）+ 内置插件原生视图域 `pluginviews/` + 唯一装配主壳 `shell/`。
+- `internal/app/`（L3）：精准 7 大应用域——共享状态内核 `state/` + 五大零横向互引业务域（`panel`/`settings`/`desktop`/`sidebar`/`chat`）+ 唯一装配主壳 `shell/`（0 内置原生视图）。
 - `spec/` 与 `docs/`：`spec/` 存放精炼可执行的长期规范卡片；`docs/` 归档 ADR、长篇架构蓝图与插件协议（日常缺陷、需求与优化统一在云舟建单追踪）；私有草稿放 `/notes/`。
 
 ## 4) 两档验证与本机多会话降载策略（仅推送前跑全量）
@@ -51,7 +51,7 @@ Plume 是基于 Go `1.27.4` 与 MyGo `v1.0.0-beta.17.0.20261227025211-c94ff993df
 | **日常默认档** | 所有常规功能、UI 微调、Bug 修复、多会话并行与 Swarm 子任务 | `make check-fast`（改并发/插件/状态补 `make race-changed`） | 2–8s |
 | **推送前全量档** | 最终合入主干、推送代码（`git push`）或提 PR 前，集中跑 **1 次** | `make check` + `make merge-parity` | 25–50s |
 
-- **禁止越级与重复全量**：日常开发、单任务收尾、以及 Swarm / 多会话并行中的各个子 worker 只跑日常默认档（已覆盖提交前 9 项静态/AST 门禁、内置视图绑定检查、全仓 `mygo vet .` & `i18n` 与改动子包单测），**禁止**各自跑 `make check`、`make check-full`、`make race` 或默认后台 E2E；多分支并行等合入主干准备推送前统一跑一次全量即可。
+- **禁止越级与重复全量**：日常开发、单任务收尾、以及 Swarm / 多会话并行中的各个子 worker 只跑日常默认档（已覆盖提交前 9 项静态/AST 门禁、零内置视图与进程内测试夹具防回流守卫、全仓 `mygo vet .` & `i18n` 与改动子包单测），**禁止**各自跑 `make check`、`make check-full`、`make race` 或默认后台 E2E；多分支并行等合入主干准备推送前统一跑一次全量即可。
 - 小范围纯文档、规范或文案修改只核对内容、链接、脱敏与 `git diff`，不强跑编译测试。
 
 ## 5) 维护约定

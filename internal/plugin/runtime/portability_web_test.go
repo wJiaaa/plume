@@ -165,7 +165,7 @@ func TestExternalWebCapabilitiesV214ContractAndLeaseCleanup(t *testing.T) {
 	defer func() { _ = rt.Close(context.Background()) }()
 	rt.BindExtendedCapabilities(capext.Deps{WebHost: webHost})
 
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: manifest,
 		RunStream: func(runCtx context.Context, in io.Reader, out io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: manifest.ID, Version: manifest.Version})
@@ -224,7 +224,7 @@ func TestExternalWebCapabilitiesV214ContractAndLeaseCleanup(t *testing.T) {
 			return srv.RunStream(runCtx, in, out)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin failed: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin failed: %v", err)
 	}
 
 	ctx := context.Background()

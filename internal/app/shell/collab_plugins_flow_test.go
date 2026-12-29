@@ -33,24 +33,20 @@ func attachContractPluginsForCollabE2E(t *testing.T, h *harness) *pluginruntime.
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugins 失败: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins 失败: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.app.RT.Data.Store)
 	if err != nil {
 		t.Fatalf("wirePluginRuntimeV2 失败: %v", err)
 	}
 	t.Cleanup(unregV2)
-	h.applyUntil("全部纯契约内置插件目录就绪", func() bool {
-		seenImage := false
+	h.applyUntil("插件目录初始化完成", func() bool {
 		for _, e := range pluginRT.CatalogSnapshot() {
 			if e.Phase == "starting" {
 				return false
 			}
-			if e.ID == "plume.image" {
-				seenImage = true
-			}
 		}
-		return seenImage
+		return true
 	})
 	drainHarnessUpdates(h)
 	// 正式启动先接插件再画界面；这里界面已经画好，插件若赶在目录监听接上前就绪便没有通知，补一次。
@@ -62,7 +58,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 
-	// 1. 校验全部 1 个纯契约内置插件与 9 个原生内置模块统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
+	// 1. 校验全部 9 个原生内置模块统一在唯一目录与设置页呈现（0 内置契约插件）。
 	wantAllPlugins := []string{
 		"plume.session-status-cards",
 		"plume.usage",
@@ -71,7 +67,6 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		"plume.spawn-session",
 		"plume.side-chat",
 		"plume.subagents",
-		"plume.image",
 		"plume.browser",
 		"plume.preview",
 	}

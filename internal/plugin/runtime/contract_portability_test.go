@@ -1,6 +1,6 @@
-// contract_portability_test.go 通过仓库外独立 Go 模块零源码改写编译与真实外部独立子进程，
-// 验证 ops/image 在内置 InMemoryTransport 和外部 ProcessLauncher 双传输下的完全行为等价，
-// 以及外置空入口大页与废弃 host_native/nativeView 清单的严格拒载。
+// contract_portability_test.go 通过仓库外独立 Go 1.22.0 模块编译真实外部子进程插件，
+// 验证纯契约插件在测试进程内回环（InMemoryTransport）与外部 ProcessLauncher 双传输下的完全行为等价，
+// 以及外置保留命名空间伪造、空入口可挂载槽位与废弃 host_native/nativeView 清单的严格拒载。
 package pluginruntime
 
 import (
@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -21,14 +22,15 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
-	opsimage "plume/internal/plugin/builtin/ops/image"
 	pluginhost "plume/internal/plugin/host"
 	pluginlauncher "plume/internal/plugin/launcher"
 )
 
 const (
 	portableImageID            = "official.image"
+	portableReservedImageID    = "plume.image"
 	portableLegacyNoEntryID    = "official.legacy-noentry"
 	portableLegacyHostNativeID = "official.legacy-hostnative"
 	portableLegacyNativeViewID = "official.legacy-nativeview"
@@ -57,60 +59,10 @@ func assertOutsideRepoRoot(t *testing.T, repoRoot, dir string) {
 	}
 }
 
-func copyProductionPackageTree(t *testing.T, srcDir, dstDir string) int {
-	t.Helper()
-	copiedGoFiles := 0
-	err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(srcDir, path)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return os.MkdirAll(dstDir, 0o700)
-		}
-		targetPath := filepath.Join(dstDir, rel)
-		if d.IsDir() {
-			return os.MkdirAll(targetPath, 0o700)
-		}
-		if strings.HasSuffix(d.Name(), "_test.go") {
-			return nil
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0o700); err != nil {
-			return err
-		}
-		if err := os.WriteFile(targetPath, raw, 0o600); err != nil {
-			return err
-		}
-		if strings.HasSuffix(d.Name(), ".go") {
-			copiedGoFiles++
-		}
-		return nil
-	})
-	e2eMust(t, err, "copy production package "+srcDir)
-	if copiedGoFiles == 0 {
-		t.Fatalf("no production .go files copied from %q", srcDir)
-	}
-	return copiedGoFiles
-}
-
-func buildOutOfRepoPortablePlugin(
-	t *testing.T,
-	repoRoot, modulePath, subPkgName, srcPkgRel, mainSrc string,
-) ([]byte, string) {
+func buildOutOfRepoInlinePlugin(t *testing.T, repoRoot, modulePath, mainSrc string) ([]byte, string) {
 	t.Helper()
 	modDir := e2eEvalDir(t.TempDir())
 	assertOutsideRepoRoot(t, repoRoot, modDir)
-
-	srcDir := filepath.Join(repoRoot, filepath.FromSlash(srcPkgRel))
-	dstPkgDir := filepath.Join(modDir, subPkgName)
-	copyProductionPackageTree(t, srcDir, dstPkgDir)
 
 	pkgDir := filepath.Join(repoRoot, "pkg")
 	goMod := fmt.Sprintf(
@@ -121,7 +73,7 @@ func buildOutOfRepoPortablePlugin(
 	e2eWriteFile(t, filepath.Join(modDir, "go.mod"), []byte(goMod), 0o600)
 	e2eWriteFile(t, filepath.Join(modDir, "cmd", "plugin", "main.go"), []byte(mainSrc), 0o600)
 
-	outBin := filepath.Join(modDir, "portable-"+subPkgName+e2eExeExt())
+	outBin := filepath.Join(modDir, "portable-plugin"+e2eExeExt())
 	cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", outBin, "./cmd/plugin")
 	cmd.Dir = modDir
 	cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0", "GOMAXPROCS=2")
@@ -272,18 +224,53 @@ func assertForgedBuiltinNamespaceRejected(t *testing.T, rt *Runtime, spoofID str
 	}
 }
 
-type imagePortabilityResult struct {
+type portableFixtureResult struct {
 	ToolCount int      `json:"toolCount"`
 	SlotIDs   []string `json:"slotIDs"`
 }
 
-func runImagePortabilityFlow(
+func makePortableCardManifest(id, version string, withCardEntry bool, cardDigest *pluginapi.AssetDigest) pluginapi.Manifest {
+	slot := pluginapi.UISlotDecl{
+		Kind:  pluginapi.UISlotToolCard,
+		ID:    "image-card",
+		Title: "Image Card",
+		Tools: []string{"image_generate"},
+	}
+	var assets []pluginapi.AssetDigest
+	if withCardEntry && cardDigest != nil {
+		slot.Entry = cardDigest.Path
+		assets = []pluginapi.AssetDigest{*cardDigest}
+	}
+	return pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              id,
+		Version:         version,
+		DisplayName:     "Portable Image Fixture",
+		API:             pluginapi.V2_15Range,
+		Runtime:         pluginapi.RuntimeNativeBin,
+		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapModelImage},
+			{Name: pluginapi.CapMediaRW},
+		},
+		Tools: []pluginapi.ToolDef{{
+			Name:        "image_generate",
+			Title:       "Generate Image",
+			Description: "Generate test image",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"prompt":{"type":"string"}}}`),
+		}},
+		UISlots:  []pluginapi.UISlotDecl{slot},
+		UIAssets: assets,
+	}
+}
+
+func runPortableFixtureFlow(
 	t *testing.T,
 	ctx context.Context,
 	rt *Runtime,
 	pluginID string,
 	wantOrigin pluginhost.PluginOrigin,
-) imagePortabilityResult {
+) portableFixtureResult {
 	t.Helper()
 
 	_, err := rt.EnsurePluginReady(ctx, pluginID)
@@ -291,10 +278,10 @@ func runImagePortabilityFlow(
 	assertCatalogPhaseReady(t, rt, pluginID, wantOrigin)
 	if wantOrigin == pluginhost.OriginBuiltin {
 		if pid, running := rt.Host().RunningPID(pluginID); !running || pid != 0 {
-			t.Fatalf("builtin %q must run in-process via InMemoryTransport with pid=0, got running=%v pid=%d", pluginID, running, pid)
+			t.Fatalf("in-proc %q must run via InMemoryTransport with pid=0, got running=%v pid=%d", pluginID, running, pid)
 		}
 		if stats := rt.Host().Stats(); stats.RunningProcs != 0 {
-			t.Fatalf("builtin %q must have 0 external OS RunningProcs, got %+v", pluginID, stats)
+			t.Fatalf("in-proc %q must have 0 external OS RunningProcs, got %+v", pluginID, stats)
 		}
 	} else {
 		pid, running := rt.Host().RunningPID(pluginID)
@@ -316,7 +303,7 @@ func runImagePortabilityFlow(
 		MountSeq:  1,
 	}), pluginID+" unmount image-card")
 
-	var res imagePortabilityResult
+	var res portableFixtureResult
 	for _, entry := range rt.CatalogSnapshot() {
 		if entry.ID != pluginID {
 			continue
@@ -332,61 +319,71 @@ func runImagePortabilityFlow(
 	return res
 }
 
-func TestContractPortabilityImage(t *testing.T) {
+func TestContractPortabilityExternalVsInProc(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "")
 	ctx := context.Background()
 	repoRoot := portabilityRepoRoot(t)
 
-	// 1. 在仓库外独立 Go 模块零改写编译 ops/image 为外部二进制（仅依赖 github.com/wJiaaa/plume/pkg）。
-	imageMainSrc := `package main
+	// 1. 在仓库外独立 Go 1.22.0 模块仅依赖 github.com/wJiaaa/plume/pkg 编译真实外部二进制。
+	mainSrc := `package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 
-	"example.com/portable-image/image"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
 func main() {
-	_, runStream := image.ContractSpec(pluginapi.Identity{
+	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "official.image",
 		Version: "1.0.0",
 		API:     pluginapi.V2_15Range,
 	})
-	if err := runStream(context.Background(), os.Stdin, os.Stdout); err != nil {
+	_ = srv.Tool("image_generate", json.RawMessage("{\"type\":\"object\",\"properties\":{\"prompt\":{\"type\":\"string\"}}}"), func(_ context.Context, _ pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+		return pluginapi.ToolResult{Content: "ok"}, nil
+	})
+	_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error {
+		return nil
+	})
+	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
 	}
 }
 `
-	binBytes, binSHA := buildOutOfRepoPortablePlugin(
-		t,
-		repoRoot,
-		"example.com/portable-image",
-		"image",
-		"internal/plugin/builtin/ops/image",
-		imageMainSrc,
-	)
+	binBytes, binSHA := buildOutOfRepoInlinePlugin(t, repoRoot, "example.com/portable-image", mainSrc)
 
-	// 2. 运行内置 InMemoryTransport 路径（注入 DenyProcessLauncher 证明零外部子进程）。
-	builtinRT := NewWithConfig(pluginhost.Config{
+	// 2. 运行测试进程内 InMemoryTransport 路径（注入 DenyProcessLauncher 证明零外部子进程）。
+	inProcRT := NewWithConfig(pluginhost.Config{
 		DataDir:  e2eEvalDir(t.TempDir()),
 		Launcher: pluginhost.DenyProcessLauncher{},
 	}, func(fn func()) { fn() })
-	t.Cleanup(func() { _ = builtinRT.Close(context.Background()) })
+	t.Cleanup(func() { _ = inProcRT.Close(context.Background()) })
 
-	builtinManifest, builtinRunStream := opsimage.ContractSpec(pluginapi.Identity{
-		ID:      opsimage.PluginID,
-		Version: "1.0.0",
-		API:     pluginapi.V2_15Range,
-	})
-	e2eMust(t, builtinRT.RegisterBuiltinContractPlugin(BuiltinContractSpec{
-		Manifest:  builtinManifest,
-		RunStream: builtinRunStream,
-	}), "register builtin image")
-	e2eMust(t, builtinRT.RefreshAndSync(ctx), "builtin image RefreshAndSync")
+	inProcManifest := makePortableCardManifest(portableImageID, "1.0.0", false, nil)
+	inProcRun := func(runCtx context.Context, in io.Reader, out io.Writer) error {
+		srv := pluginsdk.New(pluginapi.Identity{
+			ID:      portableImageID,
+			Version: "1.0.0",
+			API:     pluginapi.V2_15Range,
+		})
+		_ = srv.Tool("image_generate", json.RawMessage(`{"type":"object","properties":{"prompt":{"type":"string"}}}`), func(_ context.Context, _ pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+			return pluginapi.ToolResult{Content: "ok"}, nil
+		})
+		_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error {
+			return nil
+		})
+		return srv.RunStream(runCtx, in, out)
+	}
+	e2eMust(t, inProcRT.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
+		Manifest:  inProcManifest,
+		RunStream: inProcRun,
+	}), "register test in-proc fixture")
+	e2eMust(t, inProcRT.RefreshAndSync(ctx), "in-proc RefreshAndSync")
 
-	builtinRes := runImagePortabilityFlow(t, ctx, builtinRT, opsimage.PluginID, pluginhost.OriginBuiltin)
+	inProcRes := runPortableFixtureFlow(t, ctx, inProcRT, portableImageID, pluginhost.OriginBuiltin)
 
 	// 3. 运行外部发现 + 真实 OS SandboxLauncher 路径，同时验证伪造 plume.* 命名空间仍被拦截。
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -396,39 +393,18 @@ func main() {
 	extPluginsDir := filepath.Join(extDataDir, "plugins")
 	extStagingDir := filepath.Join(extDataDir, ".plugin-staging")
 
-	extManifest, _ := opsimage.ContractSpec(pluginapi.Identity{
-		ID:      portableImageID,
-		Version: "1.0.0",
-		API:     pluginapi.V2_15Range,
-	})
-	// 外置可挂载 tool_card 槽位须声明 entry 与 uiAssets。
 	cardHTML := []byte("<!doctype html><html><body>image card</body></html>")
 	cardDigest := pluginapi.AssetDigest{
 		Path:   "ui/card.html",
 		SHA256: e2eSHA256Hex(cardHTML),
 		Size:   int64(len(cardHTML)),
 	}
-	for i := range extManifest.UISlots {
-		if extManifest.UISlots[i].Kind == pluginapi.UISlotToolCard {
-			extManifest.UISlots[i].Entry = "ui/card.html"
-		}
-	}
-	extManifest.UIAssets = []pluginapi.AssetDigest{cardDigest}
+	extManifest := makePortableCardManifest(portableImageID, "1.0.0", true, &cardDigest)
 	cardFS := fstest.MapFS{"ui/card.html": &fstest.MapFile{Data: cardHTML}}
 	installSignedExternalPlugin(t, extPluginsDir, extManifest, binBytes, binSHA, cardFS, priv)
 
 	// 故意以合法 Ed25519 签名安装伪造 plume.image，验证外部发现保留命名空间红线不退让。
-	spoofManifest, _ := opsimage.ContractSpec(pluginapi.Identity{
-		ID:      opsimage.PluginID,
-		Version: "1.0.0",
-		API:     pluginapi.V2_15Range,
-	})
-	for i := range spoofManifest.UISlots {
-		if spoofManifest.UISlots[i].Kind == pluginapi.UISlotToolCard {
-			spoofManifest.UISlots[i].Entry = "ui/card.html"
-		}
-	}
-	spoofManifest.UIAssets = []pluginapi.AssetDigest{cardDigest}
+	spoofManifest := makePortableCardManifest(portableReservedImageID, "1.0.0", true, &cardDigest)
 	installForgedBuiltinNamespacePlugin(t, extPluginsDir, spoofManifest, binBytes, binSHA, cardFS, priv)
 
 	sandboxLauncher := newRealSandboxLauncher(t)
@@ -451,16 +427,16 @@ func main() {
 		_ = extRT.Close(context.Background())
 		sandboxLauncher.assertZeroResidual(t)
 	})
-	e2eMust(t, extRT.RefreshAndSync(ctx), "external image RefreshAndSync")
-	assertForgedBuiltinNamespaceRejected(t, extRT, opsimage.PluginID)
+	e2eMust(t, extRT.RefreshAndSync(ctx), "external RefreshAndSync")
+	assertForgedBuiltinNamespaceRejected(t, extRT, portableReservedImageID)
 
-	extRes := runImagePortabilityFlow(t, ctx, extRT, portableImageID, pluginhost.OriginMarket)
+	extRes := runPortableFixtureFlow(t, ctx, extRT, portableImageID, pluginhost.OriginMarket)
 
-	// 4. 逐字段比对内置与外部双传输暴露的工具与槽位契约。
-	bInit, _ := json.Marshal(builtinRes)
+	// 4. 逐字段比对双传输暴露的工具与槽位契约。
+	bInit, _ := json.Marshal(inProcRes)
 	eInit, _ := json.Marshal(extRes)
 	if string(bInit) != string(eInit) {
-		t.Fatalf("ops/image contract mismatch across transports:\nbuiltin = %s\nexternal= %s", bInit, eInit)
+		t.Fatalf("contract mismatch across transports:\nin-proc = %s\nexternal= %s", bInit, eInit)
 	}
 }
 
@@ -478,14 +454,14 @@ func TestContractExternalManifestRejectsLegacyNativePresentationAndEmptySettings
 	targetPlat := pluginhost.CurrentPlatform()
 	artRelPath := "bin/" + targetPlat + "/plugin" + e2eExeExt()
 
-	// 反例 1：外置包保留空入口 UISlotSettings，须被 ParseManifest 以 CodeInvalidManifest 拒载（I21）。
+	// 反例 1：外置包保留空入口 UISlotSettings，须被 ParseManifest 以 CodeInvalidManifest 拒载。
 	rawNoEntry := fmt.Sprintf(
 		`{"manifestVersion":2,"id":%q,"version":"1.0.0","displayName":"Legacy NoEntry","api":{"major":2,"minMinor":15,"maxMinor":15},"runtime":"native-bin","artifacts":{%q:{"path":%q,"sha256":%q,"size":%d}},"uiSlots":[{"kind":"settings","id":"prefs","title":"Prefs"}]}`,
 		portableLegacyNoEntryID, targetPlat, artRelPath, binSHA, len(binBytes),
 	)
 	installSignedRawManifestPlugin(t, extPluginsDir, portableLegacyNoEntryID, []byte(rawNoEntry), binBytes, portableKeyID, priv)
 
-	// 反例 2/3：外置清单声明废弃 presentation=host_native 或 nativeView 字段，均须返 CodeInvalidManifest 且零进程（D35）。
+	// 反例 2/3：外置清单声明废弃 presentation=host_native 或 nativeView 字段，均须返 CodeInvalidManifest 且零进程。
 	rawHostNative := fmt.Sprintf(
 		`{"manifestVersion":2,"id":%q,"version":"1.0.0","displayName":"Legacy HostNative","api":{"major":2,"minMinor":15,"maxMinor":15},"runtime":"native-bin","artifacts":{%q:{"path":%q,"sha256":%q,"size":%d}},"uiSlots":[{"kind":"settings","id":"prefs","title":"Prefs","entry":"ui/index.html","presentation":"host_native"}]}`,
 		portableLegacyHostNativeID, targetPlat, artRelPath, binSHA, len(binBytes),

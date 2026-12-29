@@ -1,5 +1,5 @@
-// wire_builtin_views.go 是全部 1 项内置原生视图（V18：plume.image/tool_card/image-card）在生产代码中的唯一静态注册位置，
-// 并提供面向外部插件受控 Web 能力的薄后端适配器 deskWebExternalBackend（实现 capabilities.ExternalWebOps）。
+// wire_external_web.go 提供面向外部插件受控 Web 能力的薄后端适配器 deskWebExternalBackend
+// （实现 capabilities.ExternalWebOps），并承载基于 handlesOwnedSessionLinks 的通用独立会话深链路由。
 package shell
 
 import (
@@ -15,30 +15,11 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
-	viewsimage "plume/internal/app/pluginviews/ops/image"
 	"plume/internal/app/shell/pluginops/capabilities"
-	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/session"
-	opsimage "plume/internal/plugin/builtin/ops/image"
 	"plume/internal/plugin/runtime/capext/webhost"
-	"plume/internal/ui/engines/pluginsurface"
 )
-
-// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 1 项内置插件原生视图入口（V18）。
-func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
-	if a == nil || mgr == nil {
-		return pluginui.ErrManagerClosed
-	}
-	reg := func(pid string, slot pluginapi.UISlotKind, slotID string, fn pluginui.NativeViewRenderer) error {
-		return mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: pid, Slot: slot, SlotID: slotID}, fn)
-	}
-
-	// V18：对话流生图工具卡
-	return reg(opsimage.PluginID, pluginapi.UISlotToolCard, "image-card", func(v pluginsurface.View) {
-		viewsimage.BuildCard(v, a.actions.ImageCardDeps(v))
-	})
-}
 
 type deskWebExternalBackend struct {
 	app *app

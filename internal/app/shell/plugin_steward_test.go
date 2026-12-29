@@ -220,7 +220,7 @@ func TestHostPlanServiceUsesStoredPlanAndOpensPanel(t *testing.T) {
 		t.Fatalf("capabilities.Bind failed: %v", err)
 	}
 	t.Cleanup(unregCap)
-	if err := rt.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.plan-probe",
@@ -641,7 +641,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	}
 
 	liveCh := make(chan pluginapi.SessionLiveFrame, 64)
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.steward-live",

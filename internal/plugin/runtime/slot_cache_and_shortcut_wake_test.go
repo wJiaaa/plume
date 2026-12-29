@@ -85,9 +85,9 @@ func TestSendShortcutTriggeredWakesSleepingPluginAndIssuesGesture(t *testing.T) 
 		_ = rt.Close(ctx)
 	})
 
-	const pid = "plume.shortcut-wake-probe"
+	const pid = "com.test.shortcut-wake-probe"
 	received := make(chan pluginapi.ShortcutTriggeredEvent, 1)
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              pid,
@@ -115,7 +115,7 @@ func TestSendShortcutTriggeredWakesSleepingPluginAndIssuesGesture(t *testing.T) 
 			return srv.RunStream(ctx, in, out)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

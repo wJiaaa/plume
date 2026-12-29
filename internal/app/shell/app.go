@@ -425,16 +425,12 @@ func (a *app) closeDeviceServices() {
 	}
 }
 
-// bootstrapBuiltinPlugins 在取得设备服务前完成 UI 绑定初始化与内置插件整批注册；失败时仅撤销本次 UI 绑定。
+// bootstrapBuiltinPlugins 在取得设备服务前完成外部插件 UI 管理器、Web 服务与采屏宿主初始化。
 func (a *app) bootstrapBuiltinPlugins(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	if pluginRT == nil || pluginRT.IsClosed() {
 		return errors.New("plugin runtime unavailable")
 	}
 	if err := a.initPluginUIManager(pluginRT, dataDir); err != nil {
-		return err
-	}
-	if err := RegisterBuiltinContractPlugins(pluginRT, a.pluginUIMgr); err != nil {
-		a.rollbackPluginUIManager(pluginRT)
 		return err
 	}
 	a.ensureWebService()
@@ -464,28 +460,6 @@ func (a *app) newNativeWebPromptHook() agent.Hook {
 			return a.webTools.DrainPreviewContextForTurn(sessionID, a.activeTurnID(sessionID))
 		},
 	)
-}
-
-// validateBuiltinViewBindings 对现有目录及即将提交的全部清单（含停用项）做双向核验。
-func validateBuiltinViewBindings(manager *pluginui.Manager, pluginRT *pluginruntime.Runtime, specs []pluginruntime.BuiltinContractSpec) error {
-	var catalog []pluginui.ExternalSlotEntry
-	for _, spec := range specs {
-		for _, slot := range spec.Manifest.UISlots {
-			catalog = append(catalog, pluginui.ExternalSlotEntry{PluginID: spec.Manifest.ID, Origin: "builtin", Slot: slot})
-		}
-	}
-	for _, e := range pluginRT.CatalogSnapshot() {
-		if e.Origin != "builtin" {
-			continue
-		}
-		for _, slot := range e.UISlots {
-			catalog = append(catalog, pluginui.ExternalSlotEntry{
-				PluginID: e.ID, Origin: e.Origin, DisplayName: e.Name,
-				Generation: e.Generation, EnabledOrder: e.EnabledOrder, Slot: slot,
-			})
-		}
-	}
-	return manager.ValidateBuiltinViewBindings(catalog)
 }
 
 func (a *app) runAsyncUI(bg func() func()) bool {

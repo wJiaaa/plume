@@ -338,7 +338,7 @@ export default function SimpleView() {
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
 			tt.Frame()
-			if _, gen, _, _, ok := mgr.ActiveSurfaceIdentity(surfaceID); ok && gen == "inst-evict-1" {
+			if _, gen, _, ok := mgr.ActiveSurfaceIdentity(surfaceID); ok && gen == "inst-evict-1" {
 				return
 			}
 			time.Sleep(10 * time.Millisecond)

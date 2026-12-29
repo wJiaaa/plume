@@ -147,7 +147,7 @@ func TestBuiltinContractHostServicesTransportAndCleanup(t *testing.T) {
 	var changedCount atomic.Int32
 	rt.BindHostServices(HostServices{
 		Plan: func(_ context.Context, pid, sid string, open bool) (json.RawMessage, error) {
-			if pid != "plume.fixture" || sid != "session-1" || open {
+			if pid != "com.test.fixture" || sid != "session-1" || open {
 				t.Fatalf("unexpected plan call: pid=%q sid=%q open=%v", pid, sid, open)
 			}
 			return json.RawMessage(`{"plan":null}`), nil
@@ -159,12 +159,12 @@ func TestBuiltinContractHostServicesTransportAndCleanup(t *testing.T) {
 		{Name: pluginapi.CapSessionsRead},
 		{Name: pluginapi.CapNetFetch, Domains: []string{"example.com"}},
 	}
-	spec := BuiltinContractSpec{
+	spec := TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
-			ID:              "plume.fixture",
+			ID:              "com.test.fixture",
 			Version:         "1.0.0",
-			DisplayName:     "Builtin Fixture",
+			DisplayName:     "InProc Fixture",
 			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
@@ -173,11 +173,11 @@ func TestBuiltinContractHostServicesTransportAndCleanup(t *testing.T) {
 		},
 		RunStream: makeMinimalInProcStream(),
 	}
-	if err := rt.RegisterBuiltinContractPlugin(spec); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+	if err := rt.RegisterTestInProcessPlugin(spec); err != nil {
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
-	if !rt.IsPluginEnabled("plume.fixture") {
-		t.Fatal("builtin contract plugin must be active in rt.activePlugins")
+	if !rt.IsPluginEnabled("com.test.fixture") {
+		t.Fatal("in-process fixture plugin must be active in rt.activePlugins")
 	}
 
 	// 1. 未注册的 plume.* 身份与外部伪造身份均无权调用宿主服务、登记动态 MCP 或获取受控传输（旧 BuiltinEnabled 回退已彻底删除）。
@@ -200,61 +200,61 @@ func TestBuiltinContractHostServicesTransportAndCleanup(t *testing.T) {
 		t.Fatal("未注册 plume.* 插件仍能经 PluginMCPTransport 建立连接")
 	}
 
-	// 2. 已注册且激活的内置契约插件统一走 rt.activePlugins + svcRouter + host.List 权限边界。
-	caller := capgate.CallerIdentity{PluginID: "plume.fixture", Capabilities: builtinCaps}
-	inject := rt.pluginInjectList("plume.fixture")
+	// 2. 已注册且激活的契约插件统一走 rt.activePlugins + svcRouter + host.List 权限边界。
+	caller := capgate.CallerIdentity{PluginID: "com.test.fixture", Capabilities: builtinCaps}
+	inject := rt.pluginInjectList("com.test.fixture")
 	if _, err := rt.svcRouter.Route(ctx, caller, inject, planReq); err != nil {
-		t.Fatalf("builtin plume.plan query failed: %v", err)
+		t.Fatalf("fixture plume.plan query failed: %v", err)
 	}
 	if _, err := rt.svcRouter.Route(ctx, caller, inject, mcpRegReq); err != nil {
-		t.Fatalf("builtin plume.mcp register failed: %v", err)
+		t.Fatalf("fixture plume.mcp register failed: %v", err)
 	}
 	servers := rt.DynamicMCPServers()
-	if len(servers) != 1 || servers[0].Plugin != "plume.fixture" || servers[0].ID != "dynamic__plume.fixture__builtin-mcp" {
-		t.Fatalf("unexpected builtin dynamic MCP servers: %+v", servers)
+	if len(servers) != 1 || servers[0].Plugin != "com.test.fixture" || servers[0].ID != "dynamic__com.test.fixture__builtin-mcp" {
+		t.Fatalf("unexpected fixture dynamic MCP servers: %+v", servers)
 	}
 	if changedCount.Load() == 0 {
 		t.Fatal("expected HostServices.Changed callback on register")
 	}
 
-	// 3. PluginMCPTransport 对已启用内置契约插件放行已授权域名，拒绝越权域名。
+	// 3. PluginMCPTransport 对已启用契约插件放行已授权域名，拒绝越权域名。
 	tr, err := rt.PluginMCPTransport(servers[0], nil, nil, nil, nil)
 	if err != nil || tr == nil {
-		t.Fatalf("PluginMCPTransport for enabled builtin failed: tr=%v err=%v", tr, err)
+		t.Fatalf("PluginMCPTransport for enabled fixture failed: tr=%v err=%v", tr, err)
 	}
 	ungranted := servers[0].Clone()
 	ungranted.URL = "https://ungranted.example/mcp"
 	if _, err := rt.PluginMCPTransport(ungranted, nil, nil, nil, nil); err == nil {
-		t.Fatal("PluginMCPTransport must reject ungranted domain for builtin contract plugin")
+		t.Fatal("PluginMCPTransport must reject ungranted domain for fixture plugin")
 	}
 
-	// 4. 停用内置契约插件后，立即退出 activePlugins、清理动态连接器并拒绝后续服务修改与传输创建。
-	if err := rt.SetPluginEnabled(ctx, "plume.fixture", false); err != nil {
+	// 4. 停用契约插件后，立即退出 activePlugins、清理动态连接器并拒绝后续服务修改与传输创建。
+	if err := rt.SetPluginEnabled(ctx, "com.test.fixture", false); err != nil {
 		t.Fatalf("SetPluginEnabled(false): %v", err)
 	}
-	if rt.IsPluginEnabled("plume.fixture") {
-		t.Fatal("disabled builtin plugin must not remain enabled")
+	if rt.IsPluginEnabled("com.test.fixture") {
+		t.Fatal("disabled fixture plugin must not remain enabled")
 	}
 	if got := rt.DynamicMCPServers(); len(got) != 0 {
-		t.Fatalf("内置停用资源残留: %+v", got)
+		t.Fatalf("停用资源残留: %+v", got)
 	}
 	if _, err := rt.PluginMCPTransport(servers[0], nil, nil, nil, nil); err == nil {
-		t.Fatal("停用的内置插件仍可通过 PluginMCPTransport")
+		t.Fatal("停用插件仍可通过 PluginMCPTransport")
 	}
 	if _, err := rt.svcRouter.Route(ctx, caller, inject, mcpRegReq); err == nil {
-		t.Fatal("停用的内置插件仍可登记动态连接器")
+		t.Fatal("停用插件仍可登记动态连接器")
 	}
 	mcpRemoveReq := pluginapi.ServiceCallRequest{Service: "plume.mcp", Method: "remove", Payload: mcpPayload}
 	if _, err := rt.svcRouter.Route(ctx, caller, inject, mcpRemoveReq); err == nil {
-		t.Fatal("停用的内置插件仍可移除动态连接器")
+		t.Fatal("停用插件仍可移除动态连接器")
 	}
 
 	// 5. 重新启用后恢复激活态与连接器传输能力。
-	if err := rt.SetPluginEnabled(ctx, "plume.fixture", true); err != nil {
+	if err := rt.SetPluginEnabled(ctx, "com.test.fixture", true); err != nil {
 		t.Fatalf("SetPluginEnabled(true): %v", err)
 	}
-	if !rt.IsPluginEnabled("plume.fixture") {
-		t.Fatal("re-enabled builtin plugin must be active")
+	if !rt.IsPluginEnabled("com.test.fixture") {
+		t.Fatal("re-enabled fixture plugin must be active")
 	}
 	if tr, err := rt.PluginMCPTransport(servers[0], nil, nil, nil, nil); err != nil || tr == nil {
 		t.Fatalf("PluginMCPTransport after re-enable failed: tr=%v err=%v", tr, err)
@@ -275,7 +275,7 @@ func TestLocaleInProcessPluginColdStartAndReopen(t *testing.T) {
 	}
 	manifest := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
-		ID:              "plume.locale.fixture",
+		ID:              "com.test.locale.fixture",
 		Version:         "1.0.0",
 		DisplayName:     "Locale Fixture",
 		API:             pluginapi.V2_15Range,
@@ -294,7 +294,7 @@ func TestLocaleInProcessPluginColdStartAndReopen(t *testing.T) {
 		})
 		return srv.RunStream(runCtx, in, out)
 	}
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{Manifest: manifest, RunStream: run}); err != nil {
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{Manifest: manifest, RunStream: run}); err != nil {
 		t.Fatal(err)
 	}
 	checkFirstCommand := func() {

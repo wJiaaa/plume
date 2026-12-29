@@ -54,7 +54,7 @@ func TestOwnedSplitPreDeleteSnapshotAndCreatorWake(t *testing.T) {
 
 	// 插件 A：拥有 sessions.read(scope=owned) + sessions.write；创建非 Owned 顶层会话，应能收到 turn.finished 唤醒，
 	// 但绝不可凭 CreatorPluginID 获得该非归属会话的 workspace_changed 或 deleted.cwd。
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.stage1.creator",
@@ -100,7 +100,7 @@ func TestOwnedSplitPreDeleteSnapshotAndCreatorWake(t *testing.T) {
 
 	// 插件 B：拥有 sessions.read(scope=owned) + sessions.write；创建 Owned=true 会话后删库，
 	// 验证删库后异步 PublishSessionDeleted 仍保留删前 Owner 与 CWD 快照。
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.stage1.owner",
@@ -323,7 +323,7 @@ func TestAlarmPendingRetryAndRecoveredTurnPartialSuccess(t *testing.T) {
 
 	regRec := func(id string, scope string, fn func(pluginapi.HostCallbackRequest) error) {
 		t.Helper()
-		if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+		if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 			Manifest: pluginapi.Manifest{
 				ManifestVersion: pluginapi.ManifestVersion,
 				ID:              id,
@@ -415,7 +415,7 @@ func TestLongValidIDsProduceBoundedDeterministicCallbackEventIDs(t *testing.T) {
 	alarmGot := make(chan pluginapi.AlarmFiredPayload, 2)
 	recGot := make(chan pluginapi.HostCallbackRequest, 2)
 
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              longPluginID,
@@ -446,7 +446,7 @@ func TestLongValidIDsProduceBoundedDeterministicCallbackEventIDs(t *testing.T) {
 			return srv.RunStream(rctx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(ctx); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)
@@ -510,8 +510,8 @@ func TestCloseDrainOrderAppQuittingKVWriteAndZeroPostCloseCallbacks(t *testing.T
 		}
 	})
 
-	if err := rt.RegisterBuiltinContractPlugin(
-		BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(
+		TestInProcessPluginSpec{
 			Manifest: pluginapi.Manifest{
 				ManifestVersion: pluginapi.ManifestVersion,
 				ID:              "com.stage1.quit-kv",
@@ -534,7 +534,7 @@ func TestCloseDrainOrderAppQuittingKVWriteAndZeroPostCloseCallbacks(t *testing.T
 				return srv.RunStream(rctx, r, w)
 			},
 		},
-		BuiltinContractSpec{
+		TestInProcessPluginSpec{
 			Manifest: pluginapi.Manifest{
 				ManifestVersion: pluginapi.ManifestVersion,
 				ID:              "com.stage1.quit-sleep",
@@ -553,7 +553,7 @@ func TestCloseDrainOrderAppQuittingKVWriteAndZeroPostCloseCallbacks(t *testing.T
 			},
 		},
 	); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(ctx); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

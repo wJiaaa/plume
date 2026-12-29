@@ -114,7 +114,7 @@ func registerShellObserverPlugin(
 	if publishCh != nil {
 		caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapUIPublish})
 	}
-	if err := rt.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              id,

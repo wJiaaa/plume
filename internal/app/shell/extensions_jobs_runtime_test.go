@@ -295,7 +295,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	}
 
 	const demoID = "plume.side-chat"
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              demoID,
@@ -311,7 +311,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin failed: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin failed: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {

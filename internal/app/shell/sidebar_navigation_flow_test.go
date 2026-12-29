@@ -44,7 +44,7 @@ func dumpShortcutShot(t *testing.T, h *harness, name string) {
 func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	pluginRT := attachContractPluginsForCollabE2E(t, h)
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.plumeai.test-notes",
@@ -65,7 +65,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("注册测试扩展独立页失败: %v", err)
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.plumeai.test-board",
@@ -86,7 +86,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("注册第二测试扩展独立页失败: %v", err)
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.plumeai.test-gallery",
@@ -107,7 +107,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("注册画廊测试扩展独立页失败: %v", err)
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.plumeai.test-partners",

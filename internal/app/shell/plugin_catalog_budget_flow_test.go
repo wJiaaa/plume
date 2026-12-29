@@ -34,7 +34,6 @@ var plan13BuiltinContractPluginIDs = []string{
 	"plume.spawn-session",
 	"plume.side-chat",
 	"plume.subagents",
-	"plume.image",
 	"plume.browser",
 	"plume.preview",
 }
@@ -124,7 +123,7 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 		h.tester.Frame()
 	}
 	h.applyUntil("全量热启用后预编译槽位与目录恢复", func() bool {
-		return h.app.actions.IsPluginEnabled("plume.image") &&
+		return h.app.actions.IsPluginEnabled("plume.usage") &&
 			h.app.actions.IsPluginEnabled("plume.side-chat") &&
 			len(h.app.settings.dialog.Plugins.Catalog(m)) == len(plan13BuiltinContractPluginIDs)
 	})
@@ -147,7 +146,7 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 	pluginRT := attachContractPluginsForCollabE2E(t, h)
 	const navPluginID = "vendor.plan13-nav"
 	const navRailPageID = "ext:" + navPluginID + ":board"
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              navPluginID,
@@ -298,7 +297,7 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 
 	// 叠加第 16 个外部形态纯契约插件（覆盖 page / panel / composer_above / tool_card / native_settings 槽位）。
 	const extID = "vendor.plan13-ext"
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              extID,

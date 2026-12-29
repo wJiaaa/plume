@@ -249,7 +249,7 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
 
 	frameCh := make(chan pluginapi.SessionLiveFrame, 32)
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.cap-obs-probe",
@@ -343,7 +343,7 @@ func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *
 
 	frameCh := make(chan pluginapi.SessionLiveFrame, 16)
 	var starts atomic.Int32
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.cap-obs-ondemand",

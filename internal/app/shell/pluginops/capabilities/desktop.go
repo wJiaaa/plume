@@ -50,6 +50,8 @@ type DesktopDeps struct {
 	ReloadSessions       func()
 	OpenPlanPanel        func(sessionID, reqID, title, filePath, markdown string)
 	FormatModels         func([]state.ComposerModel) []map[string]any
+	ListImageModels      func() []state.ComposerModel
+	GetDefaultImageModel func() string
 	ResolveTurnModel     func(want string) (agent.Model, string)
 	RunTextCompletion    func(ctx context.Context, model agent.Model, system string, msgs []llm.Message, maxTokens int) (text string, inTok, outTok int, err error)
 	ResolveImageEndpoint func(want string) (baseURL, apiKey, modelID string)
@@ -69,11 +71,12 @@ type Desktop struct {
 }
 
 var (
-	_ capext.SessionOps      = (*Desktop)(nil)
-	_ capext.PeerOps         = (*Desktop)(nil)
-	_ capext.ModelOps        = (*Desktop)(nil)
-	_ capext.DefaultModelOps = (*Desktop)(nil)
-	_ capext.ChangesOps      = (*Desktop)(nil)
+	_ capext.SessionOps           = (*Desktop)(nil)
+	_ capext.PeerOps              = (*Desktop)(nil)
+	_ capext.ModelOps             = (*Desktop)(nil)
+	_ capext.DefaultModelOps      = (*Desktop)(nil)
+	_ capext.ImageModelCatalogOps = (*Desktop)(nil)
+	_ capext.ChangesOps           = (*Desktop)(nil)
 )
 
 // NewDesktop 基于既有 *Backend 构造桌面能力宿主。若 backend 为 nil，将自动基于 deps.App 构造最小纯后端实例以防空指针解引用。
@@ -382,6 +385,25 @@ func (d *Desktop) ListModels(ctx context.Context) (out any, err error) {
 	}
 	err = d.runUI(ctx, func() { out = d.deps.FormatModels(d.app.Models) })
 	return out, err
+}
+
+// ListImageModels 在主线程读取并格式化当前可用的只读生图模型目录；未注入时回退纯后端供应商列表。
+func (d *Desktop) ListImageModels(ctx context.Context) (out any, err error) {
+	if d == nil || d.deps.ListImageModels == nil || d.deps.FormatModels == nil {
+		return d.Backend.ListImageModels(ctx)
+	}
+	err = d.runUI(ctx, func() { out = d.deps.FormatModels(d.deps.ListImageModels()) })
+	return out, err
+}
+
+// DefaultImageModel 在主线程读取当前生效的默认生图模型 ID（项目覆写 > 全局默认 > 首个已启用生图模型）；未注入时回退纯后端解析。
+func (d *Desktop) DefaultImageModel(ctx context.Context) (string, error) {
+	if d == nil || d.deps.GetDefaultImageModel == nil {
+		return d.Backend.DefaultImageModel(ctx)
+	}
+	var cur string
+	err := d.runUI(ctx, func() { cur = strings.TrimSpace(d.deps.GetDefaultImageModel()) })
+	return cur, err
 }
 
 // PendingApproval 在主线程收集指定会话（或全部会话）当前挂起的审批与人工请求只读摘要。

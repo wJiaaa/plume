@@ -128,6 +128,12 @@ type ModelOps interface {
 	GenerateImage(ctx context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error)
 }
 
+// ImageModelCatalogOps 抽象宿主侧只读生图模型目录与当前生效默认生图模型查询（与对话模型目录严格隔离）。
+type ImageModelCatalogOps interface {
+	ListImageModels(ctx context.Context) (any, error)
+	DefaultImageModel(ctx context.Context) (string, error)
+}
+
 // ModelCompleteRequest 描述插件通过宿主模型管线发起的一次文本补全请求。
 type ModelCompleteRequest struct {
 	Model     string        `json:"model,omitempty"`
@@ -188,6 +194,7 @@ type Deps struct {
 	StewardOps              StewardOps
 	ModelOps                ModelOps
 	DefaultModelOps         DefaultModelOps
+	ImageModelCatalogOps    ImageModelCatalogOps
 	MediaOps                media.MediaOps
 	Resources               *resources.Router
 	ResourceBridge          ResourceBridge

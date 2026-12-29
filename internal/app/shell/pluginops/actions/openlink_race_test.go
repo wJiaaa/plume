@@ -128,11 +128,11 @@ func TestOpenURLDoesNotDeadlockWhenLinkOpenerCallsMainThread(t *testing.T) {
 		raw, _ := json.Marshal(map[string]any{"handled": true})
 		return pluginapi.UIRPCResponse{Result: raw}, nil
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest:  manifest,
 		RunStream: serveUIRPCPluginStream(manifest.ID, manifest.Version, onUIRPC),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

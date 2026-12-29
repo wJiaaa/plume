@@ -207,20 +207,13 @@ func (a *ExternalUIAdapter) HasRailPage(pageID string) bool {
 	return ok
 }
 
-// IsNativeRailPage 报告目标独立主舞台页是否由内置原生视图承载（非外置 WKWebView OpHole）。
+// IsNativeRailPage 报告目标独立主舞台页是否由原生 TSX 视图承载（非外置 WKWebView OpHole）。
 func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
-	if a == nil || a.cfg.Manager == nil {
+	if a == nil {
 		return false
 	}
 	e, ok := a.findSlot(pluginapi.UISlotPage, strings.TrimSpace(pageID))
-	if !ok {
-		return false
-	}
-	if e.Slot.Presentation == pluginapi.PresentationTSX {
-		return true
-	}
-	_, hasNative := a.cfg.Manager.LookupNativeView(e)
-	return hasNative
+	return ok && e.Slot.Presentation == pluginapi.PresentationTSX
 }
 
 // PanelSpecs 直接返回预编译只读的外部插件 panel 槽位清单（按 m 匹配内置面板双语标题），无声明时返回 nil；调用方不得修改返回切片。
@@ -307,7 +300,7 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 	return clearedAll
 }
 
-// BuildPanelBody 渲染右侧面板或独立副窗中的插件标签页内容：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
+// BuildPanelBody 渲染右侧面板或独立副窗中的外部插件标签页内容（按契约挂载 tsx/html 视图）。
 func (a *ExternalUIAdapter) BuildPanelBody(req stateplugins.PanelBodyReq) {
 	if e, ok := a.findSlot(pluginapi.UISlotPanel, req.Kind); ok && req.Shown {
 		sid := panelSurfaceID(req.Kind, req.TabID, e.Slot.MultiInstance)
@@ -329,19 +322,7 @@ func (a *ExternalUIAdapter) BuildPanelBody(req stateplugins.PanelBodyReq) {
 				initCtx = raw
 			}
 		}
-		nvCtx := a.nativeViewCtxFromEntry(e, sid, sessID, "", initCtx, req.PanelW, req.PanelH)
-		nvCtx.OwnerSessionID = strings.TrimSpace(req.OwnerSessionID)
-		nvCtx.TabID = req.TabID
-		nvCtx.Shown = req.Shown
-		nvCtx.Popout = req.Popout
-		nvCtx.WindowID = winID
-		if a.mountNativeView(e, nvCtx) {
-			return
-		}
 		if a.mountTSXSlot(e, sid, uischema.SlotPanel, sessID, winID, req.Popout, initCtx, true) {
-			return
-		}
-		if strings.TrimSpace(e.Origin) == "builtin" {
 			return
 		}
 		desc := descriptorFromEntry(e, sid, uischema.SlotPanel, sessID)
@@ -357,7 +338,7 @@ func (a *ExternalUIAdapter) CleanupPanelTab(tabID int, kind string) {
 	a.cleanupPanelTab(tabID, kind)
 }
 
-// SyncPanelMountSeq 将外部插件面板对应的原生视图窗口归属与 MountSeq 推进至至少 mountSeq，返回插件 ID、SurfaceID 与同步后世代号。
+// SyncPanelMountSeq 在外部插件面板跨窗停靠/弹出时清理旧窗口关闭确认态，返回插件 ID、SurfaceID 与最新序号。
 func (a *ExternalUIAdapter) SyncPanelMountSeq(tabID int, kind, windowID string, mountSeq uint64) (pluginID, surfaceID string, synced uint64, ok bool) {
 	if a == nil || a.cfg.Manager == nil || !strings.HasPrefix(kind, externalSlotPrefix) {
 		return "", "", 0, false
@@ -368,7 +349,7 @@ func (a *ExternalUIAdapter) SyncPanelMountSeq(tabID int, kind, windowID string, 
 	}
 	a.clearStaleCloseStateForWindow(tabID, kind, normalizeModalWindowID(windowID))
 	sid := panelSurfaceID(kind, tabID, e.Slot.MultiInstance)
-	return e.PluginID, sid, a.cfg.Manager.SyncNativeViewMountSeq(sid, windowID, mountSeq), true
+	return e.PluginID, sid, mountSeq, true
 }
 
 func (a *ExternalUIAdapter) closePromptForWindow(windowID string) *panelClosePrompt {
@@ -560,25 +541,6 @@ func (a *ExternalUIAdapter) matchToolCard(toolName string) (ExternalSlotEntry, b
 		}
 	}
 	return ExternalSlotEntry{}, false
-}
-
-func (a *ExternalUIAdapter) nativeViewCtxFromEntry(
-	e ExternalSlotEntry, surfaceID, sessionID, paneID string, initCtx json.RawMessage,
-	width, height float32,
-) NativeViewContext {
-	return NativeViewContext{
-		PluginID:       e.PluginID,
-		DisplayName:    e.DisplayName,
-		Generation:     e.Generation,
-		SlotID:         e.Slot.ID,
-		SurfaceID:      surfaceID,
-		Slot:           e.Slot.Kind,
-		SessionID:      sessionID,
-		PaneID:         paneID,
-		InitialContext: initCtx,
-		Width:          width,
-		Height:         height,
-	}
 }
 
 func (a *ExternalUIAdapter) nativeSurfacesBySlot(slot uischema.SlotKind, pluginID string) (out []pluginsurface.Surface) {

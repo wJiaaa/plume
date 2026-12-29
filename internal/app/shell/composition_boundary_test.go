@@ -9,7 +9,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,18 +118,13 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"plume/internal/core/agent/prompt",             // I003
 			"plume/internal/plugin/runtime/extproviders",   // I004
 		},
-		// 主壳根包仅保留两个对外启动/注册入口，禁止新增或回流导出类型别名。
+		// 主壳根包仅保留唯一对外启动入口 Run，禁止新增或回流导出函数/类型别名。
 		AllowedRootExports: stringSet(
 			"Run",
-			"RegisterBuiltinContractPlugins",
 		),
-		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
-		// 主壳根包仅允许导入静态绑定所需的 1 个原生视图包（ops/image）。
-		AllowedRootPluginViews: stringSet(
-			"plume/internal/app/pluginviews/ops/image",
-		),
-		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
-		// turnhost -> pluginviews 已彻底归零。
+		// 与 scripts/ci/lib/check_imports.py 对齐：internal/app/pluginviews/** 已彻底物理退役归零。
+		AllowedRootPluginViews: stringSet(),
+		// 与 scripts/ci/lib/check_imports.py 对齐：turnhost -> pluginviews 已彻底归零。
 		AllowedTurnhostPluginViews: stringSet(),
 		// turnhost 严禁残留已退役浏览器控制器或宿主导出类型/别名。
 		RetiredTurnhostExports: []string{
@@ -167,8 +161,6 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"pluginops/actions": stringSet(
 				"plume/internal/app/desktop/media",
 				"plume/internal/app/desktop/bridge/web",
-				"plume/internal/app/pluginviews/ops/image",
-				"plume/internal/plugin/builtin/ops/image",
 			),
 			"pluginops/collab": stringSet(
 				"plume/internal/plugin/engine",
@@ -341,11 +333,8 @@ func classifyShellBoundaryDomain(pkg string) (domain string, shellRel string, ok
 	if pkg == retiredStateViewsPrefix || strings.HasPrefix(pkg, retiredStateViewsPrefix+"/") {
 		return "", "", false
 	}
-	if pkg == pluginViewsImportPrefix {
+	if pkg == pluginViewsImportPrefix || strings.HasPrefix(pkg, pluginViewsImportPrefix+"/") {
 		return "", "", false
-	}
-	if strings.HasPrefix(pkg, pluginViewsImportPrefix+"/") {
-		return "app/pluginviews", "", true
 	}
 	if pkg == "plume" {
 		return "root", "", true
@@ -801,7 +790,6 @@ type app struct {
 }
 
 func Run() {}
-func RegisterBuiltinContractPlugins() {}
 `)
 	writeBoundaryFile(t, dir, "turnhost/snapshot.go", `package turnhost
 
@@ -950,13 +938,13 @@ var _ = sshalias.Service{}
 				name:     "capabilities_disallowed_pluginview_import",
 				relPath:  "pluginops/capabilities/bad_view.go",
 				code:     "package capabilities\n\nimport _ \"plume/internal/app/pluginviews/ops/image\"\n",
-				wantText: "disallowed cross-domain import",
+				wantText: "unclassified or retired package",
 			},
 			{
 				name:     "collab_disallowed_other_pluginview_import",
 				relPath:  "pluginops/collab/bad_view.go",
 				code:     "package collab\n\nimport _ \"plume/internal/app/pluginviews/ops/image\"\n",
-				wantText: "disallowed cross-domain import",
+				wantText: "unclassified or retired package",
 			},
 			{
 				name:     "actions_retired_state_views_import",
@@ -1504,40 +1492,17 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		}
 	})
 
-	t.Run("bootstrap_builtin_mid_init_failure_rolls_back", func(t *testing.T) {
+	t.Run("bootstrap_builtin_zero_contract_plugins", func(t *testing.T) {
 		a, _, pluginRT, dataDir, _ := newBoundaryCompositionApp(t)
 
-		// 只占用内置插件 ID，避免重复槽位在宿主批量注册前就触发视图校验失败。
-		dupManifest := pluginapi.Manifest{
-			ManifestVersion: pluginapi.ManifestVersion,
-			ID:              "plume.image",
-			DisplayName:     "A020 注册冲突",
-			Version:         "1.0.0",
-			API:             pluginapi.V2_15Range,
-			Runtime:         pluginapi.RuntimeNativeBin,
-			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+		if err := a.bootstrapBuiltinPlugins(pluginRT, dataDir); err != nil {
+			t.Fatalf("A020: bootstrapBuiltinPlugins 应干净完成基础宿主初始化，got=%v", err)
 		}
-		if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
-			Manifest:  dupManifest,
-			RunStream: func(context.Context, io.Reader, io.Writer) error { return nil },
-		}); err != nil {
-			t.Fatalf("pre-register conflicting builtin plugin: %v", err)
+		if got := pluginRT.CatalogSnapshot(); len(got) != 0 {
+			t.Fatalf("A020: 退役内置契约插件后 bootstrapBuiltinPlugins 不得再注册任何内置契约插件，got=%+v", got)
 		}
-
-		before := pluginRT.CatalogSnapshot()
-		err := a.bootstrapBuiltinPlugins(pluginRT, dataDir)
-		after := pluginRT.CatalogSnapshot()
-		if len(after) != len(before) || len(after) != 1 || after[0].ID != dupManifest.ID {
-			t.Fatalf("A020：失败后应仅保留原插件，目录数量 %d → %d", len(before), len(after))
-		}
-		if a.screenHost != nil || a.webSvc.Load() != nil {
-			t.Fatal("A020：失败后不应残留设备服务")
-		}
-		if err == nil || !strings.Contains(err.Error(), dupManifest.ID) {
-			t.Fatalf("A020: bootstrapBuiltinPlugins 必须返回包含冲突插件 ID 的错误，got=%v", err)
-		}
-		if a.pluginUIMgr != nil {
-			t.Fatal("A020: bootstrapBuiltinPlugins 中途失败后必须逆序回滚并清空已初始化的 pluginUIMgr")
+		if a.pluginUIMgr == nil || a.screenHost == nil {
+			t.Fatal("A020: bootstrapBuiltinPlugins 必须初始化 pluginUIMgr 与 screenHost")
 		}
 	})
 

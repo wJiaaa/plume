@@ -340,10 +340,10 @@ func TestDocumentViewerRejectsTSXAndBuiltinCodeBlockFallsBack(t *testing.T) {
 			},
 		},
 		{
-			PluginID:    "plume.builtin.code",
-			DisplayName: "Builtin Code",
+			PluginID:    "com.acme.empty.code",
+			DisplayName: "Empty Entry Code",
 			Generation:  "gen-b-1",
-			Origin:      "builtin",
+			Origin:      "market",
 			Slot: pluginapi.UISlotDecl{
 				Kind:      pluginapi.UISlotCodeBlock,
 				ID:        "code",

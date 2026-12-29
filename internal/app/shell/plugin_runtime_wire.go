@@ -1,11 +1,9 @@
-// plugin_runtime_wire.go 负责 1 个纯契约内置插件（ops/image）的静态登记、UI 管理器装配、
-// 单次提交的能力宿主绑定（capabilities.Bind）以及幂等 LIFO 反注册。
+// plugin_runtime_wire.go 负责外部插件 UI 管理器装配、单次提交的能力宿主绑定（capabilities.Bind）以及幂等 LIFO 反注册。
 package shell
 
 import (
 	"cmp"
 	"context"
-	"io"
 	"log"
 	"slices"
 	"strings"
@@ -30,28 +28,13 @@ import (
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
 	"plume/internal/infra/redact"
-	opsimage "plume/internal/plugin/builtin/ops/image"
 	turnengine "plume/internal/plugin/engine"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// RegisterBuiltinContractPlugins 静态登记 1 个纯契约内置插件（ops/image）。桌面启动时先核对完整槽位集合，再一次发布。
-func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager) error {
-	var specs []pluginruntime.BuiltinContractSpec
-	register := func(manifest pluginapi.Manifest, run func(context.Context, io.Reader, io.Writer) error) {
-		specs = append(specs, pluginruntime.BuiltinContractSpec{Manifest: manifest, RunStream: run})
-	}
-	register(opsimage.ContractSpec(pluginapi.Identity{ID: opsimage.PluginID, Version: "1.0.0"}))
-
-	if err := validateBuiltinViewBindings(manager, rt, specs); err != nil {
-		return err
-	}
-	return rt.RegisterBuiltinContractPlugin(specs...)
-}
-
-// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 1 项内置原生视图并绑定停用卸载回调。
+// initPluginUIManager 构造隔离 HTML/TSX 插件视图管理器并绑定协议、手势核验与停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
 	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
@@ -78,10 +61,6 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		OnTSXConsole: newTSXConsoleLogger(),
 	})
 	a.pluginUIMgr.SetOnPanelMetaInvalidate(func() { a.RT.Dispatch(func() { a.PanelSignals().BumpTabMeta() }) })
-	if err := a.bindBuiltinNativeViews(a.pluginUIMgr); err != nil {
-		a.rollbackPluginUIManager(pluginRT)
-		return err
-	}
 	a.pluginUIMgr.BindProtocol()
 	if a.PluginSurfaces != nil {
 		a.PluginSurfaces.SetGestureIssuer(a.pluginUIMgr.IssueDeclarativeGesture)
@@ -135,7 +114,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			a.extUI.OnPluginInstanceStopped(id, instanceGen)
 		}
 		if a.pluginUIMgr != nil {
-			a.pluginUIMgr.ClearNativeMounts(id, instanceGen, pluginRT.InstanceGen(id))
+			a.pluginUIMgr.ClearStoppedInstanceMounts(id, instanceGen, pluginRT.InstanceGen(id))
 		}
 	})
 	return nil
@@ -288,6 +267,12 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		ReloadSessions: a.sessions.ReloadSessions,
 		OpenPlanPanel:  a.openPlanPanel,
 		FormatModels:   setproviders.FormatCapextModels,
+		ListImageModels: func() []state.ComposerModel {
+			return setproviders.ImageModels(&a.App)
+		},
+		GetDefaultImageModel: func() string {
+			return setproviders.EffectiveImageModelID(&a.App, &a.settings.providers)
+		},
 		ResolveTurnModel: func(want string) (agent.Model, string) {
 			return setproviders.ResolveTurnModel(&a.App, want)
 		},

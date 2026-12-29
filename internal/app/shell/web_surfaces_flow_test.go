@@ -434,7 +434,7 @@ func attachWebSurfacesRuntime(t *testing.T, h *harness, drv *e2eFakeWebDriver) (
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugins 失败: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins 失败: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.app.RT.Data.Store)
 	if err != nil {
@@ -442,13 +442,13 @@ func attachWebSurfacesRuntime(t *testing.T, h *harness, drv *e2eFakeWebDriver) (
 	}
 	t.Cleanup(unregV2)
 
-	h.applyUntil("内置运行时就绪", func() bool {
+	h.applyUntil("插件运行时就绪", func() bool {
 		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.ID == "plume.image" && e.Phase != "starting" {
-				return true
+			if e.Phase == "starting" {
+				return false
 			}
 		}
-		return false
+		return true
 	})
 	h.settle()
 	return pluginRT, svc

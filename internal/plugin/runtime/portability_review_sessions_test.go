@@ -16,9 +16,9 @@ func TestIsUntrustedBuiltinNamespaceSpoof(t *testing.T) {
 		want  bool
 	}{
 		{
-			name:  "builtin plume plugin allowed",
+			name:  "unverified builtin origin plume plugin blocked",
 			entry: pluginhost.PluginEntry{ID: reservedID, Origin: pluginhost.OriginBuiltin},
-			want:  false,
+			want:  true,
 		},
 		{
 			name:  "official authorized market plume plugin allowed",

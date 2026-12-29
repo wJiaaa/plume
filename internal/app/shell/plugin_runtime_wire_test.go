@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -33,8 +34,20 @@ import (
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/host/capgate"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/ui/engines/pluginsurface"
 )
+
+type wireTestWebView struct {
+	page      *mygo.Page
+	destroyed bool
+}
+
+func (w *wireTestWebView) WebView() *mygo.WebView       { return nil }
+func (w *wireTestWebView) Page() *mygo.Page             { return w.page }
+func (w *wireTestWebView) LoadURL(string) error         { return nil }
+func (w *wireTestWebView) Eval(string) error            { return nil }
+func (w *wireTestWebView) Destroy()                     { w.destroyed = true }
+func (w *wireTestWebView) IsDestroyed() bool            { return w.destroyed }
+func (w *wireTestWebView) SetBounds(int, int, int, int) {}
 
 func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 	h := newSplitE2EHarness(t)
@@ -45,15 +58,19 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 		_ = pluginRT.Close(ctx)
 	})
 	h.app.pluginRT.Store(pluginRT)
-	if err := h.app.initPluginUIManager(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("initPluginUIManager failed: %v", err)
-	}
-	t.Cleanup(h.app.pluginUIMgr.Close)
+	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+		Runtime: pluginRT,
+		WebViewFactory: func(_ *mygo.Window, _ mygo.WebViewOptions) (pluginui.WebViewHandle, error) {
+			return &wireTestWebView{page: new(mygo.Page)}, nil
+		},
+	})
+	h.app.pluginUIMgr = mgr
+	t.Cleanup(mgr.Close)
 
-	// 注册一个纯契约原生探针插件，在 gen1 -> gen2 换代后核验旧代际迟到停止不会误清 gen2 已提交挂载。
-	const pid = "plume.mount-gen-probe"
-	const surfID = "ext:plume.mount-gen-probe:panel"
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	// 注册一个外部形态探针插件，在 gen1 -> gen2 换代后核验旧代际迟到停止不会误清 gen2 已提交挂载。
+	const pid = "com.test.mount-gen-probe"
+	const surfID = "ext:com.test.mount-gen-probe:panel"
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              pid,
@@ -62,7 +79,8 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
-			UISlots:         []pluginapi.UISlotDecl{{ID: "panel", Kind: pluginapi.UISlotPanel, Title: "Panel"}},
+			UISlots:         []pluginapi.UISlotDecl{{ID: "panel", Kind: pluginapi.UISlotPanel, Title: "Panel", Entry: "ui/panel.html"}},
+			UIAssets:        []pluginapi.AssetDigest{{Path: "ui/panel.html", SHA256: strings.Repeat("a", 64), Size: 16}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: pid, Version: "1.0.0"})
@@ -70,10 +88,10 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 
-	// 1. 拉起 gen1 并重启换代到 gen2，随后挂载并提交原生视图到 gen2。
+	// 1. 拉起 gen1 并重启换代到 gen2，随后挂载并提交外部 HTML 面板到 gen2。
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_, genTag1, err := pluginRT.MountUI(ctx, pid, pluginapi.UIMountRequest{SurfaceID: surfID, SlotID: "panel", Kind: pluginapi.UISlotPanel, MountSeq: 1})
@@ -87,33 +105,33 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 	if err := pluginRT.Host().RestartPlugin(ctx, pid); err != nil {
 		t.Fatalf("RestartPlugin: %v", err)
 	}
-	seq2, ok := h.app.pluginUIMgr.EnsureNativeViewMounted(pluginui.NativeViewContext{
-		PluginID: pid, Generation: "1.0.0", SurfaceID: surfID, SlotID: "panel", Slot: pluginapi.UISlotPanel,
+	inst2, err := mgr.EnsureMounted(nil, pluginui.SurfaceDescriptor{
+		PluginID: pid, Generation: "1.0.0", SurfaceID: surfID, SlotID: "panel", Slot: uischema.SlotPanel, Entry: "ui/panel.html",
 	})
-	if !ok || seq2 == 0 {
-		t.Fatal("EnsureNativeViewMounted gen2 failed")
+	if err != nil || inst2 == nil {
+		t.Fatalf("EnsureMounted gen2 failed: %v", err)
 	}
-	genTag2, gotSeq, isNative, err := h.app.pluginUIMgr.WaitSurfaceIdentity(ctx, pid, surfID)
-	if err != nil || !isNative || gotSeq != seq2 {
-		t.Fatalf("WaitSurfaceIdentity gen2 failed: tag=%q seq=%d native=%v err=%v", genTag2, gotSeq, isNative, err)
+	genTag2, gotSeq, err := mgr.WaitSurfaceIdentity(ctx, pid, surfID)
+	if err != nil || gotSeq == 0 {
+		t.Fatalf("WaitSurfaceIdentity gen2 failed: tag=%q seq=%d err=%v", genTag2, gotSeq, err)
 	}
 	gen2, ok := pluginruntime.ParseInstanceGenTag(pid, genTag2)
 	if !ok || gen2 <= gen1 {
 		t.Fatalf("expected gen2 > gen1(%d), got tag=%q", gen1, genTag2)
 	}
 
-	// 2. 旧实例 gen1 迟到触发 ClearNativeMounts：无论 activeGen=gen2 还是短暂为 0，都绝不误拆 gen2 原生视图。
-	h.app.pluginUIMgr.ClearNativeMounts(pid, gen1, gen2)
-	h.app.pluginUIMgr.ClearNativeMounts(pid, gen1, 0)
-	if _, curGen, curSeq, _, alive := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID); !alive || curGen != genTag2 || curSeq != seq2 {
+	// 2. 旧实例 gen1 迟到触发 ClearStoppedInstanceMounts：无论 activeGen=gen2 还是短暂为 0，都绝不误拆 gen2 挂载。
+	mgr.ClearStoppedInstanceMounts(pid, gen1, gen2)
+	mgr.ClearStoppedInstanceMounts(pid, gen1, 0)
+	if _, curGen, curSeq, alive := mgr.ActiveSurfaceIdentity(surfID); !alive || curGen != genTag2 || curSeq != gotSeq {
 		t.Fatalf("stale gen1 stop harmed live gen2 mount: alive=%v gen=%q seq=%d", alive, curGen, curSeq)
 	}
 
 	// 3. 当前活跃代际 gen2 停止时应正常清理，且重复调用幂等。
-	h.app.pluginUIMgr.ClearNativeMounts(pid, gen2, 0)
-	h.app.pluginUIMgr.ClearNativeMounts(pid, gen2, 0)
-	if _, _, _, _, alive := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID); alive {
-		t.Fatal("gen2 stop must clear gen2 native surface mount")
+	mgr.ClearStoppedInstanceMounts(pid, gen2, 0)
+	mgr.ClearStoppedInstanceMounts(pid, gen2, 0)
+	if _, _, _, alive := mgr.ActiveSurfaceIdentity(surfID); alive {
+		t.Fatal("gen2 stop must clear gen2 surface mount")
 	}
 }
 
@@ -348,7 +366,7 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugins failed: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins failed: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {
@@ -356,18 +374,10 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 	}
 	t.Cleanup(unregV2)
 
-	h.applyUntil("内置纯契约插件目录就绪", func() bool {
-		seenImage := false
-		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.Phase == "starting" {
-				return false
-			}
-			if e.ID == "plume.image" {
-				seenImage = true
-			}
-		}
-		return seenImage
-	})
+	// 锁定启动后 0 内置契约插件：pluginRT.CatalogSnapshot() 应为空。
+	if got := pluginRT.CatalogSnapshot(); len(got) != 0 {
+		t.Fatalf("启动后不应再注册任何内置契约插件，got=%+v", got)
+	}
 
 	cat := h.app.actions.PluginCatalog(locales.In("zh-Hans"))
 	byID := make(map[string]stateplugins.PluginOverview, len(cat))
@@ -375,7 +385,6 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 		byID[item.ID] = item
 	}
 	wantMeta := map[string]stateplugins.PluginCategory{
-		"plume.image":                stateplugins.CategoryWorkspace,
 		"plume.session-status-cards": stateplugins.CategoryAppearance,
 		"plume.usage":                stateplugins.CategoryWorkspace,
 		"plume.sessions":             stateplugins.CategoryCollaboration,
@@ -383,19 +392,19 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 	for id, wantCat := range wantMeta {
 		item, ok := byID[id]
 		if !ok {
-			t.Fatalf("pure contract builtin plugin %q missing from Catalog", id)
+			t.Fatalf("native builtin module %q missing from Catalog", id)
 		}
 		if item.Source != stateplugins.SourceBuiltin || item.Origin != "builtin" || item.Status != stateplugins.StatusEnabled || item.Category != wantCat {
 			t.Fatalf("unexpected catalog overview for %s: %+v (want cat=%v)", id, item, wantCat)
 		}
 		if err := h.app.actions.SetPluginEnabled(id, false); err != nil {
-			t.Fatalf("disable pure contract plugin %s failed: %v", id, err)
+			t.Fatalf("disable native builtin module %s failed: %v", id, err)
 		}
 		h.applyUntil("persist disabled state for "+id, func() bool {
 			return !h.app.Prefs.PluginEnabled(id, true)
 		})
 		if err := h.app.actions.SetPluginEnabled(id, true); err != nil {
-			t.Fatalf("re-enable pure contract plugin %s failed: %v", id, err)
+			t.Fatalf("re-enable native builtin module %s failed: %v", id, err)
 		}
 		h.applyUntil("persist re-enabled state for "+id, func() bool {
 			return h.app.Prefs.PluginEnabled(id, false)
@@ -580,11 +589,11 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugins failed: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins failed: %v", err)
 	}
 	emitCh := make(chan string, 1)
 	startItemPluginID := "com.example.startpane-fp"
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              startItemPluginID,
@@ -704,10 +713,10 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 
 	var evMu sync.Mutex
 	var gotEvents []pluginapi.HookEvent
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
-			ID:              "plume.turn-finished-probe",
+			ID:              "com.test.turn-finished-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Turn Finished Probe",
 			API:             pluginapi.V2_15Range,
@@ -716,7 +725,7 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 			Events:          []pluginapi.EventHook{pluginapi.EventTurnStarted, pluginapi.EventTurnFinished},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "plume.turn-finished-probe", Version: "1.0.0"})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.test.turn-finished-probe", Version: "1.0.0"})
 			record := func(_ context.Context, ev pluginapi.HookEvent) error {
 				evMu.Lock()
 				gotEvents = append(gotEvents, ev)
@@ -728,7 +737,7 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin failed: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin failed: %v", err)
 	}
 	unreg, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {
@@ -737,7 +746,7 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 	t.Cleanup(unreg)
 	h.applyUntil("turn-finished 探针插件就绪", func() bool {
 		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.ID == "plume.turn-finished-probe" && e.Phase == "ready" {
+			if e.ID == "com.test.turn-finished-probe" && e.Phase == "ready" {
 				return true
 			}
 		}
@@ -870,12 +879,11 @@ func TestMapPluginOverviewPreservesDesiredEnabledAndPhase(t *testing.T) {
 	}
 }
 
-func TestBootstrapBuiltinPluginsAndValidateBindings(t *testing.T) {
+func TestBootstrapBuiltinPluginsZeroBuiltinContractPlugins(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.SetReduceMotion("on")
-	// 即使用户在偏好中停用了某个内置插件，启动期 ValidateBuiltinViewBindings 仍应按全部内置清单通过校验。
-	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
-		return id != "plume.image"
+	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(string) bool {
+		return true
 	})
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -887,19 +895,13 @@ func TestBootstrapBuiltinPluginsAndValidateBindings(t *testing.T) {
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("bootstrapBuiltinPlugins 应对全量 29 入口与 15 内置清单校验通过，实际错误: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins failed: %v", err)
 	}
-
-	// 反例：注册冗余未知键时，validateBuiltinViewBindings 必须显式报错。
-	if err := h.app.pluginUIMgr.RegisterNativeView(pluginui.NativeViewKey{
-		PluginID: "plume.unknown-extra",
-		Slot:     pluginapi.UISlotPanel,
-		SlotID:   "orphan",
-	}, func(pluginsurface.View) {}); err != nil {
-		t.Fatalf("注册冗余键失败: %v", err)
+	if got := pluginRT.CatalogSnapshot(); len(got) != 0 {
+		t.Fatalf("退役全部内置契约插件后，启动目录必须保持 0 内置契约插件，got=%+v", got)
 	}
-	if err := validateBuiltinViewBindings(h.app.pluginUIMgr, pluginRT, nil); err == nil {
-		t.Fatal("存在冗余未声明内置键时 validateBuiltinViewBindings 必须显式返回错误")
+	if h.app.pluginUIMgr == nil || h.app.screenHost == nil {
+		t.Fatal("bootstrapBuiltinPlugins 必须初始化 pluginUIMgr 与 screenHost")
 	}
 }
 
@@ -1112,10 +1114,10 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 	}
 
 	hostCh := make(chan *pluginsdk.Host, 1)
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
-			ID:              "plume.rail-meter-probe",
+			ID:              "com.test.rail-meter-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Rail Meter Probe",
 			API:             pluginapi.V2_15Range,
@@ -1131,7 +1133,7 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "plume.rail-meter-probe", Version: "1.0.0"})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.test.rail-meter-probe", Version: "1.0.0"})
 			_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, host *pluginsdk.Host) error {
 				select {
 				case hostCh <- host:
@@ -1142,7 +1144,7 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin failed: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin failed: %v", err)
 	}
 	unreg, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {
@@ -1152,7 +1154,7 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 
 	h.applyUntil("rail_meter 探针插件就绪", func() bool {
 		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.ID == "plume.rail-meter-probe" && e.Phase == "ready" {
+			if e.ID == "com.test.rail-meter-probe" && e.Phase == "ready" {
 				return true
 			}
 		}

@@ -113,7 +113,7 @@ func (a *ExternalUIAdapter) invokeTerminalRPC(entries []ExternalSlotEntry, metho
 	return false, timeoutErr
 }
 
-// CleanupRequestCard 在审批、提问或计划请求结算/取消后立即卸载关联的 request_card 视图（同时覆盖 HTML、TSX 与宿主原生实例）。
+// CleanupRequestCard 在审批、提问或计划请求结算/取消后立即卸载关联的 request_card 视图（同时覆盖 HTML 与 TSX 表面）。
 func (a *ExternalUIAdapter) CleanupRequestCard(requestID string) {
 	if a == nil || a.cfg.Manager == nil || strings.TrimSpace(requestID) == "" {
 		return
@@ -121,9 +121,6 @@ func (a *ExternalUIAdapter) CleanupRequestCard(requestID string) {
 	suffix := ":" + sanitizeSurfaceSegment(requestID)
 	a.cfg.Manager.UnmountMatching(func(d SurfaceDescriptor) bool {
 		return d.Slot == uischema.SlotRequestCard && strings.HasSuffix(d.SurfaceID, suffix)
-	}, "request_settled")
-	a.cfg.Manager.UnmountNativeMatching(func(slot pluginapi.UISlotKind, surfaceID string) bool {
-		return slot == pluginapi.UISlotRequestCard && strings.HasSuffix(surfaceID, suffix)
 	}, "request_settled")
 	a.cleanupTSXRequestCard(suffix)
 }
@@ -328,8 +325,7 @@ func (a *ExternalUIAdapter) HasRailPageSidebar(pageID string) bool {
 	return ok
 }
 
-// BuildRailPageSidebar 在宿主左侧主侧栏主体区内零 WebView 渲染插件 page_sidebar：
-// 内置可信槽位命中注册键时渲染原生 Go 侧栏视图，否则回落至声明式 pluginsurface 侧栏。
+// BuildRailPageSidebar 在宿主左侧主侧栏主体区内零 WebView 渲染外部插件 TSX page_sidebar。
 func (a *ExternalUIAdapter) BuildRailPageSidebar(req stateplugins.PageSidebarReq) {
 	if a == nil {
 		return
@@ -348,15 +344,6 @@ func (a *ExternalUIAdapter) BuildRailPageSidebar(req stateplugins.PageSidebarReq
 		"reducedMotion": req.ReducedMotion,
 		"drawer":        strings.Contains(req.KeyPrefix, "drawer"),
 	})
-	nvCtx := a.nativeViewCtxFromEntry(entry, sid, "", "", initCtx, req.Width, 0)
-	nvCtx.WindowID = a.resolveWindowID("", false)
-	nvCtx.Shown = true
-	if a.mountNativeView(entry, nvCtx) {
-		return
-	}
-	if strings.TrimSpace(entry.Origin) == "builtin" {
-		return
-	}
 	a.buildRailPageSidebarTSX(entry, sid, initCtx)
 }
 
@@ -406,35 +393,7 @@ func (a *ExternalUIAdapter) ensureNativeSettingsMounted(slots []ExternalSlotEntr
 	a.ensureNativeSlotsMounted(slots, pluginapi.UISlotNativeSettings)
 }
 
-func (a *ExternalUIAdapter) hasNativeViewForSurface(slotKind pluginapi.UISlotKind, surf pluginsurface.Surface) bool {
-	if a == nil || a.cfg.Manager == nil {
-		return false
-	}
-	slotID := strings.TrimSpace(surf.Document.ID)
-	if slotID == "" {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(surf.SurfaceID), externalSlotPrefix+surf.Owner+":"); ok {
-			slotID = strings.TrimSpace(rest)
-		}
-	}
-	return a.cfg.Manager.HasNativeViewKey(NativeViewKey{PluginID: surf.Owner, Slot: slotKind, SlotID: slotID})
-}
-
-func (a *ExternalUIAdapter) filterDeclarativeSurfaces(slotKind pluginapi.UISlotKind, items []pluginsurface.Surface) []pluginsurface.Surface {
-	if a == nil || a.cfg.Manager == nil || len(items) == 0 {
-		return items
-	}
-	var out []pluginsurface.Surface
-	for _, surf := range items {
-		if a.hasNativeViewForSurface(slotKind, surf) {
-			continue
-		}
-		out = append(out, surf)
-	}
-	return out
-}
-
-func (a *ExternalUIAdapter) buildDeclarativeSlotExcludingNative(
-	slotKind pluginapi.UISlotKind,
+func (a *ExternalUIAdapter) buildDeclarativeSlot(
 	uiSlot uischema.SlotKind,
 	sessionID string,
 	extraFilter func(pluginsurface.Surface) bool,
@@ -442,17 +401,11 @@ func (a *ExternalUIAdapter) buildDeclarativeSlotExcludingNative(
 	if a == nil || a.cfg.Surfaces == nil || !uiSlot.IsNativeSlot() {
 		return
 	}
-	// 统一经 BuildSlotForSessionFiltered 挂载响应式列表，保证混排槽位既排除原生已接管键，
-	// 又保留槽位专属渲染形态、空禁用隐藏规则与后续 SetSurfaces 增量同步。
-	a.cfg.Surfaces.BuildSlotForSessionFiltered(uiSlot, sessionID, func(surf pluginsurface.Surface) bool {
-		if a.hasNativeViewForSurface(slotKind, surf) {
-			return false
-		}
-		if extraFilter != nil && !extraFilter(surf) {
-			return false
-		}
-		return true
-	})
+	if extraFilter == nil {
+		a.cfg.Surfaces.BuildSlotForSession(uiSlot, sessionID)
+		return
+	}
+	a.cfg.Surfaces.BuildSlotForSessionFiltered(uiSlot, sessionID, extraFilter)
 }
 
 func (a *ExternalUIAdapter) renderNativeSettingsSection(

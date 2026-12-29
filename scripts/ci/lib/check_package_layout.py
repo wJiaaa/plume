@@ -5,10 +5,10 @@
 1. 根目录仅允许 main.go（≤ 30 行）与 automation_e2e.go（≤ 15 行）；
 2. resources/ 仅允许应用图标源 icon.png；
 3. 根目录外全部 Go 代码只能落在 internal/ 或 pkg/（外部市场插件独立存放于 plume-plugins 仓库）；
-4. internal/ 顶层仅允许 5 大域目录 {infra, core, plugin, ui, app}，internal/app/ 顶层仅允许精确 8 个已登记应用域目录（ALLOWED_APP_DOMAINS），且 internal/、internal/app/ 与 internal/app/pluginviews/ 根目录禁止平铺 .go 文件；
+4. internal/ 顶层仅允许 5 大域目录 {infra, core, plugin, ui, app}，internal/app/ 顶层仅允许精确 7 个已登记应用域目录（ALLOWED_APP_DOMAINS），且 internal/ 与 internal/app/ 根目录禁止平铺 .go 文件；
 5. internal/ 与 pkg/ 下默认代码目录直接子目录扇出宽度严格 ≤ 7（internal/app 由封闭集合 ALLOWED_APP_DOMAINS 精确受控，不纳入 EXACT_RELAXED_FANOUT_DIRS）；仅对 EXACT_RELAXED_FANOUT_DIRS 精确匹配（非递归）的可扩展容器目录放宽直接子目录扇出宽度，其下级子目录与其余目录仍受默认上限约束；
 6. 全仓任意 Go 包手写生产 .go 文件数默认严格 ≤ 20（仅 EXACT_RELAXED_PKG_FILES 精确匹配特批包放宽至对应上限，自动排除 // Code generated ... DO NOT EDIT.）；
-7. 已永久退役的旧目录 internal/app/shell/builtin 与 internal/app/state/extensions/views（及其下任何 Go 文件）严禁回添。
+7. 已永久退役的旧目录 internal/app/shell/builtin、internal/app/state/extensions/views、internal/app/pluginviews 与 internal/plugin/builtin/ops（及其下任何 Go 文件）严禁回添。
 """
 
 import os
@@ -26,19 +26,16 @@ ALLOWED_APP_DOMAINS = {
     "chat",
     "desktop",
     "panel",
-    "pluginviews",
     "settings",
     "shell",
     "sidebar",
     "state",
 }
-FORBIDDEN_FLAT_GO_DIRS = {"internal", "internal/app", "internal/app/pluginviews"}
+FORBIDDEN_FLAT_GO_DIRS = {"internal", "internal/app"}
 MAX_DIR_FANOUT = 7
 # 精确非递归放宽扇出白名单：仅允许以下可扩展容器目录的直接子目录突破 MAX_DIR_FANOUT，
 # 匹配规则严格为 rel_dir in EXACT_RELAXED_FANOUT_DIRS，不向其下级子目录递归生效。
 EXACT_RELAXED_FANOUT_DIRS = {
-    "internal/plugin/builtin",
-    "internal/plugin/builtin/ops",
     "internal/app/desktop",
     "internal/app/panel",
     "internal/app/settings/dialog",
@@ -46,11 +43,19 @@ EXACT_RELAXED_FANOUT_DIRS = {
 RETIRED_FORBIDDEN_DIRS = {
     "internal/app/shell/builtin": (
         "历史旧式内置插件目录 internal/app/shell/builtin 已永久退役，"
-        "禁止回添该目录或其下任何 Go 文件；新内置插件须走 internal/plugin/builtin 纯契约轨道"
+        "禁止回添该目录或其下任何 Go 文件；新功能插件统一走外置市场纯契约轨道"
     ),
     "internal/app/state/extensions/views": (
-        "历史内置原生视图旧目录 internal/app/state/extensions/views 已迁出并永久退役，"
-        "禁止回添该目录或其下任何 Go 文件；内置原生视图统一归口 internal/app/pluginviews"
+        "历史内置原生视图旧目录 internal/app/state/extensions/views 已永久退役，"
+        "禁止回添该目录或其下任何 Go 文件；外部插件 UI 统一走 TSX/HTML 契约槽位"
+    ),
+    "internal/app/pluginviews": (
+        "内置原生视图应用域 internal/app/pluginviews 已物理退役（0 内置原生视图），"
+        "禁止回添该目录或其下任何 Go 文件；外部插件视图统一走 TSX/HTML 契约槽位"
+    ),
+    "internal/plugin/builtin/ops": (
+        "内置契约插件目录 internal/plugin/builtin/ops 已物理退役（0 内置契约插件），"
+        "禁止回添该目录或其下任何 Go 文件；新功能插件统一走外置市场（仅保留 documents 纯文档解析库）"
     ),
 }
 RETIRED_FORBIDDEN_FILES = {
@@ -213,7 +218,7 @@ def check_layout(root: str) -> tuple[list[str], dict[str, int]]:
     else:
         errors.append("缺少 internal/ 目录")
 
-    # 3b. internal/app/ 顶层仅允许精确 8 个已登记应用域目录（封闭白名单受控，不通过宽泛扇出放宽）
+    # 3b. internal/app/ 顶层仅允许精确 7 个已登记应用域目录（封闭白名单受控，不通过宽泛扇出放宽）
     app_dir = os.path.join(root, "internal", "app")
     if os.path.isdir(app_dir):
         app_domains = {
@@ -245,7 +250,7 @@ def check_layout(root: str) -> tuple[list[str], dict[str, int]]:
             continue
         top = rel_dir.split("/", 1)[0]
 
-        # internal/app 已由封闭白名单 ALLOWED_APP_DOMAINS（恰好 8 域）精确受控，不重复纳入通用 MAX_DIR_FANOUT=7 计数。
+        # internal/app 已由封闭白名单 ALLOWED_APP_DOMAINS（恰好 7 域）精确受控，不重复纳入通用 MAX_DIR_FANOUT=7 计数。
         if top in ALLOWED_TOP_GO_DIRS and rel_dir != "internal/app" and rel_dir not in EXACT_RELAXED_FANOUT_DIRS:
             if len(dirnames) > max_fanout_seen:
                 max_fanout_seen = len(dirnames)

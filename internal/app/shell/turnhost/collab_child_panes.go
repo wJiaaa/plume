@@ -9,7 +9,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
 const (
@@ -126,11 +125,6 @@ func childParentMatches(gotParent, active, ownerSessionID, sessionID string, all
 		return gotParent == ownerSess || gotParent == sess
 	}
 	return gotParent == active
-}
-
-// CollabVerifyChildOwnership 将 pluginsurface.View 视角下的子会话归属校验委派给 VerifyChildSessionOwnership。
-func CollabVerifyChildOwnership(a *state.App, v pluginsurface.View, childID string, allowRebind bool) bool {
-	return VerifyChildSessionOwnership(a, v.PluginID, v.OwnerSessionID, v.SessionID, childID, allowRebind)
 }
 
 // SessionViewTimestamps 从会话视图中提取最近轮次的开始与结束毫秒时间戳，供插件会话状态广播复用。

@@ -398,9 +398,6 @@ func (a *ExternalUIAdapter) HasHTMLSettingsSlot(pluginID string) bool {
 		return false
 	}
 	for _, e := range a.slotsByKind(pluginapi.UISlotSettings, pid) {
-		if strings.TrimSpace(e.Origin) == "builtin" {
-			continue
-		}
 		if e.Slot.Presentation == "" || e.Slot.Presentation == pluginapi.PresentationHTML {
 			return true
 		}
@@ -544,7 +541,7 @@ func (a *ExternalUIAdapter) IsTSXRailPage(pageID string) bool {
 		return false
 	}
 	e, ok := a.findSlot(pluginapi.UISlotPage, strings.TrimSpace(pageID))
-	return ok && e.Slot.Presentation == pluginapi.PresentationTSX && e.Origin != "builtin"
+	return ok && e.Slot.Presentation == pluginapi.PresentationTSX
 }
 
 // SyncActiveTSXRailPage 同步主窗口当前活跃的外部 TSX 独立页（空串或非 TSX 页表示切离）：

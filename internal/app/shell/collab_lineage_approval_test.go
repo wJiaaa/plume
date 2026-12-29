@@ -304,7 +304,7 @@ func TestDeleteTreeAndArchiveCascade(t *testing.T) {
 		defer evMu.Unlock()
 		return append([]pluginapi.HookEvent(nil), hookEvents...)
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.m2-lifecycle-probe",

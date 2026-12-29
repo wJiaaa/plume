@@ -60,9 +60,6 @@ func (a *ExternalUIAdapter) HasPluginSettings(pluginID string) bool {
 		return true
 	}
 	for _, e := range a.slotsByKind(pluginapi.UISlotNativeSettings, pluginID) {
-		if _, ok := a.cfg.Manager.LookupNativeView(e); ok {
-			return true
-		}
 		if a.cfg.Manager.IsNativeSlotUsable(externalSlotKey(e.PluginID, e.Slot.ID), e.Generation) {
 			return true
 		}
@@ -70,47 +67,22 @@ func (a *ExternalUIAdapter) HasPluginSettings(pluginID string) bool {
 	return false
 }
 
-// BuildPluginSettingsBody 渲染指定插件（pluginID 为空则全部）的原生设置视图、声明式轻设置表单与外置 HTML 设置页。
-// 对已登记内置原生视图的槽位强制单生产者排他渲染，绝不同时触发声明式加载占位或重复渲染。
+// BuildPluginSettingsBody 渲染指定插件（pluginID 为空则全部）的声明式轻设置表单与外置 TSX/HTML 设置页。
 func (a *ExternalUIAdapter) BuildPluginSettingsBody(pluginID string) {
 	settingsSlots := a.slotsByKind(pluginapi.UISlotSettings, pluginID)
 	nativeSlots := a.slotsByKind(pluginapi.UISlotNativeSettings, pluginID)
-	nativeDocs := a.filterDeclarativeSurfaces(pluginapi.UISlotNativeSettings, a.nativeSurfacesBySlot(uischema.SlotNativeSettings, pluginID))
-	var registeredNative, declarativeNative []ExternalSlotEntry
-	for _, e := range nativeSlots {
-		if _, ok := a.cfg.Manager.LookupNativeView(e); ok {
-			registeredNative = append(registeredNative, e)
-		} else {
-			declarativeNative = append(declarativeNative, e)
-		}
-	}
+	nativeDocs := a.nativeSurfacesBySlot(uischema.SlotNativeSettings, pluginID)
 	if len(settingsSlots) == 0 && len(nativeSlots) == 0 && len(nativeDocs) == 0 {
 		return
 	}
 	winID := a.resolveWindowID("", false)
 	sessionID := a.cfg.Manager.CurrentSessionID()
-	a.ensureNativeSettingsMounted(declarativeNative)
+	a.ensureNativeSettingsMounted(nativeSlots)
 	ui.Column().Key("ext-settings-"+pluginID).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
-		for _, e := range registeredNative {
-			sid := externalSlotKey(e.PluginID, e.Slot.ID)
-			nvCtx := a.nativeViewCtxFromEntry(e, sid, sessionID, "", nil, 0, 0)
-			nvCtx.WindowID = winID
-			nvCtx.Shown = true
-			a.mountNativeView(e, nvCtx)
-		}
-		a.renderNativeSettingsSection(pluginID, declarativeNative, nativeDocs)
+		a.renderNativeSettingsSection(pluginID, nativeSlots, nativeDocs)
 		for _, e := range settingsSlots {
 			sid := externalSlotKey(e.PluginID, e.Slot.ID)
-			nvCtx := a.nativeViewCtxFromEntry(e, sid, sessionID, "", nil, 0, 0)
-			nvCtx.WindowID = winID
-			nvCtx.Shown = true
-			if a.mountNativeView(e, nvCtx) {
-				continue
-			}
 			if a.mountTSXSlot(e, sid, uischema.SlotSettings, sessionID, winID, false, nil, false) {
-				continue
-			}
-			if strings.TrimSpace(e.Origin) == "builtin" {
 				continue
 			}
 			desc := descriptorFromEntry(e, sid, uischema.SlotSettings, sessionID)
@@ -172,7 +144,7 @@ func (a *ExternalUIAdapter) MatchRequestCard(req stateplugins.RequestCardReq) bo
 	return a.HasRequestCard(req)
 }
 
-// BuildRequestCard 渲染插件接管的 request_card 视图：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
+// BuildRequestCard 渲染外部插件接管的 request_card 视图（按契约挂载 tsx/html 视图）。
 func (a *ExternalUIAdapter) BuildRequestCard(req stateplugins.RequestCardReq) bool {
 	e, ok := a.matchRequestCard(req)
 	if !ok {
@@ -191,16 +163,6 @@ func (a *ExternalUIAdapter) BuildRequestCard(req stateplugins.RequestCardReq) bo
 	}
 	ctxRaw, _ := json.Marshal(obj)
 	winID := a.resolveWindowID(req.WindowID, req.Popout)
-	nvCtx := a.nativeViewCtxFromEntry(e, sid, req.SessionID, req.PaneID, ctxRaw, req.Width, req.Height)
-	nvCtx.Shown = true
-	nvCtx.Popout = req.Popout
-	nvCtx.WindowID = winID
-	nvCtx.ExtraCount = req.ExtraCount
-	nvCtx.ExpiresAt = req.ExpiresAt
-	nvCtx.HostManagedMotion = req.HostManagedMotion
-	if a.mountNativeView(e, nvCtx) {
-		return true
-	}
 	return a.mountExternalCardSlot(externalSlotMountReq{
 		entry: e, surfaceID: sid, uiSlot: uischema.SlotRequestCard, sessionID: req.SessionID,
 		popout: req.Popout, windowID: winID, newWV: req.NewWebView, initCtx: ctxRaw,
@@ -321,7 +283,7 @@ func (a *ExternalUIAdapter) MatchConversationCard(req stateplugins.ConversationC
 	return ok
 }
 
-// BuildConversationCard 渲染插件声明的 conversation_card 卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
+// BuildConversationCard 渲染外部插件声明的 conversation_card 卡片（按契约挂载 tsx/html 视图）。
 func (a *ExternalUIAdapter) BuildConversationCard(req stateplugins.ConversationCardReq) bool {
 	e, ok := a.matchConversationCard(req)
 	if !ok {
@@ -337,13 +299,6 @@ func (a *ExternalUIAdapter) BuildConversationCard(req stateplugins.ConversationC
 	}
 	ctxRaw, _ := json.Marshal(obj)
 	winID := a.resolveWindowID(req.WindowID, req.Popout)
-	nvCtx := a.nativeViewCtxFromEntry(e, sid, req.SessionID, "", ctxRaw, req.Width, req.Height)
-	nvCtx.Shown = true
-	nvCtx.Popout = req.Popout
-	nvCtx.WindowID = winID
-	if a.mountNativeView(e, nvCtx) {
-		return true
-	}
 	return a.mountExternalCardSlot(externalSlotMountReq{
 		entry: e, surfaceID: sid, uiSlot: uischema.SlotConversationCard, sessionID: req.SessionID,
 		popout: req.Popout, windowID: winID, newWV: req.NewWebView, initCtx: ctxRaw,
@@ -378,48 +333,13 @@ func (a *ExternalUIAdapter) BuildNativeSlotForSession(slot uischema.SlotKind, se
 	return a != nil && a.cfg.Surfaces != nil && slot.IsNativeSlot() && a.cfg.Surfaces.BuildSlotForSession(slot, sessionID)
 }
 
-// BuildComposerChips 渲染 composer_chip 槽位：先挂载已登记内置原生视图，再渲染非冲突声明式小签。
-func (a *ExternalUIAdapter) BuildComposerChips(sessionID, paneID, windowID string) {
-	winID := a.resolveWindowID(windowID, false)
-	paneSeg := sanitizeSurfaceSegment(firstNonEmptyStr(paneID, "main"))
-	sessSeg := sanitizeSurfaceSegment(firstNonEmptyStr(sessionID, "draft"))
-	var initCtx json.RawMessage
-	if sid := strings.TrimSpace(sessionID); sid != "" {
-		initCtx, _ = json.Marshal(map[string]any{"sessionId": sid})
-	}
-	for _, e := range a.slotsByKind(pluginapi.UISlotComposerChip, "") {
-		sid := fmt.Sprintf("%s:%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), paneSeg, sessSeg)
-		nvCtx := a.nativeViewCtxFromEntry(e, sid, strings.TrimSpace(sessionID), paneID, initCtx, 0, 0)
-		nvCtx.WindowID = winID
-		nvCtx.Shown = true
-		a.mountNativeView(e, nvCtx)
-	}
-	a.buildDeclarativeSlotExcludingNative(pluginapi.UISlotComposerChip, uischema.SlotComposerChip, sessionID, nil)
+// BuildComposerChips 渲染声明式 composer_chip 轻槽位小签。
+func (a *ExternalUIAdapter) BuildComposerChips(sessionID, _, _ string) {
+	a.buildDeclarativeSlot(uischema.SlotComposerChip, sessionID, nil)
 }
 
-// BuildComposerAbove 渲染 composer_above 槽位：先挂载已登记内置原生视图，再渲染保留声明式状态条（如扩展告警横幅）。
+// BuildComposerAbove 渲染声明式 composer_above 轻槽位状态条（如扩展告警横幅）。
 func (a *ExternalUIAdapter) BuildComposerAbove(_ locales.Messages, req stateplugins.ComposerAboveReq) {
-	winID := a.resolveWindowID(req.WindowID, false)
-	paneSeg := sanitizeSurfaceSegment(firstNonEmptyStr(req.PaneID, "main"))
-	sessSeg := sanitizeSurfaceSegment(firstNonEmptyStr(req.SessionID, "draft"))
-	initObj := map[string]any{"sessionId": strings.TrimSpace(req.SessionID)}
-	if cwd := strings.TrimSpace(req.CWD); cwd != "" {
-		initObj["cwd"] = cwd
-	}
-	if req.IsChild {
-		initObj["isChild"] = true
-	}
-	if req.Focused {
-		initObj["focused"] = true
-	}
-	initCtx, _ := json.Marshal(initObj)
-	for _, e := range a.slotsByKind(pluginapi.UISlotComposerAbove, "") {
-		sid := fmt.Sprintf("%s:%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), paneSeg, sessSeg)
-		nvCtx := a.nativeViewCtxFromEntry(e, sid, strings.TrimSpace(req.SessionID), req.PaneID, initCtx, req.Width, 0)
-		nvCtx.WindowID = winID
-		nvCtx.Shown = true
-		a.mountNativeView(e, nvCtx)
-	}
 	var extraFilter func(pluginsurface.Surface) bool
 	if req.IsChild {
 		// 因为子会话窗格已由专属子会话条承载状态，所以跳过全局 composer_above 提醒横幅，仅保留绑定到本子会话的声明式文档。
@@ -427,7 +347,7 @@ func (a *ExternalUIAdapter) BuildComposerAbove(_ locales.Messages, req stateplug
 			return strings.TrimSpace(surf.SessionID) != ""
 		}
 	}
-	a.buildDeclarativeSlotExcludingNative(pluginapi.UISlotComposerAbove, uischema.SlotComposerAbove, req.SessionID, extraFilter)
+	a.buildDeclarativeSlot(uischema.SlotComposerAbove, req.SessionID, extraFilter)
 }
 
 func (a *ExternalUIAdapter) matchRequestCard(req stateplugins.RequestCardReq) (ExternalSlotEntry, bool) {

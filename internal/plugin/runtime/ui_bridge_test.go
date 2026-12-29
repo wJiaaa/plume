@@ -286,7 +286,7 @@ func TestSessionLiveHubBroadcastDirectedAndNoColdStart(t *testing.T) {
 			ObserveDrafts:   allowDrafts,
 			Capabilities:    caps,
 		}
-		if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+		if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 			Manifest:  m,
 			RunStream: makeInProcLiveStream(ch, starts),
 		}); err != nil {
@@ -479,7 +479,7 @@ func TestHostActionSendGestureGuardAndInstanceGeneration(t *testing.T) {
 	sendReqs := make(chan pluginapi.UIHostActionRequest, 1)
 	results := make(chan error, 1)
 	const pid = "plume.send-guard"
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              pid,
@@ -499,7 +499,7 @@ func TestHostActionSendGestureGuardAndInstanceGeneration(t *testing.T) {
 		},
 		RunStream: makeInProcHostActionStream(sendReqs, results),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 
 	var bridgeCalls atomic.Int32

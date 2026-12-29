@@ -51,6 +51,7 @@ type RuntimeConfig struct {
 	spawnOffersDisabled      bool
 	spawnDismissedIDs        []string
 	sideChatDefaultModel     string
+	imageModel               string
 }
 
 // IsSpawnOffersEnabled 查询配置快照中是否启用「另开会话前先问我」（零值缺省开启）。
@@ -66,6 +67,11 @@ func (c RuntimeConfig) SpawnDismissedProposalIDs() []string {
 // SideChatDefaultModel 返回配置快照中的侧边聊天默认模型 ID（空串表示跟随当前主会话）。
 func (c RuntimeConfig) SideChatDefaultModel() string {
 	return c.sideChatDefaultModel
+}
+
+// ImageModel 返回配置快照中的全局默认生图模型 ID（空串表示未显式指定）。
+func (c RuntimeConfig) ImageModel() string {
+	return c.imageModel
 }
 
 // RuntimeOptions 描述 NewRuntime 构造期所需的持久化存储与回调配置。

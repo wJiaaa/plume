@@ -132,6 +132,7 @@ func BuildCapextDeps(opts BindOptions) (capext.Deps, error) {
 		deps.PeerOps = opts.Desktop
 		deps.ModelOps = opts.Desktop
 		deps.DefaultModelOps = opts.Desktop
+		deps.ImageModelCatalogOps = opts.Desktop
 		deps.ChangesOps = opts.Desktop
 		deps.GlobalPermission = opts.Desktop.GlobalPermission
 		if deps.WebHost == nil {

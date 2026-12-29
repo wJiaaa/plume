@@ -502,15 +502,8 @@ func (m *Manager) consumePluginGesture(pluginID, instanceGeneration, token strin
 			return false
 		}
 		if rec.mountSeq > 0 {
-			if rec.tsxSurface {
-				if !tsxActive || tsxPID != pluginID || tsxSeq != rec.mountSeq {
-					return false
-				}
-			} else {
-				inst := m.st.nativeInstances[rec.surfaceID]
-				if inst == nil || inst.pluginID != pluginID || inst.mountSeq != rec.mountSeq {
-					return false
-				}
+			if !rec.tsxSurface || !tsxActive || tsxPID != pluginID || tsxSeq != rec.mountSeq {
+				return false
 			}
 		}
 	}

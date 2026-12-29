@@ -38,6 +38,10 @@ const (
 	MaxActiveTSXSurfaces = 64
 	// MaxClipboardCopyBytes 限制 PlumeHost.copyText 单次写入系统剪贴板的 UTF-8 字节上限（1 MiB）。
 	MaxClipboardCopyBytes = 1 << 20
+	// EventHostToolCardUpdated 在外部 TSX tool_card 上下文变化时由宿主推送至目标表面。
+	EventHostToolCardUpdated = "host.tool_card.updated"
+	// EventHostSessionDeleted 在会话被删除时由宿主推送至归属该会话的外部 TSX tool_card 表面。
+	EventHostSessionDeleted = "host.session.deleted"
 )
 
 // ModalStyle 描述外部 TSX 模态窗向宿主声明的尺寸上限与暗幕样式偏好（如换肤工坊透明预览暗幕）。
@@ -194,6 +198,7 @@ type MountSpec struct {
 	SessionID      string
 	WindowID       string
 	Popout         bool
+	Width          float32
 	InitialContext json.RawMessage
 }
 

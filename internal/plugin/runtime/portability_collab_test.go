@@ -146,7 +146,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 		},
 	}
 
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: orchManifest,
 		RunStream: func(runCtx context.Context, in io.Reader, out io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: orchManifest.ID, Version: orchManifest.Version})
@@ -188,7 +188,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 			return srv.RunStream(runCtx, in, out)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(orch): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(orch): %v", err)
 	}
 
 	// 注册未授权限的对照插件，验证 tools.sync 与只读上下文查询均被 capgate 拒收。
@@ -201,7 +201,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Tools:           []pluginapi.ToolDef{{Name: "probe_denied", Description: "verify denied", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 	}
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: unauthManifest,
 		RunStream: func(runCtx context.Context, in io.Reader, out io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: unauthManifest.ID, Version: unauthManifest.Version})
@@ -228,7 +228,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 			return srv.RunStream(runCtx, in, out)
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(unauth): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(unauth): %v", err)
 	}
 
 	// 1. 确认 CatalogSnapshot 正确投影 HandlesOwnedSessionLinks，且重复或非 page 声明被清单解析拒绝。

@@ -378,7 +378,7 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 	notifClickCh := make(chan pluginapi.NotificationClickedPayload, 2)
 
 	// 插件 A：按需激活，响应 alarm.fired 后直接经能力网关调用 alarms.manage/list + ui.notifications/upsert。
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.demo.alarm-runner",
@@ -423,7 +423,7 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 	}
 
 	// 插件 B：按需激活，仅应在其归属会话的 turn.finished 或 notification.clicked 时被唤醒，普通用户会话绝不唤醒。
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "com.demo.owner-watcher",

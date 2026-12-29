@@ -45,7 +45,7 @@ func TestCommandsInvalidateDropsStaleAsyncCommandFetch(t *testing.T) {
 
 	slowManifest := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
-		ID:              "plume.cmd-slow",
+		ID:              "com.test.cmd-slow",
 		DisplayName:     "Cmd Slow",
 		Version:         "1.0.0",
 		API:             pluginapi.V2_15Range,
@@ -57,7 +57,7 @@ func TestCommandsInvalidateDropsStaleAsyncCommandFetch(t *testing.T) {
 	}
 	fastManifest := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
-		ID:              "plume.cmd-fast",
+		ID:              "com.test.cmd-fast",
 		DisplayName:     "Cmd Fast",
 		Version:         "1.0.0",
 		API:             pluginapi.V2_15Range,
@@ -67,7 +67,7 @@ func TestCommandsInvalidateDropsStaleAsyncCommandFetch(t *testing.T) {
 			{Name: "seed-fast", Prefix: "/", Title: "Seed Fast", Description: "Fast probe command"},
 		},
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: slowManifest,
 		RunStream: serveSimplePluginStream(
 			slowManifest.ID, slowManifest.Version,
@@ -93,9 +93,9 @@ func TestCommandsInvalidateDropsStaleAsyncCommandFetch(t *testing.T) {
 			nil,
 		),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(slow): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(slow): %v", err)
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: fastManifest,
 		RunStream: serveSimplePluginStream(
 			fastManifest.ID, fastManifest.Version,
@@ -110,7 +110,7 @@ func TestCommandsInvalidateDropsStaleAsyncCommandFetch(t *testing.T) {
 			nil,
 		),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(fast): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(fast): %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)
@@ -170,7 +170,7 @@ func TestCommandsInvalidateDropsStaleAsyncMentionFetch(t *testing.T) {
 
 	slowManifest := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
-		ID:              "plume.mention-slow",
+		ID:              "com.test.mention-slow",
 		DisplayName:     "Mention Slow",
 		Version:         "1.0.0",
 		API:             pluginapi.V2_15Range,
@@ -180,7 +180,7 @@ func TestCommandsInvalidateDropsStaleAsyncMentionFetch(t *testing.T) {
 	}
 	fastManifest := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
-		ID:              "plume.mention-fast",
+		ID:              "com.test.mention-fast",
 		DisplayName:     "Mention Fast",
 		Version:         "1.0.0",
 		API:             pluginapi.V2_15Range,
@@ -188,7 +188,7 @@ func TestCommandsInvalidateDropsStaleAsyncMentionFetch(t *testing.T) {
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		UISlots:         []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotMentions, ID: "mentions", Title: "Mentions"}},
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: slowManifest,
 		RunStream: serveSimplePluginStream(
 			slowManifest.ID, slowManifest.Version,
@@ -212,9 +212,9 @@ func TestCommandsInvalidateDropsStaleAsyncMentionFetch(t *testing.T) {
 			},
 		),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(slow): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(slow): %v", err)
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: fastManifest,
 		RunStream: serveSimplePluginStream(
 			fastManifest.ID, fastManifest.Version,
@@ -227,7 +227,7 @@ func TestCommandsInvalidateDropsStaleAsyncMentionFetch(t *testing.T) {
 			},
 		),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin(fast): %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin(fast): %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)
@@ -298,7 +298,7 @@ func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 
 	builtinManifest := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
-		ID:              "plume.builtin-cmd",
+		ID:              "com.test.builtin-cmd",
 		DisplayName:     "Builtin Cmd",
 		Version:         "1.0.0",
 		API:             pluginapi.V2_15Range,
@@ -309,7 +309,7 @@ func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 			{Name: "deploy", Prefix: "$", Title: "Deploy", Description: "Deploy draft"},
 		},
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: builtinManifest,
 		RunStream: serveSimplePluginStream(
 			builtinManifest.ID, builtinManifest.Version,
@@ -330,7 +330,7 @@ func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 			nil,
 		),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)
@@ -566,49 +566,33 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	}
 }
 
-func TestCommandsSessionAvailabilityGateAndColdStartCache(t *testing.T) {
+func TestCommandsColdStartCacheAndExternalDispatch(t *testing.T) {
 	dataDir := t.TempDir()
 	app, rt, uiLoop := newTestAppWithSerialUI(t, dataDir)
 	pluginRT := pluginruntime.NewWithOptions(dataDir, rt.Dispatch, func(string) bool { return true })
 	t.Cleanup(func() { _ = pluginRT.Close(context.Background()) })
 
-	var sideExecs, subExecs atomic.Int32
-	registerCmdPlugin := func(id string, decls []pluginapi.CommandDecl, counter *atomic.Int32) {
-		m := pluginapi.Manifest{
-			ManifestVersion: pluginapi.ManifestVersion,
-			ID:              id,
-			DisplayName:     id,
-			Version:         "1.0.0",
-			API:             pluginapi.V2_15Range,
-			Runtime:         pluginapi.RuntimeNativeBin,
-			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
-			Commands:        decls,
-		}
-		if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
-			Manifest: m,
-			RunStream: serveSimplePluginStream(m.ID, m.Version, nil, func(_ context.Context, _ pluginapi.CommandExecRequest) (pluginapi.CommandExecResponse, error) {
-				if counter != nil {
-					counter.Add(1)
-				}
-				return pluginapi.CommandExecResponse{Handled: true}, nil
-			}, nil),
-		}); err != nil {
-			t.Fatalf("RegisterBuiltinContractPlugin(%s): %v", id, err)
-		}
+	var reviewExecs atomic.Int32
+	const reviewPluginID = "com.test.review"
+	m := pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              reviewPluginID,
+		DisplayName:     "Review",
+		Version:         "1.0.0",
+		API:             pluginapi.V2_15Range,
+		Runtime:         pluginapi.RuntimeNativeBin,
+		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+		Commands:        []pluginapi.CommandDecl{{Name: "review", Prefix: "/", Title: "Review", Description: "Code review"}},
 	}
-	registerCmdPlugin(sideChatPluginID, []pluginapi.CommandDecl{
-		{Name: "side", Prefix: "/", Title: "Side", Description: "Side chat"},
-		{Name: "btw", Prefix: "/", Title: "Btw", Description: "Side chat alias"},
-		{Name: "sidechat-toggle", Prefix: "/", Title: "Toggle", Description: "Toggle side chat"},
-		{Name: "sidechat-new-tab", Prefix: "/", Title: "New tab", Description: "New side chat tab"},
-	}, &sideExecs)
-	registerCmdPlugin(subagentsPluginID, []pluginapi.CommandDecl{
-		{Name: "subagents-panel", Prefix: "/", Title: "Subagents", Description: "Toggle subagents"},
-		{Name: "subagents-stop-all", Prefix: "/", Title: "Stop", Description: "Stop subagents"},
-	}, &subExecs)
-	registerCmdPlugin("plume.review", []pluginapi.CommandDecl{
-		{Name: "review", Prefix: "/", Title: "Review", Description: "Code review"},
-	}, nil)
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+		Manifest: m,
+		RunStream: serveSimplePluginStream(m.ID, m.Version, nil, func(_ context.Context, _ pluginapi.CommandExecRequest) (pluginapi.CommandExecResponse, error) {
+			reviewExecs.Add(1)
+			return pluginapi.CommandExecResponse{Handled: true}, nil
+		}, nil),
+	}); err != nil {
+		t.Fatalf("RegisterTestInProcessPlugin(%s): %v", reviewPluginID, err)
+	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)
 	}
@@ -621,66 +605,26 @@ func TestCommandsSessionAvailabilityGateAndColdStartCache(t *testing.T) {
 	defer h.Close()
 	cmds := h.Commands()
 
-	// 1. 冷启动尚未完成首次异步拉取时，通过 ListCached 即刻对空白会话隐藏侧聊与子 Agent 命令，并放行 /review。
+	// 1. 冷启动尚未完成首次异步拉取时，通过 ListCached 即刻暴露外部命令到斜杠补全与 Cmd+K。
 	blankSlash := cmds.SlashCommands("", locales.Messages{})
-	seenBlank := map[string]bool{}
-	for _, e := range blankSlash {
-		seenBlank[e.Name] = true
+	if len(blankSlash) != 1 || blankSlash[0].Name != "review" {
+		t.Fatalf("冷启动 ListCached 应立即暴露 /review，got=%+v", blankSlash)
 	}
-	for _, hidden := range []string{"side", "btw", "sidechat-toggle", "sidechat-new-tab", "subagents-panel", "subagents-stop-all"} {
-		if seenBlank[hidden] {
-			t.Fatalf("空白会话不应暴露 /%s，got=%+v", hidden, blankSlash)
-		}
-	}
-	if !seenBlank["review"] {
-		t.Fatalf("空白会话应保留无需活跃会话的 /review，got=%+v", blankSlash)
-	}
+	var foundCmdK bool
 	for _, item := range cmds.CmdKEntries("") {
-		if item.ID == "ext-cmd:plume.side-chat:/side" || item.ID == "ext-cmd:plume.subagents:/subagents-panel" {
-			t.Fatalf("空白会话 Cmd+K 不应暴露会话受限命令，got=%+v", item)
+		if item.ID == "ext-cmd:"+reviewPluginID+":/review" {
+			foundCmdK = true
 		}
+	}
+	if !foundCmdK {
+		t.Fatalf("Cmd+K 应包含外部命令 /review，got=%+v", cmds.CmdKEntries(""))
 	}
 
-	// 2. 空白会话手敲 /side 与 /subagents-panel：返回 CommandExecBlocked、推送温和 info 提示且绝不触达插件后端。
+	// 2. 执行外部命令直接派发到插件后端。
 	uiLoop.Run(func() {
-		if got := cmds.ExecuteSlashCommand("", "/side", "帮我看一下"); got != stateplugins.CommandExecBlocked {
-			t.Fatalf("空白会话执行 /side 应返回 CommandExecBlocked，got=%v", got)
-		}
-		if got := cmds.ExecuteSlashCommand("", "/subagents-panel", ""); got != stateplugins.CommandExecBlocked {
-			t.Fatalf("空白会话执行 /subagents-panel 应返回 CommandExecBlocked，got=%v", got)
+		if got := cmds.ExecuteSlashCommand("sess-1", "/review", "HEAD"); got != stateplugins.CommandExecDispatched {
+			t.Fatalf("执行 /review 应返回 CommandExecDispatched，got=%v", got)
 		}
 	})
-	rt.WaitTurns()
-	if sideExecs.Load() != 0 || subExecs.Load() != 0 {
-		t.Fatalf("空白会话受限命令不应派发到插件后端: side=%d sub=%d", sideExecs.Load(), subExecs.Load())
-	}
-	uiLoop.Run(func() {
-		if len(app.PendingToasts) != 2 {
-			t.Fatalf("应推送 2 条温和提示 Toast，got=%+v", app.PendingToasts)
-		}
-		if app.PendingToasts[0].Type != "info" || app.PendingToasts[0].Title != locales.SideChatRequiresActiveSession() {
-			t.Fatalf("侧聊受限提示异常: %+v", app.PendingToasts[0])
-		}
-		if app.PendingToasts[1].Type != "info" || app.PendingToasts[1].Title != locales.SubagentsRequiresActiveSession() {
-			t.Fatalf("子 Agent 受限提示异常: %+v", app.PendingToasts[1])
-		}
-	})
-
-	// 3. 切入真实会话后，补全、Cmd+K 与执行均恢复可用。
-	sessSlash := cmds.SlashCommands("sess-1", locales.Messages{})
-	seenSess := map[string]bool{}
-	for _, e := range sessSlash {
-		seenSess[e.Name] = true
-	}
-	for _, want := range []string{"side", "btw", "subagents-panel", "subagents-stop-all", "review"} {
-		if !seenSess[want] {
-			t.Fatalf("活跃会话应暴露 /%s，got=%+v", want, sessSlash)
-		}
-	}
-	uiLoop.Run(func() {
-		if got := cmds.ExecuteSlashCommand("sess-1", "/side", "排查日志"); got != stateplugins.CommandExecDispatched {
-			t.Fatalf("活跃会话执行 /side 应返回 CommandExecDispatched，got=%v", got)
-		}
-	})
-	waitUntil(t, "活跃会话 /side 到达插件后端", func() bool { return sideExecs.Load() == 1 })
+	waitUntil(t, "活跃会话 /review 到达插件后端", func() bool { return reviewExecs.Load() == 1 })
 }

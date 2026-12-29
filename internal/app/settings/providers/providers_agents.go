@@ -279,6 +279,7 @@ func FormatCapextModels(models []state.ComposerModel) []map[string]any {
 			"name": m.Name, "provider": m.Provider, "window": m.Window,
 			"contextTokens": m.ContextTokens, "supportsThinking": m.SupportsThinking,
 			"supportsImages": m.SupportsImages, "supportsTools": m.SupportsTools,
+			"imageOutput":      m.ImageOutput,
 			"isExternalEngine": m.EngineMeta().IsExternalEngine(),
 		}
 		if aid := strings.TrimSpace(m.AgentID); aid != "" {

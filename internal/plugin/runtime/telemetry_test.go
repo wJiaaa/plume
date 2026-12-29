@@ -99,7 +99,7 @@ func TestRuntimeTelemetryObserverSeqTruncationAndOversizedFallback(t *testing.T)
 
 	hookCh := make(chan pluginapi.HookEvent, 16)
 	var starts atomic.Int32
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.trace-rx",
@@ -122,7 +122,7 @@ func TestRuntimeTelemetryObserverSeqTruncationAndOversizedFallback(t *testing.T)
 		},
 		RunStream: makeTelemetryReceiverStream(hookCh, &starts),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(ctx); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)
@@ -266,7 +266,7 @@ func TestRuntimeTelemetryConcurrentRecordPreservesSeqOrder(t *testing.T) {
 	const total = workers * perWorker
 
 	hookCh := make(chan pluginapi.HookEvent, total+8)
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.trace-conc",
@@ -285,7 +285,7 @@ func TestRuntimeTelemetryConcurrentRecordPreservesSeqOrder(t *testing.T) {
 		},
 		RunStream: makeTelemetryReceiverStream(hookCh, nil),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(ctx); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)
@@ -388,7 +388,7 @@ func TestRuntimeTelemetryDefaultPersistWithoutPluginAndLivePushWhenReady(t *test
 	// 2. 注册休眠态 onDemand 插件后继续落盘，绝不冷启动该插件。
 	hookCh := make(chan pluginapi.HookEvent, 8)
 	var starts atomic.Int32
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.trace-ondemand",
@@ -407,7 +407,7 @@ func TestRuntimeTelemetryDefaultPersistWithoutPluginAndLivePushWhenReady(t *test
 		},
 		RunStream: makeTelemetryReceiverStream(hookCh, &starts),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(ctx); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

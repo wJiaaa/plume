@@ -350,7 +350,7 @@ func TestPublishLifecycleValidationDefaultsCancelAndObservation(t *testing.T) {
 	defer rt.Close(context.Background())
 
 	obsCh := make(chan pluginapi.SessionLiveFrame, 8)
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.lifecycle-obs",
@@ -837,7 +837,7 @@ func TestCatalogSnapshotExposesClonedRoles(t *testing.T) {
 	defer rt.Close(context.Background())
 
 	emptyTools := []string{}
-	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.roles-demo",
@@ -863,7 +863,7 @@ func TestCatalogSnapshotExposesClonedRoles(t *testing.T) {
 			return nil
 		},
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := rt.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)

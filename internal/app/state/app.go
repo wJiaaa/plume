@@ -238,6 +238,7 @@ func BuildRuntimeConfig(p Preferences) RuntimeConfig {
 	cfg.spawnOffersDisabled = !p.IsSpawnOffersEnabled()
 	cfg.spawnDismissedIDs = slices.Clone(p.SpawnDismissedProposalIDs)
 	cfg.sideChatDefaultModel = strings.TrimSpace(p.SideChatDefaultModel)
+	cfg.imageModel = strings.TrimSpace(p.ImageModel)
 	if len(p.Plugins) == 0 {
 		return cfg
 	}

@@ -175,7 +175,7 @@ func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState,
 		return
 	}
 	freeze, veil := a.railFrozenHooks(vs)
-	// 因为内置原生页经 mountNativeView.box.Size() 响应式更新宽高、外置 HTML 页经 Fill/Grow 弹性铺满，
+	// 因为外部 TSX 页经 surfaceWidth/surfaceHeight 响应式更新宽高、外置 HTML 页经 Fill/Grow 弹性铺满，
 	// 所以不再按 frameInnerW/stageH 重建子树；借用右侧面板时与主对话共用冻结容器与淡出遮罩。
 	a.buildStageBodySlot(palRes, vs.stageW, freeze, veil, func() {
 		ui.Box().Key("plugin-rail-page-"+railID).Style(
@@ -267,9 +267,6 @@ func (a *app) setTSXPanelScope(pluginID, pageID, surfaceID string, spec *pluginu
 // 共享侧栏开合 titlePadLeft 动画、kit.ResolveWindowChrome 三端避让与面板最大化冻结遮罩，
 // 切离独立页或面板全屏落位时自动隐藏/不可点/读屏不可见，切页按先退后显驱动零重影过渡。
 func (a *app) buildTSXRailPageHeaderHost(palRes ui.Reader[theme.Palette], vs *shellViewState, leftPillSpacer func(string)) {
-	if a.extUI == nil {
-		return
-	}
 	reducedFn := theme.ReducedOf(palRes)
 	activeTSXHeader := ui.NewMemo(func() string {
 		_ = a.PluginsSignals().WatchCatalog()
@@ -305,9 +302,20 @@ func (a *app) buildTSXRailPageHeaderHost(palRes ui.Reader[theme.Palette], vs *sh
 				).DragWindow().Children(func() {
 					pluginui.BuildTSXPageHeaderStack(pluginui.TSXPageHeaderStackSpec{
 						ActivePageID: activeTSXHeader.Get,
-						KeptPageIDs:  a.extUI.KeptTSXRailPageHeaders,
+						KeptPageIDs: func() []string {
+							_ = activeTSXHeader.Get()
+							_ = a.PluginsSignals().WatchUIMount()
+							if a.extUI == nil {
+								return nil
+							}
+							return a.extUI.KeptTSXRailPageHeaders()
+						},
 						ReduceMotion: func() bool { return a.ReduceMotion() || ui.Untrack(reducedFn) },
-						RenderHeader: func(pid string) { a.extUI.BuildTSXRailPageHeader(pid) },
+						RenderHeader: func(pid string) {
+							if a.extUI != nil {
+								a.extUI.BuildTSXRailPageHeader(pid)
+							}
+						},
 					})
 					ui.DynamicOn(func() float32 {
 						switch w := vs.layoutMemo.Get().winW; {
@@ -329,22 +337,30 @@ func (a *app) buildTSXRailPageHeaderHost(palRes ui.Reader[theme.Palette], vs *sh
 // 切离时隐藏不销毁以保留草稿、筛选、开关与滚动现场，并由 PageKeepAlive 负责 LRU 上限与离页空闲卸载；
 // 借用右侧面板最大化/还原时与主对话及普通插件页共用冻结容器与淡出遮罩。
 func (a *app) buildTSXRailKeepAliveHost(palRes ui.Reader[theme.Palette], vs *shellViewState, activeTSXPage *ui.Memo[string]) {
-	if a.extUI == nil {
-		return
-	}
 	c := ui.Current()
 	first := true
 	ui.Watch(activeTSXPage.Get, func(next, _ string) {
 		if first {
 			first = false
 			if next != "" && c != nil {
-				c.Post(func() { a.extUI.SyncActiveTSXRailPage(next) })
+				c.Post(func() {
+					if a.extUI != nil {
+						a.extUI.SyncActiveTSXRailPage(next)
+					}
+				})
 			}
 			return
 		}
-		a.extUI.SyncActiveTSXRailPage(next)
+		if a.extUI != nil {
+			a.extUI.SyncActiveTSXRailPage(next)
+		}
 	})
 	keptMemo := ui.NewMemoFunc(func() []string {
+		_ = activeTSXPage.Get()
+		_ = a.PluginsSignals().WatchUIMount()
+		if a.extUI == nil {
+			return nil
+		}
 		return a.extUI.KeptTSXRailPages()
 	}, slices.Equal)
 	freeze, veil := a.railFrozenHooks(vs)
@@ -364,7 +380,9 @@ func (a *app) buildTSXRailKeepAliveHost(palRes ui.Reader[theme.Palette], vs *she
 					).Hidden(func() bool {
 						return activeTSXPage.Get() != railID
 					}).Children(func() {
-						a.extUI.BuildRailPage(railID, 0, 0)
+						if a.extUI != nil {
+							a.extUI.BuildRailPage(railID, 0, 0)
+						}
 					})
 				})
 			},

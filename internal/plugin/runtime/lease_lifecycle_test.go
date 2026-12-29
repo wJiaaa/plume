@@ -604,7 +604,7 @@ func TestCatalogSnapshotDesiredEnabledAndFaultedPhaseOnStartFailure(t *testing.T
 
 func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *testing.T) {
 	dataDir := t.TempDir()
-	pluginID := "plume.contract-e2e"
+	pluginID := "com.test.contract-e2e"
 
 	// 即便宿主注入 DenyProcessLauncher，内置契约插件经 InMemoryTransport 仍可完整运行。
 	rt := NewWithConfig(pluginhost.Config{
@@ -618,7 +618,7 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 	resRouter := resources.NewRouter()
 	rt.BindExtendedCapabilities(capext.Deps{Resources: resRouter})
 
-	spec := BuiltinContractSpec{
+	spec := TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              pluginID,
@@ -735,11 +735,11 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 		},
 	}
 
-	e2eMust(t, rt.RegisterBuiltinContractPlugin(spec), "RegisterBuiltinContractPlugin")
+	e2eMust(t, rt.RegisterTestInProcessPlugin(spec), "RegisterTestInProcessPlugin")
 
 	// 在磁盘放置伪造同名 local-plugins/plume.contract-e2e，连续两次 RefreshAndSync 仍须保留内置契约插件。
 	spoofManifest := filepath.Join(dataDir, "local-plugins", pluginID, "manifest.json")
-	e2eWriteFile(t, spoofManifest, []byte(`{"manifestVersion":2,"id":"plume.contract-e2e"}`), 0o600)
+	e2eWriteFile(t, spoofManifest, []byte(`{"manifestVersion":2,"id":"com.test.contract-e2e"}`), 0o600)
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
 		e2eMust(t, rt.RefreshAndSync(ctx), fmt.Sprintf("RefreshAndSync #%d", i+1))
@@ -822,7 +822,7 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 			},
 		},
 	} {
-		err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+		err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 			Manifest:  bad.manifest,
 			RunStream: func(context.Context, io.Reader, io.Writer) error { return nil },
 		})

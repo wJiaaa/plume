@@ -612,38 +612,3 @@ func (m *Manager) SurfaceHeight(surfaceID string, fallback float32) float32 {
 	}
 	return fallback
 }
-
-// bindNativeViewMetricReaders 为内置原生视图组合单轨响应式的宽高与显隐读取器：
-// 优先采用构建期绑定的容器 Size()，未完成首帧布局时回退至实例基础信号，并叠加窗口隐藏态。
-func bindNativeViewMetricReaders(
-	slot pluginapi.UISlotKind,
-	baseWidthSig, baseHeightSig *ui.Signal[float32],
-	baseShownSig *ui.Signal[bool],
-	uiCtx *ui.Context,
-	measuredSize ui.Reader[ui.Size],
-) (widthReader, heightReader ui.Reader[float32], shownReader ui.Reader[bool]) {
-	widthReader, heightReader, shownReader = baseWidthSig, baseHeightSig, baseShownSig
-	if measuredSize != nil {
-		widthReader = ui.NewMemo(func() float32 {
-			if sz := measuredSize.Get(); sz.Width > 0 {
-				return sz.Width
-			}
-			return baseWidthSig.Get()
-		})
-		if slot == pluginapi.UISlotPage || slot == pluginapi.UISlotPanel {
-			heightReader = ui.NewMemo(func() float32 {
-				if sz := measuredSize.Get(); sz.Height > 0 {
-					return sz.Height
-				}
-				return baseHeightSig.Get()
-			})
-		}
-	}
-	if uiCtx != nil {
-		winHidden := uiCtx.WindowHidden()
-		shownReader = ui.NewMemo(func() bool {
-			return baseShownSig.Get() && !winHidden.Get()
-		})
-	}
-	return widthReader, heightReader, shownReader
-}

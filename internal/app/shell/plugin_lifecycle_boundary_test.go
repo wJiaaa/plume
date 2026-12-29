@@ -4,15 +4,20 @@ package shell
 
 import (
 	"context"
+	"io"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext/webhost"
 )
 
@@ -144,16 +149,33 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	}
 
 	// 5. 生产真实退出入口 h.app.close() 必须先撤销 PluginLease 再关闭设备宿主，且关闭后绝不重建 Service。
-	if _, err := pluginRT.EnsurePluginReady(context.Background(), "plume.image"); err != nil {
-		t.Fatalf("EnsurePluginReady(plume.image) failed: %v", err)
+	const probePID = "com.test.exit-order-probe"
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              probePID,
+			Version:         "1.0.0",
+			DisplayName:     "Exit Order Probe",
+			API:             pluginapi.V2_15Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			return pluginsdk.New(pluginapi.Identity{ID: probePID, Version: "1.0.0", API: pluginapi.V2_15Range}).RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("RegisterTestInProcessPlugin(%s) failed: %v", probePID, err)
+	}
+	if _, err := pluginRT.EnsurePluginReady(context.Background(), probePID); err != nil {
+		t.Fatalf("EnsurePluginReady(%s) failed: %v", probePID, err)
 	}
 	var probeGen uint64
-	h.applyUntil("等待内置纯契约插件就绪以登记退出顺序探针", func() bool {
-		probeGen = pluginRT.InstanceGen("plume.image")
+	h.applyUntil("等待测试插件就绪以登记退出顺序探针", func() bool {
+		probeGen = pluginRT.InstanceGen(probePID)
 		return probeGen > 0
 	})
 	var webAliveDuringLeaseRevoke atomic.Bool
-	if !pluginRT.RegisterInstanceCleanup("plume.image", probeGen, "exit.order.probe", func() {
+	if !pluginRT.RegisterInstanceCleanup(probePID, probeGen, "exit.order.probe", func() {
 		webAliveDuringLeaseRevoke.Store(h.app.webSvc.Load() != nil)
 	}) {
 		t.Fatal("expected exit order probe lease registration")
@@ -167,8 +189,8 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 		t.Fatal("退出完成后 web 服务句柄必须已回收置空")
 	}
 	// 关闭后调用 RevokeLease / IsLeaseRevoked 严禁重建新的 deskweb.Service。
-	h.app.webExternal.RevokeLease(webhost.WebLease{PluginID: "plume.image", InstanceGen: probeGen})
-	if !h.app.webExternal.IsLeaseRevoked(webhost.WebLease{PluginID: "plume.sessions", InstanceGen: probeGen + 1}) {
+	h.app.webExternal.RevokeLease(webhost.WebLease{PluginID: probePID, InstanceGen: probeGen})
+	if !h.app.webExternal.IsLeaseRevoked(webhost.WebLease{PluginID: "com.test.other", InstanceGen: probeGen + 1}) {
 		t.Fatal("closing app must report IsLeaseRevoked=true without recreating web service")
 	}
 	if h.app.webSvc.Load() != nil {

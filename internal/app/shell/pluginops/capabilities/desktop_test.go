@@ -39,7 +39,7 @@ func TestDesktopModelCompleteInput(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			err := rt.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+			err := rt.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 				Manifest: pluginapi.Manifest{
 					ManifestVersion: pluginapi.ManifestVersion, ID: id, Version: "1.0.0", DisplayName: "Model Probe",
 					API: pluginapi.V2_15Range, Runtime: pluginapi.RuntimeNativeBin,

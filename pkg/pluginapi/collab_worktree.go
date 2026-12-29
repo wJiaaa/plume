@@ -328,15 +328,19 @@ type ModelInfo struct {
 	SupportsThinking bool   `json:"supportsThinking,omitempty"`
 	SupportsImages   bool   `json:"supportsImages,omitempty"`
 	SupportsTools    bool   `json:"supportsTools,omitempty"`
+	ImageOutput      bool   `json:"imageOutput,omitempty"`
 	ExternalEngine   bool   `json:"externalEngine,omitempty"`
 	HarnessID        string `json:"harnessId,omitempty"`
 }
 
 // ModelsListResponse 描述 models.list 能力返回的只读模型目录与默认模型摘要。
+// Models 仅包含对话模型；ImageModels 独立承载只读脱敏生图模型列表，避免纯生图模型污染对话模型下拉框。
 type ModelsListResponse struct {
-	Models       []ModelInfo `json:"models"`
-	DefaultModel string      `json:"defaultModel,omitempty"`
-	Total        int         `json:"total"`
+	Models            []ModelInfo `json:"models"`
+	DefaultModel      string      `json:"defaultModel,omitempty"`
+	ImageModels       []ModelInfo `json:"imageModels,omitempty"`
+	DefaultImageModel string      `json:"defaultImageModel,omitempty"`
+	Total             int         `json:"total"`
 }
 
 // PermissionProfile 描述 permissions.read 返回的全局只读权限档位快照（"ask" / "auto" / "bypass"）。

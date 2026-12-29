@@ -150,6 +150,8 @@ func (a *app) wireChatHosts() {
 		StopCurrent: a.turns.StopCurrent, StopSession: a.turns.StopSession,
 		MatchToolCard:    a.matchChatToolCard,
 		BuildToolCard:    a.buildChatToolCard,
+		IsLiveToolCard:   a.isLiveChatToolCard,
+		SyncToolCard:     a.syncLiveChatToolCard,
 		MatchDeliveryRow: a.matchChatDeliveryRow,
 		BuildDeliveryRow: a.buildChatDeliveryRow,
 	}
@@ -406,19 +408,7 @@ func (a *app) convertDeskPreviewSnapshot(snap deskweb.PreviewSnapshot, fallbackS
 }
 
 func (a *app) matchChatToolCard(req stateplugins.ToolCardReq) bool {
-	if chattools.MatchPreviewToolCard(req, a.webTools != nil && a.webTools.PreviewEnabled()) {
-		return true
-	}
-	if spawncards.MatchToolCard(req, a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID)) {
-		return true
-	}
-	if a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) && sidechatcards.MatchToolCard(req) {
-		return true
-	}
-	if a.isNativeCollabModuleEnabled(subagent.ModuleID) && collabdata.MatchesTaskCardTool(req.ToolName) {
-		return true
-	}
-	return a.extUI != nil && a.extUI.MatchToolCard(req)
+	return a.isBuiltinNativeToolCard(req) || (a.extUI != nil && a.extUI.MatchToolCard(req))
 }
 
 func (a *app) buildChatToolCard(req stateplugins.ToolCardReq) {
@@ -441,6 +431,27 @@ func (a *app) buildChatToolCard(req stateplugins.ToolCardReq) {
 	if a.extUI != nil {
 		a.extUI.BuildToolCard(req)
 	}
+}
+
+func (a *app) isBuiltinNativeToolCard(req stateplugins.ToolCardReq) bool {
+	if chattools.MatchPreviewToolCard(req, a.webTools != nil && a.webTools.PreviewEnabled()) {
+		return true
+	}
+	if spawncards.MatchToolCard(req, a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID)) {
+		return true
+	}
+	if a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) && sidechatcards.MatchToolCard(req) {
+		return true
+	}
+	return a.isNativeCollabModuleEnabled(subagent.ModuleID) && collabdata.MatchesTaskCardTool(req.ToolName)
+}
+
+func (a *app) isLiveChatToolCard(req stateplugins.ToolCardReq) bool {
+	return !a.isBuiltinNativeToolCard(req) && a.extUI != nil && a.extUI.IsLiveToolCard(req)
+}
+
+func (a *app) syncLiveChatToolCard(req stateplugins.ToolCardReq) bool {
+	return !a.isBuiltinNativeToolCard(req) && a.extUI != nil && a.extUI.SyncToolCard(req)
 }
 
 func toSubagentDeliverySpec(req stateplugins.DeliveryRowReq) subagentcards.DeliverySpec {

@@ -185,7 +185,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	sess, view, ledger := seedMultiRoundPlanSession(t, h)
 	dumpDir := os.Getenv("PLUME_DUMP_008_PNG")
 
-	// 1. 验证 7 只并发子智能体通过纯契约 NativeViewSummaryCard 呈现紧凑摘要单行（标题完整无挤压、无历史杂音）。
+	// 1. 验证 7 只并发子智能体通过原生子智能体卡片呈现紧凑摘要单行（标题完整无挤压、无历史杂音）。
 	r1RowAcc, ok := h.tester.AccessByRole(ui.RoleButton, "explore · Vue 3 组件库路由与状态管理重构方案深度审计")
 	if !ok {
 		t.Fatalf("未找到纯契约子智能体摘要单行，texts=%q", h.tester.Texts())

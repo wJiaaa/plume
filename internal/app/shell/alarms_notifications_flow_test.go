@@ -78,7 +78,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	var hostMu sync.Mutex
 	var demoHost *pluginsdk.Host
 
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              demoPluginID,
@@ -173,7 +173,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 		t.Fatalf("注册 demo cron 插件失败: %v", err)
 	}
 
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              priorityPagePluginID,
@@ -208,14 +208,11 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	}
 	t.Cleanup(unregV2)
 
-	h.applyUntil("内置与测试插件目录同步完成", func() bool {
-		var sawImage, sawDemo, sawPrio bool
+	h.applyUntil("测试插件目录同步完成", func() bool {
+		var sawDemo, sawPrio bool
 		for _, e := range pluginRT.CatalogSnapshot() {
 			if e.Phase == "starting" {
 				return false
-			}
-			if e.ID == "plume.image" {
-				sawImage = true
 			}
 			if e.ID == demoPluginID {
 				sawDemo = true
@@ -224,7 +221,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 				sawPrio = true
 			}
 		}
-		return sawImage && sawDemo && sawPrio
+		return sawDemo && sawPrio
 	})
 	drainHarnessUpdates(h)
 

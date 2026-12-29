@@ -1,4 +1,4 @@
-// media_pr_cards_test.go 验证可见卡片多窗格切换与回收、受控媒体复制/另存为/揭示，
+// media_pr_cards_test.go 验证可见卡片多窗格切换与回收、受控媒体灯箱跨会话权限隔离，
 // 以及目录/通知/工作树告警聚合。
 package actions
 
@@ -8,14 +8,10 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
@@ -25,7 +21,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
 func makeTinyPNGWithColor(t *testing.T, c color.RGBA) []byte {
@@ -63,11 +58,11 @@ func TestVisibleCardsMultiPaneTrackingAndEviction(t *testing.T) {
 			{Kind: pluginapi.UISlotCodeBlock, ID: "code-card", Title: "Code"},
 		},
 	}
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest:  manifest,
 		RunStream: serveSimplePluginStream(manifest.ID, manifest.Version, nil, nil, nil),
 	}); err != nil {
-		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+		t.Fatalf("RegisterTestInProcessPlugin: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("RefreshAndSync: %v", err)
@@ -124,7 +119,7 @@ func TestVisibleCardsMultiPaneTrackingAndEviction(t *testing.T) {
 	}
 }
 
-func TestMediaCopySaveRevealAndImageCardDeps(t *testing.T) {
+func TestOpenAuthorizedMediaLightboxCrossSessionIsolation(t *testing.T) {
 	dataDir := t.TempDir()
 	app, rt, uiLoop := newTestAppWithSerialUI(t, dataDir)
 	app.ReplaceSessionList([]session.Summary{{ID: "sess-a"}, {ID: "sess-b"}})
@@ -149,152 +144,37 @@ func TestMediaCopySaveRevealAndImageCardDeps(t *testing.T) {
 		t.Fatalf("save txt: %v", err)
 	}
 
-	var clipboardBytes []byte
-	app.Host.WriteClipboardImage = func(raw []byte) error {
-		clipboardBytes = append([]byte(nil), raw...)
-		return nil
-	}
-
-	// 1. 跨会话媒体与非图片扩展名必须拒绝复制。
-	if err := CopyAuthorizedDeviceMediaImageWithWriter(context.Background(), "sess-a", store, refB, app.Host.WriteClipboardImage); err == nil {
-		t.Fatal("跨会话 mediaRef 复制必须拒绝")
-	}
-	if err := CopyAuthorizedDeviceMediaImageWithWriter(context.Background(), "sess-a", store, refTxt, app.Host.WriteClipboardImage); err == nil {
-		t.Fatal("非图片扩展名 mediaRef 复制必须拒绝")
-	}
-	if err := CopyAuthorizedDeviceMediaImageWithWriter(context.Background(), "sess-a", store, refA, app.Host.WriteClipboardImage); err != nil {
-		t.Fatalf("同会话图片复制失败: %v", err)
-	}
-	if len(clipboardBytes) == 0 {
-		t.Fatal("剪贴板应收到编码后的 PNG 字节")
-	}
-
-	// 2. 另存为与文件管理器定位跨会话拦截与正常写盘。
-	savedTarget := filepath.Join(t.TempDir(), "exported.png")
-	saveDone := make(chan struct{})
-	app.Host.SaveFileDialog = func(mygo.SaveDialogOptions) (string, error) {
-		return savedTarget, nil
-	}
-	var revealedPath string
-	var openedPreviewPath string
-	var draftApplied atomic.Int32
-	var draftAttachCount atomic.Int32
-	var annotateSavedFn func([]byte)
-	var annotateSrcPath string
-
 	h := New(Deps{
 		App:     app,
 		RT:      rt,
 		DataDir: dataDir,
-		OpenFilePreview: func(absPath string, _ int) {
-			openedPreviewPath = absPath
-		},
-		OpenAnnotate: func(absPath, _ string, onSaved func([]byte)) {
-			annotateSrcPath = absPath
-			annotateSavedFn = onSaved
-		},
-		ApplyComposerDraft: func(_ state.DraftTarget, _ string, _ bool, attachPaths []string) {
-			draftApplied.Add(1)
-			draftAttachCount.Store(int32(len(attachPaths)))
-		},
 	})
-	h.showItemInFolder = func(absPath string) {
-		revealedPath = absPath
-	}
 	defer h.Close()
 
-	viewA := pluginsurface.View{SessionID: "sess-a"}
-	if err := h.SaveAuthorizedDeviceMediaImage(viewA, refB); err == nil {
-		t.Fatal("跨会话另存为必须拒绝")
-	}
-	if err := h.RevealAuthorizedDeviceMediaImage(viewA, refB); err == nil {
-		t.Fatal("跨会话定位显示必须拒绝")
-	}
-	if err := h.RevealAuthorizedDeviceMediaImage(viewA, refA); err != nil {
-		t.Fatalf("合法图片定位显示失败: %v", err)
-	}
-	if revealedPath == "" || !strings.HasPrefix(revealedPath, dataDir) {
-		t.Fatalf("期望定位受控目录内文件，实际=%q", revealedPath)
-	}
-
 	uiLoop.Run(func() {
-		if err := h.SaveAuthorizedDeviceMediaImage(viewA, refGen); err != nil {
-			t.Errorf("触发受控另存为失败: %v", err)
+		if h.OpenAuthorizedMediaLightbox("sess-a", "", refB) {
+			t.Errorf("跨会话 mediaRef 灯箱必须拒绝")
+		}
+		if h.OpenAuthorizedMediaLightbox("sess-a", "", refTxt) {
+			t.Errorf("非图片扩展名 mediaRef 灯箱必须拒绝")
+		}
+		if h.OpenAuthorizedMediaLightbox("sess-a", "", "media://sess-a/nonexistent.png") {
+			t.Errorf("不存在的 mediaRef 灯箱必须拒绝")
+		}
+		if !h.OpenAuthorizedMediaLightbox("sess-a", "", refA) {
+			t.Errorf("同会话已授权图片应打开灯箱")
+		}
+		if !app.MainWindow().Lightbox.IsOpen() {
+			t.Errorf("合法同会话媒体应置主窗 Lightbox.IsOpen()=true")
+		}
+		app.MainWindow().CloseImageLightbox()
+		if !h.OpenAuthorizedMediaLightbox("sess-a", "", refGen) {
+			t.Errorf("共享 _imagegen 作用域图片应打开灯箱")
+		}
+		if !app.MainWindow().Lightbox.IsOpen() {
+			t.Errorf("共享 _imagegen 媒体应置主窗 Lightbox.IsOpen()=true")
 		}
 	})
-	go func() {
-		waitUntil(t, "另存为落盘完成", func() bool {
-			info, statErr := os.Stat(savedTarget)
-			return statErr == nil && info.Size() > 0
-		})
-		close(saveDone)
-	}()
-	select {
-	case <-saveDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("等待受控另存为落盘超时")
-	}
-	// 等待保存完成后的成功 Toast 在串行 UI 队列中落账。
-	uiLoop.Run(func() {})
-
-	// 3. 验证 ImageCardDeps 窄回调：CopyMedia / AttachMedia / OpenInTab 权限隔离与 Annotate 血缘闭环。
-	var derivedRef string
-	uiLoop.Run(func() {
-		deps := h.ImageCardDeps(viewA)
-		clipboardBytes = nil
-		if err := deps.CopyMedia(refB); err == nil {
-			t.Errorf("ImageCardDeps.CopyMedia 必须拒绝跨会话 mediaRef")
-		}
-		if err := deps.CopyMedia(refA); err != nil || len(clipboardBytes) == 0 {
-			t.Errorf("ImageCardDeps.CopyMedia 复制已授权图片失败: err=%v len=%d", err, len(clipboardBytes))
-		}
-		if err := deps.AttachMedia("sess-a", refB); err == nil {
-			t.Errorf("ImageCardDeps.AttachMedia 必须拒绝跨会话 mediaRef")
-		}
-		if err := deps.AttachMedia("sess-a", refGen); err != nil || draftApplied.Load() != 1 || draftAttachCount.Load() != 1 {
-			t.Errorf("ImageCardDeps.AttachMedia 附加已授权图片失败: err=%v drafts=%d attach=%d", err, draftApplied.Load(), draftAttachCount.Load())
-		}
-		if deps.OpenInTab(refB) {
-			t.Errorf("ImageCardDeps.OpenInTab 必须拒绝跨会话 mediaRef")
-		}
-		if !deps.OpenInTab(refA) || openedPreviewPath == "" {
-			t.Errorf("ImageCardDeps.OpenInTab 应打开已授权图片预览: path=%q", openedPreviewPath)
-		}
-
-		// 跨会话 refB 不得拉起批注编辑器。
-		annotateSrcPath = ""
-		annotateSavedFn = nil
-		deps.Annotate(refB, func(string) { t.Errorf("跨会话 refB 不得触发批注保存") })
-		if annotateSrcPath != "" || annotateSavedFn != nil {
-			t.Errorf("跨会话 refB 不得拉起批注编辑器: src=%q", annotateSrcPath)
-		}
-
-		// 合法私有父图 refA 拉起批注并保存不同像素派生图后，应写入 _imagegen CAS、登记 annotated 资产并自动提升父节点建边。
-		annotatedPNG := makeTinyPNGWithColor(t, color.RGBA{R: 30, G: 210, B: 120, A: 255})
-		deps.Annotate(refA, func(ref string) { derivedRef = ref })
-		if annotateSrcPath == "" || annotateSavedFn == nil {
-			t.Errorf("已授权 refA 应拉起批注编辑器")
-		} else {
-			annotateSavedFn(annotatedPNG)
-		}
-	})
-
-	if !strings.HasPrefix(derivedRef, "media://"+sessionops.ImageGenMediaSessionID+"/") {
-		t.Fatalf("批注保存应生成 _imagegen 派生引用，实际=%q", derivedRef)
-	}
-	lin, err := store.Lineage(context.Background(), "", derivedRef)
-	if err != nil {
-		t.Fatalf("查询批注派生图全局血缘失败: %v", err)
-	}
-	if lin.Root.Kind != "annotated" || lin.Root.Source != "host.annotate" || lin.Root.SessionID != "sess-a" {
-		t.Fatalf("批注派生资产元数据异常: %+v", lin.Root)
-	}
-	if len(lin.Edges) != 1 || lin.Edges[0].Relation != "annotate" || lin.Edges[0].ChildID != lin.Root.ObjectID {
-		t.Fatalf("批注血缘边应精确记录 parent -> derived (annotate)，实际=%+v", lin.Edges)
-	}
-	if len(lin.Items) != 2 {
-		t.Fatalf("私有父图经 #22 自动提升后全局血缘应含父子 2 个节点，实际=%+v", lin.Items)
-	}
 }
 
 func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
@@ -303,8 +183,9 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	pluginRT := pluginruntime.NewWithOptions(dataDir, rt.Dispatch, func(string) bool { return true })
 	t.Cleanup(func() { _ = pluginRT.Close(context.Background()) })
 
-	const extraPluginID = "plume.extra-notif"
-	for _, id := range []string{"plume.ops", "plume.subagents", extraPluginID} {
+	const opsPluginID = "com.test.ops"
+	const extraPluginID = "com.test.extra-notif"
+	for _, id := range []string{opsPluginID, extraPluginID} {
 		m := pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              id,
@@ -314,7 +195,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		}
-		if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 			Manifest:  m,
 			RunStream: serveSimplePluginStream(m.ID, m.Version, nil, nil, nil),
 		}); err != nil {
@@ -329,7 +210,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	t.Cleanup(mgr.Close)
 	extUI := newTestExtUI(t, mgr, []pluginui.ExternalSlotEntry{
 		{
-			PluginID: "plume.ops", Origin: "builtin", DisplayName: "Ops", Generation: "g1",
+			PluginID: opsPluginID, Origin: "local", DisplayName: "Ops", Generation: "g1",
 			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "ops", Title: "Ops"},
 		},
 	})
@@ -346,7 +227,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	})
 
 	railPages := extUI.RailPages(locales.Messages{})
-	if len(railPages) != 1 || railPages[0].ID != "ext:plume.ops:ops" {
+	if len(railPages) != 1 || railPages[0].ID != "ext:"+opsPluginID+":ops" {
 		t.Fatalf("期望 extUI 注册真实独立页槽位，实际=%+v", railPages)
 	}
 	opsPageID := railPages[0].ID
@@ -360,7 +241,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertNotification: %v", err)
 	}
-	pluginRT.Notifications().ReplacePluginNotifications("plume.ops", []pluginapi.NotificationSpec{{
+	pluginRT.Notifications().ReplacePluginNotifications(opsPluginID, []pluginapi.NotificationSpec{{
 		ID:             "ops-apr-1",
 		Title:          verbatimTitle,
 		Tone:           pluginapi.NotificationToneWarning,
@@ -376,26 +257,32 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
 		PluginUIMgr: func() *pluginui.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
+		NativeBuiltins: []NativeBuiltinSpec{{
+			ID:         "plume.subagents",
+			Name:       func(locales.Messages) string { return "Subagents" },
+			CanDisable: true,
+			IsEnabled:  func() bool { return true },
+		}},
 	})
 	defer h.Close()
 
 	// 1. Catalog / DetailMeta / InstalledPluginMetaMap。
 	catalog := h.PluginCatalog(locales.Messages{})
 	if len(catalog) < 3 {
-		t.Fatalf("期望目录包含 3 个插件，实际=%d", len(catalog))
+		t.Fatalf("期望目录包含 3 个条目（2 测试插件 + 1 原生模块），实际=%d", len(catalog))
 	}
-	detail, ok := h.PluginDetailMeta("plume.ops")
-	if !ok || detail.ID != "plume.ops" {
+	detail, ok := h.PluginDetailMeta(opsPluginID)
+	if !ok || detail.ID != opsPluginID {
 		t.Fatalf("PluginDetailMeta 结果异常: ok=%v detail=%+v", ok, detail)
 	}
 	metaMap := h.InstalledPluginMetaMap()
-	if _, exists := metaMap["plume.ops"]; !exists {
-		t.Fatalf("InstalledPluginMetaMap 缺少 plume.ops")
+	if _, exists := metaMap[opsPluginID]; !exists {
+		t.Fatalf("InstalledPluginMetaMap 缺少 %s", opsPluginID)
 	}
 
 	// 2. NotificationItems 聚合通用通知与审批通知：按优先级排序、普通对话页 Unread==true、点击跳转独立页，切到目标页后 Unread==false。
 	notifs := h.NotificationItems(locales.Messages{})
-	if len(notifs) != 2 || notifs[0].ID != "plume.ops:ops-apr-1" || notifs[1].ID != extraPluginID+":sched-1" {
+	if len(notifs) != 2 || notifs[0].ID != opsPluginID+":ops-apr-1" || notifs[1].ID != extraPluginID+":sched-1" {
 		t.Fatalf("NotificationItems 结果异常: %+v", notifs)
 	}
 	if !notifs[0].Unread || notifs[0].Title != verbatimTitle || notifs[0].SessionID != "sess-1" || notifs[0].Priority != 1 {
@@ -412,7 +299,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 
 	// 2b. 空 pageSlotId 保护：主窗位于普通对话视图（ActivePluginRailPage==""）不得误判为已读，且无 pageSlotId/sessionID 时点击不导航。
 	app.LeavePluginRailPage()
-	pluginRT.Notifications().ReplacePluginNotifications("plume.ops", []pluginapi.NotificationSpec{{
+	pluginRT.Notifications().ReplacePluginNotifications(opsPluginID, []pluginapi.NotificationSpec{{
 		ID:             "ops-apr-empty",
 		Title:          verbatimTitle,
 		Tone:           pluginapi.NotificationToneWarning,
@@ -429,7 +316,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	if app.MainWindow().ActivePluginRailPage != "" {
 		t.Fatalf("空 pageSlotId 点击不得误导航独立页: page=%q", app.MainWindow().ActivePluginRailPage)
 	}
-	pluginRT.Notifications().ReplacePluginNotifications("plume.ops", []pluginapi.NotificationSpec{{
+	pluginRT.Notifications().ReplacePluginNotifications(opsPluginID, []pluginapi.NotificationSpec{{
 		ID:             "ops-apr-1",
 		Title:          verbatimTitle,
 		Tone:           pluginapi.NotificationToneWarning,
@@ -445,7 +332,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	if len(startSnap.Subagents) != 1 || startSnap.Subagents[0].TaskID != "task-1" || !startSnap.Subagents[0].Running {
 		t.Fatalf("CollectStartPanePlugins 子代理列表异常: %+v", startSnap.Subagents)
 	}
-	if len(startSnap.RailPages) != 1 || startSnap.RailPages[0].ID != "ext:plume.ops:ops" {
+	if len(startSnap.RailPages) != 1 || startSnap.RailPages[0].ID != "ext:"+opsPluginID+":ops" {
 		t.Fatalf("CollectStartPanePlugins 独立页列表异常: %+v", startSnap.RailPages)
 	}
 
@@ -454,26 +341,26 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 		t.Fatal("空目录 InspectLocalPluginDir 应返回错误")
 	}
 	// 5. OnPluginUninstalled 与启停收尾。
-	h.OnPluginUninstalled("plume.ops")
-	if err := h.SetPluginEnabled("plume.ops", false); err != nil {
+	h.OnPluginUninstalled(opsPluginID)
+	if err := h.SetPluginEnabled(opsPluginID, false); err != nil {
 		t.Fatalf("SetPluginEnabled(false) 失败: %v", err)
 	}
-	if h.IsPluginEnabled("plume.ops") {
+	if h.IsPluginEnabled(opsPluginID) {
 		t.Fatal("停用后 IsPluginEnabled 应返回 false")
 	}
-	// OnPluginUninstalled 已清空 plume.ops 通知，停用后再补一条验证 SnapshotEnabled 按启用状态过滤。
-	pluginRT.Notifications().ReplacePluginNotifications("plume.ops", []pluginapi.NotificationSpec{{
+	// OnPluginUninstalled 已清空 ops 通知，停用后再补一条验证 SnapshotEnabled 按启用状态过滤。
+	pluginRT.Notifications().ReplacePluginNotifications(opsPluginID, []pluginapi.NotificationSpec{{
 		ID: "ops-after-disable", Title: "hidden", Unread: true, Priority: 1,
 	}}, false)
 	if afterDisable := h.NotificationItems(locales.Messages{}); len(afterDisable) != 1 || afterDisable[0].ID != extraPluginID+":sched-1" {
-		t.Fatalf("plume.ops 停用后应隐藏审批通知，实际=%+v", afterDisable)
+		t.Fatalf("%s 停用后应隐藏审批通知，实际=%+v", opsPluginID, afterDisable)
 	}
 	if err := h.RefreshPlugins(context.Background()); err != nil {
 		t.Fatalf("RefreshPlugins 失败: %v", err)
 	}
 	// 确认无运行时时 SetPluginEnabled 返回错误。
 	hNoRT := New(Deps{})
-	if err := hNoRT.SetPluginEnabled("plume.ops", true); err == nil {
+	if err := hNoRT.SetPluginEnabled(opsPluginID, true); err == nil {
 		t.Fatal("无运行时时 SetPluginEnabled 必须返回错误")
 	}
 }

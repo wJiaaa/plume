@@ -209,7 +209,7 @@ func TestRuntimeGestureVerifierStateSyncDecouplingAndActionRouting(t *testing.T)
 		},
 	}
 
-	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+	e2eMust(t, rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
 		Manifest: manifest,
 		RunStream: func(runCtx context.Context, r io.Reader, w io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: pid, Version: "1.0.0"})

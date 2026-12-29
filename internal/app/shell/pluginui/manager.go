@@ -4,13 +4,11 @@ package pluginui
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,9 +46,6 @@ type managerState struct {
 	slotMeta                                                                        map[string]SlotMeta
 	nativeMounts                                                                    map[string]nativeSlotMount
 	mountBackoffs                                                                   map[string]mountRetryState
-	nativeViews                                                                     map[NativeViewKey]NativeViewRenderer
-	nativeInstances                                                                 map[string]*nativeViewInstance
-	nativeClearSeq                                                                  map[string]uint64
 	revokedInstanceGens                                                             map[string]map[string]uint64
 	revokedGenSeq                                                                   uint64
 	lastPanelMounts                                                                 map[string]panelMountIdentity
@@ -58,7 +53,6 @@ type managerState struct {
 	focusedTermSurfaces                                                             map[string]int
 	surfaceOverlays                                                                 map[string]surfaceOverlayState
 	surfaceModals                                                                   map[string]surfaceModalState
-	viewCache                                                                       map[viewCacheKey]any
 	flushWaiters                                                                    map[string]chan struct{}
 	flushingPages                                                                   map[*mygo.Page]*surfaceInstance
 }
@@ -72,11 +66,10 @@ func newManagerState() *managerState {
 		settingsBgColor: strings.ToLower(theme.ColorToHex(settingsCanvasColor(initialPal))),
 		instances:       map[string]*surfaceInstance{}, boundPages: map[*mygo.Page]pageBinding{}, heights: map[string]float32{},
 		gestures: map[string]gestureRecord{}, gestureRates: map[string][]time.Time{}, slotMeta: map[string]SlotMeta{},
-		nativeMounts: map[string]nativeSlotMount{}, nativeViews: map[NativeViewKey]NativeViewRenderer{},
-		nativeInstances: map[string]*nativeViewInstance{}, nativeClearSeq: map[string]uint64{},
-		revokedInstanceGens: map[string]map[string]uint64{}, lastPanelMounts: map[string]panelMountIdentity{},
-		termRelays: map[termRelayKey]*ptyRelay{}, focusedTermSurfaces: map[string]int{}, surfaceOverlays: map[string]surfaceOverlayState{},
-		surfaceModals: map[string]surfaceModalState{}, viewCache: map[viewCacheKey]any{},
+		nativeMounts: map[string]nativeSlotMount{}, revokedInstanceGens: map[string]map[string]uint64{},
+		lastPanelMounts: map[string]panelMountIdentity{}, termRelays: map[termRelayKey]*ptyRelay{},
+		focusedTermSurfaces: map[string]int{}, surfaceOverlays: map[string]surfaceOverlayState{},
+		surfaceModals: map[string]surfaceModalState{},
 	}
 }
 
@@ -443,199 +436,50 @@ func marshalRaw(v any) (json.RawMessage, error) {
 	return json.RawMessage(raw), nil
 }
 
-// NativeSurfaceSnapshot 是活跃内置原生视图挂载实例的只读身份快照，
-// 供桌面宿主服务（如 deskweb）按插件、槽位、会话或窗口精确查找目标表面。
-type NativeSurfaceSnapshot struct {
-	PluginID           string
-	Slot               pluginapi.UISlotKind
-	SlotID             string
-	SurfaceID          string
-	InstanceGeneration string
-	SessionID          string
-	OwnerSessionID     string
-	PaneID             string
-	WindowID           string
-	MountSeq           uint64
-	TabID              int
-	MountCommitted     bool
+type instanceGenerationProvider interface {
+	InstanceGeneration(pluginID string) (string, bool)
 }
 
-// ActiveNativeSurfaces 返回指定插件当前全部活跃挂载原生视图的只读快照；pluginID 为空时返回全部活跃原生视图。
-func (m *Manager) ActiveNativeSurfaces(pluginID string) []NativeSurfaceSnapshot {
-	if m == nil || m.st == nil {
-		return nil
-	}
+type instanceGenerationStringProvider interface {
+	InstanceGeneration(pluginID string) string
+}
+
+// activePluginGeneration 在冷启动 MountUI 尚未回填实例代际时，先查询运行态当前活跃实例代际，
+// 无运行时查询能力时再回退检索同插件已提交的活跃表面代际，避免首击瞬时误拒。
+func (m *Manager) activePluginGeneration(pluginID string) string {
 	pid := strings.TrimSpace(pluginID)
+	if m == nil || pid == "" {
+		return ""
+	}
+	if m.cfg.Runtime != nil {
+		if gp, ok := m.cfg.Runtime.(instanceGenerationProvider); ok {
+			if gen, alive := gp.InstanceGeneration(pid); alive {
+				if clean := strings.TrimSpace(gen); clean != "" {
+					return clean
+				}
+			}
+		} else if sp, ok := m.cfg.Runtime.(instanceGenerationStringProvider); ok {
+			if clean := strings.TrimSpace(sp.InstanceGeneration(pid)); clean != "" {
+				return clean
+			}
+		}
+	}
+	if m.st == nil {
+		return ""
+	}
 	m.mu.RLock()
-	if m.st.closed || len(m.st.nativeInstances) == 0 {
-		m.mu.RUnlock()
-		return nil
+	defer m.mu.RUnlock()
+	if m.st.closed {
+		return ""
 	}
-	out := make([]NativeSurfaceSnapshot, 0, len(m.st.nativeInstances))
-	for _, inst := range m.st.nativeInstances {
-		if inst == nil || (pid != "" && inst.pluginID != pid) {
-			continue
-		}
-		out = append(out, NativeSurfaceSnapshot{
-			PluginID:           inst.pluginID,
-			Slot:               inst.slot,
-			SlotID:             inst.slotID,
-			SurfaceID:          inst.surfaceID,
-			InstanceGeneration: inst.instanceGeneration,
-			SessionID:          inst.sessionID,
-			OwnerSessionID:     inst.ownerSessionID,
-			PaneID:             inst.paneID,
-			WindowID:           inst.windowID,
-			MountSeq:           inst.mountSeq,
-			TabID:              inst.tabID,
-			MountCommitted:     inst.mountCommitted,
-		})
-	}
-	m.mu.RUnlock()
-	slices.SortFunc(out, func(a, b NativeSurfaceSnapshot) int {
-		return cmp.Or(
-			cmp.Compare(a.PluginID, b.PluginID),
-			cmp.Compare(a.SurfaceID, b.SurfaceID),
-			cmp.Compare(a.MountSeq, b.MountSeq),
-		)
-	})
-	return out
-}
-
-// DispatchNativeViewEvent 按 (pluginID, instanceGeneration, SurfaceID, MountSeq, Revision) 精确核验并投递插件原生视图事件；
-// 挂载尚在途时按 (instanceGeneration, mountSeq) 有界暂存并在提交成功后按序交付，严禁空 SurfaceID 广播或错代串投。
-func (m *Manager) DispatchNativeViewEvent(pluginID, instanceGeneration string, body pluginapi.UIPublishBody) bool {
-	pluginID = strings.TrimSpace(pluginID)
-	instanceGeneration = strings.TrimSpace(instanceGeneration)
-	surfaceID := strings.TrimSpace(body.SurfaceID)
-	topic := strings.TrimSpace(body.Event)
-	if m == nil || m.st == nil || pluginID == "" || instanceGeneration == "" || surfaceID == "" || body.MountSeq == 0 {
-		return false
-	}
-	raw, ok := encodeNativeEventPayload(body.Payload)
-	if !ok {
-		return false
-	}
-
-	var toWake []*nativeEventSubscriber
-	accepted := false
-	m.mu.Lock()
-	if !m.st.closed {
-		if inst := m.st.nativeInstances[surfaceID]; inst != nil && inst.pluginID == pluginID && body.MountSeq == inst.mountSeq {
-			if !inst.mountCommitted {
-				inst.pendingEvents = appendBoundedPending(inst.pendingEvents, pendingNativeEvent{
-					instanceGeneration: instanceGeneration,
-					mountSeq:           body.MountSeq,
-					revision:           body.Revision,
-					topic:              topic,
-					raw:                raw,
-				})
-				accepted = true
-			} else if inst.instanceGeneration != "" && inst.instanceGeneration == instanceGeneration {
-				staleRev := false
-				if body.Revision > 0 {
-					if inst.pluginTopicRev == nil {
-						inst.pluginTopicRev = map[string]uint64{}
-					}
-					if body.Revision <= inst.pluginTopicRev[topic] {
-						staleRev = true
-					} else {
-						inst.pluginTopicRev[topic] = body.Revision
-					}
-				}
-				if !staleRev {
-					toWake = enqueueNativeEventsLocked(inst, nativeEventItem{topic: topic, raw: raw})
-					accepted = true
-				}
+	var bestGen string
+	var bestSeq uint64
+	for _, other := range m.st.instances {
+		if other != nil && other.desc.PluginID == pid && other.instanceGeneration != "" {
+			if bestGen == "" || other.mountSeq > bestSeq {
+				bestGen, bestSeq = other.instanceGeneration, other.mountSeq
 			}
 		}
 	}
-	m.mu.Unlock()
-	m.wakeNativeSubscribers(toWake)
-	return accepted
-}
-
-// DispatchHostNativeViewEvent 供受信任桌面宿主服务（如 deskweb）按精确 (surfaceID, slotID)
-// 投递定向刷新通知；宿主版本计数独立于插件发布，且表面未挂载时绝不缓存待执行指令。
-func (m *Manager) DispatchHostNativeViewEvent(surfaceID, slotID, event string, payload json.RawMessage) bool {
-	surfaceID = strings.TrimSpace(surfaceID)
-	slotID = strings.TrimSpace(slotID)
-	event = strings.TrimSpace(event)
-	if m == nil || m.st == nil || surfaceID == "" || event == "" {
-		return false
-	}
-	raw, ok := encodeNativeEventPayload(payload)
-	if !ok {
-		return false
-	}
-
-	var toWake []*nativeEventSubscriber
-	accepted := false
-	m.mu.Lock()
-	if !m.st.closed {
-		if inst := m.st.nativeInstances[surfaceID]; inst != nil && (slotID == "" || inst.slotID == slotID) {
-			if inst.hostTopicRev == nil {
-				inst.hostTopicRev = map[string]uint64{}
-			}
-			rev := inst.hostTopicRev[event] + 1
-			inst.hostTopicRev[event] = rev
-			if !inst.mountCommitted {
-				inst.pendingEvents = appendBoundedPending(inst.pendingEvents, pendingNativeEvent{
-					mountSeq:    inst.mountSeq,
-					revision:    rev,
-					topic:       event,
-					raw:         raw,
-					trustedHost: true,
-				})
-			} else {
-				toWake = enqueueNativeEventsLocked(inst, nativeEventItem{topic: event, raw: raw})
-			}
-			accepted = true
-		}
-	}
-	m.mu.Unlock()
-	m.wakeNativeSubscribers(toWake)
-	return accepted
-}
-
-func detachNativeViewLocked(st *managerState, surfaceID string, inst *nativeViewInstance, slotMetaVer *atomic.Uint64, clearSlotMeta bool) {
-	closeNativeSubscribersLocked(inst)
-	inst.pendingEvents = nil
-	inst.readyEvents = nil
-	delete(st.nativeInstances, surfaceID)
-	clearSurfaceGesturesLocked(st, surfaceID)
-	clearSurfaceOverlaysLocked(st, surfaceID)
-	if clearSlotMeta && clearSurfaceSlotMetaLocked(st, surfaceID) {
-		slotMetaVer.Add(1)
-	}
-}
-
-// ReleaseNativeViewMount 递减指定 (surfaceID, mountSeq) 原生视图的 UI 作用域引用计数；
-// 当父级 DynamicOn 先建新域再清旧域复用同一实例时仅减计数保持存活，仅在引用归零时拆除实例并发送 UnmountUI。
-// 普通切标签卸载不清理 SlotMeta，以保留后台侧聊/预览/浏览器的动态标题与未读圆点。
-func (m *Manager) ReleaseNativeViewMount(surfaceID string, mountSeq uint64, reason string) bool {
-	surfaceID = strings.TrimSpace(surfaceID)
-	if m == nil || m.st == nil || surfaceID == "" || mountSeq == 0 {
-		return false
-	}
-	var removed *nativeViewInstance
-	var matched bool
-	m.mu.Lock()
-	if inst := m.st.nativeInstances[surfaceID]; inst != nil && inst.mountSeq == mountSeq {
-		matched = true
-		if inst.uiRefs > 1 {
-			inst.uiRefs--
-		} else {
-			inst.uiRefs = 0
-			removed = inst
-			detachNativeViewLocked(m.st, surfaceID, inst, &m.slotMetaVer, false)
-		}
-	}
-	m.mu.Unlock()
-	if removed == nil {
-		return matched
-	}
-	m.teardownNativeViewInstance(removed, firstNonEmptyStr(reason, "unmounted"))
-	m.invalidate()
-	return true
+	return bestGen
 }

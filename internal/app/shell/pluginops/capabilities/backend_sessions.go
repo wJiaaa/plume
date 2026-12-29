@@ -120,30 +120,77 @@ func (b *Backend) ReportSession(ctx context.Context, sid string) (any, error) {
 // maxStopErrorBytes 是会话汇报里错误原文的长度上限。
 const maxStopErrorBytes = 600
 
-// ListModels 返回纯后端模式下 ProviderRegistry 中全部已启用供应商的模型只读摘要列表。
+// ListModels 返回纯后端模式下 ProviderRegistry 中全部已启用供应商的对话模型只读摘要列表（严格排除纯生图模型）。
 func (b *Backend) ListModels(_ context.Context) (any, error) {
+	return b.listProviderModels(false), nil
+}
+
+// ListImageModels 返回纯后端模式下 ProviderRegistry 中全部已启用供应商的只读脱敏生图模型列表。
+func (b *Backend) ListImageModels(_ context.Context) (any, error) {
+	return b.listProviderModels(true), nil
+}
+
+func (b *Backend) listProviderModels(wantImage bool) []map[string]any {
 	out := make([]map[string]any, 0)
-	if b != nil && b.provReg != nil {
-		for _, p := range b.provReg.Providers() {
-			if !p.Enabled {
+	if b == nil || b.provReg == nil {
+		return out
+	}
+	for _, p := range b.provReg.Providers() {
+		if !p.Enabled {
+			continue
+		}
+		for _, m := range p.Models {
+			if llm.IsImageModel(m) != wantImage {
 				continue
 			}
-			for _, m := range p.Models {
-				out = append(out, map[string]any{
-					"id":               p.ID + "/" + m.ModelID,
-					"providerId":       p.ID,
-					"modelId":          m.ModelID,
-					"name":             cmp.Or(m.Name, m.ModelID),
-					"provider":         cmp.Or(p.Name, p.ID),
-					"contextTokens":    m.ContextWindow,
-					"supportsThinking": m.SupportsThinking,
-					"supportsImages":   m.SupportsImages,
-					"supportsTools":    m.SupportsTools,
-				})
+			item := map[string]any{
+				"id":               p.ID + "/" + m.ModelID,
+				"providerId":       p.ID,
+				"modelId":          m.ModelID,
+				"name":             cmp.Or(m.Name, m.ModelID),
+				"provider":         cmp.Or(p.Name, p.ID),
+				"contextTokens":    m.ContextWindow,
+				"supportsThinking": m.SupportsThinking,
+				"supportsImages":   m.SupportsImages,
+				"supportsTools":    m.SupportsTools,
+			}
+			if wantImage {
+				item["imageOutput"] = true
+			}
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// DefaultImageModel 返回纯后端模式下当前生效的默认生图模型 ID（全局默认 > 首个已启用生图模型）。
+func (b *Backend) DefaultImageModel(_ context.Context) (string, error) {
+	if b == nil || b.provReg == nil {
+		return "", nil
+	}
+	var configured string
+	if b.rt != nil {
+		configured = strings.TrimSpace(b.rt.Config().ImageModel())
+	}
+	firstID := ""
+	for _, p := range b.provReg.Providers() {
+		if !p.Enabled {
+			continue
+		}
+		for _, m := range p.Models {
+			if !llm.IsImageModel(m) {
+				continue
+			}
+			fullID := p.ID + "/" + m.ModelID
+			if firstID == "" {
+				firstID = fullID
+			}
+			if configured != "" && fullID == configured {
+				return fullID, nil
 			}
 		}
 	}
-	return out, nil
+	return firstID, nil
 }
 
 // SteerSession 在独立纯后端模式下无桌面会话控制器，固定返回 ErrUIControllerUnavailable。

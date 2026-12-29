@@ -55,10 +55,11 @@ type Backend struct {
 }
 
 var (
-	_ capext.SessionOps = (*Backend)(nil)
-	_ capext.PeerOps    = (*Backend)(nil)
-	_ capext.ModelOps   = (*Backend)(nil)
-	_ capext.ChangesOps = (*Backend)(nil)
+	_ capext.SessionOps           = (*Backend)(nil)
+	_ capext.PeerOps              = (*Backend)(nil)
+	_ capext.ModelOps             = (*Backend)(nil)
+	_ capext.ImageModelCatalogOps = (*Backend)(nil)
+	_ capext.ChangesOps           = (*Backend)(nil)
 )
 
 // NewBackend 构造零窗口、零 *state.App 依赖的纯后端插件能力宿主。
@@ -87,16 +88,17 @@ func (b *Backend) BuildCapextDeps() capext.Deps {
 		return capext.Deps{}
 	}
 	deps := capext.Deps{
-		Store:            b.store,
-		DataDir:          b.dataDir,
-		SessionOps:       b,
-		PeerOps:          b,
-		ListTools:        b.listTools,
-		ModelOps:         b,
-		MediaOps:         sessionops.PluginMediaStore{DataDir: b.dataDir, Store: b.store},
-		GitOps:           GitOps{},
-		ChangesOps:       b,
-		GlobalPermission: b.GlobalPermission,
+		Store:                b.store,
+		DataDir:              b.dataDir,
+		SessionOps:           b,
+		PeerOps:              b,
+		ListTools:            b.listTools,
+		ModelOps:             b,
+		ImageModelCatalogOps: b,
+		MediaOps:             sessionops.PluginMediaStore{DataDir: b.dataDir, Store: b.store},
+		GitOps:               GitOps{},
+		ChangesOps:           b,
+		GlobalPermission:     b.GlobalPermission,
 		AuditLog: func(entry capimpl.AuditEntry) {
 			log.Printf("plume: capext %s", capimpl.FormatAuditEntry(entry))
 		},

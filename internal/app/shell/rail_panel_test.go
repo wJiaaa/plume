@@ -17,11 +17,9 @@ import (
 
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
 const (
@@ -40,12 +38,15 @@ func samePath(a, b string) bool {
 	return ra == rb
 }
 
-// openTestRailPageForPanelTest 挂上内置插件并注册通用可路由独立页测试插件，返回就绪后的测试壳。
+// openTestRailPageForPanelTest 装配外部 TSX 可路由独立页测试插件，返回就绪后的测试壳。
 func openTestRailPageForPanelTest(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
-	pluginRT := attachContractPluginsForCollabE2E(t, h)
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+	pluginRT, rtWrap := attachTSXTestRuntimeForHarness(t, h)
+	assets := rtWrap.stageFiles(t, testRailPluginID, "g1", map[string]string{
+		"Main.tsx": `import { Text } from "mygo/ui"; export default function M() { return <Text>rail-panel-test-page</Text> }`,
+	})
+	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              testRailPluginID,
@@ -60,8 +61,11 @@ func openTestRailPageForPanelTest(t *testing.T) *harness {
 				ID:                       testRailPageSlotID,
 				Title:                    "协作测试页",
 				Icon:                     "orbit",
+				Presentation:             pluginapi.PresentationTSX,
+				Entry:                    "ui/Main.tsx",
 				HandlesOwnedSessionLinks: true,
 			}},
+			UIAssets: assets,
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: testRailPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
@@ -70,12 +74,6 @@ func openTestRailPageForPanelTest(t *testing.T) *harness {
 		},
 	}); err != nil {
 		t.Fatalf("注册测试独立页插件失败: %v", err)
-	}
-	if err := h.app.pluginUIMgr.RegisterNativeView(
-		pluginui.NativeViewKey{PluginID: testRailPluginID, Slot: pluginapi.UISlotPage, SlotID: testRailPageSlotID},
-		func(pluginsurface.View) { ui.Text("rail-panel-test-page") },
-	); err != nil {
-		t.Fatalf("注册测试独立页原生视图失败: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("刷新插件目录失败: %v", err)

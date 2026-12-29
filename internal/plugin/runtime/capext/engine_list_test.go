@@ -358,6 +358,18 @@ type stubDefaultModelOps struct{ def string }
 func (s stubDefaultModelOps) GetDefaultModel(_ context.Context) (string, error) { return s.def, nil }
 func (s stubDefaultModelOps) SetDefaultModel(_ context.Context, _ string) error { return nil }
 
+type stubImageModelCatalogOps struct {
+	models any
+	def    string
+}
+
+func (s stubImageModelCatalogOps) ListImageModels(_ context.Context) (any, error) {
+	return s.models, nil
+}
+func (s stubImageModelCatalogOps) DefaultImageModel(_ context.Context) (string, error) {
+	return s.def, nil
+}
+
 func TestReadOnlyContextQueriesAuthAndStrictRedaction(t *testing.T) {
 	ops := &redactionSessionOpsStub{
 		projects: []map[string]any{
@@ -375,14 +387,37 @@ func TestReadOnlyContextQueriesAuthAndStrictRedaction(t *testing.T) {
 				"apiKey": "sk-live-secret-key", "baseURL": "https://private.internal/v1",
 				"headers": map[string]string{"Authorization": "Bearer secret-header"},
 			},
+			{
+				// 纯生图模型即便被意外混入对话列表源，handleModelsList 也必须过滤，绝不污染 Models。
+				"id": "openai/gpt-image-1", "providerId": "openai", "modelId": "gpt-image-1",
+				"name": "GPT Image 1", "provider": "OpenAI", "imageOutput": true,
+				"apiKey": "sk-img-secret-key", "baseURL": "https://img.private.internal/v1",
+			},
+		},
+	}
+
+	imgOps := stubImageModelCatalogOps{
+		def: "google/imagen-4",
+		models: []map[string]any{
+			{
+				"id": "openai/gpt-image-1", "providerId": "openai", "modelId": "gpt-image-1",
+				"name": "GPT Image 1", "provider": "OpenAI",
+				"apiKey": "sk-img-secret-key", "baseURL": "https://img.private.internal/v1",
+			},
+			{
+				"id": "google/imagen-4", "providerId": "google", "modelId": "imagen-4",
+				"name": "Imagen 4 Bearer sk-ant-api03-imgleak999999", "provider": "Google",
+				"headers": map[string]string{"X-Api-Key": "img-secret-header"},
+			},
 		},
 	}
 
 	r := capimpl.New(capimpl.Config{})
 	RegisterAll(r, Deps{
-		SessionOps:       ops,
-		DefaultModelOps:  stubDefaultModelOps{def: "openai/gpt-5"},
-		GlobalPermission: func(_ context.Context) (string, error) { return "auto", nil },
+		SessionOps:           ops,
+		DefaultModelOps:      stubDefaultModelOps{def: "openai/gpt-5"},
+		ImageModelCatalogOps: imgOps,
+		GlobalPermission:     func(_ context.Context) (string, error) { return "auto", nil },
 	})
 	gate := capgate.NewGate(r, capgate.QuotaConfig{})
 	ctx := context.Background()
@@ -429,15 +464,20 @@ func TestReadOnlyContextQueriesAuthAndStrictRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("models.list failed: %v", err)
 	}
-	for _, secret := range []string{"sk-live-secret-key", "sk-ant-api03-leak1234567890", "private.internal", "secret-header"} {
+	for _, secret := range []string{"sk-live-secret-key", "sk-ant-api03-leak1234567890", "private.internal", "secret-header", "sk-img-secret-key", "sk-ant-api03-imgleak999999", "img-secret-header"} {
 		if strings.Contains(string(modelRaw), secret) {
 			t.Fatalf("models.list leaked sensitive value %q: %s", secret, string(modelRaw))
 		}
 	}
 	var modelResp pluginapi.ModelsListResponse
-	if err := json.Unmarshal(modelRaw, &modelResp); err != nil || modelResp.Total != 1 || modelResp.DefaultModel != "openai/gpt-5" ||
-		!modelResp.Models[0].ExternalEngine || modelResp.Models[0].HarnessID != "eng-codex" {
-		t.Fatalf("unexpected models.list resp: %s err=%v", string(modelRaw), err)
+	if err := json.Unmarshal(modelRaw, &modelResp); err != nil || modelResp.Total != 1 || len(modelResp.Models) != 1 || modelResp.DefaultModel != "openai/gpt-5" ||
+		!modelResp.Models[0].ExternalEngine || modelResp.Models[0].HarnessID != "eng-codex" || modelResp.Models[0].ImageOutput {
+		t.Fatalf("unexpected chat models in models.list resp: %s err=%v", string(modelRaw), err)
+	}
+	if modelResp.DefaultImageModel != "google/imagen-4" || len(modelResp.ImageModels) != 2 ||
+		!modelResp.ImageModels[0].ImageOutput || !modelResp.ImageModels[1].ImageOutput ||
+		modelResp.ImageModels[0].ID != "openai/gpt-image-1" || modelResp.ImageModels[1].ID != "google/imagen-4" {
+		t.Fatalf("unexpected imageModels in models.list resp: %s", string(modelRaw))
 	}
 
 	permRaw, err := gate.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapPermissionsRead, Action: "get"})

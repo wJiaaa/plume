@@ -12,8 +12,8 @@ import (
 	pluginhost "plume/internal/plugin/host"
 )
 
-func makeStartupProviderSpec(id string, onStart func()) BuiltinContractSpec {
-	return BuiltinContractSpec{
+func makeStartupProviderSpec(id string, onStart func()) TestInProcessPluginSpec {
+	return TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              id,
@@ -59,7 +59,7 @@ func TestStartAsyncOnStartupProviderPluginNoSelfDeadlock(t *testing.T) {
 	provReg := providers.NewRegistry(nil)
 	rt.BindProviderRegistry(provReg)
 
-	const pluginID = "plume.startup-provider"
+	const pluginID = "com.test.startup-provider"
 	spec := makeStartupProviderSpec(pluginID, nil)
 	// 先压制目录通知仅登记到宿主，模拟 StartAsync 首次 Refresh 发现 onStartup + providers:true 插件的冷启动窗口。
 	if err := rt.withHostCatalogSuppressed(true, func() error {
@@ -111,7 +111,7 @@ func TestStartAutoPluginsDriftCallbackNoSelfDeadlock(t *testing.T) {
 	provReg := providers.NewRegistry(nil)
 	rt.BindProviderRegistry(provReg)
 
-	const pluginID = "plume.drift-startup-provider"
+	const pluginID = "com.test.drift-startup-provider"
 	spec := makeStartupProviderSpec(pluginID, nil)
 	if err := rt.withHostCatalogSuppressed(true, func() error {
 		return rt.Host().RegisterInProcessPlugin(pluginhost.InProcessPluginSpec(spec))

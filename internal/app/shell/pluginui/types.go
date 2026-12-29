@@ -78,11 +78,13 @@ type ManagerConfig struct {
 
 // tsxManagerHooks 聚合外部 TSX 宿主向 Manager 注册的无锁只读与分发回调（原子替换，零互斥锁）。
 type tsxManagerHooks struct {
-	publish      func(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool
-	unmountCard  func(surfaceID, reason string)
-	identity     func(surfaceID string) (pluginID, instanceGen string, mountSeq uint64, slotKind pluginapi.UISlotKind, ok bool)
-	waitIdentity func(ctx context.Context, pluginID, surfaceID string) (instanceGen string, mountSeq uint64, ok bool, err error)
-	windowOwner  func(surfaceID string) (windowID string, popout, ok bool)
+	publish           func(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool
+	unmountCard       func(surfaceID, reason string)
+	identity          func(surfaceID string) (pluginID, instanceGen string, mountSeq uint64, slotKind pluginapi.UISlotKind, ok bool)
+	waitIdentity      func(ctx context.Context, pluginID, surfaceID string) (instanceGen string, mountSeq uint64, ok bool, err error)
+	windowOwner       func(surfaceID string) (windowID string, popout, ok bool)
+	dispatchHostEvent func(slot pluginapi.UISlotKind, pluginID, sessionID, event string, payload json.RawMessage) int
+	updateToolCard    func(surfaceID string, raw json.RawMessage) (handled, pushed bool)
 }
 
 // BridgeRequest 描述隔离页面经 window.plume 向 /__plume_bridge 提交的结构化桥接请求。
