@@ -1,6 +1,6 @@
 // Package collabbridge 封装主壳层原生协作模块（sessions/spawnsession/sidechat/subagents）的运行期宿主 Bridge，
-// 统一管理模块装配、工具注册/过滤、热启停、提及聚合器、侧聊子窗格与生命周期同步（零互斥锁）。
-// bridge.go 定义精简 Deps、Bridge 结构体、模块装配与启停、生命周期钩子及只读访问器。
+// 统一管理常驻核心模块装配、工具注册/过滤、提及聚合器、侧聊子窗格与生命周期同步（零互斥锁）。
+// bridge.go 定义精简 Deps、Bridge 结构体、模块装配、生命周期钩子及只读访问器。
 package collabbridge
 
 import (
@@ -35,7 +35,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/llm"
@@ -60,7 +59,6 @@ type Deps struct {
 	SubagentsHost    *panelsubagents.Host
 	TranscriptHost   *chattranscript.Host
 	SidebarSessions  *sidebarsess.Host
-	PopoutTabRefs    func() []statewf.PanelTabRef
 	OpenSplitSession func(sessionID string) bool
 	LifeCtx          func() context.Context
 	ExternalMentions func(req stateplugins.MentionQuery, m locales.Messages) []stateplugins.MentionItem
@@ -173,16 +171,6 @@ func (b *Bridge) MentionAgg() *mentions.Aggregator {
 	return b.mentionAgg
 }
 
-// IsNativeSubagentKernelTool 报告工具名是否属于内核级子智能体原语。
-func IsNativeSubagentKernelTool(toolName string) bool {
-	switch strings.TrimSpace(toolName) {
-	case "task", "stop_subagent", "yield":
-		return true
-	default:
-		return false
-	}
-}
-
 func (b *Bridge) initModules() {
 	if b == nil || b.Service == nil || b.deps.App == nil || b.deps.App.RT == nil {
 		return
@@ -193,12 +181,10 @@ func (b *Bridge) initModules() {
 	var offersPending, offersSeq atomic.Uint64
 	b.spawnOfferCoord = spawncards.NewOfferCoordinator()
 	b.sessions = collabsessions.New(svc, collabsessions.Options{
-		Enabled: func() bool { return b.IsModuleEnabled(collabsessions.ModuleID) },
-		Locale:  locales.ActiveLocale,
+		Locale: locales.ActiveLocale,
 	})
 	b.spawn = collabspawnsession.New(svc, collabspawnsession.Options{
-		Store:   func() *session.Store { return app.RT.Data.Store },
-		Enabled: func() bool { return b.IsModuleEnabled(collabspawnsession.ModuleID) },
+		Store: func() *session.Store { return app.RT.Data.Store },
 		OffersEnabled: func() bool {
 			if tok := offersPending.Load(); tok != 0 {
 				return tok&1 == 1
@@ -248,7 +234,6 @@ func (b *Bridge) initModules() {
 		Turns:        b.deps.Turns,
 		App:          app,
 		Runtime:      app.RT,
-		IsEnabled:    func() bool { return b.IsModuleEnabled(collabsidechat.ModuleID) },
 		DefaultModel: func() string { return app.RT.Config().SideChatDefaultModel() },
 		IsSideVisible: func(_, sideID string) bool {
 			return b.isSideChatChildVisible(sideID)
@@ -277,12 +262,7 @@ func (b *Bridge) initModules() {
 		},
 	})
 	cfg := app.RT.Config()
-	for _, id := range []string{collabsessions.ModuleID, collabspawnsession.ModuleID, collabsidechat.ModuleID, subagent.ModuleID} {
-		if !cfg.IsPluginEnabled(id, true) {
-			b.MarkModuleDisabled(id)
-		}
-	}
-	app.Settings.SetSideChatSettings(cfg.SideChatDefaultModel(), cfg.IsPluginEnabled(collabsidechat.ModuleID, true))
+	app.Settings.SetSideChatModel(cfg.SideChatDefaultModel())
 	b.mentionAgg = mentions.NewAggregator(mentions.Config{
 		BaseCtx:  b.lifeCtx,
 		Spawn:    app.RT.Spawn,
@@ -293,7 +273,7 @@ func (b *Bridge) initModules() {
 			}
 		},
 		NativeRoles: func(cwd string) []subagent.RoleSpec {
-			if !b.IsModuleEnabled(subagent.ModuleID) || b.subagents == nil {
+			if b.subagents == nil {
 				return nil
 			}
 			return b.subagents.Roles().EnabledRoles(cwd)
@@ -302,7 +282,7 @@ func (b *Bridge) initModules() {
 	})
 }
 
-// RegisterModules 向 Agent 工具注册表登记全部原生协作工具与钩子。
+// RegisterModules 向 Agent 工具注册表永久登记全部常驻原生协作工具与钩子。
 func (b *Bridge) RegisterModules(reg *agent.Registry) {
 	if b == nil || reg == nil {
 		return
@@ -317,115 +297,30 @@ func (b *Bridge) RegisterModules(reg *agent.Registry) {
 		b.sideChat.Register(reg)
 	}
 	if b.subagents != nil {
-		for _, t := range b.subagents.Tools() {
-			reg.RegisterPluginTool(subagent.ModuleID, t)
-		}
-		reg.RegisterPluginHook(subagent.ModuleID, b.subagents.AgentHook())
+		b.subagents.Register(reg)
 	}
 }
 
-// ToolFilter 组合 4 个原生协作模块的会话级工具过滤器。
+// ToolFilter 返回常驻原生协作模块的会话级工具作用域过滤器（限定侧聊工具仅在侧聊子会话内可见）。
 func (b *Bridge) ToolFilter(store *session.Store) func(sessionID string, tool agent.Tool) bool {
 	if b == nil {
 		return func(string, agent.Tool) bool { return true }
 	}
-	sessionsFilter := b.sessions.ToolFilter()
-	spawnFilter := b.spawn.ToolFilter()
-	sideChatFilter := collabsidechat.ToolFilter(store)
-	return func(sessionID string, tool agent.Tool) bool {
-		if !sessionsFilter(sessionID, tool) || !spawnFilter(sessionID, tool) || !sideChatFilter(sessionID, tool) {
-			return false
-		}
-		if tool != nil && collabsidechat.IsTool(tool.Definition().Name) && !b.IsModuleEnabled(collabsidechat.ModuleID) {
-			return false
-		}
-		if tool != nil && IsNativeSubagentKernelTool(tool.Definition().Name) && !b.IsModuleEnabled(subagent.ModuleID) {
-			return false
-		}
-		return true
-	}
+	return collabsidechat.ToolFilter(store)
 }
 
-// IsModuleEnabled 报告指定原生协作模块当前是否处于启用态。
-func (b *Bridge) IsModuleEnabled(id string) bool {
-	if b == nil || b.deps.App == nil {
-		return false
-	}
-	if b.Service != nil && b.Service.IsModuleDisabled(id) {
-		return false
-	}
-	if b.deps.App.RT == nil {
-		return true
-	}
-	return b.deps.App.RT.Config().IsPluginEnabled(id, true)
-}
-
-// SetModuleEnabled 热切换指定原生协作模块的启停态并同步面板、目录与提及缓存。
-func (b *Bridge) SetModuleEnabled(id string, enabled bool) error {
-	app := b.deps.App
-	app.Prefs.SetPluginEnabled(id, enabled)
-	app.SavePreferences()
-	if enabled {
-		if b.Service != nil {
-			b.Service.EnableModule(id)
-		}
-		if id == subagent.ModuleID && b.subagents != nil {
-			b.subagents.Enable()
-		}
-	} else if b.Service != nil {
-		token := b.Service.MarkModuleDisabledToken(id)
-		b.CloseSubsessionPanelsOnUI(id)
-		app.RT.Spawn(func() {
-			ctx, cancel := context.WithTimeout(b.Service.WithDisableToken(b.lifeCtx(), token), 10*time.Second)
-			defer cancel()
-			switch id {
-			case collabspawnsession.ModuleID:
-				if b.spawn != nil && b.Service.MatchesDisableToken(ctx, id) {
-					b.spawn.HotDisable(ctx)
-				}
-				b.Service.HotDisableModule(ctx, id)
-			case subagent.ModuleID:
-				if b.subagents != nil {
-					b.subagents.HotDisable(ctx)
-				} else {
-					b.Service.HotDisableModule(ctx, id)
-				}
-			default:
-				b.Service.HotDisableModule(ctx, id)
-			}
-		})
-	}
-	if id == collabsidechat.ModuleID {
-		app.Settings.SetSideChatSettings(app.RT.Config().SideChatDefaultModel(), enabled)
-	}
-	if b.mentionAgg != nil {
-		b.mentionAgg.Invalidate()
-	}
-	if fc := b.frameCtrl(); fc != nil {
-		fc.ReconcileCatalog()
-	}
-	app.PluginsSignals().BumpCatalog()
-	app.PluginsSignals().BumpLightSlots()
-	app.PanelSignals().BumpFrame()
-	app.SidebarSignals().BumpSessions()
-	return nil
-}
-
-// BuiltinSpecs 返回 4 个原生协作模块在「设置 › 插件 › 内置」中的统一目录条目。
+// BuiltinSpecs 返回 4 个常驻核心协作模块在「设置 › 插件 › 内置」中的统一目录条目（仅展示与配置，不可停用）。
 func (b *Bridge) BuiltinSpecs() []actions.NativeBuiltinSpec {
 	makeSpec := func(id string, name, desc func(locales.Messages) string, icon *ui.SVG) actions.NativeBuiltinSpec {
-		modID := id
 		return actions.NativeBuiltinSpec{
-			ID:          modID,
+			ID:          id,
 			Name:        name,
 			Description: desc,
 			Version:     "1.0.0",
 			Category:    stateplugins.CategoryCollaboration,
 			Icon:        icon,
-			CanDisable:  true,
+			CanDisable:  false,
 			HasSettings: true,
-			IsEnabled:   func() bool { return b.IsModuleEnabled(modID) },
-			SetEnabled:  func(on bool) error { return b.SetModuleEnabled(modID, on) },
 		}
 	}
 	return []actions.NativeBuiltinSpec{

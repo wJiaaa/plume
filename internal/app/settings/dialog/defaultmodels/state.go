@@ -62,13 +62,6 @@ func memoryAutoEnabledOf(host Host) bool {
 	return false
 }
 
-func sideChatEnabledOf(host Host) bool {
-	if host.SideChatEnabled != nil {
-		return host.SideChatEnabled()
-	}
-	return false
-}
-
 func reducedOf(host Host, r ui.Reader[theme.Palette]) func() bool {
 	themeReduced := theme.ReducedOf(r)
 	return func() bool {

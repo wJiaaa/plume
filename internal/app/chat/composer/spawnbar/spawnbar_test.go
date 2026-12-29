@@ -97,18 +97,18 @@ func TestSpawnBarEmptyAndSessionIsolation(t *testing.T) {
 	}
 	assertCleanReactive(t, ttIso)
 
-	// 4. 模块热停用或子会话模式下隐藏。
+	// 4. 子会话模式下隐藏。
 	ttDis := ui.NewTester(func() {
 		theme.Bind(palSig)
 		Build(Spec{
-			ComposerAboveReq: stateplugins.ComposerAboveReq{SessionID: "sess-a"},
+			ComposerAboveReq: stateplugins.ComposerAboveReq{SessionID: "sess-a", IsChild: true},
 			InitialOffer:     &selfOffer,
-		}, Host{Enabled: func() bool { return false }, BuildOfferCard: stubCard})
+		}, Host{BuildOfferCard: stubCard})
 	}, 640, 200)
 	ttDis.SetLocale("en")
 	ttDis.Frame()
 	if ttDis.HasText("CARD:No delegate offer") {
-		t.Fatal("disabled module must hide spawnbar")
+		t.Fatal("child session must hide spawnbar")
 	}
 	assertCleanReactive(t, ttDis)
 }

@@ -167,7 +167,7 @@ func TestSideChatRegisterAndToolVisibility(t *testing.T) {
 	side := h.createChild(t, parent.ID, ModuleID, "Side 1")
 	otherChild := h.createChild(t, parent.ID, "plume.subagents", "Sub 1")
 
-	unreg := h.mod.Register(h.reg)
+	h.mod.Register(h.reg)
 	if _, ok := h.svc.RolePolicies().LookupDeclaredRole(ModuleID, ModuleID); !ok {
 		t.Fatalf("expected native declared role %q registered", ModuleID)
 	}
@@ -190,11 +190,6 @@ func TestSideChatRegisterAndToolVisibility(t *testing.T) {
 	denied := readTool.Execute(context.Background(), &agent.ToolContext{SessionID: parent.ID}, json.RawMessage(`{}`))
 	if !denied.IsError || !strings.Contains(denied.Content, "side-chat child sessions") {
 		t.Fatalf("expected error executing sidechat tool in parent session, got: %+v", denied)
-	}
-
-	unreg()
-	if _, ok := h.svc.RolePolicies().LookupDeclaredRole(ModuleID, ModuleID); ok {
-		t.Fatalf("expected native declared role cleared after unregister")
 	}
 }
 
@@ -579,10 +574,5 @@ func TestSideChatSessionLifecycleAndTransfer(t *testing.T) {
 	}
 	if _, err := h.store.Get(ctx, created.ID); !errors.Is(err, session.ErrSessionNotFound) {
 		t.Fatalf("expected deleted sidechat gone from store, got err=%v", err)
-	}
-
-	h.svc.MarkModuleDisabled(ModuleID)
-	if _, err := h.mod.CreateSideChatSession(ctx, parent.ID, ""); !errors.Is(err, collab.ErrPermissionDenied) {
-		t.Fatalf("expected ErrPermissionDenied when module disabled, got %v", err)
 	}
 }

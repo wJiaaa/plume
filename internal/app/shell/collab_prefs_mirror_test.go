@@ -3,17 +3,13 @@
 package shell
 
 import (
-	"context"
 	"slices"
 	"sync"
 	"testing"
 
 	setworktree "plume/internal/app/settings/dialog/worktree"
-	collabsessions "plume/internal/app/shell/turnctl/collab/sessions"
 	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
-	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
 	"plume/internal/app/state"
-	"plume/internal/core/agent/delivery/subagent"
 )
 
 func TestCollabRuntimeConfigConcurrentBackgroundReadsAndPostUI(t *testing.T) {
@@ -23,7 +19,7 @@ func TestCollabRuntimeConfigConcurrentBackgroundReadsAndPostUI(t *testing.T) {
 	var wg sync.WaitGroup
 	stopCh := make(chan struct{})
 
-	// 后台持续并发读取模块开关、开新会话偏好与工作树可用态，并在有限次数内从后台触发 SetOffersEnabled。
+	// 后台持续并发读取开新会话偏好、工作树可用态与协作配置，并在有限次数内从后台触发 SetOffersEnabled。
 	for i := range 4 {
 		workerID := i
 		wg.Add(1)
@@ -36,10 +32,6 @@ func TestCollabRuntimeConfigConcurrentBackgroundReadsAndPostUI(t *testing.T) {
 					return
 				default:
 				}
-				_ = h.app.nativeCollab.IsModuleEnabled(collabsessions.ModuleID)
-				_ = h.app.nativeCollab.IsModuleEnabled(collabspawnsession.ModuleID)
-				_ = h.app.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID)
-				_ = h.app.nativeCollab.IsModuleEnabled(subagent.ModuleID)
 				_ = h.app.nativeCollab.SpawnModule().OffersEnabled()
 				cfg := h.app.RT.Config()
 				_ = cfg.IsPluginEnabled(setworktree.PluginID, true)
@@ -53,12 +45,9 @@ func TestCollabRuntimeConfigConcurrentBackgroundReadsAndPostUI(t *testing.T) {
 		}()
 	}
 
-	// 主线程同时刷新 UI 帧、切换原生模块/工作树开关并保存偏好，制造高密度竞争窗口。
+	// 主线程同时刷新 UI 帧、切换工作树开关并保存偏好，制造高密度竞争窗口。
 	for round := range 8 {
 		enabled := round%2 == 0
-		if err := h.app.nativeCollab.SetModuleEnabled(collabsidechat.ModuleID, enabled); err != nil {
-			t.Fatalf("setNativeCollabModuleEnabled failed: %v", err)
-		}
 		if err := h.app.actions.SetPluginEnabled(setworktree.PluginID, enabled); err != nil {
 			t.Fatalf("toggle worktree failed: %v", err)
 		}
@@ -86,9 +75,6 @@ drained:
 	h.drainUpdates()
 
 	// 最终收敛校验：后台关闭 Offers 后立即无锁可见，经 PostUI 回到主线程同步 Prefs 与 RuntimeConfig。
-	if err := h.app.nativeCollab.SetModuleEnabled(collabsidechat.ModuleID, true); err != nil {
-		t.Fatalf("re-enable side-chat failed: %v", err)
-	}
 	if err := h.app.actions.SetPluginEnabled(setworktree.PluginID, false); err != nil {
 		t.Fatalf("disable worktree failed: %v", err)
 	}
@@ -119,7 +105,7 @@ drained:
 	}
 }
 
-func TestCollabRuntimeConfigSyncsSideChatModelDismissedCopyAndDisableParity(t *testing.T) {
+func TestCollabRuntimeConfigSyncsSideChatModelAndDismissedCopy(t *testing.T) {
 	// 零值 RuntimeConfig 默认开启 SpawnOffersEnabled。
 	var zeroCfg state.RuntimeConfig
 	if !zeroCfg.IsSpawnOffersEnabled() {
@@ -148,14 +134,11 @@ func TestCollabRuntimeConfigSyncsSideChatModelDismissedCopyAndDisableParity(t *t
 		t.Fatalf("SpawnDismissedProposalIDs 必须返回独立副本防止外部篡改: got=%v", got)
 	}
 
-	// 验证侧聊模块停用时 collab.IsModuleDisabled 与 isNativeCollabModuleEnabled 保持一致。
-	if err := h.app.nativeCollab.SetModuleEnabled(collabsidechat.ModuleID, false); err != nil {
-		t.Fatalf("disable side-chat failed: %v", err)
+	// 验证常驻核心协作模块拒绝停用并持续保持可用态。
+	if err := h.app.actions.SetPluginEnabled(collabsidechat.ModuleID, false); err == nil {
+		t.Fatal("常驻核心模块 plume.side-chat 必须拒绝停用")
 	}
-	if !h.app.nativeCollab.IsModuleDisabled(collabsidechat.ModuleID) || h.app.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID) {
-		t.Fatal("停用侧聊模块后 IsModuleDisabled 与 isNativeCollabModuleEnabled 必须保持一致")
-	}
-	if _, err := h.app.nativeCollab.SideChatModule().CreateSideChatSession(context.Background(), "parent-1", ""); err == nil {
-		t.Fatal("侧聊模块停用后 CreateSideChatSession 必须被拒绝")
+	if !h.app.actions.IsPluginEnabled(collabsidechat.ModuleID) {
+		t.Fatal("常驻核心模块 plume.side-chat 应保持启用态")
 	}
 }

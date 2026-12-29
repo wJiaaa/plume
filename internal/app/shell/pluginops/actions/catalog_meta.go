@@ -487,7 +487,7 @@ func (h *Host) CollectStartPanePlugins(sessionID, _ string, m locales.Messages) 
 		return snap
 	}
 	sid := strings.TrimSpace(sessionID)
-	if h.IsPluginEnabled("plume.subagents") && rt.Collab != nil && rt.Collab.Tasks() != nil && sid != "" {
+	if rt.Collab != nil && rt.Collab.Tasks() != nil && sid != "" {
 		for _, t := range rt.Collab.Tasks().ListForParent(sid) {
 			if !collabdata.IsSubagentTaskRecord(t) {
 				continue

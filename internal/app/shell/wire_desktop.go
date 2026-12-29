@@ -211,7 +211,6 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 					App:              s,
 					SendToSession:    a.turns.SendToSession,
 					NewChatInProject: func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },
-					SpawnEnabled:     func() bool { return a.actions.IsPluginEnabled("plume.spawn-session") },
 				}, sid)
 			},
 			NewChatInProject:    func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },

@@ -138,7 +138,7 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 			tailKey:      ui.KeyS,
 			multiple:     true,
 			available: func(ctx stateplugins.PanelAvailabilityContext) bool {
-				return ctx.Session && (a == nil || ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelsidechat.PluginID, true) }))
+				return ctx.Session
 			},
 		},
 		{
@@ -150,7 +150,7 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 			tailKey:      ui.KeyU,
 			multiple:     true,
 			available: func(ctx stateplugins.PanelAvailabilityContext) bool {
-				return ctx.Session && (a == nil || ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelsubagents.PluginID, true) }))
+				return ctx.Session
 			},
 		},
 	}

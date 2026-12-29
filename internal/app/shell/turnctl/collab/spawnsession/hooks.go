@@ -68,16 +68,10 @@ func (m *Module) handlePromptSubmit(_ context.Context, in agent.PromptSubmitInpu
 
 func (m *Module) transformModelContext(ctx context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
 	sid := strings.TrimSpace(in.SessionID)
-	if sid == "" {
+	if sid == "" || m == nil {
 		return agent.ModelContextResult{}, nil
 	}
 	hasManaged := collab.HasAnySectionKey(in.OwnSections, ModuleID, GuideSectionID, ChildSectionID, OriginSectionID)
-	if !m.Enabled() {
-		if !hasManaged {
-			return agent.ModelContextResult{}, nil
-		}
-		return agent.ModelContextResult{Remove: []string{GuideSectionID, ChildSectionID, OriginSectionID}}, nil
-	}
 	link, isSpawned, children := m.collectPromptLineage(ctx, sid)
 	var upsert []agent.ContextContribution
 	var remove []string

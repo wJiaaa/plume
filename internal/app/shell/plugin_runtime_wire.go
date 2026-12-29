@@ -102,9 +102,6 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			} else if a.pluginUIMgr != nil {
 				a.pluginUIMgr.UnmountPlugin(ev.PluginID, ev.CutoffMountSeq)
 			}
-			if pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID) {
-				a.nativeCollab.CloseSubsessionPanelsOnUI(ev.PluginID)
-			}
 			a.actions.ReconcileActiveRailPage()
 		})
 	})

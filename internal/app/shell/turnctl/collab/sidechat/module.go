@@ -119,7 +119,6 @@ type Config struct {
 	App              *state.App
 	Runtime          *state.Runtime
 	Clock            func() time.Time
-	IsEnabled        func() bool
 	DefaultModel     func() string
 	IsSideVisible    func(parentID, sideID string) bool
 	IsParentPlanMode func(ctx context.Context, parentID string) bool
@@ -214,38 +213,19 @@ func (m *Module) now() time.Time {
 	return time.Now()
 }
 
-func (m *Module) isEnabled() bool {
-	if m == nil || m.svc == nil || m.svc.IsModuleDisabled(ModuleID) {
-		return false
-	}
-	return m.cfg.IsEnabled == nil || m.cfg.IsEnabled()
-}
-
-// Register 向 RolePolicyHost 原生隔离目录注册侧聊角色并向 agent.Registry 注册 4 工具与钩子，返回幂等解绑函数。
-func (m *Module) Register(reg *agent.Registry) func() {
+// Register 向 RolePolicyHost 原生隔离目录注册侧聊角色并向 agent.Registry 永久注册 4 个核心工具与钩子。
+func (m *Module) Register(reg *agent.Registry) {
 	if m == nil {
-		return func() {}
+		return
 	}
 	if m.svc != nil && m.svc.RolePolicies() != nil {
 		m.svc.RolePolicies().SetNativeDeclaredRoles(ModuleID, DeclaredRoles())
 	}
 	if reg != nil {
 		for _, t := range m.Tools() {
-			reg.RegisterPluginTool(ModuleID, t)
+			reg.RegisterTool(t)
 		}
-		reg.RegisterPluginHook(ModuleID, m.Hook())
-	}
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			if reg != nil {
-				reg.RemovePluginTools(ModuleID)
-				reg.RemovePluginHook(ModuleID, hookName)
-			}
-			if m.svc != nil && m.svc.RolePolicies() != nil {
-				m.svc.RolePolicies().SetNativeDeclaredRoles(ModuleID, nil)
-			}
-		})
+		reg.RegisterHook(m.Hook())
 	}
 }
 

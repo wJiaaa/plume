@@ -61,7 +61,6 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 		AutoTitleEnabled:   func() bool { return false },
 		MemoryAvailable:    func() bool { return true },
 		MemoryAutoEnabled:  func() bool { return false },
-		SideChatEnabled:    func() bool { return false },
 		Reduced:            func() bool { return true },
 		OnSelectChatModel: func(id string) {
 			pickedChat = id
@@ -107,7 +106,6 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 		m.SettingsSideChatModelTitle(),
 		m.SettingsTitleModelDisabledHint(),
 		m.SettingsMemoryModelDisabledHint(),
-		m.SettingsSideChatModelDisabledHint(),
 	} {
 		if !tester.HasText(want) {
 			t.Fatalf("默认模型页缺少预期文案 %q，texts=%v", want, tester.Texts())
@@ -339,7 +337,6 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 		AutoTitleEnabled:      func() bool { return true },
 		MemoryAvailable:       func() bool { return true },
 		MemoryAutoEnabled:     func() bool { return true },
-		SideChatEnabled:       func() bool { return true },
 		Reduced:               func() bool { return true },
 		OnSelectChatModel:     func(id string) { selectedChatSig.Set(id) },
 		OnSelectImageModel:    func(string) {},

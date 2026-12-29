@@ -16,6 +16,7 @@ import (
 	chatcards "plume/internal/app/chat/transcript/cards"
 	panelsidechat "plume/internal/app/panel/sidechat"
 	panelsubagents "plume/internal/app/panel/subagents"
+	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
@@ -116,7 +117,7 @@ func (b *Bridge) wireSideChatPanelHost() {
 		return b.sideChat.PanelSnapshot(b.lifeCtx(), parentID, cid, tabKey, panelsidechat.HasOpenCloseConfirm(sh, tabID))
 	}
 	sh.BuildChild = func(ref statewf.PanelTabRef, childSessionID string, aboveComposer func()) {
-		if !turnhost.VerifyChildSessionOwnership(app, collabSideChatModuleID(), ref.Owner.SessionID, ref.Owner.SessionID, childSessionID, false) {
+		if !turnhost.VerifyChildSessionOwnership(app, collabsidechat.ModuleID, ref.Owner.SessionID, ref.Owner.SessionID, childSessionID, false) {
 			return
 		}
 		if b.sideChatChildPanes == nil {

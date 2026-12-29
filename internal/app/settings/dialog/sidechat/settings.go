@@ -36,7 +36,6 @@ type pageController struct {
 	lastCustomModelSig *ui.Signal[string]
 	followMainSig      *ui.Signal[bool]
 	confirmCloseSig    *ui.Signal[bool]
-	enabledSig         *ui.Signal[bool]
 	modelPickerOpenSig *ui.Signal[uint64]
 	feedbackKindSig    *ui.Signal[uint8]
 	feedbackMsgSig     *ui.Signal[string]
@@ -48,7 +47,6 @@ type pageController struct {
 func BuildPage(host Host) {
 	initModel := strings.TrimSpace(host.readDefaultModel())
 	initConfirm := host.readConfirmClose()
-	initEnabled := host.isEnabled()
 
 	ctrl := &pageController{
 		host:               host,
@@ -59,7 +57,6 @@ func BuildPage(host Host) {
 		lastCustomModelSig: ui.NewSignal(initModel),
 		followMainSig:      ui.NewSignal(initModel == ""),
 		confirmCloseSig:    ui.NewSignal(initConfirm),
-		enabledSig:         ui.NewSignal(initEnabled),
 		modelPickerOpenSig: ui.NewSignal[uint64](0),
 		feedbackKindSig:    ui.NewSignal(feedbackNone),
 		feedbackMsgSig:     ui.NewSignal(""),
@@ -83,7 +80,6 @@ func (c *pageController) syncFromHost() {
 		c.lastCustomModelSig.Set(modelID)
 	}
 	c.confirmCloseSig.Set(c.host.readConfirmClose())
-	c.enabledSig.Set(c.host.isEnabled())
 }
 
 func (c *pageController) saveDefaultModel(nextModel, prevModel string) {
@@ -129,7 +125,6 @@ func (c *pageController) saveConfirmClose(nextConfirm, prevConfirm bool) {
 
 func (c *pageController) buildRoot() {
 	faintCol := theme.ColorOf(c.r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	disabledFn := func() bool { return !c.enabledSig.Get() }
 
 	ui.Column().Key(c.viewKey).Style(
 		s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12), s.BorderWidth(1), s.Overflow(s.Clip),
@@ -142,17 +137,8 @@ func (c *pageController) buildRoot() {
 			)
 		}),
 	).Children(func() {
-		ui.Show(disabledFn, func() {
-			feedback.Banner(feedback.BannerSpec{
-				Key:    c.viewKey + "-disabled-hint",
-				Tone:   feedback.BannerInfo,
-				Icon:   icons.Info,
-				Detail: locales.SettingsSideChatModelDisabledHint,
-			})
-		})
-
 		c.buildFollowMainRow(faintCol)
-		c.buildDefaultModelRow(faintCol, disabledFn)
+		c.buildDefaultModelRow(faintCol)
 		c.buildConfirmCloseRow(faintCol)
 		c.buildFeedbackSection()
 		c.buildShortcutsFooter()
@@ -172,10 +158,6 @@ func (c *pageController) buildFollowMainRow(faintCol func() s.Color) {
 			)
 		})
 		form.Switch(c.viewKey+"-follow-sw", locales.SettingsSideChatModelFollow, c.followMainSig, func(on bool) {
-			if !c.enabledSig.Peek() {
-				c.followMainSig.Set(!on)
-				return
-			}
 			prevModel := strings.TrimSpace(c.defaultModelSig.Peek())
 			if on {
 				if prevModel != "" {
@@ -197,7 +179,7 @@ func (c *pageController) buildFollowMainRow(faintCol func() s.Color) {
 	})
 }
 
-func (c *pageController) buildDefaultModelRow(faintCol func() s.Color, disabledFn func() bool) {
+func (c *pageController) buildDefaultModelRow(faintCol func() s.Color) {
 	followHint := c.host.FollowMainHint
 	if followHint == nil {
 		followHint = locales.SideChatSettingsFollowMainHint
@@ -223,7 +205,6 @@ func (c *pageController) buildDefaultModelRow(faintCol func() s.Color, disabledF
 			Label:              locales.SettingsSideChatModelTitle,
 			FollowDefaultLabel: locales.SettingsSideChatModelFollow,
 			FollowDefaultHint:  followHint,
-			Disabled:           disabledFn,
 			OpenNow:            c.modelPickerOpenSig,
 			OnSelect: func(picked string) {
 				prev := strings.TrimSpace(c.defaultModelSig.Peek())
@@ -246,10 +227,6 @@ func (c *pageController) buildConfirmCloseRow(faintCol func() s.Color) {
 			)
 		})
 		form.Switch(c.viewKey+"-confirm-sw", locales.SideChatSettingsConfirmCloseLabel, c.confirmCloseSig, func(on bool) {
-			if !c.enabledSig.Peek() {
-				c.confirmCloseSig.Set(!on)
-				return
-			}
 			c.saveConfirmClose(on, !on)
 		})
 	})

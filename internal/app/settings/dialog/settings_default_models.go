@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/settings/dialog/defaultmodels"
-	sidechatset "plume/internal/app/settings/dialog/sidechat"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -47,11 +46,11 @@ func (a *view) loadDefaultModelsMemorySync(st *defaultmodels.State) {
 	}
 }
 
-func (a *view) sideChatDefaultModelValue() (string, bool) {
+func (a *view) sideChatDefaultModelValue() string {
 	if a == nil || a.app == nil {
-		return "", false
+		return ""
 	}
-	return strings.TrimSpace(a.app.Prefs.SideChatDefaultModel()), a.app.Prefs.PluginEnabled(sidechatset.PluginID, true)
+	return strings.TrimSpace(a.app.Prefs.SideChatDefaultModel())
 }
 
 func (a *view) saveSideChatDefaultModel(modelID string) error {
@@ -61,8 +60,7 @@ func (a *view) saveSideChatDefaultModel(modelID string) error {
 	trimmed := strings.TrimSpace(modelID)
 	a.app.Prefs.SetSideChatDefaultModel(trimmed)
 	a.app.SavePreferences()
-	enabled := a.app.Prefs.PluginEnabled(sidechatset.PluginID, true)
-	a.app.Settings.SetSideChatSettings(trimmed, enabled)
+	a.app.Settings.SetSideChatModel(trimmed)
 	return nil
 }
 
@@ -131,9 +129,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		},
 		SideChatModel: func() string {
 			_ = a.app.Settings.WatchSideChatModel()
-			_ = a.app.PluginsSignals().WatchCatalog()
-			id, _ := a.sideChatDefaultModelValue()
-			return id
+			return a.sideChatDefaultModelValue()
 		},
 		ChatModels: func() []modelpicker.Option {
 			_ = a.app.ModelCatalogRev()
@@ -161,12 +157,6 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 				return st.MemoryAutoEnabled
 			}
 			return sigVal
-		},
-		SideChatEnabled: func() bool {
-			_ = a.app.Settings.WatchSideChatEnabled()
-			_ = a.app.PluginsSignals().WatchCatalog()
-			_, enabled := a.sideChatDefaultModelValue()
-			return enabled
 		},
 		Reduced: func() bool {
 			_ = a.app.Prefs.ReduceMotionMode()

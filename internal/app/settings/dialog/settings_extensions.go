@@ -298,14 +298,7 @@ func (a *view) pluginsHost() pluginsview.Host {
 			if p == nil || p.SetEnabled == nil {
 				return errPluginToggleUnavailable
 			}
-			if err := p.SetEnabled(pluginID, enabled); err != nil {
-				return err
-			}
-			if pluginID == "plume.side-chat" {
-				modelID, _ := a.sideChatDefaultModelValue()
-				a.app.Settings.SetSideChatSettings(modelID, enabled)
-			}
-			return nil
+			return p.SetEnabled(pluginID, enabled)
 		},
 		SetToolsPinned: func(pluginID string, pinned bool) error {
 			p := a.pluginSlots()

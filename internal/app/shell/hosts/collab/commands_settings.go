@@ -18,9 +18,7 @@ import (
 	spawnset "plume/internal/app/settings/dialog/spawnsession"
 	subagentset "plume/internal/app/settings/dialog/subagents"
 	turncollab "plume/internal/app/shell/turnctl/collab"
-	collabsessions "plume/internal/app/shell/turnctl/collab/sessions"
 	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
-	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -43,29 +41,19 @@ func (b *Bridge) SlashCommands(sessionID string, m locales.Messages) []commands.
 	if sum, ok := app.FindSession(sid); ok && sum.IsChild() {
 		return nil
 	}
-	var out []commands.Entry
-	if b.IsModuleEnabled(collabsidechat.ModuleID) {
-		desc := m.SideChatSlashDesc()
-		out = append(out,
-			commands.Entry{Name: "side", Description: desc, ArgumentHint: "[question]", Source: collabsidechat.ModuleID},
-			commands.Entry{Name: "btw", Description: desc, ArgumentHint: "[question]", Source: collabsidechat.ModuleID},
-		)
+	desc := m.SideChatSlashDesc()
+	return []commands.Entry{
+		{Name: "side", Description: desc, ArgumentHint: "[question]", Source: collabsidechat.ModuleID},
+		{Name: "btw", Description: desc, ArgumentHint: "[question]", Source: collabsidechat.ModuleID},
+		{Name: "subagents-panel", Description: m.SubagentsCmdToggleDesc(), Source: subagent.ModuleID},
 	}
-	if b.IsModuleEnabled(subagent.ModuleID) {
-		out = append(out, commands.Entry{
-			Name: "subagents-panel", Description: m.SubagentsCmdToggleDesc(), Source: subagent.ModuleID,
-		})
-	}
-	return out
 }
 
-// HasSlashCommand 报告给定命令名是否命中当前启用的原生协作斜杠命令。
+// HasSlashCommand 报告给定命令名是否命中常驻原生协作斜杠命令。
 func (b *Bridge) HasSlashCommand(name string) bool {
 	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "/")) {
-	case "side", "btw":
-		return b.IsModuleEnabled(collabsidechat.ModuleID)
-	case "subagents-panel":
-		return b.IsModuleEnabled(subagent.ModuleID)
+	case "side", "btw", "subagents-panel":
+		return true
 	default:
 		return false
 	}
@@ -121,7 +109,7 @@ func (b *Bridge) CmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 	m := locales.In(locales.ActiveLocale())
 	actGroup, panelGroup := m.CmdKGroupAction(), m.CmdKGroupPanel()
 	var out []stateplugins.PluginCmdKEntry
-	if b.sessions != nil && b.IsModuleEnabled(collabsessions.ModuleID) {
+	if b.sessions != nil {
 		for _, decl := range b.sessions.Commands() {
 			cmdName := decl.Name
 			out = append(out, stateplugins.PluginCmdKEntry{
@@ -143,7 +131,7 @@ func (b *Bridge) CmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 			})
 		}
 	}
-	if b.spawn != nil && b.IsModuleEnabled(collabspawnsession.ModuleID) {
+	if b.spawn != nil {
 		for _, decl := range b.spawn.Commands() {
 			cmdName := decl.Name
 			out = append(out, stateplugins.PluginCmdKEntry{
@@ -175,7 +163,7 @@ func (b *Bridge) CmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 			})
 		}
 	}
-	if b.IsModuleEnabled(collabsidechat.ModuleID) && sid != "" {
+	if sid != "" {
 		out = append(out,
 			stateplugins.PluginCmdKEntry{
 				ID: "sidechat-toggle", Group: panelGroup, Title: m.SideChatCmdToggleTitle(), Subtitle: m.SideChatCmdToggleDesc(), Icon: icons.MessagesSquare,
@@ -187,10 +175,6 @@ func (b *Bridge) CmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 					_, _ = b.OpenSideChatTab(SideChatOpenTabRequest{ParentSessionID: sid, NewTab: true})
 				},
 			},
-		)
-	}
-	if b.IsModuleEnabled(subagent.ModuleID) && sid != "" {
-		out = append(out,
 			stateplugins.PluginCmdKEntry{
 				ID: "subagents-panel", Group: panelGroup, Title: m.SubagentsCmdToggleTitle(), Subtitle: m.SubagentsCmdToggleDesc(), Icon: icons.Bot,
 				Run: b.ToggleSubagentPanel,
@@ -224,7 +208,7 @@ func (b *Bridge) CmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 
 // QueueActions 返回主会话消息队列项上的「转入侧聊」动作。
 func (b *Bridge) QueueActions(req stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
-	if req.IsChild || !b.IsModuleEnabled(collabsidechat.ModuleID) || b.sideChat == nil {
+	if req.IsChild || b.sideChat == nil {
 		return nil
 	}
 	parentID := strings.TrimSpace(req.SessionID)
@@ -257,7 +241,7 @@ func (b *Bridge) QueueActions(req stateplugins.QueueActionReq) []stateplugins.Qu
 // AskInSideChatFromSelection 将主对话选区内容作为引用投递至活跃或新建的侧聊标签页。
 func (b *Bridge) AskInSideChatFromSelection(sessionID, rawText, fromLabel string) {
 	fc := b.frameCtrl()
-	if !b.IsModuleEnabled(collabsidechat.ModuleID) || b.sideChat == nil || fc == nil {
+	if b.sideChat == nil || fc == nil {
 		return
 	}
 	app := b.deps.App

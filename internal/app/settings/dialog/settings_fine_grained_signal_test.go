@@ -337,7 +337,7 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 	st.MemoryLoaded = true
 	st.MemoryAutoEnabled = true
 	app.Settings.SetMemorySettings("", true)
-	app.Settings.SetSideChatSettings("", true)
+	app.Settings.SetSideChatModel("")
 
 	host := defaultmodels.Host{
 		DefaultChatModel:  app.Prefs.Model,
@@ -354,7 +354,6 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 		AutoTitleEnabled:  app.Prefs.AutoTitleEnabled,
 		MemoryAvailable:   func() bool { return true },
 		MemoryAutoEnabled: app.Settings.WatchMemoryAutoEnabled,
-		SideChatEnabled:   app.Settings.WatchSideChatEnabled,
 		Reduced:           func() bool { _ = app.Prefs.ReduceMotionMode(); return true },
 		OnSelectChatModel: func(id string) {
 			app.Prefs.SetModel(id)
@@ -373,7 +372,7 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 			return nil
 		},
 		OnSelectSideChatModel: func(id string) error {
-			app.Settings.SetSideChatSettings(id, app.Settings.SideChatEnabled())
+			app.Settings.SetSideChatModel(id)
 			return nil
 		},
 	}
@@ -424,18 +423,17 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 		t.Fatalf("默认对话模型未更新：prefs=%q", app.Prefs.Model())
 	}
 
-	// 2. 热切自动标题、记忆自动整理、侧边聊天开关：副标题提示全部原位响应，页面根零重建且外观子域零触发。
+	// 2. 热切自动标题、记忆自动整理开关并更新侧边聊天默认模型：原位响应，页面根零重建且外观子域零触发。
 	app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	app.SavePreferences()
 	app.Settings.SetMemorySettings("", false)
-	app.Settings.SetSideChatSettings("", false)
+	app.Settings.SetSideChatModel("openai/gpt-5-mini")
 	tester.Frame()
 
 	joined := strings.Join(tester.Texts(), "\n")
 	for _, want := range []string{
 		m.SettingsTitleModelDisabledHint(),
 		m.SettingsMemoryModelDisabledHint(),
-		m.SettingsSideChatModelDisabledHint(),
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("关闭开关后默认模型页应原位展示提示 %q，texts=%q", want, joined)

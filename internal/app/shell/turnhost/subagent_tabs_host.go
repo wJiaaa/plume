@@ -485,7 +485,6 @@ func AttachSubagentAutoRevealListener(
 	rt *state.Runtime,
 	ctrl *panelframe.Controller,
 	binder *SubagentTabBinder,
-	isEnabled func() bool,
 	openTask func(parentID, taskID string),
 ) func() {
 	if a == nil || rt == nil || rt.Collab == nil || rt.Collab.Tasks() == nil {
@@ -517,7 +516,7 @@ func AttachSubagentAutoRevealListener(
 				kind := state.PanelSubagents
 				alreadyOpen := ctrl != nil && ctrl.IsPanelOpen() && len(ctrl.MainTabIDsByKind(kind)) > 0
 				manualClosed := binder != nil && binder.IsManualClosed(pid)
-				if a.ActiveSessionID() == pid && isEnabled != nil && isEnabled() && !manualClosed && !alreadyOpen {
+				if a.ActiveSessionID() == pid && !manualClosed && !alreadyOpen {
 					if openTask != nil {
 						openTask(pid, targetTaskID)
 					}

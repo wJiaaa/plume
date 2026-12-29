@@ -23,7 +23,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
-	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/motion"
@@ -620,7 +619,7 @@ func (a *app) panelTabMeta(tabID int, kind string, m locales.Messages) (stateplu
 	if a == nil {
 		return stateplugins.PanelTabMeta{}, false
 	}
-	if kind == string(state.PanelSubagents) && a.actions.IsPluginEnabled(subagent.ModuleID) {
+	if kind == string(state.PanelSubagents) {
 		return turnhost.SubagentPanelTabMeta(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID, m), true
 	}
 	if pc := a.nativeWeb.PanelCtrl(); pc != nil && kind == string(state.PanelBrowser) && pc.BrowserEnabled() {

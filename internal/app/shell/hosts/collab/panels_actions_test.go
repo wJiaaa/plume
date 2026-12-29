@@ -1,5 +1,5 @@
-// panels_actions_test.go 验证 collabbridge.Bridge 的任务投影选中同步、侧聊多实例标签复用/重绑/关闭、
-// 模型严格解析与跨会话跳转，以及 AttachRuntime 挂载与恢复 RoleResolver。
+// panels_actions_test.go 验证 collabbridge.Bridge 的任务投影选中同步、侧聊多实例标签复用/重绑、
+// 常驻 BuiltinSpecs 声明、模型严格解析与跨会话跳转，以及 AttachRuntime 挂载与恢复 RoleResolver。
 package collabbridge
 
 import (
@@ -18,7 +18,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/rolepolicy"
-	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/session"
 )
 
@@ -119,7 +118,7 @@ func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
 	}
 }
 
-func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
+func TestSideChatPanelOpenReuseAndRebind(t *testing.T) {
 	kindStr := string(state.PanelSideChat)
 	if !IsBareSideChatTabKey(kindStr, "") || !IsBareSideChatTabKey(kindStr, kindStr) || !IsBareSideChatTabKey(kindStr, kindStr+":42") {
 		t.Fatal("空键、裸 kind 及纯数字后缀应判定为 bare 侧聊标签键")
@@ -130,49 +129,23 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 
 	store := newBridgeTestStore(t)
 	a, _ := newBridgeTestState(t, store)
-	var closedPopout []int
-	frameHost := &panelframe.Host{
-		ClosePopoutWindowByTabID: func(tabID int, _ bool) { closedPopout = append(closedPopout, tabID) },
-	}
+	frameHost := &panelframe.Host{}
 	fc := panelframe.NewController(a, frameHost)
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "parent-1"}
 	fc.ActivateScope(scope)
 
-	// 先开一个空的侧聊裸标签，再额外开一个侧聊标签和弹出窗标签，验证原地复用重绑与停用精确清理。
+	// 先开一个空的侧聊裸标签，验证 OpenSideChatTab 原地复用并重绑稳定会话键。
 	bareRef, ok := fc.Open(panelframe.OpenRequest{
 		Kind: state.PanelSideChat, Scope: scope, Key: kindStr + ":1", Multiple: true, OpenPanel: true,
 	})
 	if !ok || bareRef.ID <= 0 {
 		t.Fatal("创建初始空侧聊标签失败")
 	}
-	popSide, ok := fc.Open(panelframe.OpenRequest{
-		Kind: state.PanelSideChat, Scope: scope, Key: kindStr + ":side-pop", Multiple: true, OpenPanel: true,
-	})
-	if !ok {
-		t.Fatal("创建待弹出侧聊标签失败")
-	}
-	if _, ok := fc.Detach(popSide.ID, "pop-side"); !ok {
-		t.Fatal("弹出侧聊标签失败")
-	}
-	popSub, ok := fc.Open(panelframe.OpenRequest{
-		Kind: state.PanelSubagents, Scope: scope, Key: string(state.PanelSubagents) + ":sub-pop", Multiple: true, OpenPanel: true,
-	})
-	if !ok {
-		t.Fatal("创建待弹出子智能体标签失败")
-	}
-	if _, ok := fc.Detach(popSub.ID, "pop-sub"); !ok {
-		t.Fatal("弹出子智能体标签失败")
-	}
 
-	popoutRefs := []statewf.PanelTabRef{
-		{ID: popSide.ID, Kind: kindStr, Owner: scope},
-		{ID: popSub.ID, Kind: string(state.PanelSubagents), Owner: scope},
-	}
 	br := New(Deps{
-		App:           a,
-		PanelCtrl:     func() *panelframe.Controller { return fc },
-		FrameHost:     frameHost,
-		PopoutTabRefs: func() []statewf.PanelTabRef { return popoutRefs },
+		App:       a,
+		PanelCtrl: func() *panelframe.Controller { return fc },
+		FrameHost: frameHost,
 	})
 	t.Cleanup(br.Close)
 
@@ -188,22 +161,21 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 		t.Fatalf("空侧聊标签应重绑稳定键 %q: found=%v ref=%+v", wantKey, found, gotRef)
 	}
 
-	br.CloseSubsessionPanelsOnUI(collabSideChatModuleID())
-	if got := fc.MainTabIDsByKind(state.PanelSideChat); len(got) != 0 {
-		t.Fatalf("CloseSubsessionPanelsOnUI 应关闭全部主窗侧聊标签，剩余=%v", got)
+	// 4 个协作核心模块均应声明为常驻（CanDisable=false）并保留设置入口。
+	specs := br.BuiltinSpecs()
+	if len(specs) != 4 {
+		t.Fatalf("BuiltinSpecs 应包含 4 个协作核心模块，实际 %d", len(specs))
 	}
-	if len(closedPopout) != 1 || closedPopout[0] != popSide.ID {
-		t.Fatalf("CloseSubsessionPanelsOnUI 应精准关闭弹出窗侧聊标签: got=%v want=[%d]", closedPopout, popSide.ID)
-	}
-	// 无关插件应忽略。
-	br.CloseSubsessionPanelsOnUI("plume.unknown")
-	if len(closedPopout) != 1 {
-		t.Fatalf("未知插件不应触发面板关闭: %v", closedPopout)
-	}
-	// 确认 subagents 也可精准清理。
-	br.CloseSubsessionPanelsOnUI(subagent.ModuleID)
-	if len(closedPopout) != 2 || closedPopout[1] != popSub.ID {
-		t.Fatalf("subagents 停用应关闭其弹出窗标签: got=%v want second=%d", closedPopout, popSub.ID)
+	for _, spec := range specs {
+		if spec.CanDisable {
+			t.Fatalf("核心协作模块 %s 不应允许停用", spec.ID)
+		}
+		if spec.IsEnabled != nil || spec.SetEnabled != nil {
+			t.Fatalf("常驻核心模块 %s 不应挂载启停回调", spec.ID)
+		}
+		if !spec.HasSettings {
+			t.Fatalf("核心协作模块 %s 应保留设置入口", spec.ID)
+		}
 	}
 }
 

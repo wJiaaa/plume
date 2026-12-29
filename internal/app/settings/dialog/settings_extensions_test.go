@@ -632,23 +632,22 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 	}
 	assertCleanDialogInternalSignals(t, tester)
 
-	// 验证 pluginsHost().SetEnabled 委派至 Host.Plugins.SetEnabled 并同步侧边聊天信号。
+	// 验证 pluginsHost().SetEnabled 委派至 Host.Plugins.SetEnabled。
 	v := newView(app, host)
-	if err := v.pluginsHost().SetEnabled("plume.side-chat", false); err != nil {
+	if err := v.pluginsHost().SetEnabled("vendor.custom", false); err != nil {
 		t.Fatalf("预期 SetEnabled 成功，实际错误：%v", err)
 	}
-	if toggledID != "plume.side-chat" || toggledEnabled || app.Settings.SideChatEnabled() {
-		t.Fatalf("SetEnabled 未透传或未同步侧边聊天信号：id=%q enabled=%v sig=%v",
-			toggledID, toggledEnabled, app.Settings.SideChatEnabled())
+	if toggledID != "vendor.custom" || toggledEnabled {
+		t.Fatalf("SetEnabled 未透传：id=%q enabled=%v", toggledID, toggledEnabled)
 	}
 
 	// 未注入 Plugins.SetEnabled 时须安全返回错误；侧边聊天模型直读直写宿主 Prefs（零插件 KV 回调）。
 	bare := newView(app, &Host{})
-	if err := bare.pluginsHost().SetEnabled("plume.side-chat", true); !errors.Is(err, errPluginToggleUnavailable) {
+	if err := bare.pluginsHost().SetEnabled("vendor.custom", true); !errors.Is(err, errPluginToggleUnavailable) {
 		t.Fatalf("未注入 Plugins.SetEnabled 时应返回 errPluginToggleUnavailable，got=%v", err)
 	}
-	if gotID, gotOn := bare.sideChatDefaultModelValue(); gotID != "openai/gpt-5" || gotOn {
-		t.Fatalf("侧边聊天停用后直读 Prefs 应保留模型且 enabled=false，got=(%q, %v)", gotID, gotOn)
+	if gotID := bare.sideChatDefaultModelValue(); gotID != "openai/gpt-5" {
+		t.Fatalf("直读 Prefs 侧聊默认模型异常，got=%q", gotID)
 	}
 	if err := bare.saveSideChatDefaultModel("anthropic/claude-haiku-4-5"); err != nil {
 		t.Fatalf("直写 Prefs 侧聊默认模型失败：%v", err)

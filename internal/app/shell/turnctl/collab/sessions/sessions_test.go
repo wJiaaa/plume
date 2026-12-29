@@ -1,4 +1,4 @@
-// sessions_test.go 验证 plume.sessions 的 6 个原生工具、热开关隐藏与阻断、静态缓存安全上下文钩子与本地化状态命令。
+// sessions_test.go 验证 plume.sessions 的 6 个原生工具、常驻核心注册、静态缓存安全上下文钩子与本地化状态命令。
 package sessions
 
 import (
@@ -6,14 +6,12 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -111,8 +109,7 @@ func TestSessionsToolsExecution(t *testing.T) {
 	}
 
 	mod := New(svc, Options{Locale: func() string { return "en" }})
-	detach := mod.Register(reg)
-	t.Cleanup(detach)
+	mod.Register(reg)
 
 	tc := &agent.ToolContext{SessionID: origin.ID}
 
@@ -158,56 +155,22 @@ func TestSessionsToolsExecution(t *testing.T) {
 	}
 }
 
-func TestSessionsToolsHotDisable(t *testing.T) {
-	ctx := context.Background()
-	store, _, _, reg, svc, _ := newSessionsTestEnv(t)
-	top, err := store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", CWD: "/repo", Title: "Top"})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestSessionsToolsPermanentRegistration(t *testing.T) {
+	_, _, _, reg, svc, _ := newSessionsTestEnv(t)
 
-	var prefEnabled atomic.Bool
-	prefEnabled.Store(true)
-	mod := New(svc, Options{Enabled: prefEnabled.Load})
-	detach := mod.Register(reg)
-	t.Cleanup(detach)
+	mod := New(svc, Options{})
+	mod.Register(reg)
 
-	filter := mod.ToolFilter()
-	listTool := mustFindTool(t, reg, ToolListSessions)
-	if !filter(top.ID, listTool) {
-		t.Fatal("sessions tool should be visible when enabled")
-	}
-
-	// 关闭偏好开关后立即不可见、阻断调用、隐藏命令并移除托管上下文段落。
-	prefEnabled.Store(false)
+	// 常驻核心工具不绑定插件启停表，SetPluginEnabled(ModuleID, false) 不影响工具与命令可见性。
+	reg.SetPluginEnabled(ModuleID, false)
 	for _, name := range []string{
 		ToolListSessions, ToolReadSession, ToolSendMessage,
 		ToolSearchSessions, ToolDetachSession, ToolStopSession,
 	} {
-		tool := mustFindTool(t, reg, name)
-		if filter(top.ID, tool) {
-			t.Fatalf("tool %s should be hidden when disabled", name)
-		}
+		mustFindTool(t, reg, name)
 	}
-	if out := listTool.Execute(ctx, &agent.ToolContext{SessionID: top.ID}, nil); !out.IsError {
-		t.Fatalf("disabled tool execution must return error, got %+v", out)
-	}
-	if cmds := mod.Commands(); len(cmds) != 0 {
-		t.Fatalf("disabled module must hide commands, got %+v", cmds)
-	}
-	res, err := mod.Hook().TransformModelContext(ctx, agent.ModelContextInput{
-		SessionID:   top.ID,
-		OwnSections: []prompt.Section{{ID: "plugin/" + ModuleID + "/" + CollabSectionID}},
-	})
-	if err != nil || len(res.Remove) != 3 {
-		t.Fatalf("disabled hook must remove managed sections, got res=%+v err=%v", res, err)
-	}
-
-	// 恢复偏好但由服务热停用时仍应不可见。
-	prefEnabled.Store(true)
-	svc.MarkModuleDisabled(ModuleID)
-	if filter(top.ID, listTool) {
-		t.Fatal("tool must stay hidden while module is hot-disabled on service")
+	if cmds := mod.Commands(); len(cmds) != 1 || cmds[0].Name != CmdInspectStatus {
+		t.Fatalf("always-on sessions module must keep commands visible, got %+v", cmds)
 	}
 }
 

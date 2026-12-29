@@ -1,5 +1,5 @@
 // panels_actions.go 负责原生协作面板快捷键、侧聊多实例标签打开/复用/键解析、
-// 子智能体任务跳转与停用清理、跨会话跳转、外部引擎元信息及运行时 Hook 挂载。
+// 子智能体任务跳转、跨会话跳转、外部引擎元信息及运行时 Hook 挂载。
 package collabbridge
 
 import (
@@ -21,7 +21,6 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/session"
 	turnengine "plume/internal/plugin/engine"
 )
@@ -56,30 +55,26 @@ func (b *Bridge) HandlePanelShortcuts(_ string) bool {
 	if b == nil {
 		return false
 	}
-	if b.IsModuleEnabled(subagent.ModuleID) {
-		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyU, b.ToggleSubagentPanel)
-	}
-	if b.IsModuleEnabled(collabSideChatModuleID()) {
-		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyS, func() {
-			kind := state.PanelSideChat
-			activeSID := ""
-			if b.deps.App != nil {
-				activeSID = strings.TrimSpace(b.deps.App.ActiveSessionID())
-			}
-			fc := b.frameCtrl()
-			hasTabs := fc != nil && len(fc.MainTabIDsByKind(kind)) > 0
-			if (activeSID != "" || hasTabs) && b.deps.FrameHost != nil {
-				panelframe.TogglePanelKindShortcut(b.deps.FrameHost, kind)
-			}
-		})
-	}
+	ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyU, b.ToggleSubagentPanel)
+	ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyS, func() {
+		kind := state.PanelSideChat
+		activeSID := ""
+		if b.deps.App != nil {
+			activeSID = strings.TrimSpace(b.deps.App.ActiveSessionID())
+		}
+		fc := b.frameCtrl()
+		hasTabs := fc != nil && len(fc.MainTabIDsByKind(kind)) > 0
+		if (activeSID != "" || hasTabs) && b.deps.FrameHost != nil {
+			panelframe.TogglePanelKindShortcut(b.deps.FrameHost, kind)
+		}
+	})
 	return false
 }
 
 // OpenSubagentTask 须在 UI 主线程调用：打开或聚焦目标子智能体任务的原生顶层面板标签页并即时切换面板选中任务。
 func (b *Bridge) OpenSubagentTask(sessionID, taskID string) {
 	fc := b.frameCtrl()
-	if b == nil || !b.IsModuleEnabled(subagent.ModuleID) || b.deps.App == nil || fc == nil || b.deps.SubagentTabs == nil {
+	if b == nil || b.deps.App == nil || fc == nil || b.deps.SubagentTabs == nil {
 		return
 	}
 	activeSID := strings.TrimSpace(b.deps.App.ActiveSessionID())
@@ -123,7 +118,7 @@ func (b *Bridge) StopSubagentTask(sessionID, taskID string) {
 
 // OpenSideChatSession 须在 UI 主线程调用：经多实例顶层面板键打开或聚焦目标原生侧边聊天标签页。
 func (b *Bridge) OpenSideChatSession(parentID, sideID string) {
-	if b == nil || !b.IsModuleEnabled(collabSideChatModuleID()) {
+	if b == nil {
 		return
 	}
 	activeSID := ""
@@ -223,38 +218,6 @@ func IsBareSideChatTabKey(kindStr, key string) bool {
 	return err == nil
 }
 
-// CloseSubsessionPanelsOnUI 须在 UI 主线程调用：清理已停用协作模块在主窗与弹出窗中残留的原生面板标签页。
-func (b *Bridge) CloseSubsessionPanelsOnUI(pluginID string) {
-	if b == nil {
-		return
-	}
-	kind := map[string]state.PanelTabKind{
-		subagent.ModuleID:        state.PanelSubagents,
-		collabSideChatModuleID(): state.PanelSideChat,
-	}[strings.TrimSpace(pluginID)]
-	if kind == "" {
-		return
-	}
-	fc := b.frameCtrl()
-	if fc != nil && b.deps.FrameHost != nil {
-		for _, id := range fc.MainTabIDsByKind(kind) {
-			panelframe.ForceClosePanelTab(b.deps.FrameHost, id)
-		}
-	}
-	if fc != nil && b.deps.PopoutTabRefs != nil {
-		for _, ref := range b.deps.PopoutTabRefs() {
-			if ref.Kind == string(kind) {
-				fc.Close(ref.ID, true)
-			}
-		}
-	}
-	if b.deps.App != nil {
-		b.deps.App.BumpPanelGeom()
-		b.deps.App.PluginsSignals().BumpCatalog()
-		b.deps.App.PanelSignals().BumpFrame()
-	}
-}
-
 // OpenSession 须在 UI 主线程调用：校验目标会话存在后原地切焦或在分屏窗格打开。
 func (b *Bridge) OpenSession(targetSessionID string, split bool) error {
 	sid := strings.TrimSpace(targetSessionID)
@@ -306,7 +269,6 @@ func (b *Bridge) AttachRuntime(store *session.Store, baseFilter agent.SessionToo
 	if fc := b.frameCtrl(); fc != nil && b.deps.SubagentTabs != nil {
 		unsubTasks = turnhost.AttachSubagentAutoRevealListener(
 			b.deps.App, b.deps.App.RT, fc, b.deps.SubagentTabs,
-			func() bool { return b.IsModuleEnabled(subagent.ModuleID) },
 			b.OpenSubagentTask,
 		)
 	}

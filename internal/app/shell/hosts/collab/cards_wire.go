@@ -14,7 +14,6 @@ import (
 	"plume/internal/app/chat/tools/sidechatcards"
 	"plume/internal/app/chat/tools/spawncards"
 	"plume/internal/app/chat/tools/subagentcards"
-	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
 	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
@@ -22,12 +21,7 @@ import (
 	"plume/internal/app/state/kit/modelpicker"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/agent/delivery/subagent"
 )
-
-func collabSideChatModuleID() string {
-	return collabsidechat.ModuleID
-}
 
 // BuildSideChatCardHost 构造对话内嵌侧聊卡片宿主回调。
 func (b *Bridge) BuildSideChatCardHost() sidechatcards.Host {
@@ -260,7 +254,6 @@ func (b *Bridge) BuildSpawnCardHost() spawncards.Host {
 // BuildSpawnBarHost 构造输入栏上方衍生会话建议条宿主回调。
 func (b *Bridge) BuildSpawnBarHost() spawnbar.Host {
 	return spawnbar.Host{
-		Enabled: func() bool { return b.IsModuleEnabled(collabspawnsession.ModuleID) },
 		PendingOffer: func(sessionID string) (collabdata.OfferView, bool) {
 			if b.spawn == nil {
 				return collabdata.OfferView{}, false
@@ -317,15 +310,13 @@ func toSubagentDeliverySpec(req stateplugins.DeliveryRowReq) subagentcards.Deliv
 
 // MatchChatDeliveryRow 报告投递行是否由原生子智能体模块承接渲染。
 func (b *Bridge) MatchChatDeliveryRow(req stateplugins.DeliveryRowReq) bool {
-	return b.IsModuleEnabled(subagent.ModuleID) &&
-		subagentcards.ParseDeliveryRowSnapshot(toSubagentDeliverySpec(req)).IsSubagentDelivery()
+	return subagentcards.ParseDeliveryRowSnapshot(toSubagentDeliverySpec(req)).IsSubagentDelivery()
 }
 
 // BuildChatDeliveryRow 构建子智能体任务结果投递行 UI。
 func (b *Bridge) BuildChatDeliveryRow(req stateplugins.DeliveryRowReq) {
 	spec := toSubagentDeliverySpec(req)
-	if b.IsModuleEnabled(subagent.ModuleID) &&
-		subagentcards.ParseDeliveryRowSnapshot(spec).IsSubagentDelivery() {
+	if subagentcards.ParseDeliveryRowSnapshot(spec).IsSubagentDelivery() {
 		subagentcards.BuildDeliveryRow(spec, b.BuildSubagentCardHost())
 	}
 }

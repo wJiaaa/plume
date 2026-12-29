@@ -24,8 +24,6 @@ type Host struct {
 	ConfirmCloseTab func() bool
 	// SetConfirmCloseTab 将「关闭非空侧聊标签前确认」开关写入宿主 Prefs 并落盘。
 	SetConfirmCloseTab func(confirm bool) error
-	// ModuleEnabled 报告侧边聊天功能当前是否处于启用态（为 nil 时视为启用）。
-	ModuleEnabled func() bool
 	// FollowMainHint 可选：为「跟随主会话」菜单项右侧提供当前继承的主会话模型名提示。
 	FollowMainHint func() string
 	// WatchPrefs 可选：订阅宿主 Prefs 外部变更并在触发时回刷设置页信号，返回取消函数。
@@ -44,11 +42,4 @@ func (h Host) readConfirmClose() bool {
 		return true
 	}
 	return h.ConfirmCloseTab()
-}
-
-func (h Host) isEnabled() bool {
-	if h.ModuleEnabled == nil {
-		return true
-	}
-	return h.ModuleEnabled()
 }

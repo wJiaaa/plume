@@ -27,8 +27,6 @@ import (
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/pluginui"
-	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
-	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
@@ -37,7 +35,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -257,13 +254,13 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 	return chatcomposer.PluginSlotsHost{
 		ComposerAboveSignature: func() string {
 			base := a.extUI.ComposerAboveSignature()
-			if a.nativeCollab.SpawnModule() != nil && a.nativeCollab.IsModuleEnabled(collabspawnsession.ModuleID) {
+			if a.nativeCollab.SpawnModule() != nil {
 				return "spawn:1|" + base
 			}
 			return base
 		},
 		BuildComposerAbove: func(m locales.Messages, req stateplugins.ComposerAboveReq) {
-			if a.nativeCollab.SpawnModule() != nil && a.nativeCollab.IsModuleEnabled(collabspawnsession.ModuleID) {
+			if a.nativeCollab.SpawnModule() != nil {
 				spawnbar.Build(spawnbar.Spec{ComposerAboveReq: req}, a.nativeCollab.BuildSpawnBarHost())
 			}
 			a.extUI.BuildComposerAbove(m, req)
@@ -275,12 +272,7 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 		MentionRevision:     cmds.MentionRevision,
 		MentionItems:        cmds.MentionItems,
 		MentionAggregator:   a.nativeCollab.MentionAgg(),
-		HasCommandProviders: func() bool {
-			return (a.nativeWeb.Tools() != nil && a.nativeWeb.Tools().BrowserEnabled()) ||
-				a.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID) ||
-				a.nativeCollab.IsModuleEnabled(subagent.ModuleID) ||
-				cmds.HasCommandProviders()
-		},
+		HasCommandProviders: func() bool { return true },
 		SlashCommands: func(sessionID string, m locales.Messages) []commands.Entry {
 			return a.mergedSlashCommands(sessionID, m)
 		},

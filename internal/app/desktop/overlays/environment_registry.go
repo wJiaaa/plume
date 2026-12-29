@@ -321,12 +321,8 @@ func (a *view) buildOverviewPluginEntries(loc string, m locales.Messages, plugSn
 				})
 			}
 		}
-		if ui.Untrack(func() bool { return a.app.Prefs.PluginEnabled("plume.side-chat", true) }) {
-			addBuiltIn(state.PanelSideChat, m.SideChatPanelTitle(), m.SideChatPanelTitle(), icons.MessagesSquare)
-		}
-		if ui.Untrack(func() bool { return a.app.Prefs.PluginEnabled("plume.subagents", true) }) {
-			addBuiltIn(state.PanelSubagents, m.SubagentsPanelTitle(), m.SubagentsPanelTitle(), icons.Bot)
-		}
+		addBuiltIn(state.PanelSideChat, m.SideChatPanelTitle(), m.SideChatPanelTitle(), icons.MessagesSquare)
+		addBuiltIn(state.PanelSubagents, m.SubagentsPanelTitle(), m.SubagentsPanelTitle(), icons.Bot)
 		addBuiltIn(state.PanelTasks, "后台任务", "Background Tasks", icons.Activity)
 	}
 	if a.host.OpenRailPage != nil {

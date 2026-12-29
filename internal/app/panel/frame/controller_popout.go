@@ -548,10 +548,6 @@ func (c *Controller) isNativeToggleableKindDisabled(kind state.PanelTabKind) boo
 	switch kind {
 	case state.PanelBrowser:
 		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelbrowser.PluginID, true) })
-	case state.PanelSideChat:
-		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelsidechat.PluginID, true) })
-	case state.PanelSubagents:
-		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelsubagents.PluginID, true) })
 	case state.PanelWebPreview:
 		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelwebpreview.PluginID, true) })
 	default:

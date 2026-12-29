@@ -195,13 +195,7 @@ func buildSideChatModelRow(r ui.Reader[theme.Palette], st *State, host Host) {
 	readSideChatID := func() string { return sideChatModelOf(host) }
 	buildReactiveRow(r, icons.Columns,
 		locales.SettingsSideChatModelTitle,
-		func() string {
-			detail := locales.SettingsSideChatModelDetail()
-			if !sideChatEnabledOf(host) {
-				detail = appendDetailHint(detail, locales.SettingsSideChatModelDisabledHint())
-			}
-			return detail
-		},
+		locales.SettingsSideChatModelDetail,
 		func() {
 			modelpicker.BuildTrigger(&st.SideChat, modelpicker.TriggerSpec{
 				Key:                "defmodel-sidechat-select",

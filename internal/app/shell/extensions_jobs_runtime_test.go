@@ -294,7 +294,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 		t.Fatalf("initPluginUIManager failed: %v", err)
 	}
 
-	const demoID = "plume.side-chat"
+	const demoID = "com.example.market-toggle-demo"
 	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
@@ -319,7 +319,6 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	}
 	t.Cleanup(unregV2)
 
-	h.app.Settings.SetSideChatSettings("", true)
 	h.applyUntil("插件就绪并处于启用态", func() bool {
 		return h.app.actions.IsPluginEnabled(demoID)
 	})
@@ -355,7 +354,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 		t.Fatalf("插件市场详情页缺少启停开关 %q，实际文本：%q", toggleLabel, h.tester.Texts())
 	}
 
-	// 1. 首次点击开关：应成功停用，不得出现「当前宿主尚未接入插件代管运行时」等报错，并同步偏好与 SideChatEnabled 信号。
+	// 1. 首次点击开关：应成功停用，不得出现「当前宿主尚未接入插件代管运行时」等报错，并同步偏好。
 	if err := h.tester.Click(toggleLabel); err != nil {
 		t.Fatalf("点击插件市场详情页启停开关失败: %v", err)
 	}
@@ -363,10 +362,9 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	if hub.ActionError != "" {
 		t.Fatalf("插件市场详情页停用插件不应报错，got=%q", hub.ActionError)
 	}
-	h.applyUntil("停用后运行时、偏好与侧边聊天信号同步为关闭", func() bool {
+	h.applyUntil("停用后运行时与偏好同步为关闭", func() bool {
 		return !h.app.actions.IsPluginEnabled(demoID) &&
-			!h.app.Prefs.PluginEnabled(demoID, true) &&
-			!h.app.Settings.SideChatEnabled()
+			!h.app.Prefs.PluginEnabled(demoID, true)
 	})
 	h.settle()
 
@@ -378,10 +376,9 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	if hub.ActionError != "" {
 		t.Fatalf("插件市场详情页重新启用插件不应报错，got=%q", hub.ActionError)
 	}
-	h.applyUntil("重新启用后运行时、偏好与侧边聊天信号同步为开启", func() bool {
+	h.applyUntil("重新启用后运行时与偏好同步为开启", func() bool {
 		return h.app.actions.IsPluginEnabled(demoID) &&
-			h.app.Prefs.PluginEnabled(demoID, false) &&
-			h.app.Settings.SideChatEnabled()
+			h.app.Prefs.PluginEnabled(demoID, false)
 	})
 	h.settle()
 

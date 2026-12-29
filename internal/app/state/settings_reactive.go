@@ -163,30 +163,12 @@ func (s *SettingsUIState) WatchSideChatModel() string {
 	return watchLazySignal(&s.sideChatModelSig, s.sideChatModel)
 }
 
-// SideChatEnabled 非追踪读取侧边聊天插件启用态（未显式同步前默认开启）。
-func (s *SettingsUIState) SideChatEnabled() bool {
-	if s == nil || !s.sideChatEnabledSet {
-		return true
-	}
-	return s.sideChatEnabled
-}
-
-// WatchSideChatEnabled 响应式订阅侧边聊天插件启用态。
-func (s *SettingsUIState) WatchSideChatEnabled() bool {
-	if s == nil {
-		return true
-	}
-	return watchLazySignal(&s.sideChatEnabledSig, s.SideChatEnabled())
-}
-
-// SetSideChatSettings 在主线程差量更新侧边聊天默认模型与启用态原生信号。
-func (s *SettingsUIState) SetSideChatSettings(modelID string, enabled bool) {
+// SetSideChatModel 在主线程差量更新侧边聊天默认模型原生信号。
+func (s *SettingsUIState) SetSideChatModel(modelID string) {
 	if s == nil {
 		return
 	}
-	s.sideChatEnabledSet = true
 	setLazySignal(&s.sideChatModel, &s.sideChatModelSig, strings.TrimSpace(modelID))
-	setLazySignal(&s.sideChatEnabled, &s.sideChatEnabledSig, enabled)
 }
 
 // WatchMemoryModel 响应式订阅长期记忆整理默认模型设置。

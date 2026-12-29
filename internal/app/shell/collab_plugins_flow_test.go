@@ -1,4 +1,4 @@
-// collab_plugins_flow_test.go 验证内置协作插件总装注册、设置页呈现、协作工具热启停、
+// collab_plugins_flow_test.go 验证内置协作模块总装注册、设置页呈现、常驻核心不可停用约束、
 // /btw 斜杠命令与会话受限命令全链路接线，以及动态右侧面板（AgentsPanel / SideChatPanel）与双会话分屏（split-view）共存。
 package shell
 
@@ -154,9 +154,9 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		}
 	}
 
-	// 4. 热停用各协作插件立即屏蔽其工具与钩子，且重新启用后恢复并不重复叠加具名钩子。
+	// 4. 4 个协作核心模块均不可停用且工具/钩子保持常驻；可切换内置模块（如 plume.worktree）仍支持热启停。
 	hooksBefore := len(agentReg.Hooks())
-	toggleChecks := []struct {
+	alwaysOnChecks := []struct {
 		pluginID  string
 		sessionID string
 		toolName  string
@@ -166,25 +166,28 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		{"plume.spawn-session", top.ID, "spawn_session"},
 		{"plume.sessions", top.ID, "send_message"},
 	}
-	for _, tc := range toggleChecks {
-		if err := h.app.actions.SetPluginEnabled(tc.pluginID, false); err != nil {
-			t.Fatalf("热停用 %s 失败: %v", tc.pluginID, err)
+	for _, tc := range alwaysOnChecks {
+		if err := h.app.actions.SetPluginEnabled(tc.pluginID, false); err == nil {
+			t.Fatalf("常驻核心模块 %s 必须拒绝停用", tc.pluginID)
 		}
-		h.applyUntil("热停用 "+tc.pluginID+" 屏蔽工具 "+tc.toolName, func() bool {
-			_, ok := agentReg.LookupFor(tc.sessionID, tc.toolName, filter)
-			return !ok
-		})
-
-		if err := h.app.actions.SetPluginEnabled(tc.pluginID, true); err != nil {
-			t.Fatalf("热重启用 %s 失败: %v", tc.pluginID, err)
+		if !h.app.actions.IsPluginEnabled(tc.pluginID) {
+			t.Fatalf("常驻核心模块 %s 应保持启用态", tc.pluginID)
 		}
-		h.applyUntil("热重启用 "+tc.pluginID+" 恢复工具 "+tc.toolName, func() bool {
-			_, ok := agentReg.LookupFor(tc.sessionID, tc.toolName, filter)
-			return ok
-		})
+		if _, ok := agentReg.LookupFor(tc.sessionID, tc.toolName, filter); !ok {
+			t.Fatalf("常驻核心模块 %s 的工具 %s 应持续可见", tc.pluginID, tc.toolName)
+		}
+	}
+	if err := h.app.actions.SetPluginEnabled("plume.worktree", false); err != nil {
+		t.Fatalf("可切换内置模块 plume.worktree 停用失败: %v", err)
+	}
+	if h.app.actions.IsPluginEnabled("plume.worktree") {
+		t.Fatal("停用 plume.worktree 后应返回未启用")
+	}
+	if err := h.app.actions.SetPluginEnabled("plume.worktree", true); err != nil {
+		t.Fatalf("可切换内置模块 plume.worktree 重启用失败: %v", err)
 	}
 	if hooksAfter := len(agentReg.Hooks()); hooksAfter != hooksBefore {
-		t.Fatalf("热启停循环后具名钩子不得重复叠加：before=%d after=%d", hooksBefore, hooksAfter)
+		t.Fatalf("启停操作后具名钩子不得重复叠加：before=%d after=%d", hooksBefore, hooksAfter)
 	}
 }
 
@@ -209,22 +212,16 @@ func TestCollabSlashCommandsBtwEndToEnd(t *testing.T) {
 		return false
 	}
 
-	// 1. /btw 可在斜杠补全菜单中被发现，且随插件热停用实时隐藏。
-	h.applyUntil("外部纯契约命令 /btw 进入斜杠补全菜单", func() bool {
+	// 1. /btw 在斜杠补全菜单中常驻可见，且拒绝停用 plume.side-chat。
+	h.applyUntil("原生核心命令 /btw 进入斜杠补全菜单", func() bool {
 		return hasSlashItem("btw", "/btw")
 	})
-	if err := h.app.actions.SetPluginEnabled("plume.side-chat", false); err != nil {
-		t.Fatal(err)
+	if err := h.app.actions.SetPluginEnabled("plume.side-chat", false); err == nil {
+		t.Fatal("常驻核心模块 plume.side-chat 必须拒绝停用")
 	}
-	h.applyUntil("停用 plume.side-chat 后斜杠补全菜单隐藏 /btw", func() bool {
-		return !hasSlashItem("btw", "/btw")
-	})
-	if err := h.app.actions.SetPluginEnabled("plume.side-chat", true); err != nil {
-		t.Fatal(err)
+	if !hasSlashItem("btw", "/btw") {
+		t.Fatal("拒绝停用后 /btw 应持续出现在斜杠补全菜单中")
 	}
-	h.applyUntil("重新启用 plume.side-chat 后 /btw 恢复出现在补全菜单", func() bool {
-		return hasSlashItem("btw", "/btw")
-	})
 
 	// 2. 通过主输入框 submitComposer 执行 /btw：自动打开侧边聊天右侧面板并建立子会话，同时清空草稿。
 	draft := "/btw 顺便检查下错误码定义"
@@ -407,16 +404,16 @@ func TestCollabDynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	// 4. 分屏与右侧面板同开时热停用 subagents 与 side-chat，优雅退场不崩溃且分屏保持完好。
-	if err := h.app.actions.SetPluginEnabled("plume.subagents", false); err != nil {
-		t.Fatal(err)
+	// 4. 分屏与右侧面板同开时尝试停用常驻核心协作模块均被拒绝，分屏与右侧面板保持完好。
+	if err := h.app.actions.SetPluginEnabled("plume.subagents", false); err == nil {
+		t.Fatal("常驻核心模块 plume.subagents 必须拒绝停用")
 	}
-	if err := h.app.actions.SetPluginEnabled("plume.side-chat", false); err != nil {
-		t.Fatal(err)
+	if err := h.app.actions.SetPluginEnabled("plume.side-chat", false); err == nil {
+		t.Fatal("常驻核心模块 plume.side-chat 必须拒绝停用")
 	}
 	h.settle()
-	if !h.app.Composer.Panes.IsSplit() {
-		t.Fatal("热停用协作面板插件后双会话分屏应继续正常工作")
+	if !h.app.Composer.Panes.IsSplit() || !h.app.panelCtrl.IsPanelOpen() {
+		t.Fatal("拒绝停用常驻协作模块后双会话分屏与右侧面板应保持完好")
 	}
 	_ = s2
 }

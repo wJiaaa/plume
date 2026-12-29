@@ -170,7 +170,7 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 func TestNewAppRespectsSplitViewDisabledPref(t *testing.T) {
 	pref := state.DefaultPreferences()
 	pref.SetSplitViewEnabled(false)
-	pref.SetPluginEnabled("plume.side-chat", false)
+	pref.SetPluginEnabled("plume.worktree", false)
 
 	a := newApp(t.TempDir(), nil, pref, nil)
 	t.Cleanup(a.close)
@@ -178,7 +178,7 @@ func TestNewAppRespectsSplitViewDisabledPref(t *testing.T) {
 	if a.Prefs.IsSplitViewEnabled() {
 		t.Fatal("newApp 应保留内建分屏关闭偏好")
 	}
-	if a.Prefs.PluginEnabled("plume.side-chat", true) {
+	if a.Prefs.PluginEnabled("plume.worktree", true) {
 		t.Fatal("关闭内建分屏不应破坏其他插件偏好")
 	}
 	if a.Host.ExtraSessionVisible != nil {

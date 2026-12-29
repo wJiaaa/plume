@@ -34,7 +34,6 @@ type Host struct {
 	AutoTitleEnabled   func() bool   // 常规页自动生成会话标题开关状态
 	MemoryAvailable    func() bool   // 长期记忆存储是否就绪
 	MemoryAutoEnabled  func() bool   // 项目记忆与后台自动整理开关是否均开启
-	SideChatEnabled    func() bool   // 内置侧边聊天插件是否处于启用态
 	Reduced            func() bool
 
 	// 默认对话模型可选内联的全局默认推理强度（当前模型不支持多档推理时返回空切片自动隐藏）。

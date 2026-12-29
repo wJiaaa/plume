@@ -142,8 +142,8 @@ func (m *Module) Tools() []agent.Tool {
 }
 
 func (m *Module) resolveSideAndParent(ctx context.Context, tc *agent.ToolContext) (side, parent session.Summary, errMsg string) {
-	if !m.isEnabled() {
-		return session.Summary{}, session.Summary{}, "sidechat: module is disabled"
+	if m == nil || m.svc == nil {
+		return session.Summary{}, session.Summary{}, "sidechat: service unavailable"
 	}
 	sid := ""
 	if tc != nil {

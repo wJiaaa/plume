@@ -105,10 +105,9 @@ type Link struct {
 	WaitingApproval bool
 }
 
-// Options 配置原生开新会话模块的热开关、偏好回调、会话库与工作树/时钟探测接口。
+// Options 配置原生开新会话模块的偏好回调、会话库与工作树/时钟探测接口。
 type Options struct {
 	Store               func() *session.Store
-	Enabled             func() bool
 	OffersEnabled       func() bool
 	SetOffersEnabled    func(bool)
 	DismissedIDs        func() []string
@@ -216,21 +215,19 @@ func (s *runtimeState) offerForSession(sid string) (string, *offerWaiter) {
 	return "", nil
 }
 
-// Module 承载 plume.spawn-session 原生工具、Offer 审批、提示词钩子与 UI 直调动作（零 sync.Mutex）。
+// Module 承载 plume.spawn-session 常驻原生工具、Offer 审批、提示词钩子与 UI 直调动作（零 sync.Mutex）。
 type Module struct {
 	svc           *collab.Service
 	opts          Options
-	enabled       atomic.Bool
 	offersEnabled atomic.Bool
 	st            atomic.Pointer[runtimeState]
 	subSeq        atomic.Uint64
 	subs          sync.Map // string(id) -> func()
 }
 
-// New 构造原生开新会话与移交模块，默认启用且开启另开会话询问。
+// New 构造常驻原生开新会话与移交模块，默认开启另开会话询问。
 func New(svc *collab.Service, opts Options) *Module {
 	m := &Module{svc: svc, opts: opts}
-	m.enabled.Store(true)
 	m.offersEnabled.Store(true)
 	var initial []string
 	if opts.DismissedIDs != nil {
@@ -250,24 +247,6 @@ func DeclaredRole() rolepolicy.RoleSpec {
 		PersonaPolicy: rolepolicy.PersonaPolicyInherit,
 		MemoryAccess:  rolepolicy.MemoryAccessReadWrite,
 		Interactions:  []string{"ask_user"},
-	}
-}
-
-// Enabled 报告开新会话模块当前是否热启用且未被协作服务热停用。
-func (m *Module) Enabled() bool {
-	if m == nil || m.svc == nil || m.svc.IsModuleDisabled(ModuleID) {
-		return false
-	}
-	if m.opts.Enabled != nil {
-		return m.opts.Enabled()
-	}
-	return m.enabled.Load()
-}
-
-// SetEnabled 更新未注入外部 Enabled 回调时的本地热开关。
-func (m *Module) SetEnabled(enabled bool) {
-	if m != nil {
-		m.enabled.Store(enabled)
 	}
 }
 
@@ -304,49 +283,20 @@ func IsToolName(toolName string) bool {
 	}
 }
 
-// IsToolVisible 返回指定工具在当前热开关下是否对模型可见。
-func (m *Module) IsToolVisible(toolName string) bool {
-	if IsToolName(toolName) {
-		return m.Enabled()
-	}
-	return true
-}
-
-// ToolFilter 返回接入 agent.Kernel 的工具过滤器，在关闭 plume.spawn-session 偏好后即刻隐藏 4 个工具。
-func (m *Module) ToolFilter() agent.SessionToolFilter {
-	return func(_ string, t agent.Tool) bool {
-		if t == nil {
-			return true
-		}
-		return m.IsToolVisible(t.Definition().Name)
-	}
-}
-
-// Register 注册 4 个原生工具、prompt.submit / model.context 钩子及隔离式原生角色契约，返回幂等解绑闭包。
-func (m *Module) Register(reg *agent.Registry) func() {
+// Register 永久注册 4 个核心工具、prompt.submit / model.context 钩子及隔离式原生角色契约。
+func (m *Module) Register(reg *agent.Registry) {
 	if m == nil {
-		return func() {}
+		return
 	}
 	if m.svc != nil && m.svc.RolePolicies() != nil {
 		m.svc.RolePolicies().SetNativeDeclaredRoles(ModuleID, []rolepolicy.RoleSpec{DeclaredRole()})
 	}
 	if reg != nil {
 		for _, t := range m.Tools() {
-			reg.RegisterPluginTool(ModuleID, t)
+			reg.RegisterTool(t)
 		}
-		reg.RegisterPluginHook(ModuleID, m.PromptSubmitHook())
-		reg.RegisterPluginHook(ModuleID, m.ModelContextHook())
-	}
-	var detached atomic.Bool
-	return func() {
-		if !detached.CompareAndSwap(false, true) {
-			return
-		}
-		if reg != nil {
-			reg.RemovePluginTools(ModuleID)
-			reg.RemovePluginHook(ModuleID, ModuleID+".prompt-submit")
-			reg.RemovePluginHook(ModuleID, ModuleID+".model-context")
-		}
+		reg.RegisterHook(m.PromptSubmitHook())
+		reg.RegisterHook(m.ModelContextHook())
 	}
 }
 

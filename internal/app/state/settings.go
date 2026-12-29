@@ -78,9 +78,6 @@ type SettingsUIState struct {
 	alwaysAllowRev        *ui.Signal[uint64]
 	sideChatModel         string
 	sideChatModelSig      *ui.Signal[string]
-	sideChatEnabled       bool
-	sideChatEnabledSet    bool
-	sideChatEnabledSig    *ui.Signal[bool]
 	memoryModel           string
 	memoryModelSig        *ui.Signal[string]
 	memoryAutoEnabled     bool

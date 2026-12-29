@@ -60,7 +60,7 @@ func (a *view) buildNativeSettingsSection(sec state.SettingsSectionID) bool {
 	case state.SecBrowser:
 		a.buildPluginDrivenSettingsPage(browserset.PluginID, locales.SettingsNavBrowser, locales.SettingsBrowserIntro, locales.SettingsPluginDisabledGeneric, icons.Compass, true)
 	case state.SecAgents:
-		a.buildPluginDrivenSettingsPage(subagentset.PluginID, locales.SettingsNavAgents, locales.SettingsAgentsIntro, locales.SettingsAgentsPluginDisabled, icons.Bot, true)
+		a.buildPluginDrivenSettingsPage(subagentset.PluginID, locales.SettingsNavAgents, locales.SettingsAgentsIntro, locales.SettingsAgentsPluginDisabled, icons.Bot, false)
 	default:
 		return false
 	}
@@ -68,12 +68,7 @@ func (a *view) buildNativeSettingsSection(sec state.SettingsSectionID) bool {
 }
 
 func (a *view) buildSpawnGeneralSettingsRow() {
-	ui.Show(func() bool {
-		_ = a.app.PluginsSignals().WatchCatalog()
-		return a.app.Prefs.PluginEnabled(spawnset.PluginID, true)
-	}, func() {
-		spawnset.BuildGeneralRow(a.spawnSettingsHost())
-	})
+	spawnset.BuildGeneralRow(a.spawnSettingsHost())
 }
 
 func (a *view) resetNativeSettingsOverlays() {
@@ -179,9 +174,6 @@ func (a *view) sideChatSettingsHost() sidechatset.Host {
 			a.app.Prefs.SetSideChatConfirmCloseTab(confirm)
 			a.app.SavePreferences()
 			return nil
-		},
-		ModuleEnabled: func() bool {
-			return a.app.Prefs.PluginEnabled(sidechatset.PluginID, true)
 		},
 		FollowMainHint: func() string {
 			_ = a.app.ModelCatalogRev()

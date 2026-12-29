@@ -36,7 +36,6 @@ import (
 	"plume/internal/app/sidebar/rail/sessioncards"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -74,7 +73,6 @@ func (a *app) wireNativeHostBridges() {
 		SubagentsHost:   &a.panels.subagents,
 		TranscriptHost:  &a.chat.transcript,
 		SidebarSessions: &a.sidebar.sessions,
-		PopoutTabRefs:   func() []statewf.PanelTabRef { return deskwin.PopoutTabRefs(&a.desktop.windows) },
 		OpenSplitSession: func(sid string) bool {
 			if a.stage != nil && a.stage.OpenSplit(sid) {
 				a.sessionCards.RecordViewed(sid)

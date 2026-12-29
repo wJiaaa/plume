@@ -29,8 +29,6 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/pluginops/actions"
-	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
-	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -39,7 +37,6 @@ import (
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/approval"
@@ -121,7 +118,7 @@ func (a *app) wireChatHosts() {
 		Running: &a.chat.running, Tools: &a.chat.tools, Cards: &a.chat.cards,
 		AddQuote: a.sessions.AddQuote,
 		CanAskInSideChat: func(sessionID string) bool {
-			if !a.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID) || a.nativeCollab.SideChatModule() == nil {
+			if a.nativeCollab.SideChatModule() == nil {
 				return false
 			}
 			if sid := strings.TrimSpace(sessionID); sid != "" {
@@ -247,7 +244,7 @@ func (a *app) buildChatToolsHost() chattools.Host {
 			if a.isProtectedPendingRequest(req.RequestID) {
 				return false
 			}
-			if spawncards.MatchOfferCard(req, a.nativeCollab.IsModuleEnabled(collabspawnsession.ModuleID)) {
+			if spawncards.MatchOfferCard(req) {
 				return true
 			}
 			return a.extUI.MatchRequestCard(req)
@@ -256,7 +253,7 @@ func (a *app) buildChatToolsHost() chattools.Host {
 			if a.isProtectedPendingRequest(req.RequestID) {
 				return false
 			}
-			if spawncards.MatchOfferCard(req, a.nativeCollab.IsModuleEnabled(collabspawnsession.ModuleID)) {
+			if spawncards.MatchOfferCard(req) {
 				spawncards.BuildOffer(spawncards.OfferCardSpec{
 					RequestCardReq: req,
 					Coordinator:    a.nativeCollab.SpawnOfferCoord(),
@@ -371,15 +368,15 @@ func (a *app) buildChatToolCard(req stateplugins.ToolCardReq) {
 		chattools.BuildPreviewToolCard(req, a.nativeWeb.BuildWebPreviewCardHost(req))
 		return
 	}
-	if spawncards.MatchToolCard(req, a.nativeCollab.IsModuleEnabled(collabspawnsession.ModuleID)) {
+	if spawncards.MatchToolCard(req) {
 		spawncards.BuildToolCard(spawncards.ToolCardSpec{ToolCardReq: req}, a.nativeCollab.BuildSpawnCardHost())
 		return
 	}
-	if a.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID) && sidechatcards.MatchToolCard(req) {
+	if sidechatcards.MatchToolCard(req) {
 		sidechatcards.BuildCard(sidechatcards.CardSpec{ToolCardReq: req}, a.nativeCollab.BuildSideChatCardHost())
 		return
 	}
-	if a.nativeCollab.IsModuleEnabled(subagent.ModuleID) && collabdata.MatchesTaskCardTool(req.ToolName) {
+	if collabdata.MatchesTaskCardTool(req.ToolName) {
 		subagentcards.BuildTaskCard(subagentcards.CardSpec{ToolCardReq: req}, a.nativeCollab.BuildSubagentCardHost())
 		return
 	}
@@ -392,13 +389,13 @@ func (a *app) isBuiltinNativeToolCard(req stateplugins.ToolCardReq) bool {
 	if chattools.MatchPreviewToolCard(req, a.nativeWeb.Tools() != nil && a.nativeWeb.Tools().PreviewEnabled()) {
 		return true
 	}
-	if spawncards.MatchToolCard(req, a.nativeCollab.IsModuleEnabled(collabspawnsession.ModuleID)) {
+	if spawncards.MatchToolCard(req) {
 		return true
 	}
-	if a.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID) && sidechatcards.MatchToolCard(req) {
+	if sidechatcards.MatchToolCard(req) {
 		return true
 	}
-	return a.nativeCollab.IsModuleEnabled(subagent.ModuleID) && collabdata.MatchesTaskCardTool(req.ToolName)
+	return collabdata.MatchesTaskCardTool(req.ToolName)
 }
 
 func (a *app) isLiveChatToolCard(req stateplugins.ToolCardReq) bool {

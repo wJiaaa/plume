@@ -1020,7 +1020,7 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 		t.Fatalf("ExtractSessionMentionIDs 未正确跳过代码块/转义或未去重: got=%v", gotIDs)
 	}
 
-	// 2. 展开必须仅保留 peerB（排除私有子代理），读取尾部记录、跨区脱敏 $HOME、清洗控制标签并按 plume.sessions 启停输出指引。
+	// 2. 展开必须仅保留 peerB（排除私有子代理），读取尾部记录、跨区脱敏 $HOME、清洗控制标签并始终输出会话互通指引。
 	snap, needsIO := chatcomposer.CaptureComposerExpandSnapshot(&h.app.App, raw)
 	if !needsIO {
 		t.Fatal("含有效 @session:<id> 必须标记需要异步读库")
@@ -1045,12 +1045,12 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 		t.Fatalf("plume.sessions 启用时应附按需 read_session/send_message 指引: %s", res.Text)
 	}
 
-	// 停用 plume.sessions 时不应附带工具指引。
+	// plume.sessions 为常驻核心能力，即使存在旧偏好标记也始终附带工具指引。
 	h.app.Prefs.SetPluginEnabled("plume.sessions", false)
-	snapDisabled, _ := chatcomposer.CaptureComposerExpandSnapshot(&h.app.App, raw)
-	resDisabled := chatcomposer.ExpandComposerTextWithSnapshot(raw, snapDisabled)
-	if strings.Contains(resDisabled.Text, "read_session") {
-		t.Fatalf("plume.sessions 停用时不应输出工具指引: %s", resDisabled.Text)
+	snapLegacy, _ := chatcomposer.CaptureComposerExpandSnapshot(&h.app.App, raw)
+	resLegacy := chatcomposer.ExpandComposerTextWithSnapshot(raw, snapLegacy)
+	if !strings.Contains(resLegacy.Text, "read_session") || !strings.Contains(resLegacy.Text, "send_message") {
+		t.Fatalf("plume.sessions 常驻核心应忽略旧停用偏好并继续输出工具指引: %s", resLegacy.Text)
 	}
 	h.app.Prefs.SetPluginEnabled("plume.sessions", true)
 

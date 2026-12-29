@@ -1,6 +1,6 @@
 // module_test.go 验证 L3 原生 subagents 模块：SetNativeDeclaredRoles 原生隔离、
 // 4 并发 FIFO 排队与四态续跑、stop_subagent、yield 三次重试裁决、检查点续跑与 Salvage 讨交接、
-// model.context 与 beforeToolExecute 守卫、agent:// 只读资源处理器及热停用闭环。
+// model.context 与 beforeToolExecute 守卫及 agent:// 只读资源处理器。
 package subagents
 
 import (
@@ -314,7 +314,7 @@ func TestSubagentHooksGuardReadOnlyAndContextInjection(t *testing.T) {
 	}
 }
 
-func TestSubagentAgentResourceHandlerAndHotDisable(t *testing.T) {
+func TestSubagentAgentResourceHandler(t *testing.T) {
 	ctx := context.Background()
 	svc, _, _, _, parentID := newTestCollabEnv(t, nil)
 	mod := NewModule(svc, t.TempDir(), Options{
@@ -349,17 +349,6 @@ func TestSubagentAgentResourceHandlerAndHotDisable(t *testing.T) {
 	fieldRes, err := resH.Resolve(ctx, resources.ParsedURL{Raw: "agent://sa-res-1/files.0.path", Path: "sa-res-1/files.0.path"}, resources.Scope{SessionID: parentID})
 	if err != nil || strings.TrimSpace(fieldRes.Content) != `"a.go"` {
 		t.Fatalf("agent://<id>/<field> resolve failed: %+v err=%v", fieldRes, err)
-	}
-
-	// 热停用拒绝新派发，重新启用恢复。
-	mod.HotDisable(ctx)
-	taskT := findTool(t, mod, subagent.ToolTask)
-	if out := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID}, json.RawMessage(`{"prompt":"blocked"}`)); !out.IsError {
-		t.Fatalf("disabled module must reject dispatch: %+v", out)
-	}
-	mod.Enable()
-	if out := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID}, json.RawMessage(`{"agent":"explore","prompt":"resumed"}`)); out.IsError {
-		t.Fatalf("re-enabled module should accept dispatch: %+v", out)
 	}
 }
 

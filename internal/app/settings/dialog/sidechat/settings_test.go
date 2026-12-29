@@ -150,11 +150,9 @@ func TestSideChatSettingsFollowOffWithoutCustomOpensPicker(t *testing.T) {
 	assertTreeClean(t, tt)
 }
 
-func TestSideChatSettingsConfirmCloseRollbackAndDisabled(t *testing.T) {
+func TestSideChatSettingsConfirmCloseRollbackAndRetry(t *testing.T) {
 	confirmVal := true
 	failNext := true
-	enabled := true
-	var refreshFn func()
 
 	palSig := ui.NewSignal(newTestPalette(false))
 	tt := ui.NewTester(func() {
@@ -169,11 +167,6 @@ func TestSideChatSettingsConfirmCloseRollbackAndDisabled(t *testing.T) {
 					}
 					confirmVal = confirm
 					return nil
-				},
-				ModuleEnabled: func() bool { return enabled },
-				WatchPrefs: func(_ *ui.Context, fn func()) func() {
-					refreshFn = fn
-					return func() { refreshFn = nil }
 				},
 			})
 		})
@@ -202,15 +195,6 @@ func TestSideChatSettingsConfirmCloseRollbackAndDisabled(t *testing.T) {
 	}
 	if !slices.Contains(tt.Texts(), en.SideChatSettingsSavedNotice()) {
 		t.Fatalf("expected saved banner after retry, texts=%q", tt.Texts())
-	}
-
-	enabled = false
-	if refreshFn != nil {
-		refreshFn()
-		tt.Frame()
-	}
-	if !slices.Contains(tt.Texts(), en.SettingsSideChatModelDisabledHint()) {
-		t.Fatalf("expected disabled hint banner when module disabled, texts=%q", tt.Texts())
 	}
 	assertTreeClean(t, tt)
 }

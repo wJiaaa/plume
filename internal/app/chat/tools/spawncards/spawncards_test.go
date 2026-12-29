@@ -63,23 +63,20 @@ func testModelOptions() []modelpicker.Option {
 }
 
 func TestSpawnCardsMatchers(t *testing.T) {
-	if !MatchToolCard(stateplugins.ToolCardReq{ToolName: ToolSpawnSession}, true) {
-		t.Fatal("expected spawn_session matched when enabled")
+	if !MatchToolCard(stateplugins.ToolCardReq{ToolName: ToolSpawnSession}) {
+		t.Fatal("expected spawn_session matched")
 	}
-	if !MatchToolCard(stateplugins.ToolCardReq{ToolName: "plume.spawn-session/hand_off_to_session"}, true) {
-		t.Fatal("expected qualified hand_off_to_session matched when enabled")
+	if !MatchToolCard(stateplugins.ToolCardReq{ToolName: "plume.spawn-session/hand_off_to_session"}) {
+		t.Fatal("expected qualified hand_off_to_session matched")
 	}
-	if MatchToolCard(stateplugins.ToolCardReq{ToolName: ToolSpawnSession}, false) {
-		t.Fatal("expected spawn_session unmatched when disabled")
-	}
-	if MatchToolCard(stateplugins.ToolCardReq{ToolName: "bash"}, true) {
+	if MatchToolCard(stateplugins.ToolCardReq{ToolName: "bash"}) {
 		t.Fatal("expected unrelated tool unmatched")
 	}
-	if !MatchOfferCard(stateplugins.RequestCardReq{Kind: string(statewf.RequestKindOffer)}, true) {
-		t.Fatal("expected RequestKindOffer matched when enabled")
+	if !MatchOfferCard(stateplugins.RequestCardReq{Kind: string(statewf.RequestKindOffer)}) {
+		t.Fatal("expected RequestKindOffer matched")
 	}
-	if MatchOfferCard(stateplugins.RequestCardReq{Kind: string(statewf.RequestKindOffer)}, false) {
-		t.Fatal("expected offer unmatched when disabled")
+	if MatchOfferCard(stateplugins.RequestCardReq{ToolName: "bash"}) {
+		t.Fatal("expected unrelated request unmatched")
 	}
 }
 

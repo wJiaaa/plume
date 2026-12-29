@@ -319,7 +319,7 @@ func (m *Module) LinkedChildren(ctx context.Context, sessionID string) []Link {
 
 // Commands 返回开新会话模块暴露给 Cmd+K 的静态与动态活跃关联会话快捷命令清单。
 func (m *Module) Commands() []collab.CommandDecl {
-	if !m.Enabled() {
+	if m == nil {
 		return nil
 	}
 	msg := locales.In(m.currentLocale())
@@ -353,7 +353,7 @@ func (m *Module) Commands() []collab.CommandDecl {
 
 // ExecuteCommand 执行 spawnsession-view-linked、spawnsession-open 及动态 spawnsession-open-1..8 命令。
 func (m *Module) ExecuteCommand(ctx context.Context, req collab.CommandRequest) (collab.CommandResult, error) {
-	if !m.Enabled() {
+	if m == nil {
 		return collab.CommandResult{}, nil
 	}
 	cmd := strings.TrimSpace(req.Command)

@@ -384,18 +384,30 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 	for _, item := range cat {
 		byID[item.ID] = item
 	}
-	wantMeta := map[string]stateplugins.PluginCategory{
-		"plume.session-status-cards": stateplugins.CategoryAppearance,
-		"plume.usage":                stateplugins.CategoryWorkspace,
-		"plume.sessions":             stateplugins.CategoryCollaboration,
+	wantMeta := map[string]struct {
+		cat        stateplugins.PluginCategory
+		canDisable bool
+	}{
+		"plume.session-status-cards": {cat: stateplugins.CategoryAppearance, canDisable: true},
+		"plume.usage":                {cat: stateplugins.CategoryWorkspace, canDisable: true},
+		"plume.sessions":             {cat: stateplugins.CategoryCollaboration, canDisable: false},
 	}
-	for id, wantCat := range wantMeta {
+	for id, want := range wantMeta {
 		item, ok := byID[id]
 		if !ok {
 			t.Fatalf("native builtin module %q missing from Catalog", id)
 		}
-		if item.Source != stateplugins.SourceBuiltin || item.Origin != "builtin" || item.Status != stateplugins.StatusEnabled || item.Category != wantCat {
-			t.Fatalf("unexpected catalog overview for %s: %+v (want cat=%v)", id, item, wantCat)
+		if item.Source != stateplugins.SourceBuiltin || item.Origin != "builtin" || item.Status != stateplugins.StatusEnabled || item.Category != want.cat || item.CanDisable != want.canDisable {
+			t.Fatalf("unexpected catalog overview for %s: %+v (want cat=%v canDisable=%v)", id, item, want.cat, want.canDisable)
+		}
+		if !want.canDisable {
+			if err := h.app.actions.SetPluginEnabled(id, false); err == nil {
+				t.Fatalf("always-on native module %s must reject disable", id)
+			}
+			if !h.app.actions.IsPluginEnabled(id) {
+				t.Fatalf("always-on native module %s must remain enabled", id)
+			}
+			continue
 		}
 		if err := h.app.actions.SetPluginEnabled(id, false); err != nil {
 			t.Fatalf("disable native builtin module %s failed: %v", id, err)
