@@ -103,6 +103,7 @@ func (a *Anthropic) newRequestCompat(
 		thinkingCfg = &anthropicThinkingConfig{Type: "disabled"}
 		sent.ThinkingOff = true
 	}
+	outputConfig, sent.ResponseFormat = applyAnthropicResponseFormat(ep, opts.ResponseFormat, outputConfig)
 
 	curProvider := strings.TrimSpace(a.config.Provider)
 	if curProvider == "" {
@@ -612,4 +613,26 @@ func encodeAnthropicToolResult(
 
 func isWireThinkingBlock(b anthropicContentBlock) bool {
 	return b.Type == "thinking" || b.Type == "redacted_thinking"
+}
+
+func applyAnthropicResponseFormat(
+	ep llm.CompatEndpoint,
+	rf *llm.ResponseFormat,
+	cur *anthropicOutputConfig,
+) (*anthropicOutputConfig, bool) {
+	if rf == nil || strings.TrimSpace(rf.Type) != "json_schema" || len(rf.Schema) == 0 || llm.IsParamDropped(ep, llm.ParamResponseFormat) {
+		return cur, false
+	}
+	var schemaMap map[string]any
+	if err := json.Unmarshal(rf.Schema, &schemaMap); err != nil || len(schemaMap) == 0 {
+		return cur, false
+	}
+	if cur == nil {
+		cur = &anthropicOutputConfig{}
+	}
+	cur.Format = &anthropicOutputFormat{
+		Type:   "json_schema",
+		Schema: normalizeAnthropicToolSchema(schemaMap),
+	}
+	return cur, true
 }

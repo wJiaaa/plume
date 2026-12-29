@@ -164,26 +164,29 @@ func (c *SessionsClient) Send(ctx context.Context, req SessionSendRequest) (Sess
 	return out, err
 }
 
-// ModelMessage 表示模型补全请求中的单条对话消息。
+// ModelMessage 表示模型补全请求中的单条对话消息；user 消息可选附带经宿主授权的 media:// 图片引用。
 type ModelMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role      string   `json:"role"`
+	Content   string   `json:"content"`
+	MediaRefs []string `json:"mediaRefs,omitempty"`
 }
 
 // ModelCompleteRequest 描述经宿主模型管线发起的补全请求（model.complete）。
 type ModelCompleteRequest struct {
-	Model     string         `json:"model,omitempty"`
-	System    string         `json:"system,omitempty"`
-	Messages  []ModelMessage `json:"messages"`
-	MaxTokens int            `json:"maxTokens,omitempty"`
+	Model          string                         `json:"model,omitempty"`
+	System         string                         `json:"system,omitempty"`
+	Messages       []ModelMessage                 `json:"messages"`
+	MaxTokens      int                            `json:"maxTokens,omitempty"`
+	ResponseFormat *pluginapi.ModelResponseFormat `json:"responseFormat,omitempty"`
 }
 
-// ModelCompleteResult 是宿主模型管线返回的补全文本与用量信息。
+// ModelCompleteResult 是宿主模型管线返回的补全文本、可选已校验结构化 JSON 与用量信息。
 type ModelCompleteResult struct {
-	Text         string `json:"text"`
-	Model        string `json:"model,omitempty"`
-	InputTokens  int    `json:"inputTokens,omitempty"`
-	OutputTokens int    `json:"outputTokens,omitempty"`
+	Text         string          `json:"text"`
+	JSON         json.RawMessage `json:"json,omitempty"`
+	Model        string          `json:"model,omitempty"`
+	InputTokens  int             `json:"inputTokens,omitempty"`
+	OutputTokens int             `json:"outputTokens,omitempty"`
 }
 
 // ImageGenRequest 描述经宿主生图管线发起的图像生成请求（model.image）。
@@ -223,8 +226,13 @@ type ModelClient struct {
 	sessionID string
 }
 
-// Complete 调用宿主模型管线生成文本补全（model.complete）。
+// Complete 调用宿主模型管线生成文本或多模态补全，可选启用结构化 JSON 输出约束（model.complete）。
 func (c *ModelClient) Complete(ctx context.Context, req ModelCompleteRequest) (ModelCompleteResult, error) {
+	if req.ResponseFormat != nil {
+		if err := req.ResponseFormat.Validate(); err != nil {
+			return ModelCompleteResult{}, err
+		}
+	}
 	var out ModelCompleteResult
 	err := c.host.callCapabilityJSON(ctx, pluginapi.CapModelComplete, "complete", c.callID, c.sessionID, req, &out)
 	return out, err

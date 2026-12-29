@@ -455,11 +455,21 @@ func JoinSystemSegments(segs []SystemSegment) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// ResponseFormat 描述发往模型的结构化 JSON 输出格式约束（"json_object" 或 "json_schema"）。
+type ResponseFormat struct {
+	Type   string
+	Name   string
+	Schema json.RawMessage
+	Strict bool
+}
+
 // StreamOptions 控制单次模型请求的附加参数。
 type StreamOptions struct {
 	System   []SystemSegment
 	Tools    []ToolDefinition
 	Thinking ThinkingEffort
+	// ResponseFormat 可选指定本次请求的结构化 JSON 输出约束；不支持原生字段的端点可按 ParamResponseFormat 降级。
+	ResponseFormat *ResponseFormat
 	// ServiceTier 指定本次请求的服务优先级档位（如 OpenAI 的 "priority"）；空串表示标准默认，不发送该字段。
 	ServiceTier ServiceTier
 	// SupportsThinking 为 nil 表示旧调用方未提供模型能力；非 nil 时严格按模型能力发思考开关。

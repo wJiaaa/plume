@@ -28,6 +28,7 @@ var chatDroppedParamsAllowlist = []llm.DroppedParam{
 	llm.ParamCacheKey,
 	llm.ParamCacheControl,
 	llm.ParamServiceTier,
+	llm.ParamResponseFormat,
 }
 
 var responsesDroppedParamsAllowlist = []llm.DroppedParam{
@@ -38,6 +39,7 @@ var responsesDroppedParamsAllowlist = []llm.DroppedParam{
 	llm.ParamIncludeEncrypted,
 	llm.ParamCacheKey,
 	llm.ParamServiceTier,
+	llm.ParamResponseFormat,
 }
 
 type openAIWireCompatRegistry struct {

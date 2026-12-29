@@ -167,6 +167,26 @@ func WithModelCompleteHandler(fn func(context.Context, pluginsdk.ModelCompleteRe
 	return func(c *harnessConfig) { c.backend.modelCompleteFn = fn }
 }
 
+// WithDocumentsExtractHandler 注册自定义文档抽字 stub（documents.extract）。
+func WithDocumentsExtractHandler(fn func(context.Context, pluginapi.DocumentExtractRequest) (pluginapi.DocumentExtractResponse, error)) Option {
+	return func(c *harnessConfig) { c.backend.documentsExtractFn = fn }
+}
+
+// WithUsageSummaryHandler 注册自定义汇总用量查询 stub（usage.read/summary）。
+func WithUsageSummaryHandler(fn func(context.Context, pluginapi.UsageSummaryRequest) (pluginapi.UsageSummaryResponse, error)) Option {
+	return func(c *harnessConfig) { c.backend.usageSummaryFn = fn }
+}
+
+// WithUsageHourlyHandler 注册自定义小时桶用量查询 stub（usage.read/hourly）。
+func WithUsageHourlyHandler(fn func(context.Context, pluginapi.UsageHourlyRequest) (pluginapi.UsageHourlyResponse, error)) Option {
+	return func(c *harnessConfig) { c.backend.usageHourlyFn = fn }
+}
+
+// WithWebSearchHandler 注册自定义受控网页搜索 stub（web.search）。
+func WithWebSearchHandler(fn func(context.Context, pluginapi.WebSearchRequest) (pluginapi.WebSearchResponse, error)) Option {
+	return func(c *harnessConfig) { c.backend.webSearchFn = fn }
+}
+
 // WithServiceHandler 注册假宿主中可被插件经 service.call 调用的命名服务 stub。
 func WithServiceHandler(service string, fn func(context.Context, pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)) Option {
 	return func(c *harnessConfig) { c.backend.serviceFns[service] = fn }

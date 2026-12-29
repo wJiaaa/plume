@@ -3,6 +3,7 @@
 package openai
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -98,7 +99,78 @@ func applyChatCompatParams(payload map[string]any, ep llm.CompatEndpoint, opts l
 		payload["reasoning_effort"] = "none"
 		sent.ReasoningOff = true
 	}
+	if rf := buildOpenAIChatResponseFormat(opts.ResponseFormat); rf != nil && !llm.IsParamDropped(ep, llm.ParamResponseFormat) {
+		payload["response_format"] = rf
+		sent.ResponseFormat = true
+	}
 	return sent, cacheHeaders
+}
+
+func buildOpenAIChatResponseFormat(rf *llm.ResponseFormat) map[string]any {
+	if rf == nil {
+		return nil
+	}
+	switch strings.TrimSpace(rf.Type) {
+	case "json_object":
+		return map[string]any{"type": "json_object"}
+	case "json_schema":
+		schemaMap := decodeResponseSchemaMap(rf.Schema)
+		if schemaMap == nil {
+			return nil
+		}
+		name := strings.TrimSpace(rf.Name)
+		if name == "" {
+			name = "response"
+		}
+		return map[string]any{
+			"type": "json_schema",
+			"json_schema": map[string]any{
+				"name":   name,
+				"schema": schemaMap,
+				"strict": rf.Strict,
+			},
+		}
+	default:
+		return nil
+	}
+}
+
+func buildOpenAIResponsesTextFormat(rf *llm.ResponseFormat) map[string]any {
+	if rf == nil {
+		return nil
+	}
+	switch strings.TrimSpace(rf.Type) {
+	case "json_object":
+		return map[string]any{"type": "json_object"}
+	case "json_schema":
+		schemaMap := decodeResponseSchemaMap(rf.Schema)
+		if schemaMap == nil {
+			return nil
+		}
+		name := strings.TrimSpace(rf.Name)
+		if name == "" {
+			name = "response"
+		}
+		return map[string]any{
+			"type":   "json_schema",
+			"name":   name,
+			"schema": schemaMap,
+			"strict": rf.Strict,
+		}
+	default:
+		return nil
+	}
+}
+
+func decodeResponseSchemaMap(raw json.RawMessage) map[string]any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil || len(m) == 0 {
+		return nil
+	}
+	return llm.HoistLocalRefs(llm.CanonicalizeSchema(m))
 }
 
 func applyResponsesCompatParams(payload map[string]any, ep llm.CompatEndpoint, opts llm.StreamOptions, _ bool) (llm.SentParams, map[string]string) {
@@ -133,6 +205,10 @@ func applyResponsesCompatParams(payload map[string]any, ep llm.CompatEndpoint, o
 		opts.SupportsThinking != nil {
 		payload["reasoning"] = map[string]any{"effort": "none"}
 		sent.ReasoningOff = true
+	}
+	if tf := buildOpenAIResponsesTextFormat(opts.ResponseFormat); tf != nil && !llm.IsParamDropped(ep, llm.ParamResponseFormat) {
+		payload["text"] = map[string]any{"format": tf}
+		sent.ResponseFormat = true
 	}
 	return sent, cacheHeaders
 }

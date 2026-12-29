@@ -408,7 +408,7 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 		ResolveTurnModel: func(string) (agent.Model, string) {
 			return stubDirectModel{reply: "ok-direct"}, "openai/gpt-5"
 		},
-		RunTextCompletion: func(ctx context.Context, model agent.Model, _ string, msgs []llm.Message, _ int) (string, int, int, error) {
+		RunTextCompletion: func(ctx context.Context, model agent.Model, _ string, msgs []llm.Message, _ int, _ *llm.ResponseFormat) (string, int, int, error) {
 			msg, err := model.Stream(ctx, msgs, nil)
 			return msg.Text(), msg.Usage.Input, msg.Usage.Output, err
 		},

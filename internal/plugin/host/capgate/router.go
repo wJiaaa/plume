@@ -106,8 +106,21 @@ func (g *Gate) Invoke(ctx context.Context, req Request) (json.RawMessage, error)
 		return nil, err
 	}
 	if g.limiter != nil {
-		if req.Capability == pluginapi.CapModelComplete {
+		switch req.Capability {
+		case pluginapi.CapModelComplete:
 			release, err := g.limiter.acquireModel(req.Caller.PluginID)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+		case pluginapi.CapDocumentsExtract:
+			release, err := g.limiter.acquireDocuments(req.Caller.PluginID)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+		case pluginapi.CapWebSearch:
+			release, err := g.limiter.acquireWebSearch(req.Caller.PluginID)
 			if err != nil {
 				return nil, err
 			}

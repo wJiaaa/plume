@@ -405,6 +405,7 @@
             "secrets.seal", "secrets.unseal",
             "sessions.read", "sessions.write", "sessions.subsession", "sessions.peer", "session.observe.all", "session.manage",
             "model.complete", "model.image",
+            "documents.extract", "usage.read", "web.search",
             "media.rw", "resources.register", "net.fetch", "system.trash",
             "ui.publish", "ui.host_action", "ui.notifications", "engine.list",
             "appearance.read", "appearance.write",

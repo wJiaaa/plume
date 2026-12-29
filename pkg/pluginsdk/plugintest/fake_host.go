@@ -59,6 +59,10 @@ type fakeBackend struct {
 	execFn              func(context.Context, pluginsdk.ExecRequest) (pluginsdk.ExecResult, error)
 	gitFn               func(context.Context, pluginsdk.GitRequest) (pluginsdk.GitResult, error)
 	modelCompleteFn     func(context.Context, pluginsdk.ModelCompleteRequest) (pluginsdk.ModelCompleteResult, error)
+	documentsExtractFn  func(context.Context, pluginapi.DocumentExtractRequest) (pluginapi.DocumentExtractResponse, error)
+	usageSummaryFn      func(context.Context, pluginapi.UsageSummaryRequest) (pluginapi.UsageSummaryResponse, error)
+	usageHourlyFn       func(context.Context, pluginapi.UsageHourlyRequest) (pluginapi.UsageHourlyResponse, error)
+	webSearchFn         func(context.Context, pluginapi.WebSearchRequest) (pluginapi.WebSearchResponse, error)
 	filesExportRevealFn func(context.Context, string, string) error
 	processStdioFn      func(context.Context, string, json.RawMessage) (json.RawMessage, error)
 	hostActionFn        func(context.Context, uischema.HostAction) (json.RawMessage, error)
@@ -135,6 +139,12 @@ func (b *fakeBackend) handleCapability(ctx context.Context, req pluginapi.Capabi
 		return b.handleSessions(req)
 	case pluginapi.CapModelComplete, pluginapi.CapModelImage:
 		return b.handleModel(ctx, req)
+	case pluginapi.CapDocumentsExtract:
+		return b.handleDocumentsExtract(ctx, req)
+	case pluginapi.CapUsageRead:
+		return b.handleUsageRead(ctx, req)
+	case pluginapi.CapWebSearch:
+		return b.handleWebSearch(ctx, req)
 	case pluginapi.CapMediaRW:
 		return b.handleMedia(req)
 	case pluginapi.CapFilesExport:
@@ -517,4 +527,116 @@ func (b *fakeBackend) handleAppearance(req pluginapi.CapabilityRequest) (plugina
 	default:
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unknown appearance action")
 	}
+}
+
+func (b *fakeBackend) handleDocumentsExtract(ctx context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "", pluginapi.DocumentsExtractActionExtract:
+	default:
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported documents.extract action")
+	}
+	var in pluginapi.DocumentExtractRequest
+	if err := json.Unmarshal(req.Payload, &in); err != nil {
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid documents.extract payload")
+	}
+	if err := in.Validate(); err != nil {
+		return pluginapi.CapabilityResult{}, err
+	}
+	b.mu.Lock()
+	fn := b.documentsExtractFn
+	b.mu.Unlock()
+	if fn != nil {
+		res, err := fn(ctx, in)
+		if err != nil {
+			return pluginapi.CapabilityResult{}, err
+		}
+		return marshalCapData(res)
+	}
+	return marshalCapData(pluginapi.DocumentExtractResponse{Supported: true, Text: ""})
+}
+
+func (b *fakeBackend) handleUsageRead(ctx context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+	b.mu.Lock()
+	summaryFn := b.usageSummaryFn
+	hourlyFn := b.usageHourlyFn
+	b.mu.Unlock()
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "", pluginapi.UsageReadActionSummary:
+		var in pluginapi.UsageSummaryRequest
+		if len(req.Payload) > 0 {
+			if err := json.Unmarshal(req.Payload, &in); err != nil {
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid usage.read summary payload")
+			}
+		}
+		if err := in.Validate(); err != nil {
+			return pluginapi.CapabilityResult{}, err
+		}
+		if summaryFn != nil {
+			res, err := summaryFn(ctx, in)
+			if err != nil {
+				return pluginapi.CapabilityResult{}, err
+			}
+			return marshalCapData(res)
+		}
+		return marshalCapData(pluginapi.UsageSummaryResponse{
+			SessionID:  in.SessionID,
+			FromMs:     in.FromMs,
+			ToMs:       in.ToMs,
+			ByModel:    []pluginapi.UsageModelBucket{},
+			ByProvider: []pluginapi.UsageProviderBucket{},
+		})
+	case pluginapi.UsageReadActionHourly:
+		var in pluginapi.UsageHourlyRequest
+		if len(req.Payload) > 0 {
+			if err := json.Unmarshal(req.Payload, &in); err != nil {
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid usage.read hourly payload")
+			}
+		}
+		if err := in.Validate(); err != nil {
+			return pluginapi.CapabilityResult{}, err
+		}
+		if hourlyFn != nil {
+			res, err := hourlyFn(ctx, in)
+			if err != nil {
+				return pluginapi.CapabilityResult{}, err
+			}
+			return marshalCapData(res)
+		}
+		return marshalCapData(pluginapi.UsageHourlyResponse{
+			FromMs:  in.FromMs,
+			ToMs:    in.ToMs,
+			Buckets: []pluginapi.UsageHourlyBucket{},
+		})
+	default:
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported usage.read action")
+	}
+}
+
+func (b *fakeBackend) handleWebSearch(ctx context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "", pluginapi.WebSearchActionSearch:
+	default:
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported web.search action")
+	}
+	var in pluginapi.WebSearchRequest
+	if err := json.Unmarshal(req.Payload, &in); err != nil {
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid web.search payload")
+	}
+	if err := in.Validate(); err != nil {
+		return pluginapi.CapabilityResult{}, err
+	}
+	b.mu.Lock()
+	fn := b.webSearchFn
+	b.mu.Unlock()
+	if fn != nil {
+		res, err := fn(ctx, in)
+		if err != nil {
+			return pluginapi.CapabilityResult{}, err
+		}
+		return marshalCapData(res)
+	}
+	return marshalCapData(pluginapi.WebSearchResponse{
+		Query:   strings.TrimSpace(in.Query),
+		Sources: []pluginapi.WebSearchSource{},
+	})
 }

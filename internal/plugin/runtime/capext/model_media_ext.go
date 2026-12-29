@@ -23,11 +23,12 @@ import (
 const (
 	extMaxModelTokens = 16384
 	// 补全仅接收短文本对话，系统提示与消息正文各自使用一份 64 KiB 提示预算。
-	extMaxModelMessages    = 128
-	extMaxPromptBytes      = 64 * 1024
-	extMaxMediaBytes       = 16 * 1024 * 1024
-	extMaxMediaB64Bytes    = ((extMaxMediaBytes + 2) / 3) * 4
-	extMediaReadChunkBytes = pluginapi.MaxStdioChunkBytes
+	extMaxModelMessages        = 128
+	extMaxPromptBytes          = 64 * 1024
+	extMaxModelImageTotalBytes = 16 * 1024 * 1024
+	extMaxMediaBytes           = 16 * 1024 * 1024
+	extMaxMediaB64Bytes        = ((extMaxMediaBytes + 2) / 3) * 4
+	extMediaReadChunkBytes     = pluginapi.MaxStdioChunkBytes
 )
 
 type extGateway struct {
@@ -54,103 +55,298 @@ func (g *extGateway) handleModelComplete(ctx context.Context, req capgate.Reques
 	if a := strings.ToLower(strings.TrimSpace(req.Action)); a != "" && a != "complete" {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown model.complete action %q", a))
 	}
-	in, err := extDecodeModelComplete(req.Payload)
+	in, mediaRefsByMsg, err := extDecodeModelComplete(req.Payload)
 	if err != nil {
 		return nil, err
 	}
+	if len(mediaRefsByMsg) > 0 {
+		if err := g.attachCompleteMediaRefs(ctx, req, &in, mediaRefsByMsg); err != nil {
+			return nil, err
+		}
+	}
+	if in.ResponseFormat != nil {
+		in.System = appendJSONFormatInstruction(in.System, in.ResponseFormat)
+	}
 	resp, err := g.deps.ModelOps.Complete(ctx, in)
-	return capimpl.MarshalResult(ctx, resp, "{}", err)
+	if err != nil {
+		return nil, capimpl.MapErr(ctx, err)
+	}
+	if in.ResponseFormat != nil {
+		compact, vErr := validateStructuredModelJSON(resp.Text, in.ResponseFormat)
+		if vErr != nil {
+			return nil, vErr
+		}
+		resp.JSON = compact
+	}
+	return capimpl.MarshalResult(ctx, resp, "{}", nil)
 }
 
-func extDecodeModelComplete(raw json.RawMessage) (ModelCompleteRequest, error) {
+func extDecodeModelComplete(raw json.RawMessage) (ModelCompleteRequest, map[int][]string, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		trimmed = []byte("{}")
 	}
 	if len(trimmed) > pluginapi.MaxPayloadBytes {
-		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "capability payload exceeds maximum size")
+		return ModelCompleteRequest{}, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "capability payload exceeds maximum size")
 	}
 	if trimmed[0] != '{' {
-		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "capability payload must be a JSON object")
+		return ModelCompleteRequest{}, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "capability payload must be a JSON object")
 	}
 	var wire struct {
-		Model, System string
-		Messages      []json.RawMessage
-		MaxTokens     int
+		Model, System  string
+		Messages       []json.RawMessage
+		MaxTokens      int
+		ResponseFormat *pluginapi.ModelResponseFormat
 	}
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&wire); err != nil {
-		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid model.complete payload: "+err.Error())
+		return ModelCompleteRequest{}, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid model.complete payload: "+err.Error())
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); err != io.EOF {
-		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid model.complete payload: unexpected trailing data")
+		return ModelCompleteRequest{}, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid model.complete payload: unexpected trailing data")
 	}
 	if len(wire.System) > extMaxPromptBytes {
-		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete system exceeds 64 KiB")
+		return ModelCompleteRequest{}, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete system exceeds 64 KiB")
 	}
 	if len(wire.Messages) == 0 || len(wire.Messages) > extMaxModelMessages {
-		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete requires 1..128 messages")
+		return ModelCompleteRequest{}, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete requires 1..128 messages")
+	}
+	if wire.ResponseFormat != nil {
+		if err := wire.ResponseFormat.Validate(); err != nil {
+			return ModelCompleteRequest{}, nil, err
+		}
 	}
 	msgs := make([]llm.Message, len(wire.Messages))
 	remaining := extMaxPromptBytes
+	var mediaRefsByMsg map[int][]string
+	totalImages := 0
 	for i, rawMsg := range wire.Messages {
-		msg, ok := decodeCompletionMessage(rawMsg)
+		msg, refs, ok := decodeCompletionMessage(rawMsg)
 		if !ok {
-			return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("message[%d] requires a user or assistant role and text only", i))
+			return ModelCompleteRequest{}, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("message[%d] has invalid role, content, or mediaRefs", i))
 		}
 		for _, block := range msg.Content {
 			remaining -= len(block.Text)
 		}
 		if remaining < 0 {
-			return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete message text exceeds 64 KiB")
+			return ModelCompleteRequest{}, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete message text exceeds 64 KiB")
+		}
+		if len(refs) > 0 {
+			totalImages += len(refs)
+			if totalImages > pluginapi.MaxModelCompleteImagesPerRequest {
+				return ModelCompleteRequest{}, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete exceeds 8 mediaRefs limit")
+			}
+			if mediaRefsByMsg == nil {
+				mediaRefsByMsg = make(map[int][]string)
+			}
+			mediaRefsByMsg[i] = refs
 		}
 		msgs[i] = msg
 	}
 	if wire.MaxTokens < 0 {
-		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "maxTokens must be non-negative")
+		return ModelCompleteRequest{}, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "maxTokens must be non-negative")
 	}
 	return ModelCompleteRequest{
 		Model: strings.TrimSpace(wire.Model), System: wire.System, Messages: msgs,
-		MaxTokens: min(wire.MaxTokens, extMaxModelTokens),
-	}, nil
+		MaxTokens:      min(wire.MaxTokens, extMaxModelTokens),
+		ResponseFormat: wire.ResponseFormat,
+	}, mediaRefsByMsg, nil
 }
 
-func decodeCompletionMessage(raw json.RawMessage) (llm.Message, bool) {
-	// SDK 发送字符串，宿主可发送文本块。只构造文本，严禁透传工具参数、附件或本地路径。
+func decodeCompletionMessage(raw json.RawMessage) (llm.Message, []string, bool) {
+	// SDK 发送字符串，宿主可发送文本块；仅 user 消息允许携带受控 mediaRefs 图片引用，严禁透传工具参数或本地路径。
 	var in struct {
 		Role      string
 		Content   json.RawMessage
+		MediaRefs []string
 		Timestamp int64
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&in) != nil || (in.Role != llm.RoleUser && in.Role != llm.RoleAssistant) || len(in.Content) == 0 {
-		return llm.Message{}, false
+	if dec.Decode(&in) != nil || (in.Role != llm.RoleUser && in.Role != llm.RoleAssistant) {
+		return llm.Message{}, nil, false
 	}
-	msg := llm.Message{Role: in.Role}
-	if in.Content[0] == '"' {
-		var text string
-		if json.Unmarshal(in.Content, &text) != nil || strings.TrimSpace(text) == "" {
-			return llm.Message{}, false
+	refs, ok := normalizeCompleteMediaRefs(in.Role, in.MediaRefs)
+	if !ok {
+		return llm.Message{}, nil, false
+	}
+	blocks, ok := decodeCompletionTextBlocks(in.Content, len(refs) > 0)
+	if !ok {
+		return llm.Message{}, nil, false
+	}
+	return llm.Message{Role: in.Role, Content: blocks}, refs, true
+}
+
+func normalizeCompleteMediaRefs(role string, raw []string) ([]string, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	if role != llm.RoleUser || len(raw) > pluginapi.MaxModelCompleteImagesPerMessage {
+		return nil, false
+	}
+	refs := make([]string, 0, len(raw))
+	for _, r := range raw {
+		trimmed := strings.TrimSpace(r)
+		if !pluginapi.IsSafeMediaRef(trimmed) {
+			return nil, false
 		}
-		msg.Content = []llm.Content{{Type: "text", Text: text}}
-		return msg, true
+		refs = append(refs, trimmed)
+	}
+	return refs, true
+}
+
+func decodeCompletionTextBlocks(raw json.RawMessage, allowEmpty bool) ([]llm.Content, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, allowEmpty
+	}
+	if trimmed[0] == '"' {
+		var text string
+		if json.Unmarshal(trimmed, &text) != nil {
+			return nil, false
+		}
+		if strings.TrimSpace(text) == "" {
+			return nil, allowEmpty
+		}
+		return []llm.Content{{Type: "text", Text: text}}, true
 	}
 	var blocks []struct{ Type, Text string }
-	dec = json.NewDecoder(bytes.NewReader(in.Content))
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&blocks) != nil || len(blocks) == 0 {
-		return llm.Message{}, false
+		return nil, false
 	}
+	out := make([]llm.Content, 0, len(blocks))
 	for _, block := range blocks {
 		if block.Type != "text" || strings.TrimSpace(block.Text) == "" {
-			return llm.Message{}, false
+			return nil, false
 		}
-		msg.Content = append(msg.Content, llm.Content{Type: "text", Text: block.Text})
+		out = append(out, llm.Content{Type: "text", Text: block.Text})
 	}
-	return msg, true
+	return out, true
+}
+
+func (g *extGateway) attachCompleteMediaRefs(
+	ctx context.Context,
+	req capgate.Request,
+	in *ModelCompleteRequest,
+	mediaRefsByMsg map[int][]string,
+) error {
+	if g.deps.MediaOps == nil {
+		return pluginapi.NewError(pluginapi.CodeUnsupported, "media store is not configured for multimodal completion")
+	}
+	sid := g.boundSessionID(req, "")
+	if sid != "" && !capimpl.IsSafeID(sid) {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId for multimodal completion")
+	}
+	totalBytes := 0
+	for msgIdx := range in.Messages {
+		refs := mediaRefsByMsg[msgIdx]
+		if len(refs) == 0 {
+			continue
+		}
+		for _, ref := range refs {
+			if _, _, err := media.ValidateAuthorizedMediaRef(sid, ref); err != nil {
+				return err
+			}
+			mt, data, err := g.deps.MediaOps.Read(ctx, sid, ref)
+			if err != nil {
+				return capimpl.MapErr(ctx, err)
+			}
+			normMIME, ok := normalizeAllowedVisionMIME(mt)
+			if !ok {
+				return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("model.complete mediaRef %q has unsupported image MIME %q", ref, mt))
+			}
+			if len(data) == 0 || !llm.IsImageDimensionsSafe(data) {
+				return pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete image is empty or exceeds safe dimensions")
+			}
+			totalBytes += len(data)
+			if totalBytes > extMaxModelImageTotalBytes {
+				return pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete total image bytes exceed 16 MiB limit")
+			}
+			in.Messages[msgIdx].Content = append(in.Messages[msgIdx].Content, llm.Content{
+				Type:      "image",
+				MediaType: normMIME,
+				Data:      base64.StdEncoding.EncodeToString(data),
+			})
+		}
+	}
+	return nil
+}
+
+func normalizeAllowedVisionMIME(raw string) (string, bool) {
+	mt, _, err := mime.ParseMediaType(strings.TrimSpace(raw))
+	if err != nil {
+		mt = strings.TrimSpace(raw)
+	}
+	mt = strings.ToLower(strings.TrimSpace(mt))
+	if mt == "image/jpg" {
+		mt = "image/jpeg"
+	}
+	switch mt {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return mt, true
+	default:
+		return "", false
+	}
+}
+
+func appendJSONFormatInstruction(system string, rf *pluginapi.ModelResponseFormat) string {
+	var extra string
+	if strings.TrimSpace(rf.Type) == pluginapi.ModelResponseFormatJSONSchema {
+		var compact bytes.Buffer
+		schemaStr := string(rf.Schema)
+		if json.Compact(&compact, rf.Schema) == nil {
+			schemaStr = compact.String()
+		}
+		extra = "Output ONLY a single valid JSON value strictly conforming to this JSON Schema (no markdown fences, no commentary):\n" + schemaStr
+	} else {
+		extra = "Output ONLY a single valid JSON object (no markdown fences, no commentary)."
+	}
+	if strings.TrimSpace(system) == "" {
+		return extra
+	}
+	return strings.TrimRight(system, "\n") + "\n\n" + extra
+}
+
+func validateStructuredModelJSON(rawText string, rf *pluginapi.ModelResponseFormat) (json.RawMessage, error) {
+	candidate := stripMarkdownJSONFence(rawText)
+	if candidate == "" || !json.Valid([]byte(candidate)) {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "model did not return valid JSON")
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, []byte(candidate)); err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "model returned invalid JSON")
+	}
+	raw := compact.Bytes()
+	if strings.TrimSpace(rf.Type) == pluginapi.ModelResponseFormatJSONObject {
+		if len(raw) == 0 || raw[0] != '{' {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "model response must be a JSON object")
+		}
+		return json.RawMessage(raw), nil
+	}
+	if err := pluginapi.ValidateJSONValue(rf.Schema, json.RawMessage(raw)); err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "model JSON does not conform to schema: "+err.Error())
+	}
+	return json.RawMessage(raw), nil
+}
+
+func stripMarkdownJSONFence(raw string) string {
+	s := strings.TrimSpace(raw)
+	if !strings.HasPrefix(s, "```") {
+		return s
+	}
+	nl := strings.IndexByte(s, '\n')
+	if nl < 0 {
+		return s
+	}
+	body := strings.TrimSpace(s[nl+1:])
+	if end := strings.LastIndex(body, "```"); end >= 0 {
+		return strings.TrimSpace(body[:end])
+	}
+	return s
 }
 
 func (g *extGateway) handleModelImage(ctx context.Context, req capgate.Request) (json.RawMessage, error) {

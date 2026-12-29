@@ -114,6 +114,9 @@ func capabilityBudget(capability pluginapi.Capability, action string) int {
 		case pluginapi.WebPreviewActionCreate, pluginapi.WebPreviewActionCapture:
 			budgetMs = 60000
 		}
+	case pluginapi.CapDocumentsExtract, pluginapi.CapWebSearch:
+		// 因为文档文字层抽取与外部搜索请求合法耗时可超过默认 10 秒，所以分配 60 秒客户端超时预算。
+		budgetMs = 60000
 	case pluginapi.CapBrowser:
 		// 因为 open 与 act(eval) 需等待人工审批或长步骤导航，screenshot 需等待截图完成，所以分配长超时预算。
 		switch action {

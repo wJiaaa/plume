@@ -13,9 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -59,6 +62,7 @@ var (
 	_ capext.PeerOps              = (*Backend)(nil)
 	_ capext.ModelOps             = (*Backend)(nil)
 	_ capext.ImageModelCatalogOps = (*Backend)(nil)
+	_ capext.WebSearchOps         = (*Backend)(nil)
 	_ capext.ChangesOps           = (*Backend)(nil)
 )
 
@@ -95,6 +99,7 @@ func (b *Backend) BuildCapextDeps() capext.Deps {
 		ListTools:            b.listTools,
 		ModelOps:             b,
 		ImageModelCatalogOps: b,
+		WebSearchOps:         b,
 		MediaOps:             sessionops.PluginMediaStore{DataDir: b.dataDir, Store: b.store},
 		GitOps:               GitOps{},
 		ChangesOps:           b,
@@ -248,6 +253,38 @@ func (b *Backend) CancelWakeup(_ context.Context, sid, wid string) error {
 		return fmt.Errorf("wakeup %q not found: %w", wid, os.ErrNotExist)
 	}
 	return nil
+}
+
+// Search 复用宿主 websearch.SearchEngine 执行受控脱敏网页搜索，不向插件暴露搜索供应商密钥。
+func (b *Backend) Search(ctx context.Context, req pluginapi.WebSearchRequest) (pluginapi.WebSearchResponse, error) {
+	if b == nil || b.rt == nil || b.rt.Ext == nil || b.rt.Ext.ExtBundle == nil || b.rt.Ext.ExtBundle.SearchEngine == nil {
+		return pluginapi.WebSearchResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "web search engine unavailable")
+	}
+	out, err := b.rt.Ext.ExtBundle.SearchEngine.SearchWithRequest(ctx, websearch.SearchRequest{
+		Query:      strings.TrimSpace(req.Query),
+		MaxResults: req.MaxResults,
+		Topic:      req.Topic,
+	})
+	if err != nil {
+		return pluginapi.WebSearchResponse{}, err
+	}
+	sources := make([]pluginapi.WebSearchSource, 0, len(out.Result.Sources))
+	for _, s := range out.Result.Sources {
+		sources = append(sources, pluginapi.WebSearchSource{
+			Title:       strings.TrimSpace(s.Title),
+			URL:         strings.TrimSpace(s.URL),
+			Snippet:     strings.TrimSpace(s.Snippet),
+			PublishedAt: strings.TrimSpace(s.PublishedAt),
+		})
+	}
+	return pluginapi.WebSearchResponse{
+		ProviderID: strings.TrimSpace(out.ProviderID),
+		Query:      strings.TrimSpace(out.Query),
+		Count:      len(sources),
+		Content:    strings.TrimSpace(out.Result.Content),
+		Sources:    sources,
+		Truncated:  out.Result.Truncated,
+	}, nil
 }
 
 func (b *Backend) listTools(ctx context.Context, sid string) ([]capext.ToolMetaSummary, error) {

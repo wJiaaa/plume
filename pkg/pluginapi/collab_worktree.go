@@ -1,5 +1,6 @@
-// collab_worktree.go 定义通用闹钟（alarms.manage）、同伴会话扩展 DTO、插件隔离数据目录净化路径
-// 及只读上下文查询（projects.list / models.list / permissions.read）强类型契约。
+// collab_worktree.go 定义通用闹钟（alarms.manage）、同伴会话扩展 DTO、插件隔离数据目录净化路径、
+// 只读上下文查询（projects.list / models.list / permissions.read / usage.read / documents.extract / web.search）
+// 及 model.complete 结构化输出强类型契约。
 package pluginapi
 
 import (
@@ -346,4 +347,241 @@ type ModelsListResponse struct {
 // PermissionProfile 描述 permissions.read 返回的全局只读权限档位快照（"ask" / "auto" / "bypass"）。
 type PermissionProfile struct {
 	Mode string `json:"mode"`
+}
+
+// ModelResponseFormatType 等常量定义 model.complete 支持的结构化输出模式与能力动作名。
+const (
+	ModelResponseFormatJSONObject = "json_object"
+	ModelResponseFormatJSONSchema = "json_schema"
+
+	DocumentsExtractActionExtract = "extract"
+
+	UsageReadActionSummary = "summary"
+	UsageReadActionHourly  = "hourly"
+
+	WebSearchActionSearch = "search"
+
+	// MaxModelCompleteImagesPerMessage 限制单条 user 消息附带的 media:// 图片引用数。
+	MaxModelCompleteImagesPerMessage = 4
+	// MaxModelCompleteImagesPerRequest 限制单次 model.complete 请求附带的 media:// 图片总数。
+	MaxModelCompleteImagesPerRequest = 8
+	// MaxModelResponseSchemaBytes 限制 model.complete 结构化输出 JSON Schema 最大体积（64 KiB）。
+	MaxModelResponseSchemaBytes = 64 * 1024
+	// MaxDocumentExtractChars 限制 documents.extract 单次返回文本的最大字符数（与宿主 doctext.MaxChars 对齐）。
+	MaxDocumentExtractChars = 120_000
+	// MaxUsageHourlySpanMs 限制 usage.read/hourly 单次查询的最大时间跨度（366 天）。
+	MaxUsageHourlySpanMs int64 = 366 * 24 * 60 * 60 * 1000
+	// MaxWebSearchResults 限制 web.search 单次返回的最大结果条数。
+	MaxWebSearchResults = 8
+	// MaxWebSearchQueryRunes 限制 web.search 查询词最大 Unicode 字符数。
+	MaxWebSearchQueryRunes = 512
+)
+
+// ModelResponseFormat 描述 model.complete 请求的可选结构化 JSON 输出约束。
+type ModelResponseFormat struct {
+	Type   string          `json:"type"`
+	Name   string          `json:"name,omitempty"`
+	Schema json.RawMessage `json:"schema,omitempty"`
+	Strict bool            `json:"strict,omitempty"`
+}
+
+// Validate 校验结构化输出模式枚举、名称与 JSON Schema 合法性及 64 KiB 体积上限。
+func (f ModelResponseFormat) Validate() error {
+	switch strings.TrimSpace(f.Type) {
+	case ModelResponseFormatJSONObject:
+		if len(f.Schema) > 0 {
+			return NewError(CodeInvalidArgument, "responseFormat json_object must not include schema")
+		}
+		return nil
+	case ModelResponseFormatJSONSchema:
+		if len(f.Schema) == 0 {
+			return NewError(CodeInvalidArgument, "responseFormat json_schema requires schema")
+		}
+		if len(f.Schema) > MaxModelResponseSchemaBytes {
+			return NewError(CodeInvalidArgument, "responseFormat schema exceeds 64 KiB limit")
+		}
+		if f.Name != "" && !manifestcheck.IsValidTagName(strings.TrimSpace(f.Name)) {
+			return NewError(CodeInvalidArgument, "responseFormat name must be a valid tag identifier")
+		}
+		if err := ValidateJSONSchema(f.Schema); err != nil {
+			return NewError(CodeInvalidArgument, "invalid responseFormat schema: "+err.Error())
+		}
+		return nil
+	default:
+		return NewError(CodeInvalidArgument, fmt.Sprintf("unsupported responseFormat type %q", f.Type))
+	}
+}
+
+// DocumentExtractRequest 描述经 documents.extract 抽取本地工作区或授权媒体文档文字层的请求载荷。
+// MediaRef 与 Path 严格互斥且必须恰填其一。
+type DocumentExtractRequest struct {
+	MediaRef string `json:"mediaRef,omitempty"`
+	Path     string `json:"path,omitempty"`
+	MaxChars int    `json:"maxChars,omitempty"`
+}
+
+// Validate 校验 documents.extract 入参来源互斥性、安全格式与字符截断上限。
+func (r DocumentExtractRequest) Validate() error {
+	ref := strings.TrimSpace(r.MediaRef)
+	p := strings.TrimSpace(r.Path)
+	if (ref == "") == (p == "") {
+		return NewError(CodeInvalidArgument, "documents.extract requires exactly one of mediaRef or path")
+	}
+	if ref != "" && !IsSafeMediaRef(ref) {
+		return NewError(CodeInvalidArgument, "documents.extract requires a valid media:// ref")
+	}
+	if p != "" && (len(p) > 4096 || strings.ContainsRune(p, 0)) {
+		return NewError(CodeInvalidArgument, "documents.extract path is invalid")
+	}
+	if r.MaxChars < 0 || r.MaxChars > MaxDocumentExtractChars {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("documents.extract maxChars must be in 0..%d", MaxDocumentExtractChars))
+	}
+	return nil
+}
+
+// DocumentExtractResponse 描述 documents.extract 返回的纯文本抽取结果与元信息。
+type DocumentExtractResponse struct {
+	Supported  bool   `json:"supported"`
+	Ext        string `json:"ext,omitempty"`
+	Text       string `json:"text,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	FullLength int    `json:"fullLength,omitempty"`
+	ImageOnly  bool   `json:"imageOnly,omitempty"`
+	PageCount  int    `json:"pageCount,omitempty"`
+}
+
+// UsageTokens 描述单次或汇总账本记录的脱敏 Token 用量计数。
+type UsageTokens struct {
+	Input      int `json:"input"`
+	Output     int `json:"output"`
+	CacheRead  int `json:"cacheRead,omitempty"`
+	CacheWrite int `json:"cacheWrite,omitempty"`
+}
+
+// UsageSummaryRequest 描述经 usage.read/summary 查询脱敏汇总用量的请求载荷。
+type UsageSummaryRequest struct {
+	SessionID string `json:"sessionId,omitempty"`
+	FromMs    int64  `json:"fromMs,omitempty"`
+	ToMs      int64  `json:"toMs,omitempty"`
+}
+
+// Validate 校验用量汇总查询的时间区间与可选会话标识合法性。
+func (r UsageSummaryRequest) Validate() error {
+	if r.SessionID != "" && !manifestcheck.IsValidOpaqueRef(strings.TrimSpace(r.SessionID)) {
+		return NewError(CodeInvalidArgument, "usage.read invalid sessionId")
+	}
+	return validateUsageTimeRange(r.FromMs, r.ToMs, false)
+}
+
+// UsageModelBucket 描述按供应商与模型维度聚合的脱敏用量与估算花费。
+type UsageModelBucket struct {
+	Provider      string      `json:"provider,omitempty"`
+	Model         string      `json:"model"`
+	Entries       int         `json:"entries"`
+	TotalCost     float64     `json:"totalCost"`
+	UnpricedCount int         `json:"unpricedCount,omitempty"`
+	Usage         UsageTokens `json:"usage"`
+}
+
+// UsageProviderBucket 描述按供应商标识聚合的脱敏用量与估算花费（不含凭据或端点地址）。
+type UsageProviderBucket struct {
+	Provider      string      `json:"provider"`
+	Entries       int         `json:"entries"`
+	TotalCost     float64     `json:"totalCost"`
+	UnpricedCount int         `json:"unpricedCount,omitempty"`
+	Usage         UsageTokens `json:"usage"`
+}
+
+// UsageSummaryResponse 描述 usage.read/summary 返回的脱敏汇总统计快照。
+type UsageSummaryResponse struct {
+	SessionID     string                `json:"sessionId,omitempty"`
+	FromMs        int64                 `json:"fromMs,omitempty"`
+	ToMs          int64                 `json:"toMs,omitempty"`
+	Entries       int                   `json:"entries"`
+	TotalCost     float64               `json:"totalCost"`
+	UnpricedCount int                   `json:"unpricedCount,omitempty"`
+	Usage         UsageTokens           `json:"usage"`
+	ByModel       []UsageModelBucket    `json:"byModel"`
+	ByProvider    []UsageProviderBucket `json:"byProvider"`
+}
+
+// UsageHourlyRequest 描述经 usage.read/hourly 按 UTC 小时桶查询全库用量的请求载荷。
+type UsageHourlyRequest struct {
+	FromMs int64 `json:"fromMs,omitempty"`
+	ToMs   int64 `json:"toMs,omitempty"`
+}
+
+// Validate 校验小时桶用量查询的时间区间与 366 天最大跨度护栏。
+func (r UsageHourlyRequest) Validate() error {
+	return validateUsageTimeRange(r.FromMs, r.ToMs, true)
+}
+
+// UsageHourlyBucket 描述单个 UTC 小时桶内的聚合条目数、估算费用与 Token 用量。
+type UsageHourlyBucket struct {
+	HourStartMs int64       `json:"hourStartMs"`
+	Entries     int         `json:"entries"`
+	TotalCost   float64     `json:"totalCost"`
+	Usage       UsageTokens `json:"usage"`
+}
+
+// UsageHourlyResponse 描述 usage.read/hourly 返回的按时间升序排列的小时桶快照。
+type UsageHourlyResponse struct {
+	FromMs  int64               `json:"fromMs,omitempty"`
+	ToMs    int64               `json:"toMs,omitempty"`
+	Buckets []UsageHourlyBucket `json:"buckets"`
+}
+
+func validateUsageTimeRange(fromMs, toMs int64, clampSpan bool) error {
+	if !manifestcheck.IsSafeNonNegInt64(fromMs, MaxSafeInt) || !manifestcheck.IsSafeNonNegInt64(toMs, MaxSafeInt) {
+		return NewError(CodeInvalidArgument, "usage.read time bounds out of safe range")
+	}
+	if fromMs > 0 && toMs > 0 && fromMs > toMs {
+		return NewError(CodeInvalidArgument, "usage.read fromMs must not exceed toMs")
+	}
+	if clampSpan && fromMs > 0 && toMs > 0 && toMs-fromMs > MaxUsageHourlySpanMs {
+		return NewError(CodeInvalidArgument, "usage.read hourly span exceeds 366 days limit")
+	}
+	return nil
+}
+
+// WebSearchRequest 描述经 web.search 发起受控网页搜索的请求载荷。
+type WebSearchRequest struct {
+	Query      string `json:"query"`
+	Topic      string `json:"topic,omitempty"`
+	MaxResults int    `json:"maxResults,omitempty"`
+}
+
+// Validate 校验网页搜索关键词长度、话题白名单（"" / "general" / "news"）与条数上限。
+func (r WebSearchRequest) Validate() error {
+	q := strings.TrimSpace(r.Query)
+	if !manifestcheck.IsValidDisplayText(q, 1, MaxWebSearchQueryRunes) {
+		return NewError(CodeInvalidArgument, "web.search requires a valid query within 512 runes")
+	}
+	switch strings.ToLower(strings.TrimSpace(r.Topic)) {
+	case "", "general", "news":
+	default:
+		return NewError(CodeInvalidArgument, fmt.Sprintf("unsupported web.search topic %q", r.Topic))
+	}
+	if r.MaxResults < 0 || r.MaxResults > MaxWebSearchResults {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("web.search maxResults must be in 0..%d", MaxWebSearchResults))
+	}
+	return nil
+}
+
+// WebSearchSource 描述 web.search 返回的单条搜索来源摘要。
+type WebSearchSource struct {
+	Title       string `json:"title,omitempty"`
+	URL         string `json:"url"`
+	Snippet     string `json:"snippet,omitempty"`
+	PublishedAt string `json:"publishedAt,omitempty"`
+}
+
+// WebSearchResponse 描述 web.search 返回的脱敏结构化搜索结果（不含任何搜索供应商 API Key）。
+type WebSearchResponse struct {
+	ProviderID string            `json:"providerId,omitempty"`
+	Query      string            `json:"query"`
+	Count      int               `json:"count"`
+	Content    string            `json:"content,omitempty"`
+	Sources    []WebSearchSource `json:"sources"`
+	Truncated  bool              `json:"truncated,omitempty"`
 }

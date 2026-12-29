@@ -401,6 +401,9 @@ const (
 	CapSessionManage        Capability = "session.manage"
 	CapModelComplete        Capability = "model.complete"
 	CapModelImage           Capability = "model.image"
+	CapDocumentsExtract     Capability = "documents.extract"
+	CapUsageRead            Capability = "usage.read"
+	CapWebSearch            Capability = "web.search"
 	CapMediaRW              Capability = "media.rw"
 	CapResourcesRegister    Capability = "resources.register"
 	CapNetFetch             Capability = "net.fetch"
@@ -430,6 +433,7 @@ func ValidCapability(c Capability) bool {
 		CapSecretsSeal, CapSecretsUnseal,
 		CapSessionsRead, CapSessionsWrite, CapSessionsSubsession, CapSessionPeer, CapSessionObserveAll, CapSessionManage,
 		CapModelComplete, CapModelImage,
+		CapDocumentsExtract, CapUsageRead, CapWebSearch,
 		CapMediaRW, CapResourcesRegister, CapNetFetch, CapSystemTrash,
 		CapUIPublish, CapUIHostAction, CapUINotifications, CapEngineList,
 		CapAppearanceRead, CapAppearanceWrite,

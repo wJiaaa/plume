@@ -53,7 +53,14 @@ type DesktopDeps struct {
 	ListImageModels      func() []state.ComposerModel
 	GetDefaultImageModel func() string
 	ResolveTurnModel     func(want string) (agent.Model, string)
-	RunTextCompletion    func(ctx context.Context, model agent.Model, system string, msgs []llm.Message, maxTokens int) (text string, inTok, outTok int, err error)
+	RunTextCompletion    func(
+		ctx context.Context,
+		model agent.Model,
+		system string,
+		msgs []llm.Message,
+		maxTokens int,
+		responseFormat *llm.ResponseFormat,
+	) (text string, inTok, outTok int, err error)
 	ResolveImageEndpoint func(want string) (baseURL, apiKey, modelID string)
 	GetDefaultModel      func() string
 	SetDefaultModel      func(fullID string) error
@@ -482,7 +489,16 @@ func (d *Desktop) Complete(ctx context.Context, req capext.ModelCompleteRequest)
 	}); err != nil || model == nil {
 		return capext.ModelCompleteResponse{}, cmp.Or(err, ErrNoModelConfigured)
 	}
-	text, inTok, outTok, err := d.deps.RunTextCompletion(ctx, model, req.System, req.Messages, req.MaxTokens)
+	var rf *llm.ResponseFormat
+	if req.ResponseFormat != nil {
+		rf = &llm.ResponseFormat{
+			Type:   strings.TrimSpace(req.ResponseFormat.Type),
+			Name:   strings.TrimSpace(req.ResponseFormat.Name),
+			Schema: req.ResponseFormat.Schema,
+			Strict: req.ResponseFormat.Strict,
+		}
+	}
+	text, inTok, outTok, err := d.deps.RunTextCompletion(ctx, model, req.System, req.Messages, req.MaxTokens, rf)
 	return capext.ModelCompleteResponse{
 		Text:         text,
 		Model:        modelID,
