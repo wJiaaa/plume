@@ -30,6 +30,9 @@ type renderCtx struct {
 	seq         int
 }
 
+// unfinished 报告内容是否还不能操作（生成中或只读）；此时数字直接换，不做过渡。
+func (r *renderCtx) unfinished() bool { return !r.isInteractive() }
+
 func (r *renderCtx) isInteractive() bool {
 	if r.live != nil {
 		if r.opts.Interactive == nil {

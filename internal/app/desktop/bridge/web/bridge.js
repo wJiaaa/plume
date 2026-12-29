@@ -216,6 +216,45 @@
   if (document.body) watchSize();
   else document.addEventListener("DOMContentLoaded", watchSize);
 
+  // 基础样式给按钮留了内边距；网页把按钮定得很小时（如 26px 见方的加减号），字会被内边距挤到一边。
+  // 放不下时收起内边距，字就回到正中；只管跟随界面主题的网页，不改用户自己的网页文件。
+  function centerLabel(el) {
+    if (!el.offsetWidth || !document.getElementById("plume-theme")) return;
+    const cs = getComputedStyle(el);
+    const px = (v) => parseFloat(v) || 0;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const zoom = el.getBoundingClientRect().width / el.offsetWidth || 1;
+    const label = range.getBoundingClientRect().width / zoom;
+    if (label > el.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight) + 0.5) {
+      el.style.paddingLeft = el.style.paddingRight = "0";
+    }
+    if (px(cs.lineHeight) > el.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom) + 0.5) {
+      el.style.paddingTop = el.style.paddingBottom = "0";
+      if (px(cs.lineHeight) > el.clientHeight) el.style.lineHeight = el.clientHeight + "px";
+    }
+  }
+  function watchButtons() {
+    if (!window.ResizeObserver || !document.body) return;
+    // 藏着的按钮这时没有大小，等它显示出来、有了大小再看；在画出来之前就改好，不会闪一下。
+    const sizes = new ResizeObserver((list) => list.forEach((it) => centerLabel(it.target)));
+    const watch = (root) => {
+      if (root.matches("button")) sizes.observe(root);
+      root.querySelectorAll("button").forEach((el) => sizes.observe(el));
+    };
+    watch(document.body);
+    new MutationObserver((records) => {
+      for (const rec of records) {
+        rec.addedNodes.forEach((n) => n.nodeType === 1 && watch(n));
+        const near = rec.target.nodeType === 1 ? rec.target : rec.target.parentElement;
+        const host = near && near.closest("button");
+        if (host) centerLabel(host);
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  if (document.body) watchButtons();
+  else document.addEventListener("DOMContentLoaded", watchButtons);
+
   // 指针在网页上方时原生界面收不到悬停，由网页告诉外层何时该露出操作按钮。
   let inside = false;
   function reportHover(next) {

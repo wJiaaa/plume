@@ -404,8 +404,8 @@ func (q *sequence) mountNote(width func() float32) {
 		}
 		return min(noteMaxHeight, tall+theme.Space24)
 	})
-	ui.Column().Key(q.spec.Key+"-note").Style(s.Width(s.Fill), s.MinHeight(reserve.Get), s.Gap(theme.Space4)).Children(func() {
-		ui.DynamicOn(q.spec.Spot, func(string) {
+	ui.Column().Key(q.spec.Key+"-note").Style(s.Width(s.Fill), s.MinHeight(reserve.Get)).Children(func() {
+		settle(q.pal, q.spec.Spot, func(string) {
 			title, note := "", q.spec.Labels.Hint
 			if i := ui.Untrack(q.step); i >= 0 {
 				title, note = strconv.Itoa(i+1)+". "+q.d.Links[i].Label, q.d.Links[i].Note

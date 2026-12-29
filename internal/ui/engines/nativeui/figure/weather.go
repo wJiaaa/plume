@@ -204,6 +204,14 @@ func (st stop) String() string {
 	return strconv.Itoa(st.day) + "@" + strconv.Itoa(st.hour)
 }
 
+// order 返回停留位置的先后，用来判断是往后看还是往回看；此刻与今天整天排在今天各时刻之前。
+func (st stop) order() int {
+	if st.now {
+		return 0
+	}
+	return st.day*1000 + st.hour + 1
+}
+
 // stopAt 还原停留位置；数据已变化、位置不再存在时回到此刻。
 func (w Weather) stopAt(text string) stop {
 	home := stop{now: true, hour: -1}

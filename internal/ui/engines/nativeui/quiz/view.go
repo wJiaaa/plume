@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
@@ -67,7 +68,8 @@ type Spec struct {
 	SetProgress func(Progress)
 	Interactive func() bool
 	Labels      Labels
-	RenderRich  func(key, markdown string) // 渲染含代码或公式的文字；nil 时按纯文本显示
+	RenderRich  func(key, markdown string)           // 渲染含代码或公式的文字；nil 时按纯文本显示
+	Swap        func(key string, text func() string) // 渲染一段会平滑换字的次要小字；为空时直接换
 }
 
 const (
@@ -77,17 +79,21 @@ const (
 	optionHeight   = float32(36)
 	twoColumnWidth = float32(480)
 	shortOption    = 24 // 半角宽度不超过此值的选项在宽窗口中排成两列
+	riseDuration   = 280 * time.Millisecond
+	riseDelay      = 70 * time.Millisecond // 等下方内容先让开，免得叠在一起
+	riseDistance   = float32(6)
 )
 
 type view struct {
-	spec Spec
-	pal  ui.Reader[theme.Palette]
+	spec  Spec
+	pal   ui.Reader[theme.Palette]
+	acted *ui.Signal[bool] // 用户在这份测验上点过；此后出现的反馈才需要过渡
 }
 
 // View 渲染一份测验。
 func View(spec Spec) ui.Element {
 	spec.Labels = spec.Labels.WithDefaults()
-	v := &view{spec: spec, pal: theme.Reader()}
+	v := &view{spec: spec, pal: theme.Reader(), acted: ui.NewSignal(false)}
 	root := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), s.Gap(questionGap))
 	root.Children(func() {
 		title := func() string { return spec.Quiz().Title }
@@ -115,9 +121,36 @@ func (v *view) at(idx int) Question {
 }
 
 func (v *view) commit(next Progress) {
+	v.acted.Set(true)
 	if v.spec.SetProgress != nil {
 		v.spec.SetProgress(next)
 	}
+}
+
+// rising 让刚作答才出现的反馈柔和浮现；重新打开对话时已有的反馈直接就在那里。
+func (v *view) rising() s.Attr {
+	return risingIn(ui.Untrack(v.acted.Get) && !ui.Untrack(theme.ReducedOf(v.pal)))
+}
+
+// gliding 让后面的题目平滑让出反馈的位置，而不是一下子被推下去；用户作答之前不介入。
+func (v *view) gliding() s.Attr {
+	reduced := theme.ReducedOf(v.pal)
+	return s.Dynamic(func() s.Attr {
+		if !v.acted.Get() || reduced() {
+			return s.Attr{}
+		}
+		return ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: riseDuration, Ease: ui.EaseOut}, Position: true})
+	})
+}
+
+// risingIn 返回从略低处浮现的样式；play 为假时直接到位。
+func risingIn(play bool) s.Attr {
+	rise := ui.NewAnimated(1, ui.Animation{Duration: riseDuration, Ease: ui.EaseOut, Delay: riseDelay})
+	if play {
+		rise.Jump(0)
+		rise.Set(1)
+	}
+	return s.Of(ui.LiveOpacity(rise), ui.LivePose(func() s.Transform { return s.Transform{Y: (1 - rise.Get()) * riseDistance} }))
 }
 
 func (v *view) locked() bool { return v.spec.Interactive == nil || !v.spec.Interactive() }
@@ -130,7 +163,7 @@ func (v *view) question(idx int) {
 	key := v.spec.Key + "-q" + strconv.Itoa(idx)
 	ui.DynamicOn(func() string { return v.at(idx).fingerprint() }, func(string) {
 		q := ui.Untrack(func() Question { return v.at(idx) })
-		ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
+		ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Start), v.gliding()).Children(func() {
 			ui.Text(strconv.Itoa(idx+1)+".").Style(
 				s.Width(numberWidth), s.NoShrink(true), s.FontSize(theme.FontBody), s.LineHeight(1.55),
 				s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted),
@@ -378,7 +411,7 @@ func (v *view) feedback(key string, idx int, q Question) {
 		})
 	})
 	ui.Show(revealed, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4), v.rising()).Children(func() {
 			right := func() bool { return v.spec.Quiz().Correct(v.spec.Progress(), idx) }
 			verdict := func() string {
 				switch {
@@ -422,12 +455,17 @@ func (v *view) footer() {
 	result := func() Result { return v.spec.Quiz().Grade(v.spec.Progress()) }
 	finished := func() bool { return result().Finished }
 	ui.Row().Key(v.spec.Key+"-footer").Style(
-		s.Width(s.Fill), s.MinHeight(theme.HeightLG), s.Gap(theme.Space10), s.Align(s.Center), s.Wrap(true),
+		s.Width(s.Fill), s.MinHeight(theme.HeightLG), s.Gap(theme.Space10), s.Align(s.Center), s.Wrap(true), v.gliding(),
 	).Children(func() {
 		ui.Show(func() bool { return !finished() }, func() {
-			ui.Text(func() string {
+			answered := func() string {
 				return fill(labels.Progress, "{n}", strconv.Itoa(result().Answered), "{count}", strconv.Itoa(len(v.spec.Quiz().Questions)))
-			}).Style(s.FontSize(theme.FontSmall), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
+			}
+			if v.spec.Swap != nil {
+				v.spec.Swap(v.spec.Key+"-answered", answered)
+			} else {
+				ui.Text(answered).Style(s.FontSize(theme.FontSmall), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
+			}
 			ui.Show(func() bool { return v.spec.Quiz().Exam }, func() {
 				ui.Box().Style(s.Grow(1))
 				action.Button(action.ButtonSpec{
@@ -450,11 +488,11 @@ func (v *view) footer() {
 						tpl = labels.Score
 					}
 					return fill(tpl, "{score}", number(res.Score), "{full}", number(res.Full))
-				}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.TextColor(s.Palette.Text))
+				}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.TextColor(s.Palette.Text), v.rising())
 				ui.Text(func() string {
 					res := result()
 					return fill(labels.Summary, "{n}", strconv.Itoa(res.Correct), "{count}", strconv.Itoa(res.Count))
-				}).Style(s.FontSize(theme.FontSmall), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
+				}).Style(s.FontSize(theme.FontSmall), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), v.rising())
 			})
 			ui.Box().Style(s.Grow(1))
 			action.Button(action.ButtonSpec{

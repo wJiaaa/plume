@@ -284,3 +284,18 @@ func paintDisk(p *ui.Painter, r ui.Rect, fill, edge s.Color, width float32) {
 	arc(lid, top, diskHeight)
 	p.StrokePath(lid, width, edge)
 }
+
+// PressArea 描述图上一块可点的区域：Style 决定位置与底色，Children 为空时只承接点击与悬停。
+type PressArea struct {
+	Key      string
+	Label    func() string
+	Radius   float32
+	Disabled func() bool
+	Style    []s.Attr
+	OnClick  func()
+	OnHover  func(in bool)
+	Children func()
+}
+
+// PressFunc 按 PressArea 建出一个可点控件。
+type PressFunc func(PressArea) ui.Element

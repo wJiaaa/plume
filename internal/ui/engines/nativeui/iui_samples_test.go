@@ -303,7 +303,7 @@ func TestIUISimulatorSlider60Frames(t *testing.T) {
 	st.SetValue("rate", float64(6))
 	st.SetValue("years", float64(5))
 	tt.Frame()
-	if !tt.HasText("10,000 元") || !tt.HasText("6%") || !tt.HasText("5 年") {
+	if !tt.HasText("10,000 元") || !tt.HasText("6.0%") || !tt.HasText("5 年") {
 		t.Fatalf("simulator formatted slider values missing: texts=%q", tt.Texts())
 	}
 	seenY := map[string]bool{}

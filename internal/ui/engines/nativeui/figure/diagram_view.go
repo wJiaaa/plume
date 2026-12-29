@@ -564,8 +564,8 @@ func (c *chart) mountNote(width func() float32) {
 }
 
 func (c *chart) note(at func() int, reserve func() float32, noteStyle s.Attr) {
-	ui.Column().Key(c.spec.Key+"-note").Style(s.Width(s.Fill), s.MinHeight(reserve), s.Gap(theme.Space4)).Children(func() {
-		ui.DynamicOn(at, func(i int) {
+	ui.Column().Key(c.spec.Key+"-note").Style(s.Width(s.Fill), s.MinHeight(reserve)).Children(func() {
+		settle(c.pal, at, func(i int) {
 			if i < 0 {
 				ui.Text(c.spec.Labels.Hint).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.6), s.TextColor(s.Palette.TextMuted))
 				return

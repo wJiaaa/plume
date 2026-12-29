@@ -30,6 +30,22 @@ func TestThemeCSSFollowsAppAndKeepsOwnColorsReadable(t *testing.T) {
 	}
 }
 
+// 按钮的反色字、小按钮的居中和正文字体都靠样式优先级：基础样式一旦写得比网页自己的更“重”，就会出现看不清或歪掉的按钮。
+func TestKitStylesNeverOutweighThePage(t *testing.T) {
+	css := DefaultTheme().CSS(true)
+	if !strings.Contains(css, "html{font-family:") {
+		t.Error("字体要写在 html 上，否则网页写 body{font-family:inherit} 会落到浏览器默认的衬线体")
+	}
+	if !strings.Contains(css, ":where(button,input,select,textarea){font:inherit;color:inherit}") {
+		t.Error("控件继承字体与颜色的规则应写在 :where 里，否则主要按钮的反色字会被盖掉")
+	}
+	for _, rule := range strings.Split(css, "}") {
+		if names, body, ok := strings.Cut(rule, "{"); ok && strings.Contains(names, "button") && strings.Contains(body, "min-height") {
+			t.Errorf("按钮不应有最小高度，网页定的小按钮会被撑高：%s", rule)
+		}
+	}
+}
+
 func TestThemeCSSRejectsBreakingValues(t *testing.T) {
 	th := DefaultTheme()
 	th.Accent = `red}</style><script>x`

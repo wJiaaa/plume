@@ -35,6 +35,14 @@ var arrivalSamples = map[string]string{
 	"柱图": `<Chart name="成绩" kind="bar" x="段" y=["人数"] data={[{"段":"及格","人数":3},{"段":"良好","人数":7},{"段":"优秀","人数":12}]}/>`,
 	"折线": `<Chart name="气温" kind="line" x="月" y="北京,广州" data={[{"月":"1","北京":-3,"广州":14},{"月":"2","北京":0,"广州":15},{"月":"3","北京":7,"广州":18}]}/>`,
 	"饼图": `<Chart name="支出" kind="pie" data={[{"label":"房租","value":42},{"label":"吃饭","value":26},{"label":"交通","value":8}]}/>`,
+	"测验": `<Quiz title="小测" name="q">
+<Question prompt="1+1 等于几？" options={["一","二","三"]} answer="二" explain="一加一得二。"/>
+<Question prompt="2+2 等于几？" options={["四","五"]} answer="A"/>
+</Quiz>`,
+	"单词卡": `<Flashcards name="w" title="单词">
+<Flashcard front="thrive" sub="/θraɪv/" pos="v." back="茁壮成长" example="Few plants thrive without sunlight." translation="没有阳光，很少有植物能长得好。"/>
+<Flashcard front="subtle" sub="/ˈsʌtl/" back="细微的"/>
+</Flashcards>`,
 	"雷达": `<Chart name="能力" kind="radar" max={100} y={["甲"]} data={[{"项目":"速度","甲":90},{"项目":"力量","甲":70},{"项目":"传球","甲":85},{"项目":"射门","甲":78}]}/>`,
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -106,7 +107,7 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	lblFn := func() string { return propString(readNode().Props, "label", "title") }
 	textFn := func() statText { return statTextOf(readNode().Props) }
-	valFn := func() string { return textFn().value }
+	valFn := func() string { return minusSign(textFn().value) }
 	deltaFn := func() string { return textFn().note }
 
 	box := ui.Column().Key(r.nodeKey(n, "stat")).Style(s.MinWidth(0), s.Gap(theme.Space2))
@@ -138,11 +139,12 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 			)
 		})
 		ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6), s.Wrap(true), s.MinWidth(0)).Children(func() {
-			ui.Text(valFn).Style(
-				s.FontSize(fontFn), s.FontWeight(theme.WeightSemibold),
-				s.FontFeatures("tnum"), s.MinWidth(0),
-				s.TextColor(s.Palette.Text),
-			).Selectable()
+			ui.DynamicOn(fontFn, func(size float32) {
+				figure.Morph(figure.MorphSpec{
+					Key: r.nodeKey(n, "stat-value"), Text: valFn, Size: size, Ink: func(cur theme.Palette) s.Color { return cur.Ink },
+					Font: []s.Attr{s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum")}, Still: r.unfinished, Selectable: true,
+				})
+			})
 			colFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
 				text := textFn()
 				tone := cmp.Or(propString(readNode().Props, "tone"), text.tone)
@@ -427,9 +429,11 @@ func (r *renderCtx) renderProgress(n *ResolvedNode) {
 				ui.Text(lblFn).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted), s.MinWidth(0))
 			})
 			ui.Show(func() bool { return !targetFn().hasFrom }, func() {
-				ui.Text(func() string { return fmt.Sprintf("%d%%", progressPercent(targetFn())) }).Style(
-					s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
-				)
+				figure.Morph(figure.MorphSpec{
+					Key: r.nodeKey(n, "progress-value"), Text: func() string { return fmt.Sprintf("%d%%", progressPercent(targetFn())) },
+					Size: theme.FontCaption, Ink: func(cur theme.Palette) s.Color { return cur.InkMuted },
+					Font: []s.Attr{s.FontFeatures("tnum")}, Still: r.unfinished, End: true,
+				}).Style(s.NoShrink(true))
 			})
 		})
 		bar = ui.Box().Style(s.Width(s.Fill), s.Height(8))

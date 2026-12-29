@@ -11,7 +11,10 @@ import (
 // ThemeStyleID 是注入样式节点的 id，主题切换时按它整段替换。
 const ThemeStyleID = "plume-theme"
 
-const themeVarPrefix = "--plume-"
+const (
+	themeVarPrefix = "--plume-"
+	pageFont       = `system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif`
+)
 
 // kitCSS 是标题、按钮、输入框、表格和代码的默认样子，与原生界面一致；全部写在 :where 里，网页自己的样式总能覆盖。
 //
@@ -70,8 +73,11 @@ func (t Theme) CSS(follows bool) string {
 	}
 	b.WriteString("}")
 	b.WriteString("html{background:" + paper + "}")
-	b.WriteString("body{margin:0;color:var(--plume-text);font:14px/1.6 system-ui,-apple-system,\"PingFang SC\",\"Microsoft YaHei\",sans-serif;-webkit-font-smoothing:antialiased}")
-	b.WriteString("button,input,select,textarea{font:inherit;color:inherit}")
+	// 字体也写在 html 上：网页常写 body{font-family:inherit}，只写在 body 上会被它换成浏览器默认的衬线体。
+	b.WriteString("html{font-family:" + pageFont + "}")
+	b.WriteString("body{margin:0;color:var(--plume-text);font:14px/1.6 " + pageFont + ";-webkit-font-smoothing:antialiased}")
+	// 用 :where 去掉优先级，下面 kit.css 里按钮自己的字号和主要按钮的反色字才盖得过它。
+	b.WriteString(":where(button,input,select,textarea){font:inherit;color:inherit}")
 	if follows {
 		b.WriteString(kitCSS)
 	}

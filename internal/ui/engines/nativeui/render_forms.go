@@ -4,11 +4,14 @@ package nativeui
 import (
 	"fmt"
 	"math"
+	"strconv"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -559,10 +562,11 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 						s.TextColor(s.Palette.TextMuted),
 					)
 				})
-				ui.Text(func() string { return formatUnitValue(formatGroupedNumber(valSig.Get(), 0, false), unitFn()) }).Style(
-					s.FontSize(theme.FontSmall), s.FontFeatures("tnum"),
-					s.TextColor(s.Palette.Text),
-				)
+				figure.Morph(figure.MorphSpec{
+					Key: key + "-value", Text: func() string { return formatUnitValue(minusSign(sliderText(valSig.Get(), sk.step)), unitFn()) },
+					Size: theme.FontSmall, Ink: func(cur theme.Palette) s.Color { return cur.Ink },
+					Font: []s.Attr{s.FontFeatures("tnum")}, Still: r.unfinished, End: true,
+				}).Style(s.NoShrink(true))
 			})
 
 			trackAttrs := []s.Attr{s.Width(s.Fill), s.Height(24), s.Padding(0, theme.Space8)}
@@ -598,20 +602,37 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 				ratio := ctrl.VisualRatio()
 				rtl := ctrl.IsRTL()
 				tx, tw, cy := rect.X+theme.Space8, max(float32(1), rect.W-theme.Space16), rect.Y+rect.H/2
-				painter.Fill(ui.Rect{X: tx, Y: cy - 2, W: tw, H: 4}, curPal.Line, 2)
+				// 滑轨两端与上方的名称、读数对齐；圆钮只在内缩后的范围里走，不会探出去。
+				painter.Fill(ui.Rect{X: rect.X, Y: cy - 2, W: rect.W, H: 4}, curPal.Line, 2)
 				if rtl {
-					fillW := tw * ratio
-					painter.Fill(ui.Rect{X: tx + tw - fillW, Y: cy - 2, W: fillW, H: 4}, curPal.Accent, 2)
 					cx := tx + tw*(1-ratio)
+					painter.Fill(ui.Rect{X: cx, Y: cy - 2, W: rect.X + rect.W - cx, H: 4}, curPal.Accent, 2)
 					form.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
 					return
 				}
-				painter.Fill(ui.Rect{X: tx, Y: cy - 2, W: tw * ratio, H: 4}, curPal.Accent, 2)
 				cx := tx + tw*ratio
+				painter.Fill(ui.Rect{X: rect.X, Y: cy - 2, W: cx - rect.X, H: 4}, curPal.Accent, 2)
 				form.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
 			})
 		})
 	})
+}
+
+// sliderText 按步长的小数位数补齐读数，拖过整数时位数不会忽长忽短；值不在步长上时原样显示。
+func sliderText(v, step float64) string {
+	_, frac, _ := strings.Cut(strconv.FormatFloat(step, 'f', -1, 64), ".")
+	if unit := math.Pow10(len(frac)); math.Abs(math.Round(v*unit)/unit-v) > 1e-9 {
+		return formatGroupedNumber(v, 0, false)
+	}
+	return formatGroupedNumber(v, len(frac), true)
+}
+
+// minusSign 把数字前的连字符换成真正的负号，与坐标轴刻度一致，也和其他数字等宽。
+func minusSign(text string) string {
+	if len(text) > 1 && text[0] == '-' && text[1] >= '0' && text[1] <= '9' {
+		return "−" + text[1:]
+	}
+	return text
 }
 
 func clampStep(val, minV, maxV, step float64) float64 {

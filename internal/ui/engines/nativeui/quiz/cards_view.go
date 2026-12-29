@@ -2,6 +2,7 @@
 package quiz
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,32 +59,36 @@ type DeckSpec struct {
 	Interactive func() bool
 	Labels      DeckLabels
 	RenderRich  func(key, markdown string)
+	Swap        func(key string, text func() string) // 渲染一段会平滑换字的次要小字；为空时直接换
 }
 
 const (
-	flipDuration  = 340 * time.Millisecond
-	nextDuration  = 320 * time.Millisecond
+	flipDuration  = 460 * time.Millisecond
+	nextDuration  = 420 * time.Millisecond
 	flipDegrees   = float32(180)
-	flipDistance  = float32(1100) // 透视距离，越小翻转时近大远小越明显
+	flipDistance  = float32(1500) // 透视距离，越小翻转时近大远小越明显
+	flipShrink    = float32(0.06) // 转到侧面时略微退后，边角不会伸到标题和按钮上
 	cardMaxWidth  = float32(520)
-	cardMinHeight = float32(224)
+	cardRadius    = theme.CornerRadius + 8
+	cardMinHeight = float32(232)
 	cardMaxHeight = float32(440)
 	cardPadding   = theme.Space24 + theme.Space8
 	cardPeek      = float32(7) // 后一张卡片在下方露出的高度
 	maxPeek       = 2
-	flyDistance   = float32(240)
-	flyDegrees    = float32(5)
+	peekInset     = theme.Space12 // 后一张卡片比前一张每边窄多少
+	flyDistance   = float32(300)
+	flyDegrees    = float32(6)
 	soundSize     = float32(17)
 	exampleSize   = float32(15)
-	markHeight    = float32(40)
-	meterHeight   = float32(4)
+	markHeight    = float32(44)
+	meterHeight   = float32(3)
 	maxSegments   = 24 // 卡片更多时进度改为一整条
 )
 
 // 正面与释义从大到小依次试，取第一个放得下一行的字号；都放不下时用最小的并换行。
 var (
-	frontSizes = []float32{42, 34, 28, 22, 18}
-	backSizes  = []float32{25, 21, 17}
+	frontSizes = []float32{44, 36, 28, 22, 18}
+	backSizes  = []float32{24, 20, 17}
 )
 
 type deckView struct {
@@ -113,7 +118,7 @@ func DeckView(spec DeckSpec) ui.Element {
 	spec.Labels = spec.Labels.WithDefaults()
 	v := &deckView{
 		spec: spec, pal: theme.Reader(),
-		gone: ui.NewSignal(departed{}), fly: ui.NewAnimated(1, ui.Animation{Duration: nextDuration, Ease: ui.EaseOut}),
+		gone: ui.NewSignal(departed{}), fly: ui.NewAnimated(1, ui.Animation{Duration: nextDuration, Ease: ui.EaseInOut}),
 	}
 	root := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), s.Align(s.Center))
 	size := root.Size()
@@ -157,16 +162,22 @@ func (v *deckView) commit(next func(Deck, DeckProgress) DeckProgress) {
 
 // header 显示标题、当前位置和逐张的进度：认识的绿、不认识的黄、正在看的深、没看的浅。
 func (v *deckView) header(slot func() cardSlot) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Baseline)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
 		ui.Text(func() string { return v.spec.Deck().Title }).Style(s.Grow(1), s.Basis(0), s.MinWidth(0),
 			s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
-		ui.Text(func() string {
+		position := func() string {
 			at := slot()
 			return fill(v.spec.Labels.Position, "{n}", strconv.Itoa(min(at.pos+1, at.count)), "{count}", strconv.Itoa(at.count))
-		}).Style(s.NoShrink(true), s.FontSize(theme.FontSmall), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
+		}
+		if v.spec.Swap != nil {
+			v.spec.Swap(v.spec.Key+"-position", position)
+			return
+		}
+		ui.Text(position).Style(s.NoShrink(true), s.FontSize(theme.FontSmall), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
 	})
 	ui.DynamicOn(func() int { return slot().count }, func(count int) {
-		if count < 2 {
+		if count < 2 { // 只有一张时也留出这一行的高度，第二张写出来时卡片不会往下挪
+			ui.Box().Style(s.Height(meterHeight))
 			return
 		}
 		ui.Row().Key(v.spec.Key+"-meter").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
@@ -242,20 +253,22 @@ func measureCards(cards []Card, inner float32) float32 {
 	return min(cardMaxHeight, need)
 }
 
-// paper 是卡片纸面：浅色靠细边和柔和投影与正文区分，深色靠略亮的底色；depth 越大越靠后。
+// paper 是卡片纸面：浅色靠细边和柔和投影与正文区分，深色靠略亮的底色；depth 越大越靠后，投影也越轻。
 func paper(cur theme.Palette, depth float32) s.Attr {
-	base := cur.Shell.Mix(cur.Ink, theme.Lerp(0.012*depth, 0.075-0.018*depth, cur.DarkMix))
-	return s.Of(s.Background(base), s.BorderWidth(1), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.13, cur.DarkMix))),
+	base := cur.Shell.Mix(cur.Ink, theme.Lerp(0.014*depth, 0.075-0.018*depth, cur.DarkMix))
+	near := 1 / (1 + depth)
+	return s.Of(s.Background(base), s.BorderWidth(1), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.09, 0.12, cur.DarkMix))),
 		s.Shadow(
-			s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, theme.Lerp(0.05, 0.20, cur.DarkMix))},
-			s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, theme.Lerp(0.055, 0.18, cur.DarkMix))},
+			s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, theme.Lerp(0.04, 0.18, cur.DarkMix))},
+			s.BoxShadow{Y: 4, Blur: 10, Color: s.RGBA(0, 0, 0, theme.Lerp(0.035, 0.14, cur.DarkMix)*near)},
+			s.BoxShadow{Y: 10, Blur: 24, Spread: -10, Color: s.RGBA(0, 0, 0, theme.Lerp(0.12, 0.30, cur.DarkMix)*near)},
 		))
 }
 
-// card 画当前卡片：下方露出后面几张的边缘，上面是正在移走的上一张。
+// card 画当前卡片：下方露出后面几张的边缘，上面是正在移走的上一张；换卡时整叠一起往前挪一位。
 func (v *deckView) card(at cardSlot) {
 	still := ui.Untrack(theme.ReducedOf(v.pal))
-	rise := ui.NewAnimated(1, ui.Animation{Duration: nextDuration, Ease: ui.EaseOut})
+	rise := ui.NewAnimated(1, ui.Animation{Duration: nextDuration, Ease: ui.EaseInOut})
 	if at.pos > 0 && !still {
 		rise.Jump(0)
 		rise.Set(1)
@@ -264,13 +277,26 @@ func (v *deckView) card(at cardSlot) {
 	ui.Box().Key(v.spec.Key+"-stack").Style(s.Width(s.Fill), s.Height(stack)).Children(func() {
 		for depth := min(maxPeek, at.count-at.pos-1); depth > 0; depth-- {
 			d := float32(depth)
-			ui.Box().Style(s.Position(s.Absolute), s.Left(d*theme.Space12), s.Right(d*theme.Space12), s.Top(d*cardPeek), s.Height(v.tall),
-				s.Radius(theme.CornerRadius+6), theme.StyleOf(v.pal, func(cur theme.Palette) s.Attr { return paper(cur, d) }))
+			ui.Box().Style(s.Position(s.Absolute), s.Left(d*peekInset), s.Right(d*peekInset), s.Top(d*cardPeek), s.Height(v.tall), s.Radius(cardRadius),
+				ui.LivePose(func() s.Transform { return v.behind(rise.Get(), d) }),
+				ui.LiveOpacity(func() float32 {
+					if depth == maxPeek { // 最后面这张是刚露出来的
+						return rise.Get()
+					}
+					return 1
+				}),
+				theme.StyleOf(v.pal, func(cur theme.Palette) s.Attr { return paper(cur, d) }))
 		}
 		v.current(at, rise)
 		ui.Show(func() bool { return v.fly.Get() < 1 }, v.leaving)
 	})
 	v.controls(still)
+}
+
+// behind 返回一张卡片从后一位挪到第 depth 位途中的位置与大小；rise 为进度。
+func (v *deckView) behind(rise, depth float32) s.Transform {
+	wide := v.inner() + 2*cardPadding - 2*depth*peekInset
+	return s.Transform{Y: (1 - rise) * cardPeek, Scale: 1 - (1-rise)*2*peekInset/max(1, wide)}
 }
 
 func (v *deckView) current(at cardSlot, rise *ui.Animated) {
@@ -292,7 +318,7 @@ func (v *deckView) current(at cardSlot, rise *ui.Animated) {
 			return c.Front
 		},
 		Tone:         primitive.ToneBare,
-		CustomRadius: theme.CornerRadius + 6,
+		CustomRadius: cardRadius,
 		Padding:      s.Padding(cardPadding),
 		Disabled:     v.locked,
 		OnClick: func() {
@@ -307,15 +333,16 @@ func (v *deckView) current(at cardSlot, rise *ui.Animated) {
 				}
 				return t * flipDegrees
 			}),
-			s.Y(func() float32 { return (1 - rise.Get()) * cardPeek }), s.Scale(func() float32 { return 0.955 + 0.045*rise.Get() }),
+			s.Scale(func() float32 { return 1 - flipShrink*float32(math.Sin(math.Pi*float64(turn.Get()))) }),
+			ui.LivePose(func() s.Transform { return v.behind(rise.Get(), 0) }),
 			theme.HoverOf(v.pal),
 			theme.StyleOf(v.pal, func(cur theme.Palette) s.Attr {
-				return s.Of(paper(cur, 0), s.Hover(s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.24, 0.28, cur.DarkMix)))))
+				return s.Of(paper(cur, 0), s.Hover(s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.20, 0.26, cur.DarkMix)))))
 			}),
 		},
 		Children: func(primitive.InteractiveState) {
-			// 上一张移开之后文字才浮现，两张卡片的字不会叠在一起。
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(func() float32 { return ramp(rise.Get(), 0.7, 1) })).Children(func() {
+			// 上一张大半移开之后文字才浮现，两张卡片的字不会叠在一起。
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), ui.LiveOpacity(func() float32 { return ramp(rise.Get(), 0.4, 0.95) })).Children(func() {
 				ui.DynamicOn(back.Get, func(isBack bool) { v.face(ui.Untrack(func() Card { return v.at(at.idx) }), isBack, at.pos) })
 			})
 		},
@@ -333,9 +360,12 @@ func (v *deckView) leaving() {
 		side = 1
 	}
 	ui.Box().Key(v.spec.Key+"-gone").Style(
-		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(v.tall), s.Padding(cardPadding), s.Radius(theme.CornerRadius+6),
-		s.X(func() float32 { return side * v.fly.Get() * flyDistance }), s.Rotate(func() float32 { return side * v.fly.Get() * flyDegrees }),
-		s.Opacity(func() float32 { return 1 - ramp(v.fly.Get(), 0.3, 0.8) }),
+		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(v.tall), s.Padding(cardPadding), s.Radius(cardRadius),
+		ui.LivePose(func() s.Transform {
+			k := v.fly.Get()
+			return s.Transform{X: side * k * flyDistance, Y: k * k * 18, Rotate: side * k * flyDegrees}
+		}),
+		ui.LiveOpacity(func() float32 { return 1 - ramp(v.fly.Get(), 0.12, 0.72) }),
 		theme.StyleOf(v.pal, func(cur theme.Palette) s.Attr { return paper(cur, 0) }),
 	).Children(func() { v.face(g.card, g.back, -1) })
 }
@@ -362,14 +392,15 @@ func (v *deckView) text(key, text string, attrs ...s.Attr) {
 func (v *deckView) frontFace(c Card, pos int) {
 	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 		v.text(v.spec.Key+"-front", c.Front, s.TextAlign(s.Center), s.FontSize(func() float32 { return fitFont(frontSizes, c.Front, v.inner()) }),
-			s.LineHeight(1.3), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
+			s.LineHeight(1.25), s.LetterSpacing(-0.4), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 		if c.Sub != "" {
 			v.text(v.spec.Key+"-sub", c.Sub, s.TextAlign(s.Center), s.FontSize(soundSize), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 		}
 	})
 	// 只在第一张提示怎么翻面，之后不再重复；越过内边距贴近卡片底边，不和音标挤在一起。
 	if pos == 0 && !ui.Untrack(v.spec.Progress).Started() {
-		ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(theme.Space16-cardPadding), s.Justify(s.Center)).Children(func() {
+		ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(theme.Space16-cardPadding), s.Justify(s.Center), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+			ui.Icon(icons.RefreshCw).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
 			ui.Text(v.spec.Labels.Hint).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 		})
 	}
@@ -379,7 +410,7 @@ func (v *deckView) frontFace(c Card, pos int) {
 func (v *deckView) backFace(c Card) {
 	ui.Column().Style(s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space8), s.Align(s.Baseline)).Children(func() {
-			v.text(v.spec.Key+"-word", c.Front, s.FontSize(soundSize), s.LineHeight(1.5), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+			v.text(v.spec.Key+"-word", c.Front, s.FontSize(soundSize), s.LineHeight(1.5), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 			if c.Sub != "" {
 				v.text(v.spec.Key+"-sound", c.Sub, s.FontSize(exampleSize), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 			}
@@ -412,7 +443,7 @@ func (v *deckView) meaning(c Card) {
 	}).Style(append(attrs, s.MinWidth(0), s.MaxWidth(s.Percent(100)))...)
 }
 
-// example 显示例句，并把句中的单词标出来，便于一眼找到。
+// example 显示例句，并像用荧光笔那样把句中的单词标出来，便于一眼找到；不用蓝字，免得看成链接。
 func (v *deckView) example(c Card) {
 	attrs := []s.Attr{s.FontSize(exampleSize), s.LineHeight(1.6), s.TextColor(s.Palette.Text)}
 	from := strings.Index(strings.ToLower(c.Example), strings.ToLower(c.Front))
@@ -423,7 +454,9 @@ func (v *deckView) example(c Card) {
 	}
 	ui.RichText(func() {
 		ui.Text(c.Example[:from])
-		ui.Text(c.Example[from:end]).Style(s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(v.pal, func(cur theme.Palette) s.Color { return cur.Link })))
+		ui.Text(c.Example[from:end]).Style(s.FontWeight(theme.WeightMedium), s.Padding(0, 2), s.Radius(4), s.Background(theme.ColorOf(v.pal, func(cur theme.Palette) s.Color {
+			return s.RGB(255, 204, 64).Alpha(theme.Lerp(0.38, 0.30, cur.DarkMix))
+		})))
 		ui.Text(c.Example[end:])
 	}).Style(append(attrs, s.MinWidth(0), s.MaxWidth(s.Percent(100)))...)
 }
@@ -450,25 +483,30 @@ func (v *deckView) row(suffix string, build func()) {
 	ui.Row().Key(v.spec.Key+suffix).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(build)
 }
 
-// button 渲染卡片下方等宽的按钮；带图标时，颜色与上方进度一致。
+// button 渲染卡片下方等宽的按钮；带图标时，颜色与上方进度一致，悬停时底色也带一点这个颜色。
 func (v *deckView) button(suffix, label string, icon *ui.SVG, tone primitive.BoxTone, click func()) {
+	mark := func(cur theme.Palette) s.Color {
+		switch icon {
+		case icons.Check:
+			return readable(cur, cur.Ok)
+		case icons.Close:
+			return readable(cur, cur.Warning)
+		}
+		return cur.Ink
+	}
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key: v.spec.Key + suffix, Label: func() string { return label }, Tone: tone, Radius: primitive.RadiusBtn, Height: markHeight,
-		Padding: s.Padding(0, theme.Space12), Gap: theme.Space6, Align: s.Center, Justify: s.Center, Disabled: v.locked, OnClick: click,
+		Key: v.spec.Key + suffix, Label: func() string { return label }, Tone: tone, CustomRadius: theme.CornerRadius + 4, Height: markHeight,
+		Padding: s.Padding(0, theme.Space12), Gap: theme.Space8, Align: s.Center, Justify: s.Center, Disabled: v.locked, OnClick: click,
 		ExtraStyle: []s.Attr{s.Grow(1), s.Basis(0), s.MinWidth(0), theme.StyleOf(v.pal, func(cur theme.Palette) s.Attr {
 			if tone != primitive.ToneOutline || v.locked() {
 				return s.Of()
 			}
-			return s.Of(s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.13, 0.20, cur.DarkMix))), s.Hover(s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.24, 0.32, cur.DarkMix)))))
+			return s.Of(s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.12, 0.18, cur.DarkMix))),
+				s.Hover(s.BorderColor(mark(cur).Alpha(0.5)), s.Background(mark(cur).Alpha(theme.Lerp(0.05, 0.09, cur.DarkMix)))))
 		})},
 		Children: func(st primitive.InteractiveState) {
 			if icon != nil {
-				ui.Icon(icon).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(theme.ColorOf(v.pal, func(cur theme.Palette) s.Color {
-					if icon == icons.Check {
-						return readable(cur, cur.Ok)
-					}
-					return readable(cur, cur.Warning)
-				})))
+				ui.Icon(icon).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(theme.ColorOf(v.pal, mark)))
 			}
 			ui.Text(label).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.TextColor(st.Fg))
 		},
@@ -480,7 +518,9 @@ func (v *deckView) summary() {
 	labels := v.spec.Labels
 	deck, p := ui.Untrack(v.spec.Deck), ui.Untrack(v.spec.Progress)
 	unknown := deck.Unknown(p)
-	ui.Column().Key(v.spec.Key+"-summary").Style(s.Width(s.Fill), s.MinHeight(func() float32 { return v.tall() + maxPeek*cardPeek }), s.Justify(s.Center)).Children(func() {
+	fresh := !ui.Untrack(v.fly.Settled) // 刚标记完最后一张时柔和出现；重新打开对话时直接就在那里
+	ui.Column().Key(v.spec.Key+"-summary").Style(risingIn(fresh),
+		s.Width(s.Fill), s.MinHeight(func() float32 { return v.tall() + maxPeek*cardPeek }), s.Justify(s.Center)).Children(func() {
 		ui.Text(fill(labels.Summary, "{n}", strconv.Itoa(deck.Known(p)), "{count}", strconv.Itoa(len(deck.Cards)))).Style(
 			s.FontSize(theme.FontDisplay), s.LineHeight(1.4), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.TextColor(s.Palette.Text))
 		if len(unknown) == 0 {

@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/engines/nativeui/quiz"
+	"plume/internal/ui/tokens/theme"
 )
 
 // quizFromNode 汇总 <Quiz> 下的 <Question>，并收集题目内容问题；同一函数供渲染、复制与检查共用。
@@ -117,6 +119,7 @@ func (r *renderCtx) renderQuiz(n *ResolvedNode) {
 		Interactive: r.isInteractive,
 		Labels:      labels,
 		RenderRich:  r.opts.RenderRich,
+		Swap:        swapText,
 	})
 	r.applyEnter(el, n)
 }
@@ -170,7 +173,16 @@ func (r *renderCtx) renderDeck(n *ResolvedNode) {
 		Interactive: r.isInteractive,
 		Labels:      r.labels.Deck,
 		RenderRich:  r.opts.RenderRich,
+		Swap:        swapText,
 	}), n)
+}
+
+// swapText 渲染一段会平滑换字的次要小字，如卡片的当前位置、已答几题。
+func swapText(key string, text func() string) {
+	figure.Morph(figure.MorphSpec{
+		Key: key, Text: text, Size: theme.FontSmall, Font: []s.Attr{s.FontFeatures("tnum")},
+		Ink: func(cur theme.Palette) s.Color { return cur.InkMuted },
+	}).Style(s.NoShrink(true))
 }
 
 // diagramFromNode 汇总 <Diagram> 下的 <Node> 与 <Edge>，并收集内容问题；unfinished 表示标签还没写完，此时只定得下时序图的排法。
