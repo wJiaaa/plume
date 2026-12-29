@@ -456,7 +456,7 @@ func (b *Bridge) BuildBrowserSettingsHost() browserset.Host {
 				return browserset.Snapshot{}, panelctrl.ErrServiceClosed
 			}
 			norm := next.Normalize()
-			updated, err := svc.BrowserSettings().Update(func(cur *deskweb.BrowserSettings) {
+			updated, err := svc.BrowserSettings().Update(func(cur *browserdata.BrowserSettings) {
 				*cur = norm
 			})
 			if err != nil {

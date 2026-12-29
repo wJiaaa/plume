@@ -459,7 +459,7 @@ func TestLocalHTMLFiveTupleAndSymlinkTOCTOU(t *testing.T) {
 	BindActiveService(svc)
 	defer BindActiveService(nil)
 
-	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 	surfID := "browser-panel:s1"
 	localTarget, err := webpage.ResolveTarget(htmlPath, webpage.PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
@@ -645,12 +645,12 @@ func TestSyncSurfaceMountSeqPromoteMainWindowAndPopoutInvalidate(t *testing.T) {
 	defer BindActiveService(nil)
 
 	prevLease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
-	browLease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	browLease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(prevLease)
 	svc.RegisterLease(browLease)
 
 	prevSurf := "ext:" + webprev.PreviewPluginID + ":preview-panel"
-	browSurf := "ext:" + BrowserPluginID + ":browser-panel"
+	browSurf := "ext:" + webpage.BrowserPluginID + ":browser-panel"
 
 	// 1. 先 MoveToPanel / OpenTabWithLease（EnsureSurfaceMountSeq -> mountSeq=1, synced=false）。
 	snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), prevLease, webprev.PreviewCreateRequest{

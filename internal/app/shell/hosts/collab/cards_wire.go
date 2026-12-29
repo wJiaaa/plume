@@ -74,7 +74,7 @@ func (b *Bridge) BuildSideChatCardHost() sidechatcards.Host {
 				}
 			})
 		},
-		OpenSession: func(sessionID string) { _ = b.deps.Collab.OpenSession(sessionID, false) },
+		OpenSession: func(sessionID string) { _ = b.OpenSession(sessionID, false) },
 	}
 }
 
@@ -120,9 +120,9 @@ func (b *Bridge) BuildSubagentCardHost() subagentcards.Host {
 			})
 		},
 		ChildLiveMeta: b.subagentChildLiveMeta,
-		EngineMeta:    b.deps.Collab.EngineMeta,
+		EngineMeta:    b.EngineMeta,
 		OpenTask: func(req subagentcards.OpenTaskReq) {
-			b.deps.Collab.OpenSubagentTask(req.ParentSessionID, cmp.Or(req.TaskID, req.ChildSessionID, req.ToolCallID))
+			b.OpenSubagentTask(req.ParentSessionID, cmp.Or(req.TaskID, req.ChildSessionID, req.ToolCallID))
 		},
 		RoleAvatars: b.subagentRoleAvatars,
 	}
@@ -248,7 +248,7 @@ func (b *Bridge) BuildSpawnCardHost() spawncards.Host {
 				}
 			})
 		},
-		OpenSession: func(sessionID string) error { return b.deps.Collab.OpenSession(sessionID, false) },
+		OpenSession: func(sessionID string) error { return b.OpenSession(sessionID, false) },
 		Models: func() []modelpicker.Option {
 			_ = app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(app.Models)

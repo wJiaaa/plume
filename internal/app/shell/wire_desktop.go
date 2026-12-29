@@ -215,8 +215,8 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 				}, sid)
 			},
 			NewChatInProject:    func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },
-			OpenSideChatSession: a.collab.OpenSideChatSession,
-			OpenSubagentTask:    a.collab.OpenSubagentTask,
+			OpenSideChatSession: a.nativeCollab.OpenSideChatSession,
+			OpenSubagentTask:    a.nativeCollab.OpenSubagentTask,
 			SetSessionArchived:  func(id string, archived bool) { sidebarsess.SetSessionArchived(s, &a.sidebar.sessions, id, archived) },
 			SetSessionPinned:    func(id string, pinned bool) { sidebarsess.SetSessionPinned(s, &a.sidebar.sessions, id, pinned) },
 		},

@@ -75,7 +75,7 @@ func (p *browserPage) ReadSnapshot(ctx context.Context, req PageReadRequest) (Pa
 	}
 	snap := parsed.PageSnapshot
 	snap.WallSignals = parsed.WallSignals
-	if strings.HasPrefix(snap.URL, LocalScheme+"://") || isBlankOrUncommittedURL(snap.URL) {
+	if strings.HasPrefix(snap.URL, webpage.LocalScheme+"://") || webpage.IsBlankOrUncommittedURL(snap.URL) {
 		snap.URL = p.URL()
 		return snap, nil
 	}
@@ -376,7 +376,7 @@ func hasRealPageTitle(title, rawURL string) bool {
 	if trimmed == "" {
 		return false
 	}
-	_, origin, host, ok := NormalizeOrigin(rawURL)
+	_, origin, host, ok := webpage.NormalizeOrigin(rawURL)
 	if !ok {
 		return true
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/turnctl"
+	turncollab "plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
@@ -24,8 +25,9 @@ func TestCapextSubsessionAdapterWaitAndReportMarshalSessionSnapshot(t *testing.T
 	ctx := context.Background()
 	store := newCollabTestStore(t)
 	a, rt, _ := newCollabTestState(t, store)
-	host := New(Deps{App: a, Runtime: rt})
-	t.Cleanup(host.Close)
+	svc := turncollab.New(turncollab.Deps{App: a, Runtime: rt})
+	t.Cleanup(svc.Close)
+	host := New(Deps{Service: svc, Runtime: rt})
 
 	deps := &capext.Deps{}
 	host.BindCapextDeps(deps, store)
@@ -115,7 +117,7 @@ func TestCapextSubsessionAdapterStartForwardsDisplayTextAndSteerIgnoresIt(t *tes
 	turnCtl := &turnctl.Controller{App: a}
 
 	var gotPrompt, gotDisplay string
-	host := New(Deps{
+	svc := turncollab.New(turncollab.Deps{
 		App:     a,
 		Runtime: rt,
 		Turns:   turnCtl,
@@ -125,7 +127,8 @@ func TestCapextSubsessionAdapterStartForwardsDisplayTextAndSteerIgnoresIt(t *tes
 			return true
 		},
 	})
-	t.Cleanup(host.Close)
+	t.Cleanup(svc.Close)
+	host := New(Deps{Service: svc, Runtime: rt})
 
 	deps := &capext.Deps{}
 	host.BindCapextDeps(deps, store)

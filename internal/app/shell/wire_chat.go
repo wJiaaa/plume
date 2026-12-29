@@ -164,9 +164,9 @@ func (a *app) wireChatHosts() {
 			})
 		},
 		TaskProjection:  chattranscript.NewTaskProjection(a.RT),
-		SelectedTaskID:  a.collab.SelectedTaskID,
-		OnOpenTask:      a.collab.OpenSubagentTask,
-		OnStopTask:      a.collab.StopSubagentTask,
+		SelectedTaskID:  a.nativeCollab.SelectedTaskID,
+		OnOpenTask:      a.nativeCollab.OpenSubagentTask,
+		OnStopTask:      a.nativeCollab.StopSubagentTask,
 		PluginSlotsHost: a.chatTranscriptPluginSlots(),
 	}
 }
@@ -235,7 +235,7 @@ func (a *app) buildChatToolsHost() chattools.Host {
 			sessionops.SetSessionPermissionAsync(s, sid, choice, func(targetSID string, _ bool) {
 				if targetSID != "" {
 					a.turns.ApplySessionPermissionChange(targetSID)
-					a.collab.RejudgeSessionOnUI(targetSID)
+					a.nativeCollab.RejudgeSessionOnUI(targetSID)
 				}
 			})
 		},
@@ -348,14 +348,14 @@ func (a *app) setDefaultPermission(mode agent.PermissionMode) {
 		sidebarproj.RefreshProjectConfigFor(s, &a.sidebar.projects, cwd)
 	}
 	a.turns.ApplyDefaultPermissionChange()
-	a.collab.RejudgeAllAwaitingOnUI()
+	a.nativeCollab.RejudgeAllAwaitingOnUI()
 	s.Workspace.BumpWorkspace()
 }
 
 func (a *app) onActiveSessionChanged(sessionID string) {
 	a.sessionCards.RecordViewed(sessionID)
-	if a.collab != nil {
-		a.collab.SyncAwaitingForSession(sessionID)
+	if a.nativeCollab != nil {
+		a.nativeCollab.SyncAwaitingForSession(sessionID)
 	}
 	if a.pluginUIMgr != nil {
 		a.pluginUIMgr.NotifySessionChanged(sessionID)

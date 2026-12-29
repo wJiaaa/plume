@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -22,6 +23,8 @@ import (
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webprev "plume/internal/app/desktop/bridge/web/preview"
+	websearchrunner "plume/internal/app/desktop/bridge/web/search"
+	"plume/internal/app/state/extensions/browserdata"
 )
 
 const maxBridgeRequestBytes = 32 * 1024
@@ -40,8 +43,8 @@ func RegisterProtocols() {
 		if !protocol.IsHandled(webprev.PreviewScheme) {
 			_ = protocol.Handle(webprev.PreviewScheme, PreviewHTTPHandler()) // 进程级协议重复注册属幂等无害场景
 		}
-		if !protocol.IsHandled(LocalScheme) {
-			_ = protocol.Handle(LocalScheme, LocalHTMLHandler()) // 进程级协议重复注册属幂等无害场景
+		if !protocol.IsHandled(webpage.LocalScheme) {
+			_ = protocol.Handle(webpage.LocalScheme, LocalHTMLHandler()) // 进程级协议重复注册属幂等无害场景
 		}
 		protocolsRegistered.Store(true)
 	})
@@ -82,7 +85,7 @@ func callerPageFromRequest(r *http.Request) *mygo.Page {
 
 // LocalHTMLURL 返回指定受控令牌在 plume-local 自定义协议下的入口地址。
 func LocalHTMLURL(token string) string {
-	return LocalScheme + "://" + strings.TrimSpace(token) + "/index.html"
+	return webpage.LocalScheme + "://" + strings.TrimSpace(token) + "/index.html"
 }
 
 // PreviewHTTPHandler 返回供 plume-preview 自定义协议与无头 HTTP 测试共用的处理器。
@@ -479,4 +482,136 @@ func (s *Service) handleBridgeSend(ctx context.Context, snapshotID, text string)
 
 func (s *Service) handleBridgeError(snapshotID, msg string) {
 	s.previewHost.SetLastError(snapshotID, strings.TrimSpace(msg))
+}
+
+func (s *Service) policyOptionsFor(sessionID string, extraRoots []string) webpage.PolicyOptions {
+	opts := webpage.PolicyOptions{DataDir: s.opts.DataDir}
+	if s.opts.ResolveSessionCWD != nil {
+		opts.CWD = s.opts.ResolveSessionCWD(sessionID)
+	}
+	if len(extraRoots) > 0 {
+		opts.ExtraRoots = append([]string(nil), extraRoots...)
+	}
+	return opts
+}
+
+// RouteOpenURL 按严格协议白名单分流外链与本地单 .html，绝不将 file:///smb:///UNC/javascript: 交给系统 OpenExternal。
+func (s *Service) RouteOpenURL(ctx context.Context, lease webpage.Lease, rawURL, sessionID string, forceExternal bool) error {
+	_, isLocalCandidate, err := webpage.ValidateOpenURLScheme(rawURL)
+	if err != nil {
+		return err
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" && s.opts.ActiveSessionID != nil {
+		sid = strings.TrimSpace(s.opts.ActiveSessionID())
+	}
+	if isLocalCandidate {
+		if forceExternal {
+			return &webpage.SchemeBlockedError{Scheme: "file", RawURL: rawURL}
+		}
+	} else if !webpage.ShouldRouteExternalLinkInApp(rawURL, s.browserSettings.Get(), forceExternal) {
+		if s.opts.OpenExternalURL != nil {
+			return s.opts.OpenExternalURL(rawURL, sid, forceExternal)
+		}
+		return mygo.Shell.OpenExternal(rawURL)
+	}
+	target, rErr := webpage.ResolveTarget(rawURL, s.policyOptionsFor(sid, nil))
+	if rErr != nil {
+		return rErr
+	}
+	_, _, oErr := s.browserMgr.OpenTabWithLease(ctx, lease, sid, "", target, true, false)
+	return oErr
+}
+
+func (s *Service) searchRunnerDeps() websearchrunner.Deps {
+	return websearchrunner.Deps{
+		LifeCtx:  s.lifeCtx,
+		IsClosed: func() bool { return s.closed.Load() },
+		GetSettings: func() browserdata.BrowserSettings {
+			if s.browserSettings == nil {
+				return browserdata.DefaultBrowserSettings()
+			}
+			return s.browserSettings.Get()
+		},
+		ResolveWebViewFactory: func() webpage.WebViewFactory {
+			if s.ownedDriver != nil {
+				if f := s.ownedDriver.resolveFactory(""); f != nil {
+					return f
+				}
+			}
+			return s.opts.DefaultNewWebView
+		},
+		BrowserSession: func() *mygo.Session {
+			if s.driver == nil {
+				return nil
+			}
+			return s.driver.BrowserSession()
+		},
+		EnsureProtocols:       RegisterProtocols,
+		UserAgentSuffix:       browserUserAgentSuffix,
+		PreloadScript:         SearchPreloadScript,
+		PostUI:                s.opts.PostUI,
+		ActiveSessionID:       s.opts.ActiveSessionID,
+		OnOpenVerificationTab: s.opts.OnOpenVerificationTab,
+	}
+}
+
+func (s *Service) initChromeCleanupIndex() {
+	if s == nil || s.browserSettings == nil || s.browserSyncer == nil {
+		return
+	}
+	settingsPath := s.browserSettings.Path()
+	if settingsPath == "" {
+		return
+	}
+	if err := s.browserSyncer.LoadCleanupIndex(filepath.Join(filepath.Dir(settingsPath), "chrome-cleanup.json")); err != nil {
+		log.Printf("browser chrome cleanup index load error: %v", err)
+		errCopy := err
+		s.cleanupIndexErr.Store(&errCopy)
+	}
+}
+
+// CleanupIndexError 返回启动加载 Chrome 清理索引时捕获的脱敏错误（无错为 nil）。
+func (s *Service) CleanupIndexError() error {
+	if s == nil {
+		return nil
+	}
+	if ptr := s.cleanupIndexErr.Load(); ptr != nil {
+		return *ptr
+	}
+	return nil
+}
+
+// ConsumeCleanupIndexError 原子读取并清除一次启动期清理索引异常，供宿主展示单次告警提示。
+func (s *Service) ConsumeCleanupIndexError() error {
+	if s == nil {
+		return nil
+	}
+	if ptr := s.cleanupIndexErr.Swap(nil); ptr != nil {
+		return *ptr
+	}
+	return nil
+}
+
+// ReconcileChromeSyncOnStartup 按持久化设置与清理索引状态准备启动自恢复或残留项清理动作。
+func (s *Service) ReconcileChromeSyncOnStartup() func(context.Context) error {
+	if s == nil || s.closed.Load() || s.browserSettings == nil || s.browserSyncer == nil {
+		return nil
+	}
+	if s.browserSettings.LoadErr() != nil {
+		return nil
+	}
+	cur := s.browserSettings.Get()
+	st := s.browserSyncer.Status()
+	switch {
+	case cur.ChromeCookieSync && cur.ChromeSyncConfirmed && !st.Paused:
+		if s.browserSyncer.IsPolling() && s.browserSyncer.DesiredRunning() {
+			return nil
+		}
+		return s.browserSyncer.RequestConfiguration(true, cur.ChromeProfile)
+	case !cur.ChromeCookieSync && st.SyncedCount > 0:
+		return s.browserSyncer.RequestConfiguration(false, cur.ChromeProfile)
+	default:
+		return nil
+	}
 }

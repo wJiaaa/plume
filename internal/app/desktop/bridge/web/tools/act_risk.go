@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent"
 )
@@ -110,7 +111,7 @@ func (t *Toolkit) approveActRiskIfNeeded(
 	}
 	siteLabel := cmp.Or(strings.TrimSpace(curURL), "current-tab")
 	isMetadata := false
-	if _, origin, host, ok := deskweb.NormalizeOrigin(curURL); ok {
+	if _, origin, host, ok := webpage.NormalizeOrigin(curURL); ok {
 		siteLabel = origin
 		isMetadata = browserdata.IsCloudMetadataHost(host)
 	}
@@ -192,7 +193,7 @@ func (t *Toolkit) runActApproval(
 		Reason:          reason,
 		Detail:          detail,
 		Subject:         subject,
-		Plugin:          deskweb.BrowserPluginID,
+		Plugin:          webpage.BrowserPluginID,
 		AllowAlways:     false,
 		MustAskHuman:    mustAskHuman || isMetadata,
 		BypassNonExempt: isMetadata,

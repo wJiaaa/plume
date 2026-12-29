@@ -78,7 +78,7 @@ func newBrowserPage(
 ) *browserPage {
 	normBind := binding.Normalize()
 	initURL := strings.TrimSpace(lastURL)
-	if isBlankOrUncommittedURL(initURL) {
+	if webpage.IsBlankOrUncommittedURL(initURL) {
 		initURL = ""
 	}
 	bp := &browserPage{
@@ -207,7 +207,7 @@ func (p *browserPage) wireEvents() {
 			p.notifyUI()
 		}),
 	)
-	if !hasCommittedTarget(p.loadState()) || !isBlankOrUncommittedURL(pg.URL()) {
+	if !hasCommittedTarget(p.loadState()) || !webpage.IsBlankOrUncommittedURL(pg.URL()) {
 		back, fwd, initLoading := pg.CanGoBack(), pg.CanGoForward(), pg.IsLoading()
 		p.updateState(func(s *browserPageState) {
 			s.canGoBack = back
@@ -221,7 +221,7 @@ func (p *browserPage) wireEvents() {
 // applyPageURL 将合法非空白、非本地协议 URL 写入状态，并在跨源时清理旧站点 Favicon；返回是否发生可见变更。
 func applyPageURL(s *browserPageState, rawURL string) bool {
 	u := strings.TrimSpace(rawURL)
-	if isBlankOrUncommittedURL(u) || strings.HasPrefix(u, LocalScheme+"://") {
+	if webpage.IsBlankOrUncommittedURL(u) || strings.HasPrefix(u, webpage.LocalScheme+"://") {
 		return false
 	}
 	changed := false
@@ -244,17 +244,12 @@ func (p *browserPage) activePage() *mygo.Page {
 	return p.wv.Page()
 }
 
-func isBlankOrUncommittedURL(raw string) bool {
-	low := strings.ToLower(strings.TrimSpace(raw))
-	return low == "" || low == "about:blank" || low == "about:srcdoc"
-}
-
 func (p *browserPage) handleDidNavigate(rawURL string, back, fwd bool) {
 	if p == nil || p.closed.Load() {
 		return
 	}
 	u := strings.TrimSpace(rawURL)
-	if isBlankOrUncommittedURL(u) {
+	if webpage.IsBlankOrUncommittedURL(u) {
 		// 因为建页先以 about:blank 占位再 LoadURL，所以已有真实目标时必须忽略迟到的空白导航回调。
 		if !hasCommittedTarget(p.loadState()) {
 			p.updateState(func(s *browserPageState) {
@@ -288,7 +283,7 @@ func (p *browserPage) handleDidFinishLoadWithURL(curURL string, back, fwd bool) 
 	}
 	u := strings.TrimSpace(curURL)
 	// 初始 about:blank / about:srcdoc 占位页完成加载时，若已有真实目标则绝不提前清 loading 或推空态。
-	if isBlankOrUncommittedURL(u) && hasCommittedTarget(p.loadState()) {
+	if webpage.IsBlankOrUncommittedURL(u) && hasCommittedTarget(p.loadState()) {
 		return false, false
 	}
 	p.updateState(func(s *browserPageState) {
@@ -436,13 +431,13 @@ func (p *browserPage) URL() string {
 	}
 	// 优先读取实时 WebView URL（SPA history.pushState/replaceState 后原生 URL 已更新），
 	// 若为真实非空白、非 plume-local 地址则同步回写原子缓存；仅在实时值为空或空白占位页时回退缓存。
-	if !isBlankOrUncommittedURL(live) && !strings.HasPrefix(live, LocalScheme+"://") {
+	if !webpage.IsBlankOrUncommittedURL(live) && !strings.HasPrefix(live, webpage.LocalScheme+"://") {
 		if p.loadState().lastURL != live {
 			p.updateState(func(s *browserPageState) { applyPageURL(s, live) })
 		}
 		return live
 	}
-	if u := strings.TrimSpace(p.loadState().lastURL); !isBlankOrUncommittedURL(u) {
+	if u := strings.TrimSpace(p.loadState().lastURL); !webpage.IsBlankOrUncommittedURL(u) {
 		return u
 	}
 	return ""

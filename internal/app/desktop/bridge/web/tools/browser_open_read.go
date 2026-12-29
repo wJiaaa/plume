@@ -43,7 +43,7 @@ type browserOpenTool struct{ tk *Toolkit }
 func (t *browserOpenTool) ReadOnly() bool { return false }
 
 func (t *browserOpenTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolBrowserOpen, Kind: prompt.ToolKindCommand, Plugin: deskweb.BrowserPluginID, Builtin: true}
+	return prompt.ToolMeta{Name: ToolBrowserOpen, Kind: prompt.ToolKindCommand, Plugin: webpage.BrowserPluginID, Builtin: true}
 }
 
 func (t *browserOpenTool) Definition() llm.ToolDefinition {
@@ -203,12 +203,12 @@ func (t *Toolkit) checkPostOpenRedirect(
 	if target.resolved.Kind != webpage.TargetHTTP || landedURL == "" {
 		return agent.ToolOutput{}, false
 	}
-	_, landedOrigin, _, landedOK := deskweb.NormalizeOrigin(landedURL)
+	_, landedOrigin, _, landedOK := webpage.NormalizeOrigin(landedURL)
 	// 若本次就是人工单次批准的云元数据地址且未跨源跳转，放行当前这一次已批准打开。
 	if target.isMetadata && landedOK && landedOrigin == target.origin {
 		return agent.ToolOutput{}, false
 	}
-	allowed, reason := deskweb.CheckAgentNavigation(target.resolved.URL, landedURL, func(origin string) bool {
+	allowed, reason := webpage.CheckAgentNavigation(target.resolved.URL, landedURL, func(origin string) bool {
 		return t.isOriginApprovedForNav(poolSID, origin)
 	})
 	if allowed {
@@ -238,7 +238,7 @@ type browserReadTool struct{ tk *Toolkit }
 func (t *browserReadTool) ReadOnly() bool { return true }
 
 func (t *browserReadTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolBrowserRead, Kind: prompt.ToolKindView, Plugin: deskweb.BrowserPluginID, Builtin: true}
+	return prompt.ToolMeta{Name: ToolBrowserRead, Kind: prompt.ToolKindView, Plugin: webpage.BrowserPluginID, Builtin: true}
 }
 
 func (t *browserReadTool) Definition() llm.ToolDefinition {
@@ -327,7 +327,7 @@ func (t *Toolkit) ensureTabPageApproved(
 	recordSC bool,
 ) (string, bool, agent.ToolOutput) {
 	trimmed := strings.TrimSpace(curURL)
-	if _, origin, host, ok := deskweb.NormalizeOrigin(trimmed); ok {
+	if _, origin, host, ok := webpage.NormalizeOrigin(trimmed); ok {
 		if browserdata.IsCloudMetadataHost(host) {
 			target := classifiedTarget{
 				resolved:   webpage.ResolvedTarget{Kind: webpage.TargetHTTP, URL: trimmed, DisplayLabel: origin},

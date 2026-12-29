@@ -1,35 +1,29 @@
-// browser_settings.go 实现内置浏览器配置的零互斥锁原子存储 BrowserSettingsStore
-// （持久化至 plugins-data/plume.browser/browser.json）以及 BrowserManager 的后台标签休眠回收与零空转单次调度。
-package web
+// settings.go 实现内置浏览器配置的零互斥锁原子存储 BrowserSettingsStore
+// （持久化至 plugins-data/plume.browser/browser.json）及起始页本地资产安全读写。
+package storage
 
 import (
-	"context"
 	"log"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/storage/jsonstore"
 )
 
-const (
-	browserSettingsFileName = "browser.json"
-	defaultSearchEngineID   = browserdata.DefaultSearchEngineID
-)
-
-// BrowserSettings 复用 browserdata 权威持久化配置结构定义。
-type BrowserSettings = browserdata.BrowserSettings
+const browserSettingsFileName = "browser.json"
 
 // BrowserSettingsStore 提供无互斥锁、线程安全的 browser.json 读写与变更通知。
 type BrowserSettingsStore struct {
 	path            string
-	store           *jsonstore.Store[BrowserSettings]
-	cur             atomic.Pointer[BrowserSettings]
+	store           *jsonstore.Store[browserdata.BrowserSettings]
+	cur             atomic.Pointer[browserdata.BrowserSettings]
 	loadErr         atomic.Pointer[error]
 	loadErrNotified atomic.Bool
 	ioSem           chan struct{}
-	onChange        atomic.Pointer[func(BrowserSettings)]
+	onChange        atomic.Pointer[func(browserdata.BrowserSettings)]
 }
 
 // BrowserSettingsFilePath 返回指定 dataDir 下的 browser.json 完整路径。
@@ -38,19 +32,19 @@ func BrowserSettingsFilePath(dataDir string) string {
 	if base == "" {
 		return ""
 	}
-	return filepath.Join(base, "plugins-data", BrowserPluginID, browserSettingsFileName)
+	return filepath.Join(base, "plugins-data", webpage.BrowserPluginID, browserSettingsFileName)
 }
 
 // NewBrowserSettingsStore 创建配置存储并尝试从磁盘加载既有配置。
 func NewBrowserSettingsStore(dataDir string) *BrowserSettingsStore {
 	def := browserdata.DefaultBrowserSettings()
 	path := BrowserSettingsFilePath(dataDir)
-	var store *jsonstore.Store[BrowserSettings]
+	var store *jsonstore.Store[browserdata.BrowserSettings]
 	if path != "" {
-		store = jsonstore.New(jsonstore.Options[BrowserSettings]{
+		store = jsonstore.New(jsonstore.Options[browserdata.BrowserSettings]{
 			Path:          path,
 			Default:       browserdata.DefaultBrowserSettings,
-			Normalize:     func(cfg *BrowserSettings) { *cfg = cfg.Normalize() },
+			Normalize:     func(cfg *browserdata.BrowserSettings) { *cfg = cfg.Normalize() },
 			BackupCorrupt: true,
 			Indent:        true,
 		})
@@ -91,7 +85,7 @@ func (s *BrowserSettingsStore) ConsumeLoadErrNotice() error {
 }
 
 // SetOnChange 注册配置变更回调。
-func (s *BrowserSettingsStore) SetOnChange(fn func(BrowserSettings)) {
+func (s *BrowserSettingsStore) SetOnChange(fn func(browserdata.BrowserSettings)) {
 	if s == nil {
 		return
 	}
@@ -112,7 +106,7 @@ func (s *BrowserSettingsStore) Path() string {
 }
 
 // Get 返回当前设置的深拷贝快照。
-func (s *BrowserSettingsStore) Get() BrowserSettings {
+func (s *BrowserSettingsStore) Get() browserdata.BrowserSettings {
 	if s == nil {
 		return browserdata.DefaultBrowserSettings()
 	}
@@ -143,8 +137,8 @@ func (s *BrowserSettingsStore) Reload() error {
 }
 
 // Update 串行化修改配置并经同一 jsonstore 原子落盘，成功后更新内存、清理被替换/删除的起始页孤儿资产并清除历史加载错误。
-func (s *BrowserSettingsStore) Update(fn func(*BrowserSettings)) (BrowserSettings, error) {
-	return s.UpdateChecked(func(ds *BrowserSettings) error {
+func (s *BrowserSettingsStore) Update(fn func(*browserdata.BrowserSettings)) (browserdata.BrowserSettings, error) {
+	return s.UpdateChecked(func(ds *browserdata.BrowserSettings) error {
 		if fn != nil {
 			fn(ds)
 		}
@@ -153,7 +147,7 @@ func (s *BrowserSettingsStore) Update(fn func(*BrowserSettings)) (BrowserSetting
 }
 
 // UpdateChecked 在校验回调返回 nil 时原子落盘新配置并同步清理孤儿起始页资产；校验失败时中止写盘。
-func (s *BrowserSettingsStore) UpdateChecked(fn func(*BrowserSettings) error) (BrowserSettings, error) {
+func (s *BrowserSettingsStore) UpdateChecked(fn func(*browserdata.BrowserSettings) error) (browserdata.BrowserSettings, error) {
 	if s == nil {
 		st := browserdata.DefaultBrowserSettings()
 		if fn != nil {
@@ -191,7 +185,7 @@ func (s *BrowserSettingsStore) UpdateChecked(fn func(*BrowserSettings) error) (B
 	return next, nil
 }
 
-func (s *BrowserSettingsStore) cleanupOrphanAssets(prev, next StartPageConfig) {
+func (s *BrowserSettingsStore) cleanupOrphanAssets(prev, next browserdata.StartPageConfig) {
 	if s == nil || s.path == "" {
 		return
 	}
@@ -202,9 +196,9 @@ func (s *BrowserSettingsStore) cleanupOrphanAssets(prev, next StartPageConfig) {
 }
 
 // SaveStartPageApp 新增或更新起始页统一收藏/快捷导航应用并原子落盘。
-func (s *BrowserSettingsStore) SaveStartPageApp(app StartPageApp) (StartPageApp, BrowserSettings, error) {
-	var saved StartPageApp
-	st, err := s.UpdateChecked(func(ds *BrowserSettings) error {
+func (s *BrowserSettingsStore) SaveStartPageApp(app browserdata.StartPageApp) (browserdata.StartPageApp, browserdata.BrowserSettings, error) {
+	var saved browserdata.StartPageApp
+	st, err := s.UpdateChecked(func(ds *browserdata.BrowserSettings) error {
 		var uErr error
 		saved, uErr = ds.SaveStartPageApp(app)
 		return uErr
@@ -213,10 +207,10 @@ func (s *BrowserSettingsStore) SaveStartPageApp(app StartPageApp) (StartPageApp,
 }
 
 // ToggleBookmark 一键收藏或取消收藏指定网址至 browser.json 单轨起始页列表并原子落盘。
-func (s *BrowserSettingsStore) ToggleBookmark(title, rawURL string) (bool, StartPageApp, BrowserSettings, error) {
+func (s *BrowserSettingsStore) ToggleBookmark(title, rawURL string) (bool, browserdata.StartPageApp, browserdata.BrowserSettings, error) {
 	var added bool
-	var changed StartPageApp
-	st, err := s.UpdateChecked(func(ds *BrowserSettings) error {
+	var changed browserdata.StartPageApp
+	st, err := s.UpdateChecked(func(ds *browserdata.BrowserSettings) error {
 		var tErr error
 		added, changed, tErr = ds.ToggleBookmark(title, rawURL)
 		return tErr
@@ -225,24 +219,24 @@ func (s *BrowserSettingsStore) ToggleBookmark(title, rawURL string) (bool, Start
 }
 
 // DeleteStartPageApp 按 ID 删除起始页快捷导航应用并原子落盘。
-func (s *BrowserSettingsStore) DeleteStartPageApp(id string) (BrowserSettings, error) {
+func (s *BrowserSettingsStore) DeleteStartPageApp(id string) (browserdata.BrowserSettings, error) {
 	if strings.TrimSpace(id) == "" {
 		return s.Get(), nil
 	}
-	return s.Update(func(ds *BrowserSettings) { ds.DeleteStartPageApp(id) })
+	return s.Update(func(ds *browserdata.BrowserSettings) { ds.DeleteStartPageApp(id) })
 }
 
 // ReorderStartPageApps 将指定 ID 的应用移动到目标索引位置并原子落盘。
-func (s *BrowserSettingsStore) ReorderStartPageApps(fromID, toID string) (BrowserSettings, error) {
+func (s *BrowserSettingsStore) ReorderStartPageApps(fromID, toID string) (browserdata.BrowserSettings, error) {
 	if strings.TrimSpace(fromID) == "" || strings.TrimSpace(toID) == "" || fromID == toID {
 		return s.Get(), nil
 	}
-	return s.Update(func(ds *BrowserSettings) { ds.ReorderStartPageApps(fromID, toID) })
+	return s.Update(func(ds *browserdata.BrowserSettings) { ds.ReorderStartPageApps(fromID, toID) })
 }
 
 // UpdateStartPageBackground 原子更新起始页背景与虚化设置。
-func (s *BrowserSettingsStore) UpdateStartPageBackground(fn func(*StartPageBackground)) (BrowserSettings, error) {
-	return s.Update(func(ds *BrowserSettings) {
+func (s *BrowserSettingsStore) UpdateStartPageBackground(fn func(*browserdata.StartPageBackground)) (browserdata.BrowserSettings, error) {
+	return s.Update(func(ds *browserdata.BrowserSettings) {
 		if fn != nil {
 			fn(&ds.StartPage.Background)
 		}
@@ -251,15 +245,15 @@ func (s *BrowserSettingsStore) UpdateStartPageBackground(fn func(*StartPageBackg
 }
 
 // SetSearchEngine 切换当前生效的搜索引擎 ID 并原子落盘。
-func (s *BrowserSettingsStore) SetSearchEngine(engineID string) (BrowserSettings, error) {
+func (s *BrowserSettingsStore) SetSearchEngine(engineID string) (browserdata.BrowserSettings, error) {
 	id := strings.ToLower(strings.TrimSpace(engineID))
-	return s.Update(func(ds *BrowserSettings) { ds.SearchEngine = id })
+	return s.Update(func(ds *browserdata.BrowserSettings) { ds.SearchEngine = id })
 }
 
 // AddCustomSearchEngine 新增自定义搜索引擎并可选切换为当前引擎。
-func (s *BrowserSettingsStore) AddCustomSearchEngine(name, template string, activate bool) (SearchEnginePreset, BrowserSettings, error) {
-	var created SearchEnginePreset
-	st, err := s.UpdateChecked(func(ds *BrowserSettings) error {
+func (s *BrowserSettingsStore) AddCustomSearchEngine(name, template string, activate bool) (browserdata.SearchEnginePreset, browserdata.BrowserSettings, error) {
+	var created browserdata.SearchEnginePreset
+	st, err := s.UpdateChecked(func(ds *browserdata.BrowserSettings) error {
 		var addErr error
 		created, addErr = ds.AddCustomSearchEngine(name, template, activate)
 		return addErr
@@ -268,9 +262,9 @@ func (s *BrowserSettingsStore) AddCustomSearchEngine(name, template string, acti
 }
 
 // UpdateCustomSearchEngine 修改已有自定义搜索引擎的名称与模板并原子落盘。
-func (s *BrowserSettingsStore) UpdateCustomSearchEngine(id, name, template string) (SearchEnginePreset, BrowserSettings, error) {
-	var updated SearchEnginePreset
-	st, err := s.UpdateChecked(func(ds *BrowserSettings) error {
+func (s *BrowserSettingsStore) UpdateCustomSearchEngine(id, name, template string) (browserdata.SearchEnginePreset, browserdata.BrowserSettings, error) {
+	var updated browserdata.SearchEnginePreset
+	st, err := s.UpdateChecked(func(ds *browserdata.BrowserSettings) error {
 		var upErr error
 		updated, upErr = ds.UpdateCustomSearchEngine(id, name, template)
 		return upErr
@@ -279,11 +273,11 @@ func (s *BrowserSettingsStore) UpdateCustomSearchEngine(id, name, template strin
 }
 
 // RemoveCustomSearchEngine 删除自定义搜索引擎；若正好为当前引擎则自动回退默认必应。
-func (s *BrowserSettingsStore) RemoveCustomSearchEngine(id string) (BrowserSettings, error) {
+func (s *BrowserSettingsStore) RemoveCustomSearchEngine(id string) (browserdata.BrowserSettings, error) {
 	if strings.TrimSpace(id) == "" {
 		return s.Get(), nil
 	}
-	return s.Update(func(ds *BrowserSettings) { ds.RemoveCustomSearchEngine(id) })
+	return s.Update(func(ds *browserdata.BrowserSettings) { ds.RemoveCustomSearchEngine(id) })
 }
 
 // StartPageAssetDir 返回起始页本地图片资产目录（<dataDir>/plugins-data/plume.browser/startpage/<kind>）。
@@ -312,64 +306,4 @@ func (s *BrowserSettingsStore) DeleteStartPageAsset(kind, fileName string) error
 // ReadStartPageAsset 从起始页本地资产目录安全读取图片字节（严格防路径穿越与软链逃逸）。
 func (s *BrowserSettingsStore) ReadStartPageAsset(kind, fileName string) ([]byte, error) {
 	return browserdata.ReadStartPageAssetFromDir(s.StartPageAssetDir(kind), kind, fileName)
-}
-
-func (s *Service) initChromeCleanupIndex() {
-	if s == nil || s.browserSettings == nil || s.browserSyncer == nil {
-		return
-	}
-	settingsPath := s.browserSettings.Path()
-	if settingsPath == "" {
-		return
-	}
-	if err := s.browserSyncer.LoadCleanupIndex(filepath.Join(filepath.Dir(settingsPath), "chrome-cleanup.json")); err != nil {
-		log.Printf("browser chrome cleanup index load error: %v", err)
-		errCopy := err
-		s.cleanupIndexErr.Store(&errCopy)
-	}
-}
-
-// CleanupIndexError 返回启动加载 Chrome 清理索引时捕获的脱敏错误（无错为 nil）。
-func (s *Service) CleanupIndexError() error {
-	if s == nil {
-		return nil
-	}
-	if ptr := s.cleanupIndexErr.Load(); ptr != nil {
-		return *ptr
-	}
-	return nil
-}
-
-// ConsumeCleanupIndexError 原子读取并清除一次启动期清理索引异常，供宿主展示单次告警提示。
-func (s *Service) ConsumeCleanupIndexError() error {
-	if s == nil {
-		return nil
-	}
-	if ptr := s.cleanupIndexErr.Swap(nil); ptr != nil {
-		return *ptr
-	}
-	return nil
-}
-
-// ReconcileChromeSyncOnStartup 按持久化设置与清理索引状态准备启动自恢复或残留项清理动作。
-func (s *Service) ReconcileChromeSyncOnStartup() func(context.Context) error {
-	if s == nil || s.closed.Load() || s.browserSettings == nil || s.browserSyncer == nil {
-		return nil
-	}
-	if s.browserSettings.LoadErr() != nil {
-		return nil
-	}
-	cur := s.browserSettings.Get()
-	st := s.browserSyncer.Status()
-	switch {
-	case cur.ChromeCookieSync && cur.ChromeSyncConfirmed && !st.Paused:
-		if s.browserSyncer.IsPolling() && s.browserSyncer.DesiredRunning() {
-			return nil
-		}
-		return s.browserSyncer.RequestConfiguration(true, cur.ChromeProfile)
-	case !cur.ChromeCookieSync && st.SyncedCount > 0:
-		return s.browserSyncer.RequestConfiguration(false, cur.ChromeProfile)
-	default:
-		return nil
-	}
 }

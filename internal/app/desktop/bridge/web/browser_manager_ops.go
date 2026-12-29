@@ -19,7 +19,7 @@ func hydrateTabInfoFromHandle(info *TabInfo, h BrowserPageHandle) {
 		return
 	}
 	info.Loading = h.IsLoading()
-	if u := strings.TrimSpace(h.URL()); u != "" && !strings.HasPrefix(u, LocalScheme+"://") {
+	if u := strings.TrimSpace(h.URL()); u != "" && !strings.HasPrefix(u, webpage.LocalScheme+"://") {
 		info.URL = u
 	}
 	if title := strings.TrimSpace(h.Title()); title != "" {
@@ -313,10 +313,10 @@ func (m *BrowserManager) syncTabMeta(sid, tabID string, h BrowserPageHandle) {
 	u := strings.TrimSpace(h.URL())
 	title := strings.TrimSpace(h.Title())
 	var resolvedHTTP *webpage.ResolvedTarget
-	if u != "" && !strings.HasPrefix(u, LocalScheme+"://") && !isBlankOrUncommittedURL(u) {
+	if u != "" && !strings.HasPrefix(u, webpage.LocalScheme+"://") && !webpage.IsBlankOrUncommittedURL(u) {
 		var dataDir string
 		if m.tabsStore != nil {
-			dataDir = m.tabsStore.dataDir
+			dataDir = m.tabsStore.DataDir()
 		}
 		if res, err := webpage.ResolveTarget(u, webpage.PolicyOptions{DataDir: dataDir}); err == nil && res.Kind == webpage.TargetHTTP {
 			resolvedHTTP = &res
@@ -329,7 +329,7 @@ func (m *BrowserManager) syncTabMeta(sid, tabID string, h BrowserPageHandle) {
 		if t == nil {
 			return false
 		}
-		if u != "" && !strings.HasPrefix(u, LocalScheme+"://") && !isBlankOrUncommittedURL(u) && t.url != u {
+		if u != "" && !strings.HasPrefix(u, webpage.LocalScheme+"://") && !webpage.IsBlankOrUncommittedURL(u) && t.url != u {
 			if pageOriginKey(t.url) != pageOriginKey(u) {
 				t.cachedFavicon = nil
 			}
@@ -537,7 +537,7 @@ func (m *BrowserManager) RecordPopupLoginResult(sessionID, tabID string, res Pop
 		}
 		cp := res
 		t.lastPopupLogin = &cp
-		if u := strings.TrimSpace(res.OpenerURL); u != "" && !strings.HasPrefix(u, LocalScheme+"://") {
+		if u := strings.TrimSpace(res.OpenerURL); u != "" && !strings.HasPrefix(u, webpage.LocalScheme+"://") {
 			t.url = u
 		}
 		if title := strings.TrimSpace(res.OpenerTitle); title != "" {

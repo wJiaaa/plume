@@ -80,14 +80,14 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			if a.screenHost != nil {
 				a.screenHost.ClosePlugin(ev.PluginID)
 			}
-			if a.collab != nil {
+			if a.nativeCollab != nil {
 				// 先同步置停用位立即阻断迟到自动唤醒，再在后台受管协程完成子会话取消、Offer 撤回、任务收敛与父队列清理。
-				a.collab.MarkModuleDisabled(ev.PluginID)
+				a.nativeCollab.MarkModuleDisabled(ev.PluginID)
 				a.RT.Spawn(func() {
 					if pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID) {
 						ctx, cancel := context.WithTimeout(a.lifecycleCtx(), 10*time.Second)
 						defer cancel()
-						a.collab.HotDisableModule(ctx, ev.PluginID)
+						a.nativeCollab.HotDisableModule(ctx, ev.PluginID)
 					}
 				})
 			}
@@ -103,7 +103,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 				a.pluginUIMgr.UnmountPlugin(ev.PluginID, ev.CutoffMountSeq)
 			}
 			if pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID) {
-				a.collab.CloseSubsessionPanelsOnUI(ev.PluginID)
+				a.nativeCollab.CloseSubsessionPanelsOnUI(ev.PluginID)
 			}
 			a.actions.ReconcileActiveRailPage()
 		})
@@ -349,7 +349,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			pluginRT.SetSessionStore(nil)
 		})
 	}
-	addCleanup(a.collab.AttachRuntime(pluginRT, store))
+	a.collab.SyncAssistantPolicies(pluginRT)
+	addCleanup(a.nativeCollab.AttachRuntime(store, pluginRT.ToolFilter()))
 	addCleanup(a.nativeWeb.AttachStore(store))
 
 	statusEmitter, unwatchStatus := capabilities.StartSessionStatusObserver(&a.App, pluginRT)

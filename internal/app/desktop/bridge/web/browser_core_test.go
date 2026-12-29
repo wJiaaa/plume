@@ -13,6 +13,8 @@ import (
 
 	"github.com/egoist/mygo"
 	webpage "plume/internal/app/desktop/bridge/web/page"
+	webstorage "plume/internal/app/desktop/bridge/web/storage"
+	"plume/internal/app/state/extensions/browserdata"
 )
 
 func TestBrowserBlankAndSrcdocCallbacksDoNotOverwriteTarget(t *testing.T) {
@@ -25,7 +27,7 @@ func TestBrowserBlankAndSrcdocCallbacksDoNotOverwriteTarget(t *testing.T) {
 	defer svc.Close()
 
 	binding := webpage.PageBinding{
-		Lease: webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}, SessionID: "s-blank",
+		Lease: webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}, SessionID: "s-blank",
 		ResourceID: "tab-blank", SurfaceID: "ext:plume.browser:browser-panel", MountSeq: 1,
 	}
 
@@ -74,7 +76,7 @@ func TestBrowserBlankAndSrcdocCallbacksDoNotOverwriteTarget(t *testing.T) {
 }
 
 func TestBrowserGuardRejectsBlankAndUncommittedAsApprovableSite(t *testing.T) {
-	mgr := NewBrowserManager(nil, newFakePageDriver(), NewBrowserSettingsStore(""))
+	mgr := NewBrowserManager(nil, newFakePageDriver(), webstorage.NewBrowserSettingsStore(""))
 
 	// 1. about:blank / about:srcdoc / 空串无本地路径时返回 ("", false)，绝不成为可审批站点键。
 	for _, blank := range []string{"", "   ", "about:blank", "ABOUT:BLANK", "about:srcdoc"} {
@@ -121,7 +123,7 @@ func TestBrowserSPARouteSyncURLAndReadSnapshot(t *testing.T) {
 	defer svc.Close()
 
 	binding := webpage.PageBinding{
-		Lease: webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}, SessionID: "s-spa",
+		Lease: webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}, SessionID: "s-spa",
 		ResourceID: "tab-spa", SurfaceID: "ext:plume.browser:browser-panel", MountSeq: 1,
 	}
 	bp := newBrowserPage(nil, svc, binding, nil, "https://flows.example.com/login?returnTo=%2Fissues", "登录", webpage.PolicyOptions{}, false)
@@ -141,7 +143,7 @@ func TestBrowserSPARouteSyncURLAndReadSnapshot(t *testing.T) {
 		t.Fatalf("URL() 读取到新实时地址后应同步回写缓存，got=%q", cached)
 	}
 
-	for _, blank := range []string{"", "about:blank", "about:srcdoc", LocalScheme + "://tok-1/index.html"} {
+	for _, blank := range []string{"", "about:blank", "about:srcdoc", webpage.LocalScheme + "://tok-1/index.html"} {
 		liveURL.Store(blank)
 		if got := bp.URL(); got != "https://flows.example.com/issues/42" {
 			t.Fatalf("实时地址为 %q 时 URL() 应回退有效缓存，got=%q", blank, got)
@@ -180,7 +182,7 @@ func TestBrowserSPARouteSyncURLAndReadSnapshot(t *testing.T) {
 func TestBrowserViewportDefaultAndZoomIdempotency(t *testing.T) {
 	// 1. Agent 新建标签默认遵循 ViewportResponsive，不再强制锁死 desktop 1280×800。
 	drv := newFakePageDriver()
-	mgr := NewBrowserManager(nil, drv, NewBrowserSettingsStore(""))
+	mgr := NewBrowserManager(nil, drv, webstorage.NewBrowserSettingsStore(""))
 	tgt, err := webpage.ResolveTarget("https://flows.example.com/detail/1", webpage.PolicyOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -250,14 +252,13 @@ func TestSearchRunnerEngineIdentityDistinguishesNamedCustomEngineFromBing(t *tes
 	svc := NewService(ServiceOptions{DataDir: t.TempDir()})
 	defer svc.Close()
 
-	runner := NewSearchRunner(svc)
-	defer runner.Close()
+	runner := svc.SearchRunner()
 
 	if gotID, gotName := runner.EngineID(), runner.EngineName(); gotID != "bing" || gotName != "Bing" {
 		t.Fatalf("default engine = (%q, %q), want (bing, Bing)", gotID, gotName)
 	}
 
-	updated, err := svc.browserSettings.Update(func(ds *BrowserSettings) {
+	updated, err := svc.browserSettings.Update(func(ds *browserdata.BrowserSettings) {
 		ds.CustomSearchEngines = append(ds.CustomSearchEngines, SearchEnginePreset{
 			ID:       "eng-kagi",
 			Name:     "Kagi",

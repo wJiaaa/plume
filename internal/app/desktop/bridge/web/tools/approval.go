@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent"
@@ -93,7 +92,7 @@ func (t *Toolkit) isTargetApproved(sessionID string, target classifiedTarget) bo
 
 // isOriginApprovedForNav 供 CheckAgentNavigation 使用的规范化已批检查回调；云元数据恒返回 false。
 func (t *Toolkit) isOriginApprovedForNav(sessionID, rawOrigin string) bool {
-	_, origin, host, ok := deskweb.NormalizeOrigin(rawOrigin)
+	_, origin, host, ok := webpage.NormalizeOrigin(rawOrigin)
 	if !ok || browserdata.IsCloudMetadataHost(host) {
 		return false
 	}
@@ -154,7 +153,7 @@ func (t *Toolkit) approveNavigationTarget(
 	extraReason string,
 ) (bool, agent.ToolOutput) {
 	if target.resolved.Kind == webpage.TargetHTTP {
-		allowed, navReason := deskweb.CheckAgentNavigation(currentURL, target.resolved.URL, func(origin string) bool {
+		allowed, navReason := webpage.CheckAgentNavigation(currentURL, target.resolved.URL, func(origin string) bool {
 			return t.isOriginApprovedForNav(poolSID, origin)
 		})
 		if allowed && !target.isMetadata {
@@ -208,7 +207,7 @@ func (t *Toolkit) requestTargetApproval(
 		Reason:          reason,
 		Detail:          target.resolved.URL,
 		Subject:         target.subject,
-		Plugin:          deskweb.BrowserPluginID,
+		Plugin:          webpage.BrowserPluginID,
 		AllowAlways:     allowAlways,
 		MustAskHuman:    target.isMetadata,
 		BypassNonExempt: target.isMetadata,
@@ -262,7 +261,7 @@ func (t *Toolkit) ResolvePanelApproval(sessionID, approvalID string, approved, a
 		}
 		return
 	}
-	_, canonical, host, ok := deskweb.NormalizeOrigin(rawOrigin)
+	_, canonical, host, ok := webpage.NormalizeOrigin(rawOrigin)
 	if !ok || browserdata.IsCloudMetadataHost(host) {
 		return
 	}
@@ -312,7 +311,7 @@ func (t *Toolkit) recordPendingApproval(poolSID, kind, title, summary, origin, s
 	if isBlankOrUncommittedURL(normOrigin) {
 		return ""
 	}
-	if _, canonical, host, ok := deskweb.NormalizeOrigin(normOrigin); ok {
+	if _, canonical, host, ok := webpage.NormalizeOrigin(normOrigin); ok {
 		normOrigin = canonical
 		if browserdata.IsCloudMetadataHost(host) {
 			allowAlways = false
@@ -394,7 +393,7 @@ func (t *Toolkit) removePendingApproval(poolSID, approvalID string) {
 }
 
 func (t *Toolkit) clearPendingApprovalsForOrigin(poolSID, kind, rawURL string) {
-	_, canonical, _, _ := deskweb.NormalizeOrigin(rawURL)
+	_, canonical, _, _ := webpage.NormalizeOrigin(rawURL)
 	target := cmp.Or(canonical, strings.TrimSpace(rawURL))
 	if target == "" {
 		return

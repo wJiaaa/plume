@@ -28,6 +28,7 @@ import (
 	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/browserdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
@@ -277,7 +278,7 @@ func (b *Bridge) EnsureServiceWithDriver(drv deskweb.PageDriver) *deskweb.Servic
 	svc.BrowserManager().SetSessionPoolResolver(func(sid string) (string, deskweb.AgentActor) {
 		return panelctrl.ResolveBrowserWorkspacePool(app.RT.Data.Store, sid)
 	})
-	svc.BrowserSettings().SetOnChange(func(_ deskweb.BrowserSettings) {
+	svc.BrowserSettings().SetOnChange(func(_ browserdata.BrowserSettings) {
 		if b.panelCtrl != nil {
 			b.panelCtrl.NotifyLocal()
 		}

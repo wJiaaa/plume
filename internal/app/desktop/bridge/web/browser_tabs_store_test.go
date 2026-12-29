@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	webpage "plume/internal/app/desktop/bridge/web/page"
+	webstorage "plume/internal/app/desktop/bridge/web/storage"
 	"strings"
 	"sync"
 	"testing"
@@ -31,7 +32,7 @@ func TestBrowserTabsPersistRestoreDormantAndRebindLease(t *testing.T) {
 			return workDir
 		},
 	})
-	lease1 := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease1 := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc1.RegisterLease(lease1)
 
 	// 1. 正式会话打开两个 HTTP 标签 + 一个本地 HTML 标签；草稿池打开一个临时标签（不应落盘）。
@@ -126,7 +127,7 @@ func TestBrowserTabsPersistRestoreDormantAndRebindLease(t *testing.T) {
 		t.Fatalf("second restored tab viewport mismatch: %+v", restored[1])
 	}
 	if restored[2].ID != infoLocal.ID || restored[2].Loaded || restored[2].LocalPath != tLocal.LocalPath ||
-		!strings.HasPrefix(restored[2].URL, "file://") || CanonicalURLKey(restored[2].URL) != CanonicalURLKey(tLocal.URL) {
+		!strings.HasPrefix(restored[2].URL, "file://") || webpage.CanonicalURLKey(restored[2].URL) != webpage.CanonicalURLKey(tLocal.URL) {
 		t.Fatalf("local html restored tab mismatch (must preserve canonical file:// URL): %+v wantURL=%q", restored[2], tLocal.URL)
 	}
 	// 3b. 恢复的本地 HTML 获批后须通过 CheckPageApproved，且再次 OpenTabWithLease 应命中去重而非新建重复标签。
@@ -136,7 +137,7 @@ func TestBrowserTabsPersistRestoreDormantAndRebindLease(t *testing.T) {
 	}
 
 	// 4. 新插件实例重绑租约并唤醒活跃休眠标签，打开的是最新页内跳转地址。
-	lease2 := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 2}
+	lease2 := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 2}
 	svc2.RegisterLease(lease2)
 	if err := svc2.BrowserManager().BindDormantTabLease("sess-1", info1.ID, lease2, "panel-new"); err != nil {
 		t.Fatalf("BindDormantTabLease failed: %v", err)
@@ -161,7 +162,7 @@ func TestBrowserTabsPersistRestoreDormantAndRebindLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc2b := NewService(ServiceOptions{DataDir: dataDir, PageDriver: newFakePageDriver()})
-	lease2b := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 3}
+	lease2b := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 3}
 	svc2b.RegisterLease(lease2b)
 	if err := svc2b.BrowserManager().BindDormantTabLease("sess-1", infoLocal.ID, lease2b, "panel-new"); err != nil {
 		t.Fatalf("BindDormantTabLease local failed: %v", err)
@@ -208,7 +209,7 @@ func TestBrowserTabsFreezeBeforeRevokeLeaseAndEmptyClose(t *testing.T) {
 
 	// 1. 复现真实正常退出顺序：开页（HTTP + 本地 HTML）-> 冻结持久化 -> 插件关闭撤租约清空内存 -> Service.Close -> 重启恢复。
 	svc1 := NewService(ServiceOptions{DataDir: dataDir, PageDriver: newFakePageDriver()})
-	lease1 := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease1 := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc1.RegisterLease(lease1)
 
 	tHTTP, err := webpage.ResolveTarget("https://keep.example.com/a", webpage.PolicyOptions{DataDir: dataDir})
@@ -242,7 +243,7 @@ func TestBrowserTabsFreezeBeforeRevokeLeaseAndEmptyClose(t *testing.T) {
 	if len(tabs2) != 2 || tabs2[0].ID != infoHTTP.ID || tabs2[1].ID != infoLocal.ID {
 		t.Fatalf("all tabs must survive freeze -> RevokeLease -> Close: %+v", tabs2)
 	}
-	lease2 := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 2}
+	lease2 := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 2}
 	svc2.RegisterLease(lease2)
 	if err := svc2.BrowserManager().BindDormantTabLease("sess-exit", infoHTTP.ID, lease2, "panel-2"); err != nil {
 		t.Fatal(err)
@@ -279,7 +280,7 @@ func TestBrowserTabCloneLeaseMapConcurrentCOW(t *testing.T) {
 	ctx := context.Background()
 	svc := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: newFakePageDriver()})
 	defer svc.Close()
-	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 	target, err := webpage.ResolveTarget("https://cow.example.com", webpage.PolicyOptions{})
 	if err != nil {
@@ -311,18 +312,18 @@ func TestBrowserTabCloneLeaseMapConcurrentCOW(t *testing.T) {
 
 func TestBrowserTabsRestoreRejectsUnsafeEntriesAndQuarantinesCorruptFile(t *testing.T) {
 	dataDir := t.TempDir()
-	tabsPath := BrowserTabsFilePath(dataDir)
+	tabsPath := webstorage.BrowserTabsFilePath(dataDir)
 	if err := os.MkdirAll(filepath.Dir(tabsPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
 	// 1. 注入非法协议、过期 plume-local://、敏感目录与合法 URL 混排快照，启动时仅放行合法项。
-	crafted := persistedBrowserTabs{
+	crafted := webstorage.PersistedBrowserTabs{
 		Version: 1,
-		Pools: map[string]persistedBrowserSession{
+		Pools: map[string]webstorage.PersistedBrowserSession{
 			"sess-sec": {
 				ActiveTabID: "tab-bad-1",
-				Tabs: []persistedBrowserTab{
+				Tabs: []webstorage.PersistedBrowserTab{
 					{ID: "tab-bad-1", Kind: webpage.TargetHTTP, URL: "javascript:alert(1)", Title: "XSS"},
 					{ID: "tab-bad-2", Kind: webpage.TargetHTTP, URL: "plume-local://stale-tok/a.html", Title: "Stale"},
 					{ID: "tab-bad-3", Kind: webpage.TargetHTTP, URL: "about:blank", Title: "Blank"},
@@ -332,7 +333,7 @@ func TestBrowserTabsRestoreRejectsUnsafeEntriesAndQuarantinesCorruptFile(t *test
 			},
 			"_default": {
 				ActiveTabID: "tab-draft",
-				Tabs:        []persistedBrowserTab{{ID: "tab-draft", Kind: webpage.TargetHTTP, URL: "https://draft.example.com"}},
+				Tabs:        []webstorage.PersistedBrowserTab{{ID: "tab-draft", Kind: webpage.TargetHTTP, URL: "https://draft.example.com"}},
 			},
 		},
 	}
@@ -356,7 +357,7 @@ func TestBrowserTabsRestoreRejectsUnsafeEntriesAndQuarantinesCorruptFile(t *test
 
 	// 2. 损坏的 tabs.json 须安全隔离而不阻断 Service 启动。
 	badDir := t.TempDir()
-	badPath := BrowserTabsFilePath(badDir)
+	badPath := webstorage.BrowserTabsFilePath(badDir)
 	if err := os.MkdirAll(filepath.Dir(badPath), 0o700); err != nil {
 		t.Fatal(err)
 	}

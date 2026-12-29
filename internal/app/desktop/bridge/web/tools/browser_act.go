@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
@@ -50,7 +51,7 @@ func (t *browserActTool) ReadOnlyForInput(input json.RawMessage) bool {
 }
 
 func (t *browserActTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolBrowserAct, Kind: prompt.ToolKindCommand, Plugin: deskweb.BrowserPluginID, Builtin: true}
+	return prompt.ToolMeta{Name: ToolBrowserAct, Kind: prompt.ToolKindCommand, Plugin: webpage.BrowserPluginID, Builtin: true}
 }
 
 func (t *browserActTool) Definition() llm.ToolDefinition {
@@ -365,18 +366,18 @@ func (t *Toolkit) settleAndCheckStepNav(
 		mgr.ClearPopupLoginResult(poolSID, info.ID)
 	}
 	if approvedMetaOrigin != "" {
-		if _, afterOrigin, _, ok := deskweb.NormalizeOrigin(afterURL); ok && afterOrigin == approvedMetaOrigin {
+		if _, afterOrigin, _, ok := webpage.NormalizeOrigin(afterURL); ok && afterOrigin == approvedMetaOrigin {
 			return agent.ToolOutput{}, false
 		}
 	}
-	allowed, reason := deskweb.CheckAgentNavigation(beforeURL, afterURL, func(origin string) bool {
+	allowed, reason := webpage.CheckAgentNavigation(beforeURL, afterURL, func(origin string) bool {
 		return t.isOriginApprovedForNav(poolSID, origin)
 	})
 	if allowed {
 		return agent.ToolOutput{}, false
 	}
 	t.recordShortCircuit(poolSID, reason)
-	if _, normOrigin, host, ok := deskweb.NormalizeOrigin(afterURL); ok {
+	if _, normOrigin, host, ok := webpage.NormalizeOrigin(afterURL); ok {
 		t.recordPendingApproval(poolSID, "navigation", "Approval required: "+normOrigin, reason, normOrigin, "browser:site:"+normOrigin, !browserdata.IsCloudMetadataHost(host))
 	}
 	payload := map[string]any{

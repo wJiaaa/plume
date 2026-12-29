@@ -5,6 +5,8 @@ package web
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"time"
@@ -13,6 +15,34 @@ import (
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
+)
+
+const (
+	// MaxTabsPerSession 限制单个会话内最多同时打开的标签页数量。
+	MaxTabsPerSession = 20
+	// MaxWarmSessions 限制后台保活的最近使用会话数量（不含当前轮正在使用浏览器的会话）。
+	MaxWarmSessions = 3
+	// DefaultReadChars 是单次读取正文默认返回字符上限。
+	DefaultReadChars = 8000
+	// MaxReadChars 是单次读取正文允许的最大字符上限。
+	MaxReadChars = 40000
+	// MaxInteractiveElements 是单次返回页面可操作元素的硬上限。
+	MaxInteractiveElements = 120
+	// DefaultStableWaitMs 是等待正文稳定的默认最大时长（5 秒）。
+	DefaultStableWaitMs = 5000
+	// MaxActSteps 限制单次批量动作流水线最多包含的步骤数。
+	MaxActSteps = 20
+	// DefaultWaitForTimeoutMs 是 wait_for 条件等待默认超时时长（5 秒）。
+	DefaultWaitForTimeoutMs = 5000
+	// MaxWaitForTimeoutMs 是 wait_for 条件等待允许的最大超时时长（10 秒）。
+	MaxWaitForTimeoutMs = 10000
+)
+
+var (
+	// ErrTabNotFound 表示目标标签页不存在。
+	ErrTabNotFound = errors.New("browser: tab not found")
+	// ErrTabLimitReached 表示当前会话已达到每会话 20 页上限。
+	ErrTabLimitReached = fmt.Errorf("browser: tab limit reached (max %d per session)", MaxTabsPerSession)
 )
 
 func mergeStringSetMap(store map[string]map[string]struct{}, fromSID, toSID string) bool {
@@ -435,7 +465,7 @@ func findReusableTabForOpen(
 		return nil
 	}
 	for _, existing := range pool.tabs {
-		if urlKey != "" && CanonicalURLKey(existing.url) == urlKey &&
+		if urlKey != "" && webpage.CanonicalURLKey(existing.url) == urlKey &&
 			matchesSurfaceForOpen(existing.surfaceID, surf, fromAgent) &&
 			(!normLease.Valid() || !existing.lease.Valid() || existing.lease == normLease) {
 			return existing

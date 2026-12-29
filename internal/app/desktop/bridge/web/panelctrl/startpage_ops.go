@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webstorage "plume/internal/app/desktop/bridge/web/storage"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/locales"
 )
@@ -25,7 +26,7 @@ import (
 // ErrServiceClosed 表示底层桌面 Web 服务已关闭或尚未可用。
 var ErrServiceClosed = errors.New("web: service closed")
 
-func (c *Controller) startPageStore() *deskweb.BrowserSettingsStore {
+func (c *Controller) startPageStore() *webstorage.BrowserSettingsStore {
 	if c == nil {
 		return nil
 	}
@@ -212,7 +213,7 @@ func (c *Controller) PickAndSaveStartPageImage(kind, title string, onSaved func(
 	})
 }
 
-func savePickedStartPageImage(st *deskweb.BrowserSettingsStore, kind, path string) (string, error) {
+func savePickedStartPageImage(st *webstorage.BrowserSettingsStore, kind, path string) (string, error) {
 	raw, err := browserdata.ReadStartPageUploadFile(path)
 	if err != nil {
 		return "", err

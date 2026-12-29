@@ -16,6 +16,8 @@ import (
 
 	"plume/internal/app/desktop/bridge/web/chromesync"
 	webpage "plume/internal/app/desktop/bridge/web/page"
+	webstorage "plume/internal/app/desktop/bridge/web/storage"
+	"plume/internal/app/state/extensions/browserdata"
 )
 
 type failingCompLoadHandle struct {
@@ -32,7 +34,7 @@ func (h *failingCompLoadHandle) Load(ctx context.Context, target webpage.Resolve
 
 func TestBrowserSettingsCorruptBackupAndSkipStartupCleanup(t *testing.T) {
 	dataDir := t.TempDir()
-	settingsPath := BrowserSettingsFilePath(dataDir)
+	settingsPath := webstorage.BrowserSettingsFilePath(dataDir)
 	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +43,7 @@ func TestBrowserSettingsCorruptBackupAndSkipStartupCleanup(t *testing.T) {
 	}
 
 	// 预置 chrome-cleanup.json，模拟用户此前已启用同步并落盘了已同步的 Cookie 索引。
-	indexPath := filepath.Join(dataDir, "plugins-data", BrowserPluginID, "chrome-cleanup.json")
+	indexPath := filepath.Join(dataDir, "plugins-data", webpage.BrowserPluginID, "chrome-cleanup.json")
 	if err := os.WriteFile(indexPath, []byte(`{"keys":[".example.com\u0000/\u0000sid"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +78,7 @@ func TestBrowserSettingsCorruptBackupAndSkipStartupCleanup(t *testing.T) {
 	}
 
 	// 3. 后续通过 Update 成功落盘合法设置后，LoadErr 自动恢复为 nil。
-	if _, err := svc.BrowserSettings().Update(func(st *BrowserSettings) {
+	if _, err := svc.BrowserSettings().Update(func(st *browserdata.BrowserSettings) {
 		st.DefaultZoom = 1.25
 	}); err != nil {
 		t.Fatalf("Update after corrupt backup failed: %v", err)
@@ -102,7 +104,7 @@ func TestEnsureTabHandlePropagatesCompensationLoadError(t *testing.T) {
 		}, nil
 	}
 
-	mgr := NewBrowserManager(nil, drv, NewBrowserSettingsStore(""))
+	mgr := NewBrowserManager(nil, drv, webstorage.NewBrowserSettingsStore(""))
 	targetA := webpage.ResolvedTarget{URL: "https://example.com/a", DisplayLabel: "A"}
 	targetB := webpage.ResolvedTarget{URL: "https://example.com/b", DisplayLabel: "B"}
 

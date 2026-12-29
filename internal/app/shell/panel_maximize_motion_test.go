@@ -428,7 +428,7 @@ func TestSideChatMaximizeAndRestoreNoLagClipAndCenteredWide(t *testing.T) {
 	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelSideChat) {
 		t.Fatalf("应打开纯契约 side-chat 面板，open=%v tab=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
 	}
-	h.app.collab.OpenSideChatSession(mainSess.ID, "")
+	h.app.nativeCollab.OpenSideChatSession(mainSess.ID, "")
 	h.applyUntil("等待纯契约 side-chat 子窗格挂载就绪", func() bool {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

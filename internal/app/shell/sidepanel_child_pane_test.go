@@ -92,7 +92,7 @@ func TestSideChatSelectionQuotePopoverAndIsolation(t *testing.T) {
 	// 打开右侧「侧边聊天」面板并确保挂载可写子窗格。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	h.settle()
-	h.app.collab.OpenSideChatSession(mainSess.ID, "")
+	h.app.nativeCollab.OpenSideChatSession(mainSess.ID, "")
 	h.applyUntil("侧边聊天面板就绪并挂载可写子窗格", func() bool {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -274,7 +274,7 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 	// 打开右侧「侧边聊天」面板（⌥⌘S）并激活新侧聊标签页，验证 ModeChild 可写子窗格挂载。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	h.settle()
-	h.app.collab.OpenSideChatSession(mainSess.ID, "")
+	h.app.nativeCollab.OpenSideChatSession(mainSess.ID, "")
 	h.applyUntil("纯契约 side-chat 面板就绪并挂载可写子窗格", func() bool {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -479,7 +479,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	if err := h.app.RT.Collab.Tasks().Upsert(task); err != nil {
 		t.Fatalf("更新子任务完成态失败: %v", err)
 	}
-	h.app.collab.OpenSubagentTask(mainSess.ID, task.ID)
+	h.app.nativeCollab.OpenSubagentTask(mainSess.ID, task.ID)
 	h.applyUntil("只读子智能体清空可写子窗格登记", func() bool {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

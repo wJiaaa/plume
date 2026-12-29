@@ -13,7 +13,7 @@ import (
 
 // browserPanelSlotSurface 是尚未绑定具体多实例面板标签（ext:<pid>:<slot>:<tabID>）时的槽位级 SurfaceID，
 // 由 resolveBrowserSurface 在无已挂载浏览器实例时返回，供首个挂载面板通过 adoptUnassigned 认领。
-const browserPanelSlotSurface = "ext:" + BrowserPluginID + ":browser-panel"
+const browserPanelSlotSurface = "ext:" + webpage.BrowserPluginID + ":browser-panel"
 
 func clonePoolSurfaceMaps(dst, src *sessionPool) {
 	dst.surfaceActiveID = maps.Clone(src.surfaceActiveID)

@@ -11,7 +11,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	"plume/internal/app/shell/pluginops/collab"
+	collabbridge "plume/internal/app/shell/hosts/collab"
 	"plume/internal/app/shell/pluginui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
@@ -177,7 +177,7 @@ func TestSideChatPanelCloseCheckAndConfirmNonBlockingAndDeletesChild(t *testing.
 		t.Fatalf("创建侧聊子会话失败: %v", created.err)
 	}
 	sideChildID := created.sum.ID
-	tabID, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	tabID, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: parentSum.ID,
 		SideSessionID:   sideChildID,
 	})

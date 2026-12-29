@@ -36,6 +36,7 @@ import (
 	"plume/internal/app/sidebar/rail/sessioncards"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -64,13 +65,24 @@ func (a *app) wireNativeHostBridges() {
 		App:             s,
 		Sessions:        a.sessions,
 		Turns:           a.turns,
+		SubagentTabs:    a.panels.subagentTabs,
+		WorktreeCoord:   a.worktreeCoord,
+		PluginRuntime:   a.pluginRT.Load,
 		PanelCtrl:       func() *panelframe.Controller { return a.panelCtrl },
 		FrameHost:       &a.panels.frame,
 		SideChatHost:    &a.panels.sidechat,
 		SubagentsHost:   &a.panels.subagents,
 		TranscriptHost:  &a.chat.transcript,
 		SidebarSessions: &a.sidebar.sessions,
-		LifeCtx:         a.lifecycleCtx,
+		PopoutTabRefs:   func() []statewf.PanelTabRef { return deskwin.PopoutTabRefs(&a.desktop.windows) },
+		OpenSplitSession: func(sid string) bool {
+			if a.stage != nil && a.stage.OpenSplit(sid) {
+				a.sessionCards.RecordViewed(sid)
+				return true
+			}
+			return false
+		},
+		LifeCtx: a.lifecycleCtx,
 		ExternalMentions: func(req stateplugins.MentionQuery, m locales.Messages) []stateplugins.MentionItem {
 			if a.actions == nil || a.actions.Commands() == nil {
 				return nil
@@ -140,7 +152,7 @@ func (a *app) wireSettingsHosts() {
 		Worktree:        a.worktreeCoord,
 		BrowserSettings: a.nativeWeb.BuildBrowserSettingsHost(),
 		SessionsSettings: sessionsset.Host{
-			Stats: a.collab.PeerStats,
+			Stats: a.nativeCollab.PeerStats,
 		},
 		SpawnSettings:                a.nativeCollab.BuildSpawnSettingsHost(),
 		SubagentsSettings:            a.nativeCollab.BuildSubagentSettingsHost(),
@@ -276,8 +288,8 @@ func (a *app) wirePanelHosts() {
 		},
 		OpenRailPage:            a.actions.OpenRailPage,
 		CollectStartPanePlugins: a.actions.CollectStartPanePlugins,
-		OpenSubagentTask:        a.collab.OpenSubagentTask,
-		OpenSideChatSession:     a.collab.OpenSideChatSession,
+		OpenSubagentTask:        a.nativeCollab.OpenSubagentTask,
+		OpenSideChatSession:     a.nativeCollab.OpenSideChatSession,
 		OpenPluginSlot:          a.actions.OpenPluginSlot,
 		HasModalBackdropOpen:    a.hasModalBackdropOpen,
 		AttachFilePaths:         a.sessions.AttachFilePathsFor,
@@ -301,7 +313,7 @@ func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)
 	}
 	h.OnKeepPlanning = func() { turnhost.TriggerPlanDecision(s, &a.turnHost, panelplan.ResolveSessionID(s, h), false) }
 	h.OnApprovePlan = func() { turnhost.TriggerPlanDecision(s, &a.turnHost, panelplan.ResolveSessionID(s, h), true) }
-	h.OnOpenTask = a.collab.OpenSubagentTask
+	h.OnOpenTask = a.nativeCollab.OpenSubagentTask
 }
 
 func (a *app) wireSidebarHosts() {

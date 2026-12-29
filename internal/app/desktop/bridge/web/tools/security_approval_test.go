@@ -204,13 +204,13 @@ func TestPreNavigationApprovalBlocksBeforeNetworkLoad(t *testing.T) {
 	dormantDir := t.TempDir()
 	dormantDrv := newFakeToolsDriver(t)
 	svc1 := deskweb.NewService(deskweb.ServiceOptions{DataDir: dormantDir, PageDriver: dormantDrv})
-	lease1 := webpage.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: 1}
+	lease1 := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc1.RegisterLease(lease1)
 	tgt, err := webpage.ResolveTarget("https://dormant-unapproved.example.com/doc", webpage.PolicyOptions{DataDir: dormantDir})
 	if err != nil {
 		t.Fatalf("resolve dormant target: %v", err)
 	}
-	if _, _, err := svc1.BrowserManager().OpenTabWithLease(context.Background(), lease1, "s-dormant", deskweb.BrowserPanelKind, tgt, false, false); err != nil {
+	if _, _, err := svc1.BrowserManager().OpenTabWithLease(context.Background(), lease1, "s-dormant", webpage.BrowserPanelKind, tgt, false, false); err != nil {
 		t.Fatalf("seed dormant tab: %v", err)
 	}
 	svc1.Close()

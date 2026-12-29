@@ -152,7 +152,7 @@ func TestCollabRuntimeConfigSyncsSideChatModelDismissedCopyAndDisableParity(t *t
 	if err := h.app.nativeCollab.SetModuleEnabled(collabsidechat.ModuleID, false); err != nil {
 		t.Fatalf("disable side-chat failed: %v", err)
 	}
-	if !h.app.collab.IsModuleDisabled(collabsidechat.ModuleID) || h.app.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID) {
+	if !h.app.nativeCollab.IsModuleDisabled(collabsidechat.ModuleID) || h.app.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID) {
 		t.Fatal("停用侧聊模块后 IsModuleDisabled 与 isNativeCollabModuleEnabled 必须保持一致")
 	}
 	if _, err := h.app.nativeCollab.SideChatModule().CreateSideChatSession(context.Background(), "parent-1", ""); err == nil {

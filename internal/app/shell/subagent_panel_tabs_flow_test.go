@@ -97,9 +97,9 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 	h.app.Prefs.SetPanelWidth(480)
 
 	// 依次打开前 3 个子智能体任务，验证右侧顶栏同时出现 3 张独立任务标题标签页且不再出现「子 Agent」。
-	h.app.collab.OpenSubagentTask(curSess.ID, "sa-us")
-	h.app.collab.OpenSubagentTask(curSess.ID, "sa-cn")
-	h.app.collab.OpenSubagentTask(curSess.ID, "sa-chip")
+	h.app.nativeCollab.OpenSubagentTask(curSess.ID, "sa-us")
+	h.app.nativeCollab.OpenSubagentTask(curSess.ID, "sa-cn")
+	h.app.nativeCollab.OpenSubagentTask(curSess.ID, "sa-chip")
 	h.syncLayoutSignals()
 	h.app.PluginsSignals().BumpCatalog()
 	h.app.SessionSignal(curSess.ID).BumpMessages()

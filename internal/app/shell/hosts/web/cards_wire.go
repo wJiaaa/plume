@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/tools/webcards"
-	deskweb "plume/internal/app/desktop/bridge/web"
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
 	webprev "plume/internal/app/desktop/bridge/web/preview"
@@ -221,7 +220,7 @@ func (b *Bridge) OpenLink(rawURL, sessionID string, forceExternal bool) (bool, e
 	if err != nil {
 		return true, err
 	}
-	if !isLocal && !deskweb.ShouldRouteExternalLinkInApp(rawURL, svc.BrowserSettings().Get(), forceExternal) {
+	if !isLocal && !webpage.ShouldRouteExternalLinkInApp(rawURL, svc.BrowserSettings().Get(), forceExternal) {
 		return false, nil
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), b.deps.App.ActiveSessionID())

@@ -198,7 +198,7 @@ func (a *app) wireControllerDeps() {
 				a.stage.OnSessionArchived(sid, archived)
 			}
 		},
-		OnSessionPeerInboundChanged: a.collab.RejudgeSessionOnUI,
+		OnSessionPeerInboundChanged: a.nativeCollab.RejudgeSessionOnUI,
 		PublishLifecycleHook:        a.publishLifecycle,
 		PublishSessionDeletedHook:   a.publishSessionDeleted,
 		OnSessionDeletedNotify:      a.nativeWeb.OnSessionDeleted,
@@ -280,7 +280,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 			OnSessionPermissionApplied: func(targetSID string) {
 				if targetSID != "" {
 					a.turns.ApplySessionPermissionChange(targetSID)
-					a.collab.RejudgeSessionOnUI(targetSID)
+					a.nativeCollab.RejudgeSessionOnUI(targetSID)
 				}
 			},
 		},

@@ -13,13 +13,14 @@ import (
 	"time"
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
+	webstorage "plume/internal/app/desktop/bridge/web/storage"
 )
 
 // BrowserManager 采用纯 CAS 写时复制管理所有会话的标签页、双视角、20 页去重与 3 会话/5 后台标签 LRU 休眠保活。
 type BrowserManager struct {
 	svc            *Service
-	settings       *BrowserSettingsStore
-	tabsStore      *BrowserTabsStore
+	settings       *webstorage.BrowserSettingsStore
+	tabsStore      *webstorage.BrowserTabsStore
 	driverPtr      atomic.Pointer[PageDriver]
 	st             atomic.Pointer[browserManagerState]
 	touchSeq       atomic.Int64
@@ -36,9 +37,9 @@ type BrowserManager struct {
 }
 
 // NewBrowserManager 构造零互斥锁的内置浏览器标签与审批管理器。
-func NewBrowserManager(svc *Service, driver PageDriver, settings *BrowserSettingsStore) *BrowserManager {
+func NewBrowserManager(svc *Service, driver PageDriver, settings *webstorage.BrowserSettingsStore) *BrowserManager {
 	if settings == nil {
-		settings = NewBrowserSettingsStore("")
+		settings = webstorage.NewBrowserSettingsStore("")
 	}
 	m := &BrowserManager{svc: svc, settings: settings}
 	m.st.Store(newBrowserManagerState())
@@ -50,7 +51,7 @@ func NewBrowserManager(svc *Service, driver PageDriver, settings *BrowserSetting
 }
 
 // Settings 返回绑定的浏览器设置存储。
-func (m *BrowserManager) Settings() *BrowserSettingsStore { return m.settings }
+func (m *BrowserManager) Settings() *webstorage.BrowserSettingsStore { return m.settings }
 
 func (m *BrowserManager) loadState() *browserManagerState {
 	if cur := m.st.Load(); cur != nil {
@@ -108,7 +109,7 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 	if m.driver() == nil {
 		return PreparedOpenTab{}, webpage.ErrDriverUnavailable
 	}
-	urlKey := CanonicalURLKey(target.URL)
+	urlKey := webpage.CanonicalURLKey(target.URL)
 	defaultVP := m.defaultViewport()
 	var (
 		prep           PreparedOpenTab
@@ -154,7 +155,7 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 			pool.tabs = append(pool.tabs, tab)
 			createdNewTab = true
 		} else {
-			if CanonicalURLKey(tab.url) != urlKey {
+			if webpage.CanonicalURLKey(tab.url) != urlKey {
 				tab.lastPopupLogin = nil
 				tab.sessionState = nil
 				tab.cachedFavicon = nil
@@ -438,7 +439,7 @@ func (m *BrowserManager) ensureTabHandle(
 			}
 		}
 		var h BrowserPageHandle
-		err := validateLocalHTMLBeforeWake(curTarget, polOpts)
+		err := webstorage.ValidateLocalHTMLBeforeWake(curTarget, polOpts)
 		if err == nil {
 			h, err = drv.NewBrowserPage(ctx, BrowserPageCreateRequest{
 				Binding: binding, Target: curTarget, PolicyOpts: polOpts, Factory: factory, FromAgent: fromAgent,

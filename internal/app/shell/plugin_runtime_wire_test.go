@@ -22,8 +22,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	panelframe "plume/internal/app/panel/frame"
+	collabbridge "plume/internal/app/shell/hosts/collab"
 	"plume/internal/app/shell/pluginops/capabilities"
-	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -911,7 +911,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 
-	tab1, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	tab1, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		SideSessionID:   "side-child-1",
 		LogicalTabKey:   "sc-tab-1",
@@ -925,7 +925,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	}
 
 	// 相同 sideSessionId 再次打开：聚焦已有顶层标签，不重复新建。
-	tab1Again, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	tab1Again, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		SideSessionID:   "side-child-1",
 	})
@@ -937,7 +937,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	}
 
 	// 新 sideSessionId：新开第二个顶层多实例标签。
-	tab2, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	tab2, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		SideSessionID:   "side-child-2",
 	})
@@ -949,7 +949,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	}
 
 	// 按 TabID 切回第一个顶层标签。
-	if tabFocus, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	if tabFocus, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		TabID:           tab1,
 	}); !ok || tabFocus != tab1 {
@@ -960,7 +960,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	}
 
 	// 携带逻辑键但不绑定子会话时，应新开标签并保留逻辑键而不误将父会话 ID 当作子会话键。
-	tabGuard, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	tabGuard, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		LogicalTabKey:   "sc-tab-parent-guard",
 		NewTab:          true,

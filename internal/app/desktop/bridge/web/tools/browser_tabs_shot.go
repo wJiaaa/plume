@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
@@ -57,7 +58,7 @@ func (t *browserTabsTool) ReadOnlyForInput(input json.RawMessage) bool {
 }
 
 func (t *browserTabsTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolBrowserTabs, Kind: prompt.ToolKindList, Plugin: deskweb.BrowserPluginID, Builtin: true}
+	return prompt.ToolMeta{Name: ToolBrowserTabs, Kind: prompt.ToolKindList, Plugin: webpage.BrowserPluginID, Builtin: true}
 }
 
 func (t *browserTabsTool) Definition() llm.ToolDefinition {
@@ -157,7 +158,7 @@ type browserViewportTool struct{ tk *Toolkit }
 func (t *browserViewportTool) ReadOnly() bool { return false }
 
 func (t *browserViewportTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolBrowserViewport, Kind: prompt.ToolKindModify, Plugin: deskweb.BrowserPluginID, Builtin: true}
+	return prompt.ToolMeta{Name: ToolBrowserViewport, Kind: prompt.ToolKindModify, Plugin: webpage.BrowserPluginID, Builtin: true}
 }
 
 func (t *browserViewportTool) Definition() llm.ToolDefinition {
@@ -252,7 +253,7 @@ func (t *browserScreenshotTool) ReadOnlyForInput(input json.RawMessage) bool {
 }
 
 func (t *browserScreenshotTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolBrowserScreenshot, Kind: prompt.ToolKindView, Plugin: deskweb.BrowserPluginID, Builtin: true}
+	return prompt.ToolMeta{Name: ToolBrowserScreenshot, Kind: prompt.ToolKindView, Plugin: webpage.BrowserPluginID, Builtin: true}
 }
 
 func (t *browserScreenshotTool) Definition() llm.ToolDefinition {

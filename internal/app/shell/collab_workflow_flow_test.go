@@ -811,7 +811,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 	h.tester.Frame()
 	if !h.app.panelCtrl.IsPanelOpen() {
 		if err := h.tester.Click("外部引擎原生审计"); err != nil {
-			h.app.collab.OpenSubagentTask(parentSum.ID, nativeRec.ID)
+			h.app.nativeCollab.OpenSubagentTask(parentSum.ID, nativeRec.ID)
 		}
 	}
 	pumpPlan10Until(t, h, "跳转到 provider_native 只读详情面板并呈现审计结论", func() bool {
@@ -826,7 +826,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 	}
 
 	// 4. 再从第 1 回合本地任务直达详情，验证切入本地 ChildPane 展示子会话正文。
-	h.app.collab.OpenSubagentTask(parentSum.ID, "p10-local-task")
+	h.app.nativeCollab.OpenSubagentTask(parentSum.ID, "p10-local-task")
 	pumpPlan10Until(t, h, "切至本地子智能体详情并渲染本地子会话正文", func() bool {
 		return h.tester.HasText(localChildReply)
 	})
@@ -923,7 +923,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 	h.tester.Frame()
 	if !h.tester.HasText(sessionBResult) {
 		if err := h.tester.Click("会话 B 专属审计"); err != nil {
-			h.app.collab.OpenSubagentTask(parentSumB.ID, recB.ID)
+			h.app.nativeCollab.OpenSubagentTask(parentSumB.ID, recB.ID)
 		}
 	}
 	pumpPlan10Until(t, h, "单实例 subagents 面板切换至会话 B 并直达会话 B 任务详情", func() bool {

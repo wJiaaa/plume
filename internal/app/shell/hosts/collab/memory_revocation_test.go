@@ -1,8 +1,8 @@
 // memory_revocation_test.go 验证经真实生产接线（tools/ext.BindAgentLifecycle + RegisterResources）的记忆三态撤销闭环：
 // 删除记忆精确经 RequestGate 与 Views/Withheld 屏蔽历史 memory://<id> 及 recall/artifact:// 二次读取、
 // 置外部 CLI EngineBinding.PendingReset=true 且绝不传染式清空既有压缩摘要；
-// 删除历史与关联数据按用户显式选定范围清理；并验证 AttachRuntime 挂载 Kernel.RoleResolver。
-package collab
+// 删除历史与关联数据按用户显式选定范围清理。
+package collabbridge
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"slices"
 	"testing"
 
-	"plume/internal/core/agent/delivery/rolepolicy"
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/llm"
@@ -21,8 +20,8 @@ import (
 
 func TestProductionMemoryRevocationHooksMaskReadsAndPreserveCompactions(t *testing.T) {
 	ctx := context.Background()
-	st := newCollabTestStore(t)
-	_, rt, _ := newCollabTestState(t, st)
+	st := newBridgeTestStore(t)
+	_, rt := newBridgeTestState(t, st)
 	projectDir := t.TempDir()
 
 	rt.Agent.SetScratchManager(scratch.NewManager(t.TempDir()))
@@ -49,11 +48,6 @@ func TestProductionMemoryRevocationHooksMaskReadsAndPreserveCompactions(t *testi
 		t.Fatal(err)
 	}
 
-	// 预先写入压缩摘要与外部 CLI 绑定，以及四次工具调用：
-	// 1) 直接读取 memory://project/<id>；
-	// 2) 通过 artifact://<call-mem-1> 二次读取；
-	// 3) 通过 recall 二次读取提及该记忆 ID；
-	// 4) 无关普通文件读取（绝不应被误屏蔽）。
 	if err := st.UpdateContext(ctx, sess.ID, func(rec *session.ContextRecord) {
 		rec.Compactions = []session.CompactionEntry{{At: 1000, KeptFrom: 0, Summary: "existing compaction summary"}}
 		rec.EngineBinding = &session.EngineBinding{EngineID: "codex-cli", InstanceGeneration: "g1", ContextEpoch: 1}
@@ -80,8 +74,6 @@ func TestProductionMemoryRevocationHooksMaskReadsAndPreserveCompactions(t *testi
 	appendToolPair("call-rec-3", "recall", map[string]string{"query": "codename"}, "matched memory://project/"+ent.ID)
 	appendToolPair("call-ok-4", "read", map[string]string{"path": "README.md"}, "public readme")
 
-	// 1. 删除记忆：经真实生产 bindMemoryRevocationHooks -> Kernel.RevokeSessionPrivacy，
-	// 必须精准遮蔽 3 条相关 tool_result、置 PendingReset=true、递增 RevocationGen/Epoch，且完整保留压缩摘要。
 	dRes, err := bundle.Memory.DeleteMemory(ctx, memory.DeleteMemoryRequest{
 		Scope: memory.ScopeProject, ProjectCWD: projectDir, EntryIDs: []string{ent.ID}, Confirmed: true,
 	})
@@ -112,7 +104,6 @@ func TestProductionMemoryRevocationHooksMaskReadsAndPreserveCompactions(t *testi
 		t.Fatalf("unrelated tool_result call-ok-4 must not be masked, got withheld=%v views=%v", rec.Withheld, rec.Views)
 	}
 
-	// 2. 删除历史与关联数据：仅在显式勾选 ClearCompactions/ClearMessages/ClearSnapshots 时清理对应字段。
 	if err := bundle.Memory.DeleteHistoryAndLinkedData(ctx, memory.HistoryDeleteRequest{
 		Confirmed: true, SessionIDs: []string{sess.ID}, ClearMessages: true, ClearCompactions: true, ClearSnapshots: true,
 	}); err != nil {
@@ -130,7 +121,6 @@ func TestProductionMemoryRevocationHooksMaskReadsAndPreserveCompactions(t *testi
 		t.Fatalf("expected messages truncated, got %d", len(msgs))
 	}
 
-	// 3. 验证经真实 ext.RegisterResources 注册的 memory:// 路由正常读取生效条目并拦截已撤销条目。
 	ent2, err := bundle.Memory.UpsertEntry(ctx, projectDir, memory.WritePolicy{MemoryAccess: "readwrite"}, memory.Entry{
 		Scope: memory.ScopeProject, Kind: memory.KindConvention, Ownership: memory.OwnershipProjectConvention, Content: "Active project convention",
 	})
@@ -147,30 +137,5 @@ func TestProductionMemoryRevocationHooksMaskReadsAndPreserveCompactions(t *testi
 	}
 	if _, err := router.Resolve(authCtx, "memory://project/"+ent.ID, resources.Scope{SessionID: sess.ID}); err == nil {
 		t.Fatalf("revoked memory://project/%s must not resolve", ent.ID)
-	}
-}
-
-func TestAttachRuntimeWiresKernelRoleResolverAndRestoresOnDetach(t *testing.T) {
-	store := newCollabTestStore(t)
-	a, rt, _ := newCollabTestState(t, store)
-
-	h := New(Deps{App: a, Runtime: rt})
-	t.Cleanup(h.Close)
-	detach := h.AttachRuntime(nil, store)
-
-	if rt.Agent.RoleResolver() == nil {
-		t.Fatal("AttachRuntime must install RolePolicyStore.RoleBindingForSession on agent.Kernel")
-	}
-	_ = h.RolePolicies().Apply("sess-role-1", rolepolicy.RoleSpec{
-		ID: "reviewer", ReadOnly: true, Duty: "Review carefully",
-	})
-	got := rt.Agent.RoleResolver()("sess-role-1")
-	if got == nil || got.ID != "reviewer" || !got.ReadOnly || got.Duty != "Review carefully" {
-		t.Fatalf("unexpected RoleBinding from Kernel.RoleResolver: %+v", got)
-	}
-
-	detach()
-	if rt.Agent.RoleResolver() != nil {
-		t.Fatal("detach must restore previous nil RoleResolver on agent.Kernel")
 	}
 }

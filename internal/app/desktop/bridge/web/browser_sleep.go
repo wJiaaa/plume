@@ -3,12 +3,18 @@
 package web
 
 import (
+	"cmp"
+	"log"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
+	webstorage "plume/internal/app/desktop/bridge/web/storage"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -234,7 +240,7 @@ func (m *BrowserManager) finalizeEvictedTabs(evicted []evictedTabHandle) {
 	}
 	var dataDir string
 	if m.tabsStore != nil {
-		dataDir = m.tabsStore.dataDir
+		dataDir = m.tabsStore.DataDir()
 	}
 	metaChanged := false
 	m.mutate(func(next *browserManagerState) bool {
@@ -289,7 +295,7 @@ func captureAndCloseEvictedTab(ev evictedTabHandle) evictedTabSnapshot {
 
 func applyEvictedSnapshotLocked(t *managedTab, snap evictedTabSnapshot, dataDir string) bool {
 	metaChanged := false
-	if snap.url != "" && !strings.HasPrefix(snap.url, LocalScheme+"://") && !isBlankOrUncommittedURL(snap.url) && t.url != snap.url {
+	if snap.url != "" && !strings.HasPrefix(snap.url, webpage.LocalScheme+"://") && !webpage.IsBlankOrUncommittedURL(snap.url) && t.url != snap.url {
 		t.url = snap.url
 		if t.target.Kind == webpage.TargetHTTP {
 			if res, err := webpage.ResolveTarget(snap.url, webpage.PolicyOptions{DataDir: dataDir}); err == nil && res.Kind == webpage.TargetHTTP {
@@ -337,4 +343,246 @@ func (m *BrowserManager) rescheduleSleepTimerFromState() {
 	candidates := collectSleepCandidates(m.loadState(), now, maxHidden, "", "", false)
 	_, nextDue := browserdata.SelectSleepingTabs(candidates, maxHidden, idleTTL, now)
 	m.scheduleSleepTimer(nextDue)
+}
+
+// AttachTabsStore 为 BrowserManager 绑定持久化标签存储并将历史合法标签以全休眠态注回内存。
+func (m *BrowserManager) AttachTabsStore(store *webstorage.BrowserTabsStore) {
+	if m == nil || store == nil {
+		return
+	}
+	store.BindSnapshotFunc(m.snapshotPersistedTabs)
+	m.tabsStore = store
+	loaded, err := store.Load()
+	if err != nil {
+		log.Printf("plume: load browser tabs (%q) failed: %v", store.Path(), err)
+		return
+	}
+	if len(loaded.Pools) == 0 {
+		return
+	}
+	var maxSeq int64
+	restoredCount := 0
+	m.mutate(func(next *browserManagerState) bool {
+		maxSeq, restoredCount = hydrateDormantTabsLocked(next, store.DataDir(), loaded)
+		return restoredCount > 0
+	})
+	for {
+		cur := m.nextTabSeq.Load()
+		if maxSeq <= cur || m.nextTabSeq.CompareAndSwap(cur, maxSeq) {
+			break
+		}
+	}
+}
+
+func hydrateDormantTabsLocked(st *browserManagerState, dataDir string, loaded webstorage.PersistedBrowserTabs) (int64, int) {
+	var maxSeq int64
+	restoredTotal := 0
+	for rawSID, sess := range loaded.Pools {
+		sid := strings.TrimSpace(rawSID)
+		if sid == "" || sid == "_default" || len(sess.Tabs) == 0 {
+			continue
+		}
+		if existing := st.sessions[sid]; existing != nil && len(existing.tabs) > 0 {
+			continue
+		}
+		tabs := make([]*managedTab, 0, min(len(sess.Tabs), MaxTabsPerSession))
+		seenID := make(map[string]bool, len(sess.Tabs))
+		seenURL := make(map[string]bool, len(sess.Tabs))
+		for _, item := range sess.Tabs {
+			if len(tabs) >= MaxTabsPerSession {
+				break
+			}
+			target, ok := webstorage.RevalidateTabTarget(item, dataDir)
+			if !ok {
+				continue
+			}
+			wkey := strings.TrimSpace(item.WindowKey)
+			urlKey := webpage.CanonicalURLKey(target.URL)
+			dedupKey := wkey + "\x00" + urlKey
+			if urlKey != "" && seenURL[dedupKey] {
+				continue
+			}
+			id := strings.TrimSpace(item.ID)
+			if id == "" || seenID[id] {
+				maxSeq++
+				id = "tab-" + strconv.FormatInt(maxSeq, 10)
+			} else if n, ok := webstorage.ParseTabSeq(id); ok && n > maxSeq {
+				maxSeq = n
+			}
+			seenID[id] = true
+			if urlKey != "" {
+				seenURL[dedupKey] = true
+			}
+			title := cmp.Or(strings.TrimSpace(item.Title), target.DisplayLabel)
+			tabs = append(tabs, &managedTab{
+				id:        id,
+				sessionID: sid,
+				windowKey: wkey,
+				target:    target,
+				url:       target.URL,
+				title:     title,
+				viewport:  browserdata.NormalizeViewport(item.Viewport),
+				opGate:    make(chan struct{}, 1),
+			})
+		}
+		if len(tabs) == 0 {
+			continue
+		}
+		activeID := strings.TrimSpace(sess.ActiveTabID)
+		if !seenID[activeID] {
+			activeID = tabs[0].id
+		}
+		st.sessions[sid] = &sessionPool{
+			sessionID:    sid,
+			tabs:         tabs,
+			userActiveID: activeID,
+			agentTabs:    map[string]string{},
+			restoredOnly: true,
+		}
+		restoredTotal += len(tabs)
+	}
+	return maxSeq, restoredTotal
+}
+
+func (m *BrowserManager) snapshotPersistedTabs() webstorage.PersistedBrowserTabs {
+	snap := webstorage.DefaultPersistedBrowserTabs()
+	if m == nil {
+		return snap
+	}
+	st := m.loadState()
+	for sid, pool := range st.sessions {
+		if sid == "" || sid == "_default" || pool == nil || len(pool.tabs) == 0 {
+			continue
+		}
+		items := make([]webstorage.PersistedBrowserTab, 0, len(pool.tabs))
+		for _, t := range pool.tabs {
+			if len(items) >= MaxTabsPerSession {
+				break
+			}
+			item, ok := persistedTabFromManaged(t)
+			if !ok {
+				continue
+			}
+			items = append(items, item)
+		}
+		if len(items) == 0 {
+			continue
+		}
+		snap.Pools[sid] = webstorage.PersistedBrowserSession{
+			ActiveTabID: pool.userActiveID,
+			Tabs:        items,
+		}
+	}
+	return snap
+}
+
+func persistedTabFromManaged(t *managedTab) (webstorage.PersistedBrowserTab, bool) {
+	if t == nil {
+		return webstorage.PersistedBrowserTab{}, false
+	}
+	title := strings.TrimSpace(t.title)
+	liveURL := strings.TrimSpace(t.url)
+	if t.handle != nil {
+		if hu := strings.TrimSpace(t.handle.URL()); hu != "" && !strings.HasPrefix(hu, webpage.LocalScheme+"://") && !webpage.IsBlankOrUncommittedURL(hu) {
+			liveURL = hu
+		}
+		if ht := strings.TrimSpace(t.handle.Title()); ht != "" {
+			title = ht
+		}
+	}
+	switch t.target.Kind {
+	case webpage.TargetLocalHTML:
+		cleanPath := filepath.Clean(strings.TrimSpace(t.target.LocalPath))
+		if cleanPath == "" || cleanPath == "." {
+			return webstorage.PersistedBrowserTab{}, false
+		}
+		return webstorage.PersistedBrowserTab{
+			ID:           t.id,
+			Kind:         webpage.TargetLocalHTML,
+			LocalPath:    cleanPath,
+			AllowedRoots: slices.Clone(t.target.AllowedRoots),
+			Title:        cmp.Or(title, t.target.DisplayLabel),
+			WindowKey:    t.windowKey,
+			Viewport:     t.viewport,
+		}, true
+	default:
+		u := cmp.Or(liveURL, strings.TrimSpace(t.target.URL))
+		if u == "" || webpage.IsBlankOrUncommittedURL(u) || strings.HasPrefix(u, webpage.LocalScheme+"://") {
+			return webstorage.PersistedBrowserTab{}, false
+		}
+		return webstorage.PersistedBrowserTab{
+			ID:        t.id,
+			Kind:      webpage.TargetHTTP,
+			URL:       u,
+			Title:     cmp.Or(title, t.target.DisplayLabel),
+			WindowKey: t.windowKey,
+			Viewport:  t.viewport,
+		}, true
+	}
+}
+
+func (m *BrowserManager) persistTabsAsync() {
+	if m == nil || m.tabsStore == nil {
+		return
+	}
+	m.tabsStore.SaveAsync()
+}
+
+// FlushAndStopTabsPersistence 在应用关停清空内存前冻结写入并同步刷出最后一份有效标签快照。
+func (m *BrowserManager) FlushAndStopTabsPersistence() {
+	if m == nil || m.tabsStore == nil {
+		return
+	}
+	m.tabsStore.FlushAndClose(m.snapshotPersistedTabs())
+}
+
+// BindDormantTabLease 为重启恢复的无租约休眠标签动态绑定当前活跃插件租约与面板表面 MountSeq。
+func (m *BrowserManager) BindDormantTabLease(sessionID, tabID string, lease webpage.Lease, surfaceID string) error {
+	if m == nil {
+		return nil
+	}
+	normLease := lease.Normalize()
+	if !normLease.Valid() || m.svc == nil {
+		return nil
+	}
+	sid := m.resolvePoolSID(sessionID)
+	pool := m.loadState().sessions[sid]
+	if pool == nil || len(pool.tabs) == 0 {
+		return nil
+	}
+	targetID := strings.TrimSpace(tabID)
+	if targetID == "" {
+		targetID = pool.userActiveID
+	}
+	t := findTab(pool, targetID)
+	if t == nil {
+		t = pool.tabs[len(pool.tabs)-1]
+	}
+	if t == nil || t.lease.Valid() {
+		return nil
+	}
+	surf := strings.TrimSpace(t.surfaceID)
+	if surf == "" {
+		surf = strings.TrimSpace(surfaceID)
+	}
+	if surf == "" {
+		surf = "browser-panel:" + sid
+	}
+	mountSeq := m.svc.EnsureSurfaceMountSeq(normLease, surf, true)
+	if mountSeq == 0 {
+		return webpage.ErrLeaseRevoked
+	}
+	m.mutate(func(next *browserManagerState) bool {
+		tab := findTab(next.sessions[sid], t.id)
+		if tab == nil || tab.lease.Valid() {
+			return false
+		}
+		tab.lease = normLease
+		if tab.surfaceID == "" {
+			tab.surfaceID = surf
+		}
+		tab.mountSeq = mountSeq
+		return true
+	})
+	return nil
 }

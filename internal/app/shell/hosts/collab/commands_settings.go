@@ -17,7 +17,6 @@ import (
 	panelsidechat "plume/internal/app/panel/sidechat"
 	spawnset "plume/internal/app/settings/dialog/spawnsession"
 	subagentset "plume/internal/app/settings/dialog/subagents"
-	"plume/internal/app/shell/pluginops/collab"
 	turncollab "plume/internal/app/shell/turnctl/collab"
 	collabsessions "plume/internal/app/shell/turnctl/collab/sessions"
 	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
@@ -85,7 +84,7 @@ func (b *Bridge) ExecuteSlashCommand(sessionID, name, args string) stateplugins.
 			app.PushToast(ui.Toast{Title: locales.SubagentsRequiresActiveSession(), Type: "info"})
 			return stateplugins.CommandExecBlocked
 		}
-		b.deps.Collab.ToggleSubagentPanel()
+		b.ToggleSubagentPanel()
 		return stateplugins.CommandExecDispatched
 	}
 	if parentID == "" {
@@ -94,7 +93,7 @@ func (b *Bridge) ExecuteSlashCommand(sessionID, name, args string) stateplugins.
 	}
 	prompt := strings.TrimSpace(args)
 	if prompt == "" {
-		b.deps.Collab.OpenSideChatSession(parentID, "")
+		b.OpenSideChatSession(parentID, "")
 		return stateplugins.CommandExecDispatched
 	}
 	app.RT.Spawn(func() {
@@ -106,7 +105,7 @@ func (b *Bridge) ExecuteSlashCommand(sessionID, name, args string) stateplugins.
 				app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				return
 			}
-			b.deps.Collab.OpenSideChatSession(parentID, sum.ID)
+			b.OpenSideChatSession(parentID, sum.ID)
 		})
 	})
 	return stateplugins.CommandExecDispatched
@@ -185,7 +184,7 @@ func (b *Bridge) CmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 			stateplugins.PluginCmdKEntry{
 				ID: "sidechat-new-tab", Group: actGroup, Title: m.SideChatCmdNewTabTitle(), Subtitle: m.SideChatCmdNewTabDesc(), Icon: icons.MessagesSquare,
 				Run: func() {
-					_, _ = b.deps.Collab.OpenSideChatTab(collab.SideChatOpenTabRequest{ParentSessionID: sid, NewTab: true})
+					_, _ = b.OpenSideChatTab(SideChatOpenTabRequest{ParentSessionID: sid, NewTab: true})
 				},
 			},
 		)
@@ -194,7 +193,7 @@ func (b *Bridge) CmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 		out = append(out,
 			stateplugins.PluginCmdKEntry{
 				ID: "subagents-panel", Group: panelGroup, Title: m.SubagentsCmdToggleTitle(), Subtitle: m.SubagentsCmdToggleDesc(), Icon: icons.Bot,
-				Run: b.deps.Collab.ToggleSubagentPanel,
+				Run: b.ToggleSubagentPanel,
 			},
 			stateplugins.PluginCmdKEntry{
 				ID: "subagents-stop-all", Group: actGroup, Title: m.SubagentsCmdStopAllTitle(), Subtitle: m.SubagentsCmdStopAllDesc(), Icon: icons.Square,
@@ -247,7 +246,7 @@ func (b *Bridge) QueueActions(req stateplugins.QueueActionReq) []stateplugins.Qu
 						return
 					}
 					if childID != "" {
-						b.deps.Collab.OpenSideChatSession(parentID, childID)
+						b.OpenSideChatSession(parentID, childID)
 					}
 				})
 			})
@@ -300,7 +299,7 @@ func (b *Bridge) AskInSideChatFromSelection(sessionID, rawText, fromLabel string
 				app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				return
 			}
-			tabID, ok := b.deps.Collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+			tabID, ok := b.OpenSideChatTab(SideChatOpenTabRequest{
 				ParentSessionID: parentID,
 				SideSessionID:   sum.ID,
 			})
@@ -424,7 +423,7 @@ func (b *Bridge) BuildSubagentSettingsHost() subagentset.Host {
 				return b.currentSessionCWDAsync(ctx)
 			})
 		},
-		EngineMeta: b.deps.Collab.EngineMeta,
+		EngineMeta: b.EngineMeta,
 		OnMutated: func() {
 			b.InvalidateMentions()
 			app.PluginsSignals().BumpCatalog()

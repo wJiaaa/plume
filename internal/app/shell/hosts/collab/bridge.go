@@ -23,43 +23,52 @@ import (
 	setworktree "plume/internal/app/settings/dialog/worktree"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
-	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnctl"
+	turncollab "plume/internal/app/shell/turnctl/collab"
 	collabsessions "plume/internal/app/shell/turnctl/collab/sessions"
 	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
 	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
 	collabsubagents "plume/internal/app/shell/turnctl/collab/subagents"
+	"plume/internal/app/shell/turnhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/icons"
 )
 
-// Deps 定义构造 collabbridge.Bridge 所需的最小具体依赖与窄回调（12 字段，零巨型抽象壳）。
+// Deps 定义构造 collabbridge.Bridge 及其底层 L3 原生协作服务所需的最小具体依赖与窄回调。
 type Deps struct {
 	App              *state.App
 	Sessions         *sessionctl.Controller
 	Turns            *turnctl.Controller
+	SubagentTabs     *turnhost.SubagentTabBinder
+	WorktreeCoord    *wt.Coordinator
+	PluginRuntime    func() *pluginruntime.Runtime
 	PanelCtrl        func() *panelframe.Controller
 	FrameHost        *panelframe.Host
 	SideChatHost     *panelsidechat.Host
 	SubagentsHost    *panelsubagents.Host
 	TranscriptHost   *chattranscript.Host
 	SidebarSessions  *sidebarsess.Host
-	Collab           *collab.Host
+	PopoutTabRefs    func() []statewf.PanelTabRef
+	OpenSplitSession func(sessionID string) bool
 	LifeCtx          func() context.Context
 	ExternalMentions func(req stateplugins.MentionQuery, m locales.Messages) []stateplugins.MentionItem
 }
 
-// Bridge 接管原 shell.app 上的 9 个原生协作私有字段与全部模块编排（零互斥锁）。
+// Bridge 独占并匿名内嵌唯一 L3 原生协作服务 *turncollab.Service，承载全部原生协作模块、面板调度与生命周期编排（零互斥锁）。
 type Bridge struct {
+	*turncollab.Service
 	deps                Deps
 	sessions            *collabsessions.Module
 	spawn               *collabspawnsession.Module
@@ -70,11 +79,50 @@ type Bridge struct {
 	sideChatChildPanes  map[int]*chattranscript.ChildPane
 	visibleSideChatTabs sync.Map
 	spawnLiveSeq        atomic.Uint64
+	detachRuntime       atomic.Pointer[func()]
 }
 
-// New 构造 Bridge 实例（具体协作模块在 collab.Host 就绪后由 WireModules 装配）。
+// New 一次性构造 Bridge、唯一底层 *turncollab.Service 及全部 4 个原生协作模块（零两段回填）。
 func New(deps Deps) *Bridge {
-	return &Bridge{deps: deps}
+	b := &Bridge{deps: deps}
+	if deps.App == nil {
+		return b
+	}
+	app := deps.App
+	var startTurn turncollab.StartTurnFunc
+	if deps.Turns != nil {
+		startTurn = deps.Turns.StartTurnAs
+	}
+	b.Service = turncollab.New(turncollab.Deps{
+		App:           app,
+		Runtime:       app.RT,
+		DataDir:       app.DataDir,
+		Sessions:      deps.Sessions,
+		Turns:         deps.Turns,
+		SubagentTabs:  deps.SubagentTabs,
+		WorktreeCoord: deps.WorktreeCoord,
+		StartTurn:     startTurn,
+		OnOfferDismiss: func(owner, _, offerID string) {
+			if (owner == "" || strings.EqualFold(owner, collabspawnsession.ModuleID)) && b.spawn != nil {
+				_, _ = b.spawn.ResolveOffer(offerID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss})
+			}
+		},
+		// 因为 turnctl/collab 不依赖 mygo/ui，所以由主壳 Bridge 在主线程将超限事件渲染为 Toast。
+		OnAutoWakeLimitHit: func(sessionID, title string, limit int, onJump func()) {
+			app.PushToast(ui.Toast{
+				ID:       "collab-autowake-limit-" + sessionID,
+				Type:     "warning",
+				Action:   locales.AppToastJump(),
+				Title:    locales.CollabChainQuotaHitToast(title, limit),
+				OnAction: onJump,
+			})
+		},
+		IsSideChatOwner: func(owner string) bool {
+			return strings.EqualFold(strings.TrimSpace(owner), collabsidechat.ModuleID)
+		},
+	})
+	b.initModules()
+	return b
 }
 
 // SessionsModule 返回会话管理协作模块。
@@ -135,14 +183,12 @@ func IsNativeSubagentKernelTool(toolName string) bool {
 	}
 }
 
-// WireModules 在 collab.Host 构造完成后装配 4 个原生协作模块、建议协调器与提及聚合器。
-func (b *Bridge) WireModules(host *collab.Host) {
-	if b == nil || host == nil || host.Service == nil || b.deps.App == nil {
+func (b *Bridge) initModules() {
+	if b == nil || b.Service == nil || b.deps.App == nil || b.deps.App.RT == nil {
 		return
 	}
-	b.deps.Collab = host
 	app := b.deps.App
-	svc := host.Service
+	svc := b.Service
 	app.SyncRuntimeConfig()
 	var offersPending, offersSeq atomic.Uint64
 	b.spawnOfferCoord = spawncards.NewOfferCoordinator()
@@ -233,7 +279,7 @@ func (b *Bridge) WireModules(host *collab.Host) {
 	cfg := app.RT.Config()
 	for _, id := range []string{collabsessions.ModuleID, collabspawnsession.ModuleID, collabsidechat.ModuleID, subagent.ModuleID} {
 		if !cfg.IsPluginEnabled(id, true) {
-			host.MarkModuleDisabled(id)
+			b.MarkModuleDisabled(id)
 		}
 	}
 	app.Settings.SetSideChatSettings(cfg.SideChatDefaultModel(), cfg.IsPluginEnabled(collabsidechat.ModuleID, true))
@@ -305,8 +351,11 @@ func (b *Bridge) IsModuleEnabled(id string) bool {
 	if b == nil || b.deps.App == nil {
 		return false
 	}
-	if b.deps.Collab != nil && b.deps.Collab.IsModuleDisabled(id) {
+	if b.Service != nil && b.Service.IsModuleDisabled(id) {
 		return false
+	}
+	if b.deps.App.RT == nil {
+		return true
 	}
 	return b.deps.App.RT.Config().IsPluginEnabled(id, true)
 }
@@ -314,36 +363,35 @@ func (b *Bridge) IsModuleEnabled(id string) bool {
 // SetModuleEnabled 热切换指定原生协作模块的启停态并同步面板、目录与提及缓存。
 func (b *Bridge) SetModuleEnabled(id string, enabled bool) error {
 	app := b.deps.App
-	host := b.deps.Collab
 	app.Prefs.SetPluginEnabled(id, enabled)
 	app.SavePreferences()
 	if enabled {
-		if host != nil {
-			host.EnableModule(id)
+		if b.Service != nil {
+			b.Service.EnableModule(id)
 		}
 		if id == subagent.ModuleID && b.subagents != nil {
 			b.subagents.Enable()
 		}
-	} else if host != nil {
-		token := host.MarkModuleDisabledToken(id)
-		host.CloseSubsessionPanelsOnUI(id)
+	} else if b.Service != nil {
+		token := b.Service.MarkModuleDisabledToken(id)
+		b.CloseSubsessionPanelsOnUI(id)
 		app.RT.Spawn(func() {
-			ctx, cancel := context.WithTimeout(host.WithDisableToken(b.lifeCtx(), token), 10*time.Second)
+			ctx, cancel := context.WithTimeout(b.Service.WithDisableToken(b.lifeCtx(), token), 10*time.Second)
 			defer cancel()
 			switch id {
 			case collabspawnsession.ModuleID:
-				if b.spawn != nil && host.MatchesDisableToken(ctx, id) {
+				if b.spawn != nil && b.Service.MatchesDisableToken(ctx, id) {
 					b.spawn.HotDisable(ctx)
 				}
-				host.HotDisableModule(ctx, id)
+				b.Service.HotDisableModule(ctx, id)
 			case subagent.ModuleID:
 				if b.subagents != nil {
 					b.subagents.HotDisable(ctx)
 				} else {
-					host.HotDisableModule(ctx, id)
+					b.Service.HotDisableModule(ctx, id)
 				}
 			default:
-				host.HotDisableModule(ctx, id)
+				b.Service.HotDisableModule(ctx, id)
 			}
 		})
 	}
@@ -466,16 +514,22 @@ func (b *Bridge) SyncSessionDeleted(sid string) {
 	}
 }
 
-// Close 幂等关闭提及聚合器与子智能体模块。
+// Close 幂等撤销运行时订阅并关闭提及聚合器、子智能体模块及底层原生协作服务。
 func (b *Bridge) Close() {
 	if b == nil {
 		return
+	}
+	if detach := b.detachRuntime.Swap(nil); detach != nil && *detach != nil {
+		(*detach)()
 	}
 	if b.mentionAgg != nil {
 		b.mentionAgg.Close()
 	}
 	if b.subagents != nil {
 		b.subagents.Close()
+	}
+	if b.Service != nil {
+		b.Service.Close()
 	}
 }
 

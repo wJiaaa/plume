@@ -4,7 +4,6 @@ package shell
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -17,8 +16,6 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	panelbrowser "plume/internal/app/panel/browser"
 	panelframe "plume/internal/app/panel/frame"
-	panelsidechat "plume/internal/app/panel/sidechat"
-	panelsubagents "plume/internal/app/panel/subagents"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	setdialog "plume/internal/app/settings/dialog"
 	browserset "plume/internal/app/settings/dialog/browser"
@@ -37,7 +34,6 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
 	"plume/internal/app/state/environment"
-	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
@@ -61,81 +57,10 @@ func (a *app) wirePluginOpsHosts() {
 		ScopeForSession:              bind1R(s, sidebarproj.ScopeForSession),
 	})
 	a.collab = collab.New(collab.Deps{
-		App:           s,
+		Service:       a.nativeCollab.Service,
 		Runtime:       a.RT,
-		DataDir:       a.DataDir,
-		Sessions:      a.sessions,
-		Turns:         a.turns,
-		SubagentTabs:  a.panels.subagentTabs,
 		WorktreeCoord: a.worktreeCoord,
-		PluginRuntime: a.pluginRT.Load,
-		StartTurn:     a.turns.StartTurnAs,
-		Panels: collab.PanelBridge{
-			CurrentScope: func() statewf.PanelOwnerKey { return a.panelCtrl.CurrentScope() },
-			LayoutSnapshot: func(sid string) collab.PanelLayoutSnapshot {
-				snap := a.panelCtrl.LayoutSnapshot(sid)
-				return collab.PanelLayoutSnapshot{Open: snap.Open, ActiveTabID: snap.ActiveTabID, Tabs: snap.Tabs}
-			},
-			MainTabIDsByKind:        func(k state.PanelTabKind) []int { return a.panelCtrl.MainTabIDsByKind(k) },
-			RebindTabKey:            func(tabID int, key string) bool { return a.panelCtrl.RebindTabKey(tabID, key) },
-			OpenTab:                 a.openCollabPanelTab,
-			TogglePanelKindShortcut: func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
-			ForceCloseMainTab:       func(id int) { panelframe.ForceClosePanelTab(&a.panels.frame, id) },
-			PopoutTabRefs:           func() []statewf.PanelTabRef { return deskwin.PopoutTabRefs(&a.desktop.windows) },
-			CloseTab:                func(tabID int, force bool) { a.panelCtrl.Close(tabID, force) },
-			OpenSubagentTab: func(sid, tid string) (statewf.PanelTabRef, string, bool) {
-				return turnhost.OpenSubagentTask(s, a.panelCtrl, a.panels.subagentTabs, sid, tid)
-			},
-			ToggleSubagentTab: func(openTask func(string, string)) {
-				toggleKind := func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) }
-				turnhost.ToggleSubagentPanel(s, a.panelCtrl, a.panels.subagentTabs, toggleKind, openTask)
-			},
-			AttachSubagentAutoReveal: func(isEnabled func() bool, openTask func(string, string)) func() {
-				return turnhost.AttachSubagentAutoRevealListener(s, a.RT, a.panelCtrl, a.panels.subagentTabs, isEnabled, openTask)
-			},
-		},
-		OpenSplitSession: func(sid string) bool {
-			if a.stage != nil && a.stage.OpenSplit(sid) {
-				a.sessionCards.RecordViewed(sid)
-				return true
-			}
-			return false
-		},
-		IsModuleEnabled: func(moduleID string) bool {
-			if a.actions != nil {
-				return a.actions.IsPluginEnabled(moduleID)
-			}
-			return a.nativeCollab.IsModuleEnabled(moduleID)
-		},
-		OnOfferDismiss: func(owner, _, offerID string) {
-			if (owner == "" || strings.EqualFold(owner, collabspawnsession.ModuleID)) && a.nativeCollab.SpawnModule() != nil {
-				_, _ = a.nativeCollab.SpawnModule().ResolveOffer(offerID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss})
-			}
-		},
-		OnSessionTruncated: func(ctx context.Context, sid, parentID, childID string, isSideChat bool, removedToolCallIDs []string) {
-			if sc := a.nativeCollab.SideChatModule(); sc != nil {
-				sc.OnSessionTruncated(ctx, sid, parentID, childID, isSideChat, removedToolCallIDs)
-			}
-		},
-		OnSelectSubagentTask: func(ref statewf.PanelTabRef, sid, taskID string) {
-			if ref.Owner.SessionID == "" && strings.TrimSpace(sid) != "" {
-				ref.Owner.SessionID = strings.TrimSpace(sid)
-			}
-			panelsubagents.OpenTask(&a.panels.subagents, ref, taskID, "")
-		},
-		OnStopSubagentTask: func(parentID, taskID string) {
-			if sa := a.nativeCollab.SubagentsModule(); sa != nil {
-				a.RT.Spawn(func() {
-					_, _ = sa.StopTask(a.lifecycleCtx(), parentID, taskID, "user_cancelled")
-				})
-			}
-		},
-		OnBindSideChatTab: func(tabID int, childSessionID string) {
-			panelsidechat.BindChildSession(&a.panels.sidechat, tabID, childSessionID, "")
-			a.nativeCollab.SyncVisibleSideChatTab(tabID, childSessionID)
-		},
 	})
-	a.nativeCollab.WireModules(a.collab)
 	a.actions = actions.New(actions.Deps{
 		App:                    s,
 		RT:                     a.RT,
@@ -303,18 +228,12 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 	}, a.nativeCollab.BuiltinSpecs()...)
 }
 
-func (a *app) openCollabPanelTab(req collab.PanelOpenRequest) (statewf.PanelTabRef, bool) {
-	return a.panelCtrl.Open(panelframe.OpenRequest{
-		Kind: req.Kind, Scope: req.Scope, Key: req.Key, Multiple: req.Multiple, OpenPanel: req.OpenPanel,
-	})
-}
-
 func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {
 	if a == nil || a.RT == nil {
 		return
 	}
-	if enabled && a.collab != nil {
-		a.collab.EnableModule(pluginID)
+	if enabled && a.nativeCollab != nil {
+		a.nativeCollab.EnableModule(pluginID)
 	}
 	a.RT.PostUI(func() {
 		a.PluginsSignals().BumpCatalog()
@@ -416,7 +335,7 @@ func (a *app) desktopWindowsPluginSlots() deskwin.PluginSlotsHost {
 	return deskwin.PluginSlotsHost{
 		PluginPanelSpecs:           func(m locales.Messages) []stateplugins.PluginPanelSpec { return a.extUI.PanelSpecs(m) },
 		HasPluginPanelKind:         func(kind string) bool { return a.extUI.HasPanelKind(kind) },
-		HandlePluginGlobalShortcut: a.collab.HandlePanelShortcuts,
+		HandlePluginGlobalShortcut: a.nativeCollab.HandlePanelShortcuts,
 		BuildPluginPanelOverlays: func() {
 			winID := ""
 			if w := a.CurrentWindow(); w != nil {

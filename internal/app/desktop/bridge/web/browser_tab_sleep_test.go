@@ -119,7 +119,7 @@ func TestBrowserTabSleepEnforcesFiveHiddenLimitAndCapturesSessionState(t *testin
 	const sid = "sess-sleep-cap"
 	const surf = "ext:plume.browser:browser-panel:1"
 	mgr.SetSurfaceVisible(sid, surf, true)
-	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	// 在同一可见浏览器面板中连续打开 8 个标签：1 个屏幕可见 + 5 个后台保活 = 6 个存活，最旧 2 个必须休眠。
@@ -215,7 +215,7 @@ func TestBrowserTabSleepRespectsIdleTTLAndExemptions(t *testing.T) {
 	svc, _, _ := newSleepTestService(t, getNow)
 	mgr := svc.BrowserManager()
 	ctx := context.Background()
-	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	const sid = "sess-exempt"

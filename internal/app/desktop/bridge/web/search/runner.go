@@ -1,8 +1,9 @@
-// search_runner.go 实现零互斥锁 2 槽后台 WebView 搜索池 SearchRunner（同时实现 websearch.BrowserSearchBackend
-// 与 websearch.BrowserPageRenderer），以及公网导航安全策略与云元数据/WHATWG IPv4 黑名单校验。
-package web
+// runner.go 实现零互斥锁 2 槽后台 WebView 搜索池 Runner（同时实现 websearch.BrowserSearchBackend
+// 与 websearch.BrowserPageRenderer），以及公网导航安全策略与空闲槽位自动回收。
+package search
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,21 @@ const (
 	searchExtractMaxWait  = 12 * time.Second
 	articleExtractMaxWait = 12 * time.Second
 )
+
+// Deps 显式注入桌面 WebView 宿主能力，使后台搜索池与上层 Service 保持单向解耦。
+type Deps struct {
+	LifeCtx               context.Context
+	IsClosed              func() bool
+	GetSettings           func() browserdata.BrowserSettings
+	ResolveWebViewFactory func() webpage.WebViewFactory
+	BrowserSession        func() *mygo.Session
+	EnsureProtocols       func()
+	UserAgentSuffix       func() string
+	PreloadScript         func() string
+	PostUI                func(func())
+	ActiveSessionID       func() string
+	OnOpenVerificationTab func(sessionID string, target webpage.ResolvedTarget)
+}
 
 type slotNavPolicy struct {
 	allowAnyPublic bool
@@ -70,23 +86,23 @@ type serpEvalPayload struct {
 	Title       string                   `json:"title"`
 	Answer      string                   `json:"answer"`
 	Sources     []websearch.SearchSource `json:"sources"`
-	WallSignals WallSignals              `json:"wallSignals"`
+	WallSignals browserdata.WallSignals  `json:"wallSignals"`
 }
 
 type articleEvalPayload struct {
-	Stale       bool        `json:"stale"`
-	Ready       bool        `json:"ready"`
-	ReadyState  string      `json:"readyState"`
-	URL         string      `json:"url"`
-	Title       string      `json:"title"`
-	HTML        string      `json:"html"`
-	Text        string      `json:"text"`
-	WallSignals WallSignals `json:"wallSignals"`
+	Stale       bool                    `json:"stale"`
+	Ready       bool                    `json:"ready"`
+	ReadyState  string                  `json:"readyState"`
+	URL         string                  `json:"url"`
+	Title       string                  `json:"title"`
+	HTML        string                  `json:"html"`
+	Text        string                  `json:"text"`
+	WallSignals browserdata.WallSignals `json:"wallSignals"`
 }
 
-// SearchRunner 管理最多 2 个后台隐藏 WebView 槽位，执行免配置真实浏览器搜索与动态页渲染降级。
-type SearchRunner struct {
-	svc        *Service
+// Runner 管理最多 2 个后台隐藏 WebView 槽位，执行免配置真实浏览器搜索与动态页渲染降级。
+type Runner struct {
+	deps       Deps
 	sem        chan struct{}
 	pool       chan *searchSlot
 	enabled    atomic.Bool
@@ -96,14 +112,14 @@ type SearchRunner struct {
 }
 
 var (
-	_ websearch.BrowserSearchBackend = (*SearchRunner)(nil)
-	_ websearch.BrowserPageRenderer  = (*SearchRunner)(nil)
+	_ websearch.BrowserSearchBackend = (*Runner)(nil)
+	_ websearch.BrowserPageRenderer  = (*Runner)(nil)
 )
 
-// NewSearchRunner 创建绑定到指定桌面 WebView 宿主服务的后台搜索执行器。
-func NewSearchRunner(svc *Service) *SearchRunner {
-	r := &SearchRunner{
-		svc:  svc,
+// NewRunner 创建绑定到桌面 WebView 宿主回调的后台搜索执行器。
+func NewRunner(deps Deps) *Runner {
+	r := &Runner{
+		deps: deps,
 		sem:  make(chan struct{}, maxSearchSlots),
 		pool: make(chan *searchSlot, maxSearchSlots),
 	}
@@ -112,38 +128,49 @@ func NewSearchRunner(svc *Service) *SearchRunner {
 }
 
 // SetEnabled 动态启停后台 WebView 搜索与渲染兜底能力。
-func (r *SearchRunner) SetEnabled(v bool) {
+func (r *Runner) SetEnabled(v bool) {
 	if r != nil {
 		r.enabled.Store(v)
 	}
 }
 
+func (r *Runner) hostClosed() bool {
+	return r == nil || r.closed.Load() || (r.deps.IsClosed != nil && r.deps.IsClosed())
+}
+
+func (r *Runner) settings() browserdata.BrowserSettings {
+	if r == nil || r.deps.GetSettings == nil {
+		return browserdata.DefaultBrowserSettings()
+	}
+	return r.deps.GetSettings()
+}
+
 // Available 报告原生 WebView 与主窗口工厂是否可用（无头单测环境自动返回 false）。
-func (r *SearchRunner) Available() bool {
-	if r == nil || r.svc == nil || r.svc.closed.Load() || r.closed.Load() || !r.enabled.Load() || !mygo.WebViewAvailable() {
+func (r *Runner) Available() bool {
+	if r == nil || r.hostClosed() || !r.enabled.Load() || !mygo.WebViewAvailable() {
 		return false
 	}
 	return r.resolveFactory() != nil
 }
 
 // EngineID 返回当前内置浏览器配置生效的稳定搜索引擎标识（默认 "bing"）。
-func (r *SearchRunner) EngineID() string {
-	if r == nil || r.svc == nil || r.svc.browserSettings == nil {
-		return defaultSearchEngineID
+func (r *Runner) EngineID() string {
+	if r == nil || r.deps.GetSettings == nil {
+		return browserdata.DefaultSearchEngineID
 	}
-	id := strings.TrimSpace(r.svc.browserSettings.Get().SearchEngine)
+	id := strings.TrimSpace(r.deps.GetSettings().SearchEngine)
 	if id == "" {
-		return defaultSearchEngineID
+		return browserdata.DefaultSearchEngineID
 	}
 	return id
 }
 
 // EngineName 返回当前内置浏览器配置生效的搜索引擎显示名称（优先匹配具名自定义引擎，默认 "Bing"）。
-func (r *SearchRunner) EngineName() string {
-	if r == nil || r.svc == nil || r.svc.browserSettings == nil {
+func (r *Runner) EngineName() string {
+	if r == nil || r.deps.GetSettings == nil {
 		return "Bing"
 	}
-	st := r.svc.browserSettings.Get()
+	st := r.deps.GetSettings()
 	for _, c := range st.CustomSearchEngines {
 		if c.ID == st.SearchEngine {
 			if name := strings.TrimSpace(c.Name); name != "" {
@@ -156,7 +183,7 @@ func (r *SearchRunner) EngineName() string {
 }
 
 // Close 停止空闲清理协程并销毁全部后台搜索 WebView 槽位。
-func (r *SearchRunner) Close() {
+func (r *Runner) Close() {
 	if r == nil {
 		return
 	}
@@ -167,7 +194,7 @@ func (r *SearchRunner) Close() {
 	r.drainPool()
 }
 
-func (r *SearchRunner) drainPool() {
+func (r *Runner) drainPool() {
 	for {
 		select {
 		case sl := <-r.pool:
@@ -179,7 +206,7 @@ func (r *SearchRunner) drainPool() {
 }
 
 // Search 通过后台原生 WebView 打开搜索引擎结果页并结构化提取即时卡片与自然结果。
-func (r *SearchRunner) Search(ctx context.Context, req websearch.SearchRequest) (websearch.SearchResult, error) {
+func (r *Runner) Search(ctx context.Context, req websearch.SearchRequest) (websearch.SearchResult, error) {
 	if !r.Available() {
 		return websearch.SearchResult{}, &websearch.SearchError{
 			Code:    websearch.ErrCodeProviderUnavailable,
@@ -194,7 +221,7 @@ func (r *SearchRunner) Search(ctx context.Context, req websearch.SearchRequest) 
 		}
 	}
 
-	st := r.svc.browserSettings.Get()
+	st := r.settings()
 	engineID := st.SearchEngine
 	searchURL := buildAgentSearchURL(st, query, req.Topic)
 
@@ -219,16 +246,16 @@ func (r *SearchRunner) Search(ctx context.Context, req websearch.SearchRequest) 
 			return websearch.SearchResult{}, false, nil
 		}
 		last = parsed
-		if parsed.Stale || isBlankOrUncommittedURL(parsed.URL) {
+		if parsed.Stale || webpage.IsBlankOrUncommittedURL(parsed.URL) {
 			return websearch.SearchResult{}, false, nil
 		}
-		if wall := browserdata.DetectWall(parsed.WallSignals); wall.Wall != WallNone {
+		if wall := browserdata.DetectWall(parsed.WallSignals); wall.Wall != browserdata.WallNone {
 			if allowSearchSlotNavigation(slot.navPol.Load(), parsed.URL) {
 				r.handoffVerificationToPanel(parsed.URL)
 			}
 			return websearch.SearchResult{}, true, &websearch.SearchError{
 				Code:    websearch.ErrCodeRateLimited,
-				Message: fmt.Sprintf("搜索引擎触发了人机验证（%s），请在右侧内置浏览器完成验证后重试。", firstNonEmptyString(wall.Provider, "Verification")),
+				Message: fmt.Sprintf("搜索引擎触发了人机验证（%s），请在右侧内置浏览器完成验证后重试。", cmp.Or(strings.TrimSpace(wall.Provider), "Verification")),
 			}
 		}
 		if len(parsed.Sources) > 0 || strings.TrimSpace(parsed.Answer) != "" {
@@ -250,12 +277,12 @@ func (r *SearchRunner) Search(ctx context.Context, req websearch.SearchRequest) 
 }
 
 // RenderPage 通过后台原生 WebView 渲染单个公网页面并提取主文档 HTML，供 web_fetch 降级使用。
-func (r *SearchRunner) RenderPage(ctx context.Context, targetURL string) (websearch.RenderedPage, error) {
+func (r *Runner) RenderPage(ctx context.Context, targetURL string) (websearch.RenderedPage, error) {
 	if !r.Available() {
 		return websearch.RenderedPage{}, errors.New("browser renderer unavailable")
 	}
-	scheme, _, host, ok := NormalizeOrigin(targetURL)
-	if !ok || (scheme != "http" && scheme != "https") || IsPrivateOrLoopbackHost(host) || browserdata.IsCloudMetadataHost(host) {
+	scheme, _, host, ok := webpage.NormalizeOrigin(targetURL)
+	if !ok || (scheme != "http" && scheme != "https") || webpage.IsPrivateOrLoopbackHost(host) || browserdata.IsCloudMetadataHost(host) {
 		return websearch.RenderedPage{}, errors.New("Refused: browser renderer only allows public http/https URLs")
 	}
 
@@ -269,11 +296,11 @@ func (r *SearchRunner) RenderPage(ctx context.Context, targetURL string) (websea
 	completeEmpty := 0
 	return pollSlotEval(ctx, slot, articleExtractMaxWait, "window.__plumeExtractArticle ? window.__plumeExtractArticle(160000) : ''", func(raw string, finishedOnce, loading bool) (websearch.RenderedPage, bool, error) {
 		var parsed articleEvalPayload
-		if json.Unmarshal([]byte(raw), &parsed) != nil || parsed.Stale || isBlankOrUncommittedURL(parsed.URL) {
+		if json.Unmarshal([]byte(raw), &parsed) != nil || parsed.Stale || webpage.IsBlankOrUncommittedURL(parsed.URL) {
 			return websearch.RenderedPage{}, false, nil
 		}
 		last = parsed
-		if wall := browserdata.DetectWall(parsed.WallSignals); wall.Wall != WallNone {
+		if wall := browserdata.DetectWall(parsed.WallSignals); wall.Wall != browserdata.WallNone {
 			return websearch.RenderedPage{}, true, fmt.Errorf("target page requires %s (%s)", wall.Wall, wall.Reason)
 		}
 		if parsed.Ready && len(strings.TrimSpace(parsed.Text)) >= 80 {
@@ -294,25 +321,20 @@ func (r *SearchRunner) RenderPage(ctx context.Context, targetURL string) (websea
 	})
 }
 
-func (r *SearchRunner) resolveFactory() webpage.WebViewFactory {
-	if r == nil || r.svc == nil {
+func (r *Runner) resolveFactory() webpage.WebViewFactory {
+	if r == nil || r.deps.ResolveWebViewFactory == nil {
 		return nil
 	}
-	if r.svc.ownedDriver != nil {
-		if f := r.svc.ownedDriver.resolveFactory(""); f != nil {
-			return f
-		}
-	}
-	return r.svc.opts.DefaultNewWebView
+	return r.deps.ResolveWebViewFactory()
 }
 
-func (r *SearchRunner) acquireAndLoad(ctx context.Context, targetURL string, pol *slotNavPolicy) (*searchSlot, error) {
+func (r *Runner) acquireAndLoad(ctx context.Context, targetURL string, pol *slotNavPolicy) (*searchSlot, error) {
 	slot, err := r.acquireSlot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if pol != nil && pol.origin == "" {
-		_, pol.origin, _, _ = NormalizeOrigin(targetURL)
+		_, pol.origin, _, _ = webpage.NormalizeOrigin(targetURL)
 	}
 	slot.navPol.Store(pol)
 	drainNotify(slot.finishCh)
@@ -331,7 +353,7 @@ func (r *SearchRunner) acquireAndLoad(ctx context.Context, targetURL string, pol
 	return slot, nil
 }
 
-func (r *SearchRunner) acquireSlot(ctx context.Context) (*searchSlot, error) {
+func (r *Runner) acquireSlot(ctx context.Context) (*searchSlot, error) {
 	select {
 	case r.sem <- struct{}{}:
 	case <-ctx.Done():
@@ -360,7 +382,7 @@ func (r *SearchRunner) acquireSlot(ctx context.Context) (*searchSlot, error) {
 	}
 }
 
-func (r *SearchRunner) releaseSlot(slot *searchSlot) {
+func (r *Runner) releaseSlot(slot *searchSlot) {
 	defer func() { <-r.sem }()
 	if slot == nil {
 		return
@@ -380,15 +402,24 @@ func (r *SearchRunner) releaseSlot(slot *searchSlot) {
 	}
 }
 
-func (r *SearchRunner) createSlot() (*searchSlot, error) {
-	RegisterProtocols()
+func (r *Runner) createSlot() (*searchSlot, error) {
+	if r.deps.EnsureProtocols != nil {
+		r.deps.EnsureProtocols()
+	}
 	factory := r.resolveFactory()
 	if factory == nil {
 		return nil, webpage.ErrDriverUnavailable
 	}
 	var sess *mygo.Session
-	if r.svc != nil && r.svc.driver != nil {
-		sess = r.svc.driver.BrowserSession()
+	if r.deps.BrowserSession != nil {
+		sess = r.deps.BrowserSession()
+	}
+	var uaSuffix, preload string
+	if r.deps.UserAgentSuffix != nil {
+		uaSuffix = r.deps.UserAgentSuffix()
+	}
+	if r.deps.PreloadScript != nil {
+		preload = r.deps.PreloadScript()
 	}
 	wv, err := factory(mygo.WebViewOptions{
 		URL: "about:blank",
@@ -396,8 +427,8 @@ func (r *SearchRunner) createSlot() (*searchSlot, error) {
 			Session:          sess,
 			Untrusted:        true,
 			DevTools:         mygo.DevToolsDisabled,
-			UserAgentSuffix:  browserUserAgentSuffix(),
-			PreloadScript:    SearchPreloadScript(),
+			UserAgentSuffix:  uaSuffix,
+			PreloadScript:    preload,
 			PreloadAllFrames: true,
 		},
 	})
@@ -415,12 +446,12 @@ func (r *SearchRunner) createSlot() (*searchSlot, error) {
 				}
 			}),
 			pg.OnDidNavigate(func(u string) {
-				if !isBlankOrUncommittedURL(u) {
+				if !webpage.IsBlankOrUncommittedURL(u) {
 					slot.committedSeq.Store(slot.targetSeq.Load())
 				}
 			}),
 			pg.OnDidFinishLoad(func() {
-				if cur := pg.URL(); !isBlankOrUncommittedURL(cur) {
+				if cur := pg.URL(); !webpage.IsBlankOrUncommittedURL(cur) {
 					slot.committedSeq.Store(slot.targetSeq.Load())
 				}
 				select {
@@ -436,11 +467,11 @@ func (r *SearchRunner) createSlot() (*searchSlot, error) {
 	return slot, nil
 }
 
-func (r *SearchRunner) ensureReaper() {
+func (r *Runner) ensureReaper() {
 	r.reapOnce.Do(func() {
 		baseCtx := context.Background()
-		if r.svc != nil && r.svc.lifeCtx != nil {
-			baseCtx = r.svc.lifeCtx
+		if r.deps.LifeCtx != nil {
+			baseCtx = r.deps.LifeCtx
 		}
 		ctx, cancel := context.WithCancel(baseCtx)
 		if r.closed.Load() {
@@ -469,7 +500,7 @@ func (r *SearchRunner) ensureReaper() {
 	})
 }
 
-func (r *SearchRunner) evictIdleSlots(now time.Time) {
+func (r *Runner) evictIdleSlots(now time.Time) {
 	n := len(r.pool)
 	for range n {
 		select {
@@ -489,26 +520,25 @@ func (r *SearchRunner) evictIdleSlots(now time.Time) {
 	}
 }
 
-func (r *SearchRunner) handoffVerificationToPanel(rawURL string) {
-	svc := r.svc
-	if svc == nil || svc.opts.PostUI == nil || svc.opts.OnOpenVerificationTab == nil || svc.opts.ActiveSessionID == nil {
+func (r *Runner) handoffVerificationToPanel(rawURL string) {
+	if r == nil || r.deps.PostUI == nil || r.deps.OnOpenVerificationTab == nil || r.deps.ActiveSessionID == nil {
 		return
 	}
 	target, err := webpage.ResolveTarget(rawURL, webpage.PolicyOptions{})
 	if err != nil || target.Kind != webpage.TargetHTTP {
 		return
 	}
-	svc.opts.PostUI(func() {
-		if r.closed.Load() || svc.closed.Load() || !r.enabled.Load() {
+	r.deps.PostUI(func() {
+		if r.hostClosed() || !r.enabled.Load() {
 			return
 		}
 		// ActiveSessionID 须在主线程读 state.App；交由权威面板控制器确定租约与目标表面并在后台建页。
-		sid := strings.TrimSpace(svc.opts.ActiveSessionID())
-		svc.opts.OnOpenVerificationTab(sid, target)
+		sid := strings.TrimSpace(r.deps.ActiveSessionID())
+		r.deps.OnOpenVerificationTab(sid, target)
 	})
 }
 
-func buildAgentSearchURL(st BrowserSettings, query, topic string) string {
+func buildAgentSearchURL(st browserdata.BrowserSettings, query, topic string) string {
 	norm := st.Normalize()
 	if norm.SearchEngine == "bing" && websearch.NormalizeSearchTopic(topic) == websearch.TopicNews {
 		return "https://www.bing.com/news/search?q=" + url.QueryEscape(strings.TrimSpace(query))
@@ -522,18 +552,18 @@ func allowSearchSlotNavigation(pol *slotNavPolicy, rawURL string) bool {
 	if trimmed == "" || lower == "about:blank" || lower == "about:srcdoc" {
 		return true
 	}
-	scheme, _, host, ok := NormalizeOrigin(trimmed)
-	if !ok || (scheme != "http" && scheme != "https") || IsPrivateOrLoopbackHost(host) || browserdata.IsCloudMetadataHost(host) {
+	scheme, _, host, ok := webpage.NormalizeOrigin(trimmed)
+	if !ok || (scheme != "http" && scheme != "https") || webpage.IsPrivateOrLoopbackHost(host) || browserdata.IsCloudMetadataHost(host) {
 		return false
 	}
 	if pol == nil || pol.allowAnyPublic {
 		return true
 	}
-	return isAllowedEngineHost(pol.engineID, pol.origin, host)
+	return webpage.IsAllowedEngineHost(pol.engineID, pol.origin, host)
 }
 
 func buildRenderedPage(p articleEvalPayload, fallbackURL string) websearch.RenderedPage {
-	finalURL := firstNonEmptyString(p.URL, fallbackURL)
+	finalURL := cmp.Or(strings.TrimSpace(p.URL), strings.TrimSpace(fallbackURL))
 	if strings.TrimSpace(p.HTML) != "" {
 		return websearch.RenderedPage{
 			URL: finalURL, Title: strings.TrimSpace(p.Title), Text: p.HTML,

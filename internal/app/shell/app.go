@@ -308,14 +308,14 @@ func (a *app) configureAgentSessionToolFilter(store *session.Store) {
 	})
 }
 
-// wireCollabHub 由组合根独占绑定 turns/sessions 的协作唤醒回调，并纳入 collab.Host 的单调世代对称清理闭环。
+// wireCollabHub 由组合根独占绑定 turns/sessions 的协作唤醒回调，并纳入 nativeCollab 的单调世代对称清理闭环。
 func (a *app) wireCollabHub() func() {
-	if a == nil || a.collab == nil {
+	if a == nil || a.nativeCollab == nil {
 		return func() {}
 	}
 	turns := a.turns
 	sessions := a.sessions
-	collabHost := a.collab
+	collabHost := a.nativeCollab
 	return collabHost.WireCollabHub(func(isActive func() bool, hub *delivery.CollabHub) func() {
 		wiredWake := false
 		if turns != nil {
@@ -389,9 +389,6 @@ func (a *app) closeDeviceServices() {
 		a.screenHost.CloseAll()
 	}
 	a.nativeCollab.Close()
-	if a.collab != nil {
-		a.collab.Close()
-	}
 	a.nativeWeb.Close()
 	if a.actions != nil {
 		a.actions.Close()

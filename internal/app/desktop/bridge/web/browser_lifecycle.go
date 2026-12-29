@@ -8,6 +8,7 @@ import (
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/core/workspace"
 )
 
 func (m *BrowserManager) revokeLease(lease webpage.Lease) {
@@ -360,4 +361,129 @@ func (m *BrowserManager) UnloadSessionHandles(sessionID string) int {
 		m.notifyChange()
 	}
 	return len(toClose)
+}
+
+// PruneSessions 仅清除启动恢复的休眠池中不属于 keepSessionIDs 的已删会话并同步回写 tabs.json，
+// 绝不误删启动后在异步窗口内新创建的正式会话标签池。
+func (m *BrowserManager) PruneSessions(keepSessionIDs map[string]bool) int {
+	if m == nil {
+		return 0
+	}
+	var (
+		pruned  int
+		toClose []BrowserPageHandle
+	)
+	m.mutate(func(next *browserManagerState) bool {
+		pruned = 0
+		toClose = toClose[:0]
+		for sid, pool := range next.sessions {
+			if sid == "" || sid == "_default" || keepSessionIDs[sid] || pool == nil || !pool.restoredOnly {
+				continue
+			}
+			delete(next.sessions, sid)
+			delete(next.turnActive, sid)
+			delete(next.agentLocks, sid)
+			delete(next.approvedOrigins, sid)
+			delete(next.approvedFiles, sid)
+			for _, t := range pool.tabs {
+				t.gen++
+				if t.handle != nil {
+					toClose = append(toClose, t.handle)
+				}
+			}
+			pruned++
+		}
+		return pruned > 0
+	})
+	closeBrowserHandles(toClose)
+	if pruned > 0 {
+		m.persistTabsAsync()
+		m.notifyChange()
+	}
+	return pruned
+}
+
+// ApproveOrigin 将已审批的 http/https 站点 origin 记入指定会话工作区白名单。
+func (m *BrowserManager) ApproveOrigin(sessionID, rawURL string) {
+	_, origin, _, ok := webpage.NormalizeOrigin(rawURL)
+	if !ok {
+		return
+	}
+	sid := m.resolvePoolSID(sessionID)
+	m.mutate(func(next *browserManagerState) bool {
+		if next.approvedOrigins[sid] == nil {
+			next.approvedOrigins[sid] = map[string]struct{}{}
+		}
+		next.approvedOrigins[sid][origin] = struct{}{}
+		return true
+	})
+}
+
+// IsOriginApproved 判断给定 URL 或 origin 是否位于指定会话工作区的已获批站点集合（兼容规范镜像站）。
+func (m *BrowserManager) IsOriginApproved(sessionID, rawURL string) bool {
+	_, origin, _, ok := webpage.NormalizeOrigin(rawURL)
+	if !ok {
+		return false
+	}
+	set := m.loadState().approvedOrigins[m.resolvePoolSID(sessionID)]
+	if _, allowed := set[origin]; allowed {
+		return true
+	}
+	for approved := range set {
+		if webpage.IsCanonicalMirrorOrigin(approved, origin) {
+			return true
+		}
+	}
+	return false
+}
+
+// ApproveFile 将已审批的本地单 .html 规范路径记入指定会话工作区白名单。
+func (m *BrowserManager) ApproveFile(sessionID, localPath string) {
+	canon := workspace.CanonicalizePath(localPath)
+	if canon == "" {
+		return
+	}
+	sid := m.resolvePoolSID(sessionID)
+	m.mutate(func(next *browserManagerState) bool {
+		if next.approvedFiles[sid] == nil {
+			next.approvedFiles[sid] = map[string]struct{}{}
+		}
+		next.approvedFiles[sid][canon] = struct{}{}
+		return true
+	})
+}
+
+// IsFileApproved 判断本地文件路径是否已位于指定会话工作区获批集合中。
+func (m *BrowserManager) IsFileApproved(sessionID, localPath string) bool {
+	canon := workspace.CanonicalizePath(localPath)
+	if canon == "" {
+		return false
+	}
+	_, ok := m.loadState().approvedFiles[m.resolvePoolSID(sessionID)][canon]
+	return ok
+}
+
+// CheckPageApproved 统一复核当前页面是否处于会话获批集合并返回规范页面标识；
+// 对 about:blank / about:srcdoc / 空地址等未提交空白页（且无本地 HTML 路径）返回 ("", false)，绝不将其视为可审批站点。
+func (m *BrowserManager) CheckPageApproved(sessionID, curURL, infoLocalPath string) (string, bool) {
+	trimmed := strings.TrimSpace(curURL)
+	if _, origin, _, isHTTP := webpage.NormalizeOrigin(trimmed); isHTTP {
+		return origin, m.IsOriginApproved(sessionID, origin)
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "file://") {
+		if extracted, ok := webpage.ExtractFileURLPath(trimmed); ok {
+			canon := workspace.CanonicalizePath(extracted)
+			return canon, canon != "" && m.IsFileApproved(sessionID, canon)
+		}
+		return trimmed, false
+	}
+	if strings.TrimSpace(infoLocalPath) != "" && (webpage.IsBlankOrUncommittedURL(trimmed) || strings.HasPrefix(lower, webpage.LocalScheme+"://")) {
+		canon := workspace.CanonicalizePath(infoLocalPath)
+		return canon, canon != "" && m.IsFileApproved(sessionID, canon)
+	}
+	if webpage.IsBlankOrUncommittedURL(trimmed) {
+		return "", false
+	}
+	return trimmed, false
 }

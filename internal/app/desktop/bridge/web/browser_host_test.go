@@ -16,6 +16,7 @@ import (
 
 	"plume/internal/app/desktop/bridge/web/chromesync"
 	webpage "plume/internal/app/desktop/bridge/web/page"
+	webstorage "plume/internal/app/desktop/bridge/web/storage"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -42,7 +43,7 @@ func TestBrowserNavigationGuardPrivateCloudMetadataAndOpenURL(t *testing.T) {
 		{"https://example.com/a", "plume-preview://snap-1/index.html", false},
 	}
 	for _, tc := range cases {
-		ok, reason := CheckAgentNavigation(tc.cur, tc.next, isApproved)
+		ok, reason := webpage.CheckAgentNavigation(tc.cur, tc.next, isApproved)
 		if ok != tc.want {
 			t.Fatalf("CheckAgentNavigation(%q -> %q) = (%v, %q), want %v", tc.cur, tc.next, ok, reason, tc.want)
 		}
@@ -57,7 +58,7 @@ func TestBrowserNavigationGuardPrivateCloudMetadataAndOpenURL(t *testing.T) {
 			t.Fatalf("expected cloud metadata host blocked: %q", host)
 		}
 	}
-	if IsCloudMetadataURL("https://example.com/ok") {
+	if webpage.IsCloudMetadataURL("https://example.com/ok") {
 		t.Fatalf("public domain should not be blocked as cloud metadata")
 	}
 
@@ -79,7 +80,7 @@ func TestBrowserNavigationGuardPrivateCloudMetadataAndOpenURL(t *testing.T) {
 		},
 	})
 	defer svc.Close()
-	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	// 默认内置浏览器打开 http/https；forceExternal 交系统外部打开。
@@ -99,7 +100,7 @@ func TestBrowserNavigationGuardPrivateCloudMetadataAndOpenURL(t *testing.T) {
 
 func TestBrowserManagerTabLimitDedupLRUAndSingleflight(t *testing.T) {
 	drv := newFakePageDriver()
-	mgr := NewBrowserManager(nil, drv, NewBrowserSettingsStore(""))
+	mgr := NewBrowserManager(nil, drv, webstorage.NewBrowserSettingsStore(""))
 
 	// 1. 同页规范 URL 去重。
 	t1, _ := webpage.ResolveTarget("https://example.com/", webpage.PolicyOptions{})
@@ -129,7 +130,7 @@ func TestBrowserManagerTabLimitDedupLRUAndSingleflight(t *testing.T) {
 	}
 
 	// 3. 3 会话 LRU 保活，且 turnActive 会话免被淘汰。
-	mgrLRU := NewBrowserManager(nil, newFakePageDriver(), NewBrowserSettingsStore(""))
+	mgrLRU := NewBrowserManager(nil, newFakePageDriver(), webstorage.NewBrowserSettingsStore(""))
 	for i := 1; i <= 5; i++ {
 		sid := fmt.Sprintf("sess-%d", i)
 		tgt, _ := webpage.ResolveTarget(fmt.Sprintf("https://s%d.example.com", i), webpage.PolicyOptions{})
@@ -152,7 +153,7 @@ func TestBrowserManagerTabLimitDedupLRUAndSingleflight(t *testing.T) {
 	entered := make(chan struct{})
 	proceed := make(chan struct{})
 	sfDrv := newFakePageDriver()
-	sfMgr := NewBrowserManager(nil, sfDrv, NewBrowserSettingsStore(""))
+	sfMgr := NewBrowserManager(nil, sfDrv, webstorage.NewBrowserSettingsStore(""))
 	tgt, _ := webpage.ResolveTarget("https://singleflight.example.com", webpage.PolicyOptions{})
 	tabInfo, _, err := sfMgr.OpenTab(context.Background(), "s-sf", tgt, true, false)
 	if err != nil {
@@ -282,19 +283,19 @@ func TestPopupSecurityGuardAndLoginWriteback(t *testing.T) {
 
 func TestBrowserSettingsPersistence(t *testing.T) {
 	dataDir := t.TempDir()
-	stStore := NewBrowserSettingsStore(dataDir)
-	if _, err := stStore.Update(func(s *BrowserSettings) {
+	stStore := webstorage.NewBrowserSettingsStore(dataDir)
+	if _, err := stStore.Update(func(s *browserdata.BrowserSettings) {
 		s.SearchEngine = "google"
 		s.DefaultZoom = 1.25
 		s.ChromeProfile = "Profile 1"
 	}); err != nil {
 		t.Fatalf("Update settings failed: %v", err)
 	}
-	diskPath := filepath.Join(dataDir, "plugins-data", BrowserPluginID, "browser.json")
+	diskPath := filepath.Join(dataDir, "plugins-data", webpage.BrowserPluginID, "browser.json")
 	if _, err := os.Stat(diskPath); err != nil {
 		t.Fatalf("expected browser.json at %s: %v", diskPath, err)
 	}
-	reloaded := NewBrowserSettingsStore(dataDir)
+	reloaded := webstorage.NewBrowserSettingsStore(dataDir)
 	got := reloaded.Get()
 	if got.SearchEngine != "google" || got.DefaultZoom != 1.25 || got.ChromeProfile != "Profile 1" {
 		t.Fatalf("lossy browser.json roundtrip: %+v", got)
@@ -304,7 +305,7 @@ func TestBrowserSettingsPersistence(t *testing.T) {
 func TestBrowserAgentModeOrderingAndSizedPopupGuard(t *testing.T) {
 	// 1. 新建 Agent 标签必须把 FromAgent=true 透传给驱动；复用旧用户标签必须先 SetAgentMode(true) 再 Load。
 	drv := newFakePageDriver()
-	mgr := NewBrowserManager(nil, drv, NewBrowserSettingsStore(""))
+	mgr := NewBrowserManager(nil, drv, webstorage.NewBrowserSettingsStore(""))
 
 	tgtAgent, _ := webpage.ResolveTarget("https://agent-first.example.com", webpage.PolicyOptions{})
 	if _, _, err := mgr.OpenTab(context.Background(), "s-ord", tgtAgent, true, true); err != nil {
@@ -340,7 +341,7 @@ func TestBrowserAgentModeOrderingAndSizedPopupGuard(t *testing.T) {
 	defer svc.Close()
 	bp := newBrowserPage(
 		svc.ownedDriver, svc,
-		webpage.PageBinding{Lease: webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}, SessionID: "s-guard", ResourceID: "tab-g", SurfaceID: "surf-g", MountSeq: 1},
+		webpage.PageBinding{Lease: webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}, SessionID: "s-guard", ResourceID: "tab-g", SurfaceID: "surf-g", MountSeq: 1},
 		nil, "https://app.example.com/start", "Start", webpage.PolicyOptions{}, true,
 	)
 
@@ -431,7 +432,7 @@ func TestBrowserUserNavigateNonBlockingAndChromeSyncRecovery(t *testing.T) {
 	svc := NewService(ServiceOptions{DataDir: cleanDir, PageDriver: drv, ChromeCookieReader: reader})
 	defer svc.Close()
 
-	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 	tgt, err := webpage.ResolveTarget("https://unapproved.example.com/page", webpage.PolicyOptions{DataDir: cleanDir})
 	if err != nil {
@@ -451,7 +452,7 @@ func TestBrowserUserNavigateNonBlockingAndChromeSyncRecovery(t *testing.T) {
 	}
 
 	// 3. 启动自恢复与 Paused 重试重建 15s 轮询。
-	if _, err := svc.BrowserSettings().Update(func(st *BrowserSettings) {
+	if _, err := svc.BrowserSettings().Update(func(st *browserdata.BrowserSettings) {
 		st.ChromeCookieSync = true
 		st.ChromeSyncConfirmed = true
 		st.ChromeProfile = "Default"

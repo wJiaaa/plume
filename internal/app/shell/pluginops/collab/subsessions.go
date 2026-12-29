@@ -22,14 +22,14 @@ import (
 
 // BindCapextDeps 将 L3 原生协作服务经极薄协议适配器绑定至 capext.Deps。
 func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
-	if h == nil || h.Service == nil || deps == nil {
+	if h == nil || h.svc == nil || deps == nil {
 		return
 	}
 	if store != nil {
-		h.Service.SetStoreOverride(store)
+		h.svc.SetStoreOverride(store)
 	}
-	deps.WorktreeCoord = h.deps.WorktreeCoord
-	deps.StopSessionSync = h.StopSessionExpectedTurnSync
+	deps.WorktreeCoord = h.worktreeCoord
+	deps.StopSessionSync = h.svc.StopSessionExpectedTurnSync
 	if h.rt != nil && h.rt.Collab != nil {
 		c := h.rt.Collab
 		deps.TaskLedger = c.Tasks()
@@ -82,10 +82,10 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 		}
 		onLetterSentFn = peerOps.OnLetterSent
 	}
-	h.Service.BindRuntimeCallbacks(listToolsFn, liveStatusesFn, onLetterSentFn)
+	h.svc.BindRuntimeCallbacks(listToolsFn, liveStatusesFn, onLetterSentFn)
 
-	deps.CollabSubsessionOps = &capextSubsessionAdapter{svc: h.Service}
-	deps.PeerSessionOps = &capextPeerAdapter{svc: h.Service}
+	deps.CollabSubsessionOps = &capextSubsessionAdapter{svc: h.svc}
+	deps.PeerSessionOps = &capextPeerAdapter{svc: h.svc}
 }
 
 type capextSubsessionAdapter struct {

@@ -15,6 +15,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/platform"
 	"plume/internal/ui/atoms/layout"
@@ -173,7 +174,7 @@ func (p *browserPage) recordLoadFailure(err *mygo.LoadError) bool {
 		return false
 	}
 	// 初始占位 about:blank / about:srcdoc 被真实目标 LoadURL 取消时，绝不提前将 loading 清为 false。
-	if err != nil && isBlankOrUncommittedURL(err.URL) && hasCommittedTarget(p.loadState()) {
+	if err != nil && webpage.IsBlankOrUncommittedURL(err.URL) && hasCommittedTarget(p.loadState()) {
 		return false
 	}
 	if err == nil || err.Code == -999 || strings.Contains(strings.ToLower(err.Description), "cancel") {
@@ -219,7 +220,9 @@ func firstNonEmptyString(a, b string) string {
 	return strings.TrimSpace(b)
 }
 
-func pageOriginKey(rawURL string) string { return browserdata.PageOriginKey(rawURL, LocalScheme) }
+func pageOriginKey(rawURL string) string {
+	return browserdata.PageOriginKey(rawURL, webpage.LocalScheme)
+}
 
 func decodeFaviconDataURL(raw string) *ui.Bitmap {
 	if img := browserdata.DecodeFaviconPNG(raw); img != nil {
@@ -239,7 +242,7 @@ func (p *browserPage) schedulePageMetaAndFaviconSync() {
 		return
 	}
 	curURL := strings.TrimSpace(p.URL())
-	if isBlankOrUncommittedURL(curURL) || strings.HasPrefix(curURL, LocalScheme+"://") {
+	if webpage.IsBlankOrUncommittedURL(curURL) || strings.HasPrefix(curURL, webpage.LocalScheme+"://") {
 		return
 	}
 	origin := pageOriginKey(curURL)
@@ -322,7 +325,7 @@ func (p *browserPage) ProbeStable(ctx context.Context) (QuickProbe, bool) {
 	if err != nil || !ok {
 		return QuickProbe{}, false
 	}
-	if strings.HasPrefix(out.URL, LocalScheme+"://") || isBlankOrUncommittedURL(out.URL) {
+	if strings.HasPrefix(out.URL, webpage.LocalScheme+"://") || webpage.IsBlankOrUncommittedURL(out.URL) {
 		out.URL = p.URL()
 	} else {
 		p.handleRouteUpdate(out.URL, out.Title, nil, nil)
@@ -511,11 +514,11 @@ func (p *browserPage) syncPageRoute(pg *mygo.Page, rawTitle string) bool {
 		return p.handleRouteUpdate("", rawTitle, nil, nil)
 	}
 	liveURL := strings.TrimSpace(pg.URL())
-	if isBlankOrUncommittedURL(liveURL) && hasCommittedTarget(p.loadState()) {
+	if webpage.IsBlankOrUncommittedURL(liveURL) && hasCommittedTarget(p.loadState()) {
 		return false
 	}
 	title := strings.TrimSpace(rawTitle)
-	if title == "" && (isBlankOrUncommittedURL(liveURL) || strings.HasPrefix(liveURL, LocalScheme+"://") || p.loadState().lastURL == liveURL) {
+	if title == "" && (webpage.IsBlankOrUncommittedURL(liveURL) || strings.HasPrefix(liveURL, webpage.LocalScheme+"://") || p.loadState().lastURL == liveURL) {
 		return false
 	}
 	back, fwd := pg.CanGoBack(), pg.CanGoForward()
@@ -528,7 +531,7 @@ func (p *browserPage) handleRouteUpdate(rawURL, rawTitle string, back, fwd *bool
 	if p == nil || p.closed.Load() {
 		return false
 	}
-	if u := strings.TrimSpace(rawURL); u != "" && isBlankOrUncommittedURL(u) {
+	if u := strings.TrimSpace(rawURL); u != "" && webpage.IsBlankOrUncommittedURL(u) {
 		return false
 	}
 	title := strings.TrimSpace(rawTitle)

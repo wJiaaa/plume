@@ -384,7 +384,7 @@ func (t *Toolkit) browserLease() webpage.Lease {
 			return l
 		}
 	}
-	return webpage.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: 1}
+	return webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 }
 
 func (t *Toolkit) previewLease() webpage.Lease {
@@ -443,7 +443,7 @@ func (t *Toolkit) resolveSurfaceID(poolSID string) string {
 			return s
 		}
 	}
-	return deskweb.BrowserPanelKind
+	return webpage.BrowserPanelKind
 }
 
 func (t *Toolkit) buildImageContent(tc *agent.ToolContext, name string, pngBytes []byte) (llm.Content, string) {

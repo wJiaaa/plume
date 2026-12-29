@@ -13,7 +13,7 @@ import (
 
 	deskwin "plume/internal/app/desktop/windows"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/shell/pluginops/collab"
+	collabbridge "plume/internal/app/shell/hosts/collab"
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -81,7 +81,7 @@ func TestPopoutSideChatNativeCloseCancelAndConfirmDeletesChildSessionOnce(t *tes
 		t.Fatalf("创建侧聊子会话失败: %v", created.err)
 	}
 	sideID := created.sum.ID
-	tabID, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	tabID, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: parent.ID,
 		SideSessionID:   sideID,
 	})

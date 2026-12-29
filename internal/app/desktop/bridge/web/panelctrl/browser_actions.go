@@ -44,7 +44,7 @@ func (c *Controller) OpenURL(ctx context.Context, sessionID, surfaceID, rawInput
 	mgr := svc.BrowserManager()
 	if target.Kind == webpage.TargetLocalHTML {
 		mgr.ApproveFile(poolSID, target.LocalPath)
-	} else if _, canonicalOrigin, host, ok := deskweb.NormalizeOrigin(target.URL); ok && !browserdata.IsCloudMetadataHost(host) {
+	} else if _, canonicalOrigin, host, ok := webpage.NormalizeOrigin(target.URL); ok && !browserdata.IsCloudMetadataHost(host) {
 		mgr.ApproveOrigin(poolSID, canonicalOrigin)
 	}
 	surf := c.resolveSurfaceID(poolSID, surfaceID)

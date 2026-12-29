@@ -16,7 +16,6 @@ import (
 	chatcards "plume/internal/app/chat/transcript/cards"
 	panelsidechat "plume/internal/app/panel/sidechat"
 	panelsubagents "plume/internal/app/panel/subagents"
-	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
@@ -201,7 +200,7 @@ func (b *Bridge) wireSideChatPanelHost() {
 		})
 	}
 	sh.OpenNewTab = func(parentID string) {
-		_, _ = b.deps.Collab.OpenSideChatTab(collab.SideChatOpenTabRequest{ParentSessionID: parentID, NewTab: true})
+		_, _ = b.OpenSideChatTab(SideChatOpenTabRequest{ParentSessionID: parentID, NewTab: true})
 	}
 	sh.OnVisibilityChange = func(tabID int, childSessionID string, visible bool) {
 		b.setVisibleSideChatTab(tabID, childSessionID, visible)
@@ -325,7 +324,7 @@ func (b *Bridge) wireSubagentsPanelHost() {
 		})
 	}
 	uh.ChildLiveMeta = b.subagentChildLiveMeta
-	uh.EngineMeta = b.deps.Collab.EngineMeta
+	uh.EngineMeta = b.EngineMeta
 	uh.RoleAvatars = b.subagentRoleAvatars
 	uh.DraftInParent = func(parentSessionID, text, toast string) {
 		b.deps.Sessions.ApplyComposerDraft(parentSessionID, text, false, nil)
@@ -333,7 +332,7 @@ func (b *Bridge) wireSubagentsPanelHost() {
 			app.PushToast(ui.Toast{Title: msg, Type: "info"})
 		}
 	}
-	uh.OnSelectedTask = b.deps.Collab.SetSelectedSubagentTaskID
+	uh.OnSelectedTask = b.SetSelectedSubagentTaskID
 }
 
 func (b *Bridge) subagentRoleAvatars() map[string]display.Avatar {

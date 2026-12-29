@@ -141,7 +141,7 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 		PluginOpsSameDomain: map[string]map[string]bool{
 			"pluginops/capabilities": stringSet("turnhost", "turnhost/sessionops"),
 			"pluginops/actions":      stringSet("pluginui", "turnhost", "turnhost/sessionops"),
-			"pluginops/collab":       stringSet("sessionctl", "turnctl", "turnctl/collab", "turnhost"),
+			"pluginops/collab":       stringSet("turnctl/collab"),
 		},
 		// 与 scripts/ci/lib/check_imports.py 中 PLUGINOPS_ALLOWED_TARGET_DOMAINS 对齐。
 		PluginOpsAllowedDomains: map[string]map[string]bool{
@@ -152,7 +152,7 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 				"infra", "ui", "pkg:pluginapi", "pkg:uischema", "plugin/runtime", "app/state", "app/state/*",
 			)),
 			"pluginops/collab": unionStringSets(coreDomains, stringSet(
-				"infra", "ui", "pkg:pluginapi", "pkg:uischema", "plugin/runtime", "app/state", "app/state/*",
+				"infra", "pkg:pluginapi", "plugin/runtime", "app/state",
 			)),
 		},
 		// 与 scripts/ci/lib/check_imports.py 中 PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW 对齐。
@@ -162,9 +162,7 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 				"plume/internal/app/desktop/media",
 				"plume/internal/app/desktop/bridge/web/page",
 			),
-			"pluginops/collab": stringSet(
-				"plume/internal/plugin/engine",
-			),
+			"pluginops/collab": stringSet(),
 		},
 	}
 }
@@ -729,8 +727,11 @@ func checkShellCompositionBoundary(shellDir string, spec shellBoundarySpec) []st
 	// 4. 校验 capabilities.NewBackend 与 BackendDeps 签名绝不依赖 *state.App 或任何窗口类型。
 	violations = append(violations, checkCapabilitiesBackendSignature(filepath.Join(shellDir, "pluginops", "capabilities"))...)
 
-	// 5. 校验 pluginops/collab 与 turnctl/collab 生产代码严禁直接赋值兄弟控制器回调 WakeCollabSession / OnSessionLoaded。
+	// 5. 校验 pluginops/collab、hosts/collab 与 turnctl/collab 生产代码严禁直接赋值兄弟控制器回调 WakeCollabSession / OnSessionLoaded。
 	violations = append(violations, checkCollabNoControllerCallbackWrites(filepath.Join(shellDir, "pluginops", "collab"))...)
+	if info, statErr := os.Stat(filepath.Join(shellDir, "hosts", "collab")); statErr == nil && info.IsDir() {
+		violations = append(violations, checkCollabNoControllerCallbackWrites(filepath.Join(shellDir, "hosts", "collab"))...)
+	}
 	if info, statErr := os.Stat(filepath.Join(shellDir, "turnctl", "collab")); statErr == nil && info.IsDir() {
 		violations = append(violations, checkCollabNoControllerCallbackWrites(filepath.Join(shellDir, "turnctl", "collab"))...)
 	}
@@ -827,9 +828,9 @@ var _ = pluginui.ExternalSlotEntry{}
 `)
 	writeBoundaryFile(t, dir, "pluginops/collab/host.go", `package collab
 
-import "plume/internal/app/shell/turnhost"
+import turncollab "plume/internal/app/shell/turnctl/collab"
 
-var _ turnhost.BrowserPanelTabSnapshot
+var _ *turncollab.Service
 `)
 }
 
@@ -974,6 +975,18 @@ var _ = sshalias.Service{}
 				name:     "actions_disallowed_chromesync_import",
 				relPath:  "pluginops/actions/bad_chromesync.go",
 				code:     "package actions\n\nimport _ \"plume/internal/app/desktop/bridge/web/chromesync\"\n",
+				wantText: "disallowed cross-domain import",
+			},
+			{
+				name:     "collab_disallowed_turnhost_import",
+				relPath:  "pluginops/collab/bad_turnhost.go",
+				code:     "package collab\n\nimport _ \"plume/internal/app/shell/turnhost\"\n",
+				wantText: "disallowed same-domain shell import",
+			},
+			{
+				name:     "collab_disallowed_engine_import",
+				relPath:  "pluginops/collab/bad_engine.go",
+				code:     "package collab\n\nimport _ \"plume/internal/plugin/engine\"\n",
 				wantText: "disallowed cross-domain import",
 			},
 			{
@@ -1248,7 +1261,7 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	const sid = "role-policy-after-wire"
 	tool := &m2ScopeProbeTool{}
 	policy := rolepolicy.RoleSpec{ID: "reviewer", DenyTools: []string{tool.Definition().Name}}
-	if err := a.collab.RolePolicies().Apply(sid, policy); err != nil {
+	if err := a.nativeCollab.RolePolicies().Apply(sid, policy); err != nil {
 		t.Fatal(err)
 	}
 	if a.RT.Agent.SessionToolFilter()(sid, tool) {
@@ -1366,23 +1379,23 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 		t.Fatalf("R7: 已失效旧代捕获的 WakeCollabSession/OnSessionLoaded 必须是 no-op: ready=%d view=%v",
 			hub.ReadyCount(sWake.ID), a.Views[sWake.ID])
 	}
-	// 直接调用 a.collab.Close() 也必须对称清空控制器回调，且捕获的旧代回调不再消费 hub.Ready；随后可再次重连并由 a.close() 统一释放。
+	// 直接调用 a.nativeCollab.Close() 也必须对称清空控制器回调，且捕获的旧代回调不再消费 hub.Ready；随后可再次重连并由 a.close() 统一释放。
 	gen2Wake := a.turns.WakeCollabSession
 	gen2Loaded := a.sessions.OnSessionLoaded
-	a.collab.Close()
+	a.nativeCollab.Close()
 	if a.turns.WakeCollabSession != nil || a.sessions.OnSessionLoaded != nil {
-		t.Fatalf("R7: a.collab.Close() 后必须清空控制器协作回调: wake=%v loaded=%v",
+		t.Fatalf("R7: a.nativeCollab.Close() 后必须清空控制器协作回调: wake=%v loaded=%v",
 			a.turns.WakeCollabSession != nil, a.sessions.OnSessionLoaded != nil)
 	}
 	gen2Wake(sWake.ID)
 	gen2Loaded(sWake.ID)
 	if a.Views[sWake.ID] != nil || hub.ReadyCount(sWake.ID) == 0 {
-		t.Fatalf("R7: a.collab.Close() 后旧回调必须是 no-op 且不得消费 ready 批次: view=%v ready=%d",
+		t.Fatalf("R7: a.nativeCollab.Close() 后旧回调必须是 no-op 且不得消费 ready 批次: view=%v ready=%d",
 			a.Views[sWake.ID], hub.ReadyCount(sWake.ID))
 	}
 	detachHub3 := a.wireCollabHub()
 	if a.turns.WakeCollabSession == nil || a.sessions.OnSessionLoaded == nil {
-		t.Fatal("R7: a.collab.Close() 后重新 wireCollabHub 应恢复控制器回调绑定")
+		t.Fatal("R7: a.nativeCollab.Close() 后重新 wireCollabHub 应恢复控制器回调绑定")
 	}
 
 	// 入队一条待暂存来信，再调用 a.close()（重复幂等），随后排空 disp，确认关闭后完全清空且延迟回调/旧回调被屏蔽。

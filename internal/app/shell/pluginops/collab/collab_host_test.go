@@ -10,13 +10,11 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnctl"
 	turncollab "plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
@@ -56,224 +54,6 @@ func newCollabTestState(t *testing.T, store *session.Store) (*state.App, *state.
 	return a, rt, reg
 }
 
-func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
-	store := newCollabTestStore(t)
-	a, rt, _ := newCollabTestState(t, store)
-	binder := turnhost.NewSubagentTabBinder()
-	host := New(Deps{
-		App:          a,
-		Runtime:      rt,
-		SubagentTabs: binder,
-	})
-	t.Cleanup(host.Close)
-
-	proj := chattranscript.NewTaskProjection(rt)
-	parentID := "parent-1"
-
-	var notified atomic.Int32
-	unsub := proj.Subscribe(func(pid string) {
-		if pid == parentID {
-			notified.Add(1)
-		}
-	})
-	defer unsub()
-
-	ledger := rt.Collab.Tasks()
-	_ = ledger.Upsert(delivery.TaskRecord{
-		ID:              "t-local",
-		ParentSessionID: parentID,
-		ChildSessionID:  "c-local",
-		Origin:          delivery.TaskOriginLocal,
-		Agent:           "researcher",
-		Description:     "Inspect API",
-		State:           delivery.TaskRunning,
-	})
-	_ = ledger.Upsert(delivery.TaskRecord{
-		ID:              "t-native",
-		ParentSessionID: parentID,
-		Origin:          delivery.TaskOriginProviderNative,
-		Provider:        "claude-code",
-		Agent:           "explorer",
-		State:           delivery.TaskRunning,
-	})
-	_ = ledger.Upsert(delivery.TaskRecord{
-		ID:              "t-spawn",
-		ParentSessionID: parentID,
-		Origin:          delivery.TaskOriginSpawn,
-		State:           delivery.TaskRunning,
-	})
-	_ = ledger.Upsert(delivery.TaskRecord{
-		ID:              "t-side",
-		ParentSessionID: parentID,
-		Origin:          delivery.TaskOriginSidechat,
-		State:           delivery.TaskRunning,
-	})
-
-	if proj.Version(parentID) == 0 || notified.Load() == 0 {
-		t.Fatalf("TaskProjection 应反映账本版本与订阅通知: ver=%d notified=%d", proj.Version(parentID), notified.Load())
-	}
-	items := proj.ListTasks(parentID)
-	if len(items) != 2 {
-		t.Fatalf("任务胶囊只应包含 local 与 provider_native 两类记录，实际 %d: %+v", len(items), items)
-	}
-	byID := map[string]chattranscript.TaskCapsuleItem{}
-	for _, it := range items {
-		byID[it.ID] = it
-	}
-	if !byID["t-local"].CanStop || byID["t-local"].Origin != "" {
-		t.Fatalf("local 活跃任务应允许停止且 Origin 为空: %+v", byID["t-local"])
-	}
-	if byID["t-native"].CanStop || byID["t-native"].Origin != chattranscript.TaskCapsuleOriginProviderNative {
-		t.Fatalf("provider_native 任务不应允许本地强停且应标注 Origin: %+v", byID["t-native"])
-	}
-
-	host.SetSelectedSubagentTaskID(parentID, "t-local")
-	if got := host.SelectedTaskID(parentID); got != "t-local" {
-		t.Fatalf("SelectedTaskID 不符: got=%q", got)
-	}
-	if got := binder.SelectedTaskID(parentID); got != "t-local" {
-		t.Fatalf("SubagentTabBinder 应同步选中任务 ID: got=%q", got)
-	}
-}
-
-func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
-	kindStr := string(state.PanelSideChat)
-	if !IsBareSideChatTabKey(kindStr, "") || !IsBareSideChatTabKey(kindStr, kindStr) || !IsBareSideChatTabKey(kindStr, kindStr+":42") {
-		t.Fatal("空键、裸 kind 及纯数字后缀应判定为 bare 侧聊标签键")
-	}
-	if IsBareSideChatTabKey(kindStr, kindStr+":sess-abc") {
-		t.Fatal("绑定真实会话 ID 的侧聊标签键不应判定为 bare")
-	}
-
-	store := newCollabTestStore(t)
-	a, rt, _ := newCollabTestState(t, store)
-
-	var (
-		reboundID   int
-		reboundKey  string
-		openedReq   PanelOpenRequest
-		closedMain  []int
-		closedPopup []int
-	)
-	host := New(Deps{
-		App:     a,
-		Runtime: rt,
-		Panels: PanelBridge{
-			CurrentScope: func() statewf.PanelOwnerKey {
-				return statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "parent-1"}
-			},
-			LayoutSnapshot: func(string) PanelLayoutSnapshot {
-				return PanelLayoutSnapshot{
-					Open:        true,
-					ActiveTabID: 7,
-					Tabs: []statewf.PanelTabRef{
-						{ID: 7, Kind: kindStr, Key: kindStr + ":1"},
-					},
-				}
-			},
-			RebindTabKey: func(tabID int, newKey string) bool {
-				reboundID, reboundKey = tabID, newKey
-				return true
-			},
-			OpenTab: func(req PanelOpenRequest) (statewf.PanelTabRef, bool) {
-				openedReq = req
-				return statewf.PanelTabRef{ID: 7, Kind: string(req.Kind), Key: req.Key}, true
-			},
-			MainTabIDsByKind: func(kind state.PanelTabKind) []int {
-				if kind == state.PanelSideChat {
-					return []int{7, 8}
-				}
-				return nil
-			},
-			ForceCloseMainTab: func(tabID int) { closedMain = append(closedMain, tabID) },
-			PopoutTabRefs: func() []statewf.PanelTabRef {
-				return []statewf.PanelTabRef{
-					{ID: 99, Kind: kindStr},
-					{ID: 100, Kind: string(state.PanelSubagents)},
-				}
-			},
-			CloseTab: func(tabID int, force bool) {
-				if force {
-					closedPopup = append(closedPopup, tabID)
-				}
-			},
-		},
-	})
-	t.Cleanup(host.Close)
-
-	tabID, ok := host.OpenSideChatTab(SideChatOpenTabRequest{
-		ParentSessionID: "parent-1",
-		SideSessionID:   "side-42",
-	})
-	if !ok || tabID != 7 {
-		t.Fatalf("OpenSideChatTab 应成功复用并打开侧聊标签: ok=%v tabID=%d", ok, tabID)
-	}
-	wantKey := kindStr + ":side-42"
-	if reboundID != 7 || reboundKey != wantKey || openedReq.Key != wantKey {
-		t.Fatalf("空侧聊标签应原地复用并重绑稳定键: rebound=(%d,%q) opened=%+v", reboundID, reboundKey, openedReq)
-	}
-
-	host.CloseSubsessionPanelsOnUI(sideChatModuleID)
-	if len(closedMain) != 2 || len(closedPopup) != 1 || closedPopup[0] != 99 {
-		t.Fatalf("CloseSubsessionPanelsOnUI 应精准关闭主窗与弹出窗同类标签: main=%v popout=%v", closedMain, closedPopup)
-	}
-	// 无关插件应忽略。
-	host.CloseSubsessionPanelsOnUI("plume.unknown")
-	if len(closedPopup) != 1 {
-		t.Fatalf("未知插件不应触发面板关闭: %v", closedPopup)
-	}
-	// 确认 subagents 也可精准清理。
-	host.CloseSubsessionPanelsOnUI(subagentsModuleID)
-	if len(closedPopup) != 2 || closedPopup[1] != 100 {
-		t.Fatalf("subagents 停用应关闭其弹出窗标签: %v", closedPopup)
-	}
-}
-
-func TestResolveTurnModelStrictNoFallbackAndOpenSession(t *testing.T) {
-	store := newCollabTestStore(t)
-	a, rt, _ := newCollabTestState(t, store)
-	a.ReplaceSessionList([]session.Summary{
-		{ID: "parent-ext", HarnessID: "missing-harness", Model: "missing/m1"},
-		{ID: "top-spawn", Model: "openai/gpt-5"},
-	})
-	sessCtl := sessionctl.New(a)
-	var splitOpened string
-	host := New(Deps{
-		App:              a,
-		Runtime:          rt,
-		Sessions:         sessCtl,
-		OpenSplitSession: func(sid string) bool { splitOpened = sid; return true },
-	})
-	t.Cleanup(host.Close)
-
-	if _, err := host.ResolveTurnModelOnUI("nonexistent/model", "child-1", "parent-ext", "", false); err == nil {
-		t.Fatal("显式绑定模型不可用时必须报错并拒绝静默回退")
-	}
-	if _, err := host.ResolveTurnModelOnUI("", "child-1", "parent-ext", "missing-harness", false); err == nil {
-		t.Fatal("父外部引擎不可用时必须报错并拒绝静默回退")
-	}
-	mdl, err := host.ResolveTurnModelOnUI("", "top-spawn", "parent-ext", "missing-harness", true)
-	if err != nil || mdl.Id != "openai/gpt-5" {
-		t.Fatalf("顶层派生会话应沿自身/默认链解析模型: mdl=%+v err=%v", mdl, err)
-	}
-
-	if err := host.OpenSession("", false); err == nil {
-		t.Fatal("空会话 ID 应报错")
-	}
-	if err := host.OpenSession("missing-sid", false); err == nil {
-		t.Fatal("不存在的会话应报错")
-	}
-	if err := host.OpenSession("top-spawn", true); err != nil || splitOpened != "top-spawn" {
-		t.Fatalf("分屏打开应路由至 OpenSplitSession: err=%v opened=%q", err, splitOpened)
-	}
-
-	// WireCollabHub + 重复 WireCollabHub + Close 幂等性核验。
-	host.WireCollabHub(nil)
-	host.WireCollabHub(nil)
-	host.Close()
-	host.Close()
-}
-
 func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 	ctx := context.Background()
 
@@ -288,7 +68,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		a.InsertSessionSummary(parent, 0)
 		var reconciled atomic.Int32
 
-		host := New(Deps{
+		svc := turncollab.New(turncollab.Deps{
 			App:            a,
 			Runtime:        rt,
 			ReloadSessions: func() { reconciled.Add(1) },
@@ -298,13 +78,14 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 				return false
 			},
 		})
-		t.Cleanup(host.Close)
+		t.Cleanup(svc.Close)
+		host := New(Deps{Service: svc, Runtime: rt})
 
 		var capDeps capext.Deps
 		host.BindCapextDeps(&capDeps, store)
 		_, launchErr := capDeps.CollabSubsessionOps.Launch(ctx, pluginapi.SubsessionLaunchRequest{
 			ParentSessionID: parent.ID,
-			Owner:           subagentsModuleID,
+			Owner:           "plume.subagents",
 			Kind:            "subagent",
 			StartTurn:       true,
 			Prompt:          "fail rollback delete",
@@ -325,11 +106,11 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		childExisting, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: subagentsModuleID})
+		childExisting, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: "plume.subagents"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		childTransient, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: subagentsModuleID})
+		childTransient, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: "plume.subagents"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -339,7 +120,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		existingView, _ := a.EnsureSessionView(childExisting.ID)
 
 		var startCalls atomic.Int32
-		host := New(Deps{
+		svc := turncollab.New(turncollab.Deps{
 			App:     a,
 			Runtime: rt,
 			StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
@@ -347,10 +128,10 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 				return false
 			},
 		})
-		t.Cleanup(host.Close)
+		t.Cleanup(svc.Close)
 
 		// 1. 已有活视图拒启：保留原视图不置 Disposed。
-		if _, err := host.StartSubsessionTurn(ctx, turncollab.TurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
+		if _, err := svc.StartSubsessionTurn(ctx, turncollab.TurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
 			t.Fatal("StartTurn 拒绝时必须返回错误")
 		}
 		if existingView.Disposed || a.Views[childExisting.ID] != existingView {
@@ -358,7 +139,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		}
 
 		// 2. 临时新建视图拒启：置 Disposed 并摘除。
-		if _, err := host.StartSubsessionTurn(ctx, turncollab.TurnRequest{SessionID: childTransient.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
+		if _, err := svc.StartSubsessionTurn(ctx, turncollab.TurnRequest{SessionID: childTransient.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
 			t.Fatal("StartTurn 拒绝时必须返回错误")
 		}
 		if a.Views[childTransient.ID] != nil {
@@ -368,7 +149,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		// 3. 已释放视图：直接拒绝且绝不调用 StartTurn。
 		callsBefore := startCalls.Load()
 		existingView.Disposed = true
-		if _, err := host.StartSubsessionTurn(ctx, turncollab.TurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
+		if _, err := svc.StartSubsessionTurn(ctx, turncollab.TurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
 			t.Fatal("已释放视图必须拒绝启动轮次")
 		}
 		if startCalls.Load() != callsBefore {
@@ -393,8 +174,8 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 
 		sessCtl := sessionctl.New(a)
 		turnCtl := turnctl.New(a, sessCtl)
-		host := New(Deps{App: a, Runtime: rt, Sessions: sessCtl, Turns: turnCtl})
-		t.Cleanup(host.Close)
+		svc := turncollab.New(turncollab.Deps{App: a, Runtime: rt, Sessions: sessCtl, Turns: turnCtl})
+		t.Cleanup(svc.Close)
 
 		hub := rt.Collab.Hub()
 		hub.Restore(delivery.Batch{
@@ -415,7 +196,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 			t.Fatal("前置条件失败：CollabHub 未入队就绪汇报")
 		}
 
-		host.WakeCollabSessionOnUI("parent-wake")
+		svc.WakeCollabSessionOnUI("parent-wake")
 		if restored, ok := hub.Claim("parent-wake", delivery.ClaimTurnStart, delivery.InboundPolicyModeParity, "auto"); !ok || restored.Empty() {
 			t.Fatal("StartCollabTurn 拒收时必须经 Restore 归还批次至 held 队列")
 		}
@@ -438,7 +219,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 				},
 			}},
 		}, false, "")
-		host.WakeCollabSessionOnUI("parent-wake")
+		svc.WakeCollabSessionOnUI("parent-wake")
 		if len(queuedView.Queue) != 1 || hub.ReadyCount("parent-wake") == 0 {
 			t.Fatalf("存在人类队列时不得消费协作批次或污染人类队列: queue=%d ready=%d", len(queuedView.Queue), hub.ReadyCount("parent-wake"))
 		}
@@ -457,7 +238,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 				},
 			}},
 		}, false, "")
-		host.WakeCollabSessionOnUI("archived-wake")
+		svc.WakeCollabSessionOnUI("archived-wake")
 		if a.Views["archived-wake"] != nil || hub.ReadyCount("archived-wake") == 0 {
 			t.Fatalf("归档会话不得新建视图或消费就绪批次: view=%v ready=%d", a.Views["archived-wake"], hub.ReadyCount("archived-wake"))
 		}
@@ -496,7 +277,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 	}
 	childSum, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID: parentSum.ID,
-		Owner:    subagentsModuleID,
+		Owner:    "plume.subagents",
 		Title:    "Worker",
 	})
 	if err != nil {
@@ -530,7 +311,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 		sawSecondText  string
 		startTurnCount int
 	)
-	host := New(Deps{
+	svc := turncollab.New(turncollab.Deps{
 		App:      a,
 		Runtime:  rt,
 		Sessions: sessCtl,
@@ -545,9 +326,9 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 			return true
 		},
 	})
-	t.Cleanup(host.Close)
+	t.Cleanup(svc.Close)
 
-	turnID, err := host.StartSubsessionTurn(ctx, turncollab.TurnRequest{
+	turnID, err := svc.StartSubsessionTurn(ctx, turncollab.TurnRequest{
 		SessionID:       childSum.ID,
 		ParentSessionID: parentSum.ID,
 		Prompt:          "继续完成剩余检查",
@@ -660,16 +441,16 @@ func TestSubsessionTurnIsLaunchNotHuman(t *testing.T) {
 			}
 		}
 	}
-	host := New(Deps{
+	svc := turncollab.New(turncollab.Deps{
 		App:       a,
 		Runtime:   rt,
 		Sessions:  sessCtl,
 		Turns:     turnCtl,
 		StartTurn: turnCtl.StartTurnAs,
 	})
-	t.Cleanup(host.Close)
+	t.Cleanup(svc.Close)
 
-	turnID, err := host.StartSubsessionTurn(ctx, turncollab.TurnRequest{
+	turnID, err := svc.StartSubsessionTurn(ctx, turncollab.TurnRequest{
 		SessionID:       spawnedSum.ID,
 		ParentSessionID: parentSum.ID,
 		Prompt:          "inspect repository status",
@@ -756,8 +537,9 @@ func TestApprovalChangeReleasesReadySiblingReportImmediately(t *testing.T) {
 		}
 	})
 
-	host := New(Deps{App: a, Runtime: rt})
-	t.Cleanup(host.Close)
+	svc := turncollab.New(turncollab.Deps{App: a, Runtime: rt})
+	t.Cleanup(svc.Close)
+	host := New(Deps{Service: svc, Runtime: rt})
 
 	releasedCh := make(chan delivery.SpawnedReportItem, 2)
 	rt.Collab.SpawnedReports().SetEnqueue(func(item delivery.SpawnedReportItem) {
@@ -858,8 +640,8 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 
 	sessCtl := sessionctl.New(a)
 	turnCtl := turnctl.New(a, sessCtl)
-	host := New(Deps{App: a, Runtime: rt, Sessions: sessCtl, Turns: turnCtl, StartTurn: turnCtl.StartTurnAs})
-	t.Cleanup(host.Close)
+	svc := turncollab.New(turncollab.Deps{App: a, Runtime: rt, Sessions: sessCtl, Turns: turnCtl, StartTurn: turnCtl.StartTurnAs})
+	t.Cleanup(svc.Close)
 
 	// 1. 模拟正在运行的 CauseLaunch 子智能体会话，验证非人类插话走 DeliveryBus 且绝不升格 CauseHuman、不污染人类队列。
 	canceled := atomic.Bool{}
@@ -877,7 +659,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 		PluginID: "plume.subagents",
 	})
 
-	steered, _, err := host.SteerSubsessionTurn(ctx, turncollab.SteerRequest{
+	steered, _, err := svc.SteerSubsessionTurn(ctx, turncollab.SteerRequest{
 		SessionID:       childSum.ID,
 		ParentSessionID: parentSum.ID,
 		CallerOwner:     "plume.subagents",
@@ -931,10 +713,10 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	})
 	<-addApprovalDone
 
-	if !host.IsSessionWaitingApprovalSync(ctx, childSum.ID) {
+	if !svc.IsSessionWaitingApprovalSync(ctx, childSum.ID) {
 		t.Fatal("IsSessionWaitingApprovalSync 必须返回 true")
 	}
-	if s2, _, sErr := host.SteerSubsessionTurn(ctx, turncollab.SteerRequest{
+	if s2, _, sErr := svc.SteerSubsessionTurn(ctx, turncollab.SteerRequest{
 		SessionID:       childSum.ID,
 		ParentSessionID: parentSum.ID,
 		CallerOwner:     "plume.subagents",
@@ -942,7 +724,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	}); sErr == nil || s2 {
 		t.Fatalf("卡人工审批时必须拒绝非人类插话: steered=%v err=%v", s2, sErr)
 	}
-	if stopped, sErr := host.StopSessionExpectedTurnSync(ctx, childSum.ID, ""); sErr == nil || stopped {
+	if stopped, sErr := svc.StopSessionExpectedTurnSync(ctx, childSum.ID, ""); sErr == nil || stopped {
 		t.Fatalf("卡人工审批时必须拒绝 StopSessionExpectedTurnSync: stopped=%v err=%v", stopped, sErr)
 	}
 
@@ -955,10 +737,10 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	})
 	<-clearApprovalDone
 
-	if stopped, sErr := host.StopSessionExpectedTurnSync(ctx, childSum.ID, "turn-stale-999"); sErr == nil || stopped || canceled.Load() {
+	if stopped, sErr := svc.StopSessionExpectedTurnSync(ctx, childSum.ID, "turn-stale-999"); sErr == nil || stopped || canceled.Load() {
 		t.Fatalf("expectedTurnID 不匹配时必须拒绝停轮: stopped=%v err=%v canceled=%v", stopped, sErr, canceled.Load())
 	}
-	if stopped, sErr := host.StopSessionExpectedTurnSync(ctx, childSum.ID, ""); sErr != nil || !stopped || !canceled.Load() {
+	if stopped, sErr := svc.StopSessionExpectedTurnSync(ctx, childSum.ID, ""); sErr != nil || !stopped || !canceled.Load() {
 		t.Fatalf("非卡审且合法停轮必须取消运行: stopped=%v err=%v canceled=%v", stopped, sErr, canceled.Load())
 	}
 
@@ -971,7 +753,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	<-idleDone
 	endTurn()
 
-	steeredIdle, turnIdle, errIdle := host.SteerSubsessionTurn(ctx, turncollab.SteerRequest{
+	steeredIdle, turnIdle, errIdle := svc.SteerSubsessionTurn(ctx, turncollab.SteerRequest{
 		SessionID:       childSum.ID,
 		ParentSessionID: parentSum.ID,
 		CallerOwner:     "plume.subagents",

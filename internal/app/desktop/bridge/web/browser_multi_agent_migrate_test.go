@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/desktop/bridge/web/chromesync"
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webprev "plume/internal/app/desktop/bridge/web/preview"
+	webstorage "plume/internal/app/desktop/bridge/web/storage"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -255,7 +256,7 @@ func TestMultiAgentSameTabSerialGateCancelAndIncrementalQuickProbe(t *testing.T)
 
 func TestMigrateSessionDefaultViewportAndRedirectLoopBreaker(t *testing.T) {
 	drv := newSpyMultiDriver()
-	mgr := NewBrowserManager(nil, drv, NewBrowserSettingsStore(""))
+	mgr := NewBrowserManager(nil, drv, webstorage.NewBrowserSettingsStore(""))
 
 	// 1. 用户开页与 Agent 复用/新建默认均遵循自适应 responsive 视口，仅显式请求时切 desktop 1280×800。
 	userTab, _, err := mgr.OpenTab(context.Background(), "", webpage.ResolvedTarget{

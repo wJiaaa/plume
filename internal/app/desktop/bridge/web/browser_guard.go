@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -268,7 +267,7 @@ func buildBrowserPageOptions(sess *mygo.Session) mygo.PageOptions {
 
 func buildPopupWindowOptions(req mygo.WindowOpenRequest, parent *mygo.Window, sess *mygo.Session) *mygo.WindowOptions {
 	target, err := webpage.ResolveTarget(req.URL, webpage.PolicyOptions{})
-	if err != nil || target.Kind != webpage.TargetHTTP || IsCloudMetadataURL(target.URL) {
+	if err != nil || target.Kind != webpage.TargetHTTP || webpage.IsCloudMetadataURL(target.URL) {
 		return nil
 	}
 	w, h := max(req.Width, 360), max(req.Height, 260)
@@ -289,8 +288,8 @@ func isAllowedPopupNavURL(rawURL string) bool {
 	if strings.EqualFold(trimmed, "about:blank") {
 		return true
 	}
-	_, _, _, ok := NormalizeOrigin(trimmed)
-	return ok && !IsCloudMetadataURL(trimmed)
+	_, _, _, ok := webpage.NormalizeOrigin(trimmed)
+	return ok && !webpage.IsCloudMetadataURL(trimmed)
 }
 
 func configurePopupPageWithTracker(pg popupPageAdapter, onAllowedURL func(string)) {
@@ -314,7 +313,7 @@ func configurePopupPageWithTracker(pg popupPageAdapter, onAllowedURL func(string
 }
 
 func hasCommittedTarget(st browserPageState) bool {
-	return !isBlankOrUncommittedURL(st.lastURL) || st.localToken != ""
+	return !webpage.IsBlankOrUncommittedURL(st.lastURL) || st.localToken != ""
 }
 
 func resetLoadState(s *browserPageState) {
@@ -397,14 +396,14 @@ func (p *browserPage) shouldAllowNavigation(rawURL string) (bool, string) {
 	if lower == "about:blank" || lower == "about:srcdoc" {
 		return true, ""
 	}
-	if strings.HasPrefix(lower, LocalScheme+"://") {
+	if strings.HasPrefix(lower, webpage.LocalScheme+"://") {
 		u, err := url.Parse(lower)
 		if err == nil && st.localToken != "" && strings.EqualFold(u.Host, st.localToken) {
 			return true, ""
 		}
 		return false, "跨页或未授权的 plume-local 跳转已被拦截"
 	}
-	if _, _, _, isHTTP := NormalizeOrigin(trimmed); !isHTTP {
+	if _, _, _, isHTTP := webpage.NormalizeOrigin(trimmed); !isHTTP {
 		return false, "已拦截非 http/https 协议跳转"
 	}
 	if !st.agentMode {
@@ -414,63 +413,7 @@ func (p *browserPage) shouldAllowNavigation(rawURL string) (bool, string) {
 	if st.localToken != "" && curURL == "" {
 		curURL = LocalHTMLURL(st.localToken)
 	}
-	return CheckAgentNavigation(curURL, trimmed, func(origin string) bool {
+	return webpage.CheckAgentNavigation(curURL, trimmed, func(origin string) bool {
 		return p.driver != nil && p.driver.isOriginApproved(p.SessionID(), origin)
 	})
-}
-
-// IsCloudMetadataURL 判断 http/https URL 的目标主机是否命中云元数据/SSRF 黑名单。
-func IsCloudMetadataURL(rawURL string) bool {
-	_, _, host, ok := NormalizeOrigin(rawURL)
-	return ok && browserdata.IsCloudMetadataHost(host)
-}
-
-func isBingOfficialHost(host string) bool {
-	switch host {
-	case "bing.com", "www.bing.com", "cn.bing.com", "global.bing.com":
-		return true
-	default:
-		return false
-	}
-}
-
-// 仅接受搜索站点公布的完整后缀，未知后缀默认拒绝。来源 https://www.google.com/supported_domains
-var googleSearchSuffixes = strings.Fields(`
-com ad ae com.af com.ag al am co.ao com.ar as at com.au az ba com.bd be bf bg com.bh bi bj com.bn com.bo com.br bs bt co.bw by
-com.bz ca cd cf cg ch ci co.ck cl cm cn com.co co.cr com.cu cv com.cy cz de dj dk dm com.do dz com.ec ee com.eg es com.et fi
-com.fj fm fr ga ge gg com.gh com.gi gl gm gr com.gt gy com.hk hn hr ht hu co.id ie co.il im co.in iq is it je com.jm jo co.jp
-co.ke com.kh ki kg co.kr com.kw kz la com.lb li lk co.ls lt lu lv com.ly co.ma md me mg mk ml com.mm mn com.mt mu mv mw com.mx
-com.my co.mz com.na com.ng com.ni ne nl no com.np nr nu co.nz com.om com.pa com.pe com.pg com.ph com.pk pl pn com.pr ps pt
-com.py com.qa ro ru rw com.sa com.sb sc se com.sg sh si sk com.sl sn so sm sr st com.sv td tg co.th com.tj tl tm tn to com.tr
-tt com.tw co.tz com.ua co.ug co.uk com.uy co.uz com.vc co.ve co.vi com.vn vu ws rs co.za co.zm co.zw cat
-`)
-
-func isGoogleSearchHost(host string) bool {
-	for len(host) > 0 && len(host) <= 253 {
-		label, suffix, _ := strings.Cut(host, ".")
-		if !browserdata.IsSingleLabelHostname(label) {
-			return false
-		}
-		if label == "google" && slices.Contains(googleSearchSuffixes, suffix) {
-			return true
-		}
-		host = suffix
-	}
-	return false
-}
-
-func isAllowedEngineHost(engineID, configuredOrigin, host string) bool {
-	switch strings.ToLower(strings.TrimSpace(engineID)) {
-	case "bing":
-		return host == "bing.com" || strings.HasSuffix(host, ".bing.com") || strings.HasSuffix(host, ".microsoft.com")
-	case "google":
-		return isGoogleSearchHost(host)
-	case "duckduckgo":
-		return host == "duckduckgo.com" || strings.HasSuffix(host, ".duckduckgo.com")
-	case "baidu":
-		return host == "baidu.com" || strings.HasSuffix(host, ".baidu.com")
-	default:
-		_, _, cfgHost, ok := NormalizeOrigin(configuredOrigin)
-		return ok && strings.TrimPrefix(host, "www.") == strings.TrimPrefix(cfgHost, "www.")
-	}
 }

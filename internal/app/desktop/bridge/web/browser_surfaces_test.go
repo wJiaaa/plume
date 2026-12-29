@@ -18,7 +18,7 @@ func TestBrowserMultiSurfaceSameURLAndIsolation(t *testing.T) {
 	svc := NewService(ServiceOptions{DataDir: dataDir, PageDriver: drv})
 	defer svc.Close()
 
-	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	const (
@@ -125,7 +125,7 @@ func TestBrowserMoveTabToSurfaceDetachesOldHandleAndPreservesSiblings(t *testing
 	svc := NewService(ServiceOptions{DataDir: dataDir, PageDriver: drv})
 	defer svc.Close()
 
-	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	const (
@@ -185,7 +185,7 @@ func TestBrowserVisiblePopoutSurfaceProtectedFromLRUEviction(t *testing.T) {
 	svc := NewService(ServiceOptions{DataDir: dataDir, PageDriver: drv})
 	defer svc.Close()
 
-	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 	mgr := svc.BrowserManager()
 
@@ -225,7 +225,7 @@ func TestBrowserTabsPersistWindowKeyAndRehydrateMultiWindow(t *testing.T) {
 
 	// 1. 两个窗口保存相同 URL 到 tabs.json，重启后必须保留各自 WindowKey 并可分别绑定回不同新 surfaceID。
 	svc1 := NewService(ServiceOptions{DataDir: dataDir, PageDriver: newFakePageDriver()})
-	lease1 := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease1 := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc1.RegisterLease(lease1)
 	mgr1 := svc1.BrowserManager()
 	mgr1.BindSurfaceWindowKey("s-persist", "ext:plume.browser:browser-panel:1", "win-key-A", true, false)
@@ -259,7 +259,7 @@ func TestBrowserTabsPersistWindowKeyAndRehydrateMultiWindow(t *testing.T) {
 
 	// 2. 向后兼容旧版无 windowKey 字段的 tabs.json：加载后由首个主窗通过 adoptUnassigned 无缝收编。
 	legacyDir := t.TempDir()
-	tabsPath := filepath.Join(legacyDir, "plugins-data", BrowserPluginID, "tabs.json")
+	tabsPath := filepath.Join(legacyDir, "plugins-data", webpage.BrowserPluginID, "tabs.json")
 	if err := os.MkdirAll(filepath.Dir(tabsPath), 0o700); err != nil {
 		t.Fatal(err)
 	}

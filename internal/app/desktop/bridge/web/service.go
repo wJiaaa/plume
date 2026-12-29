@@ -19,6 +19,8 @@ import (
 	"plume/internal/app/desktop/bridge/web/chromesync"
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webprev "plume/internal/app/desktop/bridge/web/preview"
+	websearchrunner "plume/internal/app/desktop/bridge/web/search"
+	webstorage "plume/internal/app/desktop/bridge/web/storage"
 )
 
 // ServiceOptions 显式注入桌面宿主与壳层回调，严禁在生产结构体中持有 *state.App。
@@ -122,12 +124,12 @@ type Service struct {
 	ownedDriver     *MyGoDriver
 	previewStore    *webprev.PreviewStore
 	previewHost     *webprev.PreviewHost
-	browserSettings *BrowserSettingsStore
-	browserTabs     *BrowserTabsStore
+	browserSettings *webstorage.BrowserSettingsStore
+	browserTabs     *webstorage.BrowserTabsStore
 	browserMgr      *BrowserManager
 	browserSyncer   *chromesync.ChromeSyncer
 	cleanupIndexErr atomic.Pointer[error]
-	searchRunner    *SearchRunner
+	searchRunner    *websearchrunner.Runner
 }
 
 // NewService 创建桌面 WebView 宿主统一服务实例。
@@ -144,8 +146,8 @@ func NewService(opts ServiceOptions) *Service {
 		lifeCtx:         lifeCtx,
 		lifeCancel:      lifeCancel,
 		previewStore:    webprev.NewPreviewStore(opts.DataDir),
-		browserSettings: NewBrowserSettingsStore(opts.DataDir),
-		browserTabs:     NewBrowserTabsStore(opts.DataDir),
+		browserSettings: webstorage.NewBrowserSettingsStore(opts.DataDir),
+		browserTabs:     webstorage.NewBrowserTabsStore(opts.DataDir),
 	}
 	svc.st.Store(newServiceState())
 	if opts.PageDriver != nil {
@@ -177,7 +179,7 @@ func NewService(opts ServiceOptions) *Service {
 		svc.browserSyncer.SetOnStatus(opts.OnChromeSyncStatus)
 	}
 	svc.initChromeCleanupIndex()
-	svc.searchRunner = NewSearchRunner(svc)
+	svc.searchRunner = websearchrunner.NewRunner(svc.searchRunnerDeps())
 	return svc
 }
 
@@ -188,7 +190,7 @@ func (s *Service) PreviewStore() *webprev.PreviewStore { return s.previewStore }
 func (s *Service) PreviewHost() *webprev.PreviewHost { return s.previewHost }
 
 // BrowserSettings 返回内置浏览器持久化配置存储。
-func (s *Service) BrowserSettings() *BrowserSettingsStore { return s.browserSettings }
+func (s *Service) BrowserSettings() *webstorage.BrowserSettingsStore { return s.browserSettings }
 
 // BrowserManager 返回内置浏览器多会话标签页与审批管理器。
 func (s *Service) BrowserManager() *BrowserManager { return s.browserMgr }
@@ -197,7 +199,7 @@ func (s *Service) BrowserManager() *BrowserManager { return s.browserMgr }
 func (s *Service) ChromeSyncer() *chromesync.ChromeSyncer { return s.browserSyncer }
 
 // SearchRunner 返回 2 槽后台 WebView 搜索与动态页渲染执行器。
-func (s *Service) SearchRunner() *SearchRunner { return s.searchRunner }
+func (s *Service) SearchRunner() *websearchrunner.Runner { return s.searchRunner }
 
 // PageDriver 返回当前生效的页面驱动。
 func (s *Service) PageDriver() PageDriver { return s.driver }

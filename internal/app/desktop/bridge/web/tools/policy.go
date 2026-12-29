@@ -1,4 +1,4 @@
-// policy.go 实现原生浏览器目标分类与规范化（全链路统一使用 deskweb.NormalizeOrigin 剥离默认端口）、
+// policy.go 实现原生浏览器目标分类与规范化（全链路统一使用 webpage.NormalizeOrigin 剥离默认端口）、
 // 截图保存路径工作区边界与敏感目录硬校验（IsSensitiveLocalPath）以及参数归一化辅助函数。
 package tools
 
@@ -29,7 +29,7 @@ type classifiedTarget struct {
 	isMetadata bool
 }
 
-// classifyTarget 校验并分类浏览器打开目标，全链路复用 deskweb.ResolveTarget 与 deskweb.NormalizeOrigin，
+// classifyTarget 校验并分类浏览器打开目标，全链路复用 webpage.ResolveTarget 与 webpage.NormalizeOrigin，
 // 保证 :80/:443 端口与大小写归一化一致，并准确识别云元数据/SSRF 黑名单主机。
 func classifyTarget(raw string, opts webpage.PolicyOptions) (classifiedTarget, error) {
 	resolved, err := webpage.ResolveTarget(raw, opts)
@@ -44,7 +44,7 @@ func classifyTarget(raw string, opts webpage.PolicyOptions) (classifiedTarget, e
 			label:    resolved.DisplayLabel,
 		}, nil
 	}
-	_, origin, host, ok := deskweb.NormalizeOrigin(resolved.URL)
+	_, origin, host, ok := webpage.NormalizeOrigin(resolved.URL)
 	if !ok {
 		return classifiedTarget{}, fmt.Errorf("browser: invalid http/https url %q", raw)
 	}

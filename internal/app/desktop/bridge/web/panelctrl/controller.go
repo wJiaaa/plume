@@ -93,7 +93,7 @@ func (c *Controller) BrowserLease() webpage.Lease {
 	if c != nil {
 		gen = max(uint64(1), c.browserGen.Load())
 	}
-	return webpage.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: gen}
+	return webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: gen}
 }
 
 // PreviewLease 返回当前原生交互网页预览模块有效租约。
@@ -127,7 +127,7 @@ func (c *Controller) SetBrowserEnabled(enabled bool) {
 	}
 	nextGen := c.browserGen.Add(1)
 	if svc != nil {
-		svc.RegisterLease(webpage.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: nextGen})
+		svc.RegisterLease(webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: nextGen})
 	}
 	c.NotifyLocal()
 }
