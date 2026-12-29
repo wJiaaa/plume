@@ -1,4 +1,6 @@
-// panel_heavy_load_budget_test.go 验证右侧面板大负载 120fps 帧耗预算（P95 <= 8.33ms）与静置停钟红线：
+//go:build perf
+
+// panel_heavy_load_budget_test.go 验证右侧面板大负载 120fps 帧耗预算（P95 <= 8.33ms）与静置停钟红线（按需执行 make test-perf）：
 // 覆盖 10,000 节点文件树滚动、大文件 Git Diff 展开滚动、持续 PTY 输出，以及主窗与 155 KiB Markdown 预览副窗双窗并行渲染与静置停钟。
 package shell
 

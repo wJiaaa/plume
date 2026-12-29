@@ -1,7 +1,8 @@
-// builtin_views_perf_bench_test.go 提供 T10（8 个原生内置视图连续交互主线程帧工作耗时与零同步 IPC 校验）
+//go:build perf
+
+// builtin_views_perf_bench_test.go 提供 T10（插件/宿主视图连续交互主线程帧工作耗时与零同步 IPC 校验）
 // 与 T11（3 组 × 20 轮挂载/交互/卸载/热停用/重启内存与资源回收）自动化基准套件。
-// 默认日常 `go test` 未设置 PLUME_PERF_BENCH=1 时自动运行极轻量 1 轮快速 sanity 校验（不调用 t.Skip）；
-// 设置 PLUME_PERF_BENCH=1 时按方案 §7.3 足时跑满全部轮次并将原始 JSON 指标落盘到仓外 PLUME_PERF_OUT。
+// 默认单测通过 //go:build perf 跳过，按需由 make test-perf 或 scripts/e2e/perf_memory_bench.py（-tags=perf）触发。
 package shell
 
 import (
@@ -820,19 +821,6 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	})
 	h.settle()
 	return h, pluginRT
-}
-
-func drainHarnessUpdates(h *harness) {
-	for {
-		select {
-		case fn := <-h.updates:
-			if fn != nil {
-				fn()
-			}
-		default:
-			return
-		}
-	}
 }
 
 // TestBuiltinViewsPerfT10 执行 T10 全部 8 个原生视图与桌面主链路的帧工作耗时与零同步 IPC 基准测试。

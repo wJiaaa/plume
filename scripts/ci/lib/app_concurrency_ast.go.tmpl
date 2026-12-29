@@ -1932,6 +1932,26 @@ func (c *checker) collectTrustedFuncParams() {
 		if len(fmap) == 0 {
 			continue
 		}
+		// 仅存在 func(func()) 形参候选的包与调用名才需要解析调用点，避免对无关 UI 链式调用做冗余分析。
+		candidateNames := map[string]bool{}
+		for key, fi := range fmap {
+			if fi == nil || fi.decl == nil || fi.decl.Type == nil || fi.decl.Type.Params == nil {
+				continue
+			}
+			for _, pt := range flattenParamTypes(fi.decl.Type.Params) {
+				if isDispatchFnType(pt) {
+					name := key
+					if _, after, ok := strings.Cut(key, "."); ok {
+						name = after
+					}
+					candidateNames[name] = true
+					break
+				}
+			}
+		}
+		if len(candidateNames) == 0 {
+			continue
+		}
 		for _, pf := range files {
 			for _, decl := range pf.file.Decls {
 				fd, ok := decl.(*ast.FuncDecl)
@@ -1944,6 +1964,18 @@ func (c *checker) collectTrustedFuncParams() {
 				ast.Inspect(fd.Body, func(n ast.Node) bool {
 					call, ok := n.(*ast.CallExpr)
 					if !ok {
+						return true
+					}
+					var callName string
+					switch fn := stripParens(call.Fun).(type) {
+					case *ast.Ident:
+						callName = fn.Name
+					case *ast.SelectorExpr:
+						callName = fn.Sel.Name
+					default:
+						return true
+					}
+					if !candidateNames[callName] {
 						return true
 					}
 					target := c.resolvePkgFuncCall(pf, sc, call)
@@ -5549,6 +5581,8 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 				return kindReactiveHandle, ""
 			}
 		}
+		var selBaseStruct string
+		var selChecked bool
 		if sel, ok := callFun.(*ast.SelectorExpr); ok {
 			if pkgIdent, ok := stripParens(sel.X).(*ast.Ident); ok {
 				impPath := pf.resolvePkgPath(pkgIdent.Name)
@@ -5572,7 +5606,10 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 			if sel.Sel.Name == "Prefs" && len(x.Args) == 0 {
 				return kindPrefStore, ""
 			}
+			// 仅对 sel.X 求值一次并复用 baseStruct，避免链式方法调用出现 O(3^N) 重复递归。
 			baseKind, baseStruct := c.evalExprKind(pf, sc, sel.X)
+			selBaseStruct = baseStruct
+			selChecked = true
 			if baseKind == kindApp {
 				switch sel.Sel.Name {
 				case "CurrentView":
@@ -5601,22 +5638,30 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 			}
 		}
 		// 推导同包或 internal/app 跨包单返回值函数与跨包接收者方法（如 newView(a, h)、a.SettingsSignals()、p.ThemeSig()）的返回类型与结构体名。
-		fi := c.resolvePkgFuncCall(pf, sc, x)
-		if fi == nil {
-			if sel, ok := callFun.(*ast.SelectorExpr); ok {
+		var fi *funcInfo
+		if sel, ok := callFun.(*ast.SelectorExpr); ok {
+			if selBaseStruct != "" && stripParens(x.Fun) == sel {
+				fi = c.lookupSamePkgStructMethod(pf.pkgDir, selBaseStruct, sel.Sel.Name)
+			}
+			if fi == nil {
 				if pkgIdent, ok := stripParens(sel.X).(*ast.Ident); ok {
 					impPath := pf.resolvePkgPath(pkgIdent.Name)
 					if targetDir, ok := internalAppPkgDir(impPath); ok {
 						fi = c.pkgFuncs[targetDir][sel.Sel.Name]
 					}
 				}
-				if fi == nil {
-					_, baseStruct := c.evalExprKind(pf, sc, sel.X)
-					if baseStruct != "" {
-						fi = c.lookupStructMethod(pf.pkgDir, baseStruct, sel.Sel.Name)
-					}
+			}
+			if fi == nil {
+				baseStruct := selBaseStruct
+				if !selChecked {
+					_, baseStruct = c.evalExprKind(pf, sc, sel.X)
+				}
+				if baseStruct != "" {
+					fi = c.lookupStructMethod(pf.pkgDir, baseStruct, sel.Sel.Name)
 				}
 			}
+		} else {
+			fi = c.resolvePkgFuncCall(pf, sc, x)
 		}
 		if fi != nil && fi.decl != nil && fi.decl.Type != nil && fi.decl.Type.Results != nil &&
 			len(fi.decl.Type.Results.List) == 1 && len(fi.decl.Type.Results.List[0].Names) <= 1 {

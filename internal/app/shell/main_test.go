@@ -79,6 +79,19 @@ func (h *harness) now() time.Time {
 	return time.Unix(1_000_000, 0)
 }
 
+func drainHarnessUpdates(h *harness) {
+	for {
+		select {
+		case fn := <-h.updates:
+			if fn != nil {
+				fn()
+			}
+		default:
+			return
+		}
+	}
+}
+
 func (h *harness) syncLayoutSignals() {
 	if h == nil || h.app == nil {
 		return

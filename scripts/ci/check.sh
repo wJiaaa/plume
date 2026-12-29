@@ -5,8 +5,9 @@
 #   2. 本地默认走本机独占排队槽（run_with_slot.py --mode exclusive，可设 PLUME_NO_LOCK=1 跳过），
 #      并限制阶段 1/阶段 2 并发槽与 Windows 交叉编译顺延至阶段 2b，避免多会话叠加把本机打满；
 #   3. 本地未改 scripts/ci/ 时跳过未改动门禁自测（--self-test），CI 与 PLUME_CHECK_FULL=1 仍全量必跑；
-#   4. Windows 测试目标交叉编译采用一次性并行 go build + go test -exec=true；
-#   5. CI 环境（CI 非空）或 PLUME_CHECK_FULL=1 强制无缓存并必跑全部自测与 check-plugin-sdk.sh，确保 CI 门禁零削弱。
+#   4. Windows 交叉编译在本地默认校验全仓生产包 + pkg 与含 _windows 源码的平台包测试目标，
+#      CI 与 PLUME_CHECK_FULL=1 执行双模块全仓测试目标交叉编译；
+#   5. CI 环境（CI 非空）或 PLUME_CHECK_FULL=1 强制无缓存并必跑全部自测、check-plugin-sdk.sh 与阶段 2c 120fps 壁钟门禁，确保 CI 门禁零削弱。
 
 set -euo pipefail
 
@@ -362,11 +363,24 @@ run_non_shell_tests() {
 }
 
 run_windows_cross() {
-	# 同时执行 go build ./... 与 go test -exec=true ./...，覆盖全部生产包（含无测试包）与全部测试目标编译。
+	# 生产代码始终全量校验双模块 Windows 交叉编译；
+	# CI / PLUME_CHECK_FULL=1 同时校验全部 235 包测试目标，本地常规 make check 仅校验 pkg 与含 _windows 源码的平台包测试目标，避免给海量 UI 测试编 .test.exe。
 	(cd pkg && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./... && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -p "$TEST_P" -exec="$TRUE_BIN" ./...)
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -p "$TEST_P" ./...
-	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -p "$TEST_P" -exec="$TRUE_BIN" ./...
-	echo "OK  Windows 双模块全包生产与测试目标交叉编译通过"
+	if [ -n "${CI:-}" ] || [ "${PLUME_CHECK_FULL:-0}" = "1" ]; then
+		GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -p "$TEST_P" -exec="$TRUE_BIN" ./...
+		echo "OK  Windows 双模块全包生产与测试目标交叉编译通过"
+	else
+		local win_test_pkgs=()
+		while IFS= read -r dir; do
+			[ -z "$dir" ] && continue
+			win_test_pkgs+=("./$dir")
+		done < <(find internal -name '*_windows*.go' -exec dirname {} \; | sort -u)
+		if [ "${#win_test_pkgs[@]}" -gt 0 ]; then
+			GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -p "$TEST_P" -exec="$TRUE_BIN" "${win_test_pkgs[@]}"
+		fi
+		echo "OK  Windows 双模块全包生产 + pkg + ${#win_test_pkgs[@]} 个平台包测试目标交叉编译通过（全仓测试交叉编译由 CI 与 make check-full 兜底）"
+	fi
 }
 
 p2_pids=()
@@ -424,23 +438,27 @@ if [ "$PARALLEL_WIN" -eq 0 ]; then
 	run_windows_cross
 fi
 
-echo "==> [阶段 2c] 零并发独占执行 wall-clock 性能与 120fps 帧预算回归测试（PLUME_PERF_STRICT=1）"
-session_perf_log="$TMP_DIR/p2c-session-perf.log"
-if ! PLUME_PERF_STRICT=1 CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -count=1 -p 1 -run "$PERF_SESSION_RE" ./internal/core/session >"$session_perf_log" 2>&1; then
-	cat "$session_perf_log" >&2
-	maybe_trim_go_cache
-	exit 1
-fi
-if grep -q "no tests to run" "$session_perf_log"; then
-	echo "FAIL: 阶段 2c 未匹配到任何 session 性能测试（请核对 PERF_SESSION_RE）" >&2
-	cat "$session_perf_log" >&2
-	maybe_trim_go_cache
-	exit 1
-fi
-cat "$session_perf_log"
-if ! PLUME_PERF_STRICT=1 python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell --shards 1 --compile-p "$TEST_P" --run "$PERF_SHELL_RE" --expect-count 4; then
-	maybe_trim_go_cache
-	exit 1
+if [ -n "${CI:-}" ] || [ "${PLUME_CHECK_FULL:-0}" = "1" ]; then
+	echo "==> [阶段 2c] 零并发独占执行 wall-clock 性能与 120fps 帧预算回归测试（PLUME_PERF_STRICT=1）"
+	session_perf_log="$TMP_DIR/p2c-session-perf.log"
+	if ! PLUME_PERF_STRICT=1 CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -count=1 -p 1 -run "$PERF_SESSION_RE" ./internal/core/session >"$session_perf_log" 2>&1; then
+		cat "$session_perf_log" >&2
+		maybe_trim_go_cache
+		exit 1
+	fi
+	if grep -q "no tests to run" "$session_perf_log"; then
+		echo "FAIL: 阶段 2c 未匹配到任何 session 性能测试（请核对 PERF_SESSION_RE）" >&2
+		cat "$session_perf_log" >&2
+		maybe_trim_go_cache
+		exit 1
+	fi
+	cat "$session_perf_log"
+	if ! PLUME_PERF_STRICT=1 python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell --shards 1 --compile-p "$TEST_P" --run "$PERF_SHELL_RE" --expect-count 4; then
+		maybe_trim_go_cache
+		exit 1
+	fi
+else
+	echo "SKIP 阶段 2c 独占壁钟/120fps 性能测试（本地默认跳过；按需可用 make test-perf，CI 与 make check-full 仍强制必跑）"
 fi
 
 maybe_trim_go_cache

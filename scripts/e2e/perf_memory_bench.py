@@ -1493,6 +1493,7 @@ def _run_go_test_phase(
     log_path: Path,
     timeout_sec: int,
     label: str,
+    build_tags: str = "",
 ) -> tuple[Optional[str], str]:
     """在独立干净的 `go test` 子进程中执行单个基准阶段（T10 或 T11），确保跨阶段零堆/全局缓存污染。"""
     cmd = [
@@ -1502,10 +1503,14 @@ def _run_go_test_phase(
         "-v",
         "-count=1",
         f"-timeout={timeout_sec}s",
+    ]
+    if build_tags:
+        cmd.append(f"-tags={build_tags}")
+    cmd.extend([
         "-run",
         test_regex,
         "./internal/app/shell",
-    ]
+    ])
     try:
         proc = subprocess.run(
             cmd,
@@ -1575,6 +1580,7 @@ def run_head_go_bench(
             raw_dir / "head_t10_go_test.log",
             timeout_sec,
             "HEAD/T10",
+            build_tags="perf",
         )
         combined_logs.append("=== PHASE: HEAD/T10 ===\n" + phase_log)
         if phase_err:
@@ -1589,6 +1595,7 @@ def run_head_go_bench(
             raw_dir / "head_t11_go_test.log",
             timeout_sec,
             "HEAD/T11",
+            build_tags="perf",
         )
         combined_logs.append("=== PHASE: HEAD/T11 ===\n" + phase_log)
         if phase_err:
