@@ -438,6 +438,9 @@ func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq
 
 // CmdKEntries 返回外部插件静态声明的可执行槽位 Cmd+K 入口，点击统一经 ui.rpc "slot.invoke" 路由而非伪造 Revision。
 func (a *ExternalUIAdapter) CmdKEntries(sessionID string) (out []stateplugins.PluginCmdKEntry) {
+	if a == nil {
+		return nil
+	}
 	kinds := []pluginapi.UISlotKind{pluginapi.UISlotComposerItem, pluginapi.UISlotSessionToolbar}
 	if strings.TrimSpace(sessionID) != "" {
 		kinds = append(kinds, pluginapi.UISlotSessionMenuItem)

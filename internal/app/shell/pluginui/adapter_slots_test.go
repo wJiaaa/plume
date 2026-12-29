@@ -1372,3 +1372,10 @@ func TestBuildPluginSettingsBodyRemountsAfterInstanceRestart(t *testing.T) {
 		t.Fatalf("unexpected StaticEffects: %v", got)
 	}
 }
+
+func TestExternalUIAdapterCmdKEntriesNilReceiver(t *testing.T) {
+	var adapter *ExternalUIAdapter
+	if got := adapter.CmdKEntries("s1"); got != nil {
+		t.Fatalf("expected nil entries for nil ExternalUIAdapter receiver, got %+v", got)
+	}
+}

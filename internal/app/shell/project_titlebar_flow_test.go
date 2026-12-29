@@ -56,15 +56,15 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	now := time.Now().UnixMilli()
 	projGrid := project.Project{
 		ID:      "proj-grid",
-		Name:    "grid-production-platform",
-		Path:    "/Users/kittors/Developer/boundless/国网/grid-production-platform",
-		Folders: []string{"/Users/kittors/Developer/boundless/国网/grid-production-platform"},
+		Name:    "acme-platform",
+		Path:    "/workspace/acme-platform",
+		Folders: []string{"/workspace/acme-platform"},
 	}
 	projPlume := project.Project{
 		ID:      "proj-plume",
-		Name:    "plume",
-		Path:    "/Users/kittors/Developer/opensource/plume",
-		Folders: []string{"/Users/kittors/Developer/opensource/plume"},
+		Name:    "demo-app",
+		Path:    "/workspace/demo-app",
+		Folders: []string{"/workspace/demo-app"},
 	}
 	h.app.Projects = []project.Project{projGrid, projPlume}
 	sessPlume := seedTestSession(t, h, "SSH主机侧边栏插件化改造", []llm.Message{
@@ -88,7 +88,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 		t.Fatal("初始无项目空白欢迎页顶栏不应显示标题")
 	}
 
-	// 2. 悬停侧栏项目 grid-production-platform 并点击「新建会话」按钮：顶栏应立即呈现「grid-production-platform / 新对话」。
+	// 2. 悬停侧栏项目 acme-platform 并点击「新建会话」按钮：顶栏应立即呈现「acme-platform / 新对话」。
 	projRow, ok := h.tester.Find(m.SidebarProjectLabel(projGrid.Name))
 	if !ok {
 		t.Fatalf("找不到侧栏项目行 %q，texts=%q", projGrid.Name, h.tester.Texts())
@@ -162,10 +162,10 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	h.tester.ClickAt(ui.Point{X: plumeItem.X + plumeItem.W/2, Y: plumeItem.Y + plumeItem.H/2})
 	h.settle()
 	if h.app.Workspace.ProjectPickerOpen || h.app.Prefs.SelectedProjectID() != projPlume.ID {
-		t.Fatalf("选择 plume 后应关闭选择器并切换项目：open=%v selected=%q", h.app.Workspace.ProjectPickerOpen, h.app.Prefs.SelectedProjectID())
+		t.Fatalf("选择 demo-app 后应关闭选择器并切换项目：open=%v selected=%q", h.app.Workspace.ProjectPickerOpen, h.app.Prefs.SelectedProjectID())
 	}
 	if _, ok := findTopBarText(h, m.WorkspaceProjectLabel(projPlume.Name)); !ok {
-		t.Fatalf("切换项目后顶栏应立即更新为 plume，texts=%q", h.tester.Texts())
+		t.Fatalf("切换项目后顶栏应立即更新为 demo-app，texts=%q", h.tester.Texts())
 	}
 
 	// 3b. 再次点开顶栏项目名并点击「不在项目中工作」：应退出项目并回归无项目欢迎页。
@@ -181,11 +181,11 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 		t.Fatalf("选择不在项目中工作后应回到无项目空白欢迎页：selected=%q hasTitle=%v", h.app.Prefs.SelectedProjectID(), h.app.sessions.HasActiveChatTitle())
 	}
 
-	// 4. 先重新选中 plume 新建会话，再点击侧栏顶部「+ 新对话」按钮：应清空项目选中态并回归无项目欢迎页。
+	// 4. 先重新选中 demo-app 新建会话，再点击侧栏顶部「+ 新对话」按钮：应清空项目选中态并回归无项目欢迎页。
 	h.app.Prefs.SetSelectedProjectID(projPlume.ID)
 	h.settle()
 	if !h.app.sessions.HasActiveChatTitle() {
-		t.Fatal("选中 plume 项目后顶栏应显示项目面包屑")
+		t.Fatal("选中 demo-app 项目后顶栏应显示项目面包屑")
 	}
 	if err := h.tester.Click(m.MenuNewChat()); err != nil {
 		t.Fatalf("点击侧栏顶部新对话按钮失败: %v", err)
@@ -195,7 +195,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 		t.Fatalf("点击侧栏顶部「+ 新对话」应回到无项目空白欢迎页：selected=%q hasTitle=%v", h.app.Prefs.SelectedProjectID(), h.app.sessions.HasActiveChatTitle())
 	}
 
-	// 5. 打开项目已有对话：顶栏应呈现「plume / SSH主机侧边栏插件化改造」与右侧「⋯」按钮。
+	// 5. 打开项目已有对话：顶栏应呈现「demo-app / SSH主机侧边栏插件化改造」与右侧「⋯」按钮。
 	h.app.sessions.OpenSession(sessPlume.ID)
 	h.settle()
 	pRect, okP := findTopBarText(h, projPlume.Name)

@@ -247,19 +247,19 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 		t.Fatalf("期望切换到自有独立页，实际=%q", activeRail)
 	}
 
-	// 3. ClosePanel 跨插件与跨 tabId 严格隔离。
+	// 3. ClosePanel 跨插件与跨 tabId 严格隔离，越权请求必须返回错误。
 	if _, err := h.Handle(context.Background(), "ext.evil", uischema.HostAction{
 		Kind:   uischema.HostActionClosePanel,
 		Target: "ext:plume.browser:browser-panel",
-	}); err != nil {
-		t.Fatalf("ClosePanel 返回意外错误: %v", err)
+	}); err == nil {
+		t.Fatal("跨插件 ClosePanel 必须返回错误")
 	}
 	if _, err := h.Handle(context.Background(), "ext.evil", uischema.HostAction{
 		Kind:    uischema.HostActionClosePanel,
 		Target:  "evil-panel",
 		Payload: map[string]any{"tabId": 10},
-	}); err != nil {
-		t.Fatalf("ClosePanel 越权 tabId 返回意外错误: %v", err)
+	}); err == nil {
+		t.Fatal("ClosePanel 越权 tabId 必须返回错误")
 	}
 	if len(closedTabs) != 0 || len(forceClosedTabs) != 0 {
 		t.Fatalf("跨插件关闭或越权 tabId 不得关闭任何标签: closed=%v force=%v", closedTabs, forceClosedTabs)
@@ -582,5 +582,174 @@ func TestHostPublishGenerationFenceAndWebForward(t *testing.T) {
 	}
 	if nativeCalls != 2 || externalCalls != 2 {
 		t.Fatalf("expected forceExternal to skip native browser, got native=%d external=%d", nativeCalls, externalCalls)
+	}
+}
+
+func TestHostMetadataActionsRequirePluginUIMgr(t *testing.T) {
+	app, rt, _ := newTestAppWithSerialUI(t, "")
+	h := New(Deps{App: app, RT: rt})
+	defer h.Close()
+
+	for _, act := range []uischema.HostAction{
+		{Kind: uischema.HostActionSetBadge, Target: "ext:ext.demo:panel", Payload: map[string]any{"count": 3}},
+		{Kind: uischema.HostActionSetTitle, Target: "ext:ext.demo:panel", Payload: map[string]any{"title": "demo"}},
+		{Kind: uischema.HostActionSetUnread, Target: "ext:ext.demo:panel", Payload: map[string]any{"unread": true}},
+	} {
+		raw, err := h.Handle(context.Background(), "ext.demo", act)
+		if err == nil || len(raw) != 0 {
+			t.Fatalf("%s 在 PluginUIMgr 为空时必须返回错误且无载荷: raw=%s err=%v", act.Kind, string(raw), err)
+		}
+	}
+}
+
+func TestHostClosePanelErrorPaths(t *testing.T) {
+	var nilHost *Host
+	if err := nilHost.ClosePanel("ext.demo", "panel", nil); err == nil {
+		t.Fatal("nil Host 调用 ClosePanel 必须返回错误")
+	}
+
+	app, rt, _ := newTestAppWithSerialUI(t, "")
+	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	t.Cleanup(mgr.Close)
+	extUI := newTestExtUI(t, mgr, []pluginui.ExternalSlotEntry{
+		{
+			PluginID: "ext.owner", Origin: "local", DisplayName: "Owner", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "owner-panel", Title: "Owner"},
+		},
+		{
+			PluginID: "ext.other", Origin: "local", DisplayName: "Other", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "other-panel", Title: "Other"},
+		},
+	})
+	baseDeps := Deps{
+		App:         app,
+		RT:          rt,
+		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
+	}
+	tabs := map[int]statewf.PanelTabRef{
+		1: {ID: 1, Kind: "ext:ext.owner:owner-panel"},
+		2: {ID: 2, Kind: "ext:ext.other:other-panel"},
+	}
+
+	cases := []struct {
+		name     string
+		deps     func(Deps) Deps
+		pluginID string
+		target   string
+		payload  map[string]any
+	}{
+		{
+			name:     "unregistered target",
+			deps:     func(d Deps) Deps { return d },
+			pluginID: "ext.owner",
+			target:   "missing-panel",
+		},
+		{
+			name:     "cross-plugin target",
+			deps:     func(d Deps) Deps { return d },
+			pluginID: "ext.owner",
+			target:   "ext:ext.other:other-panel",
+		},
+		{
+			name:     "missing TabByID",
+			deps:     func(d Deps) Deps { return d },
+			pluginID: "ext.owner",
+			target:   "owner-panel",
+			payload:  map[string]any{"tabId": 1},
+		},
+		{
+			name: "tabId owned by another plugin",
+			deps: func(d Deps) Deps {
+				d.TabByID = func(id int) (statewf.PanelTabRef, bool) { ref, ok := tabs[id]; return ref, ok }
+				d.ClosePanelTab = func(int) { t.Fatal("不得关闭其他插件的标签") }
+				return d
+			},
+			pluginID: "ext.owner",
+			target:   "owner-panel",
+			payload:  map[string]any{"tabId": 2},
+		},
+		{
+			name:     "missing MainTabIDsByKind",
+			deps:     func(d Deps) Deps { return d },
+			pluginID: "ext.owner",
+			target:   "owner-panel",
+		},
+		{
+			name: "missing ClosePanelTab",
+			deps: func(d Deps) Deps {
+				d.MainTabIDsByKind = func(state.PanelTabKind) []int { return []int{1} }
+				return d
+			},
+			pluginID: "ext.owner",
+			target:   "owner-panel",
+		},
+		{
+			name: "missing ForceClosePanelTab",
+			deps: func(d Deps) Deps {
+				d.MainTabIDsByKind = func(state.PanelTabKind) []int { return []int{1} }
+				return d
+			},
+			pluginID: "ext.owner",
+			target:   "owner-panel",
+			payload:  map[string]any{"force": true},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(tc.deps(baseDeps))
+			defer h.Close()
+			if err := h.ClosePanel(tc.pluginID, tc.target, tc.payload); err == nil {
+				t.Fatalf("%s: 期望 ClosePanel 返回错误", tc.name)
+			}
+		})
+	}
+}
+
+func TestHostDraftInSessionRequiresAppAndDraftTarget(t *testing.T) {
+	app, rt, _ := newTestAppWithSerialUI(t, "")
+
+	var openCalls int
+	hNoApp := New(Deps{
+		RT: rt,
+		OpenSession: func(string) {
+			openCalls++
+		},
+		ApplyComposerDraft: func(state.DraftTarget, string, bool, []string) {
+			t.Fatal("App 为空时不得调用 ApplyComposerDraft")
+		},
+	})
+	defer hNoApp.Close()
+	if _, err := hNoApp.Handle(context.Background(), "ext.demo", uischema.HostAction{
+		Kind:         uischema.HostActionDraftInSession,
+		Target:       "sess-1",
+		Payload:      map[string]any{"text": "draft", "openSession": true},
+		GestureToken: "g-no-app",
+	}); err == nil {
+		t.Fatal("App 为空时 DraftInSession 必须返回错误")
+	}
+	if openCalls != 0 {
+		t.Fatalf("App 为空时不得触发 OpenSession，实际=%d", openCalls)
+	}
+
+	hNoDraft := New(Deps{
+		App: app,
+		RT:  rt,
+		OpenSession: func(string) {
+			openCalls++
+		},
+	})
+	defer hNoDraft.Close()
+	if _, err := hNoDraft.Handle(context.Background(), "ext.demo", uischema.HostAction{
+		Kind:         uischema.HostActionDraftInSession,
+		Target:       "sess-1",
+		Payload:      map[string]any{"text": "draft", "openSession": true},
+		GestureToken: "g-no-draft",
+	}); err == nil {
+		t.Fatal("ApplyComposerDraft 为空时 DraftInSession 必须返回错误")
+	}
+	if openCalls != 0 {
+		t.Fatalf("ApplyComposerDraft 为空时不得触发 OpenSession，实际=%d", openCalls)
 	}
 }

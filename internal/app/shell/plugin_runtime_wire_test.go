@@ -1102,8 +1102,12 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	if len(h.app.panelCtrl.MainTabIDsByKind(sideChatKind)) != 1 {
 		t.Fatal("应先打开侧聊面板用于关闭隔离测试")
 	}
-	h.app.actions.ClosePanel("ext.evil", string(sideChatKind), nil)
-	h.app.actions.ClosePanel("ext.evil", "", nil)
+	if err := h.app.actions.ClosePanel("ext.evil", string(sideChatKind), nil); err == nil {
+		t.Fatal("跨插件 ClosePanel 关闭其他插件面板必须返回错误")
+	}
+	if err := h.app.actions.ClosePanel("ext.evil", "", nil); err == nil {
+		t.Fatal("空目标 ClosePanel 必须返回错误")
+	}
 	if len(h.app.panelCtrl.MainTabIDsByKind(sideChatKind)) != 1 {
 		t.Fatal("其他插件不得经 ClosePanel 关闭其他插件的面板标签")
 	}

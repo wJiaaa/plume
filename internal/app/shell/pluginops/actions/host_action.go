@@ -63,27 +63,30 @@ func (h *Host) Handle(ctx context.Context, pluginID string, act uischema.HostAct
 
 	target := strings.TrimSpace(act.Target)
 	// 元数据更新内部由 pluginUIMgr 互斥锁加异步派发保护，直接执行避免同步 UI RPC（如 panel.beforeClose）期间互等死锁。
-	switch act.Kind {
-	case uischema.HostActionSetBadge:
-		cnt := ParseHostBadgeCount(act.Payload)
-		if mgr := h.pluginUIMgr(); mgr != nil {
-			mgr.SetSlotBadge(pluginID, target, cnt)
-		}
-		return MarshalHostActionJSON(map[string]any{"ok": true, "kind": string(act.Kind), "target": target, "count": cnt})
-	case uischema.HostActionSetTitle:
-		title := pstr("title", "text", "label")
-		if mgr := h.pluginUIMgr(); mgr != nil {
-			mgr.SetSlotTitle(pluginID, target, title)
-		}
-		return MarshalHostActionJSON(map[string]any{"ok": true, "kind": string(act.Kind), "target": target, "title": title})
-	case uischema.HostActionSetUnread:
-		unread := ParseHostBool(act.Payload, "unread", "value")
-		if mgr := h.pluginUIMgr(); mgr != nil {
-			mgr.SetSlotUnread(pluginID, target, unread)
-		}
-		return MarshalHostActionJSON(map[string]any{"ok": true, "kind": string(act.Kind), "target": target, "unread": unread})
-	case uischema.HostActionResize:
+	if act.Kind == uischema.HostActionResize {
 		return MarshalHostActionJSON(map[string]any{"ok": true, "kind": string(act.Kind)})
+	}
+	if act.Kind == uischema.HostActionSetBadge || act.Kind == uischema.HostActionSetTitle || act.Kind == uischema.HostActionSetUnread {
+		mgr := h.pluginUIMgr()
+		if mgr == nil {
+			return nil, errors.New("plugin ui manager unavailable")
+		}
+		res := map[string]any{"ok": true, "kind": string(act.Kind), "target": target}
+		switch act.Kind {
+		case uischema.HostActionSetBadge:
+			cnt := ParseHostBadgeCount(act.Payload)
+			mgr.SetSlotBadge(pluginID, target, cnt)
+			res["count"] = cnt
+		case uischema.HostActionSetTitle:
+			title := pstr("title", "text", "label")
+			mgr.SetSlotTitle(pluginID, target, title)
+			res["title"] = title
+		case uischema.HostActionSetUnread:
+			unread := ParseHostBool(act.Payload, "unread", "value")
+			mgr.SetSlotUnread(pluginID, target, unread)
+			res["unread"] = unread
+		}
+		return MarshalHostActionJSON(res)
 	}
 
 	res := map[string]any{"ok": true}
@@ -181,8 +184,7 @@ func (h *Host) handleActionOnUI(
 	case uischema.HostActionOpenPanel:
 		return h.handleOpenPanelOnUI(pluginID, cmp.Or(target, pstr("panel", "kind")), act.Payload, pstr, res)
 	case uischema.HostActionClosePanel:
-		h.ClosePanel(pluginID, cmp.Or(target, pstr("panel", "kind")), act.Payload)
-		return nil
+		return h.ClosePanel(pluginID, cmp.Or(target, pstr("panel", "kind")), act.Payload)
 	case uischema.HostActionOpenModal:
 		modalSlot := cmp.Or(target, pstr("slotId", "modal"))
 		// target 为模态槽位 ID，不可回落为会话 ID；真实归属会话仅取载荷中的 sessionId。
@@ -346,39 +348,51 @@ func (h *Host) ResolvePanelKind(pluginID, target string) state.PanelTabKind {
 }
 
 // ClosePanel 关闭归属当前 pluginID 的面板标签页；若 payload 指定精确 tabId/surfaceId，
-// 先核对标签实际类型归属当前插件，防止误关闭兄弟标签或跨插件越权关闭。须在 UI 主线程调用。
-func (h *Host) ClosePanel(pluginID, target string, payload map[string]any) {
+// 先核对标签实际类型归属当前插件，防止误关闭兄弟标签或跨插件越权关闭。
+// 宿主或依赖回调缺失、目标未注册、标签不存在或归属不匹配时返回明确错误。须在 UI 主线程调用。
+func (h *Host) ClosePanel(pluginID, target string, payload map[string]any) error {
+	if h == nil {
+		return errors.New("host unavailable")
+	}
 	kind := h.ResolvePanelKind(pluginID, target)
 	if kind == "" {
-		return
+		return fmt.Errorf("panel target %q not registered for plugin %q", target, pluginID)
 	}
 	force := ParseHostBool(payload, "force")
-	closeTab := func(id int) {
+	closeTab := func(id int) error {
 		if force {
-			if h.deps.ForceClosePanelTab != nil {
-				h.deps.ForceClosePanelTab(id)
+			if h.deps.ForceClosePanelTab == nil {
+				return errors.New("force panel close unavailable")
 			}
-			return
+			h.deps.ForceClosePanelTab(id)
+			return nil
 		}
-		if h.deps.ClosePanelTab != nil {
-			h.deps.ClosePanelTab(id)
+		if h.deps.ClosePanelTab == nil {
+			return errors.New("panel close unavailable")
 		}
+		h.deps.ClosePanelTab(id)
+		return nil
 	}
 	surfID, _ := payload["surfaceId"].(string)
 	if wantID := parseHostPanelTabID(string(kind), strings.TrimSpace(surfID), payload); wantID > 0 {
-		if h.deps.TabByID != nil {
-			if ref, ok := h.deps.TabByID(wantID); ok && ref.Kind == string(kind) {
-				closeTab(wantID)
-			}
+		if h.deps.TabByID == nil {
+			return errors.New("panel tab lookup unavailable")
 		}
-		return
+		ref, ok := h.deps.TabByID(wantID)
+		if !ok || ref.Kind != string(kind) {
+			return fmt.Errorf("panel tab %d not owned by %q", wantID, kind)
+		}
+		return closeTab(wantID)
 	}
 	if h.deps.MainTabIDsByKind == nil {
-		return
+		return errors.New("panel tab lookup unavailable")
 	}
 	for _, id := range h.deps.MainTabIDsByKind(kind) {
-		closeTab(id)
+		if err := closeTab(id); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (h *Host) handleDraftInSessionOnUI(pluginID, sid, text string, act uischema.HostAction) (string, error) {
@@ -386,17 +400,21 @@ func (h *Host) handleDraftInSessionOnUI(pluginID, sid, text string, act uischema
 	if err := h.requireAttachMediaCapability(pluginID, rawRefs); err != nil {
 		return "", err
 	}
+	if h.deps.App == nil {
+		return "", errors.New("host app unavailable")
+	}
+	if h.deps.ApplyComposerDraft == nil {
+		return "", errors.New("composer draft target unavailable")
+	}
 	explicitSID := strings.TrimSpace(sid)
 	targetSID := cmp.Or(explicitSID, h.activeSessionIDOnUI())
 	if ParseHostBool(act.Payload, "openSession") {
 		if explicitSID != "" {
-			if h.deps.App != nil {
-				resolved, ok := sessionops.ResolveMainStageSessionID(h.deps.App, explicitSID)
-				if !ok {
-					return "", fmt.Errorf("session %q is hidden and cannot be opened on main stage: %w", explicitSID, os.ErrNotExist)
-				}
-				targetSID = resolved
+			resolved, ok := sessionops.ResolveMainStageSessionID(h.deps.App, explicitSID)
+			if !ok {
+				return "", fmt.Errorf("session %q is hidden and cannot be opened on main stage: %w", explicitSID, os.ErrNotExist)
 			}
+			targetSID = resolved
 			if !h.hasKnownSessionOnUI(targetSID) {
 				return "", fmt.Errorf("session %q not found: %w", targetSID, os.ErrNotExist)
 			}
@@ -407,9 +425,7 @@ func (h *Host) handleDraftInSessionOnUI(pluginID, sid, text string, act uischema
 		}
 	}
 	attachPaths := ResolveAuthorizedAttachMediaPaths(h.workCtx(), h.mediaStoreOnUI(), targetSID, rawRefs)
-	if h.deps.ApplyComposerDraft != nil {
-		h.deps.ApplyComposerDraft(h.deps.App.DraftTarget(targetSID), text, act.Payload["append"] == true, attachPaths)
-	}
+	h.deps.ApplyComposerDraft(h.deps.App.DraftTarget(targetSID), text, act.Payload["append"] == true, attachPaths)
 	if win := h.mainWindow(); act.Payload["focusWindow"] == true && win != nil {
 		win.Show()
 		win.Focus()
