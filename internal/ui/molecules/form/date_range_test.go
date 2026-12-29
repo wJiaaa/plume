@@ -34,11 +34,11 @@ func TestParseDateRangeAndPickerPresets(t *testing.T) {
 					Key:        "dr-test",
 					Start:      startVal,
 					End:        endVal,
-					StartLabel: "开始日期",
-					EndLabel:   "结束日期",
+					StartLabel: func() string { return "开始日期" },
+					EndLabel:   func() string { return "结束日期" },
 					ErrorText:  func() string { return "区间非法示例" },
 					OnChange:   func() { onChangeCount++ },
-					Presets:    []DateRangePreset{{Key: "7d", Label: "近 7 天", Days: 7}},
+					Presets:    []DateRangePreset{{Key: "7d", Label: func() string { return "近 7 天" }, Days: 7}},
 				})
 			})
 		}, 420, 200, ui.TesterOptions{Now: fixedNow})
@@ -80,8 +80,8 @@ func TestDateRangePickerCalendarSelectionAndEscape(t *testing.T) {
 				Key:        "dr-cal",
 				Start:      startVal,
 				End:        endVal,
-				StartLabel: "开始日期",
-				EndLabel:   "结束日期",
+				StartLabel: func() string { return "开始日期" },
+				EndLabel:   func() string { return "结束日期" },
 				Open:       open,
 				OnChange:   func() { changes++ },
 			})

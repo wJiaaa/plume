@@ -388,11 +388,12 @@ func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing
 	h.notifyAll()
 	now := time.Now().UnixMilli()
 
+	// 默认折行态每列最小 104px（8+ 列自然横滚），这里构造 10 列宽表格以确保真实横向溢出。
 	wideTable := strings.Join([]string{
-		"| ColumnAlpha | ColumnBetaLongHeader | ColumnGammaLongHeader | ColumnDeltaLongHeader | ColumnEpsilonLongHeader | ColumnZetaLongHeader | ColumnEtaLongHeader |",
-		"| --- | --- | --- | --- | --- | --- | --- |",
-		"| Row1AlphaValue | Row1BetaPayloadLongText | Row1GammaPayloadLongText | Row1DeltaPayloadLongText | Row1EpsilonPayloadLongText | Row1ZetaPayloadLongText | Row1EtaPayloadLongText |",
-		"| Row2AlphaValue | Row2BetaPayloadLongText | Row2GammaPayloadLongText | Row2DeltaPayloadLongText | Row2EpsilonPayloadLongText | Row2ZetaPayloadLongText | Row2EtaPayloadLongText |",
+		"| ColumnAlpha | ColumnBetaLongHeader | ColumnGammaLongHeader | ColumnDeltaLongHeader | ColumnEpsilonLongHeader | ColumnZetaLongHeader | ColumnEtaLongHeader | ColumnThetaLongHeader | ColumnIotaLongHeader | ColumnKappaLongHeader |",
+		"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+		"| Row1AlphaValue | Row1BetaPayloadLongText | Row1GammaPayloadLongText | Row1DeltaPayloadLongText | Row1EpsilonPayloadLongText | Row1ZetaPayloadLongText | Row1EtaPayloadLongText | Row1ThetaPayloadLongText | Row1IotaPayloadLongText | Row1KappaPayloadLongText |",
+		"| Row2AlphaValue | Row2BetaPayloadLongText | Row2GammaPayloadLongText | Row2DeltaPayloadLongText | Row2EpsilonPayloadLongText | Row2ZetaPayloadLongText | Row2EtaPayloadLongText | Row2ThetaPayloadLongText | Row2IotaPayloadLongText | Row2KappaPayloadLongText |",
 	}, "\n")
 	longPara := strings.Repeat("验证平滑滚轮鼠标竖向与横向均零回弹、触控板横向与竖向保持橡皮筋回弹的占位正文。\n\n", 24)
 	sess := seedTestSession(t, h, "双轴滚动鼠标无回弹测试", []llm.Message{

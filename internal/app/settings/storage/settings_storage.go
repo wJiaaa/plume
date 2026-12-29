@@ -395,8 +395,8 @@ func (a *view) buildStoragePage() {
 				Key:        "storage-date-range",
 				Start:      startSig,
 				End:        endSig,
-				StartLabel: locales.SettingsStorageDateStart(),
-				EndLabel:   locales.SettingsStorageDateEnd(),
+				StartLabel: locales.SettingsStorageDateStart,
+				EndLabel:   locales.SettingsStorageDateEnd,
 				ErrorText: func() string {
 					_ = a.app.Settings.WatchStorageRev()
 					return a.app.Settings.StorageDateErr
@@ -407,9 +407,9 @@ func (a *view) buildStoragePage() {
 					a.app.Settings.BumpStorageRev()
 				},
 				Presets: []form.DateRangePreset{
-					{Key: "7d", Label: locales.SettingsStorageDatePreset(7), Days: 7},
-					{Key: "30d", Label: locales.SettingsStorageDatePreset(30), Days: 30},
-					{Key: "90d", Label: locales.SettingsStorageDatePreset(90), Days: 90},
+					{Key: "7d", Label: func() string { return locales.SettingsStorageDatePreset(7) }, Days: 7},
+					{Key: "30d", Label: func() string { return locales.SettingsStorageDatePreset(30) }, Days: 30},
+					{Key: "90d", Label: func() string { return locales.SettingsStorageDatePreset(90) }, Days: 90},
 				},
 			})
 		})

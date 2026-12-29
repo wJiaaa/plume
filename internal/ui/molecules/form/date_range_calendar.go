@@ -78,21 +78,22 @@ func applyCalendarDayPick(st *dateRangeState, day time.Time) (closeAfter bool) {
 }
 
 type calendarRenderCtx struct {
-	r                             ui.Reader[theme.Palette]
-	c                             *ui.Context
-	spec                          DateRangeSpec
-	st                            *dateRangeState
-	reg                           i18n.Region
-	fmtLocale, startLabel, endLbl string
-	now                           time.Time
-	setOpen                       func(bool)
+	r                  ui.Reader[theme.Palette]
+	c                  *ui.Context
+	spec               DateRangeSpec
+	st                 *dateRangeState
+	reg                i18n.Region
+	fmtLocale          string
+	startLabel, endLbl func() string
+	now                time.Time
+	setOpen            func(bool)
 }
 
 func (rc *calendarRenderCtx) copy() calendarCopy {
 	return calendarStrings(rc.c.Locale())
 }
 
-func renderDateRangeCalendarPopover(spec DateRangeSpec, st *dateRangeState, startLabel, endLabel string, now time.Time, setOpen func(bool)) {
+func renderDateRangeCalendarPopover(spec DateRangeSpec, st *dateRangeState, startLabel, endLabel func() string, now time.Time, setOpen func(bool)) {
 	rc := &calendarRenderCtx{
 		r: theme.Reader(), c: ui.Current(), spec: spec, st: st,
 		startLabel: startLabel, endLbl: endLabel, now: now, setOpen: setOpen,
@@ -106,7 +107,7 @@ func renderDateRangeCalendarPopover(spec DateRangeSpec, st *dateRangeState, star
 		Surface:   overlay.SurfacePanel,
 		NoScroll:  true,
 		Role:      ui.RoleDialog,
-		Label:     func() string { return startLabel + " – " + endLabel },
+		Label:     func() string { return startLabel() + " – " + endLabel() },
 		OnClose:   func() { setOpen(false) },
 		Body: func(_ ui.Element) {
 			// 星期与月份名按语言格式化后直接成文：以语言为键只重建日历内容，避免构建体读语言触发整窗视图重建。
@@ -125,11 +126,11 @@ func renderDateRangeCalendarPopover(spec DateRangeSpec, st *dateRangeState, star
 
 func (rc *calendarRenderCtx) buildSlotTabs() {
 	r, st := rc.r, rc.st
-	renderTab := func(slot uint8, tabKey, title string, valSig *ui.Signal[string]) {
+	renderTab := func(slot uint8, tabKey string, title func() string, valSig *ui.Signal[string]) {
 		isActive := func() bool { return st.activeSlot.Get() == slot }
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:     tabKey,
-			Label:   func() string { return title },
+			Label:   title,
 			Tone:    primitive.ToneBare,
 			Radius:  primitive.RadiusSM,
 			Padding: s.Padding(5, theme.Space8),
