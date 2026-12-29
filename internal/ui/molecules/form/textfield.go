@@ -182,15 +182,15 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 
 // TextAreaSpec 描述标准多行文本输入框的外观、行数边界与交互回调。
 type TextAreaSpec struct {
-	BoxKey      string
+	BoxKey      string // InputKey 为空时的兼容回退键名
 	InputKey    string
 	Value       *ui.Signal[string]
 	Label       func() string // 可选无障碍标签读取器（nil 时回退 Placeholder）
 	Placeholder func() string // 可选占位文案读取器（nil 视为空串）
-	MinLines    int           // <=0 时默认 3
-	MaxLines    int           // <=0 时不限制或由父容器决定；若 < MinLines 自动抬高至 MinLines
-	MinHeight   float32       // >0 时施加最小外框高度
-	Height      float32       // >0 时施加固定外框高度
+	MinLines    int           // Height <= 0 时生效，<= 0 默认 3
+	MaxLines    int           // Height <= 0 时生效，若 < MinLines 自动抬高至 MinLines
+	MinHeight   float32       // >0 时施加最小边框盒高度
+	Height      float32       // >0 时施加固定边框盒高度（忽略 MinLines/MaxLines 自动撑高）
 	FontSize    float32
 	LineHeight  float32
 	PadX        float32
@@ -210,6 +210,8 @@ type TextAreaSpec struct {
 }
 
 // TextArea 渲染与 TextField 同源输入表面（Input 纯白底、统一描边与聚焦过渡）的多行文本输入框。
+// 与需要容纳前缀图标/清除钮的单行 TextField 不同，多行输入直接由单节点 TextAreaBase 承载外框、
+// 内边距、圆角裁切与高度约束，返回 (ta, ta) 保持与 TextField 相同的调用签名。
 func TextArea(spec TextAreaSpec) (box, input ui.Element) {
 	r := theme.Reader()
 	fontSize := spec.FontSize
@@ -224,17 +226,9 @@ func TextArea(spec TextAreaSpec) (box, input ui.Element) {
 	if padY <= 0 {
 		padY = theme.Space10
 	}
-	minLines := spec.MinLines
-	if minLines <= 0 {
-		minLines = 3
-	}
-	maxLines := spec.MaxLines
-	if maxLines < minLines {
-		maxLines = minLines
-	}
-	boxKey := spec.BoxKey
-	if boxKey == "" && spec.InputKey != "" {
-		boxKey = spec.InputKey + "-box"
+	elKey := spec.InputKey
+	if elKey == "" {
+		elKey = spec.BoxKey
 	}
 	var labelFn func() string
 	if spec.Label != nil || spec.Placeholder != nil {
@@ -258,7 +252,46 @@ func TextArea(spec TextAreaSpec) (box, input ui.Element) {
 	if bw <= 0 {
 		bw = 1
 	}
-	boxAttrs := buildInputFrameAttrs(r, inputFrameSpec{
+
+	// 因为 TextArea 无前缀图标/清除钮等兄弟节点，外框与内容必须绑定在同一 TextAreaBase 节点，
+	// 防止外框定高时内层按 Lines 撑破底框、在 MinHeight 下出现底部点击死区或滚动条压住右侧文字。
+	ta := ui.TextAreaBase(val)
+	if spec.Height <= 0 {
+		minLines := spec.MinLines
+		if minLines <= 0 {
+			minLines = 3
+		}
+		maxLines := spec.MaxLines
+		if maxLines < minLines {
+			maxLines = minLines
+		}
+		ta.Lines(minLines, maxLines)
+	}
+	if spec.Placeholder != nil {
+		ta.Placeholder(spec.Placeholder)
+	} else {
+		ta.Placeholder("")
+	}
+	if spec.OnTextKey != nil {
+		ta.OnTextKey(spec.OnTextKey)
+	}
+	onChange := spec.OnChange
+	if spec.CaretEnd {
+		onChange = caretEndOnRewrite(val, func(end int) { ta.SetTextSelection(end, end) }, onChange)
+	}
+	if onChange != nil {
+		ta.OnChange(func() { onChange(val.Peek()) })
+	}
+	input = ta.Element
+	if elKey != "" {
+		input = ta.Key(elKey)
+	}
+	if labelFn != nil {
+		input.Label(labelFn)
+	} else {
+		input.Label("")
+	}
+	inAttrs := buildInputFrameAttrs(r, inputFrameSpec{
 		height:      spec.Height,
 		minHeight:   spec.MinHeight,
 		padX:        padX,
@@ -273,56 +306,28 @@ func TextArea(spec TextAreaSpec) (box, input ui.Element) {
 		fillWidth:   true,
 		multiLine:   true,
 	})
-	box = ui.Column().Style(boxAttrs...)
-	if boxKey != "" {
-		box.Key(boxKey)
+	inAttrs = append(inAttrs,
+		s.FontSize(fontSize), s.MinWidth(0),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
+		}),
+	)
+	if spec.Monospace {
+		inAttrs = append(inAttrs, s.Font("monospace"))
 	}
-	box.Children(func() {
-		ta := ui.TextAreaBase(val).Lines(minLines, maxLines)
-		if spec.Placeholder != nil {
-			ta.Placeholder(spec.Placeholder)
-		} else {
-			ta.Placeholder("")
-		}
-		if spec.OnTextKey != nil {
-			ta.OnTextKey(spec.OnTextKey)
-		}
-		onChange := spec.OnChange
-		if spec.CaretEnd {
-			onChange = caretEndOnRewrite(val, func(end int) { ta.SetTextSelection(end, end) }, onChange)
-		}
-		if onChange != nil {
-			ta.OnChange(func() { onChange(val.Peek()) })
-		}
-		input = ta.Key(spec.InputKey)
-		if labelFn != nil {
-			input.Label(labelFn)
-		} else {
-			input.Label("")
-		}
-		inAttrs := []s.Attr{
-			s.Width(s.Fill), s.FontSize(fontSize), s.MinWidth(0),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
-			}),
-		}
-		if spec.Monospace {
-			inAttrs = append(inAttrs, s.Font("monospace"))
-		}
-		if spec.LineHeight > 0 {
-			inAttrs = append(inAttrs, s.LineHeight(spec.LineHeight))
-		}
-		input.Style(inAttrs...).
-			Disabled(spec.Disabled).
-			ContextMenu(theme.EditContextMenu)
-		if spec.Ref != nil {
-			input.Ref(spec.Ref)
-		}
-		if spec.AutoFocus {
-			input.AutoFocus()
-		}
-	})
-	return box, input
+	if spec.LineHeight > 0 {
+		inAttrs = append(inAttrs, s.LineHeight(spec.LineHeight))
+	}
+	input.Style(inAttrs...).
+		Disabled(spec.Disabled).
+		ContextMenu(theme.EditContextMenu)
+	if spec.Ref != nil {
+		input.Ref(spec.Ref)
+	}
+	if spec.AutoFocus {
+		input.AutoFocus()
+	}
+	return input, input
 }
 
 type inputFrameSpec struct {
@@ -341,7 +346,7 @@ type inputFrameSpec struct {
 	multiLine   bool
 }
 
-// buildInputFrameAttrs 统一收口 TextField 与 SearchBox 的容器圆角、描边、悬停与聚焦样式（复用 primitive.ResolveRadius）。
+// buildInputFrameAttrs 统一收口 TextField、TextArea 与 SearchBox 的容器圆角、描边、悬停与聚焦样式（复用 primitive.ResolveRadius）。
 func buildInputFrameAttrs(r ui.Reader[theme.Palette], fs inputFrameSpec) []s.Attr {
 	attrs := make([]s.Attr, 0, 10)
 	if fs.fillWidth {
@@ -360,7 +365,8 @@ func buildInputFrameAttrs(r ui.Reader[theme.Palette], fs inputFrameSpec) []s.Att
 		if fs.minHeight > 0 {
 			attrs = append(attrs, s.MinHeight(fs.minHeight))
 		}
-		attrs = append(attrs, s.Padding(fs.padY, fs.padX), s.Align(s.Stretch))
+		// 对齐 MyGo inputStyle，开启 Clip 让单节点 TextArea 在受限弹性列内可安全收缩而不撑破父容器。
+		attrs = append(attrs, s.Padding(fs.padY, fs.padX), s.Overflow(s.Clip))
 	} else {
 		attrs = append(attrs, s.Height(fs.height), s.Padding(0, fs.padX), s.Gap(theme.Space6), s.Align(s.Center))
 	}
@@ -385,14 +391,17 @@ func buildInputFrameAttrs(r ui.Reader[theme.Palette], fs inputFrameSpec) []s.Att
 			if !fs.disabled && !fs.invalid {
 				focusBorder := cur.InkFaint.Alpha(0.55)
 				base = append(base, s.Hover(s.BorderColor(focusBorder)))
+				focusAttrs := []s.Attr{s.BorderColor(focusBorder)}
 				if fs.focusAccent {
-					focusAttrs := []s.Attr{s.BorderColor(cur.Accent.Alpha(0.75))}
+					focusAttrs = []s.Attr{s.BorderColor(cur.Accent.Alpha(0.75))}
 					if !fs.explicitBW {
 						focusAttrs = append(focusAttrs, s.BorderWidth(1.5))
 					}
-					base = append(base, s.FocusWithin(focusAttrs...))
+				}
+				if fs.multiLine {
+					base = append(base, s.Focused(focusAttrs...))
 				} else {
-					base = append(base, s.FocusWithin(s.BorderColor(focusBorder)))
+					base = append(base, s.FocusWithin(focusAttrs...))
 				}
 			}
 			return s.Of(base...)

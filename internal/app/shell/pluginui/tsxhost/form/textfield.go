@@ -159,27 +159,7 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 			})
 		}
 
-		// 因为 invalid/disabled 变化不能重建底层输入节点（否则会丢失键入焦点），所以以响应式样式与 Disabled 覆盖。
-		r := theme.Reader()
-		input.Disabled(disabledFn)
-		if onBlur != nil {
-			input.OnFocus(func(in bool) {
-				if !in {
-					onBlur(val.Peek())
-				}
-			})
-		}
-		box.Style(s.Dynamic(func() s.Attr {
-			var extra []s.Attr
-			if invalidFn() {
-				extra = append(extra, s.BorderColor(r.Get().Danger))
-			}
-			if disabledFn() {
-				extra = append(extra, s.Opacity(0.50))
-			}
-			return s.Of(extra...)
-		}))
-		p.ApplyStyle(box)
+		applyPlumeTextFieldState(p, box, input, val, disabledFn, invalidFn, onBlur)
 	}
 	if !p.Bool("multiline", false) && hasPrefixIcon {
 		ui.DynamicOn(prefixIconFn, func(iconName string) {
@@ -192,6 +172,43 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 		return
 	}
 	buildTextInput(nil)
+}
+
+func applyPlumeTextFieldState(
+	p tsx.Props,
+	box, input ui.Element,
+	val *ui.Signal[string],
+	disabledFn, invalidFn func() bool,
+	onBlur func(...any),
+) {
+	// 因为 invalid/disabled 变化不能重建底层输入节点（否则会丢失键入焦点），所以以响应式样式与 Disabled 覆盖。
+	r := theme.Reader()
+	input.Disabled(disabledFn)
+	if onBlur != nil {
+		input.OnFocus(func(in bool) {
+			if !in {
+				onBlur(val.Peek())
+			}
+		})
+	}
+	box.Style(s.Dynamic(func() s.Attr {
+		var extra []s.Attr
+		if invalidFn() {
+			// 同步覆写 Hover/Focused/FocusWithin 描边，避免聚焦或悬停态覆盖红色错误边框。
+			danger := r.Get().Danger
+			extra = append(extra,
+				s.BorderColor(danger),
+				s.Hover(s.BorderColor(danger)),
+				s.Focused(s.BorderColor(danger)),
+				s.FocusWithin(s.BorderColor(danger)),
+			)
+		}
+		if disabledFn() {
+			extra = append(extra, s.Opacity(0.50))
+		}
+		return s.Of(extra...)
+	}))
+	p.ApplyStyle(box)
 }
 
 func buildPlumeTextFieldKeyHandler(

@@ -4,6 +4,7 @@ package form
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -258,4 +259,156 @@ func TestSegmentedCompactHugsContentInColumnAndRespectsAlignment(t *testing.T) {
 		t.Fatalf("点击进程后选中索引应为 1，got=%d", colSig.Peek())
 	}
 	assertCleanFormReactive(t, tt)
+}
+
+func TestTextAreaFixedHeightClipsWithinFrame(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	longJSON := strings.Join([]string{
+		"{",
+		`  "name": "云屿 · 流光玻璃",`,
+		`  "base": "light",`,
+		`  "colors": {`,
+		`    "bgRoot": "#E1EBFC",`,
+		`    "bgMain": "#F8FAFE",`,
+		`    "bgSidebar": "#EBF1FB",`,
+		`    "bgElevated": "#FFFFFF",`,
+		`    "bgHover": "#E4ECF9",`,
+		`    "bgActive": "#D4E5FF",`,
+		`    "textPrimary": "#1A2233",`,
+		`    "textSecondary": "#52607A",`,
+		`    "accent": "#2563EB",`,
+		`    "border": "#D5E2F5"`,
+		"  }",
+		"}",
+	}, "\n")
+
+	t.Run("FixedHeightMatchesFrameAndNeverPaintsBelowBorder", func(t *testing.T) {
+		val := ui.NewSignal(longJSON)
+		var box, input ui.Element
+		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
+			ui.Current().Root().Style(s.Background(p.Input))
+			ui.Column().Style(s.Width(420), s.Padding(20), s.Background(p.Input)).Children(func() {
+				box, input = TextArea(TextAreaSpec{
+					InputKey:    "ta-fixed-json",
+					Label:       func() string { return "导入配色 JSON" },
+					Value:       val,
+					MinLines:    6,
+					MaxLines:    10,
+					Height:      148,
+					FocusAccent: true,
+					AutoFocus:   true,
+				})
+			})
+		}, 460, 280)
+		defer tt.Close()
+		tt.Frame()
+
+		bb, ib := box.Bounds(), input.Bounds()
+		if bb.H < 147.5 || bb.H > 148.5 {
+			t.Fatalf("固定高度外框应保持 148px，got box=%+v", bb)
+		}
+		if ib.Y < bb.Y-0.5 || ib.Y+ib.H > bb.Y+bb.H+0.5 {
+			t.Fatalf("内层输入节点越出外框边界：box=%+v input=%+v", bb, ib)
+		}
+		img := tt.Image()
+		yStart := int(bb.Y+bb.H) + 2
+		yEnd := min(img.Bounds().Max.Y, yStart+48)
+		leaked := 0
+		for y := yStart; y < yEnd; y++ {
+			for x := int(bb.X); x < int(bb.X+bb.W); x++ {
+				px := img.RGBAAt(x, y)
+				if px.R < 245 || px.G < 245 || px.B < 245 {
+					leaked++
+				}
+			}
+		}
+		if leaked > 0 {
+			t.Fatalf("固定高度 TextArea 底框外（y=%d..%d）存在 %d 个溢出文字/滚动条像素，box=%+v input=%+v", yStart, yEnd, leaked, bb, ib)
+		}
+		assertCleanFormReactive(t, tt)
+	})
+
+	t.Run("ExternalHeightStyleAndMinHeightClickSurface", func(t *testing.T) {
+		longVal := ui.NewSignal(longJSON)
+		emptyVal := ui.NewSignal("")
+		var extBox, extIn, minBox, minIn ui.Element
+		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(400), s.Padding(16), s.Gap(12)).Children(func() {
+				extBox, extIn = TextArea(TextAreaSpec{
+					InputKey: "ta-ext-h",
+					Label:    func() string { return "外部定高" },
+					Value:    longVal,
+					MinLines: 3,
+					MaxLines: 10,
+				})
+				extBox.Style(s.Height(110))
+
+				minBox, minIn = TextArea(TextAreaSpec{
+					InputKey:  "ta-min-h",
+					Label:     func() string { return "最小高度" },
+					Value:     emptyVal,
+					MinLines:  3,
+					MaxLines:  10,
+					MinHeight: 180,
+				})
+			})
+		}, 440, 380)
+		defer tt.Close()
+		tt.Frame()
+
+		ebb, eib := extBox.Bounds(), extIn.Bounds()
+		if ebb.H < 109.5 || ebb.H > 110.5 || eib.Y+eib.H > ebb.Y+ebb.H+0.5 {
+			t.Fatalf("外部 box.Style(Height(110)) 应同步约束输入区：box=%+v input=%+v", ebb, eib)
+		}
+
+		mbb := minBox.Bounds()
+		if mbb.H < 179.5 {
+			t.Fatalf("MinHeight(180) 应生效，got box=%+v", mbb)
+		}
+		// 点击 MinHeight 空输入框靠近底部的空白区，应直接聚焦输入节点而非命中死区。
+		tt.ClickAt(ui.Point{X: mbb.X + mbb.W/2, Y: mbb.Y + mbb.H - 20})
+		tt.Frame()
+		if !minIn.Focused() {
+			t.Fatalf("点击 MinHeight 空框下半区应聚焦 TextArea：box=%+v input=%+v", mbb, minIn.Bounds())
+		}
+		assertCleanFormReactive(t, tt)
+	})
+
+	t.Run("AutoLinesStillGrowAndCap", func(t *testing.T) {
+		val := ui.NewSignal("line 1")
+		var box ui.Element
+		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(360), s.Padding(12)).Children(func() {
+				box, _ = TextArea(TextAreaSpec{
+					InputKey: "ta-auto-lines",
+					Label:    func() string { return "自动撑高" },
+					Value:    val,
+					MinLines: 3,
+					MaxLines: 6,
+				})
+			})
+		}, 400, 320)
+		defer tt.Close()
+		tt.Frame()
+		h1 := box.Bounds().H
+		val.Set(strings.Repeat("line\n", 4) + "line5")
+		tt.Frame()
+		h5 := box.Bounds().H
+		val.Set(strings.Repeat("line\n", 9) + "line10")
+		tt.Frame()
+		h10 := box.Bounds().H
+		val.Set(strings.Repeat("line\n", 15) + "line16")
+		tt.Frame()
+		h16 := box.Bounds().H
+		if !(h1 < h5 && h5 < h10) {
+			t.Fatalf("未定高 TextArea 应按行数自动撑高：h1=%.1f h5=%.1f h10=%.1f", h1, h5, h10)
+		}
+		if h16-h10 > 0.5 || h10-h16 > 0.5 {
+			t.Fatalf("超出 MaxLines 后高度应封顶：h10=%.1f h16=%.1f", h10, h16)
+		}
+		assertCleanFormReactive(t, tt)
+	})
 }
