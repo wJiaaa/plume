@@ -28,6 +28,7 @@ import (
 
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	stateupd "plume/internal/app/state/interaction/update"
@@ -1061,7 +1062,7 @@ export default function ChromeTSXPage() {
 }
 `
 	rt.stage(t, pluginID, "gen-1", map[string]string{"Page.tsx": pageSrc})
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime:     rt,
 		SessionIDFn: func() string { return s1.ID },
 	})
@@ -2594,7 +2595,7 @@ export default function BetaHeader() {
 	rt.stage(t, alphaPlugin, "gen-1", map[string]string{"Page.tsx": alphaPageSrc, "Header.tsx": alphaHdrSrc})
 	rt.stage(t, betaPlugin, "gen-1", map[string]string{"Page.tsx": betaPageSrc, "Header.tsx": betaHdrSrc})
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime:     rt,
 		SessionIDFn: func() string { return chatID },
 	})

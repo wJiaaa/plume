@@ -18,6 +18,7 @@ import (
 
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
@@ -276,15 +277,15 @@ func TestStreamingTranscriptScrollbarDragTrackClickTrackpadAndWheel(t *testing.T
 // buildGrowingReply 立即释放 pinnedHSig(-1) 并停止 60fps 高度改写重排，滚回底部后无缝恢复平滑跟读。
 func TestStreamingGrowingReplyPausesPinnedHeightWhenAway(t *testing.T) {
 	posWrites, negWrites := 0, 0
-	prevHook := onGrowingReplyPinWrite
-	onGrowingReplyPinWrite = func(_ string, h float32) {
+	prevHook := viewport.OnGrowingReplyPinWrite
+	viewport.OnGrowingReplyPinWrite = func(_ string, h float32) {
 		if h >= 0 {
 			posWrites++
 		} else {
 			negWrites++
 		}
 	}
-	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+	t.Cleanup(func() { viewport.OnGrowingReplyPinWrite = prevHook })
 
 	a, _, reply, vp, tt := setupStreamingScrollTranscript(t, "sess-012-pin-pause")
 	if posWrites == 0 {
@@ -332,13 +333,13 @@ func TestStreamingGrowingReplyPausesPinnedHeightWhenAway(t *testing.T) {
 // 3. 流式结算后操作栏底边维持标准 34px 净距，不在输入框上方额外制造多余空白区。
 func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 	posWrites := 0
-	prevHook := onGrowingReplyPinWrite
-	onGrowingReplyPinWrite = func(_ string, h float32) {
+	prevHook := viewport.OnGrowingReplyPinWrite
+	viewport.OnGrowingReplyPinWrite = func(_ string, h float32) {
 		if h >= 0 {
 			posWrites++
 		}
 	}
-	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+	t.Cleanup(func() { viewport.OnGrowingReplyPinWrite = prevHook })
 
 	sv := makeMultiRoundView("sess-stream-above-composer", 8, false)
 	now := time.Unix(1_700_000_000, 0)
@@ -544,7 +545,7 @@ func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 	}
 	lr := vp.ListEl.Bounds()
 	curDock := cp.EnsureComposerDockH().Peek()
-	expectedBot := lr.Y + lr.H - (curDock + floatingComposerGap)
+	expectedBot := lr.Y + lr.H - (curDock + viewport.FloatingComposerGap)
 	actualBot := actionBtn.Y + actionBtn.H
 	if math.Abs(float64(expectedBot-actualBot)) > 8 {
 		t.Fatalf("流式结算后底端净距不符：expectedBot=%.1f actualBot=%.1f diff=%.1f (dockH=%.1f)", expectedBot, actualBot, expectedBot-actualBot, curDock)

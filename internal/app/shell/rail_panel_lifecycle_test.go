@@ -8,7 +8,7 @@ import (
 
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/session"
@@ -150,7 +150,7 @@ func TestSidePanelPersistsAndSyncsScopeAcrossStandalonePages(t *testing.T) {
 
 func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 	h := newHarness(t)
-	h.app.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{SessionIDFn: h.app.RT.CurrentSessionID})
+	h.app.pluginUIMgr = htmlhost.NewManager(htmlhost.ManagerConfig{SessionIDFn: h.app.RT.CurrentSessionID})
 	t.Cleanup(h.app.pluginUIMgr.Close)
 	h.app.SetSidebarOpen(true)
 	h.settle()

@@ -14,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/runtime/telemetry"
@@ -84,7 +85,7 @@ func TestExternalPanelShortcutGlobalAndRichInputWiring(t *testing.T) {
 	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	h.app.pluginUIMgr = mgr
 	h.app.extUI = pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{

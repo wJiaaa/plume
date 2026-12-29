@@ -13,6 +13,7 @@ import (
 	chatmd "plume/internal/app/chat/markdown"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
@@ -524,7 +525,7 @@ func (a *view) computeTranscriptSnap(
 	now time.Time,
 	slackMeasured float32,
 ) transcriptSnap {
-	return a.computeTranscriptSnapWithCache(view, cp, vp, scrollSt, sid, sessionKey, isChild, now, slackMeasured, nil, turnAnchorInputs{})
+	return a.computeTranscriptSnapWithCache(view, cp, vp, scrollSt, sid, sessionKey, isChild, now, slackMeasured, nil, viewport.TurnAnchorInputs{})
 }
 
 func resolveSnapStrippedAndGroups(
@@ -558,7 +559,7 @@ func (a *view) computeTranscriptSnapWithCache(
 	now time.Time,
 	slackMeasured float32,
 	taskGroupCache *TaskCapsuleGroupCache,
-	anchorIn turnAnchorInputs,
+	anchorIn viewport.TurnAnchorInputs,
 ) transcriptSnap {
 	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.app, view, vp, view.Cancel != nil, a.app.Prefs.ShowThinking(), isChild)
 	baseLen, baseUnmodified := len(items), vp != nil && vp.WindowCacheValid
@@ -594,7 +595,7 @@ func (a *view) computeTranscriptSnapWithCache(
 		baseUnmodified = false
 	}
 	holding := now.Before(vp.HoldUntil)
-	turnRes := reconcileTurnAnchorSnap(vp, scrollSt, items, hasLater, holding, anchorIn)
+	turnRes := viewport.ReconcileTurnAnchorSnap(vp, scrollSt, items, hasLater, holding, anchorIn)
 	if !now.Before(vp.SlackHoldUntil) && vp.Slack > 0 {
 		needed := float32(0)
 		if slackMeasured > 0 && kit.ScrollY(scrollSt) > 0.5 && kit.ScrollMaxY(scrollSt) > 0.5 {
@@ -614,15 +615,15 @@ func (a *view) computeTranscriptSnapWithCache(
 	listItems := stripped
 	var anchoredItems []statetranscript.TranscriptItem
 	turnAnchorMsgID := 0
-	if turnRes.anchorIdx > 0 && turnRes.anchorIdx < slackIdx {
+	if turnRes.AnchorIdx > 0 && turnRes.AnchorIdx < slackIdx {
 		turnAnchorMsgID = vp.TurnAnchor.MsgID
-		anchoredItems = stripped[turnRes.anchorIdx:slackIdx:slackIdx]
-		listItems = make([]statetranscript.TranscriptItem, 0, turnRes.anchorIdx+1+(len(stripped)-slackIdx))
-		listItems = append(listItems, stripped[:turnRes.anchorIdx]...)
+		anchoredItems = stripped[turnRes.AnchorIdx:slackIdx:slackIdx]
+		listItems = make([]statetranscript.TranscriptItem, 0, turnRes.AnchorIdx+1+(len(stripped)-slackIdx))
+		listItems = append(listItems, stripped[:turnRes.AnchorIdx]...)
 		listItems = append(listItems, statetranscript.TranscriptItem{
 			Kind:     statetranscript.ItemAnchoredTurn,
 			Key:      fmt.Sprintf("turn-anchor-%d", turnAnchorMsgID),
-			RoundIdx: items[turnRes.anchorIdx].RoundIdx,
+			RoundIdx: items[turnRes.AnchorIdx].RoundIdx,
 		})
 		if slackIdx < len(stripped) {
 			listItems = append(listItems, stripped[slackIdx:]...)
@@ -632,6 +633,6 @@ func (a *view) computeTranscriptSnapWithCache(
 		items: items, listItems: listItems, anchoredItems: anchoredItems, groups: groups,
 		taskGroups: taskGroups, tail: tail, startRound: startRound, endRound: endRound,
 		totalRounds: totalRounds, roundWeights: roundWeights, hasLater: hasLater,
-		holding: holding, slack: vp.Slack, turnAnchorIdx: turnRes.anchorIdx, turnAnchorMsgID: turnAnchorMsgID, turnMinH: turnRes.minHeight,
+		holding: holding, slack: vp.Slack, turnAnchorIdx: turnRes.AnchorIdx, turnAnchorMsgID: turnAnchorMsgID, turnMinH: turnRes.MinHeight,
 	}
 }

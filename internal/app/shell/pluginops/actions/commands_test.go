@@ -14,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
@@ -466,7 +467,7 @@ func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 
 func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	app, rt, _ := newTestAppWithSerialUI(t, "")
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	extUI := newTestExtUI(t, mgr, []pluginui.ExternalSlotEntry{
 		{
@@ -483,7 +484,7 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
 		LaunchPanelKind: func(kind statewf.PanelTabKind) {
 			launched = append(launched, kind)

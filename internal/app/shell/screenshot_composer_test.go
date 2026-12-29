@@ -24,6 +24,7 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/screenhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	statenav "plume/internal/app/state/interaction/navigation"
@@ -46,7 +47,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 
-	gestureMgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	gestureMgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(gestureMgr.Close)
 	h.app.PluginSurfaces.SetGestureIssuer(func(owner, generation, surfaceID, actionID, targetID string) (string, error) {
 		return gestureMgr.IssueDeclarativeGesture(owner, generation, surfaceID, actionID, targetID)
@@ -232,14 +233,14 @@ func (w *stubScreenWindow) OnClosed(fn func()) func() {
 }
 
 // TestScreenHostGesturesVerifyWithPluginUIManager 验证 screenhost 签发的快捷键与截屏手势令牌
-// 必须来自 pluginui.Manager 单源登记表，且能被 VerifyHostActionGesture 一次性核验通过，
+// 必须来自 htmlhost.Manager 单源登记表，且能被 VerifyHostActionGesture 一次性核验通过，
 // 同时拒绝重放、跨插件冒用与旧实例代际。
 func TestScreenHostGesturesVerifyWithPluginUIManager(t *testing.T) {
 	const (
 		pluginID = "com.plumeai.screenshot"
 		gen      = "inst:com.plumeai.screenshot:1"
 	)
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 
 	activeGen := gen
@@ -284,7 +285,7 @@ func TestScreenHostGesturesVerifyWithPluginUIManager(t *testing.T) {
 		t.Fatal("gestureToken must be rejected for a different generation")
 	}
 	if !mgr.VerifyHostActionGesture(pluginID, gen, "", string(uischema.HostActionDraftInSession), "", gotShortcut.GestureToken) {
-		t.Fatalf("shortcut gestureToken %q was rejected by pluginui.Manager.VerifyHostActionGesture", gotShortcut.GestureToken)
+		t.Fatalf("shortcut gestureToken %q was rejected by htmlhost.Manager.VerifyHostActionGesture", gotShortcut.GestureToken)
 	}
 	if mgr.VerifyHostActionGesture(pluginID, gen, "", string(uischema.HostActionDraftInSession), "", gotShortcut.GestureToken) {
 		t.Fatalf("replayed shortcut gestureToken %q must be rejected", gotShortcut.GestureToken)

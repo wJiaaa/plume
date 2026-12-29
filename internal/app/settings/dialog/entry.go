@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/settings/appearance"
 	commandsview "plume/internal/app/settings/commands"
 	browserset "plume/internal/app/settings/dialog/browser"
+	collabset "plume/internal/app/settings/dialog/collab"
 	"plume/internal/app/settings/dialog/defaultmodels"
 	memset "plume/internal/app/settings/dialog/memory"
 	motionview "plume/internal/app/settings/dialog/motion"
@@ -19,8 +20,6 @@ import (
 	readingview "plume/internal/app/settings/dialog/reading"
 	scriptssettings "plume/internal/app/settings/dialog/scripts"
 	searchset "plume/internal/app/settings/dialog/searchindex"
-	sessionsset "plume/internal/app/settings/dialog/sessions"
-	spawnset "plume/internal/app/settings/dialog/spawnsession"
 	streamview "plume/internal/app/settings/dialog/streaming"
 	subagentset "plume/internal/app/settings/dialog/subagents"
 	usageset "plume/internal/app/settings/dialog/usage"
@@ -65,8 +64,8 @@ type Host struct {
 	Plugins           *PluginSlotsHost
 	Worktree          *wt.Coordinator
 	BrowserSettings   browserset.Host
-	SessionsSettings  sessionsset.Host
-	SpawnSettings     spawnset.Host
+	SessionsSettings  collabset.SessionsHost
+	SpawnSettings     collabset.SpawnSessionHost
 	SubagentsSettings subagentset.Host
 
 	ActiveWorktreeSessionIDs      func(ctx context.Context) map[string]bool

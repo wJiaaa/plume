@@ -28007,6 +28007,18 @@ func (msgs Messages) RichUiFallbackTruncated(limit string) string {
 	return Catalog.Format(msgs.locale, "richUiFallbackTruncated", map[string]any{"limit": limit})
 }
 
+// RichUiChartFallback says "图表"
+// in the language the app shows.
+func RichUiChartFallback() string {
+	return Catalog.Say("richUiChartFallback", nil)
+}
+
+// RichUiChartFallback says "图表"
+// in the language of msgs.
+func (msgs Messages) RichUiChartFallback() string {
+	return Catalog.Format(msgs.locale, "richUiChartFallback", nil)
+}
+
 // FollowupTabHint says "Tab 填入"
 // in the language the app shows.
 func FollowupTabHint() string {
@@ -50497,4 +50509,360 @@ func SettingsChatWsUpdatedToast() string {
 // in the language of msgs.
 func (msgs Messages) SettingsChatWsUpdatedToast() string {
 	return Catalog.Format(msgs.locale, "settingsChatWsUpdatedToast", nil)
+}
+
+// CalendarOpen says "打开日历：{label}"
+// in the language the app shows.
+//
+// Accessible label for date range picker calendar trigger button.
+func CalendarOpen(label string) string {
+	return Catalog.Say("calendarOpen", map[string]any{"label": label})
+}
+
+// CalendarOpen says "打开日历：{label}"
+// in the language of msgs.
+//
+// Accessible label for date range picker calendar trigger button.
+func (msgs Messages) CalendarOpen(label string) string {
+	return Catalog.Format(msgs.locale, "calendarOpen", map[string]any{"label": label})
+}
+
+// CalendarPlaceholder says "请选择"
+// in the language the app shows.
+func CalendarPlaceholder() string {
+	return Catalog.Say("calendarPlaceholder", nil)
+}
+
+// CalendarPlaceholder says "请选择"
+// in the language of msgs.
+func (msgs Messages) CalendarPlaceholder() string {
+	return Catalog.Format(msgs.locale, "calendarPlaceholder", nil)
+}
+
+// CalendarPrevMonth says "上个月"
+// in the language the app shows.
+func CalendarPrevMonth() string {
+	return Catalog.Say("calendarPrevMonth", nil)
+}
+
+// CalendarPrevMonth says "上个月"
+// in the language of msgs.
+func (msgs Messages) CalendarPrevMonth() string {
+	return Catalog.Format(msgs.locale, "calendarPrevMonth", nil)
+}
+
+// CalendarNextMonth says "下个月"
+// in the language the app shows.
+func CalendarNextMonth() string {
+	return Catalog.Say("calendarNextMonth", nil)
+}
+
+// CalendarNextMonth says "下个月"
+// in the language of msgs.
+func (msgs Messages) CalendarNextMonth() string {
+	return Catalog.Format(msgs.locale, "calendarNextMonth", nil)
+}
+
+// CalendarPrevYear says "上一年"
+// in the language the app shows.
+func CalendarPrevYear() string {
+	return Catalog.Say("calendarPrevYear", nil)
+}
+
+// CalendarPrevYear says "上一年"
+// in the language of msgs.
+func (msgs Messages) CalendarPrevYear() string {
+	return Catalog.Format(msgs.locale, "calendarPrevYear", nil)
+}
+
+// CalendarNextYear says "下一年"
+// in the language the app shows.
+func CalendarNextYear() string {
+	return Catalog.Say("calendarNextYear", nil)
+}
+
+// CalendarNextYear says "下一年"
+// in the language of msgs.
+func (msgs Messages) CalendarNextYear() string {
+	return Catalog.Format(msgs.locale, "calendarNextYear", nil)
+}
+
+// CalendarToday says "今天"
+// in the language the app shows.
+func CalendarToday() string {
+	return Catalog.Say("calendarToday", nil)
+}
+
+// CalendarToday says "今天"
+// in the language of msgs.
+func (msgs Messages) CalendarToday() string {
+	return Catalog.Format(msgs.locale, "calendarToday", nil)
+}
+
+// CalendarClear says "清空"
+// in the language the app shows.
+func CalendarClear() string {
+	return Catalog.Say("calendarClear", nil)
+}
+
+// CalendarClear says "清空"
+// in the language of msgs.
+func (msgs Messages) CalendarClear() string {
+	return Catalog.Format(msgs.locale, "calendarClear", nil)
+}
+
+// CalendarYearSuffix says "年"
+// in the language the app shows.
+func CalendarYearSuffix() string {
+	return Catalog.Say("calendarYearSuffix", nil)
+}
+
+// CalendarYearSuffix says "年"
+// in the language of msgs.
+func (msgs Messages) CalendarYearSuffix() string {
+	return Catalog.Format(msgs.locale, "calendarYearSuffix", nil)
+}
+
+// CalendarYearMonthFormat says "{year}年{month}"
+// in the language the app shows.
+//
+// Year and month heading format in date range picker calendar.
+func CalendarYearMonthFormat(year string, month string) string {
+	return Catalog.Say("calendarYearMonthFormat", map[string]any{"year": year, "month": month})
+}
+
+// CalendarYearMonthFormat says "{year}年{month}"
+// in the language of msgs.
+//
+// Year and month heading format in date range picker calendar.
+func (msgs Messages) CalendarYearMonthFormat(year string, month string) string {
+	return Catalog.Format(msgs.locale, "calendarYearMonthFormat", map[string]any{"year": year, "month": month})
+}
+
+// CalendarMonthJan says "1月"
+// in the language the app shows.
+func CalendarMonthJan() string {
+	return Catalog.Say("calendarMonthJan", nil)
+}
+
+// CalendarMonthJan says "1月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthJan() string {
+	return Catalog.Format(msgs.locale, "calendarMonthJan", nil)
+}
+
+// CalendarMonthFeb says "2月"
+// in the language the app shows.
+func CalendarMonthFeb() string {
+	return Catalog.Say("calendarMonthFeb", nil)
+}
+
+// CalendarMonthFeb says "2月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthFeb() string {
+	return Catalog.Format(msgs.locale, "calendarMonthFeb", nil)
+}
+
+// CalendarMonthMar says "3月"
+// in the language the app shows.
+func CalendarMonthMar() string {
+	return Catalog.Say("calendarMonthMar", nil)
+}
+
+// CalendarMonthMar says "3月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthMar() string {
+	return Catalog.Format(msgs.locale, "calendarMonthMar", nil)
+}
+
+// CalendarMonthApr says "4月"
+// in the language the app shows.
+func CalendarMonthApr() string {
+	return Catalog.Say("calendarMonthApr", nil)
+}
+
+// CalendarMonthApr says "4月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthApr() string {
+	return Catalog.Format(msgs.locale, "calendarMonthApr", nil)
+}
+
+// CalendarMonthMay says "5月"
+// in the language the app shows.
+func CalendarMonthMay() string {
+	return Catalog.Say("calendarMonthMay", nil)
+}
+
+// CalendarMonthMay says "5月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthMay() string {
+	return Catalog.Format(msgs.locale, "calendarMonthMay", nil)
+}
+
+// CalendarMonthJun says "6月"
+// in the language the app shows.
+func CalendarMonthJun() string {
+	return Catalog.Say("calendarMonthJun", nil)
+}
+
+// CalendarMonthJun says "6月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthJun() string {
+	return Catalog.Format(msgs.locale, "calendarMonthJun", nil)
+}
+
+// CalendarMonthJul says "7月"
+// in the language the app shows.
+func CalendarMonthJul() string {
+	return Catalog.Say("calendarMonthJul", nil)
+}
+
+// CalendarMonthJul says "7月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthJul() string {
+	return Catalog.Format(msgs.locale, "calendarMonthJul", nil)
+}
+
+// CalendarMonthAug says "8月"
+// in the language the app shows.
+func CalendarMonthAug() string {
+	return Catalog.Say("calendarMonthAug", nil)
+}
+
+// CalendarMonthAug says "8月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthAug() string {
+	return Catalog.Format(msgs.locale, "calendarMonthAug", nil)
+}
+
+// CalendarMonthSep says "9月"
+// in the language the app shows.
+func CalendarMonthSep() string {
+	return Catalog.Say("calendarMonthSep", nil)
+}
+
+// CalendarMonthSep says "9月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthSep() string {
+	return Catalog.Format(msgs.locale, "calendarMonthSep", nil)
+}
+
+// CalendarMonthOct says "10月"
+// in the language the app shows.
+func CalendarMonthOct() string {
+	return Catalog.Say("calendarMonthOct", nil)
+}
+
+// CalendarMonthOct says "10月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthOct() string {
+	return Catalog.Format(msgs.locale, "calendarMonthOct", nil)
+}
+
+// CalendarMonthNov says "11月"
+// in the language the app shows.
+func CalendarMonthNov() string {
+	return Catalog.Say("calendarMonthNov", nil)
+}
+
+// CalendarMonthNov says "11月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthNov() string {
+	return Catalog.Format(msgs.locale, "calendarMonthNov", nil)
+}
+
+// CalendarMonthDec says "12月"
+// in the language the app shows.
+func CalendarMonthDec() string {
+	return Catalog.Say("calendarMonthDec", nil)
+}
+
+// CalendarMonthDec says "12月"
+// in the language of msgs.
+func (msgs Messages) CalendarMonthDec() string {
+	return Catalog.Format(msgs.locale, "calendarMonthDec", nil)
+}
+
+// CalendarWeekdaySun says "周日"
+// in the language the app shows.
+func CalendarWeekdaySun() string {
+	return Catalog.Say("calendarWeekdaySun", nil)
+}
+
+// CalendarWeekdaySun says "周日"
+// in the language of msgs.
+func (msgs Messages) CalendarWeekdaySun() string {
+	return Catalog.Format(msgs.locale, "calendarWeekdaySun", nil)
+}
+
+// CalendarWeekdayMon says "周一"
+// in the language the app shows.
+func CalendarWeekdayMon() string {
+	return Catalog.Say("calendarWeekdayMon", nil)
+}
+
+// CalendarWeekdayMon says "周一"
+// in the language of msgs.
+func (msgs Messages) CalendarWeekdayMon() string {
+	return Catalog.Format(msgs.locale, "calendarWeekdayMon", nil)
+}
+
+// CalendarWeekdayTue says "周二"
+// in the language the app shows.
+func CalendarWeekdayTue() string {
+	return Catalog.Say("calendarWeekdayTue", nil)
+}
+
+// CalendarWeekdayTue says "周二"
+// in the language of msgs.
+func (msgs Messages) CalendarWeekdayTue() string {
+	return Catalog.Format(msgs.locale, "calendarWeekdayTue", nil)
+}
+
+// CalendarWeekdayWed says "周三"
+// in the language the app shows.
+func CalendarWeekdayWed() string {
+	return Catalog.Say("calendarWeekdayWed", nil)
+}
+
+// CalendarWeekdayWed says "周三"
+// in the language of msgs.
+func (msgs Messages) CalendarWeekdayWed() string {
+	return Catalog.Format(msgs.locale, "calendarWeekdayWed", nil)
+}
+
+// CalendarWeekdayThu says "周四"
+// in the language the app shows.
+func CalendarWeekdayThu() string {
+	return Catalog.Say("calendarWeekdayThu", nil)
+}
+
+// CalendarWeekdayThu says "周四"
+// in the language of msgs.
+func (msgs Messages) CalendarWeekdayThu() string {
+	return Catalog.Format(msgs.locale, "calendarWeekdayThu", nil)
+}
+
+// CalendarWeekdayFri says "周五"
+// in the language the app shows.
+func CalendarWeekdayFri() string {
+	return Catalog.Say("calendarWeekdayFri", nil)
+}
+
+// CalendarWeekdayFri says "周五"
+// in the language of msgs.
+func (msgs Messages) CalendarWeekdayFri() string {
+	return Catalog.Format(msgs.locale, "calendarWeekdayFri", nil)
+}
+
+// CalendarWeekdaySat says "周六"
+// in the language the app shows.
+func CalendarWeekdaySat() string {
+	return Catalog.Say("calendarWeekdaySat", nil)
+}
+
+// CalendarWeekdaySat says "周六"
+// in the language of msgs.
+func (msgs Messages) CalendarWeekdaySat() string {
+	return Catalog.Format(msgs.locale, "calendarWeekdaySat", nil)
 }

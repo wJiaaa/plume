@@ -454,6 +454,7 @@ func nativeUILabelsFor(m locales.Messages) nativeui.Labels {
 		NodeError:         m.RichUiNodeError(),
 		ViewSource:        m.RichUiViewSource(),
 		FallbackTruncated: m.RichUiFallbackTruncated("{limit}"),
+		ChartFallback:     m.RichUiChartFallback(),
 	}
 }
 

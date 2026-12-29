@@ -11,7 +11,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	setdialog "plume/internal/app/settings/dialog"
-	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
+	setcollab "plume/internal/app/settings/dialog/collab"
 	"plume/internal/app/sidebar/rail/sessioncards"
 	"plume/internal/app/state"
 	statenav "plume/internal/app/state/interaction/navigation"
@@ -131,7 +131,7 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	}
 
 	// 热停用模块后，待审批琥珀胶囊与绿色完成胶囊均立即消失并恢复默认侧栏样式。
-	if err := h.app.actions.SetPluginEnabled(setsessioncards.PluginID, false); err != nil {
+	if err := h.app.actions.SetPluginEnabled(setcollab.SessionCardsPluginID, false); err != nil {
 		t.Fatalf("热停用 plume.session-status-cards 失败: %v", err)
 	}
 	h.applyUntil("热停用后清除所有会话状态卡片胶囊", func() bool {
@@ -267,7 +267,7 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 
 	// 5. 「设置 › 插件 › 内置」详情页渲染原生设置页，切换两个开关即时写入偏好并联动已查看绿卡。
 	m := locales.In("zh-Hans")
-	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, setsessioncards.PluginID)
+	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, setcollab.SessionCardsPluginID)
 	h.settle()
 	if !h.tester.HasText(m.SessionCardsSettingsSection()) ||
 		!h.tester.HasText(m.SessionCardsShowTimerTitle()) ||
@@ -302,7 +302,7 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	sHotWaitNoView := seedTestSession(t, h, "热启用无视图审批会话", nil)
 	sHotAnswering := seedTestSession(t, h, "热启用已应答审批会话", nil)
 	sHotDisposed := seedTestSession(t, h, "热启用已销毁视图会话", nil)
-	if err := h.app.actions.SetPluginEnabled(setsessioncards.PluginID, false); err != nil {
+	if err := h.app.actions.SetPluginEnabled(setcollab.SessionCardsPluginID, false); err != nil {
 		t.Fatalf("热停用失败: %v", err)
 	}
 	h.app.publishTurnStarted(sBg.ID, "", "")
@@ -333,7 +333,7 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 		{Req: agent.ApprovalRequest{ID: "hot-ap-2", SessionID: sHotWaitNoView.ID, ToolName: "bash"}},
 		{Req: agent.ApprovalRequest{ID: "hot-ap-3", SessionID: sHotAnswering.ID, ToolName: "bash"}, Answering: true},
 	}
-	if err := h.app.actions.SetPluginEnabled(setsessioncards.PluginID, true); err != nil {
+	if err := h.app.actions.SetPluginEnabled(setcollab.SessionCardsPluginID, true); err != nil {
 		t.Fatalf("热启用失败: %v", err)
 	}
 	if dec := h.app.sidebar.rail.SessionCardDecoration(sHotRun.ID, true, true); dec.Status != sessioncards.Running {

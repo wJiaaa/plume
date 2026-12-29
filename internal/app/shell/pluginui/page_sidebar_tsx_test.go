@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/ui/tokens/theme"
 )
@@ -79,7 +80,7 @@ export default function OpsSidebar() {
 			{Path: "ui/Sidebar.tsx", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(src))},
 		},
 	}
-	mgr := NewManager(ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime:     rt,
 		SessionIDFn: func() string { return "sess-1" },
 	})

@@ -38,7 +38,7 @@ import (
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	setappearance "plume/internal/app/settings/appearance"
 	setdialog "plume/internal/app/settings/dialog"
-	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
+	setcollab "plume/internal/app/settings/dialog/collab"
 	setmodels "plume/internal/app/settings/models"
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
@@ -49,6 +49,7 @@ import (
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/screenhost"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnctl"
@@ -140,7 +141,7 @@ type app struct {
 	chat               chatHosts
 	turnHost           turnhost.Host
 	appearanceHost     appearancehost.Host
-	pluginUIMgr        *pluginui.Manager
+	pluginUIMgr        *htmlhost.Manager
 	extUI              *pluginui.ExternalUIAdapter
 	actions            *actions.Host
 	collab             *collab.Host
@@ -222,7 +223,7 @@ func newApp(dataDir string, store *session.Store, pref prefs.Preferences, update
 	}}
 	a.sessionCards = sessioncards.NewCoordinator(
 		&a.App,
-		func() bool { return a.Prefs.PluginEnabled(setsessioncards.PluginID, true) },
+		func() bool { return a.Prefs.PluginEnabled(setcollab.SessionCardsPluginID, true) },
 		func(sid string) bool { return deskwin.IsSessionVisible(&a.App, sid) },
 	)
 	a.PluginSurfaces.SetTextResolver(resolvePluginSurfaceText)

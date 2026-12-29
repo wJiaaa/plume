@@ -141,7 +141,7 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_SAME_DOMAIN_DAG["app/shell"] 对齐。
 		PluginOpsSameDomain: map[string]map[string]bool{
 			"pluginops/capabilities": stringSet("turnhost", "turnhost/sessionops"),
-			"pluginops/actions":      stringSet("pluginui", "turnhost", "turnhost/sessionops"),
+			"pluginops/actions":      stringSet("pluginui", "pluginui/htmlhost", "turnhost", "turnhost/sessionops"),
 			"pluginops/collab":       stringSet("turnctl/collab"),
 		},
 		// 与 scripts/ci/lib/check_imports.py 中 PLUGINOPS_ALLOWED_TARGET_DOMAINS 对齐。

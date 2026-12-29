@@ -11,10 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	browserset "plume/internal/app/settings/dialog/browser"
-	sessioncardsset "plume/internal/app/settings/dialog/sessioncards"
-	sessionsset "plume/internal/app/settings/dialog/sessions"
-	sidechatset "plume/internal/app/settings/dialog/sidechat"
-	spawnset "plume/internal/app/settings/dialog/spawnsession"
+	collabset "plume/internal/app/settings/dialog/collab"
 	subagentset "plume/internal/app/settings/dialog/subagents"
 	usageset "plume/internal/app/settings/dialog/usage"
 	worktreeset "plume/internal/app/settings/dialog/worktree"
@@ -27,9 +24,9 @@ import (
 
 func (a *view) nativeSettingsBuilder(pluginID string) func() {
 	switch pluginID {
-	case sessioncardsset.PluginID:
+	case collabset.SessionCardsPluginID:
 		return func() {
-			sessioncardsset.BuildPage(sessioncardsset.Host{
+			collabset.BuildSessionCardsPage(collabset.SessionCardsHost{
 				Prefs:           &a.app.Prefs,
 				SavePreferences: a.app.SavePreferences,
 			})
@@ -40,12 +37,12 @@ func (a *view) nativeSettingsBuilder(pluginID string) func() {
 		return func() { worktreeset.BuildPage(a.worktreeSettingsState(), a.worktreeSettingsHost()) }
 	case browserset.PluginID:
 		return func() { browserset.BuildPage(a.browserSettingsState(), a.browserSettingsHost()) }
-	case sessionsset.PluginID:
-		return func() { sessionsset.BuildPage(a.sessionsSettingsHost()) }
-	case spawnset.PluginID:
-		return func() { spawnset.BuildPage(a.spawnSettingsHost()) }
-	case sidechatset.PluginID:
-		return func() { sidechatset.BuildPage(a.sideChatSettingsHost()) }
+	case collabset.SessionsPluginID:
+		return func() { collabset.BuildSessionsPage(a.sessionsSettingsHost()) }
+	case collabset.SpawnSessionPluginID:
+		return func() { collabset.BuildSpawnSessionPage(a.spawnSettingsHost()) }
+	case collabset.SideChatPluginID:
+		return func() { collabset.BuildSideChatPage(a.sideChatSettingsHost()) }
 	case subagentset.PluginID:
 		return func() { subagentset.BuildPage(a.subagentsSettingsState(), a.subagentsSettingsHost()) }
 	}
@@ -69,7 +66,7 @@ func (a *view) buildNativeSettingsSection(sec statenav.SettingsSectionID) bool {
 }
 
 func (a *view) buildSpawnGeneralSettingsRow() {
-	spawnset.BuildGeneralRow(a.spawnSettingsHost())
+	collabset.BuildSpawnSessionGeneralRow(a.spawnSettingsHost())
 }
 
 func (a *view) resetNativeSettingsOverlays() {
@@ -127,8 +124,8 @@ func (a *view) nativeSettingsShown(sec statenav.SettingsSectionID, pluginID stri
 	return false
 }
 
-func (a *view) sessionsSettingsHost() sessionsset.Host {
-	var h sessionsset.Host
+func (a *view) sessionsSettingsHost() collabset.SessionsHost {
+	var h collabset.SessionsHost
 	if a.host != nil {
 		h = a.host.SessionsSettings
 	}
@@ -138,8 +135,8 @@ func (a *view) sessionsSettingsHost() sessionsset.Host {
 	return h
 }
 
-func (a *view) spawnSettingsHost() spawnset.Host {
-	var h spawnset.Host
+func (a *view) spawnSettingsHost() collabset.SpawnSessionHost {
+	var h collabset.SpawnSessionHost
 	if a.host != nil {
 		h = a.host.SpawnSettings
 	}
@@ -160,8 +157,8 @@ func (a *view) spawnSettingsHost() spawnset.Host {
 	return h
 }
 
-func (a *view) sideChatSettingsHost() sidechatset.Host {
-	return sidechatset.Host{
+func (a *view) sideChatSettingsHost() collabset.SideChatHost {
+	return collabset.SideChatHost{
 		Models: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(a.app.Models)

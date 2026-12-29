@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
@@ -152,8 +153,8 @@ func TestTranscriptUsesTrueAlphaEdgeFadeMaskWithoutWhiteBar(t *testing.T) {
 }
 
 func TestTranscriptBottomInsetClearsFloatingBackToBottomButton(t *testing.T) {
-	if transcriptBottomInset < 56 {
-		t.Fatalf("UI-09 底部安全留白过窄（got=%.1f），至少应 >= 56px 以留出回底按钮与呼吸净空", transcriptBottomInset)
+	if viewport.BottomInset < 56 {
+		t.Fatalf("UI-09 底部安全留白过窄（got=%.1f），至少应 >= 56px 以留出回底按钮与呼吸净空", viewport.BottomInset)
 	}
 	sv := makeMultiRoundView("sess-ui09-bottom", 18, false)
 	lastMsg := sv.Messages[len(sv.Messages)-1]

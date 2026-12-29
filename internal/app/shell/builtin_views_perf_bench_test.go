@@ -40,8 +40,8 @@ import (
 	panelbrowser "plume/internal/app/panel/browser"
 	panelsidechat "plume/internal/app/panel/sidechat"
 	panelwebpreview "plume/internal/app/panel/webpreview"
-	sidechatset "plume/internal/app/settings/dialog/sidechat"
-	"plume/internal/app/shell/pluginui"
+	setcollab "plume/internal/app/settings/dialog/collab"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
@@ -972,7 +972,7 @@ func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport 
 // 场景 2：流式终端高频输出同时调整尺寸（高负载 30s×3 轮）。
 func benchTerminalHighFreqResize(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	const benchPluginID = "com.plumeai.bench-pty"
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 
 	ptyConn := newPerfPTYConn()
@@ -1913,7 +1913,7 @@ type destroyedViewProbe struct {
 	padding   [128]byte
 }
 
-// countActivePTYRelayGoroutines 通过运行时全部协程栈真实统计仍在运行的 pluginui.(*Manager).runPTYRelay 数量。
+// countActivePTYRelayGoroutines 通过运行时全部协程栈真实统计仍在运行的 htmlhost.(*Manager).runPTYRelay 数量。
 func countActivePTYRelayGoroutines() int {
 	size := 64 * 1024
 	for {
@@ -1986,9 +1986,9 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 	pal.Reduced = true
 
 	// 使用虚拟 WebView 工厂支撑 T11 外部 HTML 表面挂载/卸载回收基准。
-	t11Mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	t11Mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime: pluginRT,
-		WebViewFactory: func(_ *mygo.Window, _ mygo.WebViewOptions) (pluginui.WebViewHandle, error) {
+		WebViewFactory: func(_ *mygo.Window, _ mygo.WebViewOptions) (htmlhost.WebViewHandle, error) {
 			return &wireTestWebView{page: new(mygo.Page)}, nil
 		},
 	})
@@ -2023,11 +2023,10 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 				liveViewSubs[subID] = func(string, json.RawMessage) { _ = probe.round }
 				ui.OnCleanup(func() { delete(liveViewSubs, subID) })
 				ui.Column().Key(fmt.Sprintf("t11-stage-%d", r)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					sidechatset.BuildPage(sidechatset.Host{
+					setcollab.BuildSideChatPage(setcollab.SideChatHost{
 						KeyPrefix:       fmt.Sprintf("t11-sc-%d", r),
 						DefaultModel:    func() string { return "" },
 						ConfirmCloseTab: func() bool { return true },
-						ModuleEnabled:   func() bool { return true },
 					})
 					panelwebpreview.BuildWebPreviewPane(&h.app.App, &panelwebpreview.Host{
 						BuildViewport:    func(string) {},
@@ -2113,7 +2112,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		mgr := t11Mgr
 		surfID := fmt.Sprintf("t11-ext-surf-%d", round)
 		const targetSlotID = "probe-panel"
-		if _, err := mgr.EnsureMounted(nil, pluginui.SurfaceDescriptor{
+		if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 			PluginID:   perfProbePluginID,
 			SlotID:     targetSlotID,
 			SurfaceID:  surfID,
@@ -2132,7 +2131,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		mountErrCh := make(chan error, 1)
 		var committedGen string
 		var committedSeq uint64
-		go func(ctx context.Context, m *pluginui.Manager, id string) {
+		go func(ctx context.Context, m *htmlhost.Manager, id string) {
 			g, sq, err := m.WaitSurfaceMounted(ctx, perfProbePluginID, id)
 			committedGen, committedSeq = g, sq
 			mountErrCh <- err

@@ -23,6 +23,7 @@ import (
 	setdialog "plume/internal/app/settings/dialog"
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -584,7 +585,7 @@ func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
 func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
+	h.app.pluginUIMgr = htmlhost.NewManager(htmlhost.ManagerConfig{
 		SessionIDFn: h.app.RT.CurrentSessionID,
 	})
 	t.Cleanup(h.app.pluginUIMgr.Close)
@@ -727,7 +728,7 @@ func (*staticSlotTestFacade) InvokeCapability(context.Context, string, pluginapi
 
 func TestExternalUIAdapterStaticSlotRoutesToSlotInvokeRPC(t *testing.T) {
 	facade := &staticSlotTestFacade{rpcCh: make(chan capturedStaticRPC, 4)}
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime:     facade,
 		SessionIDFn: func() string { return "sess-static-1" },
 	})

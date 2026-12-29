@@ -13,6 +13,7 @@ import (
 
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
@@ -88,7 +89,7 @@ export default function TestRailPage() {
 `, "RAIL-PAGE-BODY:"+f.pageKey)
 	rtWrap.stageFiles(t, f.pluginID, "g1", map[string]string{"Page.tsx": pageSrc})
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime: rtWrap,
 		OnInvalidate: func() {
 			h.app.RT.Dispatch(func() {

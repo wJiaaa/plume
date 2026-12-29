@@ -153,3 +153,169 @@ func TestDocGridEmptyStatesAndZeroStateSafe(t *testing.T) {
 	}
 	assertCleanReactive(t, tester)
 }
+
+func TestDocGridDefaultEnglishFallbacksAndCustomLabels(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+
+	// 1. 未注入 Labels 且窗口语种为 zh-Hans 时，全部兜底文案均为中性英文，零中文硬编码回流。
+	t.Run("default_english_without_labels", func(t *testing.T) {
+		st := NewState()
+		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				Build(st, Spec{
+					Key: "dg-default-en",
+					Tables: []TableData{
+						{
+							Name:          "Metrics",
+							Kind:          "sheet",
+							Headers:       []string{"col1"},
+							Rows:          [][]Cell{{{Text: "a"}}, {{Text: "b"}}},
+							TotalRows:     5,
+							TotalCols:     4,
+							TruncatedRows: true,
+							TruncatedCols: true,
+						},
+						{
+							Name:      "Single",
+							Kind:      "table",
+							Headers:   []string{"id"},
+							Rows:      [][]Cell{{{Text: "1", Numeric: true}}},
+							TotalRows: 1,
+							TotalCols: 1,
+						},
+						{
+							Name:    "Blank",
+							Kind:    "table",
+							Headers: []string{"k"},
+						},
+					},
+					TotalTables:     5,
+					TruncatedTables: true,
+					Reduced:         true,
+				})
+			})
+		}, 680, 320)
+		defer tt.Close()
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+
+		for _, want := range []string{
+			"Showing 2 of 5 rows",
+			"Showing first 1 of 4 columns",
+			"Showing first 3 of 5 tables",
+		} {
+			if !tt.HasText(want) {
+				t.Fatalf("默认英文兜底缺失 %q，实际=%q", want, tt.Texts())
+			}
+		}
+		for _, forbid := range []string{"显示", "仅展示前", "行", "列", "个表"} {
+			if tt.HasText(forbid) {
+				t.Fatalf("未注入 Labels 时不应渲染中文兜底 %q，实际=%q", forbid, tt.Texts())
+			}
+		}
+
+		if err := tt.Click("Single"); err != nil {
+			t.Fatalf("切换到 Single 表失败：%v", err)
+		}
+		tt.Frame()
+		if !tt.HasText("1 rows") {
+			t.Fatalf("非截断表应显示默认英文 '1 rows'，实际=%q", tt.Texts())
+		}
+
+		if err := tt.Click("Blank"); err != nil {
+			t.Fatalf("切换到 Blank 表失败：%v", err)
+		}
+		tt.Frame()
+		if !tt.HasText("Empty") {
+			t.Fatalf("空表应显示默认英文 'Empty'，实际=%q", tt.Texts())
+		}
+		assertCleanReactive(t, tt)
+
+		emptyTT := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				Build(NewState(), Spec{Key: "dg-default-empty-all", Reduced: true})
+			})
+		}, 480, 240)
+		defer emptyTT.Close()
+		emptyTT.SetLocale("zh-Hans")
+		emptyTT.Frame()
+		if !emptyTT.HasText("No sheets or tables found") {
+			t.Fatalf("空表集合应显示默认英文兜底，实际=%q", emptyTT.Texts())
+		}
+		assertCleanReactive(t, emptyTT)
+	})
+
+	// 2. 注入自定义中文响应式 Labels 时按注入文案渲染并支持热更新。
+	t.Run("injected_chinese_labels", func(t *testing.T) {
+		useZH := ui.NewSignal(true)
+		st := NewState()
+		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				Build(st, Spec{
+					Key: "dg-custom-zh",
+					Tables: []TableData{
+						{
+							Name:          "Sheet1",
+							Kind:          "sheet",
+							Headers:       []string{"A"},
+							Rows:          [][]Cell{{{Text: "x"}}},
+							TotalRows:     10,
+							TotalCols:     6,
+							TruncatedRows: true,
+							TruncatedCols: true,
+						},
+					},
+					TotalTables:     4,
+					TruncatedTables: true,
+					Reduced:         true,
+					Labels: Labels{
+						RowPartialText: func(shown, total int) string {
+							if useZH.Get() {
+								return fmt.Sprintf("共显示 %d/%d 行", shown, total)
+							}
+							return fmt.Sprintf("Custom %d/%d rows", shown, total)
+						},
+						ColTruncText: func(shown, total int) string {
+							if useZH.Get() {
+								return fmt.Sprintf("截断列 %d/%d", shown, total)
+							}
+							return fmt.Sprintf("Cols %d/%d", shown, total)
+						},
+						TableTruncText: func(shown, total int) string {
+							if useZH.Get() {
+								return fmt.Sprintf("截断表 %d/%d", shown, total)
+							}
+							return fmt.Sprintf("Tables %d/%d", shown, total)
+						},
+						ReadOnlyBadge: func() string {
+							if useZH.Get() {
+								return "只读视图"
+							}
+							return "Read-only"
+						},
+					},
+				})
+			})
+		}, 680, 320)
+		defer tt.Close()
+		tt.Frame()
+
+		for _, want := range []string{"共显示 1/10 行", "截断列 1/6", "截断表 1/4", "只读视图"} {
+			if !tt.HasText(want) {
+				t.Fatalf("注入中文 Labels 缺失 %q，实际=%q", want, tt.Texts())
+			}
+		}
+
+		useZH.Set(false)
+		tt.Frame()
+		for _, want := range []string{"Custom 1/10 rows", "Cols 1/6", "Tables 1/4", "Read-only"} {
+			if !tt.HasText(want) {
+				t.Fatalf("切换响应式 Labels 后缺失 %q，实际=%q", want, tt.Texts())
+			}
+		}
+		assertCleanReactive(t, tt)
+	})
+}

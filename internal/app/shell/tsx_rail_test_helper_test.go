@@ -15,7 +15,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -130,7 +130,7 @@ func attachTSXTestRuntimeForHarness(t *testing.T, h *harness) (*pluginruntime.Ru
 	if old := h.app.pluginUIMgr; old != nil {
 		old.Close()
 	}
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime:          rtWrap,
 		HostActionFn:     h.app.actions.Handle,
 		OpenExternalFn:   h.app.actions.OpenExternalURL,

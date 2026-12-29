@@ -511,3 +511,92 @@ func TestUsageDirectLoadDataPipelineZeroProtocol(t *testing.T) {
 	}
 	assertCleanReactive(t, tester)
 }
+
+func TestUsageCustomDateCalendarLocaleHotSwitch(t *testing.T) {
+	fixedNow := time.Date(2026, 6, 15, 10, 0, 0, 0, time.Local)
+	host := Host{
+		Now: func() time.Time { return fixedNow },
+		QueryReport: func(filter Filter, done func(Report, error)) {
+			done(makeRichReport(filter), nil)
+		},
+	}
+
+	mounts := 0
+	pageState := NewState()
+	darkSig := ui.NewSignal(false)
+	reducedSig := ui.NewSignal(true)
+	tester := ui.NewTesterWith(func() {
+		mounts++
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{
+				Dark:     darkSig.Get(),
+				Accent:   theme.AccentBlue,
+				Contrast: 0.5,
+				Reduced:  reducedSig.Get(),
+			}
+		})
+		theme.Bind(res)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(pageState, host)
+		})
+	}, 960, 1200, ui.TesterOptions{Now: fixedNow})
+	defer tester.Close()
+
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	mZH := locales.In("zh-Hans")
+	if err := tester.Click(mZH.UsageRangeCustom()); err != nil {
+		t.Fatalf("切到自定义日期失败: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("打开日历：Start (YYYY-MM-DD)"); err != nil {
+		t.Fatalf("点击中文日历按钮失败: %v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+
+	for _, want := range []string{"2026年6月", "周日", "周一", "今天", "清空"} {
+		if !tester.HasText(want) {
+			t.Fatalf("zh-Hans 日历弹层缺少 %q，texts=%v", want, tester.Texts())
+		}
+	}
+
+	// 热切英文：零重建并即时刷新年月、星期、按钮与月份网格年份标题（无“年”后缀）。
+	tester.SetLocale("en")
+	tester.Frame()
+	if mounts != 1 {
+		t.Fatalf("日历弹层切语言不得重建使用统计页：mounts=%d", mounts)
+	}
+	for _, want := range []string{"Jun 2026", "Sun", "Mon", "Today", "Clear"} {
+		if !tester.HasText(want) {
+			t.Fatalf("en 日历弹层缺少 %q，texts=%v", want, tester.Texts())
+		}
+	}
+	hasENTrigger := false
+	for _, n := range tester.AccessAll() {
+		if n.Name == "Open calendar: Start (YYYY-MM-DD)" {
+			hasENTrigger = true
+			break
+		}
+	}
+	if !hasENTrigger {
+		t.Fatalf("en 日历触发按钮无障碍名称未切换，nodes=%v", tester.AccessAll())
+	}
+
+	if err := tester.Click("Jun 2026"); err != nil {
+		t.Fatalf("点击 Jun 2026 展开月份网格失败: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("2026") || tester.HasText("2026年") || !tester.HasText("Jan") || !tester.HasText("Dec") {
+		t.Fatalf("en 月份网格年份或月份简称异常，texts=%v", tester.Texts())
+	}
+
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	if mounts != 1 || !tester.HasText("2026年") || !tester.HasText("1月") || !tester.HasText("12月") {
+		t.Fatalf("切回 zh-Hans 后月份网格未即时恢复中文：mounts=%d texts=%v", mounts, tester.Texts())
+	}
+	assertCleanReactive(t, tester)
+}

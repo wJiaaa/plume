@@ -12,7 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	collabbridge "plume/internal/app/shell/hosts/collab"
-	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
@@ -108,7 +108,7 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 
 func TestPluginHostActionMetadataDoesNotDeadlockUIThread(t *testing.T) {
 	h := newHarness(t)
-	h.app.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
+	h.app.pluginUIMgr = htmlhost.NewManager(htmlhost.ManagerConfig{
 		SessionIDFn: h.app.RT.CurrentSessionID,
 	})
 	t.Cleanup(h.app.pluginUIMgr.Close)

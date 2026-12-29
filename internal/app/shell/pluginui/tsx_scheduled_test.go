@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
@@ -247,7 +248,7 @@ func TestScheduledInstalledTSXEndToEnd(t *testing.T) {
 		NotificationOps: notifOps,
 	})
 
-	mgr := NewManager(ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime: rt,
 		OnError: func(pid string, err error) {
 			t.Errorf("pluginui error [%s]: %v", pid, err)

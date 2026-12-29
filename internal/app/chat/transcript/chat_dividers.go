@@ -4,12 +4,14 @@ package transcript
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -21,6 +23,34 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+func (a *view) buildConversationTime(at, now time.Time) {
+	if at.IsZero() {
+		return
+	}
+	c, pal := ui.Current(), theme.Reader()
+	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 0), s.Justify(s.Center)).Children(func() {
+		ui.Text(func() string { return FormatConversationTimeFor(locales.In(c.Locale()), at, now) }).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"))
+	})
+}
+
+// FormatConversationTimeFor 按本地化规则格式化对话时间分割线文本，零值时间返回空串。
+func FormatConversationTimeFor(m locales.Messages, at, now time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	timePart := fmt.Sprintf("%d:%02d", at.Hour(), at.Minute())
+	switch {
+	case kit.SameCalendarDay(at, now):
+		return m.ChatTimeToday(timePart)
+	case kit.SameCalendarDay(at, now.AddDate(0, 0, -1)):
+		return m.ChatTimeYesterday(timePart)
+	case at.Year() != now.Year():
+		return m.ChatDateWithYear(at, timePart)
+	default:
+		return m.ChatDateThisYear(at, timePart)
+	}
+}
 
 func (a *view) buildCompactionRowFor(cp *pane.ChatPane, run *session.CompactionRun) {
 	if run == nil {
@@ -530,4 +560,81 @@ func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.Se
 		}
 	}
 	return kit.FnvMixString(h, cards.ToolMediaStripSignature(view, nonPluginMembers, pluginMembers))
+}
+
+func revealSettleSpec(
+	c *ui.Context,
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
+	scrollSt *ui.ScrollState,
+	revealed *ui.Signal[bool],
+	snapMemo *ui.Memo[transcriptSnap],
+	bumpWindow func(),
+	blocked func() bool,
+) viewport.RevealSettleSpec {
+	return viewport.RevealSettleSpec{
+		Context:     c,
+		Viewport:    vp,
+		ListEl:      listEl,
+		ScrollState: scrollSt,
+		Revealed:    revealed,
+		ReadHolding: func() bool { return snapMemo.Get().holding },
+		ReadItems:   func() []statetranscript.TranscriptItem { return snapMemo.Get().items },
+		BumpWindow:  bumpWindow,
+		Blocked:     blocked,
+	}
+}
+
+func contentBottomBindSpec(
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
+	scrollSt *ui.ScrollState,
+	snapMemo *ui.Memo[transcriptSnap],
+	listItemsMemo *ui.Memo[[]statetranscript.TranscriptItem],
+	readBottomPad func() float32,
+) viewport.ContentBottomBindSpec {
+	return viewport.ContentBottomBindSpec{
+		Viewport:      vp,
+		ListEl:        listEl,
+		ScrollState:   scrollSt,
+		ReadSlack:     func() float32 { return snapMemo.Get().slack },
+		ReadHasLater:  func() bool { return snapMemo.Get().hasLater },
+		ListItemsMemo: listItemsMemo,
+		ReadBottomPad: readBottomPad,
+	}
+}
+
+func (a *view) questionNavSpec(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	readSnap func() transcriptSnap,
+	readPaneW, readMaxW func() float32,
+	scrollSt *ui.ScrollState,
+	bumpWindow func(),
+	bottomInset func() float32,
+	readRed func() bool,
+) viewport.QuestionNavSpec {
+	return viewport.QuestionNavSpec{
+		App:  a.app,
+		View: view,
+		Pane: cp,
+		ReadSnap: func() viewport.QuestionNavSnap {
+			sn := readSnap()
+			return viewport.QuestionNavSnap{
+				Items:        sn.items,
+				StartRound:   sn.startRound,
+				TotalRounds:  sn.totalRounds,
+				RoundWeights: sn.roundWeights,
+			}
+		},
+		ReadPaneW:      readPaneW,
+		ReadMaxW:       readMaxW,
+		ScrollState:    scrollSt,
+		BumpWindow:     bumpWindow,
+		BottomInset:    bottomInset,
+		Reduced:        readRed,
+		ResolveSession: a.resolveBubbleSessionFor,
+		IsRegularUser:  isRegularUserMsg,
+		IsHumanUser:    isHumanUserMsg,
+	}
 }

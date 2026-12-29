@@ -15,7 +15,7 @@ import (
 
 	panelframe "plume/internal/app/panel/frame"
 	panelsidechat "plume/internal/app/panel/sidechat"
-	spawnset "plume/internal/app/settings/dialog/spawnsession"
+	collabset "plume/internal/app/settings/dialog/collab"
 	subagentset "plume/internal/app/settings/dialog/subagents"
 	turncollab "plume/internal/app/shell/turnctl/collab"
 	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
@@ -299,9 +299,9 @@ func (b *Bridge) AskInSideChatFromSelection(sessionID, rawText, fromLabel string
 }
 
 // BuildSpawnSettingsHost 构造「设置 › 衍生会话」宿主。
-func (b *Bridge) BuildSpawnSettingsHost() spawnset.Host {
+func (b *Bridge) BuildSpawnSettingsHost() collabset.SpawnSessionHost {
 	app := b.deps.App
-	return spawnset.Host{
+	return collabset.SpawnSessionHost{
 		OffersEnabled: app.Prefs.SpawnOffersEnabled,
 		SetOffersEnabled: func(on bool) {
 			b.spawn.SetOffersEnabled(on)

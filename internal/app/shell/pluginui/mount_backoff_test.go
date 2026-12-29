@@ -1,4 +1,4 @@
-// mount_backoff_test.go 验证声明式轻槽位在 MountUI 失败时按指数退避冷却，且在成功、换代或清理后即时复位，以及跨 TSX/声明式重挂 MountSeq 单调递增。
+// mount_backoff_test.go 验证跨外部 TSX 与声明式轻槽位重挂期间 MountSeq 全局单调递增且旧水位清理不误伤新挂载。
 package pluginui
 
 import (
@@ -18,84 +18,6 @@ import (
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
-
-func TestEnsureNativeSlotMountedExponentialBackoffAndReset(t *testing.T) {
-	rt := newFakeRuntime()
-	var mountErrMu sync.Mutex
-	var mountErr error = pluginapi.NewError(pluginapi.CodeBusy, "maximum running plugin processes reached")
-	errReported := make(chan error, 16)
-
-	rt.mountFn = func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-		mountErrMu.Lock()
-		err := mountErr
-		mountErrMu.Unlock()
-		if err != nil {
-			return nil, "", err
-		}
-		return json.RawMessage(`{"ok":true}`), "inst-1", nil
-	}
-
-	var clockMu sync.Mutex
-	now := time.Date(2026, 12, 16, 1, 0, 0, 0, time.UTC)
-	advance := func(d time.Duration) {
-		clockMu.Lock()
-		now = now.Add(d)
-		clockMu.Unlock()
-	}
-
-	mgr := NewManager(ManagerConfig{
-		Runtime: rt,
-		OnError: func(_ string, err error) {
-			errReported <- err
-		},
-	})
-	t.Cleanup(mgr.Close)
-	mgr.nowFn = func() time.Time {
-		clockMu.Lock()
-		defer clockMu.Unlock()
-		return now
-	}
-
-	// 1. 首次失败后进入 2s 冷却，窗口内连续调用绝不重入 MountUI。
-	mgr.EnsureNativeSlotMounted("com.demo.quote", "gen1", "welcome", "ext:com.demo.quote:welcome", pluginapi.UISlotWelcomeLine)
-	<-rt.mountCh
-	<-errReported
-
-	for i := 0; i < 5; i++ {
-		mgr.EnsureNativeSlotMounted("com.demo.quote", "gen1", "welcome", "ext:com.demo.quote:welcome", pluginapi.UISlotWelcomeLine)
-	}
-	select {
-	case req := <-rt.mountCh:
-		t.Fatalf("unexpected retry during 2s backoff window: %+v", req)
-	case <-time.After(40 * time.Millisecond):
-	}
-
-	// 2. 满 2s 后允许第 2 次尝试；再失败则退避翻倍至 4s，前进 3s 仍不得重入。
-	advance(mountBackoffBase)
-	mgr.EnsureNativeSlotMounted("com.demo.quote", "gen1", "welcome", "ext:com.demo.quote:welcome", pluginapi.UISlotWelcomeLine)
-	<-rt.mountCh
-	<-errReported
-
-	advance(3 * time.Second)
-	mgr.EnsureNativeSlotMounted("com.demo.quote", "gen1", "welcome", "ext:com.demo.quote:welcome", pluginapi.UISlotWelcomeLine)
-	select {
-	case req := <-rt.mountCh:
-		t.Fatalf("unexpected retry before 4s exponential backoff elapsed: %+v", req)
-	case <-time.After(40 * time.Millisecond):
-	}
-
-	// 3. 换代或 ClearStoppedInstanceMounts 必须立即清零冷却，允许即刻重新挂载。
-	mgr.ClearStoppedInstanceMounts("com.demo.quote", 0, 0)
-	mountErrMu.Lock()
-	mountErr = nil
-	mountErrMu.Unlock()
-	mgr.EnsureNativeSlotMounted("com.demo.quote", "gen1", "welcome", "ext:com.demo.quote:welcome", pluginapi.UISlotWelcomeLine)
-	select {
-	case <-rt.mountCh:
-	case <-time.After(time.Second):
-		t.Fatal("expected immediate MountUI retry after ClearStoppedInstanceMounts")
-	}
-}
 
 func TestMountSeqMonotonicAcrossTSXAndDeclarativeRemount(t *testing.T) {
 	mgr, rt, _ := newTestHarness(t)
@@ -261,7 +183,7 @@ unmounted:
 	}
 declMounted:
 	mgr.SetSlotBadge(auxID, "aux", 5)
-	mgr.unmountPluginTracked(auxID, 1)
+	mgr.UnmountPluginTracked(auxID, 1)
 	if meta, ok := mgr.SlotMeta(auxID, "aux"); !ok || !meta.HasBadge || meta.BadgeCount != 5 {
 		t.Fatalf("expected newer TSX slotMeta preserved across older cutoff cleanup, ok=%v got=%+v", ok, meta)
 	}

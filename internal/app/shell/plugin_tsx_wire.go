@@ -14,6 +14,7 @@ import (
 
 	chatcomposer "plume/internal/app/chat/composer"
 	chattranscript "plume/internal/app/chat/transcript"
+	chatviewport "plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/shell/pluginui"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/core/commands"
@@ -227,7 +228,7 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 			chattranscript.BuildSentAttachments(&a.App, &a.chat.transcript, key, sid, paths)
 		},
 		BuildBackToBottom: func(key string, scroll *ui.ScrollState, unread func() bool, onReturn func()) {
-			chattranscript.BuildBackToBottom(&a.App, key, scroll, unread, onReturn)
+			chatviewport.BuildBackToBottom(&a.App, key, scroll, unread, onReturn)
 		},
 		BuildMarkdown:   func(pluginID, _ string, opts pluginui.TSXMarkdownOptions) { a.buildTSXMarkdown(pluginID, opts) },
 		BuildListRow:    a.buildTSXListRow,

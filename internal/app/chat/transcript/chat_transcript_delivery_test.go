@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
@@ -520,8 +521,14 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 		},
 	}
 	items := BuildTranscriptItemsForViewWithOptions(sv, false, false, false)
-	qs := collectNavQuestionsFor(locales.In("zh-Hans"), items, sv.Messages, nil)
-	if len(qs) != 1 || qs[0].msgID != 1 {
+	qs := viewport.CollectNavQuestions(viewport.CollectNavQuestionsSpec{
+		LocaleMsgs:    locales.In("zh-Hans"),
+		Items:         items,
+		Messages:      sv.Messages,
+		IsRegularUser: isRegularUserMsg,
+		IsHumanUser:   isHumanUserMsg,
+	})
+	if len(qs) != 1 || qs[0].MsgID != 1 {
 		t.Fatalf("QuestionNav 应仅收录真实人类提问，排除 Delivery；got=%+v", qs)
 	}
 	if isHumanUserMsg(sv.Messages[2]) {
@@ -598,10 +605,10 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 		{Kind: statetranscript.ItemReply, Key: "reply-1"},
 		{Kind: statetranscript.ItemDelivery, Key: "delivery-t1-1"},
 	}
-	if hidden := visibleTranscriptListItems(items, false); len(hidden) != 1 || hidden[0].Kind != statetranscript.ItemReply {
+	if hidden := viewport.VisibleListItems(items, false); len(hidden) != 1 || hidden[0].Kind != statetranscript.ItemReply {
 		t.Fatalf("lastReplyRevealed=false 时应过滤 ItemDelivery，got=%+v", hidden)
 	}
-	if shown := visibleTranscriptListItems(items, true); len(shown) != 2 || shown[1].Kind != statetranscript.ItemDelivery {
+	if shown := viewport.VisibleListItems(items, true); len(shown) != 2 || shown[1].Kind != statetranscript.ItemDelivery {
 		t.Fatalf("lastReplyRevealed=true 时应保留 ItemDelivery，got=%+v", shown)
 	}
 
@@ -667,20 +674,20 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 	// 回合刚结算且 SlackHoldUntil 已过期时应回收残留 Slack。
 	now := time.Now()
 	vp := &statetranscript.TranscriptViewport{Slack: 200, SlackHoldUntil: now.Add(-time.Second)}
-	if !shouldTrimSlackOnSettle(vp, now, transcriptSnap{tail: liveTailState{Running: true}}, transcriptSnap{}) {
+	if !viewport.ShouldTrimSlackOnSettle(vp, now, viewport.SettleTrimState{PrevRunning: true}) {
 		t.Fatal("回合结算且 Slack 已过期时应触发回收")
 	}
 }
 
 func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 	posWrites := 0
-	prevHook := onGrowingReplyPinWrite
-	onGrowingReplyPinWrite = func(_ string, h float32) {
+	prevHook := viewport.OnGrowingReplyPinWrite
+	viewport.OnGrowingReplyPinWrite = func(_ string, h float32) {
 		if h >= 0 {
 			posWrites++
 		}
 	}
-	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+	t.Cleanup(func() { viewport.OnGrowingReplyPinWrite = prevHook })
 
 	sv := makeMultiRoundView("sess-static-no-glide", 8, false)
 	a := newWiringTestApp()
@@ -816,13 +823,13 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	a.Composer.Panes.ActiveID = cp.ID
 
 	posWrites := 0
-	prevHook := onGrowingReplyPinWrite
-	onGrowingReplyPinWrite = func(_ string, h float32) {
+	prevHook := viewport.OnGrowingReplyPinWrite
+	viewport.OnGrowingReplyPinWrite = func(_ string, h float32) {
 		if h >= 0 {
 			posWrites++
 		}
 	}
-	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+	t.Cleanup(func() { viewport.OnGrowingReplyPinWrite = prevHook })
 
 	const viewH = float32(520)
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)

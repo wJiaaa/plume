@@ -19,6 +19,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/ui/engines/pluginsurface"
@@ -119,7 +120,7 @@ func (a *ExternalUIAdapter) CleanupRequestCard(requestID string) {
 		return
 	}
 	suffix := ":" + sanitizeSurfaceSegment(requestID)
-	a.cfg.Manager.UnmountMatching(func(d SurfaceDescriptor) bool {
+	a.cfg.Manager.UnmountMatching(func(d htmlhost.SurfaceDescriptor) bool {
 		return d.Slot == uischema.SlotRequestCard && strings.HasSuffix(d.SurfaceID, suffix)
 	}, "request_settled")
 	a.cleanupTSXRequestCard(suffix)
@@ -131,7 +132,7 @@ func (a *ExternalUIAdapter) CleanupDocumentViewer(viewerID string) {
 		return
 	}
 	suffix := ":" + sanitizeSurfaceSegment(viewerID)
-	a.cfg.Manager.UnmountMatching(func(d SurfaceDescriptor) bool {
+	a.cfg.Manager.UnmountMatching(func(d htmlhost.SurfaceDescriptor) bool {
 		return d.Slot == uischema.SlotDocumentViewer && strings.HasSuffix(d.SurfaceID, suffix)
 	}, "viewer_closed")
 }
@@ -354,7 +355,7 @@ func boxHeightAttr(height float32) s.Attr {
 	return s.Of(s.Grow(1), s.MinHeight(0))
 }
 
-func surfaceHeightAttr(ver *ui.Signal[uint64], mgr *Manager, surfaceID string, fixedH, fallbackH float32, dynamicH bool) s.Attr {
+func surfaceHeightAttr(ver *ui.Signal[uint64], mgr *htmlhost.Manager, surfaceID string, fixedH, fallbackH float32, dynamicH bool) s.Attr {
 	if !dynamicH {
 		return boxHeightAttr(fixedH)
 	}
@@ -381,7 +382,7 @@ func (a *ExternalUIAdapter) ensureRailMetersMounted() {
 	if cat == nil || !cat.hasRailMeterSlot {
 		return
 	}
-	mountVer := a.cfg.Manager.nativeMountResetVersion()
+	mountVer := a.cfg.Manager.NativeMountResetVersion()
 	if mark := a.railMetersMounted.Load(); mark != nil && mark.catalog == cat && mark.mountVer == mountVer {
 		return
 	}

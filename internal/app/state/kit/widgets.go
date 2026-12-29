@@ -44,6 +44,51 @@ func SearchInputBox(spec form.SearchBoxSpec) ui.Element {
 	return form.SearchBox(spec)
 }
 
+// DateRangeCalendarLabels 返回当前界面语言的 DateRangePicker 日历弹层与触发按钮文案集合，
+// 可直接作为 form.DateRangeSpec.CalendarLabels 响应式闭包传入，实现运行期切语言零重建。
+func DateRangeCalendarLabels() form.DateRangeCalendarLabels {
+	return DateRangeCalendarLabelsFor(locales.In(locales.ActiveLocale()))
+}
+
+// DateRangeCalendarLabelsFor 将指定语言消息集映射为 DateRangePicker 日历弹层与触发按钮文案集合。
+func DateRangeCalendarLabelsFor(m locales.Messages) form.DateRangeCalendarLabels {
+	return form.DateRangeCalendarLabels{
+		OpenCalendar:    m.CalendarOpen("{label}"),
+		Placeholder:     m.CalendarPlaceholder(),
+		PrevMonth:       m.CalendarPrevMonth(),
+		NextMonth:       m.CalendarNextMonth(),
+		PrevYear:        m.CalendarPrevYear(),
+		NextYear:        m.CalendarNextYear(),
+		Today:           m.CalendarToday(),
+		Clear:           m.CalendarClear(),
+		YearSuffix:      m.CalendarYearSuffix(),
+		YearMonthFormat: m.CalendarYearMonthFormat("{year}", "{month}"),
+		Months: [12]string{
+			m.CalendarMonthJan(),
+			m.CalendarMonthFeb(),
+			m.CalendarMonthMar(),
+			m.CalendarMonthApr(),
+			m.CalendarMonthMay(),
+			m.CalendarMonthJun(),
+			m.CalendarMonthJul(),
+			m.CalendarMonthAug(),
+			m.CalendarMonthSep(),
+			m.CalendarMonthOct(),
+			m.CalendarMonthNov(),
+			m.CalendarMonthDec(),
+		},
+		Weekdays: [7]string{
+			m.CalendarWeekdaySun(),
+			m.CalendarWeekdayMon(),
+			m.CalendarWeekdayTue(),
+			m.CalendarWeekdayWed(),
+			m.CalendarWeekdayThu(),
+			m.CalendarWeekdayFri(),
+			m.CalendarWeekdaySat(),
+		},
+	}
+}
+
 // WallNow 返回用于与持久化 Unix 时间戳做日历/相对时长比对的当前墙钟时间：
 // 真机或显式设置了墙钟起点的测试直接返回 c.Now()；无头 ui.NewTester 默认 1970 虚拟单调时钟下回退 time.Now()。
 func WallNow(c *ui.Context) time.Time {

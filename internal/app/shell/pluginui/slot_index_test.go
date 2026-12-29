@@ -3,6 +3,7 @@
 package pluginui
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
@@ -295,8 +297,16 @@ func TestSlotCacheInvalidationPrecisionAndResizeOcclusionStability(t *testing.T)
 	}
 
 	// 1. 仅改变 WebView 高度与模态遮挡，不得递增 SlotMetaVersion 或击穿目录快照缓存。
-	if _, err := mgr.handleResize("ext:com.acme.alpha:inspect", 420); err != nil {
-		t.Fatalf("handleResize failed: %v", err)
+	resizeInst, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
+		PluginID: "com.acme.alpha", SurfaceID: "ext:com.acme.alpha:inspect", Slot: uischema.SlotPanel, Entry: "ui/index.html",
+	})
+	if err != nil {
+		t.Fatalf("mount for resize failed: %v", err)
+	}
+	if _, err := mgr.HandleBridgeCall(context.Background(), "com.acme.alpha", "ext:com.acme.alpha:inspect", resizeInst.Page(), htmlhost.BridgeRequest{
+		Kind: "resize", Height: 420,
+	}); err != nil {
+		t.Fatalf("bridge resize failed: %v", err)
 	}
 	mgr.SetOcclusionState(true, false, false)
 	mgr.SetOcclusionState(false, true, false)
@@ -390,13 +400,13 @@ func TestSlotCacheInvalidationPrecisionAndResizeOcclusionStability(t *testing.T)
 	}
 
 	// 5. CleanupPlugin 卸载目标插件 HTML/原生视图、清理其元数据并失效缓存。
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.acme.alpha", SurfaceID: "ext:com.acme.alpha:inspect", Slot: uischema.SlotPanel, Entry: "ui/index.html",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	verBeforeCleanup := mgr.SlotMetaVersion()
-	adapter.CleanupPlugin("com.acme.alpha", UnmountAllMountSeq)
+	adapter.CleanupPlugin("com.acme.alpha", htmlhost.UnmountAllMountSeq)
 	if _, ok := mgr.Instance("ext:com.acme.alpha:inspect"); ok {
 		t.Fatal("CleanupPlugin must unmount plugin surfaces")
 	}
@@ -405,7 +415,7 @@ func TestSlotCacheInvalidationPrecisionAndResizeOcclusionStability(t *testing.T)
 	}
 	// 无 slotMeta 残留时再次 UnmountPlugin 或 Close 不误增 SlotMetaVersion。
 	verAfterCleanup := mgr.SlotMetaVersion()
-	mgr.UnmountPlugin("com.acme.alpha", UnmountAllMountSeq)
+	mgr.UnmountPlugin("com.acme.alpha", htmlhost.UnmountAllMountSeq)
 	if mgr.SlotMetaVersion() != verAfterCleanup {
 		t.Fatalf("UnmountPlugin without slotMeta must not bump SlotMetaVersion: before=%d after=%d", verAfterCleanup, mgr.SlotMetaVersion())
 	}

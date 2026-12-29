@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/chat/composer/mentions"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/agent/delivery/subagent"
@@ -229,7 +230,7 @@ func TestSessionMarkCoexistenceOrderOverflowAndRemount(t *testing.T) {
 }
 
 func TestQuoteActionCoexistenceOrderAndRemount(t *testing.T) {
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	defer mgr.Close()
 
 	var catalog []pluginui.ExternalSlotEntry
@@ -312,7 +313,7 @@ func TestLinkOpenerCoexistencePriorityFallbackAndRemount(t *testing.T) {
 	registerLinkPlugin("com.acme.link-first", 5, false)
 	registerLinkPlugin("com.acme.link-second", 10, true)
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: rt})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: rt})
 	defer mgr.Close()
 	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
 		Manager: mgr,
@@ -336,7 +337,7 @@ func TestLinkOpenerCoexistencePriorityFallbackAndRemount(t *testing.T) {
 	externalOpened := 0
 	actHost := actions.New(actions.Deps{
 		PluginRT:    func() *pluginruntime.Runtime { return rt },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return adapter },
 		NativeOpenLink: func(string, string, bool) (bool, error) {
 			nativeOpened++

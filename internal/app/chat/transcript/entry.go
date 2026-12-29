@@ -15,6 +15,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -42,8 +43,8 @@ type transcriptRowCtx struct {
 	initialMsgIDs     map[int]bool
 	arriveTracker     *anim.UserBubbleArriveTracker
 	replyTracker      *anim.ReplyEntranceTracker
-	turnTracker       *turnAnchorTracker
-	jumpFlash         *jumpFlashTracker
+	turnTracker       *viewport.TurnAnchorTracker
+	jumpFlash         *viewport.JumpFlashTracker
 	tailHandoff       *chatrun.HandoffState
 	mountedAtInit     bool
 	chips             *transcriptChipRegistry
@@ -538,4 +539,77 @@ func diffEmittedRuns(before, after []bool) []int {
 		}
 	}
 	return out
+}
+
+func (a *view) scanChatFindMatches(view *state.SessionView, cp *pane.ChatPane, query string, msgs locales.Messages) []pane.ChatFindMatch {
+	if view == nil || query == "" {
+		return nil
+	}
+	isChild := cp != nil && cp.IsChild()
+	stripFollowup := !isChild && a.app.NativeUIEnabled()
+	if stripFollowup {
+		if sid := paneSessionID(cp, view); sid != "" {
+			if sum, ok := a.app.FindSession(sid); ok && sum.IsChild() {
+				stripFollowup = false
+			}
+		}
+	}
+	var replyTransform func(string) string
+	if a.app.PluginRules.HasReplyTransforms() {
+		replyTransform = a.app.PluginRules.ApplyReplyTransforms
+	}
+	resolveSess := a.resolveBubbleSessionFor(msgs)
+	return chatmd.ScanSessionMessagesForFind(chatmd.FindScanSpec{
+		Messages:       view.Messages,
+		Query:          query,
+		StripFollowup:  stripFollowup,
+		ReplyTransform: replyTransform,
+		IsRegularUser:  isRegularUserMsg,
+		IsHiddenDelivery: func(m *statetranscript.ChatMessage) bool {
+			if cards.IsBackgroundCommandDelivery(m) {
+				return true
+			}
+			return (m.Delivery != nil || cards.IsSpawnedReportDelivery(m)) && !isRelayUserBubble(m)
+		},
+		IsSuppressedReply: func(m *statetranscript.ChatMessage) bool {
+			return isChildSuppressedReply(view, cp, m)
+		},
+		UserSpokenText: func(m *statetranscript.ChatMessage) string {
+			disp := m.DisplayText
+			if cp != nil && cp.Child.UserText != nil {
+				disp = paneUserText(cp, m)
+			}
+			return kit.ResolveSentBubbleWithSessions(m.Text, disp, m.Images, m.FileRefs, msgs, resolveSess).Spoken
+		},
+	})
+}
+
+func anchoredTurnRowSpec(
+	c *ui.Context,
+	vp *statetranscript.TranscriptViewport,
+	snapMemo *ui.Memo[transcriptSnap],
+	anchoredMsgID *int,
+	anchoredRowH, anchoredContentH *float32,
+	bumpWindow func(),
+	trackInner func(ui.Element),
+	renderContentRow func(statetranscript.TranscriptItem),
+) viewport.AnchoredTurnRowSpec {
+	return viewport.AnchoredTurnRowSpec{
+		Context:  c,
+		Viewport: vp,
+		ReadBoundItems: func(boundID int) []statetranscript.TranscriptItem {
+			sn := snapMemo.Get()
+			if sn.turnAnchorMsgID != boundID {
+				return nil
+			}
+			return sn.anchoredItems
+		},
+		ReadMinHeight:    func() float32 { return snapMemo.Get().turnMinH },
+		AnchoredMsgID:    anchoredMsgID,
+		AnchoredRowH:     anchoredRowH,
+		AnchoredContentH: anchoredContentH,
+		BumpWindow:       bumpWindow,
+		TrackInner:       trackInner,
+		RenderContentRow: renderContentRow,
+	}
 }

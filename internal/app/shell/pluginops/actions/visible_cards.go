@@ -11,6 +11,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -27,7 +28,7 @@ type cardSlotsCatalogCache struct {
 
 type visiblePaneInputCache struct {
 	rt                  *pluginruntime.Runtime
-	mgr                 *pluginui.Manager
+	mgr                 *htmlhost.Manager
 	catalogVer          uint64
 	sessionID           string
 	callIDs             map[string]struct{}
@@ -104,7 +105,7 @@ func (h *Host) hostSyncCache() *visibleHostSyncCache {
 
 func (c *visiblePaneInputCache) matches(
 	rt *pluginruntime.Runtime,
-	mgr *pluginui.Manager,
+	mgr *htmlhost.Manager,
 	catalogVer uint64,
 	sessionID string,
 	visible VisibleCards,
@@ -159,7 +160,7 @@ func (h *Host) RecordVisiblePluginCodeBlock(paneID, blockID string) {
 }
 
 // SyncVisiblePluginCards 根据本帧对话流虚拟列表实际渲染的调用、投递、对话富卡与代码块集合，
-// 同步 pluginui.Manager 卡片视口可见态，并在卡片离开全部窗格视口后触发离屏回收（须在 UI 主线程调用）。
+// 同步 htmlhost.Manager 卡片视口可见态，并在卡片离开全部窗格视口后触发离屏回收（须在 UI 主线程调用）。
 func (h *Host) SyncVisiblePluginCards(paneID, sessionID string, visible VisibleCards) {
 	if h == nil || h.closed.Load() {
 		return

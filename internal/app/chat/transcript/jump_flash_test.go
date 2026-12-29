@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/tokens/theme"
@@ -23,10 +24,10 @@ func TestJumpFlashHighlightsTargetBubbleOnceAndSettles(t *testing.T) {
 	vp := app.TranscriptViewportFor(cp, sv)
 	p := theme.Compute(false, theme.AccentBlue, 0)
 
-	var tracker *jumpFlashTracker
+	var tracker *viewport.JumpFlashTracker
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
-		tracker = newJumpFlashTracker(vp)
+		tracker = viewport.NewJumpFlashTracker(vp)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
 			newView(app, &Host{}).buildUserBubbleFor(sv, cp, msg,
 				func() bool { return true }, func() bool { return false }, true, nil, nil, tracker,
@@ -61,7 +62,7 @@ func TestJumpPendingScrollTriggersJumpFlash(t *testing.T) {
 	items := []statetranscript.TranscriptItem{
 		{Key: "u-19", Kind: statetranscript.ItemUser, Msg: &statetranscript.ChatMessage{Id: 19, Mine: true}},
 	}
-	applyTranscriptWindowPendingScroll(vp, items)
+	viewport.ApplyWindowPendingScroll(vp, items)
 	if vp.PendingJumpMsgID != 0 {
 		t.Fatalf("跨窗跳转后应清零 PendingJumpMsgID，实际 %d", vp.PendingJumpMsgID)
 	}

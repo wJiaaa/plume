@@ -21,6 +21,7 @@ import (
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -38,7 +39,7 @@ import (
 // initPluginUIManager 构造隔离 HTML/TSX 插件视图管理器并绑定协议、手势核验与停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
-	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
+	a.pluginUIMgr = htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime:          pluginRT,
 		HostActionFn:     a.actions.Handle,
 		OpenExternalFn:   a.actions.OpenExternalURL,

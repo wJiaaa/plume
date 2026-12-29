@@ -367,7 +367,7 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 		return formatChartReadoutSpans(curPal, m, idx)
 	}
 	ariaLabelFn := func() string {
-		return chartAriaLabel(modelMemo.Get().title, readoutFn())
+		return chartAriaLabel(modelMemo.Get().title, readoutFn(), r.labels.ChartFallback)
 	}
 
 	cardAttrs := []s.Attr{s.Width(s.Fill), s.Gap(theme.Space12)}

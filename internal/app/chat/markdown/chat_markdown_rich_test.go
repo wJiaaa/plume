@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/theme"
@@ -559,6 +560,76 @@ func TestMermaidThemeAnimationQuantizesRebuildCount(t *testing.T) {
 		p.Animating = step < 10
 		palSig.Set(p)
 		tt.Frame()
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestNativeUILabelsChartFallbackAndLocaleSwitch(t *testing.T) {
+	zhLbl := nativeUILabelsFor(locales.In("zh-Hans"))
+	enLbl := nativeUILabelsFor(locales.In("en"))
+	for name, pair := range map[string][2]string{
+		"Streaming":         {zhLbl.Streaming, enLbl.Streaming},
+		"Sent":              {zhLbl.Sent, enLbl.Sent},
+		"Send":              {zhLbl.Send, enLbl.Send},
+		"EmptyTable":        {zhLbl.EmptyTable, enLbl.EmptyTable},
+		"SelectEmpty":       {zhLbl.SelectEmpty, enLbl.SelectEmpty},
+		"On":                {zhLbl.On, enLbl.On},
+		"Off":               {zhLbl.Off, enLbl.Off},
+		"NodeError":         {zhLbl.NodeError, enLbl.NodeError},
+		"ViewSource":        {zhLbl.ViewSource, enLbl.ViewSource},
+		"FallbackTruncated": {zhLbl.FallbackTruncated, enLbl.FallbackTruncated},
+		"ChartFallback":     {zhLbl.ChartFallback, enLbl.ChartFallback},
+	} {
+		if pair[0] == "" || pair[1] == "" {
+			t.Fatalf("nativeUILabelsFor.%s 缺失词条：zh=%q en=%q", name, pair[0], pair[1])
+		}
+	}
+	if zhLbl.ChartFallback != "图表" || enLbl.ChartFallback != "Chart" {
+		t.Fatalf("ChartFallback 词条异常：zh=%q en=%q", zhLbl.ChartFallback, enLbl.ChartFallback)
+	}
+
+	uiMD := "```ui\n<Chart kind=\"pie\" x=\"name\" y=\"val\" data='[{\"name\":\"A\",\"val\":10},{\"name\":\"B\",\"val\":20}]' />\n```"
+	sv := &state.SessionView{
+		Id: "sess-chart-i18n",
+		Messages: []*statetranscript.ChatMessage{
+			{Id: 91, Seq: 1, Mine: false, Text: uiMD, Done: true},
+		},
+	}
+	app := &state.App{
+		CurrentID: "sess-chart-i18n",
+		Sessions:  []session.Summary{{ID: "sess-chart-i18n"}},
+		Views:     map[string]*state.SessionView{"sess-chart-i18n": sv},
+	}
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
+	tt := ui.NewTester(func() {
+		opts := OptionsForSession(app, nil, pal, "", "sess-chart-i18n", 91, KindReply)
+		ui.Column().Style(s.Width(640), s.Padding(12)).Children(func() {
+			uimd.View(uiMD, opts).Key("chart-i18n-md")
+		})
+	}, 720, 420)
+	defer tt.Close()
+
+	hasAccessName := func(want string) bool {
+		for _, n := range tt.AccessAll() {
+			if n.Name == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+	if !hasAccessName("图表") {
+		t.Fatalf("zh-Hans 下无标题饼图无障碍名称应为 '图表'，nodes=%v", tt.AccessAll())
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	tt.Frame()
+	if !hasAccessName("Chart") || hasAccessName("图表") {
+		t.Fatalf("切换至 en 后无标题饼图无障碍名称应更新为 'Chart'，nodes=%v", tt.AccessAll())
 	}
 	assertCleanReactive(t, tt)
 }

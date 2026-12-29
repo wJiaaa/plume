@@ -1,135 +1,30 @@
-// types.go 定义隔离 HTML 插件 WebView 宿主（plume-plugin-ui://）的跨文件共享契约、
-// 视图实例与原生 WebView 句柄适配器、目录缓存索引、请求类型与资源上限常量。
+// types.go 定义 ExternalUIAdapter 的槽位目录条目、无锁预编译索引缓存、共享辅助与 TSX 宿主桥接契约。
 package pluginui
 
 import (
-	"bytes"
 	"cmp"
-	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"hash/fnv"
-	"io"
-	"net/url"
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/pluginui/tsxhost"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 )
 
 const (
-	// PluginUIScheme 是外部插件 HTML 视图专用的隔离内存协议名。
-	PluginUIScheme = "plume-plugin-ui"
-	// MaxActiveCardWebViews 是单个窗口对话流中同时活跃的插件卡片 WebView 硬上限。
-	MaxActiveCardWebViews = 4
-	// MaxActivePanelWebViews 是全局右侧面板与左侧独立页同时活跃的插件 WebView LRU 上限。
-	MaxActivePanelWebViews = 6
-	// MaxBridgeRequestBytes 是单次 /__plume_bridge POST 载荷上限（256 KiB）。
-	MaxBridgeRequestBytes = 256 * 1024
-	// MaxGestureRequestBytes 是单次 /__plume_gesture POST 载荷上限（4 KiB）。
-	MaxGestureRequestBytes = 4 * 1024
-	// MaxFileStreamBytes 是 /__plume_file 受控只读文档与媒体预览流单文件上限（16 MiB）。
-	MaxFileStreamBytes = 16 * 1024 * 1024
+	// EventHostToolCardUpdated 重导出外部 TSX tool_card 通用上下文更新宿主事件名。
+	EventHostToolCardUpdated = tsxhost.EventHostToolCardUpdated
+	// EventHostSessionDeleted 重导出会话删除时向归属外部 TSX tool_card 推送的通用宿主事件名。
+	EventHostSessionDeleted = tsxhost.EventHostSessionDeleted
 )
-
-var (
-	// ErrManagerClosed 表示插件 WebView 管理器已关闭，拒绝继续挂载。
-	ErrManagerClosed = errors.New("pluginui manager closed")
-	// ErrWebViewUnavailable 表示当前运行环境无可用原生 WebView 后端。
-	ErrWebViewUnavailable = errors.New("native webview unavailable")
-)
-
-// WebViewHandle 封装隔离插件 WebView 的最小可控句柄，生产由 *mygo.WebView 实装，测试可注入无头假实现。
-type WebViewHandle interface {
-	WebView() *mygo.WebView
-	Page() *mygo.Page
-	LoadURL(rawURL string) error
-	Eval(js string) error
-	IsDestroyed() bool
-	Destroy()
-}
-
-// WebViewFactory 按目标窗口与隔离参数创建插件 WebView 句柄。
-type WebViewFactory func(win *mygo.Window, opts mygo.WebViewOptions) (WebViewHandle, error)
-
-// ManagerConfig 配置隔离 HTML 插件 WebView 宿主的运行时门面、请求解析、媒体读取与宿主回调。
-type ManagerConfig struct {
-	Runtime            RuntimeFacade
-	HostActionFn       func(ctx context.Context, pluginID string, act uischema.HostAction) (json.RawMessage, error)
-	OpenExternalFn     func(ctx context.Context, rawURL, sessionID string) error
-	ResolveRequestFn   func(ctx context.Context, pluginID, surfaceID, requestID, decision string, payload json.RawMessage) (json.RawMessage, error)
-	ResolveMediaFileFn func(pluginID, surfaceID, mediaRef string) (string, string, error)
-	SessionIDFn        func() string
-	OnResize           func(surfaceID string, height float32)
-	OnError            func(pluginID string, err error)
-	OnErrorToast       func(msg string)
-	OnTSXConsole       func(pluginID, level, message string)
-	OnInvalidate       func()
-	WebViewFactory     WebViewFactory
-}
-
-// tsxManagerHooks 聚合外部 TSX 宿主向 Manager 注册的无锁只读与分发回调（原子替换，零互斥锁）。
-type tsxManagerHooks struct {
-	publish           func(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool
-	unmountCard       func(surfaceID, reason string)
-	identity          func(surfaceID string) (pluginID, instanceGen string, mountSeq uint64, slotKind pluginapi.UISlotKind, ok bool)
-	waitIdentity      func(ctx context.Context, pluginID, surfaceID string) (instanceGen string, mountSeq uint64, ok bool, err error)
-	windowOwner       func(surfaceID string) (windowID string, popout, ok bool)
-	dispatchHostEvent func(slot pluginapi.UISlotKind, pluginID, sessionID, event string, payload json.RawMessage) int
-	updateToolCard    func(surfaceID string, raw json.RawMessage) (handled, pushed bool)
-}
-
-// BridgeRequest 描述隔离页面经 window.plume 向 /__plume_bridge 提交的结构化桥接请求。
-type BridgeRequest struct {
-	Kind         string          `json:"kind"`
-	Method       string          `json:"method,omitempty"`
-	Key          string          `json:"key,omitempty"`
-	Value        json.RawMessage `json:"value,omitempty"`
-	Args         json.RawMessage `json:"args,omitempty"`
-	SessionID    string          `json:"sessionId,omitempty"`
-	Action       string          `json:"action,omitempty"`
-	Target       string          `json:"target,omitempty"`
-	Payload      map[string]any  `json:"payload,omitempty"`
-	GestureToken string          `json:"gestureToken,omitempty"`
-	Height       float64         `json:"height,omitempty"`
-	Text         string          `json:"text,omitempty"`
-	RequestID    string          `json:"requestId,omitempty"`
-	Decision     string          `json:"decision,omitempty"`
-}
-
-// SurfaceDescriptor 描述一个待挂载或已挂载的插件 HTML 视图实例。
-type SurfaceDescriptor struct {
-	PluginID, DisplayName, Generation, SurfaceID, SlotID string
-	Slot                                                 uischema.SlotKind
-	Entry, Title, Icon, SessionID, DocumentPath          string
-	WindowID                                             string
-	Popout                                               bool
-	NewWebView                                           func(mygo.WebViewOptions) *mygo.WebView
-	InitialContext                                       json.RawMessage
-	Order                                                int
-	PreferredHeight                                      float32
-	MultiInstance                                        bool
-}
-
-// SlotMeta 记录外部插件经 setBadge/setTitle/setUnread 动态更新的实时槽位与面板元数据。
-type SlotMeta struct {
-	PluginID   string
-	Title      string
-	HasTitle   bool
-	BadgeCount int
-	HasBadge   bool
-	Unread     bool
-	HasUnread  bool
-	mountSeq   uint64
-}
 
 // ExternalSlotEntry 描述已启用外部插件声明的单个 UI 槽位元信息，供壳层从目录快照投影传入。
 type ExternalSlotEntry struct {
@@ -140,176 +35,6 @@ type ExternalSlotEntry struct {
 	EnabledOrder uint64
 	Slot         pluginapi.UISlotDecl
 	BadgeCount   int
-}
-
-// BridgeReceiver 由 Manager 实现并注册给 protocol.go，确保零跨包依赖与无头可测性。
-type BridgeReceiver interface {
-	AuthorizeCallerPage(pluginID, surfaceID string, caller *mygo.Page) bool
-	ResolveStagedFile(pluginID, surfaceID, relPath string) (absPath string, allowed bool)
-	OpenUIAsset(pluginID, surfaceID, relPath string) (rc io.ReadCloser, size int64, status int)
-	ResolveThemeCSS(pluginID, surfaceID string) string
-	ResolveDocumentFile(pluginID, surfaceID, requestedPath string) (absPath string, allowed bool)
-	ResolveMediaFile(pluginID, surfaceID, mediaRef string) (absPath, mimeType string, err error)
-	IssueGestureToken(pluginID, surfaceID string, caller *mygo.Page, eventType string) (string, error)
-	HandleBridgeCall(ctx context.Context, pluginID, surfaceID string, caller *mygo.Page, req BridgeRequest) (json.RawMessage, error)
-}
-
-// RuntimeFacade 抽象 pluginui 依赖的最小外部插件运行时能力，支持无头测试注入假后端。
-type RuntimeFacade interface {
-	StagedUIAssets(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
-	MountUI(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
-	UnmountUI(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
-	InvokeUIRPC(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
-	InvokeCapability(ctx context.Context, pluginID string, cap pluginapi.Capability, action, sessionID string, payload json.RawMessage) (json.RawMessage, error)
-}
-
-type pageBinding struct{ pluginID, surfaceID string }
-
-type surfaceInstance struct {
-	desc               SurfaceDescriptor
-	instanceGeneration string
-	win                *mygo.Window
-	handle             WebViewHandle
-	page               *mygo.Page
-	mountCancel        context.CancelFunc
-	mountDone          chan struct{}
-	mountErr           error
-	mountSeq           uint64
-	visible            bool
-	ready              bool
-	height             float32
-	lastUsedSeq        uint64
-}
-
-// WebView 返回底层原生 *mygo.WebView（无头假句柄或已销毁时返回 nil）。
-func (s *surfaceInstance) WebView() *mygo.WebView {
-	if s == nil || s.handle == nil || s.handle.IsDestroyed() {
-		return nil
-	}
-	return s.handle.WebView()
-}
-
-// Page 返回该实例绑定的 *mygo.Page。
-func (s *surfaceInstance) Page() *mygo.Page {
-	if s == nil {
-		return nil
-	}
-	return s.page
-}
-
-type realWebViewHandle struct{ wv *mygo.WebView }
-
-func (r realWebViewHandle) WebView() *mygo.WebView { return r.wv }
-func (r realWebViewHandle) IsDestroyed() bool      { return r.wv == nil || r.wv.IsDestroyed() }
-func (r realWebViewHandle) Page() *mygo.Page {
-	if r.wv == nil {
-		return nil
-	}
-	return r.wv.Page()
-}
-func (r realWebViewHandle) LoadURL(rawURL string) error {
-	if pg := r.Page(); pg != nil {
-		return pg.LoadURL(rawURL)
-	}
-	return errors.New("webview page unavailable")
-}
-func (r realWebViewHandle) Eval(js string) error {
-	if pg := r.Page(); pg != nil {
-		_, err := pg.Eval(js)
-		return err
-	}
-	return nil
-}
-func (r realWebViewHandle) Destroy() {
-	if r.wv != nil && !r.wv.IsDestroyed() {
-		r.wv.Destroy()
-	}
-}
-
-func isAllowedSurfaceNavigation(pluginID, rawURL string) bool {
-	pid := strings.TrimSpace(pluginID)
-	if pid == "" {
-		return false
-	}
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
-	}
-	return strings.EqualFold(u.Scheme, PluginUIScheme) && strings.EqualFold(u.Host, pid)
-}
-
-const maxWebViewConsoleLogBytes = 512
-
-func sanitizeWebViewConsoleText(msg mygo.ConsoleMessage) string {
-	raw := strings.TrimSpace(msg.Text)
-	if raw == "" {
-		return ""
-	}
-	var b strings.Builder
-	b.Grow(min(len(raw), maxWebViewConsoleLogBytes))
-	for _, r := range raw {
-		switch {
-		case r == '\r' || r == '\n' || r == '\t':
-			b.WriteByte(' ')
-		case r < 0x20 || r == 0x7f:
-			continue
-		default:
-			if b.Len()+len(string(r)) > maxWebViewConsoleLogBytes {
-				return b.String() + "…"
-			}
-			b.WriteRune(r)
-		}
-	}
-	out := strings.TrimSpace(b.String())
-	if out == "" {
-		return ""
-	}
-	if u := strings.TrimSpace(msg.URL); u != "" && msg.Line > 0 {
-		return fmt.Sprintf("%s (%s:%d)", out, u, msg.Line)
-	}
-	return out
-}
-
-func hardenWebViewPage(wv *mygo.WebView, pluginID string, onError func(string, error), onConsole func(string, string, string)) {
-	if wv == nil {
-		return
-	}
-	if pg := wv.Page(); pg != nil {
-		pg.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
-		pg.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
-		// 隔离插件 HTML 页面不得绕过宿主能力网关弹出裸系统文件选择框。
-		pg.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
-		// 显式锁定同源导航，既防止 Untrusted 页面跳转外站，也避免 MyGo 单布尔 programmatic 竞态误取消首屏加载。
-		pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
-			if e != nil && !isAllowedSurfaceNavigation(pluginID, e.URL) {
-				e.PreventDefault()
-			}
-		})
-		if onConsole != nil || onError != nil {
-			pg.OnConsoleMessage(func(msg mygo.ConsoleMessage) {
-				text := sanitizeWebViewConsoleText(msg)
-				if text == "" {
-					return
-				}
-				if onConsole != nil {
-					lvl := string(msg.Level)
-					if lvl == "" {
-						lvl = string(mygo.ConsoleLog)
-					}
-					onConsole(pluginID, lvl, text)
-				} else if msg.Level == mygo.ConsoleError && onError != nil {
-					onError(pluginID, fmt.Errorf("webview console error: %s", text))
-				}
-			})
-		}
-		if onError != nil {
-			pg.OnDidFailLoad(func(loadErr *mygo.LoadError) {
-				if loadErr != nil {
-					onError(pluginID, fmt.Errorf("webview load failed (%d): %s (%s)", loadErr.Code, loadErr.Description, loadErr.URL))
-				}
-			})
-		}
-	}
 }
 
 type slotCatalogCache struct {
@@ -374,7 +99,7 @@ func isTakeoverSlot(kind pluginapi.UISlotKind) bool {
 	return kind == pluginapi.UISlotTerminalOpener || kind == pluginapi.UISlotTerminalRunner
 }
 
-func resolveLiveBadge(metaSnap map[string]SlotMeta, pluginID, slotID string, fallback int) int {
+func resolveLiveBadge(metaSnap map[string]htmlhost.SlotMeta, pluginID, slotID string, fallback int) int {
 	if len(metaSnap) == 0 {
 		return fallback
 	}
@@ -399,7 +124,7 @@ func resolveLiveBadge(metaSnap map[string]SlotMeta, pluginID, slotID string, fal
 
 func buildSlotCatalogCache(
 	raw []ExternalSlotEntry,
-	metaSnap map[string]SlotMeta,
+	metaSnap map[string]htmlhost.SlotMeta,
 	hasVer bool,
 	ver, metaVer, invSeq, fp uint64,
 ) *slotCatalogCache {
@@ -528,34 +253,8 @@ func catalogFingerprint(raw []ExternalSlotEntry) uint64 {
 	return h.Sum64()
 }
 
-func normalizeDescriptor(desc SurfaceDescriptor) (SurfaceDescriptor, error) {
-	desc.PluginID, desc.SurfaceID = strings.TrimSpace(desc.PluginID), strings.TrimSpace(desc.SurfaceID)
-	desc.SlotID, desc.WindowID = strings.TrimSpace(desc.SlotID), strings.TrimSpace(desc.WindowID)
-	desc.InitialContext = bytes.Clone(bytes.TrimSpace(desc.InitialContext))
-	if desc.Entry = strings.TrimSpace(desc.Entry); desc.Entry == "" {
-		desc.Entry = defaultEntryPath
-	}
-	if desc.PluginID == "" || desc.SurfaceID == "" {
-		return SurfaceDescriptor{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "pluginId and surfaceId are required")
-	}
-	if !desc.Slot.IsHTMLSurface() {
-		return SurfaceDescriptor{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "slot is not an HTML surface slot")
-	}
-	return desc, nil
-}
-
-func isCardSlot(slot uischema.SlotKind) bool {
-	switch slot {
-	case uischema.SlotToolCard, uischema.SlotRequestCard, uischema.SlotCodeBlock,
-		uischema.SlotConversationCard:
-		return true
-	default:
-		return false
-	}
-}
-
-func descriptorFromEntry(e ExternalSlotEntry, surfaceID string, slot uischema.SlotKind, sessionID string) SurfaceDescriptor {
-	return SurfaceDescriptor{
+func descriptorFromEntry(e ExternalSlotEntry, surfaceID string, slot uischema.SlotKind, sessionID string) htmlhost.SurfaceDescriptor {
+	return htmlhost.SurfaceDescriptor{
 		PluginID: e.PluginID, DisplayName: e.DisplayName, Generation: e.Generation,
 		SurfaceID: surfaceID, SlotID: e.Slot.ID, Slot: slot,
 		Entry: e.Slot.Entry, Title: firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID), Icon: e.Slot.Icon,
@@ -579,6 +278,46 @@ func sanitizeSurfaceSegment(s string) string {
 		return "item"
 	}
 	return out
+}
+
+func externalSlotKey(pluginID, slotID string) string {
+	return externalSlotPrefix + strings.TrimSpace(pluginID) + ":" + strings.TrimSpace(slotID)
+}
+
+func panelSurfaceID(kind string, tabID int, multi bool) string {
+	if multi {
+		return fmt.Sprintf("%s:%d", kind, tabID)
+	}
+	return kind
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+func marshalRaw(v any) (json.RawMessage, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, err.Error())
+	}
+	return json.RawMessage(raw), nil
+}
+
+func firstNodeSummaryText(nodes []uischema.Node) string {
+	for _, n := range nodes {
+		if t := firstNonEmptyStr(n.Text, n.Title, n.Label); t != "" {
+			return t
+		}
+		if sub := firstNodeSummaryText(n.Children); sub != "" {
+			return sub
+		}
+	}
+	return ""
 }
 
 // TSXInteractionHooks 封装 shell 层向外部 TSX 视图注入的受控剪贴板写入、文件/目录选择器与拖放文件核验回调。

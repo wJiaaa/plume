@@ -734,7 +734,7 @@ def main(repo_root: str | None = None) -> int:
             "POS-struct-mutex-pluginui-manager",
             "internal/app/state/app.go",
             {
-                "internal/app/shell/pluginui/manager.go": """package pluginui
+                "internal/app/shell/pluginui/htmlhost/manager.go": """package htmlhost
 import "sync"
 type Manager struct {
 	mu sync.RWMutex
@@ -2124,21 +2124,21 @@ var pkgMu sync.Mutex
         ),
         (
             "R2i-struct-allowlist-sibling-file",
-            "internal/app/shell/pluginui/lifecycle.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/lifecycle.go",
+            """package htmlhost
 import "sync"
 type Manager struct {
 	mu sync.RWMutex
 }
 """,
             "禁止引入 sync.Mutex/RWMutex",
-            "internal/app/shell/pluginui/lifecycle.go:4:",
+            "internal/app/shell/pluginui/htmlhost/lifecycle.go:4:",
             False,
         ),
         (
             "R2j-struct-allowlist-other-struct",
-            "internal/app/shell/pluginui/manager.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/manager.go",
+            """package htmlhost
 import "sync"
 type Manager struct {
 	mu sync.RWMutex
@@ -2148,33 +2148,33 @@ type Helper struct {
 }
 """,
             "结构体 Helper 不在精确锁字段白名单内",
-            "internal/app/shell/pluginui/manager.go:7:",
+            "internal/app/shell/pluginui/htmlhost/manager.go:7:",
             False,
         ),
         (
             "R2k-struct-allowlist-exported-field",
-            "internal/app/shell/pluginui/manager.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/manager.go",
+            """package htmlhost
 import "sync"
 type Manager struct {
 	Mu sync.RWMutex
 }
 """,
             "结构体 Manager.Mu 为导出字段",
-            "internal/app/shell/pluginui/manager.go:4:",
+            "internal/app/shell/pluginui/htmlhost/manager.go:4:",
             False,
         ),
         (
             "R2l-struct-allowlist-wrong-type-rwmutex",
-            "internal/app/shell/pluginui/manager.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/manager.go",
+            """package htmlhost
 import "sync"
 type Manager struct {
 	mu sync.Mutex
 }
 """,
             "结构体 Manager.mu 锁类型不匹配（got=sync.Mutex want=sync.RWMutex）",
-            "internal/app/shell/pluginui/manager.go:4:",
+            "internal/app/shell/pluginui/htmlhost/manager.go:4:",
             False,
         ),
         (
@@ -2193,26 +2193,26 @@ type Service struct {
         ),
         (
             "R2n-struct-allowlist-pkg-level-mutex",
-            "internal/app/shell/pluginui/manager.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/manager.go",
+            """package htmlhost
 import "sync"
 var pkgMu sync.RWMutex
 """,
             "禁止声明包级互斥锁",
-            "internal/app/shell/pluginui/manager.go:3:",
+            "internal/app/shell/pluginui/htmlhost/manager.go:3:",
             False,
         ),
         (
             "R2o-struct-allowlist-embedded-mutex",
-            "internal/app/shell/pluginui/manager.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/manager.go",
+            """package htmlhost
 import "sync"
 type Manager struct {
 	sync.RWMutex
 }
 """,
             "结构体 Manager 禁止匿名嵌入互斥锁",
-            "internal/app/shell/pluginui/manager.go:4:",
+            "internal/app/shell/pluginui/htmlhost/manager.go:4:",
             False,
         ),
         (

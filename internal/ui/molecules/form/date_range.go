@@ -16,17 +16,35 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// DateRangeCalendarLabels 承载 DateRangePicker 日历弹层与触发按钮的可本地化文案；
+// 任意字段为空时自动回落中性英文默认值，供业务层通过 CalendarLabels 响应式闭包零重建注入。
+type DateRangeCalendarLabels struct {
+	OpenCalendar    string     // 触发按钮无障碍文案模板（支持 {label} 占位符或前缀拼接；空值默认 "Open calendar: {label}"）
+	Placeholder     string     // 起止槽位未选时的占位文案（空值默认 "Select"）
+	PrevMonth       string     // 上一月按钮无障碍名称（空值默认 "Previous month"）
+	NextMonth       string     // 下一月按钮无障碍名称（空值默认 "Next month"）
+	PrevYear        string     // 上一年按钮无障碍名称（空值默认 "Previous year"）
+	NextYear        string     // 下一年按钮无障碍名称（空值默认 "Next year"）
+	Today           string     // 底部「今天」按钮文案（空值默认 "Today"）
+	Clear           string     // 底部「清空」按钮文案（空值默认 "Clear"）
+	YearSuffix      string     // 年份网格标题后缀（空值默认 ""）
+	YearMonthFormat string     // 日视图年月标题模板（支持 {year} 与 {month} 占位符；空值默认 "{month} {year}"）
+	Months          [12]string // 1..12 月简称（空项分别回落 "Jan".."Dec"）
+	Weekdays        [7]string  // 周日..周六简称（索引对应 time.Sunday..time.Saturday；空项分别回落 "Sun".."Sat"）
+}
+
 // DateRangeSpec 描述通用日期区间选择器的起止文本信号、标签、错误提示、日历弹层受控态与快捷预设。
 type DateRangeSpec struct {
-	Key        string
-	Start      *ui.Signal[string]
-	End        *ui.Signal[string]
-	StartLabel func() string    // 可选起始日期标签读取器（nil 或空串时回落默认英文占位标签）
-	EndLabel   func() string    // 可选结束日期标签读取器（nil 或空串时回落默认英文占位标签）
-	ErrorText  func() string    // 可选内联错误文案读取器（nil 或空白时不显示错误）
-	Open       *ui.Signal[bool] // 可选：由调用方接管日历弹层开关信号，便于宿主弹窗协调 Escape/外侧关闭
-	Presets    []DateRangePreset
-	OnChange   func()
+	Key            string
+	Start          *ui.Signal[string]
+	End            *ui.Signal[string]
+	StartLabel     func() string                  // 可选起始日期标签读取器（nil 或空串时回落默认英文占位标签）
+	EndLabel       func() string                  // 可选结束日期标签读取器（nil 或空串时回落默认英文占位标签）
+	ErrorText      func() string                  // 可选内联错误文案读取器（nil 或空白时不显示错误）
+	CalendarLabels func() DateRangeCalendarLabels // 可选日历弹层与触发按钮响应式文案读取器（nil 或空白字段回落中性英文）
+	Open           *ui.Signal[bool]               // 可选：由调用方接管日历弹层开关信号，便于宿主弹窗协调 Escape/外侧关闭
+	Presets        []DateRangePreset
+	OnChange       func()
 }
 
 // DateRangePreset 描述一键填入的快捷日期区间（如近 7 天、近 30 天）。
@@ -186,7 +204,7 @@ func DateRangePicker(spec DateRangeSpec) {
 					calKey:   spec.Key + "-start-cal",
 					value:    startSig,
 					label:    startLabelFn,
-					calLabel: func() string { return calendarTriggerLabel(c.Locale(), startLabelFn()) },
+					calLabel: calendarTriggerLabelFn(spec.CalendarLabels, startLabelFn),
 					invalid:  invalidFn,
 					active:   func() bool { return st.open.Get() && st.activeSlot.Get() == dateSlotStart },
 					open:     st.open,
@@ -216,7 +234,7 @@ func DateRangePicker(spec DateRangeSpec) {
 					calKey:   spec.Key + "-end-cal",
 					value:    endSig,
 					label:    endLabelFn,
-					calLabel: func() string { return calendarTriggerLabel(c.Locale(), endLabelFn()) },
+					calLabel: calendarTriggerLabelFn(spec.CalendarLabels, endLabelFn),
 					invalid:  invalidFn,
 					active:   func() bool { return st.open.Get() && st.activeSlot.Get() == dateSlotEnd },
 					open:     st.open,
@@ -385,11 +403,4 @@ func buildDateSlotBox(r ui.Reader[theme.Palette], s dateSlotSpec) {
 			}
 		})
 	})
-}
-
-func calendarTriggerLabel(locale, fieldLabel string) string {
-	if strings.HasPrefix(strings.ToLower(locale), "zh") {
-		return "打开日历：" + fieldLabel
-	}
-	return "Open calendar: " + fieldLabel
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateext "plume/internal/app/state/extensions"
 )
 
@@ -67,7 +68,7 @@ func TestEscapeProtectedByOverlayOnContractRailPage(t *testing.T) {
 func TestEscapeAndBackNavigationAcrossRailPageTerminalAndMarket(t *testing.T) {
 	h := newHarness(t)
 	pageKey := "ext:plume.test-ssh:home"
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		OnInvalidate: func() { h.app.PluginsSignals().BumpUIMount() },
 	})
 	t.Cleanup(mgr.Close)

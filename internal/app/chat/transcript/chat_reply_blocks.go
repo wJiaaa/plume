@@ -13,6 +13,7 @@ import (
 	chatmd "plume/internal/app/chat/markdown"
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -220,7 +221,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 			var mdEl *markdown.ViewElement
 			var caughtUp ui.Reader[bool]
 			renderReply := func() {
-				caughtUp = a.buildGrowingReply(paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, func() ui.Element {
+				caughtUp = viewport.BuildGrowingReply(paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, a.app.ReduceMotion, func() ui.Element {
 					mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, msgOpts)
 					mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
 					return mdEl.Element

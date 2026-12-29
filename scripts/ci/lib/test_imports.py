@@ -42,6 +42,10 @@ class TestTwoTierImportRules(unittest.TestCase):
             ("plume/internal/app/panel/git", "plume/internal/app/panel/frame/startpane"),
             ("plume/internal/app/panel/git", "plume/internal/app/panel/terminal"),
             ("plume/internal/app/chat/filelink", "plume/internal/app/chat/markdown"),
+            ("plume/internal/app/chat/transcript/viewport", "plume/internal/app/chat/transcript"),
+            ("plume/internal/app/chat/transcript/viewport", "plume/internal/app/chat/tools"),
+            ("plume/internal/app/chat/transcript/viewport", "plume/internal/app/chat/markdown"),
+            ("plume/internal/app/chat/transcript/viewport", "plume/internal/app/chat/transcript/cards"),
             ("plume/internal/app/desktop/windows", "plume/internal/app/desktop/stage"),
             ("plume/internal/app/desktop/stage", "plume/internal/app/desktop/overlays"),
             ("plume/internal/app/desktop/overlays", "plume/internal/app/desktop/stage"),
@@ -125,6 +129,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             ("plume/internal/app/panel/frame", "plume/internal/app/panel/git"),
             ("plume/internal/app/panel/frame", "plume/internal/app/panel/frame/startpane"),
             ("plume/internal/app/chat/transcript", "plume/internal/app/chat/composer"),
+            ("plume/internal/app/chat/transcript", "plume/internal/app/chat/transcript/viewport"),
             ("plume/internal/app/desktop/stage", "plume/internal/app/desktop/windows"),
             ("plume/internal/app/desktop/windows", "plume/internal/app/desktop/overlays"),
             ("plume/internal/app/sidebar/rail", "plume/internal/app/sidebar/projects"),
@@ -999,8 +1004,8 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             self.assertIn("esbuild", buf_err.getvalue())
 
     def test_pluginops_dag_and_cross_domain_boundaries(self):
-        # G002: 9 条正向同域边逐条通过（pluginops/collab 已收敛为仅直连 turnctl/collab）。
-        self.assertEqual(len(ci.PLUGINOPS_REQUIRED_EDGES), 9)
+        # G002: 10 条正向同域边逐条通过（pluginops/actions 直连 pluginui 与 pluginui/htmlhost，pluginops/collab 仅直连 turnctl/collab）。
+        self.assertEqual(len(ci.PLUGINOPS_REQUIRED_EDGES), 10)
         for src, dst in ci.PLUGINOPS_REQUIRED_EDGES:
             with self.subTest(positive_edge=f"{src} -> {dst}"):
                 self.assertEqual(ci.check_dependency_edge(src, dst), [])
@@ -1307,6 +1312,34 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         self.assertTrue(
             ci.check_dependency_edge("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents")
         )
+
+    def test_pluginui_htmlhost_symmetric_dag_boundaries(self):
+        # 正向允许边：主壳组合根、pluginui 适配器与 pluginops/actions 可直接导入 pluginui/htmlhost。
+        positive = [
+            ("plume/internal/app/shell/pluginui", "plume/internal/app/shell/pluginui/htmlhost"),
+            ("plume/internal/app/shell", "plume/internal/app/shell/pluginui/htmlhost"),
+            ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/pluginui/htmlhost"),
+        ]
+        for src, dst in positive:
+            with self.subTest(htmlhost_positive=f"{src} -> {dst}"):
+                self.assertEqual(ci.check_dependency_edge(src, dst), [])
+
+        # 反向、兄弟与未授权叶子导入必须全部拒绝，保持 pluginui -> {nativeslots, htmlhost, tsxhost} 严格对称无环。
+        negative = [
+            ("plume/internal/app/shell/pluginui/htmlhost", "plume/internal/app/shell/pluginui"),
+            ("plume/internal/app/shell/pluginui/htmlhost", "plume/internal/app/shell/pluginui/tsxhost"),
+            ("plume/internal/app/shell/pluginui/htmlhost", "plume/internal/app/shell/pluginui/nativeslots"),
+            ("plume/internal/app/shell/pluginui/htmlhost", "plume/internal/app/shell"),
+            ("plume/internal/app/shell/pluginui/htmlhost", "plume/internal/app/shell/pluginops/actions"),
+            ("plume/internal/app/shell/pluginui/tsxhost", "plume/internal/app/shell/pluginui/htmlhost"),
+            ("plume/internal/app/shell/pluginui/nativeslots", "plume/internal/app/shell/pluginui/htmlhost"),
+            ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/pluginui/htmlhost"),
+            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/pluginui/htmlhost"),
+        ]
+        for src, dst in negative:
+            with self.subTest(htmlhost_negative=f"{src} -> {dst}"):
+                errs = ci.check_dependency_edge(src, dst)
+                self.assertTrue(errs, f"期望拒绝越界/反向边 {src} -> {dst}，但被放行")
 
 
 def run_cli() -> int:

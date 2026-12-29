@@ -11,10 +11,12 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/pluginui/nativeslots"
 	"plume/internal/app/shell/pluginui/tsxhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -24,98 +26,95 @@ type TSXMediaHooks = tsxhost.MediaBridge
 // TSXMediaAnnotateResult 透传外部 TSX 视图受控媒体批注结果，避免上层组合根跨层直引 tsxhost 子包。
 type TSXMediaAnnotateResult = tsxhost.MediaAnnotateResult
 
-func (m *Manager) updateTSXHooks(mutate func(cur *tsxManagerHooks)) {
-	if m == nil {
-		return
+func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
+	if a == nil {
+		return nil
 	}
-	var next tsxManagerHooks
-	if cur := m.tsxHooks.Load(); cur != nil {
-		next = *cur
+	if a.tsxHost != nil {
+		return a.tsxHost
 	}
-	mutate(&next)
-	if next.publish == nil && next.unmountCard == nil && next.identity == nil &&
-		next.waitIdentity == nil && next.windowOwner == nil &&
-		next.dispatchHostEvent == nil && next.updateToolCard == nil {
-		m.tsxHooks.Store(nil)
-		return
+	mgr := a.cfg.Manager
+	deps := tsxhost.AdapterDeps{
+		CloseModal:     a.CloseNativeModal,
+		Locale:         locales.ActiveLocale,
+		UnavailableErr: htmlhost.ErrManagerClosed,
+		Media:          func() tsxhost.MediaBridge { return a.tsxMedia },
+		Interaction:    func() tsxhost.InteractionBridge { return a.tsxInteraction },
+		ChatPane:       func() tsxhost.ChatPaneBridge { return a.tsxChatPane },
+		Terminal:       func() tsxhost.TerminalBridge { return a.tsxTerminal },
+		EditorTheme:    a.cfg.EditorTheme,
+		OnModalStyleChanged: func(_ string) {
+			if a.nativeSlots != nil {
+				a.nativeSlots.RefreshModalStyle()
+			}
+		},
 	}
-	m.tsxHooks.Store(&next)
+	if mgr != nil {
+		bindManagerToTSXDeps(&deps, mgr, a)
+	}
+	a.tsxHost = tsxhost.NewControllerFromAdapter(deps)
+	a.tsxHost.BindPageKeepAlive(a.tsxKeepAlive)
+	if mgr != nil {
+		mgr.SetTSXHooks(&htmlhost.TSXHooks{
+			Publish:           a.tsxHost.DispatchPublishEvent,
+			UnmountCard:       a.tsxHost.UnmountSurface,
+			Identity:          a.tsxHost.SurfaceIdentity,
+			WaitIdentity:      a.tsxHost.WaitSurfaceIdentity,
+			WindowOwner:       a.tsxHost.SurfaceWindowOwnership,
+			DispatchHostEvent: a.tsxHost.DispatchHostEvent,
+			UpdateToolCard:    a.tsxHost.UpdateToolCardContext,
+		})
+	}
+	return a.tsxHost
 }
 
-// SetTSXPublishDispatcher 绑定或解绑外部 TSX 表面事件推送分发器（供 ui.publish 后台协程零锁转发）。
-func (m *Manager) SetTSXPublishDispatcher(fn func(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool) {
-	m.updateTSXHooks(func(cur *tsxManagerHooks) {
-		cur.publish = fn
-	})
-}
-
-// SetTSXCardUnmount 绑定或解绑对话流 TSX 卡片离屏卸载回调（供 MarkCardVisible(false) 在 UI 主线程同步回收）。
-func (m *Manager) SetTSXCardUnmount(fn func(surfaceID, reason string)) {
-	m.updateTSXHooks(func(cur *tsxManagerHooks) {
-		cur.unmountCard = fn
-	})
-}
-
-func (m *Manager) setTSXControllerHooks(ctrl *tsxhost.Controller) {
-	if m == nil {
-		return
+func bindManagerToTSXDeps(deps *tsxhost.AdapterDeps, mgr *htmlhost.Manager, a *ExternalUIAdapter) {
+	cfg := mgr.Config()
+	deps.StagedUIAssets = func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+		if cfg.Runtime == nil {
+			return "", "", nil, false
+		}
+		return cfg.Runtime.StagedUIAssets(pluginID)
 	}
-	if ctrl == nil {
-		m.tsxHooks.Store(nil)
-		return
+	deps.AllocateMountSeq = mgr.AllocateMountSeq
+	deps.MountUI = func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+		if cfg.Runtime == nil {
+			return nil, "", htmlhost.ErrManagerClosed
+		}
+		return cfg.Runtime.MountUI(ctx, pluginID, req)
 	}
-	m.tsxHooks.Store(&tsxManagerHooks{
-		publish:           ctrl.DispatchPublishEvent,
-		unmountCard:       ctrl.UnmountSurface,
-		identity:          ctrl.SurfaceIdentity,
-		waitIdentity:      ctrl.WaitSurfaceIdentity,
-		windowOwner:       ctrl.SurfaceWindowOwnership,
-		dispatchHostEvent: ctrl.DispatchHostEvent,
-		updateToolCard:    ctrl.UpdateToolCardContext,
-	})
-}
-
-// DispatchTSXPublishEvent 将校验后的插件 ui.publish 事件零锁分发至匹配的活跃外部 TSX 表面。
-func (m *Manager) DispatchTSXPublishEvent(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool {
-	if m == nil {
-		return false
+	deps.UnmountUI = func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error {
+		if cfg.Runtime == nil {
+			return nil
+		}
+		return cfg.Runtime.UnmountUI(ctx, pluginID, instanceGeneration, body)
 	}
-	h := m.tsxHooks.Load()
-	if h == nil || h.publish == nil {
-		return false
+	deps.InvokeUIRPC = func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		if cfg.Runtime == nil {
+			return pluginapi.UIRPCResponse{}, htmlhost.ErrManagerClosed
+		}
+		return cfg.Runtime.InvokeUIRPC(ctx, pluginID, instanceGeneration, mountSeq, req)
 	}
-	return h.publish(pluginID, instanceGen, body)
-}
-
-func (m *Manager) dispatchTSXCardUnmount(surfaceID, reason string) {
-	if m == nil {
-		return
+	deps.IssueGesture = mgr.IssueDeclarativeGesture
+	deps.IssueTSXGesture = mgr.IssueTSXGesture
+	deps.ClearSurfaceGestures = mgr.ClearSurfaceGestures
+	deps.SetSurfaceOverlayOpen = mgr.SetSurfaceOverlayOpen
+	deps.SetSurfaceModalOpen = func(surfaceID string, open bool) {
+		mgr.SetSurfaceModalOpen(surfaceID, open)
+		a.bumpModalRev()
 	}
-	if h := m.tsxHooks.Load(); h != nil && h.unmountCard != nil {
-		h.unmountCard(surfaceID, reason)
+	deps.ResolveRequest = mgr.ResolveTSXRequest
+	deps.OpenLink = func(rawURL, sessionID string, forceExternal bool) (bool, error) {
+		if forceExternal || !a.HasLinkOpener() {
+			return false, nil
+		}
+		return a.OpenLink(rawURL, sessionID, false)
 	}
-}
-
-func (m *Manager) activeTSXSurfaceIdentity(surfaceID string) (pluginID, instanceGen string, mountSeq uint64, slotKind pluginapi.UISlotKind, ok bool) {
-	if m == nil {
-		return "", "", 0, "", false
-	}
-	h := m.tsxHooks.Load()
-	if h == nil || h.identity == nil {
-		return "", "", 0, "", false
-	}
-	return h.identity(surfaceID)
-}
-
-func (m *Manager) waitTSXSurfaceIdentity(ctx context.Context, pluginID, surfaceID string) (instanceGen string, mountSeq uint64, ok bool, err error) {
-	if m == nil {
-		return "", 0, false, nil
-	}
-	h := m.tsxHooks.Load()
-	if h == nil || h.waitIdentity == nil {
-		return "", 0, false, nil
-	}
-	return h.waitIdentity(ctx, pluginID, surfaceID)
+	deps.OpenExternal = cfg.OpenExternalFn
+	deps.HostAction = cfg.HostActionFn
+	deps.OnErrorToast = cfg.OnErrorToast
+	deps.OnConsole = cfg.OnTSXConsole
+	deps.OnError = mgr.ReportError
 }
 
 // BindTSXMedia 注入或清理外部 TSX 视图使用的受控缩略图查询与异步图片导入桥接回调。
@@ -139,7 +138,7 @@ func (a *ExternalUIAdapter) CloseTSXHost() {
 		return
 	}
 	if a.cfg.Manager != nil {
-		a.cfg.Manager.setTSXControllerHooks(nil)
+		a.cfg.Manager.SetTSXHooks(nil)
 	}
 	if a.tsxHost != nil {
 		a.tsxHost.Close()

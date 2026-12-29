@@ -25,6 +25,7 @@ import (
 	collabbridge "plume/internal/app/shell/hosts/collab"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -60,9 +61,9 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 		_ = pluginRT.Close(ctx)
 	})
 	h.app.pluginRT.Store(pluginRT)
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime: pluginRT,
-		WebViewFactory: func(_ *mygo.Window, _ mygo.WebViewOptions) (pluginui.WebViewHandle, error) {
+		WebViewFactory: func(_ *mygo.Window, _ mygo.WebViewOptions) (htmlhost.WebViewHandle, error) {
 			return &wireTestWebView{page: new(mygo.Page)}, nil
 		},
 	})
@@ -107,7 +108,7 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 	if err := pluginRT.Host().RestartPlugin(ctx, pid); err != nil {
 		t.Fatalf("RestartPlugin: %v", err)
 	}
-	inst2, err := mgr.EnsureMounted(nil, pluginui.SurfaceDescriptor{
+	inst2, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: pid, Generation: "1.0.0", SurfaceID: surfID, SlotID: "panel", Slot: uischema.SlotPanel, Entry: "ui/panel.html",
 	})
 	if err != nil || inst2 == nil {
@@ -997,7 +998,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 
 func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	h := newHarness(t)
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	h.app.pluginUIMgr = mgr
 	h.app.extUI = pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{

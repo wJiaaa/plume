@@ -21,6 +21,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/markdownstyle"
@@ -164,7 +165,7 @@ export default function Panel() {
 	if !adapter.IsAnyPluginSurfaceAlive(pluginID, "gen-1", tab2SID) {
 		t.Fatalf("newer TSX surface %q > cutoff must survive", tab2SID)
 	}
-	if clearedAll := adapter.CleanupPlugin(pluginID, UnmountAllMountSeq); !clearedAll {
+	if clearedAll := adapter.CleanupPlugin(pluginID, htmlhost.UnmountAllMountSeq); !clearedAll {
 		t.Fatal("unbounded CleanupPlugin must clear remaining TSX surfaces")
 	}
 	if adapter.IsAnyPluginSurfaceAlive(pluginID, "gen-1", tab2SID) {
@@ -173,14 +174,15 @@ export default function Panel() {
 }
 
 func TestTSXRequestCardResolveAndGestureRevocation(t *testing.T) {
-	mgr, rt, _ := newTestHarness(t)
 	var resolvedReqID, resolvedDecision, resolvedPayload atomic.Value
-	mgr.cfg.ResolveRequestFn = func(_ context.Context, _, _, reqID, decision string, payload json.RawMessage) (json.RawMessage, error) {
-		resolvedReqID.Store(reqID)
-		resolvedDecision.Store(decision)
-		resolvedPayload.Store(string(payload))
-		return json.RawMessage(`{"accepted":true}`), nil
-	}
+	mgr, rt, _ := newTestHarness(t, func(cfg *htmlhost.ManagerConfig) {
+		cfg.ResolveRequestFn = func(_ context.Context, _, _, reqID, decision string, payload json.RawMessage) (json.RawMessage, error) {
+			resolvedReqID.Store(reqID)
+			resolvedDecision.Store(decision)
+			resolvedPayload.Store(string(payload))
+			return json.RawMessage(`{"accepted":true}`), nil
+		}
+	})
 	rt.mountFn = func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
 		return nil, "inst-req-1", nil
 	}
@@ -283,7 +285,7 @@ export default function ReqCard() {
 	}
 	// 限频测试：继续签发直至触顶 20 次应返回 CodeQuotaExceeded。
 	var quotaErr error
-	for i := 0; i < maxGesturesPerWindow; i++ {
+	for i := 0; i < htmlhost.MaxGesturesPerWindow; i++ {
 		if _, gErr := mgr.IssueTSXGesture(pluginID, instGen, reqSID, mountSeq, "req.act", ""); gErr != nil {
 			quotaErr = gErr
 			break
@@ -450,7 +452,7 @@ export default function PanelOv() {
 	if !adapter.HasRailPageOverlay(pageID) {
 		t.Fatal("HasRailPageOverlay must be true while TSX PlumeConfirmDialog is open")
 	}
-	adapter.CleanupPlugin(pluginID, UnmountAllMountSeq)
+	adapter.CleanupPlugin(pluginID, htmlhost.UnmountAllMountSeq)
 	if adapter.HasRailPageOverlay(pageID) {
 		t.Fatal("HasRailPageOverlay must reset to false when plugin is cleaned up")
 	}
@@ -462,7 +464,7 @@ func TestTSXExternalLinksNoGestureLeakAndLinkOpenerRouting(t *testing.T) {
 		url, sid string
 	}
 	var extCalls []extCall
-	mgr, rt, _ := newTestHarness(t, func(cfg *ManagerConfig) {
+	mgr, rt, _ := newTestHarness(t, func(cfg *htmlhost.ManagerConfig) {
 		cfg.SessionIDFn = func() string { return "sess-link-1" }
 		cfg.HostActionFn = func(_ context.Context, _ string, act uischema.HostAction) (json.RawMessage, error) {
 			if err := act.Validate(); err != nil {
@@ -546,10 +548,7 @@ export default function LinkPanel() {
 	if len(hostActions) != 0 {
 		t.Fatalf("direct UI openExternal must not route through HostAction, got %+v", hostActions)
 	}
-	mgr.mu.RLock()
-	leakedGestures := len(mgr.st.gestures)
-	mgr.mu.RUnlock()
-	if leakedGestures != 0 {
+	if leakedGestures := mgr.PendingGestureCount(); leakedGestures != 0 {
 		t.Fatalf("openExternal leaked %d unconsumed gesture tokens", leakedGestures)
 	}
 
@@ -572,16 +571,13 @@ export default function LinkPanel() {
 	if len(extCalls) != 1 || len(hostActions) != 0 {
 		t.Fatalf("link_opener-handled markdown click must not also trigger external open: extCalls=%+v hostActions=%+v", extCalls, hostActions)
 	}
-	mgr.mu.RLock()
-	leakedGestures = len(mgr.st.gestures)
-	mgr.mu.RUnlock()
-	if leakedGestures != 0 {
+	if leakedGestures := mgr.PendingGestureCount(); leakedGestures != 0 {
 		t.Fatalf("markdown link click leaked %d gesture tokens", leakedGestures)
 	}
 }
 
 func TestTSXModalAndPageReceiveSessionID(t *testing.T) {
-	mgr, rt, _ := newTestHarness(t, func(cfg *ManagerConfig) {
+	mgr, rt, _ := newTestHarness(t, func(cfg *htmlhost.ManagerConfig) {
 		cfg.SessionIDFn = func() string { return "sess-live-42" }
 	})
 	const pluginID = "com.acme.tsx-sess"

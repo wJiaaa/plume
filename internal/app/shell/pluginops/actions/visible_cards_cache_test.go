@@ -7,7 +7,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -40,14 +40,14 @@ func TestVisibleCardsSyncCacheAndCatalogInvalidation(t *testing.T) {
 		t.Fatalf("RefreshAndSync: %v", err)
 	}
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: pluginRT})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: pluginRT})
 	t.Cleanup(mgr.Close)
 
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
 		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 	})
 	defer h.Close()
 

@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
@@ -254,12 +255,12 @@ func TestTranscriptWindowCrossRoundBoundaries(t *testing.T) {
 			t.Fatal("hasLater 时不应提前发射末尾未归属压缩行 cmp-tail")
 		}
 	}
-	// 验证 firstVisibleTranscriptRound：首行取首轮，越界或落在末尾非回合项应回扫取末轮。
-	if got := firstVisibleTranscriptRound(earlyItems, 0); got != 0 {
+	// 验证 viewport.FirstVisibleRound：首行取首轮，越界或落在末尾非回合项应回扫取末轮。
+	if got := viewport.FirstVisibleRound(earlyItems, 0); got != 0 {
 		t.Fatalf("firstVis=0 应命中第 0 轮，got %d", got)
 	}
 	withSlack := append(append([]statetranscript.TranscriptItem(nil), earlyItems...), statetranscript.TranscriptItem{Kind: statetranscript.ItemSlack, Key: "slack", RoundIdx: -1})
-	if got := firstVisibleTranscriptRound(withSlack, len(withSlack)-1); got != 9 {
+	if got := viewport.FirstVisibleRound(withSlack, len(withSlack)-1); got != 9 {
 		t.Fatalf("firstVis 落在末尾非回合项时应回扫命中第 9 轮，got %d", got)
 	}
 }
@@ -323,33 +324,39 @@ func TestTranscriptWindowQuestionNavCrossWindowJump(t *testing.T) {
 	if start != 15 || end != 25 {
 		t.Fatalf("预期默认窗 (15,25)，got (%d,%d)", start, end)
 	}
-	qs := collectNavQuestionsFor(msgs, items, sv.Messages, nil)
+	qs := viewport.CollectNavQuestions(viewport.CollectNavQuestionsSpec{
+		LocaleMsgs:    msgs,
+		Items:         items,
+		Messages:      sv.Messages,
+		IsRegularUser: isRegularUserMsg,
+		IsHumanUser:   isHumanUserMsg,
+	})
 	if len(qs) != 25 {
 		t.Fatalf("问题导航应采集全部 25 个提问，got %d", len(qs))
 	}
 	for i := 0; i < 15; i++ {
-		if qs[i].itemIdx != -1 || qs[i].roundIdx != i || qs[i].msgID != sv.Messages[i*2].Id {
+		if qs[i].ItemIdx != -1 || qs[i].RoundIdx != i || qs[i].MsgID != sv.Messages[i*2].Id {
 			t.Fatalf("窗外第 %d 问元信息异常：%+v", i, qs[i])
 		}
 	}
 	for i := 15; i < 25; i++ {
-		if qs[i].itemIdx < 0 || qs[i].roundIdx != i || items[qs[i].itemIdx].Msg.Id != qs[i].msgID {
+		if qs[i].ItemIdx < 0 || qs[i].RoundIdx != i || items[qs[i].ItemIdx].Msg.Id != qs[i].MsgID {
 			t.Fatalf("窗内第 %d 问映射异常：%+v", i, qs[i])
 		}
 	}
 
 	// 跨窗跳转到第 0 问：触发 Reveal 与 PendingJumpMsgID，下一帧构建并消费 pending 滚动。
-	jumpToNavQuestion(vp, qs[0], total, weights, nil)
-	if vp.PendingJumpMsgID != qs[0].msgID || !vp.Window.HasLater(total) {
-		t.Fatalf("跨窗跳转应设置 PendingJumpMsgID=%d 并重定位窗口，got id=%d win=%+v", qs[0].msgID, vp.PendingJumpMsgID, vp.Window)
+	viewport.JumpToNavQuestion(vp, qs[0], total, weights, nil)
+	if vp.PendingJumpMsgID != qs[0].MsgID || !vp.Window.HasLater(total) {
+		t.Fatalf("跨窗跳转应设置 PendingJumpMsgID=%d 并重定位窗口，got id=%d win=%+v", qs[0].MsgID, vp.PendingJumpMsgID, vp.Window)
 	}
 	nextItems, ns, ne, _, _ := sessionTranscriptItemsWindowedForApp(a, sv, vp, false, false, false)
 	if ns != 0 || ne != 10 {
 		t.Fatalf("跨窗跳转后窗口应为 (0,10)，got (%d,%d)", ns, ne)
 	}
-	applyTranscriptWindowPendingScroll(vp, nextItems)
+	viewport.ApplyWindowPendingScroll(vp, nextItems)
 	if vp.PendingJumpMsgID != 0 {
-		t.Fatal("applyTranscriptWindowPendingScroll 应消费并清零 PendingJumpMsgID")
+		t.Fatal("ApplyWindowPendingScroll 应消费并清零 PendingJumpMsgID")
 	}
 }
 
@@ -364,13 +371,13 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 	if start != 5 || end != 25 {
 		t.Fatalf("展开后应为 (5,25)，got (%d,%d)", start, end)
 	}
-	syncTranscriptWindowTrim(vp, items, start, end, total, weights, 600, 0, false)
+	viewport.SyncWindowTrim(vp, items, start, end, total, weights, 600, 0, false)
 	if vp.Window.Size != 20 || vp.WindowLeftBottom {
 		t.Fatalf("停在底部展开不应触发当场收回：win=%+v left=%v", vp.Window, vp.WindowLeftBottom)
 	}
 
 	// 2. 离底超过一屏 -> 记下 WindowLeftBottom=true。
-	syncTranscriptWindowTrim(vp, items, start, end, total, weights, 600, 900, false)
+	viewport.SyncWindowTrim(vp, items, start, end, total, weights, 600, 900, false)
 	if !vp.WindowLeftBottom || vp.Window.Size != 20 {
 		t.Fatalf("离底超一屏应标记 WindowLeftBottom=true 且暂不收回：win=%+v left=%v", vp.Window, vp.WindowLeftBottom)
 	}

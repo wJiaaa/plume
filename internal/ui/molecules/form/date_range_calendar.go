@@ -2,11 +2,12 @@
 package form
 
 import (
+	"cmp"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -17,27 +18,74 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type calendarCopy struct {
-	placeholder, prevMonth, nextMonth, prevYear, nextYear, today, clear, yearSuffix string
+var defaultCalendarMonths = [12]string{
+	"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+	"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 }
 
-func calendarStrings(locale string) calendarCopy {
-	if strings.HasPrefix(strings.ToLower(locale), "zh") {
-		return calendarCopy{"请选择", "上个月", "下个月", "上一年", "下一年", "今天", "清空", "年"}
-	}
-	return calendarCopy{"Select", "Previous month", "Next month", "Previous year", "Next year", "Today", "Clear", ""}
+var defaultCalendarWeekdays = [7]string{
+	"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
 }
 
-func calendarLocaleFormat(c *ui.Context, lang string) (i18n.Region, string) {
-	if lang == "" {
-		lang = "en"
+func (l DateRangeCalendarLabels) withDefaults() DateRangeCalendarLabels {
+	l.OpenCalendar = cmp.Or(l.OpenCalendar, "Open calendar: {label}")
+	l.Placeholder = cmp.Or(l.Placeholder, "Select")
+	l.PrevMonth = cmp.Or(l.PrevMonth, "Previous month")
+	l.NextMonth = cmp.Or(l.NextMonth, "Next month")
+	l.PrevYear = cmp.Or(l.PrevYear, "Previous year")
+	l.NextYear = cmp.Or(l.NextYear, "Next year")
+	l.Today = cmp.Or(l.Today, "Today")
+	l.Clear = cmp.Or(l.Clear, "Clear")
+	l.YearMonthFormat = cmp.Or(l.YearMonthFormat, "{month} {year}")
+	for i, def := range defaultCalendarMonths {
+		l.Months[i] = cmp.Or(l.Months[i], def)
 	}
-	reg := c.Region().Peek()
-	if reg.HourCycle != 12 && reg.HourCycle != 24 {
-		reg = i18n.RegionFor(lang)
-		reg.Locale = ""
+	for i, def := range defaultCalendarWeekdays {
+		l.Weekdays[i] = cmp.Or(l.Weekdays[i], def)
 	}
-	return reg, reg.FormatLocale(lang)
+	return l
+}
+
+func resolveCalendarLabels(fn func() DateRangeCalendarLabels) DateRangeCalendarLabels {
+	if fn == nil {
+		return (DateRangeCalendarLabels{}).withDefaults()
+	}
+	return fn().withDefaults()
+}
+
+func calendarTriggerLabelFn(readLabels func() DateRangeCalendarLabels, fieldLabel func() string) func() string {
+	return func() string {
+		return formatCalendarTriggerLabel(resolveCalendarLabels(readLabels).OpenCalendar, fieldLabel())
+	}
+}
+
+func formatCalendarTriggerLabel(tpl, fieldLabel string) string {
+	if strings.Contains(tpl, "{label}") {
+		return strings.ReplaceAll(tpl, "{label}", fieldLabel)
+	}
+	return tpl + fieldLabel
+}
+
+func formatCalendarYearMonth(lbl DateRangeCalendarLabels, year int, month time.Month) string {
+	monthName := ""
+	if month >= time.January && month <= time.December {
+		monthName = lbl.Months[month-1]
+	}
+	return strings.NewReplacer(
+		"{year}", strconv.Itoa(year),
+		"{month}", monthName,
+	).Replace(lbl.YearMonthFormat)
+}
+
+func resolveFirstWeekday(c *ui.Context) int {
+	if c == nil {
+		return int(time.Sunday)
+	}
+	first := int(c.Region().Peek().FirstWeekday)
+	if first < 0 || first >= 7 {
+		return int(time.Sunday)
+	}
+	return first
 }
 
 func shiftCalendarMonth(year int, month time.Month, delta int) (int, time.Month) {
@@ -79,24 +127,23 @@ func applyCalendarDayPick(st *dateRangeState, day time.Time) (closeAfter bool) {
 
 type calendarRenderCtx struct {
 	r                  ui.Reader[theme.Palette]
-	c                  *ui.Context
 	spec               DateRangeSpec
 	st                 *dateRangeState
-	reg                i18n.Region
-	fmtLocale          string
+	firstWeekday       int
 	startLabel, endLbl func() string
 	now                time.Time
 	setOpen            func(bool)
 }
 
-func (rc *calendarRenderCtx) copy() calendarCopy {
-	return calendarStrings(rc.c.Locale())
+func (rc *calendarRenderCtx) labels() DateRangeCalendarLabels {
+	return resolveCalendarLabels(rc.spec.CalendarLabels)
 }
 
 func renderDateRangeCalendarPopover(spec DateRangeSpec, st *dateRangeState, startLabel, endLabel func() string, now time.Time, setOpen func(bool)) {
 	rc := &calendarRenderCtx{
-		r: theme.Reader(), c: ui.Current(), spec: spec, st: st,
-		startLabel: startLabel, endLbl: endLabel, now: now, setOpen: setOpen,
+		r: theme.Reader(), spec: spec, st: st,
+		firstWeekday: resolveFirstWeekday(ui.Current()),
+		startLabel:   startLabel, endLbl: endLabel, now: now, setOpen: setOpen,
 	}
 	overlay.Popover(overlay.PopoverSpec{
 		Key:       spec.Key + "-calendar-popover",
@@ -110,15 +157,12 @@ func renderDateRangeCalendarPopover(spec DateRangeSpec, st *dateRangeState, star
 		Label:     func() string { return startLabel() + " – " + endLabel() },
 		OnClose:   func() { setOpen(false) },
 		Body: func(_ ui.Element) {
-			// 星期与月份名按语言格式化后直接成文：以语言为键只重建日历内容，避免构建体读语言触发整窗视图重建。
-			ui.DynamicOn(rc.c.Locale, func(lang string) {
-				rc.reg, rc.fmtLocale = calendarLocaleFormat(rc.c, lang)
-				ui.Column().Key(spec.Key+"-cal-body").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8)).Children(func() {
-					rc.buildSlotTabs()
-					rc.buildNavHeader()
-					ui.Show(st.monthGrid, rc.buildMonthGrid, rc.buildDayGrid)
-					rc.buildFooter()
-				})
+			// 所有文案由 CalendarLabels 响应式闭包按需读取，实现切语言零重建。
+			ui.Column().Key(spec.Key+"-cal-body").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8)).Children(func() {
+				rc.buildSlotTabs()
+				rc.buildNavHeader()
+				ui.Show(st.monthGrid, rc.buildMonthGrid, rc.buildDayGrid)
+				rc.buildFooter()
 			})
 		},
 	})
@@ -164,7 +208,7 @@ func (rc *calendarRenderCtx) buildSlotTabs() {
 						if v := strings.TrimSpace(valSig.Get()); v != "" {
 							return v
 						}
-						return rc.copy().placeholder
+						return rc.labels().Placeholder
 					}).Style(
 						s.FontSize(theme.FontCaption),
 						s.FontWeight(theme.WeightMedium),
@@ -191,11 +235,12 @@ func (rc *calendarRenderCtx) buildSlotTabs() {
 func (rc *calendarRenderCtx) buildNavHeader() {
 	r, st, key := rc.r, rc.st, rc.spec.Key
 	titleFn := func() string {
+		lbl := rc.labels()
 		y := st.viewYear.Get()
 		if st.monthGrid.Get() {
-			return fmt.Sprintf("%d%s", y, rc.copy().yearSuffix)
+			return fmt.Sprintf("%d%s", y, lbl.YearSuffix)
 		}
-		return i18n.FormatDate(rc.fmtLocale, time.Date(y, st.viewMonth.Get(), 1, 0, 0, 0, 0, time.Local), i18n.DateOptions{Skeleton: "yMMMM"})
+		return formatCalendarYearMonth(lbl, y, st.viewMonth.Get())
 	}
 	step := func(delta int) {
 		if st.monthGrid.Peek() {
@@ -206,15 +251,16 @@ func (rc *calendarRenderCtx) buildNavHeader() {
 		st.viewYear.Set(y)
 		st.viewMonth.Set(m)
 	}
-	navLabel := func(monthStr, yearStr func(calendarCopy) string) func() string {
+	navLabel := func(monthStr, yearStr func(DateRangeCalendarLabels) string) func() string {
 		return func() string {
+			lbl := rc.labels()
 			if st.monthGrid.Get() {
-				return yearStr(rc.copy())
+				return yearStr(lbl)
 			}
-			return monthStr(rc.copy())
+			return monthStr(lbl)
 		}
 	}
-	renderNavBtn := func(btnKey string, icon *ui.SVG, delta int, monthStr, yearStr func(calendarCopy) string) {
+	renderNavBtn := func(btnKey string, icon *ui.SVG, delta int, monthStr, yearStr func(DateRangeCalendarLabels) string) {
 		action.IconButton(action.IconSpec{
 			Key:      btnKey,
 			Icon:     icon,
@@ -230,8 +276,8 @@ func (rc *calendarRenderCtx) buildNavHeader() {
 			key+"-cal-prev",
 			icons.ChevronLeft,
 			-1,
-			func(c calendarCopy) string { return c.prevMonth },
-			func(c calendarCopy) string { return c.prevYear },
+			func(lbl DateRangeCalendarLabels) string { return lbl.PrevMonth },
+			func(lbl DateRangeCalendarLabels) string { return lbl.PrevYear },
 		)
 		ui.Spacer()
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -268,53 +314,51 @@ func (rc *calendarRenderCtx) buildNavHeader() {
 			key+"-cal-next",
 			icons.Chevron,
 			1,
-			func(c calendarCopy) string { return c.nextMonth },
-			func(c calendarCopy) string { return c.nextYear },
+			func(lbl DateRangeCalendarLabels) string { return lbl.NextMonth },
+			func(lbl DateRangeCalendarLabels) string { return lbl.NextYear },
 		)
 	})
 }
 
 func (rc *calendarRenderCtx) buildMonthGrid() {
 	st, key := rc.st, rc.spec.Key
-	ui.DynamicOn(st.viewYear.Get, func(year int) {
-		ui.Column().Key(key+"-cal-months").Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Padding(theme.Space4, 0)).Children(func() {
-			for row := range 4 {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-					for col := range 3 {
-						choice := time.Month(row*3 + col + 1)
-						label := i18n.FormatDate(rc.fmtLocale, time.Date(year, choice, 1, 0, 0, 0, 0, time.Local), i18n.DateOptions{Skeleton: "MMM"})
-						isCur := func() bool { return st.viewMonth.Get() == choice }
-						primitive.ClickableBox(primitive.ClickableBoxSpec{
-							Key:        fmt.Sprintf("%s-cal-m-%d", key, choice),
-							Label:      func() string { return label },
-							Tone:       primitive.ToneActiveAccent,
-							Radius:     primitive.RadiusSM,
-							Height:     32,
-							Align:      s.Center,
-							Justify:    s.Center,
-							Active:     isCur,
-							ExtraStyle: []s.Attr{s.Grow(1), s.MinWidth(0)},
-							OnClick: func() {
-								st.viewMonth.Set(choice)
-								st.monthGrid.Set(false)
-							},
-							Children: func(st primitive.InteractiveState) {
-								ui.Text(label).Style(
-									s.FontSize(theme.FontSmall),
-									s.FontWeight(func() s.Weight {
-										if st.Active() {
-											return theme.WeightMedium
-										}
-										return theme.WeightRegular
-									}),
-									s.SingleLine(true),
-								)
-							},
-						})
-					}
-				})
-			}
-		})
+	ui.Column().Key(key+"-cal-months").Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Padding(theme.Space4, 0)).Children(func() {
+		for row := range 4 {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+				for col := range 3 {
+					choice := time.Month(row*3 + col + 1)
+					labelFn := func() string { return rc.labels().Months[choice-1] }
+					isCur := func() bool { return st.viewMonth.Get() == choice }
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:        fmt.Sprintf("%s-cal-m-%d", key, choice),
+						Label:      labelFn,
+						Tone:       primitive.ToneActiveAccent,
+						Radius:     primitive.RadiusSM,
+						Height:     32,
+						Align:      s.Center,
+						Justify:    s.Center,
+						Active:     isCur,
+						ExtraStyle: []s.Attr{s.Grow(1), s.MinWidth(0)},
+						OnClick: func() {
+							st.viewMonth.Set(choice)
+							st.monthGrid.Set(false)
+						},
+						Children: func(st primitive.InteractiveState) {
+							ui.Text(labelFn).Style(
+								s.FontSize(theme.FontSmall),
+								s.FontWeight(func() s.Weight {
+									if st.Active() {
+										return theme.WeightMedium
+									}
+									return theme.WeightRegular
+								}),
+								s.SingleLine(true),
+							)
+						},
+					})
+				}
+			})
+		}
 	})
 }
 
@@ -375,8 +419,7 @@ func (rc *calendarRenderCtx) dayCellAttr(p theme.Palette, day time.Time, inMonth
 
 func (rc *calendarRenderCtx) buildDayGrid() {
 	r, st := rc.r, rc.st
-	weekdays := i18n.Weekdays(rc.fmtLocale, i18n.Short, true)
-	first := int(rc.reg.FirstWeekday)
+	first := rc.firstWeekday
 	rangeMemo := ui.NewMemo(rc.readRangeState)
 
 	ui.DynamicOn(func() [2]int {
@@ -386,12 +429,19 @@ func (rc *calendarRenderCtx) buildDayGrid() {
 		monthStart := time.Date(viewYear, viewMonth, 1, 0, 0, 0, 0, time.Local)
 		gridStart := monthStart.AddDate(0, 0, -((int(monthStart.Weekday()) - first + 7) % 7))
 
+		inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 		ui.Column().Key(rc.spec.Key+"-cal-grid").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill)).Children(func() {
 				for i := range 7 {
-					wd := weekdays[(first+i)%7]
+					wdIdx := (first + i) % 7
 					ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(22), s.Align(s.Center), s.Justify(s.Center)).Role(ui.RoleColumnHeader).Children(func() {
-						ui.Text(wd).Style(s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true))
+						ui.Text(func() string {
+							return rc.labels().Weekdays[wdIdx]
+						}).Style(
+							s.FontSize(theme.FontLabel),
+							s.TextColor(inkFaint),
+							s.SingleLine(true),
+						)
 					})
 				}
 			})
@@ -453,7 +503,7 @@ func (rc *calendarRenderCtx) buildFooter() {
 	).Children(func() {
 		action.Button(action.ButtonSpec{
 			Key:   rc.spec.Key + "-cal-today",
-			Label: func() string { return rc.copy().today },
+			Label: func() string { return rc.labels().Today },
 			Tone:  action.ToneGhost,
 			Size:  action.SizeSM,
 			OnClick: func() {
@@ -469,7 +519,7 @@ func (rc *calendarRenderCtx) buildFooter() {
 		ui.Spacer()
 		action.Button(action.ButtonSpec{
 			Key:      rc.spec.Key + "-cal-clear",
-			Label:    func() string { return rc.copy().clear },
+			Label:    func() string { return rc.labels().Clear },
 			Tone:     action.ToneGhost,
 			Size:     action.SizeSM,
 			Disabled: func() bool { return strings.TrimSpace(st.start.Get()) == "" && strings.TrimSpace(st.end.Get()) == "" },

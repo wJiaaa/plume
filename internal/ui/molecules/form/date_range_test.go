@@ -2,6 +2,7 @@
 package form
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,23 @@ import (
 
 	"plume/internal/ui/tokens/theme"
 )
+
+func chineseTestCalendarLabels() DateRangeCalendarLabels {
+	return DateRangeCalendarLabels{
+		OpenCalendar:    "打开日历：{label}",
+		Placeholder:     "请选择",
+		PrevMonth:       "上个月",
+		NextMonth:       "下个月",
+		PrevYear:        "上一年",
+		NextYear:        "下一年",
+		Today:           "今天",
+		Clear:           "清空",
+		YearSuffix:      "年",
+		YearMonthFormat: "{year}年{month}",
+		Months:          [12]string{"1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"},
+		Weekdays:        [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"},
+	}
+}
 
 func TestParseDateRangeAndPickerPresets(t *testing.T) {
 	s, e, ok := ParseDateRange("2026-01-01", "2026-01-03")
@@ -77,18 +95,18 @@ func TestDateRangePickerCalendarSelectionAndEscape(t *testing.T) {
 	tester := ui.NewTesterWith(func() {
 		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16)).Children(func() {
 			DateRangePicker(DateRangeSpec{
-				Key:        "dr-cal",
-				Start:      startVal,
-				End:        endVal,
-				StartLabel: func() string { return "开始日期" },
-				EndLabel:   func() string { return "结束日期" },
-				Open:       open,
-				OnChange:   func() { changes++ },
+				Key:            "dr-cal",
+				Start:          startVal,
+				End:            endVal,
+				StartLabel:     func() string { return "开始日期" },
+				EndLabel:       func() string { return "结束日期" },
+				CalendarLabels: chineseTestCalendarLabels,
+				Open:           open,
+				OnChange:       func() { changes++ },
 			})
 		})
 	}, 520, 480, ui.TesterOptions{Now: fixedNow})
 	tester.SetDark(true)
-	tester.SetLocale("zh-Hans")
 	tester.Frame()
 	tester.Frame()
 
@@ -173,4 +191,150 @@ func TestDateRangePickerCalendarSelectionAndEscape(t *testing.T) {
 		t.Fatal("按 Escape 应关闭日历弹层")
 	}
 	assertNoReactiveIssues(t, tester)
+}
+
+func TestDateRangePickerDefaultEnglishAndReactiveCalendarLabels(t *testing.T) {
+	fixedNow := time.Date(2026, 6, 15, 10, 0, 0, 0, time.Local)
+
+	// 1. 未注入 CalendarLabels 且窗口语种为 zh-Hans 时，必须输出纯中性英文，严禁内部 zh 嗅探。
+	t.Run("default_english_no_zh_sniffing", func(t *testing.T) {
+		open := ui.NewSignal(false)
+		tester := ui.NewTesterWith(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16)).Children(func() {
+				DateRangePicker(DateRangeSpec{
+					Key:   "dr-default-en",
+					Start: ui.NewSignal(""),
+					End:   ui.NewSignal(""),
+					Open:  open,
+				})
+			})
+		}, 520, 480, ui.TesterOptions{Now: fixedNow})
+		defer tester.Close()
+		tester.SetLocale("zh-Hans")
+		tester.Frame()
+		tester.Frame()
+
+		if err := tester.Click("Open calendar: Start (YYYY-MM-DD)"); err != nil {
+			t.Fatalf("未注入 CalendarLabels 时触发按钮应使用默认英文文案：%v", err)
+		}
+		tester.Frame()
+		tester.Frame()
+		if !open.Peek() {
+			t.Fatal("点击默认英文触发按钮后应打开日历弹层")
+		}
+		for _, want := range []string{"Select", "Jun 2026", "Sun", "Mon", "Today", "Clear"} {
+			if !tester.HasText(want) {
+				t.Fatalf("日历默认英文兜底缺失 %q，实际=%q", want, tester.Texts())
+			}
+		}
+		hasPrevMonth, hasNextMonth := false, false
+		for _, n := range tester.AccessAll() {
+			if n.Name == "Previous month" {
+				hasPrevMonth = true
+			}
+			if n.Name == "Next month" {
+				hasNextMonth = true
+			}
+			for _, forbid := range []string{"打开日历", "请选择", "上个月", "下个月", "今天", "清空", "周日"} {
+				if strings.Contains(n.Name, forbid) {
+					t.Fatalf("未注入 CalendarLabels 时无障碍树不应残留中文 %q：%q", forbid, n.Name)
+				}
+			}
+		}
+		if !hasPrevMonth || !hasNextMonth {
+			t.Fatalf("缺少默认英文上下月按钮无障碍名称：prev=%v next=%v", hasPrevMonth, hasNextMonth)
+		}
+
+		// 展开月份网格并核验默认英文年份与月份简称。
+		if err := tester.Click("Jun 2026"); err != nil {
+			t.Fatalf("点击 Jun 2026 展开月份网格失败：%v", err)
+		}
+		tester.Frame()
+		for _, want := range []string{"2026", "Jan", "May", "Dec"} {
+			if !tester.HasText(want) {
+				t.Fatalf("月份网格默认英文兜底缺失 %q，实际=%q", want, tester.Texts())
+			}
+		}
+		if tester.HasText("2026年") || tester.HasText("5月") {
+			t.Fatalf("未注入 CalendarLabels 时月份网格不应出现中文：%q", tester.Texts())
+		}
+		assertNoReactiveIssues(t, tester)
+	})
+
+	// 2. 注入响应式 CalendarLabels 后，支持中性英文与中文之间零重建切换。
+	t.Run("reactive_calendar_labels_switch", func(t *testing.T) {
+		useZH := ui.NewSignal(false)
+		open := ui.NewSignal(false)
+		tester := ui.NewTesterWith(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16)).Children(func() {
+				DateRangePicker(DateRangeSpec{
+					Key:   "dr-reactive-lbl",
+					Start: ui.NewSignal(""),
+					End:   ui.NewSignal(""),
+					StartLabel: func() string {
+						if useZH.Get() {
+							return "开始日期"
+						}
+						return "Start date"
+					},
+					EndLabel: func() string {
+						if useZH.Get() {
+							return "结束日期"
+						}
+						return "End date"
+					},
+					CalendarLabels: func() DateRangeCalendarLabels {
+						if useZH.Get() {
+							return chineseTestCalendarLabels()
+						}
+						return DateRangeCalendarLabels{}
+					},
+					Open: open,
+				})
+			})
+		}, 520, 480, ui.TesterOptions{Now: fixedNow})
+		defer tester.Close()
+		tester.Frame()
+		tester.Frame()
+
+		if err := tester.Click("Open calendar: Start date"); err != nil {
+			t.Fatalf("打开英文态日历失败：%v", err)
+		}
+		tester.Frame()
+		tester.Frame()
+		for _, want := range []string{"Jun 2026", "Today", "Clear", "Sun"} {
+			if !tester.HasText(want) {
+				t.Fatalf("初始英文态缺失 %q，实际=%q", want, tester.Texts())
+			}
+		}
+
+		useZH.Set(true)
+		tester.Frame()
+		for _, want := range []string{"2026年6月", "今天", "清空", "周日", "请选择"} {
+			if !tester.HasText(want) {
+				t.Fatalf("切换至中文注入文案后缺失 %q，实际=%q", want, tester.Texts())
+			}
+		}
+		hasZHTrigger := false
+		for _, n := range tester.AccessAll() {
+			if n.Name == "打开日历：开始日期" {
+				hasZHTrigger = true
+				break
+			}
+		}
+		if !hasZHTrigger {
+			t.Fatal("切换至中文注入文案后触发按钮无障碍名称未更新为 '打开日历：开始日期'")
+		}
+
+		if err := tester.Click("2026年6月"); err != nil {
+			t.Fatalf("切换中文后展开月份网格失败：%v", err)
+		}
+		tester.Frame()
+		for _, want := range []string{"2026年", "5月", "12月"} {
+			if !tester.HasText(want) {
+				t.Fatalf("中文注入月份网格缺失 %q，实际=%q", want, tester.Texts())
+			}
+		}
+		assertNoReactiveIssues(t, tester)
+	})
 }

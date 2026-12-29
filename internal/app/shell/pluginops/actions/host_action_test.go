@@ -18,6 +18,7 @@ import (
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
@@ -26,13 +27,13 @@ import (
 
 func TestHostHandleMetadataValidationAndCloseCancel(t *testing.T) {
 	app, rt, _ := newTestAppWithSerialUI(t, "")
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 	})
 	defer h.Close()
 
@@ -118,7 +119,7 @@ func TestHostHandleMetadataValidationAndCloseCancel(t *testing.T) {
 
 func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 	app, rt, uiLoop := newTestAppWithSerialUI(t, "")
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	extUI := newTestExtUI(t, mgr, []pluginui.ExternalSlotEntry{
 		{
@@ -151,7 +152,7 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
 		LaunchPanelKind: func(kind statewf.PanelTabKind) {
 			launched = append(launched, kind)
@@ -516,14 +517,14 @@ func TestHostPublishGenerationFenceAndWebForward(t *testing.T) {
 	// 触发按需启动获取真实实例代际（利用 CommandHub 空列表触发或 EnsurePluginStarted）。
 	_ = pluginRT.SetPluginEnabled(context.Background(), manifest.ID, true)
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: pluginRT})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: pluginRT})
 	t.Cleanup(mgr.Close)
 
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
 		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 	})
 	defer h.Close()
 
@@ -609,7 +610,7 @@ func TestHostClosePanelErrorPaths(t *testing.T) {
 	}
 
 	app, rt, _ := newTestAppWithSerialUI(t, "")
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	extUI := newTestExtUI(t, mgr, []pluginui.ExternalSlotEntry{
 		{
@@ -624,7 +625,7 @@ func TestHostClosePanelErrorPaths(t *testing.T) {
 	baseDeps := Deps{
 		App:         app,
 		RT:          rt,
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
 	}
 	tabs := map[int]statewf.PanelTabRef{

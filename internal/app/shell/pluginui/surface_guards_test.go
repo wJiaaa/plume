@@ -14,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -48,7 +49,7 @@ func TestPanelCloseOverlayDontAskAgainAndConfirmRPC(t *testing.T) {
 			}}
 		},
 	})
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.notes", Generation: "g1", SlotID: "notes", SurfaceID: tabSID, Slot: uischema.SlotPanel, Entry: "ui/index.html",
 	}); err != nil {
 		t.Fatalf("mount html notes panel failed: %v", err)
@@ -98,7 +99,7 @@ func TestPanelCloseOverlayDontAskAgainAndConfirmRPC(t *testing.T) {
 
 func TestSelectionQueueChildGuardAndToolCardStartedAtAndSettingsSession(t *testing.T) {
 	activeSID := "sess-main-42"
-	mgr, rt, _ := newTestHarness(t, func(cfg *ManagerConfig) {
+	mgr, rt, _ := newTestHarness(t, func(cfg *htmlhost.ManagerConfig) {
 		cfg.SessionIDFn = func() string { return activeSID }
 	})
 
@@ -149,7 +150,7 @@ func TestSelectionQueueChildGuardAndToolCardStartedAtAndSettingsSession(t *testi
 }
 
 func TestMatchToolCardLowercaseFallbackForExternalAgentAlias(t *testing.T) {
-	mgr := NewManager(ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
 		Manager: mgr,
@@ -196,84 +197,6 @@ func TestRequestCardPreciseMatchDoesNotHijackAskUser(t *testing.T) {
 	}
 	if adapter.MatchRequestCard(stateplugins.RequestCardReq{Kind: "plan_approval", ToolName: "plan"}) {
 		t.Fatal("request_card for com.example.ops/remote_run must NOT hijack plan_approval")
-	}
-}
-
-func TestNewActivePluginGestureVerifierAllSurfaces(t *testing.T) {
-	now := time.Now()
-	mgr := NewManager(ManagerConfig{})
-	mgr.nowFn = func() time.Time { return now }
-	t.Cleanup(mgr.Close)
-
-	activeGen := map[string]string{
-		"com.demo.trace": "inst:com.demo.trace:1",
-		"com.other.plug": "inst:com.other.plug:1",
-	}
-	verify := mgr.NewActivePluginGestureVerifier(func(pluginID string) (string, bool) {
-		g, ok := activeGen[pluginID]
-		return g, ok
-	})
-
-	// 1. 声明式手势：同插件匹配活跃代际一次性通过，重放与跨插件均拒绝。
-	declTok, err := mgr.IssueDeclarativeGesture("com.demo.trace", "inst:com.demo.trace:1", "", "save_as", "")
-	if err != nil {
-		t.Fatalf("IssueDeclarativeGesture: %v", err)
-	}
-	if verify("com.other.plug", declTok) {
-		t.Fatal("cross-plugin gesture verification must fail")
-	}
-	if !verify("com.demo.trace", declTok) {
-		t.Fatal("active-generation declarative gesture must pass")
-	}
-	if verify("com.demo.trace", declTok) {
-		t.Fatal("replayed gesture token must fail")
-	}
-
-	// 2. TSX 表面手势：需活跃挂载且 mountSeq 匹配，卸载或切代际后立即拒绝。
-	tsxMounted := true
-	tsxSeq := uint64(9)
-	mgr.tsxHooks.Store(&tsxManagerHooks{
-		identity: func(surfaceID string) (string, string, uint64, pluginapi.UISlotKind, bool) {
-			if surfaceID != "ext:com.demo.trace:trace" || !tsxMounted {
-				return "", "", 0, "", false
-			}
-			return "com.demo.trace", "inst:com.demo.trace:1", tsxSeq, pluginapi.UISlotPanel, true
-		},
-	})
-	tsxTok, err := mgr.IssueTSXGesture("com.demo.trace", "inst:com.demo.trace:1", "ext:com.demo.trace:trace", 9, "export", "")
-	if err != nil {
-		t.Fatalf("IssueTSXGesture: %v", err)
-	}
-	tsxMounted = false
-	if verify("com.demo.trace", tsxTok) {
-		t.Fatal("unmounted TSX surface gesture must fail")
-	}
-	tsxMounted = true
-	if !verify("com.demo.trace", tsxTok) {
-		t.Fatal("mounted TSX surface gesture must pass")
-	}
-	if verify("com.demo.trace", tsxTok) {
-		t.Fatal("replayed TSX gesture must fail")
-	}
-
-	// 3. 实例重启代际切换后，旧代际令牌被拒绝。
-	staleTok, err := mgr.IssueDeclarativeGesture("com.demo.trace", "inst:com.demo.trace:1", "", "save_as", "")
-	if err != nil {
-		t.Fatalf("IssueDeclarativeGesture stale: %v", err)
-	}
-	activeGen["com.demo.trace"] = "inst:com.demo.trace:2"
-	if verify("com.demo.trace", staleTok) {
-		t.Fatal("stale instance generation gesture must fail")
-	}
-
-	// 4. 过期令牌被拒绝。
-	expTok, err := mgr.IssueDeclarativeGesture("com.demo.trace", "inst:com.demo.trace:2", "", "save_as", "")
-	if err != nil {
-		t.Fatalf("IssueDeclarativeGesture expire: %v", err)
-	}
-	now = now.Add(gestureTokenTTL + time.Second)
-	if verify("com.demo.trace", expTok) {
-		t.Fatal("expired gesture token must fail")
 	}
 }
 
@@ -358,7 +281,7 @@ func TestBuildPanelTabOverlayHotSwitchesLocaleAndHTMLPanelFillsContainer(t *test
 	}
 
 	// 2. 关闭确认弹层打开并勾选「不再询问」后热切英文：兜底文案切换为英文且开关态不丢失。
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "vendor.html", Generation: "g1", SlotID: "viewer", SurfaceID: panelKind, Slot: uischema.SlotPanel, Entry: "index.html",
 	}); err != nil {
 		t.Fatalf("mount active html surface failed: %v", err)
@@ -427,12 +350,12 @@ func TestPanelClosePromptWindowOwnershipAndReactiveModalState(t *testing.T) {
 		},
 	})
 
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.notes", Generation: "g1", SlotID: "notes", SurfaceID: mainTabSID, Slot: uischema.SlotPanel, Entry: "ui/index.html", WindowID: "main",
 	}); err != nil {
 		t.Fatalf("mount main-window html panel failed: %v", err)
 	}
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.notes", Generation: "g1", SlotID: "notes", SurfaceID: popTabSID, Slot: uischema.SlotPanel, Entry: "ui/index.html", WindowID: popWinID, Popout: true,
 	}); err != nil {
 		t.Fatalf("mount popout-window html panel failed: %v", err)
@@ -526,7 +449,7 @@ func TestPanelCloseGuardFailClosedConcurrentWindowsAndDockCancellation(t *testin
 
 	var toastMu sync.Mutex
 	var toasts []string
-	mgr, rt, _ := newTestHarness(t, func(cfg *ManagerConfig) {
+	mgr, rt, _ := newTestHarness(t, func(cfg *htmlhost.ManagerConfig) {
 		cfg.OnErrorToast = func(msg string) {
 			toastMu.Lock()
 			toasts = append(toasts, msg)
@@ -575,14 +498,14 @@ func TestPanelCloseGuardFailClosedConcurrentWindowsAndDockCancellation(t *testin
 
 	mountTab := func(tabID int, winID string, popout bool) uint64 {
 		sid := panelSurfaceID(panelKind, tabID, true)
-		inst, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+		inst, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 			PluginID: pluginID, Generation: "inst-1", SlotID: slotID, SurfaceID: sid,
 			Slot: uischema.SlotPanel, Entry: "ui/index.html", WindowID: winID, Popout: popout,
 		})
-		if err != nil || inst.mountSeq == 0 {
+		if err != nil || inst.MountSeq() == 0 {
 			t.Fatalf("mount tab %d failed: %v", tabID, err)
 		}
-		return inst.mountSeq
+		return inst.MountSeq()
 	}
 
 	const popWinID = "panel-win-9"

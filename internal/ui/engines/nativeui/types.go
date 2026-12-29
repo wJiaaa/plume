@@ -176,38 +176,43 @@ type Labels struct {
 	NodeError         string
 	ViewSource        string
 	FallbackTruncated string
+	// ChartFallback 为无标题且无读数时图表的无障碍名称兜底文案（空值默认 "Chart"）。
+	ChartFallback string
 }
 
 func (l Labels) withDefaults() Labels {
 	if l.Streaming == "" {
-		l.Streaming = "正在构建界面…"
+		l.Streaming = "Building interface…"
 	}
 	if l.Sent == "" {
-		l.Sent = "已发送"
+		l.Sent = "Sent"
 	}
 	if l.Send == "" {
-		l.Send = "发送"
+		l.Send = "Send"
 	}
 	if l.EmptyTable == "" {
-		l.EmptyTable = "暂无数据"
+		l.EmptyTable = "No data"
 	}
 	if l.SelectEmpty == "" {
-		l.SelectEmpty = "请选择"
+		l.SelectEmpty = "Select an option"
 	}
 	if l.On == "" {
-		l.On = "开启"
+		l.On = "On"
 	}
 	if l.Off == "" {
-		l.Off = "关闭"
+		l.Off = "Off"
 	}
 	if l.NodeError == "" {
-		l.NodeError = "此部分未能正常显示"
+		l.NodeError = "This section could not be displayed"
 	}
 	if l.ViewSource == "" {
-		l.ViewSource = "查看源码"
+		l.ViewSource = "View source"
 	}
 	if l.FallbackTruncated == "" {
-		l.FallbackTruncated = "（已显示前 {limit} 行，其余内容请展开下方源码查看）"
+		l.FallbackTruncated = "(Showing first {limit} lines; expand source below to view the rest)"
+	}
+	if l.ChartFallback == "" {
+		l.ChartFallback = "Chart"
 	}
 	return l
 }

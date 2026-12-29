@@ -19,7 +19,7 @@ import (
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	setdialog "plume/internal/app/settings/dialog"
 	browserset "plume/internal/app/settings/dialog/browser"
-	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
+	setcollab "plume/internal/app/settings/dialog/collab"
 	setusage "plume/internal/app/settings/dialog/usage"
 	setworktree "plume/internal/app/settings/dialog/worktree"
 	setproviders "plume/internal/app/settings/providers"
@@ -27,6 +27,7 @@ import (
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
@@ -63,7 +64,7 @@ func (a *app) wirePluginOpsHosts() {
 		RT:                     a.RT,
 		DataDir:                a.DataDir,
 		PluginRT:               a.pluginRT.Load,
-		PluginUIMgr:            func() *pluginui.Manager { return a.pluginUIMgr },
+		PluginUIMgr:            func() *htmlhost.Manager { return a.pluginUIMgr },
 		ExtUI:                  func() *pluginui.ExternalUIAdapter { return a.extUI },
 		MainWindow:             a.mainWin.Load,
 		LaunchPanelKind:        func(kind statewf.PanelTabKind) { panelframe.LaunchPanelKind(&a.panels.frame, kind) },
@@ -198,7 +199,7 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 			},
 		},
 		{
-			ID:          setsessioncards.PluginID,
+			ID:          setcollab.SessionCardsPluginID,
 			Name:        func(m locales.Messages) string { return m.SessionCardsPluginName() },
 			Description: func(m locales.Messages) string { return m.SessionCardsPluginDesc() },
 			Version:     "1.0.0",
@@ -207,10 +208,10 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 			CanDisable:  true,
 			HasSettings: true,
 			IsEnabled: func() bool {
-				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(setsessioncards.PluginID, true) })
+				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(setcollab.SessionCardsPluginID, true) })
 			},
 			SetEnabled: func(enabled bool) error {
-				a.Prefs.SetPluginEnabled(setsessioncards.PluginID, enabled)
+				a.Prefs.SetPluginEnabled(setcollab.SessionCardsPluginID, enabled)
 				a.SavePreferences()
 				if !enabled {
 					a.sessionCards.Disable()

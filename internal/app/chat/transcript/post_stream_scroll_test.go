@@ -19,6 +19,7 @@ import (
 
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
@@ -292,7 +293,7 @@ func TestPostStreamLongSessionBottomAndTrackpadUpScroll(t *testing.T) {
 				t.Fatalf("流式结束后未找到末条助手回复操作栏按钮，texts=%q", tt.Texts())
 			}
 			dockH := cp.EnsureComposerDockH().Peek()
-			expectedBot := listRect.Y + listRect.H - (dockH + floatingComposerGap)
+			expectedBot := listRect.Y + listRect.H - (dockH + viewport.FloatingComposerGap)
 			actualBot := actionBtn.Y + actionBtn.H
 			blankGap := expectedBot - actualBot
 			t.Logf("[delay=%v] listRect=%.0fx%.0f dockH=%.1f expectedBot=%.1f actualBot=%.1f blankGap=%.1f Y=%.1f MaxY=%.1f AtEnd=%v",
@@ -467,7 +468,7 @@ func TestPostStreamRacesOnDockGrowthAndPendingScrollToEnd(t *testing.T) {
 			}
 		}
 		dockH := cp.EnsureComposerDockH().Peek()
-		expectedBot := listRect.Y + listRect.H - (dockH + floatingComposerGap)
+		expectedBot := listRect.Y + listRect.H - (dockH + viewport.FloatingComposerGap)
 		actualBot := actionBtn.Y + actionBtn.H
 		if math.Abs(float64(expectedBot-actualBot)) > 8 {
 			t.Fatalf("Slack 清理回底后底端仍残留假留白：expectedBot=%.1f actualBot=%.1f gap=%.1f Y=%.1f MaxY=%.1f",
@@ -478,13 +479,13 @@ func TestPostStreamRacesOnDockGrowthAndPendingScrollToEnd(t *testing.T) {
 
 	t.Run("post_stream_settled_growing_reply_stops_pinning_height_in_follow_tail", func(t *testing.T) {
 		posWrites := 0
-		prevHook := onGrowingReplyPinWrite
-		onGrowingReplyPinWrite = func(_ string, h float32) {
+		prevHook := viewport.OnGrowingReplyPinWrite
+		viewport.OnGrowingReplyPinWrite = func(_ string, h float32) {
 			if h >= 0 {
 				posWrites++
 			}
 		}
-		t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+		t.Cleanup(func() { viewport.OnGrowingReplyPinWrite = prevHook })
 
 		a, sv, reply, _, _, tt, _ := setupPostStreamLongChatPane(t, "sess-013-tail-idle")
 		finishPostStreamLongChat(a, sv, reply, tt, 160*time.Millisecond)

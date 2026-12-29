@@ -15,6 +15,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 )
@@ -105,7 +106,7 @@ func newTestAppWithSerialUI(t *testing.T, dataDir string) (*state.App, *state.Ru
 	return app, rt, uiLoop
 }
 
-func newTestExtUI(t *testing.T, mgr *pluginui.Manager, entries []pluginui.ExternalSlotEntry) *pluginui.ExternalUIAdapter {
+func newTestExtUI(t *testing.T, mgr *htmlhost.Manager, entries []pluginui.ExternalSlotEntry) *pluginui.ExternalUIAdapter {
 	t.Helper()
 	return pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
 		Manager: mgr,

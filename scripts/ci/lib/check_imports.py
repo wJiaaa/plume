@@ -23,7 +23,7 @@ PLUGINOPS_LEAVES = frozenset({
     "pluginops/collab",
 })
 PLUGINOPS_LEAF_PKGS = frozenset(f"plume/internal/app/shell/{rel}" for rel in PLUGINOPS_LEAVES)
-# 实施方案规定的 9 条 Shell 同域有向边（相对 plume/internal/app/shell；pluginops/collab 已收敛为纯外部插件 capext 适配，仅直连 turnctl/collab）。
+# 实施方案规定的 10 条 Shell 同域有向边（相对 plume/internal/app/shell；pluginops/actions 直连 pluginui 与 pluginui/htmlhost，pluginops/collab 仅直连 turnctl/collab）。
 PLUGINOPS_REQUIRED_EDGES: tuple[tuple[str, str], ...] = (
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/capabilities"),
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/actions"),
@@ -31,6 +31,7 @@ PLUGINOPS_REQUIRED_EDGES: tuple[tuple[str, str], ...] = (
     ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/turnhost"),
     ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/turnhost/sessionops"),
     ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/pluginui"),
+    ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/pluginui/htmlhost"),
     ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/turnhost"),
     ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/turnhost/sessionops"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnctl/collab"),
@@ -655,7 +656,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "workflow": frozenset({"kit"}),
     },
     "app/chat": {
-        "transcript": frozenset({"composer", "running", "tools", "markdown", "transcript/cards"}),
+        "transcript": frozenset({"composer", "running", "tools", "markdown", "transcript/cards", "transcript/viewport"}),
         "composer": frozenset({"composer/mentions", "composer/spawnbar", "running", "tools", "modelmenu", "transcript/cards"}),
         "running": frozenset({"tools", "modelmenu"}),
         "tools": frozenset({"markdown", "tools/sidechatcards", "tools/spawncards", "tools/subagentcards", "tools/webcards"}),
@@ -706,6 +707,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "pluginops/capabilities",
             "pluginops/collab",
             "pluginui",
+            "pluginui/htmlhost",
             "screenhost",
             "sessionctl",
             "turnctl",
@@ -737,9 +739,9 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "turnhost",
         }),
         "pluginops/capabilities": frozenset({"turnhost", "turnhost/sessionops"}),
-        "pluginops/actions": frozenset({"pluginui", "turnhost", "turnhost/sessionops"}),
+        "pluginops/actions": frozenset({"pluginui", "pluginui/htmlhost", "turnhost", "turnhost/sessionops"}),
         "pluginops/collab": frozenset({"turnctl/collab"}),
-        "pluginui": frozenset({"pluginui/nativeslots", "pluginui/tsxhost"}),
+        "pluginui": frozenset({"pluginui/htmlhost", "pluginui/nativeslots", "pluginui/tsxhost"}),
         "pluginui/tsxhost": frozenset({
             "pluginui/tsxhost/basic",
             "pluginui/tsxhost/embedded",

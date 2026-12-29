@@ -41,7 +41,7 @@ var allowedMutexFiles = map[string]mutexQuota{
 // 相对路径 -> 顶层命名结构体名 -> 非导出字段名 -> 精确锁类型（"sync.Mutex" 或 "sync.RWMutex"）。
 // 因为跨线程宿主服务需保护后台共享状态而不放开目录或整文件配额，所以逐字段精确约束，严禁目录通配、导出字段、匿名嵌入或包级/局部锁。
 var allowedStructMutexFields = map[string]map[string]map[string]string{
-	"internal/app/shell/pluginui/manager.go": {
+	"internal/app/shell/pluginui/htmlhost/manager.go": {
 		"Manager": {
 			"mu": "sync.RWMutex",
 		},

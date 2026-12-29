@@ -11,7 +11,9 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	chatrun "plume/internal/app/chat/running"
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -33,9 +35,9 @@ func (a *view) bindTranscriptScrollAndMenu(
 	chips *transcriptChipRegistry, readRed func() bool, readMsgs func() locales.Messages,
 	bumpWindow func(), stopHoldTimer func(), setHoldTimer func(time.Duration),
 	sid, sessionKey string, bottomInset func() float32,
-	turnTracker *turnAnchorTracker, autoPager *transcriptAutoPager,
+	turnTracker *viewport.TurnAnchorTracker, autoPager *transcriptAutoPager,
 ) {
-	bindTranscriptHoldGuard(c, vp, listEl, readRed, bumpWindow, stopHoldTimer, setHoldTimer)
+	viewport.BindHoldGuard(c, vp, listEl, readRed, bumpWindow, stopHoldTimer, setHoldTimer)
 	followReleaseGen := uint64(0)
 	ui.WatchFunc(snapMemo.Get, func(sn, prev transcriptSnap) {
 		autoPager.onSnapApplied(sn)
@@ -45,7 +47,9 @@ func (a *view) bindTranscriptScrollAndMenu(
 				setHoldTimer(rem)
 			}
 		}
-		if shouldTrimSlackOnSettle(vp, c.Now(), prev, sn) {
+		if viewport.ShouldTrimSlackOnSettle(vp, c.Now(), viewport.SettleTrimState{
+			Holding: sn.holding, PrevRunning: prev.tail.Running, CurRunning: sn.tail.Running, PrevItems: prev.items, CurItems: sn.items,
+		}) {
 			vp.Slack = 0
 			c.Post(bumpWindow)
 		}
@@ -56,12 +60,14 @@ func (a *view) bindTranscriptScrollAndMenu(
 		if vp.PendingScrollToEnd || vp.TurnAnchor.PendingScroll {
 			followReleasedSig.Set(false)
 		}
-		a.applyTurnAnchorSnapEffects(
-			c, vp, listEl, scrollSt, sn, followReleasedSig,
-			resizeAnchor, readRed, func() uint64 { return followReleaseGen }, turnTracker,
-		)
+		viewport.ApplyTurnAnchorSnapEffects(viewport.TurnAnchorSnapEffectsSpec{
+			Context: c, Viewport: vp, ListEl: listEl, ScrollState: scrollSt,
+			TurnAnchorIdx: sn.turnAnchorIdx, ListItemCount: len(sn.listItems),
+			FollowReleasedSig: followReleasedSig, ResizeAnchor: resizeAnchor,
+			Reduced: readRed, ReadReleaseGen: func() uint64 { return followReleaseGen }, Tracker: turnTracker,
+		})
 		autoPager.notePendingJumpIfAny()
-		applyTranscriptWindowPendingScroll(vp, sn.listItems, func() uint64 { return followReleaseGen })
+		viewport.ApplyWindowPendingScroll(vp, sn.listItems, func() uint64 { return followReleaseGen })
 		a.syncVisiblePluginCardsForSnap(cp, sid, view, listEl, sn.items, sn.turnAnchorIdx)
 	}, nil)
 	ui.AfterFrame(func() {
@@ -77,7 +83,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 		}
 	})
 	releaseFollow := func() {
-		releaseTranscriptFollow(vp, listEl, followReleasedSig, &followReleaseGen, resizeAnchor.ClearLock, bumpWindow)
+		viewport.ReleaseFollow(vp, listEl, followReleasedSig, &followReleaseGen, resizeAnchor.ClearLock, bumpWindow)
 	}
 	kit.AttachFollowListPhysics(
 		paneScopedKey(cp, "transcript-thumb-"+sessionKey), wrap, listEl.Element, scrollSt,
@@ -109,7 +115,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			listEl.HoldPlace()
 			return
 		}
-		if syncDragSelectScroll(selectHost, cur[0], prev[0], resizeAnchor.ClearLock, releaseFollow) {
+		if viewport.SyncDragSelectScroll(selectHost, cur[0], prev[0], resizeAnchor.ClearLock, releaseFollow) {
 			return
 		}
 		if cur[2] != 0 {
@@ -124,11 +130,11 @@ func (a *view) bindTranscriptScrollAndMenu(
 			return
 		}
 		now, sn, wasRet := c.Now(), ui.Untrack(snapMemo.Get), vp.Returning
-		a.syncReturnToBottom(vp, now)
+		viewport.SyncReturnToBottom(vp, now)
 		if wasRet && !vp.Returning {
 			c.Post(bumpWindow)
 		}
-		if syncTurnAnchorGlide(vp, listEl, scrollSt, sn, now, turnTracker) {
+		if viewport.SyncTurnAnchorGlide(vp, listEl, scrollSt, len(sn.listItems), now, turnTracker) {
 			c.Post(bumpWindow)
 		}
 		if now.Before(vp.HoldUntil) || vp.Slack > 0 || sn.hasLater {
@@ -148,7 +154,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			vp.SetUnreadWhileAway(0)
 		}
 		autoPager.onScrollPosition(cur[0], prev[0], cur[1], sn)
-		if syncTranscriptWindowTrim(vp, sn.items, sn.startRound, sn.endRound, sn.totalRounds, sn.roundWeights, listEl.Bounds().H, dist, sn.holding) {
+		if viewport.SyncWindowTrim(vp, sn.items, sn.startRound, sn.endRound, sn.totalRounds, sn.roundWeights, listEl.Bounds().H, dist, sn.holding) {
 			c.Post(bumpWindow)
 		}
 	})
@@ -218,11 +224,11 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	}
 	wrap := ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 	wrapSize := wrap.Size()
-	turnTracker := newTurnAnchorTracker()
+	turnTracker := viewport.NewTurnAnchorTracker()
 	anchoredMsgID := 0
 	anchoredRowH, anchoredContentH := float32(0), float32(0)
 	dockHSig := cp.EnsureComposerDockH()
-	effDockH := a.smoothDockHeightFor(cp, floatingComposer, readRed)
+	effDockH := viewport.SmoothDockHeight(cp, floatingComposer, readRed, func() bool { return chattools.HasInlineRequestFor(a.app, cp) })
 	snapMemo := ui.NewMemoFunc(func() transcriptSnap {
 		if sig := a.app.ViewSignal(sid, view); sig != nil {
 			_, _, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta(), sig.WatchTodo()
@@ -241,7 +247,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		if taskProjVerSig != nil {
 			_ = taskProjVerSig.Get()
 		}
-		var anchorIn turnAnchorInputs
+		var anchorIn viewport.TurnAnchorInputs
 		if vp != nil && vp.TurnAnchor.MsgID > 0 {
 			viewH := wrapSize.Get().Height
 			if viewH <= 0.5 {
@@ -254,12 +260,12 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			if anchoredMsgID == vp.TurnAnchor.MsgID {
 				rowH, contentH = anchoredRowH, anchoredContentH
 			}
-			anchorIn = turnAnchorInputs{
-				viewH:            viewH,
-				bottomInset:      transcriptBottomPadding(floatingComposer, effDockH.Get(), dockHSig.Get(), viewH),
-				anchoredRowH:     rowH,
-				anchoredContentH: contentH,
-				live:             (view != nil && view.Cancel != nil) || !lastReplyRevealed.Get(),
+			anchorIn = viewport.TurnAnchorInputs{
+				ViewH:            viewH,
+				BottomInset:      viewport.BottomPadding(floatingComposer, effDockH.Get(), dockHSig.Get(), viewH),
+				AnchoredRowH:     rowH,
+				AnchoredContentH: contentH,
+				Live:             (view != nil && view.Cancel != nil) || !lastReplyRevealed.Get(),
 			}
 		}
 		return a.computeTranscriptSnapWithCache(view, cp, vp, scrollSt, sid, sessionKey, isChild, c.Now(), slackMeasured, taskGroupCache, anchorIn)
@@ -294,7 +300,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				w = lw
 			}
 		}
-		pl, pr, bw := kit.ComputeTranscriptColumnMetrics(w, safeDockWidth(readDockW), maxWMemo.Get(), isChild)
+		pl, pr, bw := kit.ComputeTranscriptColumnMetrics(w, viewport.SafeDockWidth(readDockW), maxWMemo.Get(), isChild)
 		return transcriptColMetrics{padLeft: pl, padRight: pr, bubbleMaxW: bw}
 	})
 	initialMsgIDs := make(map[int]bool, len(view.Messages))
@@ -304,7 +310,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	}
 	arriveTracker := anim.NewUserBubbleArriveTracker()
 	replyTracker := anim.NewReplyEntranceTracker()
-	jumpFlash := newJumpFlashTracker(vp)
+	jumpFlash := viewport.NewJumpFlashTracker(vp)
 	tailHandoff := chatrun.NewHandoffState()
 	chips := newTranscriptChipRegistry()
 	for _, msg := range view.Messages {
@@ -330,12 +336,12 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				turnTracker: turnTracker, jumpFlash: jumpFlash, tailHandoff: tailHandoff, mountedAtInit: true, chips: chips,
 			}
 			c.Post(func() { rowCtx.mountedAtInit = false })
-			contentTracker := newTranscriptContentBottomTracker()
+			contentTracker := viewport.NewContentBottomTracker()
 			readBottomPad := func() float32 {
-				return transcriptBottomPadding(floatingComposer, effDockH.Get(), dockHSig.Get(), wrapSize.Get().Height)
+				return viewport.BottomPadding(floatingComposer, effDockH.Get(), dockHSig.Get(), wrapSize.Get().Height)
 			}
 			listItemsMemo := ui.NewMemoFunc(func() []statetranscript.TranscriptItem {
-				return visibleTranscriptListItems(snapMemo.Get().listItems, lastReplyRevealed.Get())
+				return viewport.VisibleListItems(snapMemo.Get().listItems, lastReplyRevealed.Get())
 			}, transcriptItemsEqual)
 			renderContentRow := func(it statetranscript.TranscriptItem) {
 				topGap, rowTopGap, enterToolGroup := it.TopGap, it.TopGap, false
@@ -360,7 +366,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					cm := colMetrics.Get()
 					return s.Pad(0, cm.padRight, 0, cm.padLeft)
 				}))
-				contentTracker.trackRow(it.Key, rowEl)
+				contentTracker.TrackRow(it.Key, rowEl)
 				rowEl.Children(func() {
 					// 跨行悬停与焦点监听收敛在内层正文列（含 rowTopGap 保持同回合垂直无缝衔接），
 					// 避免外层全宽行上的 OnPointerMove 吞掉右侧留白与滚动条右缘唤醒事件。
@@ -375,7 +381,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				resizeAnchor.TrackRow(r.Index, r.Element())
 				if it.Kind == statetranscript.ItemSlack {
 					slackBox := ui.Box().Style(s.Width(s.Fill), s.Height(func() s.Length { return s.Px(snapMemo.Get().slack) }))
-					contentTracker.trackSlack(slackBox)
+					contentTracker.TrackSlack(slackBox)
 					slackSz := slackBox.Size()
 					ui.Watch(func() float32 { return slackSz.Get().Height }, func(h, _ float32) {
 						slackMeasured = h
@@ -384,13 +390,10 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				}
 				if it.Kind == statetranscript.ItemAnchoredTurn {
 					rowKey := it.Key
-					buildAnchoredTurnRow(
-						c, vp, snapMemo,
-						&anchoredMsgID, &anchoredRowH, &anchoredContentH,
-						bumpWindow,
-						func(inner ui.Element) { contentTracker.trackRow(rowKey, inner) },
-						renderContentRow,
-					)
+					viewport.BuildAnchoredTurnRow(anchoredTurnRowSpec(
+						c, vp, snapMemo, &anchoredMsgID, &anchoredRowH, &anchoredContentH,
+						bumpWindow, func(inner ui.Element) { contentTracker.TrackRow(rowKey, inner) }, renderContentRow,
+					))
 					return
 				}
 				renderContentRow(it)
@@ -402,7 +405,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			})
 			// 因为 MyGo 划选边缘自动滚从选区宿主出发沿滚动容器查找，直接将 Selectable 挂在 listEl 上消除多余外层壳。
 			selectHost := listEl.Element.Key(paneScopedKey(cp, "transcript-sel-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
-				return s.Pad(transcriptTopPadding, 0, readBottomPad(), 0)
+				return s.Pad(viewport.TopPadding, 0, readBottomPad(), 0)
 			})).Selectable()
 			listEl.HoldRow(func() (int, float32, bool) {
 				return resizeAnchor.Resolve(
@@ -417,7 +420,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			if vp.PendingScrollToEnd {
 				listEl.ScrollToEnd()
 			} else if vp.TurnAnchor.PendingScroll {
-				// 交由首帧 snapMemo 的 applyTurnAnchorSnapEffects 统一驱动，避免挂载瞬间跳底破坏平滑上顶。
+				// 交由首帧 snapMemo 的 ApplyTurnAnchorSnapEffects 统一驱动，避免挂载瞬间跳底破坏平滑上顶。
 			} else if prevMaxY > 1 && prevMaxY-prevY > 8 && !vp.Returning {
 				listEl.HoldPlace()
 				if prevY > 0 {
@@ -450,7 +453,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				c, view, cp, vp, wrap, selectHost, listEl, scrollSt, snapMemo, resizeAnchor,
 				userDragging, followReleasedSig, focusedFrom, quoteTick, chips, readRed, readMsgs,
 				bumpWindow, stopHoldTimer, setHoldTimer, sid, sessionKey,
-				func() float32 { return transcriptScrollbarBottomInset(floatingComposer, dockHSig.Get()) },
+				func() float32 { return viewport.ScrollbarBottomInset(floatingComposer, dockHSig.Get()) },
 				turnTracker, autoPager,
 			)
 			followBlocked := func() bool {
@@ -459,20 +462,20 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					c.Now().Before(vp.HoldUntil) || vp.Slack > 0 || turnBlocked || ui.Untrack(snapMemo.Get).hasLater
 			}
 			syncDockH := ui.NewMemo(func() float32 { return max(effDockH.Get(), dockHSig.Get()) })
-			watchTranscriptDockGrowth(syncDockH, listEl, scrollSt, followBlocked)
-			watchTranscriptRevealSettle(c, vp, listEl, scrollSt, lastReplyRevealed, snapMemo, bumpWindow, followBlocked)
-			readContentBelow := contentTracker.bind(vp, listEl, scrollSt, snapMemo, listItemsMemo, readBottomPad)
-			buildTranscriptEdgeFades(paneScopedKey(cp, "transcript"), vp, listEl, scrollSt, readContentBelow, floatingComposer, dockHSig)
+			viewport.WatchDockGrowth(syncDockH, listEl, scrollSt, followBlocked)
+			viewport.WatchRevealSettle(revealSettleSpec(c, vp, listEl, scrollSt, lastReplyRevealed, snapMemo, bumpWindow, followBlocked))
+			readContentBelow := contentTracker.Bind(contentBottomBindSpec(vp, listEl, scrollSt, snapMemo, listItemsMemo, readBottomPad))
+			viewport.BuildEdgeFades(paneScopedKey(cp, "transcript"), vp, listEl, scrollSt, readContentBelow, floatingComposer, dockHSig)
 			a.buildSelectionQuoteHostFor(view, cp, selectHost, listEl, scrollSt, focusedRowRect, focusedFrom, quoteTick, chips.text, pal)
-			a.buildQuestionNavFor(view, cp, snapMemo.Get,
-				func() float32 { return max(float32(0), listW.Get()-safeDockWidth(readDockW)) }, maxWMemo.Get, scrollSt, bumpWindow,
-				func() float32 { return transcriptScrollbarBottomInset(floatingComposer, dockHSig.Get()) + 2 })
-			bottom := floatingDockBottom(floatingComposer, dockHSig, 12, 16)
+			viewport.BuildQuestionNav(a.questionNavSpec(view, cp, snapMemo.Get,
+				func() float32 { return max(float32(0), listW.Get()-viewport.SafeDockWidth(readDockW)) }, maxWMemo.Get, scrollSt, bumpWindow,
+				func() float32 { return viewport.ScrollbarBottomInset(floatingComposer, dockHSig.Get()) + 2 }, readRed))
+			bottom := viewport.FloatingDockBottom(floatingComposer, dockHSig, 12, 16)
 			a.buildTranscriptLoadingEarlierPill(cp, autoPager.loadingEarlier, readRed, pal, readDockW)
-			a.buildChatFindOverlayFor(view, cp, vp, snapMemo.Get, readDockW, listW.Get, bumpWindow, readMsgs)
-			a.buildBackToLatestButton(cp, vp, listEl, readContentBelow, snapMemo.Get, bumpWindow, readRed, readMsgs, pal, readDockW, bottom)
+			viewport.BuildChatFindOverlay(a.chatFindOverlaySpec(view, cp, vp, snapMemo.Get, readDockW, listW.Get, bumpWindow, readMsgs))
+			viewport.BuildBackToLatestButton(a.backToLatestSpec(cp, vp, listEl, readContentBelow, snapMemo.Get, bumpWindow, readRed, readMsgs, pal, readDockW, bottom))
 			if !isChild {
-				a.buildTranscriptFloatEnvCard(view, cp, floatingComposer, dockHSig, listW)
+				viewport.BuildFloatEnvCard(a.floatEnvCardSpec(view, cp, floatingComposer, dockHSig, listW))
 			}
 		})
 	})
@@ -623,7 +626,7 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it statetranscript.Tran
 			handoff = rc.tailHandoff
 		}
 		tailWrap := ui.Column().Style(s.Width(s.Fill))
-		applyTurnAnchorTailReveal(rc.turnTracker, vp, tailWrap, ui.Untrack(a.reducedReader(theme.Reader())))
+		viewport.ApplyTurnAnchorTailReveal(rc.turnTracker, vp, tailWrap, ui.Untrack(a.reducedReader(theme.Reader())))
 		tailWrap.Children(func() { buildTail(handoff) })
 	case statetranscript.ItemInlineRequest:
 		a.buildInlineRequestRow(cp)

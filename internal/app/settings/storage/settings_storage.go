@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
@@ -396,11 +397,12 @@ func (a *view) buildStoragePage() {
 				})
 			})
 			form.DateRangePicker(form.DateRangeSpec{
-				Key:        "storage-date-range",
-				Start:      startSig,
-				End:        endSig,
-				StartLabel: locales.SettingsStorageDateStart,
-				EndLabel:   locales.SettingsStorageDateEnd,
+				Key:            "storage-date-range",
+				Start:          startSig,
+				End:            endSig,
+				StartLabel:     locales.SettingsStorageDateStart,
+				EndLabel:       locales.SettingsStorageDateEnd,
+				CalendarLabels: kit.DateRangeCalendarLabels,
 				ErrorText: func() string {
 					_ = uiSt.WatchStorageRev()
 					return uiSt.StorageDateErr

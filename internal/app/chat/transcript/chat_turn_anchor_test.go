@@ -12,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
@@ -122,25 +123,25 @@ func TestTurnAnchorChoreographedGlideAndStaggeredReveal(t *testing.T) {
 	// 校验等待滑行门控与原生弹出/尾槽接力曲线。
 	baseT := time.Now()
 	fakeVP := &statetranscript.TranscriptViewport{
-		TurnAnchor: statetranscript.TranscriptTurnAnchor{Gliding: true, GlideEndAt: baseT.Add(turnAnchorGlideDuration)},
+		TurnAnchor: statetranscript.TranscriptTurnAnchor{Gliding: true, GlideEndAt: baseT.Add(viewport.TurnAnchorGlideDuration)},
 	}
-	if !turnAnchorWaitingForGlide(fakeVP, baseT.Add(80*time.Millisecond), baseT) {
+	if !viewport.TurnAnchorWaitingForGlide(fakeVP, baseT.Add(80*time.Millisecond), baseT) {
 		t.Fatalf("视口快速上推前半段应继续隐藏气泡跳过底端区域")
 	}
-	if turnAnchorWaitingForGlide(fakeVP, baseT.Add(turnAnchorGlideDuration-turnAnchorBubbleLead), baseT) {
+	if viewport.TurnAnchorWaitingForGlide(fakeVP, baseT.Add(viewport.TurnAnchorGlideDuration-viewport.TurnAnchorBubbleLead), baseT) {
 		t.Fatalf("视口进入顶部缓停尾段（完成约 96%% 位移）时应立即放行原位弹出，避免滚到位后干等")
 	}
 	fakeVP.TurnAnchor.Gliding = false
-	if turnAnchorWaitingForGlide(fakeVP, baseT.Add(40*time.Millisecond), baseT) {
+	if viewport.TurnAnchorWaitingForGlide(fakeVP, baseT.Add(40*time.Millisecond), baseT) {
 		t.Fatalf("用户中断或提前退出滑行后应立刻放行气泡，绝不卡死隐藏")
 	}
 	if y, sc, done := motion.UserBubbleArriveTransform(260 * time.Millisecond); sc <= 1.0 || y >= 0 || done {
 		t.Fatalf("落位后应复用 Plume 原生过冲微弹曲线：y=%.2f sc=%.4f done=%v", y, sc, done)
 	}
-	if a, _, done := turnAnchorTailReveal(40 * time.Millisecond); a != 0 || done {
+	if a, _, done := viewport.TurnAnchorTailReveal(40 * time.Millisecond); a != 0 || done {
 		t.Fatalf("滚到位后 40ms 内尾槽应稍晚于气泡接力浮现：a=%.3f done=%v", a, done)
 	}
-	if a, y, done := turnAnchorTailReveal(turnAnchorTailPostGlideDelay + turnAnchorTailDuration); a != 1 || y != 0 || !done {
+	if a, y, done := viewport.TurnAnchorTailReveal(viewport.TurnAnchorTailPostGlideDelay + viewport.TurnAnchorTailDuration); a != 1 || y != 0 || !done {
 		t.Fatalf("尾槽淡入结束态应精确归位停钟：a=%.3f y=%.2f done=%v", a, y, done)
 	}
 
@@ -178,7 +179,7 @@ func TestTurnAnchorChoreographedGlideAndStaggeredReveal(t *testing.T) {
 	}
 
 	listRect := vp.ListEl.Bounds()
-	dockInset := transcriptBottomPadding(true, cp.EnsureComposerDockH().Peek(), cp.EnsureComposerDockH().Peek(), listRect.H)
+	dockInset := viewport.BottomPadding(true, cp.EnsureComposerDockH().Peek(), cp.EnsureComposerDockH().Peek(), listRect.H)
 	readableH := listRect.H - dockInset
 	bubbleSettled, ok := tt.Find(sentText)
 	if !ok {

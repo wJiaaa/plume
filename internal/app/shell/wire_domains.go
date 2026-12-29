@@ -21,8 +21,7 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	setappearance "plume/internal/app/settings/appearance"
 	setdialog "plume/internal/app/settings/dialog"
-	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
-	sessionsset "plume/internal/app/settings/dialog/sessions"
+	setcollab "plume/internal/app/settings/dialog/collab"
 	setmodels "plume/internal/app/settings/models"
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
@@ -156,7 +155,7 @@ func (a *app) wireSettingsHosts() {
 		Plugins:         a.settingsDialogPluginSlots(),
 		Worktree:        a.worktreeCoord,
 		BrowserSettings: a.nativeWeb.BuildBrowserSettingsHost(),
-		SessionsSettings: sessionsset.Host{
+		SessionsSettings: setcollab.SessionsHost{
 			Stats: a.nativeCollab.PeerStats,
 		},
 		SpawnSettings:                a.nativeCollab.BuildSpawnSettingsHost(),
@@ -399,7 +398,7 @@ func (a *app) wireSidebarHosts() {
 		OpenPluginSettings:            bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
 		OpenSession:                   a.sessions.OpenSession,
 		SessionCardDecoration: func(sessionID string, showTimer, clearDoneOnView bool) sessioncards.Decoration {
-			if !a.Prefs.PluginEnabled(setsessioncards.PluginID, true) {
+			if !a.Prefs.PluginEnabled(setcollab.SessionCardsPluginID, true) {
 				return sessioncards.Decoration{}
 			}
 			return a.sessionCards.DecorationFor(sessionID, showTimer, clearDoneOnView)

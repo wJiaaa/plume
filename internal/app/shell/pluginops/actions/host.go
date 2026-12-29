@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
@@ -38,7 +39,7 @@ type Deps struct {
 
 	// 动态运行期句柄按回调实时读取，支持构造后绑定、重载与安全置空，避免捕获过期指针。
 	PluginRT    func() *pluginruntime.Runtime
-	PluginUIMgr func() *pluginui.Manager
+	PluginUIMgr func() *htmlhost.Manager
 	ExtUI       func() *pluginui.ExternalUIAdapter
 	MainWindow  func() *mygo.Window
 
@@ -197,7 +198,7 @@ func (h *Host) pluginRT() *pluginruntime.Runtime {
 	return h.deps.PluginRT()
 }
 
-func (h *Host) pluginUIMgr() *pluginui.Manager {
+func (h *Host) pluginUIMgr() *htmlhost.Manager {
 	if h == nil || h.deps.PluginUIMgr == nil {
 		return nil
 	}

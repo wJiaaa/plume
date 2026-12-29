@@ -13,6 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
@@ -166,17 +167,17 @@ func TestExternalUIAdapterCleanupRequestCardAndDocumentViewer(t *testing.T) {
 	reqSID := "ext:com.acme.req:card:req-42"
 	otherReqSID := "ext:com.acme.req:card:req-99"
 	docSID := "ext:com.acme.doc:viewer:tab-7"
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.acme.req", Generation: "g1", SurfaceID: reqSID, SlotID: "card", Slot: uischema.SlotRequestCard, Entry: "ui/index.html",
 	}); err != nil {
 		t.Fatalf("mount request_card failed: %v", err)
 	}
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.acme.req", Generation: "g1", SurfaceID: otherReqSID, SlotID: "card", Slot: uischema.SlotRequestCard, Entry: "ui/index.html",
 	}); err != nil {
 		t.Fatalf("mount unrelated request_card failed: %v", err)
 	}
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.acme.doc", Generation: "g1", SurfaceID: docSID, SlotID: "viewer", Slot: uischema.SlotDocumentViewer, Entry: "ui/index.html", DocumentPath: "/tmp/a.csv",
 	}); err != nil {
 		t.Fatalf("mount document_viewer failed: %v", err)

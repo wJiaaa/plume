@@ -14,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/pluginui/nativeslots"
 	"plume/internal/app/shell/pluginui/tsxhost"
 	"plume/internal/app/state/environment"
@@ -35,7 +36,7 @@ var (
 
 // ExternalUIAdapterConfig 配置外部插件双层 UI 适配器所需的宿主管理器、原生轻槽位状态与目录快照源。
 type ExternalUIAdapterConfig struct {
-	Manager          *Manager
+	Manager          *htmlhost.Manager
 	Surfaces         *pluginsurface.State
 	WindowFn         func() *mygo.Window
 	WindowIDFn       func() string
@@ -58,7 +59,7 @@ type ExternalUIAdapter struct {
 	railMetersMounted atomic.Pointer[railMeterMountMark]
 	invalidationSeq   atomic.Uint64
 	closePrompts      atomic.Pointer[map[string]*panelClosePrompt]
-	promptNotif       uiNotifier
+	promptNotif       htmlhost.UINotifier
 	modalRev          *ui.Signal[uint64]
 	// 仅在 UI 主线程（含 PostUI 回调）读写，用于去重同标签在途关页探测并丢弃已关页或换窗的过期结果。
 	closeCheckSeq     uint64
@@ -103,16 +104,16 @@ func (a *ExternalUIAdapter) InvalidateCatalogCache() {
 }
 
 // BuildHTMLSurface 挂载并渲染单个外部插件隔离 HTML 视图；保活句柄与呈现分离，按槽位分层响应模态键盘焦点退位。
-func (a *ExternalUIAdapter) BuildHTMLSurface(desc SurfaceDescriptor, width, height float32) {
+func (a *ExternalUIAdapter) BuildHTMLSurface(desc htmlhost.SurfaceDescriptor, width, height float32) {
 	a.BuildHTMLSurfaceWithFallback(desc, width, height, nil)
 }
 
 // BuildHTMLSurfaceWithFallback 挂载并渲染单个隔离 HTML 视图；自动响应模态键盘焦点退位而不重载页面，挂载失败时回退至 fallback 或空态占位。
-func (a *ExternalUIAdapter) BuildHTMLSurfaceWithFallback(desc SurfaceDescriptor, width, height float32, fallback func()) bool {
+func (a *ExternalUIAdapter) BuildHTMLSurfaceWithFallback(desc htmlhost.SurfaceDescriptor, width, height float32, fallback func()) bool {
 	return a.buildHTMLSurface(desc, width, height, 0, false, fallback)
 }
 
-func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixedH, fallbackH float32, dynamicH bool, fallback func()) bool {
+func (a *ExternalUIAdapter) buildHTMLSurface(desc htmlhost.SurfaceDescriptor, width, fixedH, fallbackH float32, dynamicH bool, fallback func()) bool {
 	if a == nil || a.cfg.Manager == nil {
 		if fallback != nil {
 			fallback()
@@ -133,7 +134,7 @@ func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixe
 		})
 	}
 	title, ver := firstNonEmptyStr(desc.Title, desc.DisplayName, desc.PluginID), ui.NewSignal(mgr.UIVersion())
-	ui.OnCleanup(mgr.watchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
+	ui.OnCleanup(mgr.WatchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
 	heightAttr := surfaceHeightAttr(ver, mgr, desc.SurfaceID, fixedH, fallbackH, dynamicH)
 
 	var win *mygo.Window
@@ -143,9 +144,9 @@ func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixe
 	// 挂载保活与视图呈现解耦：组件挂载期单次调用 EnsureMounted 保活原生 WebView，
 	// 后续键盘模态打开仅让 ui.WebView 退出 placement 借三端隐藏路径安全回收 OS 焦点，不重建或重载页面。
 	inst, err := mgr.EnsureMounted(win, desc)
-	wv := surfaceNativeWebView(inst)
+	wv := inst.NativeWebView()
 	if err != nil || wv == nil {
-		renderHTMLSurfaceFallback(r, desc, title, heightAttr, err, fallback)
+		htmlhost.RenderHTMLSurfaceFallback(r, desc, title, heightAttr, err, fallback)
 		return false
 	}
 
@@ -163,12 +164,12 @@ func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixe
 			curWV := wv
 			var remountErr error
 			// 仅当隐藏期间实例被 LRU 驱逐或显式销毁时才按需重建恢复，常规开关模态零重复 EnsureMounted。
-			if inst == nil || inst.handle == nil || inst.handle.IsDestroyed() {
+			if inst.IsDestroyed() {
 				remounted, rErr := mgr.EnsureMounted(win, desc)
 				remountErr = rErr
 				if rErr == nil {
 					inst = remounted
-					curWV = surfaceNativeWebView(remounted)
+					curWV = remounted.NativeWebView()
 					wv = curWV
 				} else {
 					inst = nil
@@ -178,11 +179,11 @@ func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixe
 			}
 			if curWV == nil {
 				// 恢复挂载失败时直接呈现回退/错误空态，不叠加骨架屏以免永久转圈。
-				renderHTMLSurfaceFallback(r, desc, title, s.Height(s.Fill), remountErr, fallback)
+				htmlhost.RenderHTMLSurfaceFallback(r, desc, title, s.Height(s.Fill), remountErr, fallback)
 				return
 			}
 			ui.WebView(curWV).Key("ext-wv-"+desc.SurfaceID).Style(s.Width(s.Fill), s.Height(s.Fill))
-			renderSurfaceLoadingOverlay(r, mgr, ver, desc)
+			htmlhost.RenderSurfaceLoadingOverlay(r, mgr, ver, desc)
 		})
 	})
 	return true
@@ -276,7 +277,7 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 	clearedAll := true
 	var removedSurfaces map[string]struct{}
 	if a.cfg.Manager != nil {
-		clearedAll, removedSurfaces = a.cfg.Manager.unmountPluginTracked(pluginID, maxMountSeq)
+		clearedAll, removedSurfaces = a.cfg.Manager.UnmountPluginTracked(pluginID, maxMountSeq)
 	}
 	if a.deleteClosePromptsMatching(func(cur *panelClosePrompt) bool {
 		if cur.pluginID != pluginID {
@@ -347,7 +348,7 @@ func (a *ExternalUIAdapter) SyncPanelMountSeq(tabID int, kind, windowID string, 
 	if !found {
 		return "", "", 0, false
 	}
-	a.clearStaleCloseStateForWindow(tabID, kind, normalizeModalWindowID(windowID))
+	a.clearStaleCloseStateForWindow(tabID, kind, htmlhost.NormalizeModalWindowID(windowID))
 	sid := panelSurfaceID(kind, tabID, e.Slot.MultiInstance)
 	return e.PluginID, sid, mountSeq, true
 }
@@ -360,7 +361,7 @@ func (a *ExternalUIAdapter) closePromptForWindow(windowID string) *panelClosePro
 	if cur == nil {
 		return nil
 	}
-	return (*cur)[normalizeModalWindowID(windowID)]
+	return (*cur)[htmlhost.NormalizeModalWindowID(windowID)]
 }
 
 func (a *ExternalUIAdapter) resolveWindowID(explicit string, popout bool) string {
@@ -382,7 +383,7 @@ func (a *ExternalUIAdapter) PanelConsumesEscape(tabID int, kind string) bool {
 	return a.hasPanelEscapeOverlay(tabID, kind)
 }
 
-func (a *ExternalUIAdapter) mountPane(key string, desc SurfaceDescriptor, w, h float32) {
+func (a *ExternalUIAdapter) mountPane(key string, desc htmlhost.SurfaceDescriptor, w, h float32) {
 	ui.Column().Key(key).Style(
 		s.Width(s.Fill),
 		s.Grow(1),
@@ -421,7 +422,7 @@ func (a *ExternalUIAdapter) catalogSnapshot() *slotCatalogCache {
 			return cur
 		}
 		raw := a.cfg.CatalogFn()
-		next := buildSlotCatalogCache(raw, a.cfg.Manager.snapshotSlotMeta(), true, ver, metaVer, invSeq, catalogFingerprint(raw))
+		next := buildSlotCatalogCache(raw, a.cfg.Manager.SnapshotSlotMeta(), true, ver, metaVer, invSeq, catalogFingerprint(raw))
 		if a.invalidationSeq.Load() == invSeq {
 			a.catalog.Store(next)
 		}
@@ -442,7 +443,7 @@ func (a *ExternalUIAdapter) catalogSnapshot() *slotCatalogCache {
 	if cur != nil && cur.invalidationSeq == invSeq && !cur.hasVersion && cur.rawLen == len(raw) && cur.fingerprint == fp && cur.metaVersion == metaVer {
 		return cur
 	}
-	next := buildSlotCatalogCache(raw, a.cfg.Manager.snapshotSlotMeta(), false, 0, metaVer, invSeq, fp)
+	next := buildSlotCatalogCache(raw, a.cfg.Manager.SnapshotSlotMeta(), false, 0, metaVer, invSeq, fp)
 	if a.invalidationSeq.Load() == invSeq {
 		a.catalog.Store(next)
 	}

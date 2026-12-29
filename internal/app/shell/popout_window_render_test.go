@@ -16,7 +16,7 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
-	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	stateoverlay "plume/internal/app/state/interaction/overlay"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -287,7 +287,7 @@ func TestRetryConfirmationKeepsRequestedSessionAfterNavigation(t *testing.T) {
 
 func TestRetryConfirmationPluginOcclusionFollowsMainWindow(t *testing.T) {
 	h := newHarness(t)
-	h.app.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{SessionIDFn: h.app.RT.CurrentSessionID})
+	h.app.pluginUIMgr = htmlhost.NewManager(htmlhost.ManagerConfig{SessionIDFn: h.app.RT.CurrentSessionID})
 	t.Cleanup(h.app.pluginUIMgr.Close)
 	h.app.RequestRetryConfirmation("popout:session", "popout-session")
 	h.settle()

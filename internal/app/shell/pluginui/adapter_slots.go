@@ -15,6 +15,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/pluginui/tsxhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
@@ -74,7 +75,7 @@ func (a *ExternalUIAdapter) InterceptClosePanelTabInWindow(tabID int, kind, wind
 		ownerWinID = a.currentOverlayWindowID()
 	}
 	// 运行态将 panel.beforeClose 卸载到后台协程，避免插件内部回查宿主能力（如 sessions.read/get -> LiveStatuses）与 UI 线程互等死锁。
-	normWinID := normalizeModalWindowID(ownerWinID)
+	normWinID := htmlhost.NormalizeModalWindowID(ownerWinID)
 	if a.cfg.RunAsyncUI != nil {
 		key := closeCheckKey{tabID: tabID, kind: kind}
 		tok, acquired := a.beginCloseCheck(key, normWinID)
