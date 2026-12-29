@@ -72,8 +72,8 @@ func askRowRightCheckRect(btnBounds ui.Rect) image.Rectangle {
 }
 
 func askRowKeycapInnerRect(btnBounds ui.Rect) image.Rectangle {
-	// 避开居中 18×18 复选框四边圆角与按压缩放抗锯齿边缘，只采样复选框深底内部。
-	midY := int(btnBounds.Y + btnBounds.H/2)
+	// 避开居中 18×18 复选框四边圆角与按压缩放抗锯齿边缘，只采样复选框深底内部；中心按四舍五入取，舍去小数会偏高到上边缘。
+	midY := int(btnBounds.Y + btnBounds.H/2 + 0.5)
 	return image.Rect(int(btnBounds.X)+18, midY-6, int(btnBounds.X)+30, midY+6)
 }
 
