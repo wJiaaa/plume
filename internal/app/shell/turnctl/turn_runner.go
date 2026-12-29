@@ -313,7 +313,7 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	)
 	promptCfg.ReadOnly = snap.planModeSnap
 	promptCfg.Control = snap.controlSnap
-	// 严禁把全局 BotsHomeRoot 注入所有会话：仅当目标会话显式归属某插件时，才将该插件受控工作子目录纳入该会话免审批目录。
+	// 严禁把插件数据目录全局注入所有会话：仅当目标会话显式归属某插件时，才将该插件受控工作子目录纳入该会话免审批目录。
 	sessionOwner := resolveTurnSessionOwner(ctx, store, sessionID, snap.ownerSnap)
 	extraScratch := append([]string{promptCfg.ScratchDir}, resolveOwnedPluginScratchDirs(snap.scopeSnap.DataDir, sessionOwner)...)
 	sessionops.PopulateLineageScratchDirs(snap.rt.Data.ScratchMgr, store, snap.sessionsSnap, &snap.scopeSnap, sessionID, extraScratch...)
@@ -427,21 +427,15 @@ func resolveTurnSessionOwner(ctx context.Context, store *session.Store, sessionI
 }
 
 // resolveOwnedPluginScratchDirs 仅在目标会话显式归属某合法插件时返回其受控工作子目录，
-// 绝不把全局 BotsHomeRoot 或其他插件数据目录放行给非归属会话。
+// 绝不把其他插件数据目录或插件根目录放行给非归属会话。
 func resolveOwnedPluginScratchDirs(dataDir, owner string) []string {
 	cleanDataDir := strings.TrimSpace(dataDir)
 	cleanOwner := strings.TrimSpace(owner)
 	if cleanDataDir == "" || cleanOwner == "" {
 		return nil
 	}
-	var dirs []string
-	if cleanOwner == "plume.bots" {
-		if botsHome := state.BotsHomeRoot(cleanDataDir); botsHome != "" {
-			dirs = append(dirs, botsHome)
-		}
-	}
 	if workDir, err := pluginapi.PluginWorkDir(cleanDataDir, cleanOwner); err == nil && workDir != "" {
-		dirs = append(dirs, workDir)
+		return []string{workDir}
 	}
-	return dirs
+	return nil
 }

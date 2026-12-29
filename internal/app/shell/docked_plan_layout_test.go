@@ -287,11 +287,9 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	}
 
 	// 切为运行中态（含 1 只运行中子智能体），验证运行中胶囊底边高于展开态停靠计划卡顶边（0px 压盖）。
-	_ = ledger.UpsertMemory(delivery.TaskRecord{
-		ID: "r2-sa-2", ParentSessionID: sess.ID, ChildSessionID: "child-r2-sa-2", ToolCallID: "call-r2-sa-2",
-		Agent: "general", Description: "复核底部停靠计划卡默认收起与零压盖留白", State: delivery.TaskRunning,
-		CreatedAt: time.Now().Add(-20 * time.Second).UnixMilli(), StartedAt: time.Now().Add(-20 * time.Second).UnixMilli(),
-	})
+	if _, ok := ledger.BeginResume("r2-sa-2", "复核底部停靠计划卡默认收起与零压盖留白"); !ok {
+		t.Fatal("BeginResume 恢复运行中子智能体 r2-sa-2 失败")
+	}
 	view.Cancel = func() {}
 	view.Messages[len(view.Messages)-1].Done = false
 	notifyTestChatSignals(&h.app.App)

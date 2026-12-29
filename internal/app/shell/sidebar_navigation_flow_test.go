@@ -107,6 +107,27 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("注册画廊测试扩展独立页失败: %v", err)
 	}
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "com.plumeai.test-partners",
+			Version:         "1.0.0",
+			DisplayName:     "拍档",
+			Description:     "侧栏导航溢出测试用第四扩展独立页",
+			API:             pluginapi.V2_14Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind: pluginapi.UISlotPage, ID: "partners", Title: "拍档", Icon: "orbit", Order: 25,
+			}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-partners", Version: "1.0.0", API: pluginapi.V2_14Range})
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册拍档测试扩展独立页失败: %v", err)
+	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("刷新测试扩展目录失败: %v", err)
 	}
@@ -117,7 +138,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	const (
 		extNotesPageID   = "ext:com.plumeai.test-notes:notes"
 		extGalleryPageID = "ext:com.plumeai.test-gallery:gallery"
-		extBotsPageID    = "ext:plume.bots:bots"
+		extBotsPageID    = "ext:com.plumeai.test-partners:partners"
 		extBoardPageID   = "ext:com.plumeai.test-board:board"
 	)
 	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extBoardPageID})

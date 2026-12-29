@@ -308,14 +308,14 @@ func (a *app) setNativeCollabModuleEnabled(id string, enabled bool) error {
 		}
 	} else {
 		if a.collab != nil {
-			a.collab.MarkModuleDisabled(id)
+			token := a.collab.MarkModuleDisabledToken(id)
 			a.collab.CloseSubsessionPanelsOnUI(id)
 			a.RT.Spawn(func() {
-				ctx, cancel := context.WithTimeout(a.lifecycleCtx(), 10*time.Second)
+				ctx, cancel := context.WithTimeout(a.collab.WithDisableToken(a.lifecycleCtx(), token), 10*time.Second)
 				defer cancel()
 				switch id {
 				case collabspawnsession.ModuleID:
-					if a.collabSpawn != nil {
+					if a.collabSpawn != nil && a.collab.MatchesDisableToken(ctx, id) {
 						a.collabSpawn.HotDisable(ctx)
 					}
 					a.collab.HotDisableModule(ctx, id)

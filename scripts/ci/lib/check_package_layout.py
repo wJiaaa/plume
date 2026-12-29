@@ -38,7 +38,6 @@ MAX_DIR_FANOUT = 7
 # 匹配规则严格为 rel_dir in EXACT_RELAXED_FANOUT_DIRS，不向其下级子目录递归生效。
 EXACT_RELAXED_FANOUT_DIRS = {
     "internal/plugin/builtin",
-    "internal/plugin/builtin/collab",
     "internal/plugin/builtin/ops",
     "internal/app/desktop",
     "internal/app/panel",
@@ -97,7 +96,6 @@ MAX_PKG_PROD_FILES = 20
 # 经用户批准：避免强耦合核心包因 20 文件硬卡被迫跨无关文件硬塞或制造跨包 DTO/转发别名。
 EXACT_RELAXED_PKG_FILES = {
     "internal/app/state": 30,
-    "internal/app/pluginviews/collab/bots": 30,
 }
 SKIP_DIRS = {".git", ".mygo", "build", "node_modules", "vendor", ".agents", "testdata"}
 RE_GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")

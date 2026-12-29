@@ -1,22 +1,14 @@
 // host.go 定义协作外部插件协议门面 Host，匿名内嵌 L3 唯一原生协作服务 *turnctl/collab.Service，
-// 零 1:1 透传外壳，仅补充插件目录角色同步、原生协作面板调度与外部插件 UI RPC 辅助。
+// 零 1:1 透传外壳，仅补充插件目录角色同步与原生协作面板调度。
 package collab
 
 import (
-	"cmp"
-	"context"
-	"encoding/json"
-	"errors"
-	"log"
 	"slices"
 	"strings"
 	"sync/atomic"
-	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnctl"
 	turncollab "plume/internal/app/shell/turnctl/collab"
@@ -46,18 +38,13 @@ type Deps struct {
 	DataDir              string
 	Sessions             *sessionctl.Controller
 	Turns                *turnctl.Controller
-	Transcript           *chattranscript.Host
-	ChooseModelForPane   func(pane *state.ChatPane, modelIndex int)
 	SubagentTabs         *turnhost.SubagentTabBinder
 	WorktreeCoord        *wt.Coordinator
 	PluginRuntime        func() *pluginruntime.Runtime
 	StartTurn            StartTurnFunc
 	Panels               PanelBridge
 	OpenSplitSession     func(sessionID string) bool
-	OpenRailPage         func(pageID string)
 	ReloadSessions       func()
-	AttachmentStrip      func(key string, paths func() []string, onRemove func(path string))
-	ListRow              ListRowFunc
 	IsModuleEnabled      func(moduleID string) bool
 	OnOfferDismiss       func(owner, sessionID, offerID string)
 	OnSessionTruncated   turncollab.TruncateCallback
@@ -74,11 +61,8 @@ type Host struct {
 	rt                  *state.Runtime
 	sessions            *sessionctl.Controller
 	turns               *turnctl.Controller
-	transcript          *chattranscript.Host
 	subagentTabs        *turnhost.SubagentTabBinder
 	detachPluginRuntime atomic.Pointer[func()]
-	// avatars 缓存解码后的内置动物头像位图，只在 UI 主线程读写。
-	avatars map[string]*ui.Bitmap
 }
 
 // New 构造协作插件门面并初始化底层唯一的 L3 原生协作服务。
@@ -93,7 +77,6 @@ func New(deps Deps) *Host {
 		rt:           rt,
 		sessions:     deps.Sessions,
 		turns:        deps.Turns,
-		transcript:   deps.Transcript,
 		subagentTabs: deps.SubagentTabs,
 	}
 	h.Service = turncollab.New(turncollab.Deps{
@@ -170,51 +153,6 @@ func roleDeclToPolicySpec(owner string, decl pluginapi.RoleDecl) rolepolicy.Role
 	}
 }
 
-// InvokeRunningPluginUIRPC 仅在目标插件已有运行中实例代际时发起同步 UI RPC，避免触发冷启动。
-func (h *Host) InvokeRunningPluginUIRPC(ctx context.Context, pluginID, surfaceID, sessionID, method string, payload any) {
-	pRT := h.pluginRuntime()
-	if pRT == nil {
-		return
-	}
-	gen, ok := pRT.InstanceGeneration(pluginID)
-	if !ok || gen == "" {
-		return
-	}
-	argsRaw, err := json.Marshal(payload)
-	if err != nil {
-		return
-	}
-	_, err = pRT.InvokeUIRPC(ctx, pluginID, "", 0, pluginapi.UIRPCRequest{
-		SurfaceID: surfaceID,
-		SessionID: sessionID,
-		Method:    method,
-		Args:      argsRaw,
-	})
-	logCollabErr(method, sessionID, err)
-}
-
-// InvokeUIRPCAsync 在受管后台协程中带 5 秒超时向协作插件发起 UI RPC。
-func (h *Host) InvokeUIRPCAsync(pluginID, surfaceID, sessionID, method string, args map[string]any) {
-	pRT := h.pluginRuntime()
-	if pRT == nil {
-		return
-	}
-	argsRaw, err := json.Marshal(args)
-	if err != nil {
-		logCollabErr(method, sessionID, err)
-		return
-	}
-	h.spawnOp(5*time.Second, func(ctx context.Context, _ *state.Runtime) {
-		_, rpcErr := pRT.InvokeUIRPC(ctx, pluginID, "", 0, pluginapi.UIRPCRequest{
-			SurfaceID: surfaceID,
-			SessionID: sessionID,
-			Method:    method,
-			Args:      argsRaw,
-		})
-		logCollabErr(method, sessionID, rpcErr)
-	})
-}
-
 // Close 幂等撤销插件侧附加订阅并关闭底层唯一的 L3 原生协作服务。
 func (h *Host) Close() {
 	if h == nil {
@@ -246,32 +184,4 @@ func (h *Host) isPluginEnabled(pluginID string) bool {
 		return rt.IsPluginEnabled(pluginID)
 	}
 	return false
-}
-
-func (h *Host) spawnOp(timeout time.Duration, fn func(ctx context.Context, rt *state.Runtime)) {
-	if h == nil || h.rt == nil || fn == nil {
-		return
-	}
-	rt := h.rt
-	rt.Spawn(func() {
-		ctx, cancel := context.WithTimeout(cmp.Or(rt.LifeCtx, context.Background()), timeout)
-		defer cancel()
-		fn(ctx, rt)
-	})
-}
-
-func logCollabErr(op, id string, err error) {
-	if err != nil && !errors.Is(err, context.Canceled) {
-		log.Printf("%s %s warning: %v", op, id, err)
-	}
-}
-
-func pluginCatalogEntry(pluginRT *pluginruntime.Runtime, pluginID string) (pluginruntime.PluginEntry, bool) {
-	if pluginRT != nil && pluginID != "" {
-		snap := pluginRT.CatalogSnapshot()
-		if idx := slices.IndexFunc(snap, func(e pluginruntime.PluginEntry) bool { return e.ID == pluginID }); idx >= 0 {
-			return snap[idx], true
-		}
-	}
-	return pluginruntime.PluginEntry{}, false
 }

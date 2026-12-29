@@ -546,7 +546,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         api = f"{ci.P}/pluginapi"
         ui_schema = f"{ci.P}/uischema"
         expected = frozenset({
-            "plume/internal/plugin/builtin/collab/bots",
             "plume/internal/plugin/builtin/ops/festival",
             "plume/internal/plugin/builtin/ops/image",
         })
@@ -977,6 +976,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/panel/frame"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/settings/dialog"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/chat/composer"),
+            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/chat/transcript"),
             # 容器包、已清退 pluginops/web 与未登记第四叶子
             ("plume/internal/app/shell/pluginops", "plume/internal/infra/locales"),
             ("plume/internal/app/shell", "plume/internal/app/shell/pluginops"),
@@ -994,7 +994,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         cross_positive = [
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/state"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/desktop/media"),
-            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/chat/transcript"),
+            ("plume/internal/app/shell/pluginops/collab", "plume/internal/plugin/engine"),
         ]
         for src, dst in cross_positive:
             with self.subTest(cross_positive=f"{src} -> {dst}"):
@@ -1090,7 +1090,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/pluginviews/ops/image", "github.com/egoist/mygo/ui"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/ui/tokens/theme"),
             ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/pluginapi"),
-            ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/ops/image"),
         ]
@@ -1122,6 +1121,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/bots"),
+            ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/storage/atomicfile"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/redact"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/core/session"),

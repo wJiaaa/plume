@@ -53,6 +53,7 @@ class TestPackageLayoutGate(unittest.TestCase):
         }
         self.assertEqual(cpl.ALLOWED_APP_DOMAINS, expected)
         self.assertNotIn("internal/app", cpl.EXACT_RELAXED_FANOUT_DIRS)
+        self.assertNotIn("internal/plugin/builtin/collab", cpl.EXACT_RELAXED_FANOUT_DIRS)
         self.assertIn("internal/app/state/extensions/views", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertIn("internal/app/shell/builtin", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertEqual(cpl.MAX_PKG_PROD_FILES, 20)
@@ -60,7 +61,6 @@ class TestPackageLayoutGate(unittest.TestCase):
             cpl.EXACT_RELAXED_PKG_FILES,
             {
                 "internal/app/state": 30,
-                "internal/app/pluginviews/collab/bots": 30,
             },
         )
 
@@ -144,22 +144,21 @@ class TestPackageLayoutGate(unittest.TestCase):
                     self.assertIn(rel_path, "\n".join(errors))
 
     def test_exact_relaxed_pkg_files_and_default_20_cap(self):
-        """特批 2 包放宽至 30 且不递归，越界与其余任意包超 20 仍严格拦截。"""
+        """特批 1 包（internal/app/state）放宽至 30 且不递归，越界与其余任意包超 20 仍严格拦截。"""
         with tempfile.TemporaryDirectory(prefix="plume-layout-relaxed-ok-") as root:
             _build_minimal_valid_repo(root)
             for idx in range(30):
                 _write_file(root, f"internal/app/state/f{idx}.go", "package state\n")
-                _write_file(root, f"internal/app/pluginviews/collab/bots/f{idx}.go", "package bots\n")
             for idx in range(20):
                 _write_file(root, f"internal/app/chat/demo/f{idx}.go", "package demo\n")
             errors, stats = cpl.check_layout(root)
-            self.assertEqual(errors, [], f"期望特批 2 包 30 文件与普通包 20 文件通过，但报错: {errors}")
+            self.assertEqual(errors, [], f"期望特批 1 包 30 文件与普通包 20 文件通过，但报错: {errors}")
             self.assertEqual(stats["max_default_pkg_files"], 20)
             self.assertEqual(stats["max_pkg_files"], 30)
 
         cases = (
             ("internal/app/state", "state", 31, "30"),
-            ("internal/app/pluginviews/collab/bots", "bots", 31, "30"),
+            ("internal/app/pluginviews/collab/bots", "bots", 21, "20"),
             ("internal/app/state/sub", "sub", 21, "20"),
             ("internal/app/chat/demo", "demo", 21, "20"),
         )

@@ -47,7 +47,6 @@ import (
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
-	collabbots "plume/internal/plugin/builtin/collab/bots"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/atoms/layout"
@@ -790,7 +789,7 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
 	h.applyUntil("内置契约插件目录初始化就绪", func() bool {
-		return len(pluginRT.CatalogSnapshot()) >= 3
+		return len(pluginRT.CatalogSnapshot()) >= 2
 	})
 	h.settle()
 	return h, pluginRT
@@ -2325,11 +2324,12 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 	runOneCycle := func(round int) {
 		mgr := h.app.pluginUIMgr
 		surfID := fmt.Sprintf("t11-native-surf-%d", round)
+		const targetSlotID = "image-card"
 		seq, ok := mgr.EnsureNativeViewMounted(pluginui.NativeViewContext{
-			PluginID:   collabbots.PluginID,
-			SlotID:     collabbots.RailPageID,
+			PluginID:   opsimage.PluginID,
+			SlotID:     targetSlotID,
 			SurfaceID:  surfID,
-			Slot:       pluginapi.UISlotPage,
+			Slot:       pluginapi.UISlotToolCard,
 			SessionID:  sess.ID,
 			WindowID:   "win-t11",
 			Generation: "1",
@@ -2344,7 +2344,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		mountWaitCtx, mountWaitCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		mountErrCh := make(chan error, 1)
 		go func(ctx context.Context, m *pluginui.Manager, id string) {
-			_, _, err := m.WaitSurfaceMounted(ctx, collabbots.PluginID, id)
+			_, _, err := m.WaitSurfaceMounted(ctx, opsimage.PluginID, id)
 			mountErrCh <- err
 		}(mountWaitCtx, mgr, surfID)
 		mountTick := time.NewTicker(2 * time.Millisecond)
@@ -2371,15 +2371,15 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			t.Fatalf("round %d WaitSurfaceMounted(%s) 失败: %v", round, surfID, mountErr)
 		}
 
-		instGen := pluginRT.InstanceGen(collabbots.PluginID)
+		instGen := pluginRT.InstanceGen(opsimage.PluginID)
 		if instGen == 0 {
-			t.Fatalf("round %d 插件 %s 挂载后实例代际仍为 0", round, collabbots.PluginID)
+			t.Fatalf("round %d 插件 %s 挂载后实例代际仍为 0", round, opsimage.PluginID)
 		}
 		revokedFlag := &atomic.Bool{}
-		if !pluginRT.RegisterInstanceCleanup(collabbots.PluginID, instGen, fmt.Sprintf("t11-lease-%d", round), func() {
+		if !pluginRT.RegisterInstanceCleanup(opsimage.PluginID, instGen, fmt.Sprintf("t11-lease-%d", round), func() {
 			revokedFlag.Store(true)
 		}) {
-			t.Fatalf("round %d RegisterInstanceCleanup(%s, gen=%d) 失败", round, collabbots.PluginID, instGen)
+			t.Fatalf("round %d RegisterInstanceCleanup(%s, gen=%d) 失败", round, opsimage.PluginID, instGen)
 		}
 		registeredLeaseDone = append(registeredLeaseDone, revokedFlag)
 		leasesRegistered++
@@ -2443,7 +2443,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			t.Fatalf("round %d UnmountNativeView(%s, seq=%d) 返回 false", round, surfID, seq)
 		}
 		// 校验已卸载原生表面绝不再接收宿主事件投递。
-		if mgr.DispatchHostNativeViewEvent(surfID, collabbots.RailPageID, "t11.post_unmount_probe", json.RawMessage(`{}`)) {
+		if mgr.DispatchHostNativeViewEvent(surfID, targetSlotID, "t11.post_unmount_probe", json.RawMessage(`{}`)) {
 			staleEventAccepts++
 		}
 		mgr.ReleaseTerminalRelay("com.plumeai.bench-pty", connID)
@@ -2460,13 +2460,13 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 
 		// 3. 插件热停用与重新启用（严禁忽略 error；停用必须自动撤销真实 Runtime 实例租约）。
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if err := pluginRT.SetPluginEnabled(ctx, collabbots.PluginID, false); err != nil {
+		if err := pluginRT.SetPluginEnabled(ctx, opsimage.PluginID, false); err != nil {
 			cancel()
-			t.Fatalf("round %d SetPluginEnabled(%s, false) 失败: %v", round, collabbots.PluginID, err)
+			t.Fatalf("round %d SetPluginEnabled(%s, false) 失败: %v", round, opsimage.PluginID, err)
 		}
-		if err := pluginRT.SetPluginEnabled(ctx, collabbots.PluginID, true); err != nil {
+		if err := pluginRT.SetPluginEnabled(ctx, opsimage.PluginID, true); err != nil {
 			cancel()
-			t.Fatalf("round %d SetPluginEnabled(%s, true) 失败: %v", round, collabbots.PluginID, err)
+			t.Fatalf("round %d SetPluginEnabled(%s, true) 失败: %v", round, opsimage.PluginID, err)
 		}
 		cancel()
 		drainHarnessUpdates(h)

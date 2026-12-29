@@ -70,6 +70,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	}
 
 	const demoPluginID = "com.demo.cron-e2e"
+	const priorityPagePluginID = "com.demo.priority-page"
 	createdSessCh := make(chan string, 2)
 	turnErrCh := make(chan string, 2)
 	clickedCh := make(chan pluginapi.NotificationClickedPayload, 2)
@@ -172,6 +173,35 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 		t.Fatalf("注册 demo cron 插件失败: %v", err)
 	}
 
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              priorityPagePluginID,
+			Version:         "1.0.0",
+			DisplayName:     "高优看板",
+			Description:     "验证 AutoReadOnPage 通知优先跳转独立页",
+			API:             pluginapi.V2_14Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			Capabilities: []pluginapi.CapabilityGrant{
+				{Name: pluginapi.CapUINotifications},
+			},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind:  pluginapi.UISlotPage,
+				ID:    "priority",
+				Title: "高优看板",
+				Icon:  "orbit",
+				Order: 30,
+			}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: priorityPagePluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册高优独立页测试插件失败: %v", err)
+	}
+
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.app.RT.Data.Store)
 	if err != nil {
 		t.Fatalf("wirePluginRuntimeV2 失败: %v", err)
@@ -179,19 +209,22 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	t.Cleanup(unregV2)
 
 	h.applyUntil("内置与测试插件目录同步完成", func() bool {
-		var sawBots, sawDemo bool
+		var sawFestival, sawDemo, sawPrio bool
 		for _, e := range pluginRT.CatalogSnapshot() {
 			if e.Phase == "starting" {
 				return false
 			}
-			if e.ID == "plume.bots" && e.Phase == "ready" {
-				sawBots = true
+			if e.ID == "plume.festival" && e.Phase == "ready" {
+				sawFestival = true
 			}
 			if e.ID == demoPluginID {
 				sawDemo = true
 			}
+			if e.ID == priorityPagePluginID {
+				sawPrio = true
+			}
 		}
-		return sawBots && sawDemo
+		return sawFestival && sawDemo && sawPrio
 	})
 	drainHarnessUpdates(h)
 
@@ -280,23 +313,23 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	}
 
 	// 3. 同步推送一条临时高优先级通知（Priority=1, AutoReadOnPage=true），验证顶栏通知中心聚合与优先级排序。
-	pluginRT.Notifications().ReplacePluginNotifications("plume.bots", []pluginapi.NotificationSpec{{
-		ID:             "bots-ready-1",
-		Title:          "拍档回复完成",
+	pluginRT.Notifications().ReplacePluginNotifications(priorityPagePluginID, []pluginapi.NotificationSpec{{
+		ID:             "priority-ready-1",
+		Title:          "看板任务完成",
 		Status:         "batch-1",
 		Tone:           pluginapi.NotificationToneWarning,
 		Unread:         true,
 		Priority:       1,
 		SessionID:      createdSID,
-		PageSlotID:     "bots",
+		PageSlotID:     "priority",
 		AutoReadOnPage: true,
 	}}, false)
 
 	items := h.app.actions.NotificationItems(locales.In("zh-Hans"))
 	if len(items) != 2 {
-		t.Fatalf("顶栏通知中心应聚合 2 条通知（bots + demo cron），实际=%d (%+v)", len(items), items)
+		t.Fatalf("顶栏通知中心应聚合 2 条通知（priority + demo cron），实际=%d (%+v)", len(items), items)
 	}
-	if items[0].ID != "plume.bots:bots-ready-1" || !items[0].Unread {
+	if items[0].ID != priorityPagePluginID+":priority-ready-1" || !items[0].Unread {
 		t.Fatalf("高优先级通知应排首位且未读: %+v", items[0])
 	}
 	if items[1].ID != demoPluginID+":fail-"+createdSID || !items[1].Unread || items[1].Status != "provider 503 unavailable" {
@@ -307,7 +340,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	h.app.MainWindow().SetNotifyOpen(true)
 	items[0].OnClick()
 	drainHarnessUpdates(h)
-	if h.app.MainWindow().ActivePluginRailPage != "ext:plume.bots:bots" {
+	if h.app.MainWindow().ActivePluginRailPage != "ext:"+priorityPagePluginID+":priority" {
 		t.Fatalf("AutoReadOnPage 通知应优先跳转到对应独立页，got=%q", h.app.MainWindow().ActivePluginRailPage)
 	}
 	if h.app.MainWindow().IsNotifyOpen() {

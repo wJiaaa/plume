@@ -211,13 +211,21 @@ func TestFestivalPluginIsOnByDefaultAndStaysOffAfterRestart(t *testing.T) {
 	stop()
 
 	rt, _ := startFestivalRuntime(t, h)
-	h.applyUntil("其他内置插件重启完成", func() bool {
-		for _, e := range rt.CatalogSnapshot() {
-			if e.ID == "plume.sessions" {
-				return e.Phase == "ready"
+	h.applyUntil("内置契约插件目录重启完成", func() bool {
+		snap := rt.CatalogSnapshot()
+		sawFestival, sawImage := false, false
+		for _, e := range snap {
+			if e.Phase == "starting" {
+				return false
+			}
+			if e.ID == festival.PluginID {
+				sawFestival = true
+			}
+			if e.ID == "plume.image" {
+				sawImage = true
 			}
 		}
-		return false
+		return sawFestival && sawImage
 	})
 	if got := status(rt); got != "disabled" || published() {
 		t.Fatalf("重启后应仍是关闭: status=%q published=%v", got, published())

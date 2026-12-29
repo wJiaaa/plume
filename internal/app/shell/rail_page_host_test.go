@@ -135,10 +135,12 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 		t.Fatalf("前置应打开终端面板: open=%v tab=%+v", h.app.panelCtrl.IsPanelOpen(), termTab)
 	}
 
-	// 1. 通过顶栏「搜索」打开 Cmd+K 点击插件页入口，渲染独立主舞台并隐藏聊天顶栏与右侧面板。
+	// 1. 通过顶栏「搜索」打开 Cmd+K 过滤并点击插件页入口，渲染独立主舞台并隐藏聊天顶栏与右侧面板。
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("点击顶栏「搜索」失败: %v", err)
 	}
+	h.settle()
+	h.tester.Type("定时任务")
 	h.settle()
 	if err := h.tester.Click("定时任务"); err != nil {
 		t.Fatalf("点击命令面板「定时任务」失败: %v", err)
@@ -321,6 +323,8 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("点击顶栏「搜索」失败: %v", err)
 	}
+	h.settle()
+	h.tester.Type("定时任务")
 	h.settle()
 	if err := h.tester.Click("定时任务"); err != nil {
 		t.Fatalf("重新启用后经命令面板点击「定时任务」失败: %v", err)

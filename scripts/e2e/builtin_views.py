@@ -59,8 +59,6 @@ MAIN_SESSION_TITLE = "E2E 内置视图主会话"
 # 绑定键与 scripts/ci/check_builtin_views.py 的 EXPECTED_NATIVE_BINDINGS 保持一致。
 BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
     {"id": "V18", "plugin_id": "plume.image", "slot": "tool_card", "slot_id": "image-card", "web_slot": False},
-    {"id": "V26", "plugin_id": "plume.bots", "slot": "page", "slot_id": "bots", "web_slot": False},
-    {"id": "V27", "plugin_id": "plume.bots", "slot": "page_sidebar", "slot_id": "bots-sidebar", "web_slot": False},
 ]
 
 
@@ -1914,40 +1912,8 @@ def run_views_suite(ui_h: UIHelper, services: IsolatedTestServices) -> dict[str,
 
     record_view("V18", "image tool card render", v18_pos, "image tool card structured error display", v18_neg)
 
-    # V21–V24（web/preview 与 web/browser）已收归原生面板/卡片/设置模块，不再纳入内置插件视图绑定表。
-
-    # --- V26: collab/bots 拍档主页 ---
-    def v26_pos() -> dict[str, Any]:
-        ui_h.open_rail_page(("拍档", "Partners"), slot_key_contains="plume.bots")
-        new_bot = ui_h.wait_for("V26 new partner", 5.0, lambda: ui_h.find(keys=("bots-empty-new",)))
-        ui_h.click(new_bot)
-        name = ui_h.wait_for("V26 partner name", 5.0, lambda: ui_h.find(keys=("bots-newbot-name",)))
-        return {"dialog_open": name is not None}
-
-    def v26_neg() -> dict[str, Any]:
-        cancel = ui_h.wait_for("V26 cancel", 5.0, lambda: ui_h.find(keys=("bots-newbot-cancel",)))
-        ui_h.click(cancel)
-        ui_h.tick_animation()
-        ui_h.wait_for("V26 dialog closed", 5.0, lambda: ui_h.find(keys=("bots-newbot-name",)) is None)
-        return {"empty_state_preserved": ui_h.find(keys=("bots-empty-new",)) is not None}
-
-    record_view("V26", "open new partner dialog", v26_pos, "cancel without creating a partner", v26_neg)
-
-    # --- V27: collab/bots 拍档侧栏 ---
-    def v27_pos() -> dict[str, Any]:
-        search = ui_h.wait_for("V27 sidebar search", 5.0, lambda: ui_h.find(keys=("bots-search-in",)))
-        ui_h.set_text(search, "e2e-no-match")
-        clear = ui_h.wait_for("V27 clear search", 5.0, lambda: ui_h.find(keys=("bots-search-clr",)))
-        ui_h.click(clear)
-        cleared = ui_h.wait_for("V27 search cleared", 5.0, lambda: ui_h.find(keys=("bots-search-clr",)) is None)
-        return {"search_cleared": cleared}
-
-    def v27_neg() -> dict[str, Any]:
-        ui_h.go_home_and_select_session(MAIN_SESSION_TITLE)
-        gone = ui_h.wait_for("V27 sidebar unmounted", 5.0, lambda: ui_h.find(keys=("bots-search-in", "bots-new-btn")) is None)
-        return {"sidebar_unmounted": gone}
-
-    record_view("V27", "search and clear partner sidebar", v27_pos, "leave partner sidebar", v27_neg)
+    # V21–V24（web/preview 与 web/browser）已收归原生面板/卡片/设置模块；
+    # V26–V27（collab/bots）已外置至独立市场插件 com.plumeai.bots，均不再纳入内置插件视图绑定表。
 
     passed_cnt = sum(1 for e in entries_out if e["status"] == "PASS")
     return {
@@ -2093,16 +2059,16 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             raise AssertionError(f"Usage refresh button did not switch to English: {en_refresh}")
         f_en = ui_h.snap("matrix_locale_en")
 
-        # 必须先关闭设置弹窗暴露主窗侧栏，再强制断言英文态下默认侧栏入口（拍档独立页与插件市场）存在、非空且零中文残留！
+        # 必须先关闭设置弹窗暴露主窗侧栏，再强制断言英文态下默认侧栏入口（插件市场）存在、非空且零中文残留！
         ui_h.close_settings()
-        en_bots = ui_h.wait_for(
-            "T07 English bots rail button",
+        en_ext = ui_h.wait_for(
+            "T07 English extensions rail button",
             5.0,
-            lambda: ui_h.find(keys=("shortcut-ext:plume.bots:bots-btn",)),
+            lambda: ui_h.find(keys=("shortcut-extensions-btn",)) or ui_h.find(labels=("Extensions", "Plugins")),
         )
-        en_bots_label = str(en_bots.get("label") or "").strip()
-        if not en_bots_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_bots_label):
-            raise AssertionError(f"bots rail button empty or kept Chinese in English locale: {en_bots!r}")
+        en_ext_label = str(en_ext.get("label") or "").strip()
+        if not en_ext_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_ext_label):
+            raise AssertionError(f"extensions rail button empty or kept Chinese in English locale: {en_ext!r}")
 
         # 切回中文
         ui_h.open_settings_section(("General",), nav_key="snav-general")
@@ -2113,7 +2079,7 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             raise AssertionError("locale switch frame hash unchanged")
         return {
             "en_usage_refreshed": en_usage_ok,
-            "en_bots_label": en_bots_label,
+            "en_ext_label": en_ext_label,
             "en_rail_labels_zero_cjk": True,
             "zh_sha": f_zh["sha256"],
             "en_sha": f_en["sha256"],
@@ -3014,16 +2980,10 @@ def run_preview_suite(
             ui_h.click(toggle)
             ui_h.tick_animation(0.35)
 
-        ui_h.open_rail_page(("拍档", "Partners"), slot_key_contains="plume.bots")
-        ui_h.wait_for(
-            "bots-page zero webview check",
-            5.0,
-            lambda: ui_h.find(labels=("新建拍档", "New Partner")) or ui_h.find(key_contains=("bots-",)),
-        )
-        ui_h.wait_for("T09 native business page webview count == 0", 5.0, lambda: ui_h.webview_count() == 0)
+        ui_h.wait_for("T09 native view webview count == 0", 5.0, lambda: ui_h.webview_count() == 0)
         wv_on_native = ui_h.webview_count()
         if wv_on_native != 0:
-            raise AssertionError(f"native business page had {wv_on_native} live webView instances")
+            raise AssertionError(f"native business view had {wv_on_native} live webView instances")
         return {
             "popout_opened_hidden": popout_hidden,
             "popout_closed_after_dock": bool(popout_closed),

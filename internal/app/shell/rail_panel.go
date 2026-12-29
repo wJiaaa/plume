@@ -27,51 +27,14 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
-// railPanelState 记录各插件独立页声明的面板作用域（页面 ID → 作用域，Key 已合成）、当前生效作用域键与主壳顶行页头表。
+// railPanelState 记录各插件独立页声明的面板作用域（页面 ID → 作用域，Key 已合成）与当前生效作用域键。
 type railPanelState struct {
 	scopes        map[string]state.PanelScope
 	scopeSurfaces map[string]string
 	applied       string
-	headers       map[string]func(pluginsurface.View)
-}
-
-func (a *app) registerRailPageHeader(pluginID, slotID string, render func(pluginsurface.View)) {
-	key := strings.TrimSpace(pluginID) + "/" + strings.TrimSpace(slotID)
-	if key == "/" || render == nil {
-		return
-	}
-	if a.railPanel.headers == nil {
-		a.railPanel.headers = map[string]func(pluginsurface.View){}
-	}
-	a.railPanel.headers[key] = render
-}
-
-func (a *app) hasRailPageHeader(pageID string) bool {
-	if a.extUI == nil || len(a.railPanel.headers) == 0 {
-		return false
-	}
-	v, ok := a.extUI.BuiltinPageHeaderView(pageID)
-	return ok && a.railPanel.headers[v.PluginID+"/"+v.SlotID] != nil
-}
-
-func (a *app) buildRailPageHeader(pageID string) bool {
-	if a.extUI == nil || len(a.railPanel.headers) == 0 {
-		return false
-	}
-	v, ok := a.extUI.BuiltinPageHeaderView(pageID)
-	if !ok {
-		return false
-	}
-	render := a.railPanel.headers[v.PluginID+"/"+v.SlotID]
-	if render == nil {
-		return false
-	}
-	render(v)
-	return true
 }
 
 // declareRailPanelScope 记录插件独立页 pageID 显示时右侧面板的作用域；scope.Key 为空表示取消借用。

@@ -182,7 +182,8 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 		t.Fatalf("点击 源码文件 后文件面板状态异常：%#v (ok=%v)", tab, ok)
 	}
 
-	// 3. 点击表格内外部链接，应通过 Services.OpenURL 记录到 OpenedURLs。
+	// 3. 关闭内置浏览器后点击表格内外部链接，应降级调用 Services.OpenURL 并记录到 OpenedURLs。
+	h.app.Prefs.SetPluginEnabled("plume.browser", false)
 	extLink = findLink("官方文档")
 	clickRect(extLink.Bounds)
 	opened := h.tester.OpenedURLs()

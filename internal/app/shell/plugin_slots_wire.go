@@ -13,7 +13,6 @@ import (
 	chatcomposer "plume/internal/app/chat/composer"
 	"plume/internal/app/chat/composer/spawnbar"
 	chatmd "plume/internal/app/chat/markdown"
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	deskannotate "plume/internal/app/desktop/annotate"
@@ -64,19 +63,11 @@ func (a *app) wirePluginOpsHosts() {
 		ScopeForSession:              bind1R(s, sidebarproj.ScopeForSession),
 	})
 	a.collab = collab.New(collab.Deps{
-		App:        s,
-		ListRow:    sidebarrail.ListRow(s, &a.sidebar.sessions),
-		Runtime:    a.RT,
-		DataDir:    a.DataDir,
-		Sessions:   a.sessions,
-		Turns:      a.turns,
-		Transcript: &a.chat.transcript,
-		AttachmentStrip: func(key string, paths func() []string, onRemove func(path string)) {
-			chatcomposer.BuildPathAttachmentStrip(s, &a.chat.composer, key, paths, onRemove)
-		},
-		ChooseModelForPane: func(pane *state.ChatPane, modelIndex int) {
-			chatmodelmenu.ChooseModelForPane(s, &a.chat.modelmenu, pane, modelIndex)
-		},
+		App:           s,
+		Runtime:       a.RT,
+		DataDir:       a.DataDir,
+		Sessions:      a.sessions,
+		Turns:         a.turns,
 		SubagentTabs:  a.panels.subagentTabs,
 		WorktreeCoord: a.worktreeCoord,
 		PluginRuntime: a.pluginRT.Load,
@@ -104,7 +95,6 @@ func (a *app) wirePluginOpsHosts() {
 			AttachSubagentAutoReveal: func(isEnabled func() bool, openTask func(string, string)) func() {
 				return turnhost.AttachSubagentAutoRevealListener(s, a.RT, a.panelCtrl, a.panels.subagentTabs, isEnabled, openTask)
 			},
-			DeclarePageScope: a.declareRailPanelScope,
 		},
 		OpenSplitSession: func(sid string) bool {
 			if a.stage != nil && a.stage.OpenSplit(sid) {
@@ -113,7 +103,6 @@ func (a *app) wirePluginOpsHosts() {
 			}
 			return false
 		},
-		OpenRailPage: func(pageID string) { a.actions.OpenRailPage(pageID) },
 		IsModuleEnabled: func(moduleID string) bool {
 			if a.actions != nil {
 				return a.actions.IsPluginEnabled(moduleID)

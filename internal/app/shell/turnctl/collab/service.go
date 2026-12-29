@@ -139,7 +139,7 @@ type Service struct {
 	detachRuntime    atomic.Pointer[func()]
 	peerCards        sync.Map // letterID(string) -> *peerInboxCard
 	pendingOffers    sync.Map // offerID(string) -> pendingOfferRecord
-	disabledModules  sync.Map // lower(moduleID)(string) -> bool
+	disabledModules  sync.Map // lower(moduleID)(string) -> *atomic.Int64（偶数启用、奇数停用，单调递增）
 }
 
 // New 构造 L3 原生协作核心服务，初始化持久化 RolePolicyHost 与只读 TaskProjection。

@@ -38,7 +38,6 @@ var plan13BuiltinContractPluginIDs = []string{
 	"plume.image",
 	"plume.browser",
 	"plume.preview",
-	"plume.bots",
 }
 
 func assertPlan13DiagnosticsClean(t *testing.T, label string, tt *ui.Tester) {
@@ -125,9 +124,8 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 		})
 		h.tester.Frame()
 	}
-	const botsRailPageID = "ext:plume.bots:bots"
 	h.applyUntil("全量热启用后预编译槽位与目录恢复", func() bool {
-		return h.app.extUI.HasRailPage(botsRailPageID) &&
+		return h.app.actions.IsPluginEnabled("plume.image") &&
 			h.app.actions.IsPluginEnabled("plume.side-chat") &&
 			len(h.app.settings.dialog.Plugins.Catalog(m)) == len(plan13BuiltinContractPluginIDs)
 	})
@@ -147,7 +145,38 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 	t.Cleanup(func() { h.tester.SetLocale("") })
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(1280, 820)
-	_ = attachContractPluginsForCollabE2E(t, h)
+	pluginRT := attachContractPluginsForCollabE2E(t, h)
+	const navPluginID = "vendor.plan13-nav"
+	const navRailPageID = "ext:" + navPluginID + ":board"
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              navPluginID,
+			Version:         "1.0.0",
+			DisplayName:     "导航看板",
+			Description:     "Cmd+K 与开始页槽位导航验证页",
+			API:             pluginapi.V2_14Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind:  pluginapi.UISlotPage,
+				ID:    "board",
+				Title: "导航看板",
+				Icon:  "grid",
+				Order: 45,
+			}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: navPluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册测试导航独立页插件失败: %v", err)
+	}
+	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
+		t.Fatalf("刷新导航测试插件目录失败: %v", err)
+	}
+	h.app.extUI.InvalidateCatalogCache()
 	h.settle()
 
 	now := time.Now().UnixMilli()
@@ -160,47 +189,45 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 
 	m := locales.In("zh-Hans")
 
-	const botsRailPageID = "ext:plume.bots:bots"
-
-	// 1. 验证 Cmd+K 收录纯契约插件独立页与异步缓存的插件命令条目，并在真实命令面板中导航打开拍档页后按 Esc 退出。
-	var botsEntry *deskoverlays.CmdKEntry
+	// 1. 验证 Cmd+K 收录纯契约插件独立页与异步缓存的插件命令条目，并在真实命令面板中导航打开独立页后按 Esc 退出。
+	var boardEntry *deskoverlays.CmdKEntry
 	var foundPluginCmd bool
 	h.applyUntil("Cmd+K 汇总纯契约插件独立页与命令条目", func() bool {
-		botsEntry, foundPluginCmd = nil, false
+		boardEntry, foundPluginCmd = nil, false
 		entries := deskoverlays.CmdKEntries(&h.app.App, &h.app.desktop.overlays, m, "")
 		for i := range entries {
 			e := entries[i]
-			if strings.Contains(e.ID, "plume.bots:bots") || e.Title == "拍档" {
+			if strings.Contains(e.ID, navPluginID+":board") || e.Title == "导航看板" {
 				cp := e
-				botsEntry = &cp
+				boardEntry = &cp
 			}
 			if strings.HasPrefix(e.ID, "plugin-ext-cmd:") || e.ID == "plugin-sidechat-toggle" || e.ID == "plugin-subagents-panel" {
 				foundPluginCmd = true
 			}
 		}
-		return botsEntry != nil && foundPluginCmd
+		return boardEntry != nil && foundPluginCmd
 	})
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("打开 Cmd+K 失败: %v", err)
 	}
 	h.settle()
-	h.tester.Type("拍档")
+	h.tester.Type("导航看板")
 	h.settle()
-	if !h.tester.HasText("拍档") {
-		t.Fatalf("Cmd+K 搜索应展示「拍档」，texts=%q", h.tester.Texts())
+	if !h.tester.HasText("导航看板") {
+		t.Fatalf("Cmd+K 搜索应展示「导航看板」，texts=%q", h.tester.Texts())
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	// 移开停留在顶栏「搜索」按钮上的指针，避免原生 Tooltip 在 settle 停留后弹出并以 layerEscape 拦截后续独立页退出键。
 	h.tester.MoveTo(ui.Point{X: 640, Y: 410})
 	h.settle()
-	if botsEntry.Run == nil {
-		t.Fatal("拍档 Cmd+K 条目缺少 Run 回调")
+	if boardEntry.Run == nil {
+		t.Fatal("导航看板 Cmd+K 条目缺少 Run 回调")
 	}
-	botsEntry.Run()
+	boardEntry.Run()
 	h.settle()
-	if h.app.MainWindow().ActivePluginRailPage != botsRailPageID {
-		t.Fatalf("通过 Cmd+K 导航应打开拍档独立页 %q，实际=%q", botsRailPageID, h.app.MainWindow().ActivePluginRailPage)
+	if h.app.MainWindow().ActivePluginRailPage != navRailPageID {
+		t.Fatalf("通过 Cmd+K 导航应打开独立页 %q，实际=%q", navRailPageID, h.app.MainWindow().ActivePluginRailPage)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -212,15 +239,15 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 	panelframe.OpenPanel(&h.app.panels.frame)
 	h.settle()
 	startSnap := h.app.actions.CollectStartPanePlugins(s1.ID, "", m)
-	foundBotsInStart := false
+	foundBoardInStart := false
 	for _, rp := range startSnap.RailPages {
-		if rp.ID == botsRailPageID {
-			foundBotsInStart = true
+		if rp.ID == navRailPageID {
+			foundBoardInStart = true
 			break
 		}
 	}
-	if !foundBotsInStart {
-		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", botsRailPageID, startSnap.RailPages)
+	if !foundBoardInStart {
+		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", navRailPageID, startSnap.RailPages)
 	}
 
 	panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelSideChat)
@@ -229,10 +256,10 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 		t.Fatalf("LaunchPanelKind(PanelSideChat) 应打开右侧侧边聊天面板，实际=%+v (ok=%v)", tab, ok)
 	}
 
-	h.app.actions.OpenPluginSlot("plume.bots", "bots")
+	h.app.actions.OpenPluginSlot(navPluginID, "board")
 	h.settle()
-	if h.app.MainWindow().ActivePluginRailPage != botsRailPageID {
-		t.Fatalf("openPluginSlot(bots) 应打开独立页 %q，实际=%q", botsRailPageID, h.app.MainWindow().ActivePluginRailPage)
+	if h.app.MainWindow().ActivePluginRailPage != navRailPageID {
+		t.Fatalf("openPluginSlot(board) 应打开独立页 %q，实际=%q", navRailPageID, h.app.MainWindow().ActivePluginRailPage)
 	}
 	assertPlan13DiagnosticsClean(t, "场景3-CmdK与开始页导航", h.tester)
 }

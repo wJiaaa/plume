@@ -524,53 +524,49 @@ func cropTopRegion(img image.Image, h int) image.Image {
 	return out
 }
 
+func findTopRowText(h *harness, text string) (ui.Rect, bool) {
+	for _, info := range h.tester.AccessAll() {
+		if info.Name == text && info.Bounds.W > 0.5 && info.Bounds.H > 0.5 && info.Bounds.Y < kit.MainToolbarHeight-0.5 {
+			return info.Bounds, true
+		}
+	}
+	return ui.Rect{}, false
+}
+
 func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 	m := locales.In("zh-Hans")
-	h := newHarness(t)
-	h.app.platformOS = "darwin"
-	h.app.Prefs.SetReduceMotion("off")
-	h.tester.SetLocale("zh-Hans")
-	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
-	h.tester.Resize(1240, 760)
+	h, _, alphaKey, _, _, _, _, _ := setupChromeTSXPageHeaderHarness(t, mainChromeProfiles[0], "off")
 	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
 	h.app.BumpUpd()
-	h.settle()
-
-	_, _, groupAName, _, _, _ := seedBotsTwoGroups(t, h)
-	h.app.actions.OpenRailPage(botsPageSurface)
+	h.app.actions.OpenRailPage(alphaKey)
 	h.app.SetSidebarOpen(true)
 	h.syncLayoutSignals()
 	h.app.SidebarSignals().BumpShortcuts()
-	h.applyUntil("群 A 出现", func() bool {
+	waitChromeTSXText(t, h, chromeTSXHeaderAlphaTitle)
+	h.applyUntil("独立页 TSX 页头与面板开关就绪", func() bool {
+		pumpHarnessUpdates(h)
 		h.tester.Frame()
-		return h.tester.HasText(groupAName)
-	})
-	if err := h.tester.Click(groupAName); err != nil {
-		t.Fatal(err)
-	}
-	h.applyUntil("群 A 就绪", func() bool {
-		h.tester.Frame()
-		_, okGear := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig())
+		_, okBtn := h.tester.AccessByRole(ui.RoleButton, chromeTSXHeaderAlphaBtn)
 		_, okToggle := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
-		return okGear && okToggle && h.tester.HasText(m.BotsGroupPlaceholder(groupAName))
+		return okBtn && okToggle && h.tester.HasText("AlphaPageBody")
 	})
 	h.setPanelOpen(true)
 	h.notifyWithLayout()
 	h.settle()
 
-	baseTopTitle, ok := findUnclippedTextInArea(h.tester, groupAName, 0, kit.MainToolbarHeight)
+	baseTopTitle, ok := findUnclippedTextInArea(h.tester, chromeTSXHeaderAlphaTitle, 0, kit.MainToolbarHeight)
 	if !ok {
-		t.Fatal("基准帧找不到群聊顶行群名")
+		t.Fatal("基准帧找不到独立页顶行标题")
 	}
-	baseBodyTitle, ok := findUnclippedTextInArea(h.tester, groupAName, kit.MainToolbarHeight, 760)
+	baseBodyTitle, ok := findUnclippedTextInArea(h.tester, "AlphaPageBody", kit.MainToolbarHeight, 760)
 	if !ok {
-		t.Fatal("基准帧找不到群聊正文群名")
+		t.Fatal("基准帧找不到独立页正文")
 	}
-	baseGearInfo, ok := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig())
+	baseHdrBtnInfo, ok := h.tester.AccessByRole(ui.RoleButton, chromeTSXHeaderAlphaBtn)
 	if !ok {
-		t.Fatal("基准帧找不到群聊顶行齿轮")
+		t.Fatal("基准帧找不到独立页顶行按钮")
 	}
-	baseGear := baseGearInfo.UnclippedBounds
+	baseHdrBtn := baseHdrBtnInfo.UnclippedBounds
 
 	assertFrozenRect := func(phase string, frame int, label string, got, base ui.Rect) {
 		if math.Abs(float64(got.X-base.X)) > 0.5 ||
@@ -588,14 +584,14 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 			if r, ok := findPanelMaxBtnBounds(h.tester, m); ok {
 				fsXs = append(fsXs, r.X)
 			}
-			if r, ok := findUnclippedTextInArea(h.tester, groupAName, 0, kit.MainToolbarHeight); ok {
-				assertFrozenRect(phase, i, "顶行群名", r, baseTopTitle)
+			if r, ok := findUnclippedTextInArea(h.tester, chromeTSXHeaderAlphaTitle, 0, kit.MainToolbarHeight); ok {
+				assertFrozenRect(phase, i, "顶行标题", r, baseTopTitle)
 			}
-			if r, ok := findUnclippedTextInArea(h.tester, groupAName, kit.MainToolbarHeight, 760); ok {
-				assertFrozenRect(phase, i, "正文群名", r, baseBodyTitle)
+			if r, ok := findUnclippedTextInArea(h.tester, "AlphaPageBody", kit.MainToolbarHeight, 760); ok {
+				assertFrozenRect(phase, i, "正文内容", r, baseBodyTitle)
 			}
-			if info, ok := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig()); ok {
-				assertFrozenRect(phase, i, "顶行齿轮", info.UnclippedBounds, baseGear)
+			if info, ok := h.tester.AccessByRole(ui.RoleButton, chromeTSXHeaderAlphaBtn); ok {
+				assertFrozenRect(phase, i, "顶行按钮", info.UnclippedBounds, baseHdrBtn)
 			}
 			if i == 0 || i == 2 || i == 5 || i == 8 || i == 14 || i == 22 {
 				shots = append(shots, cropTopRegion(h.tester.Image(), 280))

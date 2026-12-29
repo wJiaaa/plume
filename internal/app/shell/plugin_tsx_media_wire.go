@@ -526,15 +526,23 @@ func (a *app) wireNativeSubagentsPanelHost() {
 		return nil
 	}
 	uh.BuildChild = func(childSessionID string, cfg panelsubagents.ChildPaneConfig) {
-		if !turnhost.VerifyChildSessionOwnership(&a.App, subagent.ModuleID, "", "", childSessionID, true) {
+		cid := strings.TrimSpace(childSessionID)
+		if cid == "" {
+			if !cfg.ComposerDisabled || cfg.EmptySlot == nil {
+				return
+			}
+		} else if !turnhost.VerifyChildSessionOwnership(&a.App, subagent.ModuleID, "", "", cid, true) {
 			return
 		}
 		cp := chattranscript.NewChildPane(&a.chat.transcript)
-		paneID := "subagent-" + childSessionID
+		paneID := "subagent-" + cid
+		if cid == "" {
+			paneID = "subagent-empty"
+		}
 		ui.OnCleanup(func() { cp.ReleaseAll() })
 		cp.Build(&a.App, chattranscript.ChildPaneOptions{
 			PaneID:             paneID,
-			SessionID:          childSessionID,
+			SessionID:          cid,
 			SteerMode:          true,
 			ComposerDisabled:   cfg.ComposerDisabled,
 			ReadOnlyModelBadge: cfg.ReadOnlyModelBadge,

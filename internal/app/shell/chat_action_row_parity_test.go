@@ -20,6 +20,8 @@ import (
 	"plume/internal/infra/locales"
 )
 
+const parityShotReply = "## 验收说明\n\n- 正文走主对话的 Markdown\n- 代码块带复制按钮\n\n```go\nfunc hello() string {\n\treturn \"partners\"\n}\n```\n"
+
 func setupParityMainChat(t *testing.T, dark bool) (*harness, session.Summary, locales.Messages) {
 	t.Helper()
 	h := newHarness(t)
@@ -41,7 +43,7 @@ func setupParityMainChat(t *testing.T, dark bool) (*harness, session.Summary, lo
 			{Id: 2, Seq: 1, Mine: false, Text: "登录页在 `internal/auth/login.go`，我顺便整理了入口。", Done: true, CreatedAt: base.Add(time.Second)},
 			{Id: 3, Seq: 2, Mine: false, Text: "另外表单校验已经抽成纯函数。", Done: true, CreatedAt: base.Add(2 * time.Second)},
 			{Id: 4, Seq: 3, Mine: true, Text: "好的，给出一段示例说明。", Done: true, CreatedAt: base.Add(3 * time.Second)},
-			{Id: 5, Seq: 4, Mine: false, Text: botsShotReply, Done: true, CreatedAt: base.Add(4 * time.Second)},
+			{Id: 5, Seq: 4, Mine: false, Text: parityShotReply, Done: true, CreatedAt: base.Add(4 * time.Second)},
 		},
 	}
 	h.app.ReplaceSessionList([]session.Summary{sess})

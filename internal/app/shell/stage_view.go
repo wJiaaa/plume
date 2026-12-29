@@ -381,14 +381,13 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 		a.buildTSXRailPageHeaderHost(palRes, vs, leftPillSpacer)
 		type topKey struct {
 			standalone, singleStacked, splitTop, railPanel, tsxHeader bool
-			railID                                                    string
 		}
 		topMemo := ui.NewMemo(func() topKey {
 			_ = a.WatchStageNav()
 			_ = a.PluginsSignals().WatchCatalog()
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
 			if ls.inStandalonePage {
-				return topKey{standalone: true, railID: ls.railPageID, railPanel: ls.railPanel, tsxHeader: !ls.inExtensions && a.hasTSXRailPageHeader(ls.railPageID)}
+				return topKey{standalone: true, railPanel: ls.railPanel, tsxHeader: !ls.inExtensions && a.hasTSXRailPageHeader(ls.railPageID)}
 			}
 			return topKey{singleStacked: g.slide.SingleStacked, splitTop: a.stage != nil && a.stage.IsSplitRendered(ls.winW, g.stageW)}
 		})
@@ -436,18 +435,10 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 							return s.Pad(0, padRight(), 0, vs.geomMemo.Get().titlePadLeft)
 						}),
 					).DragWindow().Children(func() {
-						if tk.railID != "" && a.hasRailPageHeader(tk.railID) {
-							ui.Row().Key("rail-page-header-slot").Style(
-								s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip),
-							).DragWindow().Children(func() {
-								a.buildRailPageHeader(tk.railID)
-							})
-						} else {
-							if pageToolbarFn != nil {
-								ui.Row().Key("page-toolbar-slot").Style(s.MinWidth(0), s.Shrink(1), s.Height(28), s.Align(s.Center), s.Gap(4), s.Overflow(s.Clip)).Children(pageToolbarFn)
-							}
-							ui.Spacer()
+						if pageToolbarFn != nil {
+							ui.Row().Key("page-toolbar-slot").Style(s.MinWidth(0), s.Shrink(1), s.Height(28), s.Align(s.Center), s.Gap(4), s.Overflow(s.Clip)).Children(pageToolbarFn)
 						}
+						ui.Spacer()
 						sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, vs.layoutMemo.Peek().winW, false)
 						if !hasToggle {
 							leftPillSpacer("ext-top-pill-spacer")

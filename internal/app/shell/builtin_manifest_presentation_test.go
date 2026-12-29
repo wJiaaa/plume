@@ -1,4 +1,4 @@
-// builtin_manifest_presentation_test.go 锁定 3 个纯契约内置插件清单分类/图标以及全部原生内置模块的目录展示。
+// builtin_manifest_presentation_test.go 锁定 2 个纯契约内置插件清单分类/图标以及全部原生内置模块的目录展示。
 package shell
 
 import (
@@ -21,7 +21,6 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 	}{
 		"plume.festival": {pluginapi.CategoryAppearance, "calendar"},
 		"plume.image":    {pluginapi.CategoryWorkspace, "images"},
-		"plume.bots":     {pluginapi.CategoryCollaboration, "orbit"},
 	}
 	seen := 0
 	for _, e := range pluginRT.CatalogSnapshot() {
@@ -91,12 +90,8 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 			t.Fatalf("%s 页面入口数 = %d，期望 %d：%+v", lang, len(got), len(want), got)
 		}
 	}
-	checkPages("zh-Hans", map[string]entryCopy{
-		"ext:plume.bots:bots": {"拍档", ""},
-	})
-	checkPages("en", map[string]entryCopy{
-		"ext:plume.bots:bots": {"Partners", ""},
-	})
+	checkPages("zh-Hans", map[string]entryCopy{})
+	checkPages("en", map[string]entryCopy{})
 
 	checkPanels := func(lang string, want map[string]entryCopy) {
 		t.Helper()

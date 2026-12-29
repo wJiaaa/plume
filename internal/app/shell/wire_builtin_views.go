@@ -1,4 +1,4 @@
-// wire_builtin_views.go 是全部 3 项内置原生视图（V18、V26–V27）在生产代码中的唯一静态注册位置，
+// wire_builtin_views.go 是全部 1 项内置原生视图（V18：plume.image/tool_card/image-card）在生产代码中的唯一静态注册位置，
 // 并提供面向外部插件受控 Web 能力的薄后端适配器 deskWebExternalBackend（实现 capabilities.ExternalWebOps）。
 package shell
 
@@ -15,19 +15,17 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
-	viewsbots "plume/internal/app/pluginviews/collab/bots"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/session"
-	collabbots "plume/internal/plugin/builtin/collab/bots"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	"plume/internal/plugin/runtime/capext/webhost"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 3 项内置插件原生视图入口（V18、V26–V27）。
+// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 1 项内置插件原生视图入口（V18）。
 func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 	if a == nil || mgr == nil {
 		return pluginui.ErrManagerClosed
@@ -36,40 +34,10 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 		return mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: pid, Slot: slot, SlotID: slotID}, fn)
 	}
 
-	return errors.Join(
-		// V18：对话流生图工具卡
-		reg(opsimage.PluginID, pluginapi.UISlotToolCard, "image-card", func(v pluginsurface.View) {
-			viewsimage.BuildCard(v, a.actions.ImageCardDeps(v))
-		}),
-
-		// V26–V27：「拍档」主页、顶行页头与左栏；通用能力走 NativeHost，动物头像作为拍档专属依赖单独注入
-		reg(collabbots.PluginID, pluginapi.UISlotPage, collabbots.RailPageID, func(v pluginsurface.View) {
-			av := a.collab.AnimalAvatars()
-			viewsbots.BuildPage(v, viewsbots.Deps{
-				NativeHost:   a.collab.NativeHost(v),
-				Avatar:       viewsbots.AvatarHost{Keys: av.Keys, Bitmap: av.Bitmap, Name: av.Name},
-				HostedHeader: true,
-			})
-		}),
-		func() error {
-			a.registerRailPageHeader(collabbots.PluginID, collabbots.RailPageID, func(v pluginsurface.View) {
-				av := a.collab.AnimalAvatars()
-				viewsbots.BuildTopHeader(v, viewsbots.Deps{
-					NativeHost:   a.collab.NativeHost(v),
-					Avatar:       viewsbots.AvatarHost{Keys: av.Keys, Bitmap: av.Bitmap, Name: av.Name},
-					HostedHeader: true,
-				})
-			})
-			return nil
-		}(),
-		reg(collabbots.PluginID, pluginapi.UISlotPageSidebar, collabbots.SidebarSlotID, func(v pluginsurface.View) {
-			av := a.collab.AnimalAvatars()
-			viewsbots.BuildSidebar(v, viewsbots.Deps{
-				NativeHost: a.collab.NativeHost(v),
-				Avatar:     viewsbots.AvatarHost{Keys: av.Keys, Bitmap: av.Bitmap, Name: av.Name},
-			})
-		}),
-	)
+	// V18：对话流生图工具卡
+	return reg(opsimage.PluginID, pluginapi.UISlotToolCard, "image-card", func(v pluginsurface.View) {
+		viewsimage.BuildCard(v, a.actions.ImageCardDeps(v))
+	})
 }
 
 type deskWebExternalBackend struct {

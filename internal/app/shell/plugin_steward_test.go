@@ -31,6 +31,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/host/capgate"
 	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -109,6 +110,10 @@ func TestSessionStewardGateAndTrustedPersistence(t *testing.T) {
 		Backend: backend,
 		Desktop: desktop,
 		Steward: h.app.steward,
+		ExtraDeps: func(deps *capext.Deps) error {
+			h.app.collab.BindCapextDeps(deps, h.store)
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("capabilities.Bind failed: %v", err)

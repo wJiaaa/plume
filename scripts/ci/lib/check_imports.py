@@ -80,7 +80,6 @@ ALLOWED_E2E_DIRECT = frozenset({
 # 反向：白名单每项必须实际存在于 seen_pkgs 且在三端并集中直接导入 pkg/pluginsdk（零幽灵包、零过期残留）；
 # 放行白名单包直引 pkg/{pluginsdk,pluginapi,uischema}，并在非空时放行桌面普通/E2E 传递依赖中的 pkg/pluginsdk。
 APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset({
-    "plume/internal/plugin/builtin/collab/bots",
     "plume/internal/plugin/builtin/ops/festival",
     "plume/internal/plugin/builtin/ops/image",
 })
@@ -482,7 +481,6 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/core/appearance", f"{P}/uischema"),
     ("plume/internal/plugin/cli", "plume/internal/plugin/host/trust"),
     ("plume/internal/plugin/runtime", "plume/internal/ui/engines/pluginsurface"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
     ("plume/internal/app/desktop/bridge", "plume/internal/plugin/runtime"),
     ("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"),
@@ -528,7 +526,6 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
         "plume/internal/plugin/builtin/ops/image",
     }),
     "pluginops/collab": frozenset({
-        "plume/internal/app/chat/transcript",
         "plume/internal/plugin/engine",
     }),
 }

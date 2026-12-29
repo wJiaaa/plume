@@ -63,11 +63,67 @@ type HotDisableResult struct {
 	CancelledWakeSessions []string
 }
 
+type disableTokenCtxKey struct{}
+
+// moduleStateCell 返回模块键对应的无锁原子启停状态单元：偶数为启用，奇数为停用，每次状态变化单调递增。
+func (s *Service) moduleStateCell(key string) *atomic.Int64 {
+	if raw, ok := s.disabledModules.Load(key); ok {
+		return raw.(*atomic.Int64)
+	}
+	cell := &atomic.Int64{}
+	actual, _ := s.disabledModules.LoadOrStore(key, cell)
+	return actual.(*atomic.Int64)
+}
+
+// MarkModuleDisabledToken 同步置位停用标记并返回单调递增的停用世代令牌，供异步 HotDisable 防止覆盖后续重新启用。
+func (s *Service) MarkModuleDisabledToken(moduleID string) int64 {
+	key := normalizeModuleKey(moduleID)
+	if s == nil || key == "" {
+		return 0
+	}
+	cell := s.moduleStateCell(key)
+	for {
+		cur := cell.Load()
+		next := cur + 1
+		if cur&1 == 1 {
+			next = cur + 2
+		}
+		if cell.CompareAndSwap(cur, next) {
+			return next
+		}
+	}
+}
+
 // MarkModuleDisabled 同步置位停用标记，在后台全链路清理执行前即刻阻断自动唤醒与新派生。
 func (s *Service) MarkModuleDisabled(moduleID string) {
-	if key := normalizeModuleKey(moduleID); s != nil && key != "" {
-		s.disabledModules.Store(key, true)
+	_ = s.MarkModuleDisabledToken(moduleID)
+}
+
+// WithDisableToken 将单次热停用世代令牌写入上下文，避免过期异步 HotDisable 覆盖后续重新启用。
+func (s *Service) WithDisableToken(ctx context.Context, token int64) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	if token <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, disableTokenCtxKey{}, token)
+}
+
+// MatchesDisableToken 报告 ctx 中携带的停用令牌是否仍与模块当前停用世代一致（未携带令牌时恒为真）。
+func (s *Service) MatchesDisableToken(ctx context.Context, moduleID string) bool {
+	if ctx == nil {
+		return true
+	}
+	token, ok := ctx.Value(disableTokenCtxKey{}).(int64)
+	if !ok || token <= 0 {
+		return true
+	}
+	key := normalizeModuleKey(moduleID)
+	if s == nil || key == "" {
+		return false
+	}
+	return s.moduleStateCell(key).Load() == token
 }
 
 // EnableModule 解除指定协作模块或插件的停用封锁，允许后续重新派生、登记 Offer 与自动唤醒。
@@ -76,7 +132,16 @@ func (s *Service) EnableModule(moduleID string) {
 	if s == nil || key == "" {
 		return
 	}
-	s.disabledModules.Delete(key)
+	cell := s.moduleStateCell(key)
+	for {
+		cur := cell.Load()
+		if cur&1 == 0 {
+			break
+		}
+		if cell.CompareAndSwap(cur, cur+1) {
+			break
+		}
+	}
 	hub := s.collabHub()
 	if hub == nil {
 		return
@@ -101,8 +166,10 @@ func (s *Service) IsModuleDisabled(moduleID string) bool {
 		return false
 	}
 	raw, ok := s.disabledModules.Load(key)
-	disabled, _ := raw.(bool)
-	return ok && disabled
+	if !ok {
+		return false
+	}
+	return raw.(*atomic.Int64).Load()&1 == 1
 }
 
 func normalizeModuleKey(id string) string {
@@ -388,7 +455,13 @@ func (s *Service) HotDisableModule(ctx context.Context, moduleID string) HotDisa
 		ctx = context.Background()
 	}
 	key := normalizeModuleKey(id)
-	s.disabledModules.Store(key, true)
+	if token, ok := ctx.Value(disableTokenCtxKey{}).(int64); ok && token > 0 {
+		if s.moduleStateCell(key).Load() != token {
+			return res
+		}
+	} else {
+		_ = s.MarkModuleDisabledToken(id)
+	}
 
 	ownedSessions, parentSessions := s.collectModuleSessions(ctx, id)
 	cancelledTaskSet := map[string]bool{}

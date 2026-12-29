@@ -196,7 +196,7 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 		sawTop, sawHidden bool
 		agentItem         state.AcItem
 	)
-	h.applyUntil("@ 补全拉取纯契约 plume.subagents 角色候选", func() bool {
+	h.applyUntil("@ 补全拉取原生 plume.subagents 角色候选", func() bool {
 		sawTop, sawHidden, agentItem = false, false, state.AcItem{}
 		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, locales.In("zh-Hans"), state.ComposerTrigger{Kind: state.TriggerAt}, nowTime)
 		for _, it := range items {
@@ -206,7 +206,7 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 			if it.SessionID == "child-1" || it.SessionID == "standalone-1" {
 				sawHidden = true
 			}
-			if strings.HasPrefix(it.Id, "mention-agent:") && agentItem.Id == "" {
+			if strings.HasPrefix(it.Id, "subagent-") && agentItem.Id == "" {
 				agentItem = it
 			}
 		}

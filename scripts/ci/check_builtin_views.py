@@ -94,6 +94,10 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/app/pluginviews/collab/sessions",
     # V2.14 内部公开契约清零后的防回潮路径。
     "internal/plugin/runtime/capext/worktree_collab_parent_queue.go",
+    # Wave 6 拍档外置剥离后的防回潮路径。
+    "internal/plugin/builtin/collab/bots",
+    "internal/app/pluginviews/collab/bots",
+    "internal/app/shell/pluginops/collab/native_host.go",
 )
 
 # 生产代码中严禁残留的全局退役标识符。
@@ -186,26 +190,28 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "SlotGeneralSettings",
     "SlotAgentDelivery",
     "botsStandalonePlugin",
+    # Wave 6 拍档外置剥离与 NativeHost 退役防回潮符号。
+    "NativeHost",
+    "registerRailPageHeader",
+    "BotsHomeRoot",
+    "AnimalAvatarHost",
+    "AnimalAvatars",
 )
 
-# 2 个内置原生视图叶子包（相对 internal/app/pluginviews；仅余 collab/bots 与 ops/image）。
+# 1 个内置原生视图叶子包（相对 internal/app/pluginviews；仅余 ops/image）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
-    "collab/bots",
     "ops/image",
 )
 
-# 3 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
+# 2 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
-    "collab/bots": "plume.bots",
     "ops/festival": "plume.festival",
     "ops/image": "plume.image",
 }
 
-# 全部 3 项内置原生视图静态绑定键（V18、V26–V27）。
+# 全部 1 项内置原生视图静态绑定键（V18）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.image", "tool_card", "image-card"),
-    ("plume.bots", "page", "bots"),
-    ("plume.bots", "page_sidebar", "bots-sidebar"),
 )
 
 # pkg/pluginapi UISlotKind 常量名到线协议字符串的映射。
@@ -1491,13 +1497,13 @@ def run_self_test() -> int:
 
     run_case("duplicate_binding_key", _dup_binding, expect_ok=False, want_substr="重复静态原生绑定键")
 
-    # 反例 8：遗漏消费者 / 绑定缺失（删除 bots-sidebar 绑定）。
+    # 反例 8：遗漏消费者 / 绑定缺失（删除 image-card 绑定）。
     def _missing_binding(r: Path) -> None:
         p = r / "internal/app/shell/wire_builtin_views.go"
-        lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if "bots-sidebar" not in ln]
+        lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if "image-card" not in ln]
         p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    run_case("missing_binding_consumer", _missing_binding, expect_ok=False, want_substr="bots-sidebar")
+    run_case("missing_binding_consumer", _missing_binding, expect_ok=False, want_substr="image-card")
 
     # 反例 9：同一内置清单内重复槽位。
     def _dup_manifest_slot(r: Path) -> None:
@@ -1890,15 +1896,41 @@ def run_self_test() -> int:
 
     # 反例 31：内置清单违规声明带 Presentation/Entry 的 page_header 槽位。
     def _builtin_page_header_forbidden(r: Path) -> None:
-        p = r / "internal/plugin/builtin/collab/bots/manifest.go"
+        p = r / "internal/plugin/builtin/ops/image/manifest.go"
         txt = p.read_text(encoding="utf-8")
         txt = txt.replace(
-            '{Kind: pluginapi.UISlotPageSidebar, ID: "bots-sidebar"},',
-            '{Kind: pluginapi.UISlotPageSidebar, ID: "bots-sidebar"},\n\t\t\t{Kind: pluginapi.UISlotPageHeader, ID: "bots-header", Presentation: pluginapi.PresentationTSX, Entry: "ui/Header.tsx"},',
+            '{Kind: pluginapi.UISlotToolCard, ID: "image-card"},',
+            '{Kind: pluginapi.UISlotToolCard, ID: "image-card"},\n\t\t\t{Kind: pluginapi.UISlotPageHeader, ID: "img-header", Presentation: pluginapi.PresentationTSX, Entry: "ui/Header.tsx"},',
         )
         p.write_text(txt, encoding="utf-8")
 
     run_case("builtin_page_header_forbidden", _builtin_page_header_forbidden, expect_ok=False, want_substr="严禁声明 Entry")
+
+    # 反例 32：Wave 6 退役拍档路径与 NativeHost/特权符号回流残留。
+    for case_name, rel_file, want in (
+        ("retired_builtin_collab_bots", "internal/plugin/builtin/collab/bots/manifest.go", "builtin/collab/bots"),
+        ("retired_views_collab_bots", "internal/app/pluginviews/collab/bots/page.go", "pluginviews/collab/bots"),
+        ("retired_collab_native_host", "internal/app/shell/pluginops/collab/native_host.go", "pluginops/collab/native_host.go"),
+    ):
+        run_case(
+            case_name,
+            lambda r, rf=rel_file: _write_text(r / rf, "package retired\n"),
+            expect_ok=False,
+            want_substr=want,
+        )
+    for case_name, sym, code_snippet in (
+        ("retired_symbol_native_host", "NativeHost", "package shell\ntype NativeHost struct{}\n"),
+        ("retired_symbol_register_rail_header", "registerRailPageHeader", "package shell\nfunc registerRailPageHeader() {}\n"),
+        ("retired_symbol_bots_home_root", "BotsHomeRoot", "package state\nfunc BotsHomeRoot(string) string { return \"\" }\n"),
+        ("retired_symbol_animal_avatar_host", "AnimalAvatarHost", "package collab\ntype AnimalAvatarHost struct{}\n"),
+        ("retired_symbol_animal_avatars", "AnimalAvatars", "package collab\nfunc AnimalAvatars() {}\n"),
+    ):
+        run_case(
+            case_name,
+            lambda r, s=code_snippet: _write_text(r / "internal/app/shell/retired_w6_sym.go", s),
+            expect_ok=False,
+            want_substr=sym,
+        )
 
     if failures:
         for f in failures:

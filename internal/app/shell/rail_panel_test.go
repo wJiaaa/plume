@@ -4,32 +4,83 @@
 package shell
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
-// openBotsPageForPanelTest 挂上内置协作插件并打开拍档页，返回等插件就绪后的测试壳。
-func openBotsPageForPanelTest(t *testing.T) *harness {
+const (
+	testRailPluginID    = "com.acme.rail-panel"
+	testRailPageSlotID  = "main"
+	testRailPageSurface = "ext:" + testRailPluginID + ":" + testRailPageSlotID
+)
+
+// samePath 比较两个目录是否同一处（macOS 的临时目录经过 /private 软链接）。
+func samePath(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return ra == rb
+}
+
+// openTestRailPageForPanelTest 挂上内置插件并注册通用可路由独立页测试插件，返回就绪后的测试壳。
+func openTestRailPageForPanelTest(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
 	pluginRT := attachContractPluginsForCollabE2E(t, h)
-	h.applyUntil("拍档插件就绪", func() bool {
-		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.ID == botsPluginID {
-				return e.Phase == "ready"
-			}
-		}
-		return false
-	})
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              testRailPluginID,
+			Version:         "1.0.0",
+			DisplayName:     "协作面板测试页",
+			Description:     "验证独立页借用右侧面板与独立会话深链路由",
+			API:             pluginapi.V2_14Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind:                     pluginapi.UISlotPage,
+				ID:                       testRailPageSlotID,
+				Title:                    "协作测试页",
+				Icon:                     "orbit",
+				HandlesOwnedSessionLinks: true,
+			}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: testRailPluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil })
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册测试独立页插件失败: %v", err)
+	}
+	if err := h.app.pluginUIMgr.RegisterNativeView(
+		pluginui.NativeViewKey{PluginID: testRailPluginID, Slot: pluginapi.UISlotPage, SlotID: testRailPageSlotID},
+		func(pluginsurface.View) { ui.Text("rail-panel-test-page") },
+	); err != nil {
+		t.Fatalf("注册测试独立页原生视图失败: %v", err)
+	}
+	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
+		t.Fatalf("刷新插件目录失败: %v", err)
+	}
+	h.app.extUI.InvalidateCatalogCache()
 	return h
 }
 
@@ -60,20 +111,20 @@ func assertFilesRoot(t *testing.T, h *harness, tabID int, dir, readme, what stri
 
 func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	m := locales.In("zh-Hans")
-	h := openBotsPageForPanelTest(t)
+	h := openTestRailPageForPanelTest(t)
 	dirs := scopeDirs(t, "alpha", "beta", "gamma")
 	projects := []state.PanelScopeProject{{Name: "甲", Dir: dirs[0]}, {Name: "乙", Dir: dirs[1]}}
 	mainSID := h.app.CurrentID
-	key := state.PanelScopeKey(botsPageSurface, "g1")
+	key := state.PanelScopeKey(testRailPageSurface, "g1")
 
-	h.app.actions.OpenRailPage(botsPageSurface)
+	h.app.actions.OpenRailPage(testRailPageSurface)
 	h.notifyAll()
 	h.settle()
 	if _, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen()); ok {
 		t.Fatal("没声明面板作用域的插件页不应出现右侧面板开关")
 	}
 
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[0]})
+	h.app.declareRailPanelScope(testRailPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[0]})
 	h.settle()
 	if got := h.app.PanelSessionID(); got != key || h.app.panelCtrl.CurrentScope().SessionID != key {
 		t.Fatalf("声明后面板应切到作用域：panel=%q scope=%q want %q", got, h.app.panelCtrl.CurrentScope().SessionID, key)
@@ -124,7 +175,7 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	assertFilesRoot(t, h, ref.ID, dirs[1], "beta-readme.md", "切换项目后文件页签换到乙")
 
 	projects = append(projects, state.PanelScopeProject{Name: "丙", Dir: dirs[2]})
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[2]})
+	h.app.declareRailPanelScope(testRailPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[2]})
 	h.settle()
 	if got := h.app.PanelSessionCWD(); got != dirs[1] {
 		t.Fatalf("手动切过项目后，页面换了默认项目面板也不应跟过去：got %q", got)
@@ -143,10 +194,10 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	}
 
 	// 页面卸载时会取消声明，回来挂载后再声明一次：面板按作用域保存过的布局恢复，项目回到页面给的默认项目。
-	h.app.actions.OpenRailPage(botsPageSurface)
+	h.app.actions.OpenRailPage(testRailPageSurface)
 	h.notifyAll()
 	h.settle()
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[2]})
+	h.app.declareRailPanelScope(testRailPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[2]})
 	h.settle()
 	if h.app.PanelSessionID() != key || !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatalf("回到插件页应恢复借用的面板：panel=%q open=%v", h.app.PanelSessionID(), h.app.panelCtrl.IsPanelOpen())
@@ -158,7 +209,7 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	assertFilesRoot(t, h, restored.ID, dirs[2], "gamma-readme.md", "回来后回到默认项目丙")
 
 	// 没手动切过时跟着页面的默认项目走。
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[0]})
+	h.app.declareRailPanelScope(testRailPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[0]})
 	h.settle()
 	assertFilesRoot(t, h, restored.ID, dirs[0], "alpha-readme.md", "默认项目换成甲后面板跟过去")
 
@@ -173,7 +224,7 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	}
 	assertFilesRoot(t, h, restored.ID, dirs[1], "beta-readme.md", "文件链接切项目后文件页签换到乙")
 
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{})
+	h.app.declareRailPanelScope(testRailPageSurface, state.PanelScope{})
 	h.settle()
 	if h.app.PanelSessionID() != mainSID || h.app.PanelScope() != nil {
 		t.Fatalf("取消声明后面板应跟随当前对话：got %q", h.app.PanelSessionID())
@@ -185,11 +236,11 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 
 func TestRailPageScopeWithoutProjectsKeepsSessionOnlyPanelsOut(t *testing.T) {
 	m := locales.In("zh-Hans")
-	h := openBotsPageForPanelTest(t)
-	h.app.actions.OpenRailPage(botsPageSurface)
+	h := openTestRailPageForPanelTest(t)
+	h.app.actions.OpenRailPage(testRailPageSurface)
 	h.notifyAll()
 	h.settle()
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{Key: "empty"})
+	h.app.declareRailPanelScope(testRailPageSurface, state.PanelScope{Key: "empty"})
 	h.settle()
 	if cwd := h.app.PanelSessionCWD(); cwd != "" {
 		t.Fatalf("没有项目的作用域不应有目录（也不能退回侧栏选中的项目）：got %q", cwd)

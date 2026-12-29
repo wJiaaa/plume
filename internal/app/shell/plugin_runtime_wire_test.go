@@ -363,7 +363,7 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 				ready[e.ID] = true
 			}
 		}
-		return ready["plume.sessions"]
+		return ready["plume.festival"]
 	})
 
 	cat := h.app.actions.PluginCatalog(locales.In("zh-Hans"))
@@ -372,6 +372,8 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 		byID[item.ID] = item
 	}
 	wantMeta := map[string]stateplugins.PluginCategory{
+		"plume.festival":             stateplugins.CategoryAppearance,
+		"plume.image":                stateplugins.CategoryWorkspace,
 		"plume.session-status-cards": stateplugins.CategoryAppearance,
 		"plume.usage":                stateplugins.CategoryWorkspace,
 		"plume.sessions":             stateplugins.CategoryCollaboration,
@@ -628,12 +630,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 
 	startupBuiltinIDs := []string{
 		startItemPluginID,
-		"plume.sessions",
-		"plume.side-chat",
-		"plume.spawn-session",
-		"plume.subagents",
 		"plume.festival",
-		"plume.bots",
 	}
 	h.applyUntil("全部自启内置插件就绪", func() bool {
 		ready := make(map[string]bool, len(startupBuiltinIDs))

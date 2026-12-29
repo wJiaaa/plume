@@ -50,7 +50,7 @@ func attachContractPluginsForCollabE2E(t *testing.T, h *harness) *pluginruntime.
 				ready[e.ID] = true
 			}
 		}
-		return ready["plume.bots"]
+		return ready["plume.festival"]
 	})
 	drainHarnessUpdates(h)
 	return pluginRT
@@ -60,7 +60,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 
-	// 1. 校验全部 9 个纯契约内置插件与 3 个原生内置模块（plume.usage、plume.worktree、plume.session-status-cards）统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
+	// 1. 校验全部 2 个纯契约内置插件与 9 个原生内置模块统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
 	wantAllPlugins := []string{
 		"plume.session-status-cards",
 		"plume.festival",
@@ -73,7 +73,6 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		"plume.image",
 		"plume.browser",
 		"plume.preview",
-		"plume.bots",
 	}
 
 	_ = attachContractPluginsForCollabE2E(t, h)

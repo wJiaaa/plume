@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -21,8 +22,10 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/shell/pluginui"
@@ -34,6 +37,9 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
 type chromeTestProfile struct {
@@ -211,48 +217,122 @@ func assertPanelHeaderRequiredControls(t *testing.T, h *harness, ctx string, che
 	}
 }
 
+const (
+	chromeGroupPluginID    = "com.acme.chrome-group"
+	chromeGroupPageSlotID  = "main"
+	chromeGroupSideSlotID  = "sidebar"
+	chromeGroupPageSurface = "ext:" + chromeGroupPluginID + ":" + chromeGroupPageSlotID
+)
+
+type chromeGroupItem struct {
+	id         string
+	name       string
+	projectDir string
+}
+
+func mountChromeGroupRailPage(t *testing.T, h *harness, pageTitle string, items []chromeGroupItem, extraBtn string) {
+	t.Helper()
+	h.tester.SetLocale("zh-Hans")
+	pluginRT := attachContractPluginsForCollabE2E(t, h)
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              chromeGroupPluginID,
+			Version:         "1.0.0",
+			DisplayName:     pageTitle,
+			Description:     "三端顶栏与面板布局验收独立页",
+			API:             pluginapi.V2_14Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{
+				{Kind: pluginapi.UISlotPage, ID: chromeGroupPageSlotID, Title: pageTitle, Icon: "orbit", Order: 45, DefaultNavSlot: pluginapi.NavSlotShortcutList},
+				{Kind: pluginapi.UISlotPageSidebar, ID: chromeGroupSideSlotID, PageID: chromeGroupPageSlotID, Title: pageTitle + "侧栏"},
+			},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: chromeGroupPluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil })
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册顶栏验收独立页插件失败: %v", err)
+	}
+	activeName := ui.NewSignal("")
+	if err := h.app.pluginUIMgr.RegisterNativeView(
+		pluginui.NativeViewKey{PluginID: chromeGroupPluginID, Slot: pluginapi.UISlotPage, SlotID: chromeGroupPageSlotID},
+		func(pluginsurface.View) {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+				ui.Text(activeName.Get)
+			})
+		},
+	); err != nil {
+		t.Fatalf("注册顶栏验收独立页视图失败: %v", err)
+	}
+	if err := h.app.pluginUIMgr.RegisterNativeView(
+		pluginui.NativeViewKey{PluginID: chromeGroupPluginID, Slot: pluginapi.UISlotPageSidebar, SlotID: chromeGroupSideSlotID},
+		func(pluginsurface.View) {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(8)).Children(func() {
+				if extraBtn != "" {
+					action.Button(action.ButtonSpec{
+						Key:     "chrome-grp-extra",
+						Label:   func() string { return extraBtn },
+						OnClick: func() {},
+					})
+				}
+				for _, it := range items {
+					item := it
+					action.Button(action.ButtonSpec{
+						Key:   "chrome-grp-" + item.id,
+						Label: func() string { return item.name },
+						OnClick: func() {
+							activeName.Set(item.name)
+							if item.projectDir == "" {
+								h.app.declareRailPanelScope(chromeGroupPageSurface, state.PanelScope{})
+								return
+							}
+							h.app.declareRailPanelScope(chromeGroupPageSurface, state.PanelScope{
+								Key:     item.id,
+								Owner:   chromeGroupPluginID,
+								Default: item.projectDir,
+								Projects: []state.PanelScopeProject{{
+									ID:   "p-" + item.id,
+									Name: filepath.Base(item.projectDir),
+									Dir:  item.projectDir,
+								}},
+							})
+						},
+					})
+				}
+			})
+		},
+	); err != nil {
+		t.Fatalf("注册顶栏验收独立页侧栏视图失败: %v", err)
+	}
+	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
+		t.Fatalf("刷新顶栏验收独立页目录失败: %v", err)
+	}
+	h.app.extUI.InvalidateCatalogCache()
+	h.app.actions.OpenRailPage(chromeGroupPageSurface)
+	h.notifyAll()
+	h.settle()
+}
+
 func seedChromeGroup(t *testing.T, h *harness, groupName, projectDir string) (groupID, resolvedDir string) {
 	t.Helper()
-	call, modelID := openBotsShell(t, h)
-	newBot := func(name, avatar string) string {
-		var botRes struct {
-			Bot struct {
-				ID string `json:"id"`
-			} `json:"bot"`
-		}
-		call("bots.create", map[string]any{"name": name, "avatar": avatar, "model": modelID, "memoryOff": true}, &botRes)
-		if botRes.Bot.ID == "" {
-			t.Fatalf("建拍档 %s 失败", name)
-		}
-		return botRes.Bot.ID
-	}
-	fox, cat := newBot("小狐", "fox"), newBot("小猫", "cat")
 	if err := os.MkdirAll(projectDir, 0o755); err != nil {
 		t.Fatalf("创建测试项目目录失败: %v", err)
 	}
-	var created struct {
-		Group struct {
-			ID       string `json:"id"`
-			Name     string `json:"name"`
-			Projects []struct {
-				Dir string `json:"dir"`
-			} `json:"projects"`
-		} `json:"group"`
-	}
-	call("bots.groups.create", map[string]any{
-		"name":     groupName,
-		"members":  []string{fox, cat},
-		"owner":    fox,
-		"projects": []map[string]any{{"dir": projectDir}},
-	}, &created)
-	if created.Group.ID == "" {
-		t.Fatal("建群失败")
-	}
 	resolvedDir = projectDir
-	if len(created.Group.Projects) > 0 && created.Group.Projects[0].Dir != "" {
-		resolvedDir = created.Group.Projects[0].Dir
+	if eval, err := filepath.EvalSymlinks(projectDir); err == nil {
+		resolvedDir = eval
 	}
-	return created.Group.ID, resolvedDir
+	groupID = "g-chrome"
+	mountChromeGroupRailPage(t, h, "协作", []chromeGroupItem{{
+		id:         groupID,
+		name:       groupName,
+		projectDir: resolvedDir,
+	}}, "")
+	return groupID, resolvedDir
 }
 
 func setupChromeHarness(t *testing.T, prof chromeTestProfile) (h *harness, chat1, chat2 string, groupName string) {
@@ -353,7 +433,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 					h.app.sessions.OpenSession("")
 				case "group":
 					h.app.AgentRuntime.LeaveExtensions()
-					h.app.actions.OpenRailPage(botsPageSurface)
+					h.app.actions.OpenRailPage(chromeGroupPageSurface)
 					h.app.SetSidebarOpen(true)
 					h.tester.Resize(1240, 760)
 					h.notifySidebarWithLayout()
@@ -500,7 +580,7 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 					tabName = "group-narrow.go"
 					const groupName = "最窄面板群"
 					groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "narrow-project-dir"))
-					scopeKey := state.PanelScopeKey(botsPageSurface, groupID)
+					scopeKey := state.PanelScopeKey(chromeGroupPageSurface, groupID)
 					h.app.Prefs.SetPanelSession(scopeKey, state.SavedPanelState{Width: 10})
 					h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
 					h.applyUntil("群出现在侧栏", func() bool {
@@ -638,7 +718,7 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 		branch    = "feature/chrome-toprow-shrink"
 	)
 	groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "long-project-workspace"))
-	scopeKey := state.PanelScopeKey(botsPageSurface, groupID)
+	scopeKey := state.PanelScopeKey(chromeGroupPageSurface, groupID)
 	h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: branch})
 	h.applyUntil("群出现在侧栏", func() bool {
 		h.tester.Frame()
@@ -812,7 +892,7 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 				h.app.LeavePluginRailPage()
 				h.app.sessions.OpenSession(s1)
 			} else {
-				h.app.actions.OpenRailPage(botsPageSurface)
+				h.app.actions.OpenRailPage(chromeGroupPageSurface)
 				h.app.SetSidebarOpen(true)
 				h.notifySidebarWithLayout()
 				h.applyUntil("群出现在侧栏", func() bool {
@@ -1934,7 +2014,7 @@ func TestWindowResizeDividerMonotonicAllPlatforms(t *testing.T) {
 	for _, prof := range mainChromeProfiles {
 		t.Run(prof.name, func(t *testing.T) {
 			h, _, _, groupName := setupChromeHarness(t, prof)
-			h.app.actions.OpenRailPage(botsPageSurface)
+			h.app.actions.OpenRailPage(chromeGroupPageSurface)
 			h.app.SetSidebarOpen(true)
 			h.tester.Resize(1240, 760)
 			h.notifySidebarWithLayout()
@@ -2015,7 +2095,7 @@ func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
 			if h.app.Prefs.PanelSessions() == nil {
 				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
 			}
-			h.app.Prefs.SetPanelSession(state.PanelScopeKey(botsPageSurface, groupID), state.SavedPanelState{Width: 700})
+			h.app.Prefs.SetPanelSession(state.PanelScopeKey(chromeGroupPageSurface, groupID), state.SavedPanelState{Width: 700})
 			h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
 			h.applyUntil("群出现在侧栏", func() bool {
 				h.tester.Frame()

@@ -86,9 +86,12 @@ func TestSlashMenuVisualLayoutHierarchyAndNarrowViewport(t *testing.T) {
 				if node.Role == ui.RoleText && node.Name == m.AcGroupCommands() {
 					t.Fatalf("极简斜杠菜单不应再渲染顶栏「%s」文本节点，texts=%q", m.AcGroupCommands(), h.tester.Texts())
 				}
+				if node.Role == ui.RoleText && m.AcBadgeBuiltin() != "" && node.Name == m.AcBadgeBuiltin() {
+					t.Fatalf("极简斜杠菜单不应再渲染独立「%s」徽标节点，texts=%q", m.AcBadgeBuiltin(), h.tester.Texts())
+				}
 			}
 			texts := h.tester.Texts()
-			for _, forbidden := range []string{m.AcBadgeBuiltin(), m.CmdGroupCustom(), "[scope]", "<tag>", m.PlanArgHint(), "Esc"} {
+			for _, forbidden := range []string{m.CmdGroupCustom(), "[scope]", "<tag>", m.PlanArgHint(), "Esc"} {
 				if forbidden != "" && h.tester.HasText(forbidden) {
 					t.Fatalf("极简命令菜单不应再渲染冗余文本 %q，texts=%q", forbidden, texts)
 				}

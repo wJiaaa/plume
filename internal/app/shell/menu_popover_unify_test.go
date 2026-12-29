@@ -18,6 +18,13 @@ import (
 	"plume/internal/core/workspace/project"
 )
 
+func dumpTheme() string {
+	if os.Getenv("PLUME_DUMP_BOTS_DARK") == "1" {
+		return "dark"
+	}
+	return "light"
+}
+
 func dumpMenuShot(t *testing.T, dir, name string, tt *ui.Tester) {
 	t.Helper()
 	if dir == "" {

@@ -156,6 +156,9 @@ func (m *Module) Close() {
 
 // HotDisable 同步热停用子智能体模块：清空本地等待队列、递增全部父会话 epoch 并调用 Service.HotDisableModule。
 func (m *Module) HotDisable(ctx context.Context) collab.HotDisableResult {
+	if m.svc != nil && !m.svc.MatchesDisableToken(ctx, subagent.ModuleID) {
+		return collab.HotDisableResult{ModuleID: subagent.ModuleID}
+	}
 	m.withSched(func(st *schedState) {
 		for pid := range st.parentEpoch {
 			st.parentEpoch[pid]++

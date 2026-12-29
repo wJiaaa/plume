@@ -1096,12 +1096,12 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 
 func TestOpenBotStandaloneSessionRoutesToRailWithoutBreakingHiddenSubsession(t *testing.T) {
 	ctx := context.Background()
-	h := openBotsPageForPanelTest(t)
+	h := openTestRailPageForPanelTest(t)
 	mainID := h.app.CurrentID
 
 	botSum, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
-		Owner: botsPluginID,
-		Title: "联调拍档",
+		Owner: testRailPluginID,
+		Title: "联调独立会话",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1109,19 +1109,19 @@ func TestOpenBotStandaloneSessionRoutesToRailWithoutBreakingHiddenSubsession(t *
 	h.app.ReplaceSessionList(append(h.app.Sessions, botSum))
 
 	if !sessionops.IsHiddenSubsession(botSum) {
-		t.Fatalf("plume.bots 独立会话必须继续满足 IsHiddenSubsession == true: %+v", botSum)
+		t.Fatalf("插件独立会话必须继续满足 IsHiddenSubsession == true: %+v", botSum)
 	}
 	if resolved, ok := sessionops.ResolveMainStageSessionID(&h.app.App, botSum.ID); ok || resolved != "" {
-		t.Fatalf("ResolveMainStageSessionID 必须继续拒绝将拍档独立会话塞入主对话舞台: resolved=%q ok=%v", resolved, ok)
+		t.Fatalf("ResolveMainStageSessionID 必须继续拒绝将插件独立会话塞入主对话舞台: resolved=%q ok=%v", resolved, ok)
 	}
 
 	h.app.sessions.OpenSession(botSum.ID)
 	h.notifyAll()
 	h.settle()
-	if got := h.app.MainWindow().ActivePluginRailPage; got != botsPageSurface {
-		t.Fatalf("点击拍档来信跳转应切换到拍档独立页 %q，实际=%q", botsPageSurface, got)
+	if got := h.app.MainWindow().ActivePluginRailPage; got != testRailPageSurface {
+		t.Fatalf("点击插件独立会话深链应切换到声明 handlesOwnedSessionLinks 的独立页 %q，实际=%q", testRailPageSurface, got)
 	}
 	if h.app.CurrentID != mainID {
-		t.Fatalf("跳转到拍档独立页不得篡改主对话 CurrentID: got=%q want=%q", h.app.CurrentID, mainID)
+		t.Fatalf("跳转到插件独立页不得篡改主对话 CurrentID: got=%q want=%q", h.app.CurrentID, mainID)
 	}
 }

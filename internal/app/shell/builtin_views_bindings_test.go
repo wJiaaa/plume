@@ -1,6 +1,6 @@
 // builtin_views_bindings_test.go 验证 T03 内置插件原生视图静态绑定全集与负例拒载：
-// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 7 份内置清单
-// 与 13 项静态原生键一一对应，并逐项拒绝缺失、重复、错来源、未知槽位、孤儿键与双生产者。
+// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 2 份内置清单
+// 与 1 项静态原生键一一对应，并逐项拒绝缺失、重复、错来源、未知槽位、孤儿键与双生产者。
 package shell
 
 import (
@@ -23,21 +23,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// expectedBuiltinPluginIDs 列出全部 3 个内置纯契约插件标识（仅余 bots/festival/image）。
+// expectedBuiltinPluginIDs 列出全部 2 个内置纯契约插件标识（仅余 festival/image）。
 var expectedBuiltinPluginIDs = []string{
-	"plume.bots",
 	"plume.festival",
 	"plume.image",
 }
 
-// expected19BuiltinNativeKeys 列出全部 3 项内置原生视图静态键（V18、V26–V27）。
+// expected19BuiltinNativeKeys 列出全部 1 项内置原生视图静态键（V18）。
 var expected19BuiltinNativeKeys = []struct {
 	code string
 	key  pluginui.NativeViewKey
 }{
 	{"V18", pluginui.NativeViewKey{PluginID: "plume.image", Slot: pluginapi.UISlotToolCard, SlotID: "image-card"}},
-	{"V26", pluginui.NativeViewKey{PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots"}},
-	{"V27", pluginui.NativeViewKey{PluginID: "plume.bots", Slot: pluginapi.UISlotPageSidebar, SlotID: "bots-sidebar"}},
 }
 
 func collectBuiltinSlotCatalog(pluginRT *pluginruntime.Runtime) []pluginui.ExternalSlotEntry {
@@ -137,8 +134,8 @@ func TestBuiltinViewBindings(t *testing.T) {
 			t.Fatalf("保留声明式/命令槽位 %s/%s/%s 不应注册为原生视图键", key.PluginID, key.Slot, key.SlotID)
 		}
 	}
-	if len(catalogNativeCount) != 3 {
-		t.Fatalf("期望在真实内置清单中命中 3 项静态原生键，实际=%d", len(catalogNativeCount))
+	if len(catalogNativeCount) != 1 {
+		t.Fatalf("期望在真实内置清单中命中 1 项静态原生键，实际=%d", len(catalogNativeCount))
 	}
 	for _, item := range expected19BuiltinNativeKeys {
 		if cnt := catalogNativeCount[item.key]; cnt != 1 {
@@ -146,11 +143,9 @@ func TestBuiltinViewBindings(t *testing.T) {
 		}
 	}
 
-	// 3. 负例一：缺失强制原生槽位绑定（V26 bots、V27 bots-sidebar、V18 image-card）→ ValidateBuiltinViewBindings 报错。
+	// 3. 负例一：缺失强制原生槽位绑定（V18 image-card）→ ValidateBuiltinViewBindings 报错。
 	t.Run("missing_mandatory_binding_rejected", func(t *testing.T) {
 		for _, omit := range []pluginui.NativeViewKey{
-			{PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots"},
-			{PluginID: "plume.bots", Slot: pluginapi.UISlotPageSidebar, SlotID: "bots-sidebar"},
 			{PluginID: "plume.image", Slot: pluginapi.UISlotToolCard, SlotID: "image-card"},
 		} {
 			mgr := pluginui.NewManager(pluginui.ManagerConfig{})
@@ -232,8 +227,8 @@ func TestBuiltinViewBindings(t *testing.T) {
 			{PluginID: "plume.side-chat", Slot: pluginapi.UISlotQuoteAction, SlotID: "ask-side-chat"},
 			{PluginID: "plume.spawn-session", Slot: pluginapi.UISlotEnvironmentSection, SlotID: "started-sessions"},
 			{PluginID: "plume.session-status-cards", Slot: pluginapi.UISlotSessionMark, SlotID: "session-cards-mark"},
-			{PluginID: "", Slot: pluginapi.UISlotPage, SlotID: "bots"},
-			{PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: ""},
+			{PluginID: "", Slot: pluginapi.UISlotPage, SlotID: "demo"},
+			{PluginID: "plume.image", Slot: pluginapi.UISlotToolCard, SlotID: ""},
 		}
 		for _, k := range badSlotKeys {
 			if err := mgr.RegisterNativeView(k, func(pluginsurface.View) {}); err == nil {
@@ -306,18 +301,25 @@ func TestBuiltinViewBindings(t *testing.T) {
 			t.Fatalf("双插件重复占用 request_card 必须报错，实际 err=%v", err)
 		}
 
-		catDupSidebar := append(slices.Clone(catalog), pluginui.ExternalSlotEntry{
-			PluginID: "plume.bots",
-			Origin:   string(pluginhost.OriginBuiltin),
-			Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "bots-sidebar-dup", PageID: "bots"},
-		})
+		catDupSidebar := append(slices.Clone(catalog),
+			pluginui.ExternalSlotEntry{
+				PluginID: "plume.demo",
+				Origin:   string(pluginhost.OriginBuiltin),
+				Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "demo-sidebar-1", PageID: "demo"},
+			},
+			pluginui.ExternalSlotEntry{
+				PluginID: "plume.demo",
+				Origin:   string(pluginhost.OriginBuiltin),
+				Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "demo-sidebar-2", PageID: "demo"},
+			},
+		)
 		if err := h.app.pluginUIMgr.ValidateBuiltinViewBindings(catDupSidebar); err == nil || !strings.Contains(err.Error(), "duplicate builtin page_sidebar") {
 			t.Fatalf("同页双 page_sidebar 必须报错，实际 err=%v", err)
 		}
 
 		catHTML := slices.Clone(catalog)
 		for i := range catHTML {
-			if catHTML[i].PluginID == "plume.bots" && catHTML[i].Slot.ID == "bots" {
+			if catHTML[i].PluginID == "plume.image" && catHTML[i].Slot.ID == "image-card" {
 				catHTML[i].Slot.Entry = "ui/index.html"
 				catHTML[i].Slot.Presentation = pluginapi.PresentationHTML
 				break

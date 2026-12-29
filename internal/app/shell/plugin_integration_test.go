@@ -321,6 +321,17 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到测试插件行「壳层演示插件」，texts=%q", h.tester.Texts())
 	}
+	for range 8 {
+		if rowRect.Center().Y < 620 {
+			break
+		}
+		h.tester.Scroll(ui.Point{X: 700, Y: 400}, 0, 240)
+		h.settle()
+		rowRect, ok = h.tester.Find("壳层演示插件")
+		if !ok {
+			t.Fatalf("滚动设置插件列表后未找到「壳层演示插件」，texts=%q", h.tester.Texts())
+		}
+	}
 	var cfgBounds ui.Rect
 	foundCfg := false
 	for _, info := range h.tester.AccessAll() {
