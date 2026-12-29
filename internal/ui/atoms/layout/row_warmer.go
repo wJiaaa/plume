@@ -1,7 +1,8 @@
-// row_warmer.go 让变高长列表趁空闲提前搭好视口附近的行并保留下来：滚动时不再临时搭建重内容，行高提前量准，滚动条不跳。
+// row_warmer.go 让变高长列表趁空闲提前搭好视口附近的行并保留下来：滚动时不再临时搭建重内容，行高提前量准，滚动条和画面都不跳。
 package layout
 
 import (
+	"math"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -147,4 +148,21 @@ func (w *RowWarmer[T, K]) rows() []int {
 		}
 	}
 	return w.kept
+}
+
+// WholePixelPad 在一行刚搭好时量出它的高度，返回补成整像素还差多少，由调用方加在行底。
+// 列表按视口上方各行高度之和对齐像素，提前搭好的行若带小数，看得见的文字会跟着挪一个像素。
+func WholePixelPad(row ui.Element, width float32) float32 {
+	c := ui.Current()
+	scale := ui.Untrack(func() float32 { return c.Scale().Get() * c.Zoom() })
+	if width <= 0 || scale <= 0 {
+		return 0
+	}
+	const tolerance = 0.01 // 排版的浮点误差，不当成零头
+	_, h := row.MeasureWithin(width, math.MaxFloat32)
+	px := float64(h * scale)
+	if px-math.Floor(px) < tolerance {
+		return 0
+	}
+	return float32(math.Ceil(px-tolerance)-px) / scale
 }

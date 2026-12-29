@@ -106,7 +106,9 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		if !ok {
 			t.Fatal("切换前找不到输入框")
 		}
-		beforeY := kit.ScrollY(v.ScrollState)
+		// 上方没看过的行先按估算高度计，离顶部的距离会随它们搭好而变；看得见的位置由离底部的距离决定。
+		fromEnd := func(v *state.SessionView) float32 { return kit.ScrollMaxY(v.ScrollState) - kit.ScrollY(v.ScrollState) }
+		beforeEnd := fromEnd(v)
 		beforeImg := cloneImage(h.tester.Image())
 
 		// 切到新对话再切回该会话：
@@ -132,8 +134,8 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		if v.ListEl == nil || !v.ListEl.AtEnd() {
 			t.Fatalf("切回会话后应保持贴底，实际 scrollY=%.1f/%.1f atEnd=false", kit.ScrollY(v.ScrollState), kit.ScrollMaxY(v.ScrollState))
 		}
-		if math.Abs(float64(kit.ScrollY(v.ScrollState)-beforeY)) > 0.5 {
-			t.Fatalf("切回会话后滚动位置漂移：before=%.1f after=%.1f", beforeY, kit.ScrollY(v.ScrollState))
+		if math.Abs(float64(fromEnd(v)-beforeEnd)) > 0.5 {
+			t.Fatalf("切回会话后滚动位置漂移：离底部 before=%.1f after=%.1f", beforeEnd, fromEnd(v))
 		}
 		if math.Abs(float64(afterHd.X-beforeHd.X)) > 0.5 || math.Abs(float64(afterHd.Y-beforeHd.Y)) > 6.5 {
 			t.Fatalf("切回会话后首帧正文位置超出微升上限：before=%+v after=%+v", beforeHd, afterHd)
@@ -185,6 +187,48 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		h.tester.Frame()
 		if changed := diffPixels(beforeImg, h.tester.Image(), 400, 45, 1495, 760); changed != 0 {
 			t.Fatalf("ReduceMotion=on 切回会话首帧正文区域应零差异，实际存在 %d px 差异", changed)
+		}
+	})
+
+	// 打开会话后，视口外的行会趁空闲逐行搭好；它们的高度不带小数，看得见的文字一个像素都不该动。
+	t.Run("TextStaysWhileNearbyRowsAreBuilt", func(t *testing.T) {
+		h := newHarness(t)
+		h.app.Prefs.SetReduceMotion("on")
+		h.tester.Resize(1200, 760)
+		h.notifyAll()
+		h.tester.Frame()
+		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+		replies := []string{
+			"普通一段正文，说明结论和做法，长到需要换行的程度，再多写几个字凑够两行，这样就能看出行高有没有带上小数了。\n\n第二段。",
+			"## 二级标题\n\n- 列表 `code`\n  - 子项\n\n```go\nfunc main() {}\n```",
+			"| 列 | 值 |\n|---|---|\n| a | 1 |\n\n> 引用\n\n公式 $x^2$ 行内。\n\n$$\\frac{a}{b}$$",
+		}
+		now := time.Now().UnixMilli()
+		var msgs []llm.Message
+		for i := range 18 {
+			msgs = append(msgs,
+				llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: fmt.Sprintf("第 %d 问", i+1)}}, Timestamp: now - int64(900-i*40)*1000},
+				llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: replies[i%len(replies)]}}, StopReason: llm.StopDone, Timestamp: now - int64(880-i*40)*1000},
+			)
+		}
+		s := seedTestSession(t, h, "逐帧", msgs)
+		h.app.sessions.OpenSession(s.ID)
+		h.applyUntil("加载会话", func() bool {
+			v := h.app.CurrentView()
+			return v != nil && !v.Loading && len(v.Messages) == len(msgs)
+		})
+		h.tester.Advance(200 * time.Millisecond)
+		h.tester.Frame()
+		first := cloneImage(h.tester.Image())
+		for frame := range 150 {
+			h.tester.Advance(16 * time.Millisecond)
+			h.tester.Frame()
+			if changed := diffPixels(first, h.tester.Image(), 340, 60, 1190, 600); changed != 0 {
+				t.Fatalf("打开后第 %d 帧正文有 %d px 变化", frame+1, changed)
+			}
+		}
+		if !h.tester.HasText("第 10 问") {
+			t.Fatal("空闲后应已搭好视口上方的行")
 		}
 	})
 

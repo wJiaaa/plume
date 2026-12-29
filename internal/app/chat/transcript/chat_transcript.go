@@ -356,15 +356,17 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				}))
 				rowEl.Style(rowCtx.clearOfReply(it.Key, false))
 				contentTracker.trackRow(it.Key, rowEl)
+				var contentCol ui.Element
 				rowEl.Children(func() {
 					// 跨行悬停与焦点监听收敛在内层正文列（含 rowTopGap 保持同回合垂直无缝衔接），
 					// 避免外层全宽行上的 OnPointerMove 吞掉右侧留白与滚动条右缘唤醒事件。
-					contentCol := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(rowTopGap, 0, 0, 0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) }))
+					contentCol = ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(rowTopGap, 0, 0, 0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) }))
 					bindTranscriptRowFocusHover(contentCol, it, hoveredTurn, focusedFrom, focusedRowRect)
 					contentCol.Children(func() {
 						a.renderTranscriptRow(rowCtx, it, topGap, enterToolGroup)
 					})
 				})
+				contentCol.Style(s.Padding(rowTopGap, 0, layout.WholePixelPad(rowEl, ui.Untrack(listW.Get)), 0))
 				return rowEl
 			}
 			listEl = ui.List(listItemsMemo.Get, func(it state.TranscriptItem) string { return it.Key }, func(it state.TranscriptItem, r ui.ListRow) {
