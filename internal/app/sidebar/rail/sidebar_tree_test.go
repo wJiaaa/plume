@@ -4,6 +4,7 @@ package rail
 import (
 	"time"
 
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 )
 
@@ -11,11 +12,11 @@ func buildStaticSessionTreeNodes(
 	a *state.App,
 	h *Host,
 	keyPrefix, projectID string,
-	nodes []state.SessionTreeNode,
+	nodes []sidebarsess.SessionTreeNode,
 	draggable bool,
 	now time.Time,
 ) {
-	newView(a, h).buildLiveSessionTree(keyPrefix, "project", projectID, func() []state.SessionTreeNode {
+	newView(a, h).buildLiveSessionTree(keyPrefix, "project", projectID, func() []sidebarsess.SessionTreeNode {
 		return nodes
 	}, draggable, now)
 }

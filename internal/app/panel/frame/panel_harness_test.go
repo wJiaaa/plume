@@ -22,6 +22,7 @@ import (
 	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -91,7 +92,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		App: state.App{
 			RT:      rt,
 			DataDir: dir,
-			Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 			Views:   map[string]*state.SessionView{},
 		},
 	}
@@ -179,7 +180,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 					}
 					a.PendingToasts = a.PendingToasts[:0]
 				}
-				p := theme.Compute(rk.dark, state.AccentPresets[0].Color, 0.5)
+				p := theme.Compute(rk.dark, prefs.AccentPresets[0].Color, 0.5)
 				p.Reduced = a.ReduceMotion()
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 					if rk.open {
@@ -314,7 +315,7 @@ func TestPanelHarnessCloseAddMenuViaAppHost(t *testing.T) {
 
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, samplePath)
 	prevRef, ok := h.ctrl().ActiveTab()
-	if !ok || prevRef.Kind != string(state.PanelPreview) {
+	if !ok || prevRef.Kind != string(statewf.PanelPreview) {
 		t.Fatalf("打开预览后应激活预览标签：ref=%+v ok=%v", prevRef, ok)
 	}
 	h.settle()

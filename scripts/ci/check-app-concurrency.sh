@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 基于 Go AST 与 go/types 检查 internal/app/** 的 8 条架构与并发所有权红线。
+# 基于 Go AST 与 go/types 检查 internal/app/** 的 9 条架构与并发所有权红线。
 #   1. 禁止包级 UI 指针键（含 import 别名、命名 map 类型与嵌套结构体包装键）外挂 map，
 #      及任意位置 map[*state.App/frame.Controller/Registry]（不误报包级函数值内的局部 map）；
 #   2. 覆盖全 internal/app/**（含 state 与 shell 子包）严禁白名单外私加 sync.Mutex/RWMutex
@@ -10,17 +10,17 @@
 #   5. 校验 state.App 与 state.Runtime 定义，禁止 App 匿名嵌入、回添 Bus 或持久化根持有 ui.Memo。
 #      CurrentID / Sessions / Views 导出只读，draft / history / historyIdx 保持私有，生产写入仅限授权入口。
 #      ReplaceSessionList 仅允许在 shell.Run 与 sessionctl.(*Controller).ReloadSessions 中直接调用，禁止取方法值或方法表达式。
-#      对 state.App 新增字段另发非阻断提醒 WARN [APP_FIELD]；
+#      对 state.App 顶层命名字段执行封闭白名单（allowedStateAppFields）硬守卫（删减自由、新增未登记字段硬阻断）；
 #   6. 生产与测试严禁回添 ensureBus / EnsureCollabRuntime / RenderPopout；
 #   7. 严禁回添 shell/compat_*_test.go、compat_bridge_* / compat_state_* 文件及 shell 测试中的 &app{} 或 new(app)；
-#   8. 按变量对象/作用域与控制流逐调用点校验 DispatchFn() 判空，禁止直接 DispatchFn()() 或以 HasDispatch/同名遮蔽掩盖。
+#   8. 按变量对象/作用域与控制流逐调用点校验 DispatchFn() 判空，禁止直接 DispatchFn()() 或以 HasDispatch/同名遮蔽掩盖；
+#   9. 禁止 internal/app/state/** 生产代码新增跨包类型别名（type X = pkg.Y）或内部包符号透传转导出（var X = pkg.X）。
 #
 # 环境变量：
-#   PLUME_CHECK_ROOT          指定待检查仓库根目录（默认 git 顶层，支持临时夹具隔离自测）
-#   PLUME_APP_FIELD_BASE_REF  覆盖 state.App 新增字段提醒的 Git 基线引用（默认本地 HEAD、CI 下 HEAD^1）
+#   PLUME_CHECK_ROOT  指定待检查仓库根目录（默认 git 顶层，支持临时夹具隔离自测）
 # 参数：
 #   (无参数)          对 PLUME_CHECK_ROOT 执行全量 AST 架构与并发门禁校验
-#   --self-test       运行 8 条红线的独立单责正反例夹具自测套件
+#   --self-test       运行全部红线的独立单责正反例夹具自测套件
 #   -h, --help        显示用法说明
 
 set -euo pipefail

@@ -18,6 +18,7 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -41,10 +42,10 @@ func attachInlineTodoListToView(sv *state.SessionView, count int) {
 		})
 	}
 	det, _ := json.Marshal(workflow.TodoDetails{Todos: items})
-	sv.Messages = append(sv.Messages, &state.ChatMessage{
+	sv.Messages = append(sv.Messages, &statetranscript.ChatMessage{
 		Id:   len(sv.Messages) + 100,
 		Mine: false,
-		ToolCalls: []*state.ToolCallEntry{{
+		ToolCalls: []*statetranscript.ToolCallEntry{{
 			Id:      "tc-todo-009",
 			Name:    "todo_write",
 			Done:    true,

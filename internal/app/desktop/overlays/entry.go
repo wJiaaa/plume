@@ -14,6 +14,10 @@ import (
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statediag "plume/internal/app/state/interaction/diagnostics"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -86,9 +90,9 @@ type OverlayCoreHost struct {
 // SessionActionsHost 封装撤回、重试、上下文用量、实际请求清单与会话可见性状态查询回调（12 字段）。
 type SessionActionsHost struct {
 	ConfirmRevertMessage         func()
-	ContextManifestForSession    func(sessionID string) (state.ContextManifestInfo, bool)
-	ContextUsageForSession       func(sessionID string) (state.ContextUsageInfo, bool)
-	CurrentContextUsage          func() (state.ContextUsageInfo, bool)
+	ContextManifestForSession    func(sessionID string) (statediag.ContextManifestInfo, bool)
+	ContextUsageForSession       func(sessionID string) (statediag.ContextUsageInfo, bool)
+	CurrentContextUsage          func() (statediag.ContextUsageInfo, bool)
 	DeleteAllArchivedSessions    func()
 	ExecuteDeliveryUndo          func()
 	ExecuteRevertWithFiles       func(undoFiles bool)
@@ -112,12 +116,12 @@ type SessionMetaHost struct {
 
 // PanelNavigationHost 封装命令面板与浮层触发右侧各类工具面板及活动栏页的导航与只读状态查询回调（14 字段）。
 type PanelNavigationHost struct {
-	CollectStartPanePlugins func(sessionID, cwd string, m locales.Messages) state.StartPanePluginSnapshot
+	CollectStartPanePlugins func(sessionID, cwd string, m locales.Messages) statewf.StartPanePluginSnapshot
 	HasEnvCommitDialog      func() bool
 	HasStartPaneMenuOpen    func() bool
 	IsPanelAddMenuOpen      func() bool
 	IsTerminalPanelActive   func() bool
-	LaunchPanelKind         func(kind state.PanelTabKind)
+	LaunchPanelKind         func(kind statewf.PanelTabKind)
 	OpenFilesPanel          func()
 	OpenGitPanel            func()
 	OpenMemoryFilePreview   func(path, title string)
@@ -125,7 +129,7 @@ type PanelNavigationHost struct {
 	OpenPluginMarket        func()
 	OpenRailPage            func(pageID string)
 	OpenTasksPanel          func(locateJobID string)
-	TogglePanelKindShortcut func(kind state.PanelTabKind)
+	TogglePanelKindShortcut func(kind statewf.PanelTabKind)
 }
 
 // EnvironmentOpsHost 封装环境卡片 Git 装配、项目脚本运行与端点探测回调（7 字段）。
@@ -152,7 +156,7 @@ type PluginSlotsHost struct {
 	NotificationItems            func(locales.Messages) []stateplugins.NotificationItem
 }
 
-// Host 组合全局浮层、命令面板、通知中心与环境卡片所需的五个正交子契约及插件槽位。
+// Host 组合全局浮层、命令面板、通知中心与环境卡片所需的五个正交子契约、插件槽位及跨大域窄回调。
 type Host struct {
 	OverlayCoreHost
 	SessionActionsHost
@@ -161,9 +165,38 @@ type Host struct {
 	EnvironmentOpsHost
 	PluginSlotsHost
 
+	WatchArchivedClearConfirm func() bool
+
 	envRegistry    *envreg.Registry
 	cmdKTrack      theme.DialogMotionTrack
 	lightboxMotion lightboxMotionState
+	repoScripts    *RepoScriptsCacheState
+}
+
+// RepoScriptsCache 返回宿主独占的仓库可导入脚本扫描缓存状态（主线程惰性初始化）。
+func (h *Host) RepoScriptsCache() *RepoScriptsCacheState {
+	if h == nil {
+		return nil
+	}
+	if h.repoScripts == nil {
+		h.repoScripts = &RepoScriptsCacheState{}
+	}
+	return h.repoScripts
+}
+
+// PreserveRuntimeStateFrom 在主壳重接线前继承既有长生命周期运行态指针与动效状态，避免重接线清空仓库脚本缓存或重置浮层状态。
+func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
+	if h == nil || prev == nil {
+		return
+	}
+	if prev.envRegistry != nil {
+		h.envRegistry = prev.envRegistry
+	}
+	h.cmdKTrack = prev.cmdKTrack
+	h.lightboxMotion = prev.lightboxMotion
+	if prev.repoScripts != nil {
+		h.repoScripts = prev.repoScripts
+	}
 }
 
 func (h *Host) orEmpty() *Host {
@@ -203,7 +236,7 @@ func BuildEnvironmentToggleFor(a *state.App, h *Host, sessionID, keyPrefix strin
 }
 
 // BuildEnvironmentToggleForPane 为独立会话窗或指定窗格渲染使用独立 EnvCard 状态的环境卡片开关按钮。
-func BuildEnvironmentToggleForPane(a *state.App, h *Host, cp *state.ChatPane) {
+func BuildEnvironmentToggleForPane(a *state.App, h *Host, cp *pane.ChatPane) {
 	newView(a, h).buildEnvironmentToggleForPane(cp)
 }
 
@@ -299,7 +332,7 @@ func BuildPanelWindowLightbox(a *state.App, h *Host, win *state.WindowScope, pan
 	if win == nil {
 		win = a.WindowForPaneID(paneID)
 	}
-	newView(a, h).buildImageLightboxFor(win, func(lb *state.ImageLightboxState) bool {
+	newView(a, h).buildImageLightboxFor(win, func(lb *stateoverlay.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && lb.PaneID == paneID
 	})
 }
@@ -311,10 +344,10 @@ func ComputeLightboxDisplaySize(pxW, pxH float32, isVector bool, dpr, maxW, maxH
 
 type lightboxMotionState struct {
 	wasOpen                       bool
-	openedPtr                     *state.ImageLightboxState
+	openedPtr                     *stateoverlay.ImageLightboxState
 	flight                        lightbox.FlightController
 	slide                         lightbox.SlideTrack
-	lastImage                     state.LightboxImage
+	lastImage                     stateoverlay.LightboxImage
 	lastSource                    ui.ImageSource
 	lastRest                      ui.Rect
 	lastScale, lastOffX, lastOffY float32
@@ -329,8 +362,8 @@ func (st *lightboxMotionState) releaseClosedSource(open bool) {
 }
 
 func (st *lightboxMotionState) syncFromApp(
-	c *ui.Context, lb *state.ImageLightboxState, rCard float32, reduced bool,
-	resolve func(state.LightboxImage) (ui.ImageSource, bool),
+	c *ui.Context, lb *stateoverlay.ImageLightboxState, rCard float32, reduced bool,
+	resolve func(stateoverlay.LightboxImage) (ui.ImageSource, bool),
 ) (open, animating, sliding bool) {
 	now := c.Now()
 	open = lb != nil && len(lb.Images) > 0
@@ -378,8 +411,8 @@ func (st *lightboxMotionState) syncFromApp(
 }
 
 func (st *lightboxMotionState) startSlideStep(
-	c *ui.Context, lb *state.ImageLightboxState, delta int, ws ui.Size, rCard float32, reduced bool,
-	resolve func(state.LightboxImage) (ui.ImageSource, bool),
+	c *ui.Context, lb *stateoverlay.ImageLightboxState, delta int, ws ui.Size, rCard float32, reduced bool,
+	resolve func(stateoverlay.LightboxImage) (ui.ImageSource, bool),
 ) {
 	now := c.Now()
 	partingSrc := st.lastSource
@@ -400,7 +433,7 @@ func (st *lightboxMotionState) startSlideStep(
 	st.lastRest = ui.Rect{}
 }
 
-func (st *lightboxMotionState) setOrigin(idx int, cur state.LightboxImage) {
+func (st *lightboxMotionState) setOrigin(idx int, cur stateoverlay.LightboxImage) {
 	st.originIdx = idx
 	st.origin = lightbox.OriginFromRect(cur.OriginRect, ui.Rect{}, cur.OriginRadius)
 }

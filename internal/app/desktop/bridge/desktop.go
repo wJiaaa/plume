@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/url"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"runtime"
 	"strings"
@@ -98,7 +99,7 @@ type DesktopBridge struct {
 	appHost          *state.HostBridgeState
 	mainWindow       func() *state.WindowScope
 	sessions         func() []session.Summary
-	openSettings     func(state.SettingsSectionID)
+	openSettings     func(statenav.SettingsSectionID)
 	closeSettings    func()
 	view             *view
 	host             *Host

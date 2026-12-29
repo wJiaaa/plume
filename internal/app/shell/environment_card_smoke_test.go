@@ -13,9 +13,9 @@ import (
 
 	chatfilelink "plume/internal/app/chat/filelink"
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -41,7 +41,7 @@ func seedEnvironmentSession(t *testing.T, h *harness, title, cwd string, msgs []
 // 2. 卡片打开时，点击卡片下方空白列区可穿透命中下方用户消息气泡操作按钮。
 func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
@@ -165,7 +165,7 @@ func TestEnvironmentCardRefreshesOpenEditorMenu(t *testing.T) {
 func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	h := newHarness(t)
 	h.app.SetSidebarOpen(false)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
@@ -221,7 +221,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 
 	// 验证隐藏态落盘可被 loadPreferences 完整读回（等待后台 prefsWriter 落盘）。
 	h.applyUntil("preferences.json 写入隐藏 openIn", func() bool {
-		reloaded, err := state.LoadPreferences(h.app.DataDir)
+		reloaded, err := prefs.LoadPreferences(h.app.DataDir)
 		return err == nil && reloaded.EnvironmentCard != nil &&
 			reloaded.EnvironmentCard.Open &&
 			reloaded.EnvironmentCard.IsHidden(envview.SectionOpenIn)
@@ -240,7 +240,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	}
 
 	h.app.RT.Data.PrefsWriter.Close()
-	reloaded, err := state.LoadPreferences(h.app.DataDir)
+	reloaded, err := prefs.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatalf("重读 preferences.json 失败: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 // TestEnvironmentCardDarkModeAndReducedMotion 验证暗黑主题渲染与减弱动效单帧瞬切无 panic。
 func TestEnvironmentCardDarkModeAndReducedMotion(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
@@ -318,7 +318,7 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			h.app.SetSidebarOpen(false)
-			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+			h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 			h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 			h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: cardOpen})
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
@@ -396,7 +396,7 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	h := newHarness(t)
 	h.app.SetSidebarOpen(false)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")

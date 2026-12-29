@@ -10,7 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
@@ -22,7 +24,7 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-01 发消息滚底"}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
@@ -53,11 +55,11 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 
 	// 按 turn_runner.go 真实顺序：append(user) -> ResetTranscriptToLatestForSession -> append(reply) -> Notify
 	now := time.Now()
-	newUser := &state.ChatMessage{
+	newUser := &statetranscript.ChatMessage{
 		Id: 901, Seq: 901, Mine: true, Done: true, CreatedAt: now,
 		Text: "UI-01 回归哨兵消息第一行\n第二行用于拉高用户气泡高度\n第三行确保底边完整落在可视区内",
 	}
-	newReply := &state.ChatMessage{
+	newReply := &statetranscript.ChatMessage{
 		Id: 902, Seq: 902, Mine: false, Done: false, StartedAt: now, ModelID: "model-a",
 	}
 	sv.Messages = append(sv.Messages, newUser)
@@ -95,8 +97,8 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 	tt.Frame()
 	newReply.Done = true
 	newReply.Text = fmt.Sprintf("上一轮完整回复内容。")
-	user2 := &state.ChatMessage{Id: 903, Seq: 903, Mine: true, Done: true, CreatedAt: now.Add(time.Second), Text: "UI-01 第二条顶起滚底验证"}
-	reply2 := &state.ChatMessage{Id: 904, Seq: 904, Mine: false, Done: false, StartedAt: now.Add(time.Second), ModelID: "model-a"}
+	user2 := &statetranscript.ChatMessage{Id: 903, Seq: 903, Mine: true, Done: true, CreatedAt: now.Add(time.Second), Text: "UI-01 第二条顶起滚底验证"}
+	reply2 := &statetranscript.ChatMessage{Id: 904, Seq: 904, Mine: false, Done: false, StartedAt: now.Add(time.Second), ModelID: "model-a"}
 	sv.Messages = append(sv.Messages, user2)
 	a.ResetTranscriptToLatestForSession(sv)
 	sv.Messages = append(sv.Messages, reply2)
@@ -121,7 +123,7 @@ func TestTranscriptUsesTrueAlphaEdgeFadeMaskWithoutWhiteBar(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-03 真透明羽化"}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
@@ -161,7 +163,7 @@ func TestTranscriptBottomInsetClearsFloatingBackToBottomButton(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-09 底部留白"}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id

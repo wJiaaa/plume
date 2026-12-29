@@ -14,16 +14,18 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebuild(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 	}
-	a.HostRuntime.Upd = state.UpdateState{
-		Status:       state.UpdateAvailable,
+	a.HostRuntime.Upd = stateupd.UpdateState{
+		Status:       stateupd.UpdateAvailable,
 		Version:      "0.2.0",
 		Notes:        "<!-- lang:zh-Hans -->\n- 增量包仅 4.2 MB\n<!-- lang:en -->\n- Delta patch only 4.2 MB",
 		IsDelta:      true,
@@ -62,8 +64,8 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	tester.Frame()
 
 	// 1. 发现增量更新态：展示增量徽标、增量/全量体积、节省百分比、更新渠道与 Release Notes。
-	deltaStr := state.FormatByteSize(a.HostRuntime.Upd.DeltaSize)
-	fullStr := state.FormatByteSize(a.HostRuntime.Upd.FullSize)
+	deltaStr := stateupd.FormatByteSize(a.HostRuntime.Upd.DeltaSize)
+	fullStr := stateupd.FormatByteSize(a.HostRuntime.Upd.FullSize)
 	zhAll := strings.Join(tester.Texts(), "\n")
 	for _, want := range []string{"增量更新", deltaStr, fullStr, "95%", "增量包仅 4.2 MB", "更新渠道", "稳定版", "下载并安装"} {
 		if !strings.Contains(zhAll, want) {
@@ -78,8 +80,8 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	}
 
 	// 2. 下载中态：展示实时速率与阶段文案，点击「暂停」触发 PausePendingUpdate。
-	a.HostRuntime.Upd.Status = state.UpdateDownloading
-	a.HostRuntime.Upd.Phase = state.UpdatePhaseDownloadingPatch
+	a.HostRuntime.Upd.Status = stateupd.UpdateDownloading
+	a.HostRuntime.Upd.Phase = stateupd.UpdatePhaseDownloadingPatch
 	a.HostRuntime.Upd.Downloaded = 2_202_009 // ~2.1 MB
 	a.HostRuntime.Upd.Total = a.HostRuntime.Upd.DeltaSize
 	a.HostRuntime.Upd.SpeedBytesPerSec = 2_516_582 // ~2.4 MB/s
@@ -98,13 +100,13 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	}
 
 	// 3. 暂停态：保留已下载进度不归零，并显示「继续」按钮。
-	a.HostRuntime.Upd.Status = state.UpdatePaused
+	a.HostRuntime.Upd.Status = stateupd.UpdatePaused
 	a.HostRuntime.Upd.SpeedBytesPerSec = 0
 	a.BumpUpd()
 	tester.Frame()
 
 	pausedAll := strings.Join(tester.Texts(), "\n")
-	if !strings.Contains(pausedAll, "已暂停下载") || !strings.Contains(pausedAll, state.FormatByteSize(a.HostRuntime.Upd.Downloaded)) {
+	if !strings.Contains(pausedAll, "已暂停下载") || !strings.Contains(pausedAll, stateupd.FormatByteSize(a.HostRuntime.Upd.Downloaded)) {
 		t.Fatalf("暂停态应保留已下载体积并提示暂停，实际：\n%s", pausedAll)
 	}
 	if err := tester.Click("继续"); err != nil {
@@ -115,8 +117,8 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	}
 
 	// 4. 差分失败回退全量态：展示回退提示文案。
-	a.HostRuntime.Upd.Status = state.UpdateDownloading
-	a.HostRuntime.Upd.Phase = state.UpdatePhaseFallbackFull
+	a.HostRuntime.Upd.Status = stateupd.UpdateDownloading
+	a.HostRuntime.Upd.Phase = stateupd.UpdatePhaseFallbackFull
 	a.HostRuntime.Upd.IsDelta = false
 	a.HostRuntime.Upd.FallbackUsed = true
 	a.HostRuntime.Upd.Total = a.HostRuntime.Upd.FullSize
@@ -129,8 +131,8 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	}
 
 	// 5. 后台预下载就绪态：展示预下载就绪提示与「重启后更新」，点击触发重启确认回调。
-	a.HostRuntime.Upd.Status = state.UpdateReady
-	a.HostRuntime.Upd.Phase = state.UpdatePhaseReady
+	a.HostRuntime.Upd.Status = stateupd.UpdateReady
+	a.HostRuntime.Upd.Phase = stateupd.UpdatePhaseReady
 	a.HostRuntime.Upd.PreDownloaded = true
 	a.HostRuntime.Upd.FallbackUsed = false
 	a.HostRuntime.Upd.IsDelta = true
@@ -186,10 +188,10 @@ func dumpAboutShot(t *testing.T, tester *ui.Tester, name string) {
 func TestAboutPageCheckingStateNoDuplicateTextAndMarkdownNotes(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 	}
-	a.HostRuntime.Upd = state.UpdateState{
-		Status: state.UpdateChecking,
+	a.HostRuntime.Upd = stateupd.UpdateState{
+		Status: stateupd.UpdateChecking,
 	}
 	host := &Host{
 		AppVersionString: func() string { return "0.3.2" },
@@ -231,7 +233,7 @@ func TestAboutPageCheckingStateNoDuplicateTextAndMarkdownNotes(t *testing.T) {
 	dumpAboutShot(t, tester, "a01_about_checking_and_md_notes_light")
 
 	// 切至发现新版本带单语注释标记的 Markdown 说明卡：必须剥离 <!-- lang:... --> 且经 Markdown 渲染。
-	a.HostRuntime.Upd.Status = state.UpdateAvailable
+	a.HostRuntime.Upd.Status = stateupd.UpdateAvailable
 	a.HostRuntime.Upd.Version = "0.3.3"
 	a.HostRuntime.Upd.IsDelta = true
 	a.HostRuntime.Upd.DeltaSize = 3_900_000

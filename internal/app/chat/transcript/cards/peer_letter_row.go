@@ -11,8 +11,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 
-	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -286,7 +286,7 @@ func findPeerLetterHeader(section string, from int, sender, fromSessionID string
 
 // IsSpawnedReportDelivery 报告无 Delivery 元数据的历史消息是否为包装成 <session-report> 的关联会话后台汇报，
 // 防止因旧版队列丢失元数据而在消息流右侧误绘成用户气泡。
-func IsSpawnedReportDelivery(m *state.ChatMessage) bool {
+func IsSpawnedReportDelivery(m *statetranscript.ChatMessage) bool {
 	if m == nil || !m.Mine || m.Peer != nil || len(m.Images) > 0 || len(m.FileRefs) > 0 {
 		return false
 	}

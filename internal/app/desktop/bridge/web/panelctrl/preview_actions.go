@@ -11,7 +11,7 @@ import (
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webprev "plume/internal/app/desktop/bridge/web/preview"
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 )
 
 // PreviewList 返回指定会话的全部交互网页预览快照副本。
@@ -95,7 +95,7 @@ func (c *Controller) PreviewMoveToPanel(ctx context.Context, sessionID, surfaceI
 		return webpage.ErrDriverUnavailable
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), c.activeSessionID())
-	surf := cmp.Or(strings.TrimSpace(surfaceID), string(state.PanelWebPreview))
+	surf := cmp.Or(strings.TrimSpace(surfaceID), string(statewf.PanelWebPreview))
 	if _, err := svc.PreviewHost().MoveToPanel(ctx, c.PreviewLease(), sid, surf, snapshotID); err != nil {
 		return err
 	}

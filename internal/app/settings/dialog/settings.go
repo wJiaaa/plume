@@ -10,8 +10,9 @@ import (
 	"plume/internal/app/settings/appearance"
 	"plume/internal/app/settings/models"
 	"plume/internal/app/settings/storage"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -24,11 +25,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-var SettingsNavGroups = state.SettingsNavGroups
+var SettingsNavGroups = statenav.SettingsNavGroups
 
-type accentPreset = state.AccentPreset
+type accentPreset = prefs.AccentPreset
 
-var AccentPresets = state.AccentPresets
+var AccentPresets = prefs.AccentPresets
 
 var (
 	thinkingValues   = llm.StandardThinkingLevels
@@ -56,10 +57,19 @@ func (a *view) buildSettingsOverlay() {
 		firstOpen = false
 		if nextOpen && !prevOpen {
 			a.host.afterClosed = nil
+			if !inBuild {
+				a.uiState().ScrollToTop()
+				if a.host != nil && a.host.Appearance != nil {
+					a.host.Appearance.CloseTransientOverlays()
+				}
+				if a.host != nil && a.host.Storage != nil {
+					a.host.Storage.CloseTransientOverlays()
+				}
+			}
 			if w := winSize.Peek().Width; w > 0 && w < kit.CompactWindowWidth && a.app.SidebarOpen {
 				a.app.SetSidebarOpen(false)
 			}
-			if a.app.Settings.SettingsSection == state.SecGeneral {
+			if a.app.Settings.SettingsSection == statenav.SecGeneral {
 				a.activateGeneralSection(inBuild)
 			}
 		}
@@ -93,7 +103,7 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 
 	type sectionState struct {
 		open bool
-		sec  state.SettingsSectionID
+		sec  statenav.SettingsSectionID
 	}
 	readSection := func() sectionState {
 		return sectionState{open: a.app.Settings.WatchOpen(), sec: a.app.Settings.WatchSection()}
@@ -104,29 +114,33 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 			if firstSec || next.open != prev.open || next.sec != prev.sec {
 				inBuild := firstSec
 				firstSec = false
+				if !inBuild && next.sec != prev.sec {
+					a.uiState().ScrollToTop()
+				}
 				a.syncSectionLifecycle(next.open, next.sec, inBuild)
 			}
 		})
 	}
 
 	closeSettings := a.app.CloseSettings
+	uiSt := a.uiState()
 
 	dialog.Build(overlay.DialogHostSpec{
 		BackdropKey: "settings-backdrop", HostKey: "settings-host", Prewarm: prewarmOnly,
 		// 锁存子弹窗按下，避免同次手势关闭子层后继续关闭设置。
 		OnBackdropPress: func(down bool) {
 			if !down {
-				a.app.Settings.SettingsOverlay.SuppressBackdropPress = false
+				uiSt.SettingsOverlay.SuppressBackdropPress = false
 				return
 			}
 			if !a.app.Settings.SettingsOpen {
 				return
 			}
 			if a.hasSettingsChildOverlay() {
-				a.app.Settings.SettingsOverlay.SuppressBackdropPress = true
+				uiSt.SettingsOverlay.SuppressBackdropPress = true
 				return
 			}
-			if !a.app.Settings.SettingsOverlay.SuppressBackdropPress {
+			if !uiSt.SettingsOverlay.SuppressBackdropPress {
 				closeSettings()
 			}
 		},
@@ -165,13 +179,13 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 					}
 					// 因为微型工作台内部的局部菜单与确认卡渲染在设置弹窗卡片内而非独立 Modal，
 					// 外层 OverlayShortcut 会优先拦截 Escape，所以先由交互动效页逐层收起，不误关设置。
-					if a.app.Settings.SettingsSection == state.SecMotion && a.motionState().CloseInternalOverlay() {
+					if a.app.Settings.SettingsSection == statenav.SecMotion && a.motionState().CloseInternalOverlay() {
 						return
 					}
 					if a.hasSettingsChildOverlay() {
 						return
 					}
-					if a.app.Settings.SettingsSection == state.SecPlugins && a.pluginsState().InDetail() {
+					if a.app.Settings.SettingsSection == statenav.SecPlugins && a.pluginsState().InDetail() {
 						a.closePluginDetail()
 						return
 					}
@@ -245,7 +259,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 		contentReveal := motion.NewContentReveal(motion.RevealContent)
 		lastSec := ui.Untrack(a.app.Settings.WatchSection)
 		firstSecWatch := true
-		ui.Watch(a.app.Settings.WatchSection, func(next, _ state.SettingsSectionID) {
+		ui.Watch(a.app.Settings.WatchSection, func(next, _ statenav.SettingsSectionID) {
 			if firstSecWatch {
 				firstSecWatch = false
 				lastSec = next
@@ -274,7 +288,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 			)
 			contentReveal.BindBounds(revealEl)
 			revealEl.Children(func() {
-				ui.DynamicOn(a.app.Settings.WatchSection, func(sec state.SettingsSectionID) {
+				ui.DynamicOn(a.app.Settings.WatchSection, func(sec statenav.SettingsSectionID) {
 					padAttr := func(top, bottom, wideX float32) s.Attr {
 						return s.Dynamic(func() s.Attr {
 							px := wideX
@@ -285,7 +299,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 						})
 					}
 					switch sec {
-					case state.SecArchived:
+					case statenav.SecArchived:
 						ui.Row().Key("settings-archived-shell").Style(
 							s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center), padAttr(22, 24, 32),
 						).Children(func() {
@@ -293,7 +307,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 								a.buildArchivedPage()
 							})
 						})
-					case state.SecModels:
+					case statenav.SecModels:
 						ui.Row().Key("settings-models-shell").Style(
 							s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center), padAttr(22, 20, 32),
 						).Children(func() {
@@ -302,7 +316,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 							})
 						})
 					default:
-						scrollSt := kit.EnsureScroll(&a.app.Settings.SettingsScroll)
+						scrollSt := a.uiState().ScrollState()
 						layout.NativeScroll("settings-scroll", scrollSt, layout.NativeScrollOptions{
 							TopInset:    6,
 							BottomInset: func() float32 { return 6 },
@@ -330,7 +344,7 @@ func (a *view) buildSettingsBreadcrumb() {
 	}
 	crumbReveal := motion.NewContentReveal(motion.RevealLabel)
 	type crumbWatchKey struct {
-		sec       state.SettingsSectionID
+		sec       statenav.SettingsSectionID
 		detailRev uint64
 	}
 	initCrumb := ui.Untrack(func() crumbWatchKey {
@@ -364,7 +378,7 @@ func (a *view) buildSettingsBreadcrumb() {
 	})
 
 	type crumbKey struct {
-		sec       state.SettingsSectionID
+		sec       statenav.SettingsSectionID
 		hasDetail bool
 	}
 	ui.Row().Key("settings-breadcrumb").Style(s.Align(s.Center), s.Gap(10), s.Shrink(1), s.MinWidth(0)).Children(func() {
@@ -419,29 +433,29 @@ func (a *view) buildSettingsBreadcrumb() {
 	})
 }
 
-func (a *view) buildScrollableSettingsSection(sec state.SettingsSectionID) {
+func (a *view) buildScrollableSettingsSection(sec statenav.SettingsSectionID) {
 	switch sec {
-	case state.SecAppearance:
+	case statenav.SecAppearance:
 		appearance.BuildAppearancePage(a.app, a.host.Appearance)
-	case state.SecReading:
+	case statenav.SecReading:
 		a.buildReadingSettingsPage()
-	case state.SecMotion:
+	case statenav.SecMotion:
 		a.buildMotionSettingsPage()
-	case state.SecStreaming:
+	case statenav.SecStreaming:
 		a.buildStreamingSettingsPage()
-	case state.SecGeneral:
+	case statenav.SecGeneral:
 		a.buildGeneralPage()
-	case state.SecDefaultModels:
+	case statenav.SecDefaultModels:
 		a.buildDefaultModelsSettingsPage()
-	case state.SecPersonalization:
+	case statenav.SecPersonalization:
 		a.buildPersonalizationSettingsPage()
-	case state.SecCommands:
+	case statenav.SecCommands:
 		a.buildCommandsSettingsPage()
-	case state.SecScripts:
+	case statenav.SecScripts:
 		a.buildScriptsSettingsPage()
-	case state.SecStorage:
+	case statenav.SecStorage:
 		storage.BuildStoragePage(a.app, a.host.Storage)
-	case state.SecAbout:
+	case statenav.SecAbout:
 		storage.BuildAboutPage(a.app, a.host.Storage)
 	default:
 		a.buildExtOrPluginSettingsSection(sec)

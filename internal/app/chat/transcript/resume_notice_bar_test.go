@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -23,11 +24,11 @@ import (
 func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p := theme.Compute(dark, s.Hex("#3b82f6"), 0.5)
-		stalledMsg := &state.ChatMessage{Id: 10, Seq: 1, Mine: false, Done: true, Text: "已整理初步结果。"}
+		stalledMsg := &statetranscript.ChatMessage{Id: 10, Seq: 1, Mine: false, Done: true, Text: "已整理初步结果。"}
 		sv := &state.SessionView{
 			Id:       "s-q4",
 			LastStop: &session.TurnStop{Reason: session.StopReasonStalled, Error: "智能体在重复操作中停滞，已主动停止"},
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 9, Seq: 0, Mine: true, Done: true, Text: "请排查全部模块"},
 				stalledMsg,
 			},
@@ -128,11 +129,11 @@ func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 		m := locales.In("")
 
 		// 1. 停滞/错误停机 NoticeBar 展示「导出诊断包」按钮并正确回调会话 ID。
-		stalledMsg := &state.ChatMessage{Id: 21, Seq: 1, Mine: false, Done: true, Text: "部分回复"}
+		stalledMsg := &statetranscript.ChatMessage{Id: 21, Seq: 1, Mine: false, Done: true, Text: "部分回复"}
 		sv := &state.SessionView{
 			Id:       "s-err",
 			LastStop: &session.TurnStop{Reason: session.StopReasonError, Error: "upstream 502"},
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 20, Seq: 0, Mine: true, Done: true, Text: "执行任务"},
 				stalledMsg,
 			},
@@ -184,11 +185,11 @@ func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p := theme.Compute(dark, s.Hex("#3b82f6"), 0.5)
-		pausedMsg := &state.ChatMessage{Id: 31, Seq: 1, Mine: false, Done: true, Stopped: true, Text: "已排查到一部分结果。"}
+		pausedMsg := &statetranscript.ChatMessage{Id: 31, Seq: 1, Mine: false, Done: true, Stopped: true, Text: "已排查到一部分结果。"}
 		sv := &state.SessionView{
 			Id:       "s-pause",
 			LastStop: &session.TurnStop{Reason: session.StopReasonAborted},
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 30, Seq: 0, Mine: true, Done: true, Text: "继续分析"},
 				pausedMsg,
 			},

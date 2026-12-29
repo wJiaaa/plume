@@ -8,7 +8,10 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -19,7 +22,7 @@ func TestZeroTimestampsSuppressedInTranscriptAndSidebar(t *testing.T) {
 	if got := chattranscript.FormatConversationTimeFor(locales.In("zh-Hans"), time.Time{}, now); got != "" {
 		t.Fatalf("零值时间不应格式化为 1年1月1日，实际 %q", got)
 	}
-	items := chattranscript.BuildTranscriptItems([]*state.ChatMessage{
+	items := chattranscript.BuildTranscriptItems([]*statetranscript.ChatMessage{
 		{Id: 1, Mine: true, Text: "无时间戳提问"},
 		{Id: 2, Mine: false, Done: true, Text: "无时间戳回复"},
 	}, false, false)
@@ -69,7 +72,7 @@ func TestSendQueueItemNowGuardsMissingModelAndDoubleClick(t *testing.T) {
 	}
 
 	// 已有 pendingSendNow 时再次点击不应覆盖第一条。
-	h.app.Models = []state.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}}
+	h.app.Models = []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}}
 	view.PendingSendNow = &session.QueueItem{ID: "q0", Text: "正在切发的上一条"}
 	h.app.turns.SendQueueItemNow(view, "q1")
 	if view.PendingSendNow.ID != "q0" || len(view.Queue) != 2 {
@@ -79,13 +82,13 @@ func TestSendQueueItemNowGuardsMissingModelAndDoubleClick(t *testing.T) {
 
 func TestConfirmModelSwitchReResolvesByModelID(t *testing.T) {
 	h := newHarness(t)
-	h.app.Models = []state.ComposerModel{
+	h.app.Models = []pane.ComposerModel{
 		{Id: "p/m-new-0", ProviderID: "p", ModelID: "m-new-0"},
 		{Id: "p/m-target", ProviderID: "p", ModelID: "m-target"},
 	}
 	h.app.ModelIdx = 0
 	// 弹窗开启时旧下标为 0，随后列表变化使 p/m-target 移动到下标 1。
-	h.app.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{
+	h.app.MainWindow().Confirms.SetModelSwitch(&stateoverlay.ModelSwitchConfirmState{
 		SessionID: "",
 		ModelIdx:  0,
 		ModelID:   "p/m-target",

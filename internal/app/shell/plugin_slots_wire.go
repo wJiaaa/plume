@@ -66,11 +66,11 @@ func (a *app) wirePluginOpsHosts() {
 		PluginUIMgr:            func() *pluginui.Manager { return a.pluginUIMgr },
 		ExtUI:                  func() *pluginui.ExternalUIAdapter { return a.extUI },
 		MainWindow:             a.mainWin.Load,
-		LaunchPanelKind:        func(kind state.PanelTabKind) { panelframe.LaunchPanelKind(&a.panels.frame, kind) },
+		LaunchPanelKind:        func(kind statewf.PanelTabKind) { panelframe.LaunchPanelKind(&a.panels.frame, kind) },
 		ClosePanelTab:          func(id int) { panelframe.ClosePanelTab(&a.panels.frame, id) },
 		ForceClosePanelTab:     func(id int) { panelframe.ForceClosePanelTab(&a.panels.frame, id) },
 		TabByID:                func(tabID int) (statewf.PanelTabRef, bool) { return a.panelCtrl.TabByID(tabID) },
-		MainTabIDsByKind:       func(k state.PanelTabKind) []int { return a.panelCtrl.MainTabIDsByKind(k) },
+		MainTabIDsByKind:       func(k statewf.PanelTabKind) []int { return a.panelCtrl.MainTabIDsByKind(k) },
 		ResolveFilePreviewPath: func(sid, raw string) (string, error) { return capabilities.ResolveFilePreviewPath(s, sid, raw) },
 		OpenFilePreview:        a.openChatFilePreviewAtLine,
 		OpenPluginSettings:     bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
@@ -371,11 +371,11 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 		BuildPluginPanelOverlays: func() { a.extUI.BuildPanelTabOverlayForWindow(state.MainWindowID) },
 		PanelConsumesEscape:      func(tabID int, kind string) bool { return a.extUI.PanelConsumesEscape(tabID, kind) },
 		CleanupPanelTab: func(tabID int, kind string) {
-			if pc := a.nativeWeb.PanelCtrl(); pc != nil && kind == string(state.PanelBrowser) {
-				pc.CleanupPanelTab(tabID, state.PanelBrowser)
+			if pc := a.nativeWeb.PanelCtrl(); pc != nil && kind == string(statewf.PanelBrowser) {
+				pc.CleanupPanelTab(tabID, statewf.PanelBrowser)
 				return
 			}
-			if kind == string(state.PanelSubagents) {
+			if kind == string(statewf.PanelSubagents) {
 				turnhost.CleanupSubagentPanelTab(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID)
 				return
 			}

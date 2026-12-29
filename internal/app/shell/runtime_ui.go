@@ -25,6 +25,9 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/redact"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -104,7 +107,7 @@ func (a *app) hasOpenPreviewTreePopover() bool {
 		return false
 	}
 	ref, ok := a.panelCtrl.ActiveTab()
-	return ok && ref.Kind == string(state.PanelPreview) && panelpreview.HasOpenTreePopover(&a.panels.preview, ref.ID)
+	return ok && ref.Kind == string(statewf.PanelPreview) && panelpreview.HasOpenTreePopover(&a.panels.preview, ref.ID)
 }
 
 func (a *app) watchAnyOverlayOpen() bool {
@@ -118,7 +121,7 @@ func (a *app) hasAnyOverlayOpen() bool {
 // onMainWindowFocused 在主窗口重获焦点时失效外部命令缓存、刷新当前项目配置，并在命令/常规设置页打开时立即重扫磁盘。
 func (a *app) onMainWindowFocused() {
 	a.Composer.Ac.ExtCacheAt, a.Composer.Ac.CachedItemsValid = time.Time{}, false
-	for _, cp := range [2]*state.ChatPane{a.Composer.Panes.Primary, a.Composer.Panes.Secondary} {
+	for _, cp := range [2]*pane.ChatPane{a.Composer.Panes.Primary, a.Composer.Panes.Secondary} {
 		if cp != nil {
 			cp.Composer.Ac.ExtCacheAt, cp.Composer.Ac.CachedItemsValid = time.Time{}, false
 		}
@@ -128,20 +131,19 @@ func (a *app) onMainWindowFocused() {
 	}
 	if a.Settings.SettingsOpen {
 		switch a.Settings.SettingsSection {
-		case state.SecCommands:
+		case statenav.SecCommands:
 			setdialog.RefreshSettingsCommands(&a.App, &a.settings.dialog, true)
-		case state.SecGeneral:
-			a.Settings.ProjectLayers.Loaded = false
-			a.Settings.ProjectLayers.BumpRev()
-		case state.SecPersonalization:
+		case statenav.SecGeneral:
+			setdialog.InvalidateProjectLayers(&a.settings.dialog)
+		case statenav.SecPersonalization:
 			setdialog.RefreshSettingsPersonalization(&a.App, &a.settings.dialog)
 		}
 	}
-	for _, id := range a.panelCtrl.MainTabIDsByKind(state.PanelPreview) {
+	for _, id := range a.panelCtrl.MainTabIDsByKind(statewf.PanelPreview) {
 		panelpreview.RefreshTabIfChanged(&a.App, &a.panels.preview, id)
 	}
 	for _, ref := range deskwin.PopoutTabRefs(&a.desktop.windows) {
-		if ref.Kind == string(state.PanelPreview) {
+		if ref.Kind == string(statewf.PanelPreview) {
 			panelpreview.RefreshTabIfChanged(&a.App, &a.panels.preview, ref.ID)
 		}
 	}
@@ -166,9 +168,9 @@ func (a *app) onPanelTabMountSeq(tabID int, kind, windowID string, popout bool, 
 	if a == nil {
 		return
 	}
-	if pc := a.nativeWeb.PanelCtrl(); pc != nil && (kind == string(state.PanelBrowser) || kind == string(state.PanelWebPreview)) {
+	if pc := a.nativeWeb.PanelCtrl(); pc != nil && (kind == string(statewf.PanelBrowser) || kind == string(statewf.PanelWebPreview)) {
 		_, _, _, newWV := a.panelCtrl.ResolveWebViewTarget(tabID, nil)
-		isBrowser := kind == string(state.PanelBrowser)
+		isBrowser := kind == string(statewf.PanelBrowser)
 		surfID := kind
 		if isBrowser {
 			surfID = pc.BrowserSurfaceID(tabID)

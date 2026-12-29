@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -80,8 +81,8 @@ func TestThinkingBlockTimerStartsDynamicallyWhenThinkingBegins(t *testing.T) {
 	a := newWiringTestApp()
 	cp := a.Composer.Panes.Primary
 	cp.SessionID = "sess-think"
-	msg := &state.ChatMessage{Id: 7, Thinking: "初始思考", Done: false} // 挂载首帧 ThinkingStartedAt 为零
-	sv := &state.SessionView{Id: "sess-think", Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
+	msg := &statetranscript.ChatMessage{Id: 7, Thinking: "初始思考", Done: false} // 挂载首帧 ThinkingStartedAt 为零
+	sv := &state.SessionView{Id: "sess-think", Messages: []*statetranscript.ChatMessage{msg}, Cancel: func() {}}
 	a.Views["sess-think"] = sv
 
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
@@ -126,12 +127,12 @@ func TestInlineEditEscapeCancelsWithoutGlobalShortcutHijack(t *testing.T) {
 	a := newWiringTestApp()
 	cp := a.Composer.Panes.Primary
 	cp.SessionID = "sess-edit"
-	msg := &state.ChatMessage{Id: 9, Mine: true, Text: "原消息", InlineEditing: true, InlineEditDraft: "草稿内容", InlineEditFocus: true}
-	sv := &state.SessionView{Id: "sess-edit", Messages: []*state.ChatMessage{msg}}
+	msg := &statetranscript.ChatMessage{Id: 9, Mine: true, Text: "原消息", InlineEditing: true, InlineEditDraft: "草稿内容", InlineEditFocus: true}
+	sv := &state.SessionView{Id: "sess-edit", Messages: []*statetranscript.ChatMessage{msg}}
 	a.Views["sess-edit"] = sv
 
 	canceled := false
-	host := &Host{CancelInlineEdit: func(m *state.ChatMessage) { canceled = true; m.InlineEditing = false }}
+	host := &Host{CancelInlineEdit: func(m *statetranscript.ChatMessage) { canceled = true; m.InlineEditing = false }}
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func() {
@@ -149,7 +150,7 @@ func TestInlineEditEscapeCancelsWithoutGlobalShortcutHijack(t *testing.T) {
 	assertCleanReactive(t, tt)
 }
 
-func setupDragSelectionScrollChatPane(t *testing.T, id string) (*pane.ChatPane, *state.TranscriptViewport, *ui.Tester) {
+func setupDragSelectionScrollChatPane(t *testing.T, id string) (*pane.ChatPane, *statetranscript.TranscriptViewport, *ui.Tester) {
 	t.Helper()
 	sv := makeMultiRoundView(id, 2, true)
 	sv.Messages[1].Text = "划选滚动测试首段正文，用于确认向下拖选能越过底部输入框顺滑滚屏。\n\n" +

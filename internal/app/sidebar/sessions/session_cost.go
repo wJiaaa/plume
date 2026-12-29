@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/session"
@@ -79,7 +81,7 @@ func computeUsageCost(usage session.Usage, pricing *llm.ModelPricing) float64 {
 		perMillion(usage.CacheWrite, rates.cacheWrite)
 }
 
-func (a *view) resolveComposerModelPricing(model state.ComposerModel) *llm.ModelPricing {
+func (a *view) resolveComposerModelPricing(model pane.ComposerModel) *llm.ModelPricing {
 	var provs []llm.ProviderConfig
 	if a.host != nil && a.host.AllDisplayProviders != nil {
 		provs = a.host.AllDisplayProviders()
@@ -217,9 +219,9 @@ func resolveSessionCardPositiveCost(
 
 const maxHoverCardStatsCacheEntries = 256
 
-func putHoverCardStatsCache(a *state.App, hc *state.SidebarHoverCardState, sid string, entry state.CachedSessionStats) {
+func putHoverCardStatsCache(a *state.App, hc *statenav.SidebarHoverCardState, sid string, entry statenav.CachedSessionStats) {
 	if hc.StatsCache == nil {
-		hc.StatsCache = map[string]state.CachedSessionStats{}
+		hc.StatsCache = map[string]statenav.CachedSessionStats{}
 	}
 	if _, exists := hc.StatsCache[sid]; !exists && len(hc.StatsCache) >= maxHoverCardStatsCacheEntries {
 		// 优先清理已不在当前会话列表中的失效缓存，若仍满再淘汰 UpdatedAt 最旧项，确保缓存严格有界。
@@ -253,7 +255,7 @@ func putHoverCardStatsCache(a *state.App, hc *state.SidebarHoverCardState, sid s
 func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, session.SpendSummary, bool, bool) {
 	hc := &a.app.SessionList.HoverCard
 	if hc.StatsCache == nil {
-		hc.StatsCache = map[string]state.CachedSessionStats{}
+		hc.StatsCache = map[string]statenav.CachedSessionStats{}
 	}
 	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded && cached.UpdatedAt == summary.UpdatedAt {
 		return cached.Stats, cached.Spend, cached.HasSpend, true
@@ -269,7 +271,7 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 					st.Steps++
 				}
 			}
-			putHoverCardStatsCache(a.app, hc, summary.ID, state.CachedSessionStats{UpdatedAt: summary.UpdatedAt, Stats: st, Loaded: true})
+			putHoverCardStatsCache(a.app, hc, summary.ID, statenav.CachedSessionStats{UpdatedAt: summary.UpdatedAt, Stats: st, Loaded: true})
 			return st, session.SpendSummary{}, false, true
 		}
 		return session.Stats{}, session.SpendSummary{}, false, false
@@ -313,7 +315,7 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 			if canceled || err != nil {
 				return
 			}
-			putHoverCardStatsCache(a.app, &a.app.SessionList.HoverCard, sid, state.CachedSessionStats{
+			putHoverCardStatsCache(a.app, &a.app.SessionList.HoverCard, sid, statenav.CachedSessionStats{
 				UpdatedAt: updatedAt,
 				Stats:     st,
 				Spend:     spend,

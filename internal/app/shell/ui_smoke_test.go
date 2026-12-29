@@ -18,7 +18,11 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -212,7 +216,7 @@ func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 }
 
 func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
-	def := state.DefaultPreferences()
+	def := prefs.DefaultPreferences()
 	if got := def.ResolvedThinkingEffort(); got != "" {
 		t.Fatalf("未设置 ThinkingEffort 时 thinkingEffort() 应返回空串以尊重模型默认档位，实际=%q", got)
 	}
@@ -225,7 +229,7 @@ func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
 
 	// 带 IsDefault=true（medium）的模型在用户未手动设档时，应解析到 medium 而非被强压到 off。
 	h := newHarness(t)
-	h.app.Models = []state.ComposerModel{{
+	h.app.Models = []pane.ComposerModel{{
 		Id:               "p/reasoner",
 		Name:             "Reasoner",
 		SupportsThinking: true,
@@ -332,15 +336,15 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 	seq := initialRecs[0].Seq
 	view := &state.SessionView{Id: s.ID, ViewKey: s.ID}
 	attachTestSessionView(&h.app.App, s.ID, view)
-	userMsg := &state.ChatMessage{Id: 101, Mine: true, Seq: -1, Text: "重试前的提问"}
-	view.Messages = []*state.ChatMessage{userMsg}
+	userMsg := &statetranscript.ChatMessage{Id: 101, Mine: true, Seq: -1, Text: "重试前的提问"}
+	view.Messages = []*statetranscript.ChatMessage{userMsg}
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
 
 	// 模拟连接期间用户确认切模型：此时 user.seq 尚未回填（为 -1），仅挂起 resend。
 	canceled := false
 	view.Cancel = func() { canceled = true }
-	h.app.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{SessionID: s.ID, ModelID: targetModelID, ModelIdx: 0})
+	h.app.MainWindow().Confirms.SetModelSwitch(&stateoverlay.ModelSwitchConfirmState{SessionID: s.ID, ModelID: targetModelID, ModelIdx: 0})
 	chatmodelmenu.ConfirmModelSwitchAndResend(&h.app.App, &h.app.chat.modelmenu)
 	if !canceled || view.PendingResend == nil || view.PendingResend.MsgID != 101 {
 		t.Fatalf("确认切模型重发应取消旧轮并记录 msgID=101，got=%+v", view.PendingResend)
@@ -431,8 +435,8 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 	dA, dB := t.TempDir(), t.TempDir()
 	pA := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "吸顶项目A", []string{dA})
 	pB := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "吸顶项目B", []string{dB})
-	h.app.SessionList.ShownByProject[pA.ID] = 25
-	h.app.SessionList.ShownByProject[pB.ID] = 25
+	h.app.sidebar.projects.ViewState().SetShownCount(pA.ID, 25)
+	h.app.sidebar.projects.ViewState().SetShownCount(pB.ID, 25)
 	for i := 0; i < 20; i++ {
 		h.app.ReplaceSessionList(append(h.app.Sessions,
 			session.Summary{
@@ -454,7 +458,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 		t.Fatalf("找不到吸顶项目标题：okA=%v okB=%v", okA, okB)
 	}
 	// 向下滚动 220px（落在项目 A 中部）：项目 A 标题应吸顶不随内容滚出视口，项目 B 上移。
-	h.app.SidebarScroll.ScrollTo(0, 220)
+	h.app.sidebar.rail.ScrollState().Main().ScrollTo(0, 220)
 	h.tester.Frame()
 	h.tester.Frame()
 	headA1, okA1 := h.tester.Find("吸顶项目A")
@@ -469,7 +473,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 		t.Fatalf("滚动后项目 B 应向上移动：y0=%.1f y1=%.1f", headB0.Y, headB1.Y)
 	}
 	// 继续滚过项目 A 全部会话（800px）：项目 B 标题顶上并吸顶。
-	h.app.SidebarScroll.ScrollTo(0, 800)
+	h.app.sidebar.rail.ScrollState().Main().ScrollTo(0, 800)
 	h.tester.Frame()
 	h.tester.Frame()
 	headB2, okB2 := h.tester.Find("吸顶项目B")

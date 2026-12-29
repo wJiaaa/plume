@@ -5,7 +5,7 @@ import (
 	"plume/internal/app/state"
 )
 
-// Host 定义存储清理与关于页所需的跨大域回调契约。
+// Host 定义存储清理与关于页所需的跨大域回调契约，并持有本域长生命周期私有状态指针。
 type Host struct {
 	AppVersionString          func() string
 	CancelPendingUpdate       func()
@@ -23,6 +23,69 @@ type Host struct {
 	ResumePendingUpdate       func()
 	SetUpdateChannel          func(channel string)
 	UpdateProgressRatio       func() float32
+
+	// ui 仅在主线程读写，私有持有避免 shell 反射接线误检并支持重接线保留。
+	ui *StorageUIState
+}
+
+// State 返回存储与归档设置页独占的状态指针（首次访问时惰性初始化）。
+func (h *Host) State() *StorageUIState {
+	if h == nil {
+		st := &StorageUIState{}
+		st.EnsureArchivedMaps()
+		return st
+	}
+	if h.ui == nil {
+		h.ui = &StorageUIState{}
+		h.ui.EnsureArchivedMaps()
+	}
+	return h.ui
+}
+
+// WatchArchivedClearConfirm 响应式订阅「清空全部已归档」确认弹窗打开态，供顶层浮层宿主精准挂载。
+func (h *Host) WatchArchivedClearConfirm() bool {
+	if h == nil {
+		return false
+	}
+	return h.State().WatchArchivedClearConfirm()
+}
+
+// WatchHasChildOverlay 响应式报告存储与归档设置页是否存在未关闭的子弹层或清空确认弹窗。
+func (h *Host) WatchHasChildOverlay() bool {
+	if h == nil {
+		return false
+	}
+	return h.State().WatchHasChildOverlay()
+}
+
+// HasChildOverlay 非追踪报告存储与归档设置页是否存在未关闭的子弹层或清空确认弹窗。
+func (h *Host) HasChildOverlay() bool {
+	if h == nil || h.ui == nil {
+		return false
+	}
+	return h.ui.HasChildOverlay()
+}
+
+// CloseTransientOverlays 关闭存储页日期区间日历等临时非确认子浮层。
+func (h *Host) CloseTransientOverlays() {
+	if h != nil && h.ui != nil {
+		h.ui.CloseTransientOverlays()
+	}
+}
+
+// CloseOverlays 关闭存储与归档设置页的全部子浮层与清空确认弹窗。
+func (h *Host) CloseOverlays() {
+	if h != nil && h.ui != nil {
+		h.ui.CloseOverlays()
+	}
+}
+
+// PreserveRuntimeStateFrom 在壳层重接线重建 Host 结构体时保留存储与归档状态指针。
+func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
+	if h == nil || prev == nil {
+		return
+	}
+	h.ui = prev.ui
 }
 
 func (h *Host) orEmpty() *Host {
@@ -39,6 +102,10 @@ type view struct {
 
 func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
+}
+
+func (a *view) uiState() *StorageUIState {
+	return a.host.State()
 }
 
 // BuildAboutPage 渲染「设置 › 关于」页面。
@@ -72,8 +139,8 @@ func PurgeSessionsInDateRange(a *state.App, h *Host) {
 }
 
 // RefreshStorageInfo 异步刷新本地数据库存储统计信息。
-func RefreshStorageInfo(a *state.App) {
-	newView(a, nil).refreshStorageInfo()
+func RefreshStorageInfo(a *state.App, h *Host) {
+	newView(a, h).refreshStorageInfo()
 }
 
 // RequestPurgeSessionsInDateRange 校验日期区间并打开区间清理确认弹窗。

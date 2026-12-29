@@ -4,6 +4,7 @@ package defaultmodels
 import (
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 )
 
@@ -28,8 +29,8 @@ type Host struct {
 	SideChatModel     func() string // 侧边聊天默认模型 ID 读取器（空串表示跟随主会话）
 
 	// MyGo 1.0 响应式读取器：保证模型增删、开关与减弱动效热更新。
-	ChatModels         func() []modelpicker.Option
-	ImageModels        func() []modelpicker.Option
+	ChatModels         func() []kit.ModelPickerOption
+	ImageModels        func() []kit.ModelPickerOption
 	EffectiveImageHint func() string // 自动模式下实际命中的生图模型名称（可选）
 	AutoTitleEnabled   func() bool   // 常规页自动生成会话标题开关状态
 	MemoryAvailable    func() bool   // 长期记忆存储是否就绪

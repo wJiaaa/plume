@@ -11,9 +11,9 @@ import (
 
 	"github.com/egoist/mygo/ui/richtext"
 
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/commands"
 	"plume/internal/core/commands/skills"
@@ -43,13 +43,13 @@ func isAutocompleteBreakRune(r rune) bool {
 
 // ParseComposerTrigger 检查光标前的词元是否处于 / 命令、@ 引用或 $ 技能补全上下文中。
 // cursorRunes 为 rune 偏移；若 < 0 则默认位于文本末尾。
-func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
+func ParseComposerTrigger(text string, cursorRunes int) pane.ComposerTrigger {
 	runes := []rune(text)
 	if cursorRunes < 0 || cursorRunes > len(runes) {
 		cursorRunes = len(runes)
 	}
 	if cursorRunes == 0 || (cursorRunes < len(runes) && !isAutocompleteBreakRune(runes[cursorRunes])) {
-		return state.ComposerTrigger{}
+		return pane.ComposerTrigger{}
 	}
 	backticks := 0
 	for i := 0; i < cursorRunes; i++ {
@@ -72,7 +72,7 @@ func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 			}
 		}
 		if valid {
-			return state.ComposerTrigger{Kind: state.TriggerSlash, StartRune: leading, EndRune: cursorRunes, Query: string(runes[leading+1 : cursorRunes])}
+			return pane.ComposerTrigger{Kind: pane.TriggerSlash, StartRune: leading, EndRune: cursorRunes, Query: string(runes[leading+1 : cursorRunes])}
 		}
 	}
 	// 2. 光标所在词元开头的 @ 或 $（其前必须是行首、空白或内联芯片，避免 email 等误触发；行内代码中不触发 $）。
@@ -83,14 +83,14 @@ func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 	if wordStart < cursorRunes {
 		ch := runes[wordStart]
 		if ch == '@' || (ch == '$' && !inInlineCode) {
-			kind := state.TriggerAt
+			kind := pane.TriggerAt
 			if ch == '$' {
-				kind = state.TriggerDollar
+				kind = pane.TriggerDollar
 			}
-			return state.ComposerTrigger{Kind: kind, StartRune: wordStart, EndRune: cursorRunes, Query: string(runes[wordStart+1 : cursorRunes])}
+			return pane.ComposerTrigger{Kind: kind, StartRune: wordStart, EndRune: cursorRunes, Query: string(runes[wordStart+1 : cursorRunes])}
 		}
 	}
-	return state.ComposerTrigger{}
+	return pane.ComposerTrigger{}
 }
 
 func replaceRuneRange(text string, startRune, endRune int, replacement string) (next string, cursorRunes int) {
@@ -121,7 +121,7 @@ func ApplyCompletionInsert(text string, startRune, endRune int, baseInsert strin
 	return replaceRuneRange(text, startRune, endRune, rep)
 }
 
-func resetAcFileCache(ac *state.ComposerAutocompleteState) {
+func resetAcFileCache(ac *pane.ComposerAutocompleteState) {
 	ac.FileCacheKey = ""
 	ac.FileCacheAt = time.Time{}
 	ac.FileCacheLoading = false
@@ -129,7 +129,7 @@ func resetAcFileCache(ac *state.ComposerAutocompleteState) {
 	ac.CachedItemsValid = false
 }
 
-func resetAcExtCache(ac *state.ComposerAutocompleteState) {
+func resetAcExtCache(ac *pane.ComposerAutocompleteState) {
 	ac.ExtCacheKey = ""
 	ac.ExtCacheAt = time.Time{}
 	ac.ExtCacheLoading = false
@@ -138,17 +138,17 @@ func resetAcExtCache(ac *state.ComposerAutocompleteState) {
 	ac.CachedItemsValid = false
 }
 
-func newSkillAcItem(idPrefix string, sk state.LocalSkill, m locales.Messages) state.AcItem {
+func newSkillAcItem(idPrefix string, sk pane.LocalSkill, m locales.Messages) pane.AcItem {
 	sourceLabel := acSourceLabel(m, sk.SourceKind)
 	desc := sk.Description
 	if desc == "" {
 		desc = m.AcSkillDesc(sourceLabel)
 	}
-	return state.AcItem{
+	return pane.AcItem{
 		Id:        idPrefix + sk.Name,
 		GroupKey:  "skills",
 		Group:     m.AcGroupSkills(),
-		Kind:      state.AcKindSkill,
+		Kind:      pane.AcKindSkill,
 		Title:     "$" + sk.Name,
 		Subtitle:  desc,
 		Badge:     sourceLabel,
@@ -159,7 +159,7 @@ func newSkillAcItem(idPrefix string, sk state.LocalSkill, m locales.Messages) st
 }
 
 func (a *view) invalidateAutocompleteCaches() {
-	resetAc := func(ac *state.ComposerAutocompleteState) {
+	resetAc := func(ac *pane.ComposerAutocompleteState) {
 		if ac == nil {
 			return
 		}
@@ -206,7 +206,7 @@ func (a *view) computeAtAutocompleteSigs(pc paneComposer) (sessionsSig, touchedS
 	}
 	return sessionsSig, touchedSig
 }
-func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, query string, out []state.AcItem) []state.AcItem {
+func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, query string, out []pane.AcItem) []pane.AcItem {
 	if a.host.MentionItems == nil {
 		return out
 	}
@@ -224,11 +224,11 @@ func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, que
 		if ic == nil {
 			ic = icons.Sparkles
 		}
-		out = append(out, state.AcItem{
+		out = append(out, pane.AcItem{
 			Id:           "mention-" + item.ID,
 			GroupKey:     "plugin-mention-" + group,
 			Group:        group,
-			Kind:         state.AcKindSkill,
+			Kind:         pane.AcKindSkill,
 			Title:        item.Title,
 			Subtitle:     item.Subtitle,
 			Insert:       item.InsertText,
@@ -287,8 +287,8 @@ func (a *view) mcpManager() *mcp.Manager {
 	}
 	return rt.Ext.ExtBundle.MCP
 }
-func (a *view) mcpPromptsSignature(kind state.ComposerTriggerKind) uint64 {
-	if kind != state.TriggerSlash {
+func (a *view) mcpPromptsSignature(kind pane.ComposerTriggerKind) uint64 {
+	if kind != pane.TriggerSlash {
 		return 0
 	}
 	mgr := a.mcpManager()
@@ -315,7 +315,7 @@ func (a *view) skillManager() *skills.SkillManager {
 }
 
 // appendMCPPromptAcItems 将当前已连接 MCP 服务器暴露的 /mcp:<srv>:<prompt> 命令并入 / 补全菜单。
-func (a *view) appendMCPPromptAcItems(out []state.AcItem, q string) []state.AcItem {
+func (a *view) appendMCPPromptAcItems(out []pane.AcItem, q string) []pane.AcItem {
 	mgr := a.mcpManager()
 	if mgr == nil {
 		return out
@@ -328,11 +328,11 @@ func (a *view) appendMCPPromptAcItems(out []state.AcItem, q string) []state.AcIt
 				}
 			}
 		}
-		out = append(out, state.AcItem{
+		out = append(out, pane.AcItem{
 			Id:          "mcp-" + pc.CommandName,
 			GroupKey:    "mcp",
 			Group:       "MCP",
-			Kind:        state.AcKindCommand,
+			Kind:        pane.AcKindCommand,
 			Title:       "/" + pc.CommandName,
 			Subtitle:    pc.Template.Description,
 			Badge:       pc.ServerName,
@@ -345,7 +345,7 @@ func (a *view) appendMCPPromptAcItems(out []state.AcItem, q string) []state.AcIt
 }
 
 // appendAtSkillAcItems 在 @ 自动补全结果中附带匹配技能条目，选中后直接插入 $技能名（对齐 P6-01）。
-func (a *view) appendAtSkillAcItems(ac *state.ComposerAutocompleteState, out []state.AcItem, m locales.Messages, q string) []state.AcItem {
+func (a *view) appendAtSkillAcItems(ac *pane.ComposerAutocompleteState, out []pane.AcItem, m locales.Messages, q string) []pane.AcItem {
 	if ac == nil || len(ac.Skills) == 0 {
 		return out
 	}
@@ -382,7 +382,7 @@ func expandMCPSlashPrompt(mgr *mcp.Manager, trimmed string) (string, bool, strin
 }
 
 // discoverManagedSkills 优先经 Phase 6 SkillManager（6 级目录、尊重启用开关、常驻隐藏内置）枚举可用技能。
-func discoverManagedSkills(mgr *skills.SkillManager, cwd, dataDir string) []state.LocalSkill {
+func discoverManagedSkills(mgr *skills.SkillManager, cwd, dataDir string) []pane.LocalSkill {
 	if mgr == nil {
 		return discoverLocalSkills(cwd, dataDir)
 	}
@@ -390,7 +390,7 @@ func discoverManagedSkills(mgr *skills.SkillManager, cwd, dataDir string) []stat
 	if err != nil {
 		return discoverLocalSkills(cwd, dataDir)
 	}
-	out := make([]state.LocalSkill, 0, len(enabled))
+	out := make([]pane.LocalSkill, 0, len(enabled))
 	for _, sk := range enabled {
 		if sk.Builtin || (sk.Plugin != nil && sk.Plugin.Builtin) {
 			continue
@@ -399,11 +399,11 @@ func discoverManagedSkills(mgr *skills.SkillManager, cwd, dataDir string) []stat
 		if sk.Scope == skills.SkillScopeWorkspace {
 			srcKind = acSourceProject
 		}
-		out = append(out, state.LocalSkill{Name: sk.Name, Description: sk.Description, Path: sk.Path, SourceKind: srcKind})
+		out = append(out, pane.LocalSkill{Name: sk.Name, Description: sk.Description, Path: sk.Path, SourceKind: srcKind})
 	}
 	return out
 }
-func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
+func scrollAutocompleteActiveIntoViewFor(ac *pane.ComposerAutocompleteState) {
 	scroll := ac.EnsureScroll()
 	viewH := cmp.Or(ac.MenuViewH, overlay.CommandMenuMaxHeight-overlay.CommandMenuPadY*2)
 	scroll.ScrollTo(0, overlay.CommandMenuActiveScrollY(len(ac.Items), ac.Active, viewH, scroll.Y()))

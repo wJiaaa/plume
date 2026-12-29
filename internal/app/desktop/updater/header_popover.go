@@ -11,7 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -52,7 +52,7 @@ func (a *view) buildHeaderUpdatePopover() {
 	r := theme.Reader()
 	curVer := a.appVersionString()
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
-	statusMemo := ui.NewMemo(func() state.UpdateStatus {
+	statusMemo := ui.NewMemo(func() stateupd.UpdateStatus {
 		_ = a.app.UpdRev()
 		return a.app.HostRuntime.Upd.Status
 	})
@@ -82,19 +82,19 @@ func (a *view) buildHeaderUpdatePopover() {
 	spec.Body = func(_ ui.Element) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14, 14, 14), s.Gap(10)).Children(func() {
 			a.buildHeaderPopoverTopRow(r, curVer, msgsFn)
-			ui.Show(func() bool { return statusMemo.Get() == state.UpdateAvailable }, func() {
+			ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateAvailable }, func() {
 				a.buildHeaderPopoverAvailableRow(r, msgsFn)
 			})
 			ui.Show(func() bool {
 				st := statusMemo.Get()
-				return st == state.UpdateDownloading || st == state.UpdatePaused
+				return st == stateupd.UpdateDownloading || st == stateupd.UpdatePaused
 			}, func() {
 				a.buildHeaderPopoverTransfer(r, statusMemo, msgsFn)
 			})
-			ui.Show(func() bool { return statusMemo.Get() == state.UpdateReady }, func() {
+			ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateReady }, func() {
 				a.buildHeaderPopoverReadyRow(msgsFn)
 			})
-			ui.Show(func() bool { return statusMemo.Get() == state.UpdateError }, func() {
+			ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateError }, func() {
 				a.buildHeaderPopoverError(r, msgsFn)
 			})
 		})
@@ -162,10 +162,10 @@ func (a *view) buildHeaderPopoverAvailableRow(r ui.Reader[theme.Palette], msgsFn
 			u := a.app.HostRuntime.Upd
 			m := msgsFn()
 			if u.IsDelta && !u.FallbackUsed && u.DeltaSize > 0 && u.FullSize > 0 {
-				return m.UpdaterHeaderDeltaCompact(state.FormatByteSize(u.DeltaSize), state.FormatSavedPercent(u.SavedPercent))
+				return m.UpdaterHeaderDeltaCompact(stateupd.FormatByteSize(u.DeltaSize), stateupd.FormatSavedPercent(u.SavedPercent))
 			}
 			if u.FullSize > 0 {
-				return m.UpdaterHeaderFullCompact(state.FormatByteSize(u.FullSize))
+				return m.UpdaterHeaderFullCompact(stateupd.FormatByteSize(u.FullSize))
 			}
 			return ""
 		}).Style(
@@ -202,7 +202,7 @@ func (a *view) buildHeaderPopoverAvailableRow(r ui.Reader[theme.Palette], msgsFn
 	})
 }
 
-func (a *view) buildHeaderPopoverTransfer(r ui.Reader[theme.Palette], statusMemo ui.Reader[state.UpdateStatus], msgsFn func() locales.Messages) {
+func (a *view) buildHeaderPopoverTransfer(r ui.Reader[theme.Palette], statusMemo ui.Reader[stateupd.UpdateStatus], msgsFn func() locales.Messages) {
 	reducedFn := func() bool { return r.Get().Reduced }
 	progAnim := theme.AnimateToOrJump(func() float32 {
 		_ = a.app.UpdRev()
@@ -218,7 +218,7 @@ func (a *view) buildHeaderPopoverTransfer(r ui.Reader[theme.Palette], statusMemo
 				return cur.Ink.Alpha(theme.Lerp(0.10, 0.18, cur.DarkMix))
 			})),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-				if statusMemo.Get() == state.UpdatePaused {
+				if statusMemo.Get() == stateupd.UpdatePaused {
 					return cur.Warning
 				}
 				return cur.Accent
@@ -236,7 +236,7 @@ func (a *view) buildHeaderPopoverTransfer(r ui.Reader[theme.Palette], statusMemo
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			)
 			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
-				ui.Show(func() bool { return statusMemo.Get() == state.UpdateDownloading }, func() {
+				ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateDownloading }, func() {
 					action.Button(action.ButtonSpec{
 						Key:     "header-upd-act-close",
 						Label:   func() string { return msgsFn().UpdaterButtonClose() },
@@ -252,7 +252,7 @@ func (a *view) buildHeaderPopoverTransfer(r ui.Reader[theme.Palette], statusMemo
 						OnClick: a.pausePendingUpdate,
 					})
 				})
-				ui.Show(func() bool { return statusMemo.Get() == state.UpdatePaused }, func() {
+				ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdatePaused }, func() {
 					action.Button(action.ButtonSpec{
 						Key:     "header-upd-act-close-paused",
 						Label:   func() string { return msgsFn().UpdaterButtonClose() },
@@ -298,7 +298,7 @@ func (a *view) buildHeaderPopoverReadyRow(msgsFn func() locales.Messages) {
 				Size:  action.SizeSM,
 				Disabled: func() bool {
 					_ = a.app.UpdRev()
-					return a.app.HostRuntime.Upd.Phase == state.UpdatePhaseInstalling
+					return a.app.HostRuntime.Upd.Phase == stateupd.UpdatePhaseInstalling
 				},
 				OnClick: a.requestRelaunchConfirm,
 			})
@@ -361,17 +361,17 @@ func (a *view) buildHeaderPopoverError(r ui.Reader[theme.Palette], msgsFn func()
 
 func (a *view) compactPopoverProgressText(m locales.Messages, pct int) string {
 	u := a.app.HostRuntime.Upd
-	if u.Status == state.UpdatePaused {
+	if u.Status == stateupd.UpdatePaused {
 		return m.UpdaterHeaderPausedCompact(pct)
 	}
 	switch u.Phase {
-	case state.UpdatePhasePreparingBaseline:
+	case stateupd.UpdatePhasePreparingBaseline:
 		return m.UpdaterHeaderPhasePrepare()
-	case state.UpdatePhaseVerifyingPatch, state.UpdatePhaseVerifyingFull:
+	case stateupd.UpdatePhaseVerifyingPatch, stateupd.UpdatePhaseVerifyingFull:
 		return m.UpdaterHeaderPhaseVerify()
-	case state.UpdatePhaseApplyingPatch:
+	case stateupd.UpdatePhaseApplyingPatch:
 		return m.UpdaterHeaderPhaseApply()
-	case state.UpdatePhaseFallbackFull:
+	case stateupd.UpdatePhaseFallbackFull:
 		return m.UpdaterHeaderPhaseFallback()
 	}
 	return formatCompactTransferLine(pct, u.Downloaded, u.EffectiveTotalBytes(), u.SpeedBytesPerSec)
@@ -381,14 +381,14 @@ func formatCompactTransferLine(pct int, downloaded, total int64, speedBps float6
 	if total <= 0 {
 		return fmt.Sprintf("%d%%", pct)
 	}
-	dlStr := state.FormatByteSize(downloaded)
-	totStr := state.FormatByteSize(total)
+	dlStr := stateupd.FormatByteSize(downloaded)
+	totStr := stateupd.FormatByteSize(total)
 	pair := dlStr + "/" + totStr
 	// 同单位（如均为 MB）省略前一个单位，让紧凑浮层在极长数字与英文按钮同行时仍保持严格单行不折行。
 	if dlParts, totParts := strings.Split(dlStr, " "), strings.Split(totStr, " "); len(dlParts) == 2 && len(totParts) == 2 && dlParts[1] == totParts[1] {
 		pair = dlParts[0] + "/" + totStr
 	}
-	if speed := state.FormatByteSpeed(speedBps); speed != "" {
+	if speed := stateupd.FormatByteSpeed(speedBps); speed != "" {
 		return fmt.Sprintf("%d%% · %s · %s", pct, pair, speed)
 	}
 	return fmt.Sprintf("%d%% · %s", pct, pair)

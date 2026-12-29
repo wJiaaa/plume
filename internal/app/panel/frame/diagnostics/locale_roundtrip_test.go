@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	statediag "plume/internal/app/state/diagnostics"
+	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"

@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -36,14 +37,14 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 
 	view := &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "帮我规划任务", Done: true},
 			{
 				Id:   2,
 				Seq:  1,
 				Text: choicesMD,
 				Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-todo", Name: "todo_write", Done: true, Details: todoDet},
 				},
 			},
@@ -125,7 +126,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 	}
 
 	// 验证选择卡在后续用户消息携带结构化 OutcomeReply{CardID, OptionID} 后转为已选态：保留问题并展示选中答案，隐藏其余选项按钮与关闭按钮。
-	view.Messages = append(view.Messages, &state.ChatMessage{
+	view.Messages = append(view.Messages, &statetranscript.ChatMessage{
 		Id:           3,
 		Seq:          2,
 		Mine:         true,
@@ -172,11 +173,11 @@ func TestPlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	})
 	view := &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "规划改造", Done: true},
 			{
 				Id: 2, Seq: 1, Text: "历史已批准。", Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "sp-0", Name: "submit_plan", Done: true, Details: planDet},
 				},
 			},
@@ -241,7 +242,7 @@ func TestPlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 		t.Fatalf("点击计划步骤原地编辑失败: %v", err)
 	}
 	h.settle()
-	if tab, ok := h.findPanelTab(state.PanelPlan); h.app.panelCtrl.IsPanelOpen() || ok {
+	if tab, ok := h.findPanelTab(statewf.PanelPlan); h.app.panelCtrl.IsPanelOpen() || ok {
 		t.Fatalf("点击计划草案步骤原地编辑绝不应自动打开右侧计划面板：open=%v tab=%+v",
 			h.app.panelCtrl.IsPanelOpen(), tab)
 	}
@@ -259,11 +260,11 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	view := &state.SessionView{
 		Id:     sess.ID,
 		Cancel: func() {},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请先调研方案", Done: true},
 			{
 				Id: 2, Seq: 1, Text: "这是调研结论摘要。", Done: false,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-plan-1", Name: "submit_plan", Done: false},
 				},
 			},

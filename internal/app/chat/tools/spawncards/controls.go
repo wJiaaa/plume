@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
@@ -395,7 +396,7 @@ func buildFlowRow(r ui.Reader[theme.Palette], spec spawnFlowRowSpec) {
 }
 
 func resolveThinkingInfo(host Host, sessionID, modelID string) modelpicker.ModelThinkingInfo {
-	var models []modelpicker.Option
+	var models []kit.ModelPickerOption
 	if host.Models != nil {
 		models = host.Models()
 	}

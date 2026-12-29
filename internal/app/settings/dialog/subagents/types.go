@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/ui/atoms/display"
@@ -41,7 +41,7 @@ type ToolOption struct {
 type Catalog struct {
 	ActiveCWD       string
 	Projects        []ProjectOption
-	Models          []modelpicker.Option
+	Models          []kit.ModelPickerOption
 	DefaultModel    string
 	DefaultThinking string
 	Tools           []ToolOption

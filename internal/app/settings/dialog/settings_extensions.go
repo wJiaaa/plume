@@ -12,9 +12,9 @@ import (
 	memset "plume/internal/app/settings/dialog/memory"
 	pluginsview "plume/internal/app/settings/dialog/plugins"
 	searchset "plume/internal/app/settings/dialog/searchindex"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/table"
@@ -86,13 +86,13 @@ func (a *view) hasExtSettingsChildOverlay() bool {
 	return a.hasExtSettingsChildOverlayFor(a.app.Settings.WatchSection(), false)
 }
 
-func (a *view) hasExtSettingsChildOverlayFor(sec state.SettingsSectionID, blockingOnly bool) bool {
+func (a *view) hasExtSettingsChildOverlayFor(sec statenav.SettingsSectionID, blockingOnly bool) bool {
 	switch sec {
-	case state.SecDefaultModels:
+	case statenav.SecDefaultModels:
 		return a.defaultModelsState().HasChildOverlay()
-	case state.SecWebSearch:
+	case statenav.SecWebSearch:
 		return a.webSearchState().HasChildOverlay()
-	case state.SecMemory:
+	case statenav.SecMemory:
 		return a.memorySettingsState().HasChildOverlay()
 	default:
 		if a.hasNativeSettingsOverlay(sec, blockingOnly) {
@@ -113,9 +113,9 @@ func (a *view) hasExtSettingsChildOverlayFor(sec state.SettingsSectionID, blocki
 	}
 }
 
-func pluginIDForSettingsSection(sec state.SettingsSectionID) (string, bool) {
+func pluginIDForSettingsSection(sec statenav.SettingsSectionID) (string, bool) {
 	switch sec {
-	case state.SecPlugins:
+	case statenav.SecPlugins:
 		return "", true
 	default:
 		if pid, ok := strings.CutPrefix(string(sec), externalSettingsSectionPrefix); ok && pid != "" {
@@ -190,14 +190,14 @@ func (a *view) memorySettingsHost() memset.Host {
 	return h
 }
 
-func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID) {
+func (a *view) buildExtOrPluginSettingsSection(sec statenav.SettingsSectionID) {
 	c := ui.Current()
 	switch sec {
-	case state.SecWebSearch:
+	case statenav.SecWebSearch:
 		searchset.BuildWebSearchPage(a.webSearchState(), a.webSearchSettingsHost())
-	case state.SecMemory:
+	case statenav.SecMemory:
 		memset.BuildMemoryPage(a.memorySettingsState(), a.memorySettingsHost())
-	case state.SecPlugins:
+	case statenav.SecPlugins:
 		a.buildPluginsSettingsPage()
 	default:
 		if a.buildNativeSettingsSection(sec) {
@@ -229,7 +229,7 @@ func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID) {
 func (a *view) buildExtSettingsOverlays() {
 	type overlayKey struct {
 		open bool
-		sec  state.SettingsSectionID
+		sec  statenav.SettingsSectionID
 	}
 	keyMemo := ui.NewMemo(func() overlayKey {
 		return overlayKey{open: a.app.Settings.WatchOpen(), sec: a.app.Settings.WatchSection()}
@@ -239,13 +239,13 @@ func (a *view) buildExtSettingsOverlays() {
 			return
 		}
 		switch k.sec {
-		case state.SecGeneral:
+		case statenav.SecGeneral:
 			a.buildAlwaysAllowOverlays()
-		case state.SecDefaultModels:
+		case statenav.SecDefaultModels:
 			a.buildDefaultModelsSettingsOverlays()
-		case state.SecWebSearch:
+		case statenav.SecWebSearch:
 			searchset.BuildWebSearchOverlays(a.webSearchState(), a.webSearchSettingsHost())
-		case state.SecMemory:
+		case statenav.SecMemory:
 			memset.BuildMemoryOverlays(a.memorySettingsState(), a.memorySettingsHost())
 		}
 	})
@@ -256,12 +256,12 @@ func (a *view) pluginsState() *pluginsview.State {
 }
 
 func (a *view) openPluginSettings(pluginID string) {
-	kit.EnsureScroll(&a.app.Settings.SettingsScroll).ScrollTo(0, 0)
+	a.uiState().ScrollToTop()
 	id := strings.TrimSpace(pluginID)
 	if id != "" {
 		if _, found := a.findExternalSettingsNavEntry("", id); found {
 			a.deactivatePluginsSettings()
-			a.app.OpenSettings(state.SettingsSectionID(externalSettingsSectionPrefix + id))
+			a.app.OpenSettings(statenav.SettingsSectionID(externalSettingsSectionPrefix + id))
 			return
 		}
 	}
@@ -272,13 +272,13 @@ func (a *view) openPluginSettings(pluginID string) {
 		st.OpenDetail(id)
 	}
 	st.Notify()
-	a.app.OpenSettings(state.SecPlugins)
+	a.app.OpenSettings(statenav.SecPlugins)
 	a.app.Settings.BumpPluginDetailRev()
 }
 
 func (a *view) closePluginDetail() {
 	a.pluginsState().CloseDetail()
-	kit.EnsureScroll(&a.app.Settings.SettingsScroll).ScrollTo(0, 0)
+	a.uiState().ScrollToTop()
 	a.app.Settings.BumpPluginDetailRev()
 }
 
@@ -310,7 +310,7 @@ func (a *view) pluginsHost() pluginsview.Host {
 		CanRenderSettings: a.hasPluginSettings,
 		BuildSettingsBody: a.buildPluginSettingsBody,
 		OnOpenDetail: func(string) {
-			kit.EnsureScroll(&a.app.Settings.SettingsScroll).ScrollTo(0, 0)
+			a.uiState().ScrollToTop()
 			a.app.Settings.BumpPluginDetailRev()
 		},
 		OnCloseDetail: a.closePluginDetail,
@@ -318,7 +318,7 @@ func (a *view) pluginsHost() pluginsview.Host {
 			return a.app.Prefs.MarketAutoUpdateEnabled()
 		},
 		OnToggleMarketAutoUpdate: func(enabled bool) {
-			a.app.Prefs.SetMarketAutoUpdate(state.BoolPtr(enabled))
+			a.app.Prefs.SetMarketAutoUpdate(prefs.BoolPtr(enabled))
 			a.app.SavePreferences()
 			if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.MarketAutoUpdater != nil {
 				a.app.RT.Ext.MarketAutoUpdater.SetEnabled(enabled)
@@ -330,7 +330,7 @@ func (a *view) pluginsHost() pluginsview.Host {
 
 func (a *view) buildPluginsSettingsPage() {
 	st := a.pluginsState()
-	if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecPlugins && !a.app.AgentRuntime.SettingsPluginsActive {
+	if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == statenav.SecPlugins && !a.app.AgentRuntime.SettingsPluginsActive {
 		a.app.AgentRuntime.SettingsPluginsActive = true
 		st.ResetTransient()
 	}
@@ -395,7 +395,7 @@ func (a *view) buildPluginDrivenSettingsPage(pluginID string, title, intro, disa
 				Tone:  action.ToneOutline,
 				Size:  action.SizeSM,
 				OnClick: func() {
-					a.switchSettingsSection(state.SecPlugins)
+					a.switchSettingsSection(statenav.SecPlugins)
 				},
 			})
 		})

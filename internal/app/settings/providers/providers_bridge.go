@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
@@ -15,14 +16,7 @@ import (
 )
 
 func (a *view) ensureProviderStore() *providers.Store {
-	dataDir := a.app.DataDir
-	if dataDir == "" {
-		return nil
-	}
-	if a.app.ProviderStore == nil || a.app.ProviderStore.DataDir() != dataDir {
-		a.app.ProviderStore = providers.NewStore(dataDir)
-	}
-	return a.app.ProviderStore
+	return a.host.EnsureStore(a.app.DataDir)
 }
 
 func (a *view) pluginDisplayProviders() []llm.ProviderConfig {
@@ -76,20 +70,21 @@ func (a *view) clearProviderAPIKey(providerID string) {
 	if idx < 0 {
 		return
 	}
+	st := a.modelsState()
 	if store := a.ensureProviderStore(); store != nil {
 		if err := store.ClearProviderKey(providerID); err != nil {
-			a.app.Settings.SettingsModels.SaveError = err.Error()
-			a.app.Settings.SettingsModels.BumpPageRev()
+			st.SaveError = err.Error()
+			st.BumpPageRev()
 			return
 		}
 	}
 	a.app.Providers[idx].APIKey = ""
 	a.app.Providers[idx].HasKey = false
-	if a.app.Settings.SettingsModels.SelectedID == providerID {
-		a.app.Settings.SettingsModels.DraftAPIKey = ""
-		a.app.Settings.SettingsModels.ShowAPIKey = false
+	if st.SelectedID == providerID {
+		st.DraftAPIKey = ""
+		st.ShowAPIKey = false
 	}
-	a.app.Settings.SettingsModels.SaveError = ""
+	st.SaveError = ""
 	a.clearProviderTestResult(providerID)
 	a.rebuildModels()
 }
@@ -133,15 +128,17 @@ func (a *view) applyFetchedModels(providerID string, addIDs, removeIDs []string)
 	cand.Models = kept
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
-		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Settings.SettingsModels.BumpPageRev()
+		st := a.modelsState()
+		st.SaveError = err.Error()
+		st.BumpPageRev()
 		return
 	}
 	list := append([]llm.ProviderConfig(nil), a.app.Providers...)
 	list[idx] = clean
 	if err := a.persistProviders(list); err != nil {
-		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Settings.SettingsModels.BumpPageRev()
+		st := a.modelsState()
+		st.SaveError = err.Error()
+		st.BumpPageRev()
 		return
 	}
 	a.app.Providers = list
@@ -162,7 +159,7 @@ func (a *view) handleTurnProviderFailure(providerID string, err error) {
 	a.handleManagedTurnFailure(providerID, fail)
 }
 
-func (a *view) resolveComposerModelPricing(model state.ComposerModel) *llm.ModelPricing {
+func (a *view) resolveComposerModelPricing(model pane.ComposerModel) *llm.ModelPricing {
 	return resolveModelPricing(model.Id, a.allDisplayProviders())
 }
 
@@ -219,10 +216,10 @@ func resolveModelPricing(modelKey string, provs []llm.ProviderConfig) *llm.Model
 }
 
 func (a *view) selectSettingsProvider(id string) {
-	if a.app.Settings.SettingsModels.SelectedID == id {
+	st := a.modelsState()
+	if st.SelectedID == id {
 		return
 	}
-	st := &a.app.Settings.SettingsModels
 	st.SetSelectedID(id)
 	st.Renaming, st.SaveError, st.FetchError = false, "", ""
 	st.SelectingModels, st.SelectedModels = false, nil

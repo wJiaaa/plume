@@ -59,16 +59,7 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 					ClearGlobalBackground(a, h)
 					return nil
 				}
-				onNew := bg.OnNewChat
-				inChat := bg.InChat
-				a.Prefs.SetChatBackground(&state.ChatBackgroundPrefs{
-					File:      bg.File,
-					Fit:       string(background.NormalizeFit(bg.Fit)),
-					Strength:  background.NormalizeStrength(bg.Strength),
-					Effect:    string(background.NormalizeEffect(bg.Effect)),
-					OnNewChat: &onNew,
-					InChat:    &inChat,
-				})
+				a.Prefs.SetGlobalChatBackground(bg)
 				ClearBackdropCache(h)
 				a.SavePreferences()
 				a.Appearance.BumpBackdrop()

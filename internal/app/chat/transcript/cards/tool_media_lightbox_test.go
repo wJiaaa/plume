@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -34,7 +35,7 @@ func TestToolMediaInlineDataOnlyImageOpensLightbox(t *testing.T) {
 	a := &state.App{}
 	cp := pane.NewChatPane("popout:s1", pane.ModePopout)
 	cp.SessionID = "s1"
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	msgImages := []llm.Content{
 		{Type: "image", Name: "纯内联图", MediaType: "image/png", Data: b64},
 	}

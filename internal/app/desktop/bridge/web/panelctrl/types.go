@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
-	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 )
@@ -17,8 +16,8 @@ import (
 // 方法签名与 *panelframe.Controller 直接兼容，避免跨越业务域反向导入 internal/app/panel/*。
 type PanelController interface {
 	TabByID(tabID int) (statewf.PanelTabRef, bool)
-	MainTabIDsByKind(kind state.PanelTabKind) []int
-	VisibleTabIDsByKind(kind state.PanelTabKind) []int
+	MainTabIDsByKind(kind statewf.PanelTabKind) []int
+	VisibleTabIDsByKind(kind statewf.PanelTabKind) []int
 	HasPopoutTab(tabID int) bool
 	ActiveTab() (statewf.PanelTabRef, bool)
 	IsPanelOpen() bool
@@ -54,7 +53,7 @@ type Deps struct {
 	OpenBrowserTab    func(scope statewf.PanelOwnerKey, background bool) (statewf.PanelTabRef, bool)
 	FocusBrowserTab   func(tabID int) bool
 	PopoutPanelTab    func(tabID int)
-	OpenBackgroundTab func(kind state.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey)
+	OpenBackgroundTab func(kind statewf.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey)
 	OpenPreviewPanel  func(sessionID, snapshotID string)
 
 	OnInspectCaptured func(poolSID, tabID string, cap *deskweb.InspectCapture)

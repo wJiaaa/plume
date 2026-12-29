@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -39,7 +40,7 @@ func StartSessionStatusObserver(a *state.App, pluginRT *pluginruntime.Runtime) (
 	type statusObsKey struct {
 		sidebar, approvals, views, runningSum uint64
 		anyRunning                            bool
-		stage                                 state.StageNavSnapshot
+		stage                                 statenav.StageNavSnapshot
 	}
 	ui.Watch(func() statusObsKey {
 		if disposed.Load() {
@@ -108,7 +109,7 @@ func CollectSessionStatusSnaps(a *state.App) map[string]pluginruntime.LiveStatus
 		}
 	}
 	for sid, act := range a.SessionList.Activity {
-		if sid != "" && act == state.ActivityDone {
+		if sid != "" && act == statenav.ActivityDone {
 			st := out[sid]
 			st.Done = true
 			out[sid] = st

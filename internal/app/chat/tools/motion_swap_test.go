@@ -13,6 +13,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -125,11 +126,11 @@ func TestRunningReadoutOpensAndClosesSmoothly(t *testing.T) {
 func TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	input, _ := json.Marshal(map[string]any{"path": "motion.go"})
-	waiting := &state.ToolCallEntry{Id: "w1", Name: "read", Input: input}
-	started := &state.ToolCallEntry{Id: "s1", Name: "read", Input: input, StartedAt: time.Now()}
+	waiting := &statetranscript.ToolCallEntry{Id: "w1", Name: "read", Input: input}
+	started := &statetranscript.ToolCallEntry{Id: "s1", Name: "read", Input: input, StartedAt: time.Now()}
 	a := &state.App{}
 	sv := &state.SessionView{GroupExpanded: map[string]bool{"grp": true}}
-	members := []state.ToolGroupMember{{Call: waiting}, {Call: started}}
+	members := []statetranscript.ToolGroupMember{{Call: waiting}, {Call: started}}
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
@@ -206,13 +207,13 @@ func TestToolGroupStreamWriteLinesNoShellDarkBoxOrWidthJitter(t *testing.T) {
 
 	a := &state.App{}
 	view := &state.SessionView{}
-	tc := &state.ToolCallEntry{
+	tc := &statetranscript.ToolCallEntry{
 		Id:           "w1",
 		Name:         "write",
 		Pending:      true,
 		PartialInput: makePartial(99),
 	}
-	members := []state.ToolGroupMember{{Call: tc}}
+	members := []statetranscript.ToolGroupMember{{Call: tc}}
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -323,10 +324,10 @@ func TestSwapShrinkDoesNotMaskVisibleTail(t *testing.T) {
 func TestToolCapsuleDoneSwapNoDoubleTextOverlap(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	todoIn, _ := json.Marshal(map[string]any{"todos": []map[string]any{{"id": "1", "content": "核对", "status": "in_progress"}}})
-	tc := &state.ToolCallEntry{Id: "todo-1", Name: "todo_write", Input: todoIn, StartedAt: time.Now()}
+	tc := &statetranscript.ToolCallEntry{Id: "todo-1", Name: "todo_write", Input: todoIn, StartedAt: time.Now()}
 	a := &state.App{}
 	sv := &state.SessionView{}
-	members := []state.ToolGroupMember{{Call: tc}}
+	members := []statetranscript.ToolGroupMember{{Call: tc}}
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))

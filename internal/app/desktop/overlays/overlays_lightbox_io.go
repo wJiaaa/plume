@@ -16,7 +16,7 @@ import (
 
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/desktop/media"
-	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -28,11 +28,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) readLightboxImageBytes(img state.LightboxImage) ([]byte, error) {
+func (a *view) readLightboxImageBytes(img stateoverlay.LightboxImage) ([]byte, error) {
 	return media.ReadLightboxImageBytes(a.app, img)
 }
 
-func (a *view) resolveLightboxSource(cur state.LightboxImage) (ui.ImageSource, bool) {
+func (a *view) resolveLightboxSource(cur stateoverlay.LightboxImage) (ui.ImageSource, bool) {
 	return media.ResolveLightboxSource(a.app, cur)
 }
 
@@ -55,7 +55,7 @@ func (a *view) writeImageToClipboard(raw []byte) error {
 	return mygo.Clipboard.WriteImage(raw)
 }
 
-func (a *view) saveLightboxImageWithBytes(cur state.LightboxImage, raw []byte) {
+func (a *view) saveLightboxImageWithBytes(cur stateoverlay.LightboxImage, raw []byte) {
 	if a.app.Host.SaveFileDialog == nil {
 		return
 	}
@@ -76,7 +76,7 @@ func (a *view) saveLightboxImageWithBytes(cur state.LightboxImage, raw []byte) {
 	}()
 }
 
-func (a *view) copyLightboxImage(cur state.LightboxImage, m locales.Messages) bool {
+func (a *view) copyLightboxImage(cur stateoverlay.LightboxImage, m locales.Messages) bool {
 	raw, err := a.readLightboxImageBytes(cur)
 	if err != nil {
 		a.app.PushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
@@ -94,7 +94,7 @@ func (a *view) copyLightboxImage(cur state.LightboxImage, m locales.Messages) bo
 	return true
 }
 
-func (a *view) openLightboxAnnotate(cur state.LightboxImage, m locales.Messages, openAnnotate func(string, bool, string)) {
+func (a *view) openLightboxAnnotate(cur stateoverlay.LightboxImage, m locales.Messages, openAnnotate func(string, bool, string)) {
 	src := cur.Path
 	if src == "" && cur.Data != "" {
 		src = "data:image/png;base64," + cur.Data
@@ -125,7 +125,7 @@ func canNativeSharePlatform() bool {
 	return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 }
 
-func (a *view) resolveLightboxSharePath(cur state.LightboxImage) (string, error) {
+func (a *view) resolveLightboxSharePath(cur stateoverlay.LightboxImage) (string, error) {
 	if p := strings.TrimSpace(cur.Path); p != "" {
 		candidate := p
 		if cur.Root != "" {
@@ -165,7 +165,7 @@ func (a *view) resolveLightboxSharePath(cur state.LightboxImage) (string, error)
 	return dst, nil
 }
 
-func (a *view) shareLightboxImage(cur state.LightboxImage, anchor ui.Element, m locales.Messages) {
+func (a *view) shareLightboxImage(cur stateoverlay.LightboxImage, anchor ui.Element, m locales.Messages) {
 	sharePath, err := a.resolveLightboxSharePath(cur)
 	if err != nil {
 		a.app.PushToast(ui.Toast{Title: m.LightboxShareFailedToast(err.Error()), Type: "error"})
@@ -187,7 +187,7 @@ func (a *view) shareLightboxImage(cur state.LightboxImage, anchor ui.Element, m 
 	}
 }
 
-func (a *view) saveLightboxImage(cur state.LightboxImage, m locales.Messages) {
+func (a *view) saveLightboxImage(cur stateoverlay.LightboxImage, m locales.Messages) {
 	if a.app.Host.SaveFileDialog == nil {
 		return
 	}
@@ -203,7 +203,7 @@ func (a *view) openSingleMarkdownImageLightbox(root, path, title string) {
 	if strings.TrimSpace(path) == "" {
 		return
 	}
-	a.app.OpenImageLightboxFor(WindowOverlayPaneID(a.app), []state.LightboxImage{{Title: title, Path: path, Root: root}}, 0)
+	a.app.OpenImageLightboxFor(WindowOverlayPaneID(a.app), []stateoverlay.LightboxImage{{Title: title, Path: path, Root: root}}, 0)
 }
 
 func (a *view) openContentImagesLightbox(imgs []llm.Content, index int) {
@@ -218,7 +218,7 @@ func (a *view) openContentImagesLightboxFor(paneID string, imgs []llm.Content, i
 	if loc := ui.Untrack(ui.Current().Locale); loc != "" {
 		fallback = locales.In(loc).ChatImageAttachmentFallback()
 	}
-	lbImages := make([]state.LightboxImage, 0, len(imgs))
+	lbImages := make([]stateoverlay.LightboxImage, 0, len(imgs))
 	for _, img := range imgs {
 		p, d, title := strings.TrimSpace(img.Path), strings.TrimSpace(img.Data), strings.TrimSpace(img.Name)
 		if title == "" {
@@ -228,7 +228,7 @@ func (a *view) openContentImagesLightboxFor(paneID string, imgs []llm.Content, i
 				title = fallback
 			}
 		}
-		lbImages = append(lbImages, state.LightboxImage{Title: title, Path: p, Data: d, FromBubble: true})
+		lbImages = append(lbImages, stateoverlay.LightboxImage{Title: title, Path: p, Data: d, FromBubble: true})
 	}
 	a.app.OpenImageLightboxFor(paneID, lbImages, index)
 }
@@ -425,7 +425,7 @@ func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeMotionAttr s.At
 	buildNavBtn("lightbox-next", s.Right(20), icons.Chevron, locales.LightboxNext, 1)
 }
 
-func (ctrl *lightboxModalCtrl) imageAt(i int) state.LightboxImage {
+func (ctrl *lightboxModalCtrl) imageAt(i int) stateoverlay.LightboxImage {
 	if lb := ctrl.curLB(); lb != nil && len(lb.Images) > 0 {
 		if i >= 0 && i < len(lb.Images) {
 			return lb.Images[i]

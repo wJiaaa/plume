@@ -34,11 +34,11 @@ type ModelThinkingInfo struct {
 
 // ThinkingResolveRequest 封装统一思考档位解析输入，覆盖显式指定与多级继承回退链。
 type ThinkingResolveRequest struct {
-	Models           []Option // 候选模型目录快照
-	ModelID          string   // 显式指定模型 ID；非空时严格匹配且不静默回退
-	FallbackModelIDs []string // ModelID 为空时的继承回退链（如会话自身 → 项目覆写 → 全局默认 → 活动模型）
-	FallbackEfforts  []string // 默认思考强度优先级链（如项目覆写 → 全局默认）
-	Locale           string   // 目标界面语言标识（用于生成本地化 Label/Detail；空串使用默认语言）
+	Models           []kit.ModelPickerOption // 候选模型目录快照
+	ModelID          string                  // 显式指定模型 ID；非空时严格匹配且不静默回退
+	FallbackModelIDs []string                // ModelID 为空时的继承回退链（如会话自身 → 项目覆写 → 全局默认 → 活动模型）
+	FallbackEfforts  []string                // 默认思考强度优先级链（如项目覆写 → 全局默认）
+	Locale           string                  // 目标界面语言标识（用于生成本地化 Label/Detail；空串使用默认语言）
 }
 
 // NormalizeThinkingEffort 规范化思考强度字符串；空串与 "default" 统一归为空串。
@@ -51,10 +51,10 @@ func NormalizeThinkingEffort(raw string) string {
 }
 
 // FindOption 按规范 ID 优先、原始 ModelID 其次的顺序查找候选模型。
-func FindOption(models []Option, id string) (Option, bool) {
+func FindOption(models []kit.ModelPickerOption, id string) (kit.ModelPickerOption, bool) {
 	target := strings.TrimSpace(id)
 	if target == "" {
-		return Option{}, false
+		return kit.ModelPickerOption{}, false
 	}
 	for _, m := range models {
 		if strings.TrimSpace(m.ID) == target {
@@ -66,15 +66,15 @@ func FindOption(models []Option, id string) (Option, bool) {
 			return m, true
 		}
 	}
-	return Option{}, false
+	return kit.ModelPickerOption{}, false
 }
 
 // FilterOptions 剔除空 ID 项，并在 noEngines 为 true 时排除外部执行引擎模型。
-func FilterOptions(models []Option, noEngines bool) []Option {
+func FilterOptions(models []kit.ModelPickerOption, noEngines bool) []kit.ModelPickerOption {
 	if len(models) == 0 {
 		return nil
 	}
-	out := make([]Option, 0, len(models))
+	out := make([]kit.ModelPickerOption, 0, len(models))
 	for _, m := range models {
 		if strings.TrimSpace(m.ID) == "" {
 			continue
@@ -213,7 +213,7 @@ func firstNormalizedEffort(efforts []string) string {
 	return ""
 }
 
-func resolveTargetOption(models []Option, explicitID string, fallbacks []string) (Option, bool) {
+func resolveTargetOption(models []kit.ModelPickerOption, explicitID string, fallbacks []string) (kit.ModelPickerOption, bool) {
 	if id := strings.TrimSpace(explicitID); id != "" {
 		return FindOption(models, id)
 	}
@@ -222,5 +222,5 @@ func resolveTargetOption(models []Option, explicitID string, fallbacks []string)
 			return m, true
 		}
 	}
-	return Option{}, false
+	return kit.ModelPickerOption{}, false
 }

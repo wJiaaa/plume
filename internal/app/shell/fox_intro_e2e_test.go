@@ -36,8 +36,8 @@ import (
 	deskonboarding "plume/internal/app/desktop/onboarding"
 	introhost "plume/internal/app/desktop/onboarding/foxintro"
 	appearancehost "plume/internal/app/shell/hosts/appearance"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
@@ -192,7 +192,7 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 	defer os.RemoveAll(tmpDir)
 
 	isDark := mode == "full-dark"
-	prefs := state.DefaultPreferences()
+	prefs := stateprefs.DefaultPreferences()
 	if isDark {
 		prefs.Theme = string(mygo.ThemeDark)
 	} else {
@@ -2090,7 +2090,7 @@ func TestFoxIntroRealPlumeBinaryAcceptance(t *testing.T) {
 	time.Sleep(1 * time.Second)
 	stopProc(cmdK, true)
 
-	reloadedKill, err := state.LoadPreferences(killDir)
+	reloadedKill, err := stateprefs.LoadPreferences(killDir)
 	if err != nil || !reloadedKill.FoxIntroCompleted || !reloadedKill.OnboardingCompleted {
 		t.Fatalf("1.3 强退后磁盘偏好必须已落盘完成标记: err=%v prefs=%+v", err, reloadedKill)
 	}
@@ -2130,7 +2130,7 @@ func TestFoxIntroRealPlumeBinaryAcceptance(t *testing.T) {
 		if _, statErr := os.Stat(diagSkip); !os.IsNotExist(statErr) {
 			t.Fatalf("1.4 %s 不应播放开场", envPair)
 		}
-		pr, _ := state.LoadPreferences(skipDir)
+		pr, _ := stateprefs.LoadPreferences(skipDir)
 		if pr.FoxIntroCompleted {
 			t.Fatalf("1.4 %s 不应改写未播标记", envPair)
 		}

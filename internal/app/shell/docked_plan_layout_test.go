@@ -24,7 +24,10 @@ import (
 
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/workflow"
@@ -81,12 +84,12 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 		{"r1-sa-6", "general", "虚拟长列表滚动帧率与内存驻留压测"},
 		{"r1-sa-7", "explore", "前端安全策略与外部链接白名单校验"},
 	}
-	r1ToolCalls := make([]*state.ToolCallEntry, 0, len(r1Tasks))
+	r1ToolCalls := make([]*statetranscript.ToolCallEntry, 0, len(r1Tasks))
 	for i, tc := range r1Tasks {
 		callID := "call-" + tc.id
 		childSess := "child-" + tc.id
 		inRaw, _ := json.Marshal(map[string]any{"agent": tc.agent, "description": tc.title})
-		r1ToolCalls = append(r1ToolCalls, &state.ToolCallEntry{
+		r1ToolCalls = append(r1ToolCalls, &statetranscript.ToolCallEntry{
 			Id: callID, Name: "task", Input: inRaw, Summary: tc.title, Done: true, Status: "done",
 		})
 		_ = ledger.UpsertMemory(delivery.TaskRecord{
@@ -134,12 +137,12 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 
 	view := &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Done: true, Text: "第一轮：请并发派出 7 只子智能体全面审计前端工程。"},
 			{
 				Id: 2, Seq: 1, Done: true, ModelID: "claude-sonnet",
 				Text:      "正在并发派发 7 只子智能体分别检查路由、分包、类型、暗色对比度、国际化、虚拟列表与安全策略。",
-				ToolCalls: append(r1ToolCalls, &state.ToolCallEntry{Id: "tc-todo-r1", Name: "todo_write", Done: true, Status: "done", Details: r1TodoRaw}),
+				ToolCalls: append(r1ToolCalls, &statetranscript.ToolCallEntry{Id: "tc-todo-r1", Name: "todo_write", Done: true, Status: "done", Details: r1TodoRaw}),
 			},
 			{
 				Id: 3, Seq: 2, Done: true, ModelID: "claude-sonnet",
@@ -149,7 +152,7 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 			{
 				Id: 5, Seq: 4, Done: true, ModelID: "claude-sonnet",
 				Text: "已派发 2 只子智能体复核单栏收紧与底部停靠留白，并更新第 2 轮执行计划。",
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: r2Call1, Name: "task", Input: inR2A, Summary: "复核极简宽屏单栏 760px 布局对齐精度", Done: true, Status: "done"},
 					{Id: r2Call2, Name: "task", Input: inR2B, Summary: "复核底部停靠计划卡默认收起与零压盖留白", Done: true, Status: "done"},
 					{Id: "tc-todo-r2", Name: "todo_write", Done: true, Status: "done", Details: r2TodoRaw},
@@ -295,7 +298,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
 	h.applyUntil("活跃子智能体由 0 → 1 时自动展开右侧子 Agent 面板", func() bool {
-		_, ok := h.findPanelTab(state.PanelSubagents)
+		_, ok := h.findPanelTab(statewf.PanelSubagents)
 		return h.app.panelCtrl.IsPanelOpen() && ok
 	})
 	h.tester.Advance(160 * time.Millisecond)
@@ -375,7 +378,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 		t.Fatalf("点击子智能体原生摘要单行失败：%v（texts=%q）", err, h.tester.Texts())
 	}
 	h.applyUntil("点击摘要卡「查看子智能体」直达纯契约子智能体右侧面板", func() bool {
-		_, ok := h.findPanelTab(state.PanelSubagents)
+		_, ok := h.findPanelTab(statewf.PanelSubagents)
 		return h.app.panelCtrl.IsPanelOpen() && ok
 	})
 	_ = fmt.Sprint(sess.ID)
@@ -417,7 +420,7 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			}
 			h.app.SetSidebarOpen(true)
 			h.app.Prefs.SetSidebarWidth(220)
-			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+			h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 			h.app.Prefs.SetReduceMotion("on")
 			h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 			appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, tc.theme)

@@ -42,7 +42,7 @@ func (b *Bridge) ToggleSubagentPanel() {
 	if b == nil || b.deps.App == nil || fc == nil || b.deps.SubagentTabs == nil {
 		return
 	}
-	toggleKind := func(kind state.PanelTabKind) {
+	toggleKind := func(kind statewf.PanelTabKind) {
 		if b.deps.FrameHost != nil {
 			panelframe.TogglePanelKindShortcut(b.deps.FrameHost, kind)
 		}
@@ -57,7 +57,7 @@ func (b *Bridge) HandlePanelShortcuts(_ string) bool {
 	}
 	ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyU, b.ToggleSubagentPanel)
 	ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyS, func() {
-		kind := state.PanelSideChat
+		kind := statewf.PanelSideChat
 		activeSID := ""
 		if b.deps.App != nil {
 			activeSID = strings.TrimSpace(b.deps.App.ActiveSessionID())
@@ -137,12 +137,12 @@ func (b *Bridge) OpenSideChatTab(req SideChatOpenTabRequest) (int, bool) {
 	if b == nil || fc == nil {
 		return 0, false
 	}
-	kindStr := string(state.PanelSideChat)
+	kindStr := string(statewf.PanelSideChat)
 	parentSID := b.resolveSideChatParentSID(fc, req.ParentSessionID)
 	sideSID := strings.TrimSpace(req.SideSessionID)
 	key := b.resolveSideChatOpenKey(fc, req, parentSID, kindStr, sideSID)
 	ref, ok := fc.Open(panelframe.OpenRequest{
-		Kind:      state.PanelSideChat,
+		Kind:      statewf.PanelSideChat,
 		Scope:     statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: parentSID},
 		Key:       key,
 		Multiple:  true,

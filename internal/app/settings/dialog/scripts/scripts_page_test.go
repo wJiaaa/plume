@@ -11,7 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	statediag "plume/internal/app/state/diagnostics"
+	statediag "plume/internal/app/state/interaction/diagnostics"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -40,11 +40,11 @@ func TestScriptsSettingsImportDedupeInvalidRedBannerAndResetConfirm(t *testing.T
 		t.Fatalf("初始化全局脚本失败：%v", err)
 	}
 
-	st := &statediag.ScriptsSettingsState{}
+	st := &ScriptsSettingsState{}
 	host := Host{
 		Store:   store,
 		Reduced: true,
-		Projects: []statediag.ProjectChoice{
+		Projects: []ProjectChoice{
 			{ID: "p1", Name: "Plume App", RootPath: projRoot},
 		},
 	}
@@ -61,7 +61,7 @@ func TestScriptsSettingsImportDedupeInvalidRedBannerAndResetConfirm(t *testing.T
 	// 1. 初始在全局默认作用域；切换至项目作用域「Plume App」，初始应显示继承提示条。
 	tester.Frame()
 	st.SelectProject("p1")
-	Notify(st)
+	st.Notify()
 	tester.Frame()
 	if _, ok := tester.Find("当前继承全局默认脚本；编辑或添加后将为该项目保存独立配置。"); !ok {
 		t.Fatalf("未覆写项目应展示继承说明条，texts=%v", tester.Texts())
@@ -141,7 +141,7 @@ func TestScriptsSettingsImportDedupeInvalidRedBannerAndResetConfirm(t *testing.T
 
 func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 	store := corescripts.NewStore(t.TempDir())
-	st := &statediag.ScriptsSettingsState{}
+	st := &ScriptsSettingsState{}
 	host := Host{Store: store, Reduced: true}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -191,7 +191,7 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 
 	// 2. 打开 480px 新建脚本弹窗 -> 名称输入框经 FocusBind 聚焦 -> 按 Esc 先将焦点退出输入框而不关窗 -> 填写并保存。
 	st.Editor.OpenCreate()
-	Notify(st)
+	st.Notify()
 	tester.Frame()
 	if !isNameFocused() {
 		t.Fatal("打开新建弹窗后名称输入框应经 FocusBind 自动聚焦")
@@ -208,7 +208,7 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 	st.Editor.Icon = corescripts.IconLint
 	st.Editor.RunOnWorktreeCreate = true
 	st.Editor.WaitForSetup = true
-	Notify(st)
+	st.Notify()
 	tester.Frame()
 	if err := tester.Click("保存"); err != nil {
 		t.Fatalf("点击保存脚本失败：%v", err)
@@ -227,13 +227,13 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 
 	// 3. 验证 BlockEscape 拆分：输入框聚焦时点击暗幕直接关闭，Saving=true 时点击暗幕仍被阻止。
 	st.Editor.OpenCreate()
-	Notify(st)
+	st.Notify()
 	tester.Frame()
 	if !st.Editor.Open || !isNameFocused() {
 		t.Fatal("再次打开新建脚本弹窗后名称输入框应聚焦")
 	}
 	st.Editor.Saving = true
-	Notify(st)
+	st.Notify()
 	tester.Frame()
 	backdropPt := ui.Point{X: 8, Y: 8}
 	tester.Press(backdropPt, 0)
@@ -244,7 +244,7 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 		t.Fatal("Saving=true 时点击暗幕不应关闭脚本编辑弹窗")
 	}
 	st.Editor.Saving = false
-	Notify(st)
+	st.Notify()
 	tester.Frame()
 	tester.Press(backdropPt, 0)
 	tester.Frame()
@@ -258,11 +258,11 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 
 func TestScriptsScopeSelectMenuSectionSwitchAndResetOverlays(t *testing.T) {
 	store := corescripts.NewStore(t.TempDir())
-	st := &statediag.ScriptsSettingsState{}
+	st := &ScriptsSettingsState{}
 	host := Host{
 		Store:   store,
 		Reduced: true,
-		Projects: []statediag.ProjectChoice{
+		Projects: []ProjectChoice{
 			{ID: "p1", Name: "Plume App", RootPath: t.TempDir()},
 		},
 	}
@@ -305,7 +305,7 @@ func TestScriptsScopeSelectMenuSectionSwitchAndResetOverlays(t *testing.T) {
 	}
 	tester.Frame()
 	st.ResetOverlays()
-	Notify(st)
+	st.Notify()
 	tester.Frame()
 	if st.ScopeMenuOpen || st.HasChildOverlay() {
 		t.Fatalf("ResetOverlays 后作用域下拉应关闭：open=%v overlay=%v", st.ScopeMenuOpen, st.HasChildOverlay())
@@ -320,7 +320,7 @@ func TestScriptsScopeSelectMenuSectionSwitchAndResetOverlays(t *testing.T) {
 		t.Fatalf("点击项目作用域 Plume App 失败：%v", err)
 	}
 	tester.Frame()
-	if st.Scope != statediag.ScopeProject || st.SelectedProjectID != "p1" || st.ScopeMenuOpen {
+	if st.Scope != ScopeProject || st.SelectedProjectID != "p1" || st.ScopeMenuOpen {
 		t.Fatalf("切换项目作用域后状态异常：scope=%v proj=%q open=%v", st.Scope, st.SelectedProjectID, st.ScopeMenuOpen)
 	}
 	assertNoReactiveIssues(t, tester)
@@ -328,7 +328,7 @@ func TestScriptsScopeSelectMenuSectionSwitchAndResetOverlays(t *testing.T) {
 
 func TestScriptsEditorTwoStepEscapeClosesCleanly(t *testing.T) {
 	store := corescripts.NewStore(t.TempDir())
-	st := &statediag.ScriptsSettingsState{}
+	st := &ScriptsSettingsState{}
 	host := Host{Store: store, Reduced: true}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 
@@ -341,7 +341,7 @@ func TestScriptsEditorTwoStepEscapeClosesCleanly(t *testing.T) {
 
 	st.Editor.OpenCreate()
 	st.Editor.FocusField = "name"
-	Notify(st)
+	st.Notify()
 	tester.Frame()
 	if !st.Editor.Open {
 		t.Fatal("脚本编辑弹窗应已打开")

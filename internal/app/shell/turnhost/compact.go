@@ -12,6 +12,8 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -84,7 +86,7 @@ func emitCompactToast(d ManualCompactDeps, t ui.Toast) {
 	}
 }
 
-func latestReplySeqAndFinishedAt(msgs []*state.ChatMessage) (int, time.Time) {
+func latestReplySeqAndFinishedAt(msgs []*statetranscript.ChatMessage) (int, time.Time) {
 	afterSeq := -1
 	var lastReqAt time.Time
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -106,7 +108,7 @@ func ExecuteCompactForSession(
 	h *Host,
 	sessionID string,
 	note string,
-	buildCompact func(sid string, mdl state.ComposerModel) CompactFn,
+	buildCompact func(sid string, mdl pane.ComposerModel) CompactFn,
 	clearDraft func(),
 	pushToast func(ui.Toast),
 ) {
@@ -380,7 +382,7 @@ func isTurnSessionVisible(a *state.App, sid string) bool {
 	return a.SessionWindows != nil && a.SessionWindows[sid] != nil
 }
 
-func notifyStreamDelta(a *state.App, sid string, view *state.SessionView, cur *state.ChatMessage, force bool, now time.Time, lastNotify *time.Time) {
+func notifyStreamDelta(a *state.App, sid string, view *state.SessionView, cur *statetranscript.ChatMessage, force bool, now time.Time, lastNotify *time.Time) {
 	should := force
 	if !should && cur != nil && cur.Stream == nil && isTurnSessionVisible(a, sid) {
 		should = lastNotify.IsZero() || now.Sub(*lastNotify) >= streamFallbackNotifyInterval
@@ -395,7 +397,7 @@ func notifyStreamDelta(a *state.App, sid string, view *state.SessionView, cur *s
 	}
 }
 
-func notifyToolDelta(a *state.App, sid string, view *state.SessionView, tc *state.ToolCallEntry, pathJustFound bool, now time.Time, lastNotify *time.Time) {
+func notifyToolDelta(a *state.App, sid string, view *state.SessionView, tc *statetranscript.ToolCallEntry, pathJustFound bool, now time.Time, lastNotify *time.Time) {
 	if tc == nil || !isTurnSessionVisible(a, sid) {
 		return
 	}

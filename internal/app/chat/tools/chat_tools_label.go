@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/i18n"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
@@ -29,11 +29,11 @@ func SetToolLineEvaluator(fn ToolLineEvaluator) {
 	toolLineEval.Store(&fn)
 }
 
-func FormatToolCallLabel(tc *state.ToolCallEntry, running bool, cwd string) ToolCallLabel {
+func FormatToolCallLabel(tc *statetranscript.ToolCallEntry, running bool, cwd string) ToolCallLabel {
 	return FormatToolCallLabelFor(locales.In(i18n.Locale()), tc, running, cwd)
 }
 
-func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running bool, cwd string) ToolCallLabel {
+func FormatToolCallLabelFor(m locales.Messages, tc *statetranscript.ToolCallEntry, running bool, cwd string) ToolCallLabel {
 	args := tc.EnsureParsedArgs()
 
 	switch canonicalBuiltinToolName(tc.Name) {
@@ -242,7 +242,7 @@ func sanitizeToolLineInline(raw string, maxRunes int) string {
 
 // awaitingApprovalLabel 是等用户批准时的工具行：动作照跑完时的说法写，前面加「等你批准：」。这时工具还没开始跑，
 // 不能写「正在…」。
-func awaitingApprovalLabel(m locales.Messages, tc *state.ToolCallEntry, cwd string) ToolCallLabel {
+func awaitingApprovalLabel(m locales.Messages, tc *statetranscript.ToolCallEntry, cwd string) ToolCallLabel {
 	lbl := FormatToolCallLabelFor(m, tc, false, cwd)
 	lbl.Verb = m.ToolAwaitingApproval(lbl.Verb)
 	return lbl
@@ -268,7 +268,7 @@ var fixedToolDisplayNames = map[string]string{
 	"guardian_review": "自动审批审查",
 }
 
-func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCallEntry, thoughts int, thoughtFirst bool) string {
+func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*statetranscript.ToolCallEntry, thoughts int, thoughtFirst bool) string {
 	type bucket struct {
 		kind   string
 		seen   map[string]bool
@@ -410,13 +410,13 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 }
 
 // describeRunningCalls 对齐旧 Plume RunningIndicator 的工具进行态短语。
-func DescribeRunningCalls(active []*state.ToolCallEntry, cwd string) string {
+func DescribeRunningCalls(active []*statetranscript.ToolCallEntry, cwd string) string {
 	return DescribeRunningCallsFor(locales.In(i18n.Locale()), active, cwd)
 }
 
 // describeRunningCallsFor 对齐旧 Plume call-words.ts 的 describeRunning：
 // 单个运行中调用直接说它自己；多个并行调用按固定种类顺序按次计数，避免先结束哪一个时前后半句换位。
-func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, cwd string) string {
+func DescribeRunningCallsFor(m locales.Messages, active []*statetranscript.ToolCallEntry, cwd string) string {
 	if len(active) == 0 {
 		return ""
 	}

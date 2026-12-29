@@ -9,7 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -35,7 +36,7 @@ func (a *view) buildGrowingReply(key string, readLive, readFollow func() bool, b
 		Body:       body,
 	})
 }
-func firstVisibleTranscriptRound(items []state.TranscriptItem, firstVis int) int {
+func firstVisibleTranscriptRound(items []statetranscript.TranscriptItem, firstVis int) int {
 	for i := max(0, firstVis); i < len(items); i++ {
 		if items[i].RoundIdx >= 0 {
 			return items[i].RoundIdx
@@ -48,7 +49,7 @@ func firstVisibleTranscriptRound(items []state.TranscriptItem, firstVis int) int
 	}
 	return -1
 }
-func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []state.TranscriptItem, readReleaseGen ...func() uint64) {
+func applyTranscriptWindowPendingScroll(vp *statetranscript.TranscriptViewport, items []statetranscript.TranscriptItem, readReleaseGen ...func() uint64) {
 	if vp == nil {
 		return
 	}
@@ -61,7 +62,7 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 	if targetID := vp.PendingJumpMsgID; targetID != 0 {
 		vp.PendingJumpMsgID, vp.PendingScrollToEnd = 0, false
 		for idx, it := range items {
-			if it.Kind == state.ItemUser && it.Msg != nil && it.Msg.Id == targetID {
+			if it.Kind == statetranscript.ItemUser && it.Msg != nil && it.Msg.Id == targetID {
 				vp.PendingAnchorKey, vp.Returning = "", false
 				jumpTo(idx)
 				vp.TriggerJumpFlash(targetID)
@@ -107,8 +108,8 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 	}
 }
 func syncTranscriptWindowTrim(
-	vp *state.TranscriptViewport,
-	items []state.TranscriptItem,
+	vp *statetranscript.TranscriptViewport,
+	items []statetranscript.TranscriptItem,
 	startRound, endRound, totalRounds int,
 	roundWeights []int,
 	viewH, distanceToBottom float32,
@@ -192,7 +193,7 @@ func transcriptBottomPadding(floating bool, effective, measured, viewport float3
 	return float32(math.Round(float64(inset)))
 }
 
-func watchTranscriptDockGrowth(height ui.Reader[float32], list *ui.ListElement[state.TranscriptItem, string], scroll *ui.ScrollState, blocked func() bool) {
+func watchTranscriptDockGrowth(height ui.Reader[float32], list *ui.ListElement[statetranscript.TranscriptItem, string], scroll *ui.ScrollState, blocked func() bool) {
 	first := true
 	ui.Watch(height.Get, func(next, prev float32) {
 		if first {
@@ -420,8 +421,8 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 // 动效收敛、主动回底或发新消息时立即停钟，严格维持稳态 0fps。
 func bindTranscriptHoldGuard(
 	c *ui.Context,
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	readRed func() bool,
 	bumpWindow func(),
 	stopHoldTimer func(),
@@ -438,7 +439,7 @@ func bindTranscriptHoldGuard(
 	holdLoop.Stop()
 	vp.OnHold = func() {
 		now := c.Now()
-		dur := state.TranscriptHoldAnimDuration
+		dur := statetranscript.TranscriptHoldAnimDuration
 		if ui.Untrack(readRed) {
 			dur = 48 * time.Millisecond
 		}
@@ -459,8 +460,8 @@ func bindTranscriptHoldGuard(
 
 // releaseTranscriptFollow 在用户主动滚离、拖拽滑块或向上划选触发滚动时，统一解除跟底、停掉回底滑行并冻结回合锚定。
 func releaseTranscriptFollow(
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	followReleasedSig *ui.Signal[bool],
 	followReleaseGen *uint64,
 	clearResizeLock, bumpWindow func(),
@@ -510,7 +511,7 @@ type jumpFlashTracker struct {
 	consumedGen uint64
 }
 
-func newJumpFlashTracker(vp *state.TranscriptViewport) *jumpFlashTracker {
+func newJumpFlashTracker(vp *statetranscript.TranscriptViewport) *jumpFlashTracker {
 	initEv := jumpFlashEvent{}
 	if vp != nil {
 		initEv = jumpFlashEvent{msgID: vp.JumpFlashMsgID, gen: vp.JumpFlashGen}

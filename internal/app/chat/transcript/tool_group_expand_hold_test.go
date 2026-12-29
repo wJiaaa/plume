@@ -20,25 +20,26 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func setupToolExpandHoldPane(t *testing.T, id string, historyRounds int, withThinking bool, viewH float32) (*state.App, *state.SessionView, *pane.ChatPane, *state.TranscriptViewport, *ui.Tester) {
+func setupToolExpandHoldPane(t *testing.T, id string, historyRounds int, withThinking bool, viewH float32) (*state.App, *state.SessionView, *pane.ChatPane, *statetranscript.TranscriptViewport, *ui.Tester) {
 	t.Helper()
 	now := time.Date(2026, 12, 15, 21, 0, 0, 0, time.Local)
-	msgs := make([]*state.ChatMessage, 0, historyRounds*2+5)
+	msgs := make([]*statetranscript.ChatMessage, 0, historyRounds*2+5)
 	seq := 0
 	for r := range historyRounds {
 		at := now.Add(-time.Duration(historyRounds-r+2) * time.Minute)
 		msgs = append(msgs,
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{
 				Id: seq + 1, Seq: seq, Mine: true, Done: true, CreatedAt: at,
 				Text: fmt.Sprintf("历史问题第 %02d 轮：请整理一下前端组件库与桌面端原生渲染方案的架构演进。", r+1),
 			},
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{
 				Id: seq + 2, Seq: seq + 1, Mine: false, Done: true, ModelID: "claude-sonnet",
 				CreatedAt: at.Add(2 * time.Second), StartedAt: at.Add(time.Second), FinishedAt: at.Add(5 * time.Second),
 				Text: fmt.Sprintf("第 %02d 轮答复：原生 GPU 渲染框架结合虚拟列表能够显著降低大文本会话的排版开销，同时保持 60fps 滚动顺滑度。", r+1),
@@ -53,14 +54,14 @@ func setupToolExpandHoldPane(t *testing.T, id string, historyRounds int, withThi
 	}
 
 	msgs = append(msgs,
-		&state.ChatMessage{
+		&statetranscript.ChatMessage{
 			Id: seq + 1, Seq: seq, Mine: true, Done: true, CreatedAt: now.Add(-30 * time.Second),
 			Text: "总结下这篇文章的核心内容",
 		},
-		&state.ChatMessage{
+		&statetranscript.ChatMessage{
 			Id: seq + 2, Seq: seq + 1, Mine: false, Done: true, ModelID: "claude-sonnet",
 			CreatedAt: now.Add(-25 * time.Second), StartedAt: now.Add(-26 * time.Second), FinishedAt: now.Add(-20 * time.Second),
-			ToolCalls: []*state.ToolCallEntry{
+			ToolCalls: []*statetranscript.ToolCallEntry{
 				{
 					Id: "tc-nav-1", Name: "browser_open", Status: "done", Done: true,
 					Summary: "打开文章页面",
@@ -75,7 +76,7 @@ func setupToolExpandHoldPane(t *testing.T, id string, historyRounds int, withThi
 				},
 			},
 		},
-		&state.ChatMessage{
+		&statetranscript.ChatMessage{
 			Id: seq + 3, Seq: seq + 2, Mine: false, Done: true, ModelID: "claude-sonnet",
 			CreatedAt: now.Add(-15 * time.Second), StartedAt: now.Add(-18 * time.Second), FinishedAt: now.Add(-10 * time.Second),
 			Thinking:           thinking,
@@ -127,7 +128,7 @@ func findButtonContaining(t *testing.T, tt *ui.Tester, needle string) ui.Rect {
 	return ui.Rect{}
 }
 
-func assertButtonPinnedDuringFrames(t *testing.T, tt *ui.Tester, vp *state.TranscriptViewport, phase, needle string, wantY float32, frames int, tol float32) ui.Rect {
+func assertButtonPinnedDuringFrames(t *testing.T, tt *ui.Tester, vp *statetranscript.TranscriptViewport, phase, needle string, wantY float32, frames int, tol float32) ui.Rect {
 	t.Helper()
 	var maxDrift float32
 	var worstFrame int
@@ -232,7 +233,7 @@ func TestToolGroupExpandAtBottomNeverJumpsUpAcrossRepeatedClicks(t *testing.T) {
 
 	// 场景 7：发新消息后仍应自然滚到最底部恢复贴底跟随。
 	now := time.Now()
-	sv.Messages = append(sv.Messages, &state.ChatMessage{
+	sv.Messages = append(sv.Messages, &statetranscript.ChatMessage{
 		Id: 999, Seq: 999, Mine: true, Done: true, CreatedAt: now,
 		Text: "展开后继续追问的新消息",
 	})
@@ -291,25 +292,25 @@ func TestToolGroupExpandCrossingViewportBottomAndThinkingHold(t *testing.T) {
 
 func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 	now := time.Date(2026, 12, 21, 9, 20, 0, 0, time.Local)
-	msgs := make([]*state.ChatMessage, 0, 20)
+	msgs := make([]*statetranscript.ChatMessage, 0, 20)
 	seq := 0
 	for r := range 6 {
 		at := now.Add(-time.Duration(10-r) * time.Minute)
 		msgs = append(msgs,
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{
 				Id: seq + 1, Seq: seq, Mine: true, Done: true, CreatedAt: at,
 				Text: fmt.Sprintf("问题 %d：请检查当前仓库插件能力与环境。", r+1),
 			},
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{
 				Id: seq + 2, Seq: seq + 1, Mine: false, Done: true, CreatedAt: at.Add(2 * time.Second),
 				Text: fmt.Sprintf("答复 %d：已核对模块结构和运行时环境，一切正常。", r+1),
 			},
 		)
 		seq += 2
 	}
-	calls := make([]*state.ToolCallEntry, 0, 8)
+	calls := make([]*statetranscript.ToolCallEntry, 0, 8)
 	for i := range 8 {
-		calls = append(calls, &state.ToolCallEntry{
+		calls = append(calls, &statetranscript.ToolCallEntry{
 			Id: fmt.Sprintf("tc-flicker-%d", i+1), Name: "bash", Status: "done", Done: true,
 			Summary: fmt.Sprintf("检查第 %d 项环境与插件脚本", i+1),
 			Input:   json.RawMessage(`{"command":"ls"}`),
@@ -318,11 +319,11 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 	}
 	longUserLines := strings.Repeat("这是一条超过十四行用于验证长气泡展开收起不会多垫空白的测试文本。\n", 20)
 	msgs = append(msgs,
-		&state.ChatMessage{Id: seq + 1, Seq: seq, Mine: true, Done: true, CreatedAt: now.Add(-50 * time.Second), Text: longUserLines},
-		&state.ChatMessage{Id: seq + 2, Seq: seq + 1, Mine: false, Done: true, CreatedAt: now.Add(-45 * time.Second), ToolCalls: calls},
-		&state.ChatMessage{Id: seq + 3, Seq: seq + 2, Mine: false, Done: true, CreatedAt: now.Add(-30 * time.Second), Text: "对，原生 Go 轨道已就绪。"},
-		&state.ChatMessage{Id: seq + 4, Seq: seq + 3, Mine: true, Done: true, CreatedAt: now.Add(-15 * time.Second), Text: "没事，算了，不跑了"},
-		&state.ChatMessage{Id: seq + 5, Seq: seq + 4, Mine: false, Done: true, CreatedAt: now.Add(-10 * time.Second), Text: "好的，那就不跑了，以后随时喊我再查。"},
+		&statetranscript.ChatMessage{Id: seq + 1, Seq: seq, Mine: true, Done: true, CreatedAt: now.Add(-50 * time.Second), Text: longUserLines},
+		&statetranscript.ChatMessage{Id: seq + 2, Seq: seq + 1, Mine: false, Done: true, CreatedAt: now.Add(-45 * time.Second), ToolCalls: calls},
+		&statetranscript.ChatMessage{Id: seq + 3, Seq: seq + 2, Mine: false, Done: true, CreatedAt: now.Add(-30 * time.Second), Text: "对，原生 Go 轨道已就绪。"},
+		&statetranscript.ChatMessage{Id: seq + 4, Seq: seq + 3, Mine: true, Done: true, CreatedAt: now.Add(-15 * time.Second), Text: "没事，算了，不跑了"},
+		&statetranscript.ChatMessage{Id: seq + 5, Seq: seq + 4, Mine: false, Done: true, CreatedAt: now.Add(-10 * time.Second), Text: "好的，那就不跑了，以后随时喊我再查。"},
 	)
 
 	sv := &state.SessionView{Id: "sess-back-latest-no-flicker", Messages: msgs}
@@ -420,8 +421,8 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 	}
 
 	// 5. 发送新消息激活 TurnAnchor 短回复留白，静置后在空白内上滑 200px：严禁闪现按钮。
-	newUser := &state.ChatMessage{Id: 901, Seq: 901, Mine: true, Done: true, CreatedAt: now, Text: "测试置顶留白"}
-	newReply := &state.ChatMessage{Id: 902, Seq: 902, Mine: false, Done: true, CreatedAt: now.Add(time.Second), Text: "收到。"}
+	newUser := &statetranscript.ChatMessage{Id: 901, Seq: 901, Mine: true, Done: true, CreatedAt: now, Text: "测试置顶留白"}
+	newReply := &statetranscript.ChatMessage{Id: 902, Seq: 902, Mine: false, Done: true, CreatedAt: now.Add(time.Second), Text: "收到。"}
 	sv.Messages = append(sv.Messages, newUser)
 	a.AnchorTranscriptToSentMessageForSession(sv, newUser.Id)
 	a.ViewSignal(sv.Id, sv).BumpMessages()

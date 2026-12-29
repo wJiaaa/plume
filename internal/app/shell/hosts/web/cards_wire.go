@@ -77,7 +77,7 @@ func (b *Bridge) OpenNativeWebPreviewPanel(sessionID, snapshotID string) {
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), b.deps.App.ActiveSessionID())
 	ref, ok := fc.Open(panelframe.OpenRequest{
-		Kind:      state.PanelWebPreview,
+		Kind:      statewf.PanelWebPreview,
 		Scope:     statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
 		OpenPanel: true,
 	})
@@ -163,7 +163,7 @@ func (b *Bridge) BuildWebPreviewCardHost(req stateplugins.ToolCardReq) webcards.
 			if ctrl == nil {
 				return panelctrl.ErrServiceClosed
 			}
-			return ctrl.PreviewMoveToPanel(b.lifeCtx(), sessionID, string(state.PanelWebPreview), snapshotID)
+			return ctrl.PreviewMoveToPanel(b.lifeCtx(), sessionID, string(statewf.PanelWebPreview), snapshotID)
 		},
 		FocusPanel: func(sessionID, snapshotID string) error {
 			b.OpenNativeWebPreviewPanel(sessionID, snapshotID)

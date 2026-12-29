@@ -9,8 +9,8 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -75,7 +75,7 @@ func (c *Controller) BuildChatTitleControl() {
 }
 
 // BuildChatTitleControlForPane 为指定会话与窗格画顶行项目面包屑、对话标题与「更多」会话菜单（单屏、双分屏与独立窗共用）。
-func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.ChatPane) {
+func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *pane.ChatPane) {
 	a := c.App
 	ctx := ui.Current()
 	r := theme.Reader()
@@ -264,7 +264,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 func (c *Controller) buildChatProjectBreadcrumb(
 	r ui.Reader[theme.Palette],
 	readMsgs func() locales.Messages,
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	keyPrefix string,
 	proj *project.Project,
 	canPickProj bool,

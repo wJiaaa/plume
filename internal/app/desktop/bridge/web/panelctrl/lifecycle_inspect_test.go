@@ -31,7 +31,7 @@ func TestAdoptDraftMigratesBrowserPoolWithoutStealingFocus(t *testing.T) {
 	pctrl := newFakePanelController()
 	pctrl.addTab(statewf.PanelTabRef{
 		ID:    11,
-		Kind:  string(state.PanelBrowser),
+		Kind:  string(statewf.PanelBrowser),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: ""},
 	}, false)
 
@@ -249,7 +249,7 @@ func TestOpenVerificationTabUsesAuthoritativeLeaseAndSurface(t *testing.T) {
 	pctrl.open = true
 	pctrl.addTab(statewf.PanelTabRef{
 		ID:    9,
-		Kind:  string(state.PanelBrowser),
+		Kind:  string(statewf.PanelBrowser),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "demo"},
 	}, false)
 	pctrl.activeTab = pctrl.tabs[9]
@@ -305,7 +305,7 @@ func TestDevToolsCrashRecoveryMetaDedupAndSettingsStoreOrphanCleanup(t *testing.
 	pctrl.open = true
 	pctrl.addTab(statewf.PanelTabRef{
 		ID:    7,
-		Kind:  string(state.PanelBrowser),
+		Kind:  string(statewf.PanelBrowser),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-1"},
 	}, false)
 	pctrl.activeTab = pctrl.tabs[7]

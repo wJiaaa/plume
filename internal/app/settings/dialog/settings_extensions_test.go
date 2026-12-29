@@ -15,6 +15,9 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	toolsext "plume/internal/core/agent/tools/ext"
 	coremarket "plume/internal/core/commands/market"
 	corememory "plume/internal/core/commands/memory"
@@ -45,7 +48,7 @@ func TestPluginsHostToggleMarketAutoUpdatePersistsAndSyncsUpdater(t *testing.T) 
 	upd := coremarket.NewAutoUpdater(coremarket.AutoUpdaterConfig{Enabled: true})
 	app := &state.App{
 		DataDir: dir,
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 		RT: &state.Runtime{
 			Ext: &state.ExtensionHub{
 				MarketAutoUpdater: upd,
@@ -77,7 +80,7 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 	imgTrue := true
 
 	app := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		RT: &state.Runtime{
 			Ext: &state.ExtensionHub{
 				ExtBundle: &toolsext.Bundle{
@@ -87,7 +90,7 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		},
 		Settings: state.SettingsUIState{
 			SettingsOpen:    true,
-			SettingsSection: state.SecDefaultModels,
+			SettingsSection: statenav.SecDefaultModels,
 		},
 		Providers: []llm.ProviderConfig{
 			{
@@ -104,7 +107,7 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 				},
 			},
 		},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "anthropic/claude-haiku-4-5", ModelID: "claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic", Window: "200K"},
 			{Id: "openai/gpt-5-mini", ModelID: "gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI", Window: "400K"},
 		},
@@ -207,7 +210,7 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 	genApp := newNarrowSettingsApp(t)
 	genApp.Providers = app.Providers
 	genApp.Models = app.Models
-	genTester, _ := renderSettingsAt(t, genApp, state.SecGeneral, 960, 800)
+	genTester, _ := renderSettingsAt(t, genApp, statenav.SecGeneral, 960, 800)
 	if genTester.HasText(m.SettingsTitleModel()) {
 		t.Fatalf("常规页不应再渲染「%s」", m.SettingsTitleModel())
 	}
@@ -247,7 +250,7 @@ func renderDialogCodexSettingsCard() {
 func TestPluginsDetailDrillDownBreadcrumbAndVisualSnapshots(t *testing.T) {
 	app := newNarrowSettingsApp(t)
 	app.Settings.SetOpen(true)
-	app.Settings.SetSection(state.SecPlugins)
+	app.Settings.SetSection(statenav.SecPlugins)
 
 	m := locales.In("zh-Hans")
 	dark := ui.NewSignal(true)
@@ -401,19 +404,19 @@ func renderFixedPluginSettingsBody(pluginID string) {
 func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 	cases := []struct {
 		name     string
-		sec      state.SettingsSectionID
+		sec      statenav.SettingsSectionID
 		pluginID string
 	}{
-		{name: "usage", sec: state.SecUsage, pluginID: "plume.usage"},
-		{name: "worktree", sec: state.SecWorktree, pluginID: "plume.worktree"},
-		{name: "browser", sec: state.SecBrowser, pluginID: "plume.browser"},
+		{name: "usage", sec: statenav.SecUsage, pluginID: "plume.usage"},
+		{name: "worktree", sec: statenav.SecWorktree, pluginID: "plume.worktree"},
+		{name: "browser", sec: statenav.SecBrowser, pluginID: "plume.browser"},
 	}
 
 	m := locales.In("zh-Hans")
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	renderSection := func(t *testing.T, slots *PluginSlotsHost, sec state.SettingsSectionID) (*view, *ui.Tester) {
+	renderSection := func(t *testing.T, slots *PluginSlotsHost, sec statenav.SettingsSectionID) (*view, *ui.Tester) {
 		t.Helper()
 		app := newNarrowSettingsApp(t)
 		app.Settings.SetOpen(true)
@@ -579,7 +582,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 	app := newNarrowSettingsApp(t)
 	app.Settings.SetOpen(true)
-	app.Settings.SetSection(state.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom"))
+	app.Settings.SetSection(statenav.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom"))
 
 	var toggledID string
 	var toggledEnabled bool
@@ -659,11 +662,11 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 
 func TestPluginNativeSettingsChildOverlayGuardBlocksSettingsClose(t *testing.T) {
 	cases := []struct {
-		sec     state.SettingsSectionID
+		sec     statenav.SettingsSectionID
 		wantPID string
 	}{
-		{sec: state.SecPlugins, wantPID: ""},
-		{sec: state.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom"), wantPID: "vendor.custom"},
+		{sec: statenav.SecPlugins, wantPID: ""},
+		{sec: statenav.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom"), wantPID: "vendor.custom"},
 	}
 	for _, tc := range cases {
 		activeOverlay := true

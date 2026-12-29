@@ -14,6 +14,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -61,7 +62,7 @@ func TestChatPaneComposerPersistsAcrossWelcomeToChatTransition(t *testing.T) {
 					a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "首条对话", CWD: "/tmp/proj"}})
 					a.Views[sid] = &state.SessionView{
 						Id: sid,
-						Messages: []*state.ChatMessage{
+						Messages: []*statetranscript.ChatMessage{
 							{Id: 1, Seq: 0, Mine: true, Text: raw, Done: true},
 							{Id: 2, Seq: 1, Mine: false, Text: "已收到首条消息。", Done: true},
 						},
@@ -208,7 +209,7 @@ func TestChatPaneComposerPersistsAcrossWelcomeToChatTransition(t *testing.T) {
 	assertSameInstance("welcome->loading")
 
 	a.Views["sess-loading"].Loading = false
-	a.Views["sess-loading"].Messages = []*state.ChatMessage{
+	a.Views["sess-loading"].Messages = []*statetranscript.ChatMessage{
 		{Id: 10, Seq: 0, Mine: true, Text: "加载完毕消息", Done: true},
 	}
 	a.ViewSignal("sess-loading", a.Views["sess-loading"]).BumpMessages()
@@ -233,7 +234,7 @@ func TestDualSplitChatPanesPersistComposersIndependently(t *testing.T) {
 	a.Views["split-left"] = &state.SessionView{Id: "split-left"}
 	a.Views["split-right"] = &state.SessionView{
 		Id: "split-right",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "右屏初始消息", Done: true},
 		},
 	}
@@ -282,7 +283,7 @@ func TestDualSplitChatPanesPersistComposersIndependently(t *testing.T) {
 	}
 
 	// 仅左屏从欢迎页过渡到对话态：两侧实例均不重建，且右屏草稿与位置零扰动。
-	a.Views["split-left"].Messages = []*state.ChatMessage{
+	a.Views["split-left"].Messages = []*statetranscript.ChatMessage{
 		{Id: 11, Seq: 0, Mine: true, Text: "左屏首条消息", Done: true},
 	}
 	leftComp.Input = "左侧独立草稿"
@@ -392,7 +393,7 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 		}
 
 		// mode 1 -> 2（对话态）：切换为舞台悬浮/消息流内联宿主（仍恰好 1 份）。
-		a.Views[sid].Messages = []*state.ChatMessage{
+		a.Views[sid].Messages = []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请执行命令", Done: true},
 		}
 		a.ViewSignal(sid, a.Views[sid]).BumpMessages()
@@ -430,7 +431,7 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 		a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "嵌入式子会话", CWD: "/tmp/proj", Owner: "plume.subagents"}})
 		a.Views[sid] = &state.SessionView{
 			Id: sid,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "子任务开始", Done: true},
 				{Id: 2, Seq: 1, Mine: false, Text: "等待确认操作。", Done: true},
 			},
@@ -567,7 +568,7 @@ func TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount(t *testing.T) {
 	a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "停靠同步", CWD: "/tmp/env-proj"}})
 	a.Views[sid] = &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "检查环境", Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: "已完成", Done: true},
 		},

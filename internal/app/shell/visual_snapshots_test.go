@@ -22,6 +22,9 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 )
 
@@ -205,7 +208,7 @@ func renderSnapshotFilesPanel(t *testing.T) *image.RGBA {
 	h.tester.Frame()
 	h.applyUntil("文件树根目录加载完成", func() bool {
 		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(state.PanelFiles) {
+		if !ok || tab.Kind != string(statewf.PanelFiles) {
 			return false
 		}
 		h.tester.Frame()
@@ -230,7 +233,7 @@ func renderSnapshotChatMarkdown(t *testing.T) *image.RGBA {
 	view := &state.SessionView{
 		Id:      s.ID,
 		ViewKey: s.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Mine: true, Seq: 0, Text: "帮我检查 main.go 渲染状态", CreatedAt: now.Add(-time.Minute)},
 			{Id: 2, Mine: false, Seq: 1, Done: true, Text: mdReply, CreatedAt: now},
 		},
@@ -258,8 +261,8 @@ func renderSnapshotSettingsArchived(t *testing.T) *image.RGBA {
 		{ID: "snap-arch-1", Title: "已归档会话一", ProjectID: proj.ID, CWD: dir, MessageCount: 6, Archived: true, UpdatedAt: now - 3600_000},
 		{ID: "snap-arch-2", Title: "已归档会话二", ProjectID: proj.ID, CWD: dir, MessageCount: 3, Archived: true, UpdatedAt: now - 7200_000},
 	})
-	h.app.OpenSettings(state.SecArchived)
-	h.app.Settings.ArchivedExpandedGroups = map[string]bool{proj.ID: true}
+	h.app.OpenSettings(statenav.SecArchived)
+	h.app.settings.storage.State().ArchivedExpandedGroups = map[string]bool{proj.ID: true}
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
 	h.settle()

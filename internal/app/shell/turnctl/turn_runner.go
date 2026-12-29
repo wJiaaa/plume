@@ -19,7 +19,10 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
@@ -42,7 +45,7 @@ type turnLaunchMeta struct {
 
 // StartTurn 拍齐主线程不可变快照并在 Runtime.Spawn 中启动单轮 Agent 执行，结果仅经 rt.Dispatch 回流主线程。
 // 返回 true 表示本轮已通过启动守卫并进入执行；返回 false 表示被前置守卫拒绝（如文件撤销锁定中）。
-func (t *Controller) StartTurn(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment) bool {
+func (t *Controller) StartTurn(view *state.SessionView, text string, images []llm.Content, isContinue bool, model pane.ComposerModel, fileRefs ...llm.FileAttachment) bool {
 	return t.startTurnCore(view, text, images, isContinue, model, delivery.TurnCause{By: delivery.CauseHuman}, nil, turnLaunchMeta{}, fileRefs...)
 }
 
@@ -60,7 +63,7 @@ func (t *Controller) startTurnCore(
 	text string,
 	images []llm.Content,
 	isContinue bool,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	cause delivery.TurnCause,
 	deliveryMeta *session.RecordDeliveryMeta,
 	launchMeta turnLaunchMeta,
@@ -75,7 +78,7 @@ func (t *Controller) startTurnWithID(
 	text string,
 	images []llm.Content,
 	isContinue bool,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	cause delivery.TurnCause,
 	deliveryMeta *session.RecordDeliveryMeta,
 	launchMeta turnLaunchMeta,
@@ -131,11 +134,11 @@ func (t *Controller) appendTurnMessagesOnUI(
 	text string,
 	images []llm.Content,
 	isContinue bool,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	deliveryMeta *session.RecordDeliveryMeta,
 	launchMeta turnLaunchMeta,
 	fileRefs []llm.FileAttachment,
-) (user, reply *state.ChatMessage, displayText string, wasFirstTurn bool) {
+) (user, reply *statetranscript.ChatMessage, displayText string, wasFirstTurn bool) {
 	a := t.App
 	now := time.Now()
 	wasFirstTurn = len(view.Messages) == 0 && !isContinue
@@ -194,7 +197,7 @@ func (t *Controller) armTurnCancelOnUI(view *state.SessionView) context.Context 
 	a.ViewSignal(view.Id, view).BumpRunning()
 	if view.Id != "" {
 		a.ClearPendingDoneNotify(view.Id)
-		sidebarsess.SetSessionActivity(a, view.Id, state.ActivityNone)
+		sidebarsess.SetSessionActivity(a, view.Id, statenav.ActivityNone)
 	}
 	return ctx
 }
@@ -212,7 +215,7 @@ func (t *Controller) captureNewSessionProjectOnUI(sessionID string) (newProjectI
 func (t *Controller) ensureTurnSessionAndWorktree(
 	ctx context.Context,
 	snap *turnLaunchSnapshot,
-	curReply *state.ChatMessage,
+	curReply *statetranscript.ChatMessage,
 ) (string, bool) {
 	store, turnAgent := snap.rt.Data.Store, snap.rt.Agent
 	sessionID := snap.sessionID
@@ -353,7 +356,7 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	snap.UpdateAndNotify(func() {
 		a := t.App
 		t.untrackLivePermission(sessionID, snap.livePerm)
-		state.CloseThinkingTimer(curReply)
+		statetranscript.CloseThinkingTimer(curReply)
 		if snap.user != nil && res.UserSeq >= 0 {
 			snap.user.Seq = res.UserSeq
 		}

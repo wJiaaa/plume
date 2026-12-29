@@ -11,16 +11,16 @@ import (
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/webp"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
 
 // ComposeOutgoingPayload 把用户文字、单条引用文本和待发附件整理成最终发给 agent 的文本与图片块。
-func ComposeOutgoingPayload(text, quote string, atts []state.PendingAttachment) (outText string, images []llm.Content) {
-	var quotes []state.DraftQuote
+func ComposeOutgoingPayload(text, quote string, atts []pane.PendingAttachment) (outText string, images []llm.Content) {
+	var quotes []pane.DraftQuote
 	if q := strings.TrimSpace(quote); q != "" {
-		quotes = []state.DraftQuote{{Text: q}}
+		quotes = []pane.DraftQuote{{Text: q}}
 	}
 	return ComposeOutgoingPayloadWithQuotes(text, quotes, atts)
 }

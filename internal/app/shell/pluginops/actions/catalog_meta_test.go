@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/shell/turnhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -148,7 +149,7 @@ func TestSetPluginToolsPinnedSyncsRuntimeExtHubAndUntrackedReads(t *testing.T) {
 
 	catBefore := ui.Untrack(func() uint64 { return app.PluginsSignals().WatchCatalog() })
 	hubBefore := ui.Untrack(func() uint64 { return app.PluginsSignals().WatchExtHub() })
-	genBefore := app.AgentRuntime.ExtHubCacheGen
+	genBefore := turnhost.ExtensionsHubCacheGen()
 
 	if err := h.SetPluginToolsPinned("com.acme.draw", true); err != nil {
 		t.Fatalf("SetPluginToolsPinned(true) failed: %v", err)
@@ -159,8 +160,8 @@ func TestSetPluginToolsPinnedSyncsRuntimeExtHubAndUntrackedReads(t *testing.T) {
 	if got := ui.Untrack(func() uint64 { return app.PluginsSignals().WatchCatalog() }); got <= catBefore {
 		t.Fatalf("SetPluginToolsPinned 应推进 CatalogRev：before=%d after=%d", catBefore, got)
 	}
-	if app.AgentRuntime.ExtHubCacheGen <= genBefore {
-		t.Fatalf("SetPluginToolsPinned 应失效扩展中心缓存：before=%d after=%d", genBefore, app.AgentRuntime.ExtHubCacheGen)
+	if got := turnhost.ExtensionsHubCacheGen(); got <= genBefore {
+		t.Fatalf("SetPluginToolsPinned 应失效扩展中心缓存：before=%d after=%d", genBefore, got)
 	}
 	if got := ui.Untrack(func() uint64 { return app.PluginsSignals().WatchExtHub() }); got <= hubBefore {
 		t.Fatalf("SetPluginToolsPinned 应同步推进 ExtHubRev：before=%d after=%d", hubBefore, got)
@@ -195,15 +196,15 @@ func TestSetPluginToolsPinnedSyncsRuntimeExtHubAndUntrackedReads(t *testing.T) {
 
 	// 取消常驻后同步清零运行时快照并再次刷新扩展中心缓存与信号。
 	hubBeforeOff := ui.Untrack(func() uint64 { return app.PluginsSignals().WatchExtHub() })
-	genBeforeOff := app.AgentRuntime.ExtHubCacheGen
+	genBeforeOff := turnhost.ExtensionsHubCacheGen()
 	if err := h.SetPluginToolsPinned("com.acme.draw", false); err != nil {
 		t.Fatalf("SetPluginToolsPinned(false) failed: %v", err)
 	}
 	if rt.Config().IsPluginToolsPinned("com.acme.draw") {
 		t.Fatal("SetPluginToolsPinned(false) 后 RuntimeConfig.IsPluginToolsPinned 应恢复为 false")
 	}
-	if app.AgentRuntime.ExtHubCacheGen <= genBeforeOff {
-		t.Fatalf("取消常驻后应再次递增 ExtHubCacheGen：before=%d after=%d", genBeforeOff, app.AgentRuntime.ExtHubCacheGen)
+	if got := turnhost.ExtensionsHubCacheGen(); got <= genBeforeOff {
+		t.Fatalf("取消常驻后应再次递增 ExtensionsHubCacheGen：before=%d after=%d", genBeforeOff, got)
 	}
 	if got := ui.Untrack(func() uint64 { return app.PluginsSignals().WatchExtHub() }); got <= hubBeforeOff {
 		t.Fatalf("取消常驻后应再次推进 ExtHubRev：before=%d after=%d", hubBeforeOff, got)

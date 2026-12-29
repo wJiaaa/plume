@@ -14,7 +14,7 @@ import (
 	"plume/internal/app/chat/tools/spawncards"
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -55,8 +55,8 @@ func TestSpawnBarWithRealOfferCardAsyncInFlightAndRetry(t *testing.T) {
 	var pendingDone func(error)
 	var decisions []collabdata.SpawnOfferDecision
 
-	models := func() []modelpicker.Option {
-		return []modelpicker.Option{
+	models := func() []kit.ModelPickerOption {
+		return []kit.ModelPickerOption{
 			{
 				ID:               "openai/gpt-5",
 				ModelID:          "gpt-5",

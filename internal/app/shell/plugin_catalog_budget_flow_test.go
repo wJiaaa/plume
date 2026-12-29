@@ -19,8 +19,9 @@ import (
 
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -94,7 +95,7 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 	}
 
 	// 2. 打开设置 › 插件页，验证真实渲染包含内置分组标题与插件条目且零响应式缺陷。
-	h.app.OpenSettings(state.SecPlugins)
+	h.app.OpenSettings(statenav.SecPlugins)
 	h.app.PluginsSignals().BumpCatalog()
 	h.settle()
 	if !h.tester.HasText(m.SettingsPluginsSectionBuiltin()) {
@@ -275,9 +276,9 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", navRailPageID, startSnap.RailPages)
 	}
 
-	panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelSideChat)
+	panelframe.LaunchPanelKind(&h.app.panels.frame, statewf.PanelSideChat)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(state.PanelSideChat) {
+	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(statewf.PanelSideChat) {
 		t.Fatalf("LaunchPanelKind(PanelSideChat) 应打开右侧侧边聊天面板，实际=%+v (ok=%v)", tab, ok)
 	}
 
@@ -418,7 +419,7 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 	for i := 0; i < measureFrames; i++ {
 		// 覆盖三段真实交互面：对话流+侧栏+开始页滚动（0..79）、设置 › 插件页（80..119），并同帧压测预编译槽位 O(1) 查询。
 		if i == 80 {
-			h.app.OpenSettings(state.SecPlugins)
+			h.app.OpenSettings(statenav.SecPlugins)
 			h.app.PluginsSignals().BumpCatalog()
 			h.tester.Frame()
 		}

@@ -9,8 +9,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
@@ -23,7 +24,7 @@ func (a *view) openUpdateDialog() {
 	a.app.HostRuntime.Upd.HeaderPopoverOpen = false
 	a.app.HostRuntime.Upd.DialogOpen = true
 	kit.EnsureScroll(&a.app.HostRuntime.Upd.NotesScroll).ScrollTo(0, 0)
-	if a.app.HostRuntime.Upd.Status == state.UpdateIdle {
+	if a.app.HostRuntime.Upd.Status == stateupd.UpdateIdle {
 		a.checkForUpdates(false)
 	}
 	a.app.BumpUpd()
@@ -83,7 +84,7 @@ func (a *view) buildUpdateDialogContent() {
 		return s.Px(maxH)
 	}
 
-	statusMemo := ui.NewMemo(func() state.UpdateStatus {
+	statusMemo := ui.NewMemo(func() stateupd.UpdateStatus {
 		_ = a.app.UpdRev()
 		return a.app.HostRuntime.Upd.Status
 	})
@@ -125,10 +126,10 @@ func (a *view) buildUpdateDialogContent() {
 				ui.Show(func() bool {
 					_ = a.app.UpdRev()
 					u := a.app.HostRuntime.Upd
-					hasRelease := u.Status == state.UpdateAvailable ||
-						u.Status == state.UpdateDownloading ||
-						u.Status == state.UpdatePaused ||
-						u.Status == state.UpdateReady
+					hasRelease := u.Status == stateupd.UpdateAvailable ||
+						u.Status == stateupd.UpdateDownloading ||
+						u.Status == stateupd.UpdatePaused ||
+						u.Status == stateupd.UpdateReady
 					if !hasRelease {
 						return false
 					}
@@ -139,14 +140,14 @@ func (a *view) buildUpdateDialogContent() {
 
 				ui.Show(func() bool {
 					st := statusMemo.Get()
-					return st == state.UpdateDownloading || st == state.UpdatePaused
+					return st == stateupd.UpdateDownloading || st == stateupd.UpdatePaused
 				}, func() {
 					a.buildUpdateProgressBlock(r, msgsFn)
 				})
 
 				ui.Show(func() bool {
 					_ = a.app.UpdRev()
-					return a.app.HostRuntime.Upd.Status == state.UpdateError && strings.TrimSpace(a.app.HostRuntime.Upd.ErrText) != ""
+					return a.app.HostRuntime.Upd.Status == stateupd.UpdateError && strings.TrimSpace(a.app.HostRuntime.Upd.ErrText) != ""
 				}, func() {
 					primitive.Surface(primitive.SurfaceSpec{
 						Key:       "upd-dialog-error",
@@ -213,7 +214,7 @@ func (a *view) buildUpdateDialogContent() {
 
 func (a *view) buildUpdateDialogHeader(
 	curVer string,
-	statusMemo ui.Reader[state.UpdateStatus],
+	statusMemo ui.Reader[stateupd.UpdateStatus],
 	msgsFn func() locales.Messages,
 ) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -226,7 +227,7 @@ func (a *view) buildUpdateDialogHeader(
 			Value: func() string {
 				st := statusMemo.Get()
 				m := msgsFn()
-				if st == state.UpdateAvailable || st == state.UpdateDownloading || st == state.UpdatePaused || st == state.UpdateReady {
+				if st == stateupd.UpdateAvailable || st == stateupd.UpdateDownloading || st == stateupd.UpdatePaused || st == stateupd.UpdateReady {
 					return m.UpdaterDialogNewVersionTitle(a.targetVersion(curVer))
 				}
 				return m.UpdaterDialogTitle()
@@ -257,7 +258,7 @@ func (a *view) buildUpdateDialogHeader(
 func (a *view) buildUpdateChannelSwitcher(msgsFn func() locales.Messages) {
 	disabledFn := func() bool {
 		_ = a.app.UpdRev()
-		return a.app.HostRuntime.Upd.Status == state.UpdateDownloading || a.app.HostRuntime.Upd.Status == state.UpdatePaused
+		return a.app.HostRuntime.Upd.Status == stateupd.UpdateDownloading || a.app.HostRuntime.Upd.Status == stateupd.UpdatePaused
 	}
 	primitive.Surface(primitive.SurfaceSpec{
 		Key:     "upd-dialog-channel-switch",
@@ -268,10 +269,10 @@ func (a *view) buildUpdateChannelSwitcher(msgsFn func() locales.Messages) {
 		Gap:     2,
 		Padding: s.Padding(2),
 		Children: func() {
-			a.buildChannelPill("upd-dlg-ch-stable", state.UpdateChannelStable, func() string {
+			a.buildChannelPill("upd-dlg-ch-stable", prefs.UpdateChannelStable, func() string {
 				return msgsFn().UpdaterChannelStable()
 			}, disabledFn)
-			a.buildChannelPill("upd-dlg-ch-beta", state.UpdateChannelBeta, func() string {
+			a.buildChannelPill("upd-dlg-ch-beta", prefs.UpdateChannelBeta, func() string {
 				return msgsFn().UpdaterChannelBeta()
 			}, disabledFn)
 		},
@@ -361,10 +362,10 @@ func (a *view) buildUpdateSizeSummaryBar(msgsFn func() locales.Messages) {
 						Value: func() string {
 							_ = a.app.UpdRev()
 							u := a.app.HostRuntime.Upd
-							pct := state.FormatSavedPercent(u.SavedPercent)
+							pct := stateupd.FormatSavedPercent(u.SavedPercent)
 							return msgsFn().UpdaterDeltaSavings(
-								state.FormatByteSize(u.DeltaSize),
-								state.FormatByteSize(u.FullSize),
+								stateupd.FormatByteSize(u.DeltaSize),
+								stateupd.FormatByteSize(u.FullSize),
 								pct,
 							)
 						},
@@ -397,7 +398,7 @@ func (a *view) buildUpdateSizeSummaryBar(msgsFn func() locales.Messages) {
 							TabularNums: true,
 							Value: func() string {
 								_ = a.app.UpdRev()
-								return msgsFn().UpdaterFullSizeLabel(state.FormatByteSize(a.app.HostRuntime.Upd.FullSize))
+								return msgsFn().UpdaterFullSizeLabel(stateupd.FormatByteSize(a.app.HostRuntime.Upd.FullSize))
 							},
 						})
 					})
@@ -418,7 +419,7 @@ func (a *view) buildUpdateSizeSummaryBar(msgsFn func() locales.Messages) {
 						TabularNums: true,
 						Value: func() string {
 							_ = a.app.UpdRev()
-							return msgsFn().UpdaterFullSizeLabel(state.FormatByteSize(a.app.HostRuntime.Upd.FullSize))
+							return msgsFn().UpdaterFullSizeLabel(stateupd.FormatByteSize(a.app.HostRuntime.Upd.FullSize))
 						},
 					})
 				},
@@ -437,7 +438,7 @@ func (a *view) buildUpdateProgressBlock(r ui.Reader[theme.Palette], msgsFn func(
 			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
 				_ = a.app.UpdRev()
-				if a.app.HostRuntime.Upd.Status == state.UpdatePaused {
+				if a.app.HostRuntime.Upd.Status == stateupd.UpdatePaused {
 					return cur.Warning
 				}
 				return cur.Accent
@@ -459,29 +460,29 @@ func (a *view) buildUpdateProgressBlock(r ui.Reader[theme.Palette], msgsFn func(
 
 func (a *view) updateProgressMeta(m locales.Messages, pct int) string {
 	u := a.app.HostRuntime.Upd
-	if u.Status == state.UpdatePaused {
+	if u.Status == stateupd.UpdatePaused {
 		total := u.EffectiveTotalBytes()
 		if total > 0 {
-			return m.UpdaterProgressPausedBytes(pct, state.FormatByteSize(u.Downloaded), state.FormatByteSize(total))
+			return m.UpdaterProgressPausedBytes(pct, stateupd.FormatByteSize(u.Downloaded), stateupd.FormatByteSize(total))
 		}
 		return m.UpdaterProgressPaused(pct)
 	}
 	switch u.Phase {
-	case state.UpdatePhasePreparingBaseline:
+	case stateupd.UpdatePhasePreparingBaseline:
 		return m.UpdaterPhasePreparingBaseline()
-	case state.UpdatePhaseVerifyingPatch, state.UpdatePhaseVerifyingFull:
+	case stateupd.UpdatePhaseVerifyingPatch, stateupd.UpdatePhaseVerifyingFull:
 		return m.UpdaterPhaseVerifyingSignature()
-	case state.UpdatePhaseApplyingPatch:
+	case stateupd.UpdatePhaseApplyingPatch:
 		return m.UpdaterPhaseApplyingPatch()
-	case state.UpdatePhaseFallbackFull:
+	case stateupd.UpdatePhaseFallbackFull:
 		return m.UpdaterPhaseFallbackFull()
 	}
 
 	total := u.EffectiveTotalBytes()
 	if total > 0 {
-		dlStr := state.FormatByteSize(u.Downloaded)
-		totStr := state.FormatByteSize(total)
-		if speed := state.FormatByteSpeed(u.SpeedBytesPerSec); speed != "" {
+		dlStr := stateupd.FormatByteSize(u.Downloaded)
+		totStr := stateupd.FormatByteSize(total)
+		if speed := stateupd.FormatByteSpeed(u.SpeedBytesPerSec); speed != "" {
 			return m.UpdaterProgressDownloadingSpeed(pct, dlStr, totStr, speed)
 		}
 		return m.UpdaterProgressDownloadingBytes(pct, dlStr, totStr)
@@ -492,53 +493,53 @@ func (a *view) updateProgressMeta(m locales.Messages, pct int) string {
 func (a *view) updateDialogStatusLine(m locales.Messages, curVer string) string {
 	u := a.app.HostRuntime.Upd
 	switch u.Status {
-	case state.UpdateChecking:
+	case stateupd.UpdateChecking:
 		return m.SettingsAboutVersionBase(curVer) + " · " + m.SettingsAboutStatusChecking()
-	case state.UpdateUpToDate:
+	case stateupd.UpdateUpToDate:
 		return m.SettingsAboutVersionBase(curVer) + " · " + m.SettingsAboutStatusUpToDate()
-	case state.UpdateAvailable:
+	case stateupd.UpdateAvailable:
 		return m.UpdaterDialogCurrentToTarget(curVer, u.Version)
-	case state.UpdateDownloading:
+	case stateupd.UpdateDownloading:
 		if phaseTxt := phaseStatusText(m, u.Phase); phaseTxt != "" {
 			return phaseTxt
 		}
 		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
 		return m.SettingsAboutStatusDownloading(u.Version, pct)
-	case state.UpdatePaused:
+	case stateupd.UpdatePaused:
 		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
 		return m.UpdaterStatusPausedVersion(u.Version, pct)
-	case state.UpdateReady:
-		if u.Phase == state.UpdatePhaseInstalling {
+	case stateupd.UpdateReady:
+		if u.Phase == stateupd.UpdatePhaseInstalling {
 			return m.UpdaterPhaseInstalling()
 		}
 		if u.PreDownloaded {
 			return m.UpdaterStatusPreDownloadedReady(u.Version)
 		}
 		return m.SettingsAboutStatusReady(u.Version)
-	case state.UpdateUnsupported:
+	case stateupd.UpdateUnsupported:
 		return m.SettingsAboutStatusUnsupported()
-	case state.UpdateError:
+	case stateupd.UpdateError:
 		return m.SettingsAboutStatusError()
 	default:
 		return m.SettingsAboutVersionBase(curVer)
 	}
 }
 
-func phaseStatusText(m locales.Messages, phase state.UpdatePhase) string {
+func phaseStatusText(m locales.Messages, phase stateupd.UpdatePhase) string {
 	switch phase {
-	case state.UpdatePhasePreparingBaseline:
+	case stateupd.UpdatePhasePreparingBaseline:
 		return m.UpdaterPhasePreparingBaseline()
-	case state.UpdatePhaseDownloadingPatch:
+	case stateupd.UpdatePhaseDownloadingPatch:
 		return m.UpdaterPhaseDownloadingPatch()
-	case state.UpdatePhaseVerifyingPatch, state.UpdatePhaseVerifyingFull:
+	case stateupd.UpdatePhaseVerifyingPatch, stateupd.UpdatePhaseVerifyingFull:
 		return m.UpdaterPhaseVerifyingSignature()
-	case state.UpdatePhaseApplyingPatch:
+	case stateupd.UpdatePhaseApplyingPatch:
 		return m.UpdaterPhaseApplyingPatch()
-	case state.UpdatePhaseFallbackFull:
+	case stateupd.UpdatePhaseFallbackFull:
 		return m.UpdaterPhaseFallbackFull()
-	case state.UpdatePhaseDownloadingFull:
+	case stateupd.UpdatePhaseDownloadingFull:
 		return m.UpdaterPhaseDownloadingFull()
-	case state.UpdatePhaseInstalling:
+	case stateupd.UpdatePhaseInstalling:
 		return m.UpdaterPhaseInstalling()
 	default:
 		return ""
@@ -546,23 +547,23 @@ func phaseStatusText(m locales.Messages, phase state.UpdatePhase) string {
 }
 
 func (a *view) buildUpdateDialogButtons(
-	statusMemo ui.Reader[state.UpdateStatus],
+	statusMemo ui.Reader[stateupd.UpdateStatus],
 	msgsFn func() locales.Messages,
 	closeModal func(),
 ) {
-	ui.Show(func() bool { return statusMemo.Get() == state.UpdateAvailable }, func() {
+	ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateAvailable }, func() {
 		buildUpdateDlgBtn("upd-dlg-later", func() string { return msgsFn().UpdaterButtonLater() }, false, nil, closeModal)
 		buildUpdateDlgBtn("upd-dlg-install", func() string { return msgsFn().SettingsAboutButtonInstall() }, true, nil, a.installPendingUpdate)
 	})
-	ui.Show(func() bool { return statusMemo.Get() == state.UpdateDownloading }, func() {
+	ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateDownloading }, func() {
 		buildUpdateDlgBtn("upd-dlg-pause", func() string { return msgsFn().UpdaterButtonPause() }, false, nil, a.pausePendingUpdate)
 		buildUpdateDlgBtn("upd-dlg-cancel-dl", func() string { return msgsFn().CommonCancel() }, false, nil, a.cancelPendingUpdate)
 	})
-	ui.Show(func() bool { return statusMemo.Get() == state.UpdatePaused }, func() {
+	ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdatePaused }, func() {
 		buildUpdateDlgBtn("upd-dlg-cancel-paused", func() string { return msgsFn().CommonCancel() }, false, nil, a.cancelPendingUpdate)
 		buildUpdateDlgBtn("upd-dlg-resume", func() string { return msgsFn().UpdaterButtonResume() }, true, nil, a.resumePendingUpdate)
 	})
-	ui.Show(func() bool { return statusMemo.Get() == state.UpdateError }, func() {
+	ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateError }, func() {
 		buildUpdateDlgBtn("upd-dlg-close-err", func() string { return msgsFn().UpdaterButtonClose() }, false, nil, closeModal)
 		buildUpdateDlgBtn("upd-dlg-retry", func() string { return msgsFn().UpdaterButtonRetry() }, true, nil, func() {
 			if a.app.HostRuntime.Upd.Release != nil {
@@ -572,7 +573,7 @@ func (a *view) buildUpdateDialogButtons(
 			a.checkForUpdates(true)
 		})
 	})
-	ui.Show(func() bool { return statusMemo.Get() == state.UpdateReady }, func() {
+	ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateReady }, func() {
 		buildUpdateDlgBtn("upd-dlg-later-ready", func() string { return msgsFn().UpdaterButtonRestartLater() }, false, nil, closeModal)
 		buildUpdateDlgBtn("upd-dlg-relaunch", func() string {
 			_ = a.app.UpdRev()
@@ -582,12 +583,12 @@ func (a *view) buildUpdateDialogButtons(
 			return msgsFn().SettingsAboutButtonRelaunch()
 		}, true, func() bool {
 			_ = a.app.UpdRev()
-			return a.app.HostRuntime.Upd.Phase == state.UpdatePhaseInstalling
+			return a.app.HostRuntime.Upd.Phase == stateupd.UpdatePhaseInstalling
 		}, a.relaunchForUpdate)
 	})
 	ui.Show(func() bool {
 		switch statusMemo.Get() {
-		case state.UpdateAvailable, state.UpdateDownloading, state.UpdatePaused, state.UpdateError, state.UpdateReady:
+		case stateupd.UpdateAvailable, stateupd.UpdateDownloading, stateupd.UpdatePaused, stateupd.UpdateError, stateupd.UpdateReady:
 			return false
 		default:
 			return true
@@ -595,12 +596,12 @@ func (a *view) buildUpdateDialogButtons(
 	}, func() {
 		buildUpdateDlgBtn("upd-dlg-close", func() string { return msgsFn().UpdaterButtonClose() }, false, nil, closeModal)
 		buildUpdateDlgBtn("upd-dlg-check", func() string {
-			if statusMemo.Get() == state.UpdateChecking {
+			if statusMemo.Get() == stateupd.UpdateChecking {
 				return msgsFn().SettingsAboutButtonChecking()
 			}
 			return msgsFn().SettingsAboutButtonCheck()
 		}, true, func() bool {
-			return statusMemo.Get() == state.UpdateChecking
+			return statusMemo.Get() == stateupd.UpdateChecking
 		}, func() { a.checkForUpdates(true) })
 	})
 }

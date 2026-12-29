@@ -35,7 +35,7 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 	if !ref.Valid() {
 		return fmt.Errorf("git: invalid panel tab ref: id=%d kind=%q", ref.ID, ref.Kind)
 	}
-	if ref.Kind != string(state.PanelGit) {
+	if ref.Kind != string(statewf.PanelGit) {
 		return fmt.Errorf("git: unsupported panel kind %q", ref.Kind)
 	}
 	if version != 0 && version != statewf.PanelRestoreVersionV1 {

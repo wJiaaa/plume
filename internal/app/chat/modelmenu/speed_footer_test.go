@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -17,7 +18,7 @@ import (
 func TestModelMenuSpeedFooterAndSessionPersistence(t *testing.T) {
 	var savedChanges []session.ModelChange
 	a := &state.App{
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{
 				Id:               "openai/gpt-5.4",
 				ProviderID:       "openai",

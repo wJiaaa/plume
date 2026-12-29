@@ -8,8 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 )
 
@@ -44,9 +45,9 @@ func (a *view) toggleDebouncedOverlay(open *bool, closedAt *time.Time, onOpen fu
 	}
 }
 
-func resetShortcutDrag(sd *state.SidebarShortcutDragState) {
+func resetShortcutDrag(sd *statenav.SidebarShortcutDragState) {
 	dragY := sd.DragY
-	*sd = state.SidebarShortcutDragState{DragY: dragY}
+	*sd = statenav.SidebarShortcutDragState{DragY: dragY}
 }
 
 // openUnifiedNavCustomizer 打开统一「自定义侧栏导航」管理浮层，关闭浮层即自动保存，绝不进入挤走图标或闪现 × 的残余编辑态。
@@ -126,17 +127,17 @@ func (a *view) toggleListMore() {
 
 func (a *view) openTopNavContextMenu(slotEl ui.Element, itemID, itemTitle string) {
 	b := slotEl.Bounds()
-	a.openNavContextMenuAt(state.SidebarNavSlotTopBar, ui.Point{X: b.X, Y: b.Y + b.H + 4}, itemID, itemTitle)
+	a.openNavContextMenuAt(prefs.SidebarNavSlotTopBar, ui.Point{X: b.X, Y: b.Y + b.H + 4}, itemID, itemTitle)
 }
 
 func (a *view) openShortcutContextMenuAt(pt ui.Point, itemID, itemTitle string) {
-	a.openNavContextMenuAt(state.SidebarNavSlotShortcutList, pt, itemID, itemTitle)
+	a.openNavContextMenuAt(prefs.SidebarNavSlotShortcutList, pt, itemID, itemTitle)
 }
 
 func (a *view) openNavContextMenuAt(slot string, pt ui.Point, itemID, itemTitle string) {
 	a.app.DismissSidebarHoverCard()
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.SessionList.Shortcuts.ContextMenu = &state.SidebarShortcutMenuState{ItemID: itemID, ItemTitle: itemTitle, Slot: slot, Point: pt}
+	a.app.SessionList.Shortcuts.ContextMenu = &statenav.SidebarShortcutMenuState{ItemID: itemID, ItemTitle: itemTitle, Slot: slot, Point: pt}
 	a.app.SidebarSignals().BumpShortcuts()
 }
 
@@ -179,7 +180,7 @@ type navGestureSpec struct {
 func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeSuppressed func() bool) {
 	c := ui.Current()
 	st := &a.app.SessionList.Shortcuts
-	dragPtr := func() *state.SidebarShortcutDragState {
+	dragPtr := func() *statenav.SidebarShortcutDragState {
 		if spec.Horizontal {
 			return &st.TopNavDrag
 		}
@@ -321,7 +322,7 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 				}
 				sd := dragPtr()
 				dragY := sidebarsess.EnsureDragY(&sd.DragY, ev.Window.Y)
-				*sd = state.SidebarShortcutDragState{
+				*sd = statenav.SidebarShortcutDragState{
 					Active: true, ItemID: spec.ItemID, Title: spec.Title, From: idx, To: idx,
 					StartX: ev.Window.X, StartY: ev.Window.Y, PointerX: ev.Window.X, PointerY: ev.Window.Y, IDs: ids, DragY: dragY,
 				}
@@ -340,7 +341,7 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 				if spec.Horizontal {
 					axisDelta = dx
 				}
-				if !sd.Started && float32(math.Abs(float64(axisDelta))) >= state.SidebarDragThreshold {
+				if !sd.Started && float32(math.Abs(float64(axisDelta))) >= statenav.SidebarDragThreshold {
 					sd.Started = true
 					dragY.Set(ev.Window.Y)
 					clearLongPressState()
@@ -349,10 +350,11 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 				if sd.Started {
 					dragY.Set(ev.Window.Y)
 					var to int
+					rs := a.host.ViewState()
 					if spec.Horizontal {
-						to = computeHorizontalDropFromEls(sd.IDs, st.TopNavEls, st.TopNavRects, sd.From, sd.PointerX)
+						to = computeHorizontalDropFromEls(sd.IDs, rs.topNavEls, rs.topNavRects, sd.From, sd.PointerX)
 					} else {
-						to = sidebarsess.ComputeDropTargetFromEls(sd.IDs, st.ItemEls, st.ItemRects, "", sd.From, sd.PointerY)
+						to = sidebarsess.ComputeDropTargetFromEls(sd.IDs, rs.itemEls, rs.itemRects, "", sd.From, sd.PointerY)
 					}
 					if spec.ClampDropTo != nil {
 						to = spec.ClampDropTo(sd.IDs, to)
@@ -364,7 +366,7 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 				}
 				return
 			}
-			if math.Hypot(float64(dx), float64(dy)) >= float64(state.SidebarDragThreshold) {
+			if math.Hypot(float64(dx), float64(dy)) >= float64(statenav.SidebarDragThreshold) {
 				clearLongPressState()
 			}
 

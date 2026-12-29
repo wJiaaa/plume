@@ -10,7 +10,9 @@ import (
 
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
@@ -46,14 +48,14 @@ func TestProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.Models = []state.ComposerModel{
+	h.app.Models = []pane.ComposerModel{
 		{Id: "p/global-model", ProviderID: "p", ModelID: "global-model", Name: "Global"},
 		{Id: "p/proj-model", ProviderID: "p", ModelID: "proj-model", Name: "Proj"},
 	}
 	h.app.Prefs.SetModel("p/global-model")
 	h.app.Prefs.SetThinkingEffort("low")
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
-	h.app.Prefs.SetPersonalization(&state.PersonalizationPrefs{
+	h.app.Prefs.SetPersonalization(&prefs.PersonalizationPrefs{
 		CustomInstructions: "Global rule",
 		Tone:               "friendly",
 	})
@@ -66,7 +68,7 @@ func TestProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 
 	// 1. 首次刷新项目配置：应触发 refused + loosened 两条 warning Toast，且重复刷新同一配置不再重复弹 Toast。
 	h.app.PendingToasts = nil
-	h.app.AgentRuntime.ProjectNoticeSigs = nil
+	h.app.sidebar.projects.ViewState().ResetNoticeSigs()
 	var captured []string
 	collectToasts := func() {
 		for _, toast := range h.app.PendingToasts {
@@ -253,7 +255,7 @@ func TestRevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testing.T) {
 
 	// 3. 切回 s1 并撤回至第 0 条（清空会话）：应同步清理内存 CompactionRuns/ContextEstimate/LastStop，并 Forget(s1) 使下轮采用最新全局 general 身份。
 	h.app.sessions.OpenSession(s1.ID)
-	h.app.MainWindow().Confirms.SetRevert(&state.RevertConfirmState{SessionID: s1.ID, Seq: 0, Restore: "第一条消息"})
+	h.app.MainWindow().Confirms.SetRevert(&stateoverlay.RevertConfirmState{SessionID: s1.ID, Seq: 0, Restore: "第一条消息"})
 	sessionops.ConfirmRevertMessage(&h.app.App)
 	h.applyUntil("等待撤回清空完成", func() bool { return !v1.Truncating && len(v1.Messages) == 0 })
 	if len(v1.CompactionRuns) != 0 || v1.ContextEstimate != nil || v1.LastStop != nil {

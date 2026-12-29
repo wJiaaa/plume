@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -180,8 +181,8 @@ func TestForkAtMessageForConvergenceAndOrphanCleanup(t *testing.T) {
 		a := &state.App{RT: rt, CurrentID: src.ID}
 		a.ReplaceSessionList([]session.Summary{src})
 		v, _ := a.EnsureSessionView(src.ID)
-		userMsg := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "第一问", Done: true}
-		v.Messages = []*state.ChatMessage{userMsg}
+		userMsg := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "第一问", Done: true}
+		v.Messages = []*statetranscript.ChatMessage{userMsg}
 
 		revBefore := a.SessionListRevision()
 		var openedID string
@@ -219,8 +220,8 @@ func TestForkAtMessageForConvergenceAndOrphanCleanup(t *testing.T) {
 			a := &state.App{RT: rt, CurrentID: src.ID}
 			a.ReplaceSessionList([]session.Summary{src})
 			v, _ := a.EnsureSessionView(src.ID)
-			replyMsg := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true}
-			v.Messages = []*state.ChatMessage{replyMsg}
+			replyMsg := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true}
+			v.Messages = []*statetranscript.ChatMessage{replyMsg}
 
 			ForkAtMessageFor(a, src.ID, replyMsg, nil, nil)
 			if asyncMode {
@@ -257,8 +258,8 @@ func TestForkAtMessageForConvergenceAndOrphanCleanup(t *testing.T) {
 		a := &state.App{RT: rt, CurrentID: src.ID}
 		a.ReplaceSessionList([]session.Summary{src})
 		v, _ := a.EnsureSessionView(src.ID)
-		replyMsg := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true}
-		v.Messages = []*state.ChatMessage{replyMsg}
+		replyMsg := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true}
+		v.Messages = []*statetranscript.ChatMessage{replyMsg}
 
 		opened := false
 		ForkAtMessageFor(a, src.ID, replyMsg, func(string) { opened = true }, nil)
@@ -313,8 +314,8 @@ func TestForkAtMessageForConvergenceAndOrphanCleanup(t *testing.T) {
 		a := &state.App{RT: rt, CurrentID: src.ID}
 		a.ReplaceSessionList([]session.Summary{src})
 		v, _ := a.EnsureSessionView(src.ID)
-		replyMsg := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true}
-		v.Messages = []*state.ChatMessage{replyMsg}
+		replyMsg := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true}
+		v.Messages = []*statetranscript.ChatMessage{replyMsg}
 
 		ForkAtMessageFor(a, src.ID, replyMsg, nil, func() { reloaded++ })
 
@@ -358,8 +359,8 @@ func TestForkAtMessageForConvergenceAndOrphanCleanup(t *testing.T) {
 		a := &state.App{RT: rt, CurrentID: src.ID}
 		a.ReplaceSessionList([]session.Summary{src})
 		v, _ := a.EnsureSessionView(src.ID)
-		replyMsg := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true}
-		v.Messages = []*state.ChatMessage{replyMsg}
+		replyMsg := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true}
+		v.Messages = []*statetranscript.ChatMessage{replyMsg}
 
 		opened := false
 		ForkAtMessageFor(a, src.ID, replyMsg, func(string) { opened = true }, nil)
@@ -408,8 +409,8 @@ func TestForkAtMessageForConvergenceAndOrphanCleanup(t *testing.T) {
 		a := &state.App{RT: rt, CurrentID: src.ID}
 		a.ReplaceSessionList([]session.Summary{src})
 		v, _ := a.EnsureSessionView(src.ID)
-		userMsg := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "第一问", Done: true}
-		v.Messages = []*state.ChatMessage{userMsg}
+		userMsg := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "第一问", Done: true}
+		v.Messages = []*statetranscript.ChatMessage{userMsg}
 
 		var openedIDs []string
 		ForkAtMessageFor(a, src.ID, userMsg, func(id string) { openedIDs = append(openedIDs, id) }, nil)

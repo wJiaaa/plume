@@ -186,7 +186,7 @@ func TestPopoutToastOwnershipLifecycleAllCases(t *testing.T) {
 		WindowID: state.PanelWindowID(42),
 		TabRef: statewf.PanelTabRef{
 			ID:    1,
-			Kind:  string(state.PanelFiles),
+			Kind:  string(statewf.PanelFiles),
 			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(42), SessionID: "sess-a"},
 		},
 		Win: pwWin,

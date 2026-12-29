@@ -15,8 +15,9 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
-	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	stateupd "plume/internal/app/state/interaction/update"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -141,8 +142,8 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 		extBotsPageID    = "ext:com.plumeai.test-partners:partners"
 		extBoardPageID   = "ext:com.plumeai.test-board:board"
 	)
-	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extBoardPageID})
-	h.app.Prefs.SetSidebarShortcuts([]string{extGalleryPageID, state.SidebarShortcutExtensions})
+	h.app.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, extNotesPageID, extBoardPageID})
+	h.app.Prefs.SetSidebarShortcuts([]string{extGalleryPageID, prefs.SidebarShortcutExtensions})
 	h.notifyAll()
 	h.tester.Resize(1240, 760)
 	h.tester.SetLocale("zh-Hans")
@@ -269,8 +270,8 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 		t.Fatal("ResetAllSidebarNav 后 HasCustomSidebarNav 应归零")
 	}
 	// 纯契约独立页使用 ext:<pluginID>:<slotID> 标识，重置后按默认双入口重新挂回便签与插件市场以便验证态 3 与态 7/8。
-	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extBoardPageID})
-	h.app.Prefs.SetSidebarShortcuts([]string{extGalleryPageID, state.SidebarShortcutExtensions})
+	h.app.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, extNotesPageID, extBoardPageID})
+	h.app.Prefs.SetSidebarShortcuts([]string{extGalleryPageID, prefs.SidebarShortcutExtensions})
 	h.notifyAll()
 	h.settle()
 
@@ -315,7 +316,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 
 	// 态 8：深色模式顶部胶囊导航 + 右键呼出统一「自定义侧栏导航」浮层（顶栏不被挤走图标、零编辑态残余）。
 	h.app.MainWindow().CloseTransientPopovers()
-	h.app.HostRuntime.Upd.Status = state.UpdateReady
+	h.app.HostRuntime.Upd.Status = stateupd.UpdateReady
 	h.app.HostRuntime.Upd.Version = "1.9.0"
 	h.app.BumpUpd()
 	h.notifyAll()

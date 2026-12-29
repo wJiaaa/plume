@@ -11,6 +11,8 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
@@ -32,12 +34,18 @@ type tailRenderKey struct {
 }
 
 // buildTranscriptTailFor 以静态快照渲染转录底部运行行或停下/失败续写行（供非列表单测直接调用）。
-func (a *view) buildTranscriptTailFor(view *state.SessionView, cp *pane.ChatPane, turnMsgs []*state.ChatMessage, last *state.ChatMessage, running, revealed bool) {
+func (a *view) buildTranscriptTailFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	turnMsgs []*statetranscript.ChatMessage,
+	last *statetranscript.ChatMessage,
+	running, revealed bool,
+) {
 	a.buildTranscriptTailLiveFor(
 		view,
 		cp,
-		func() []*state.ChatMessage { return turnMsgs },
-		func() *state.ChatMessage { return last },
+		func() []*statetranscript.ChatMessage { return turnMsgs },
+		func() *statetranscript.ChatMessage { return last },
 		func() bool { return running },
 		func() bool { return revealed },
 	)
@@ -48,8 +56,8 @@ func (a *view) buildTranscriptTailFor(view *state.SessionView, cp *pane.ChatPane
 func (a *view) buildTranscriptTailLiveFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	readTurnMsgs func() []*state.ChatMessage,
-	readLast func() *state.ChatMessage,
+	readTurnMsgs func() []*statetranscript.ChatMessage,
+	readLast func() *statetranscript.ChatMessage,
 	readRunning, readRevealed func() bool,
 ) {
 	a.buildTranscriptTailLiveWithHandoffFor(view, cp, readTurnMsgs, readLast, readRunning, readRevealed, nil)
@@ -58,8 +66,8 @@ func (a *view) buildTranscriptTailLiveFor(
 func (a *view) buildTranscriptTailLiveWithHandoffFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	readTurnMsgs func() []*state.ChatMessage,
-	readLast func() *state.ChatMessage,
+	readTurnMsgs func() []*statetranscript.ChatMessage,
+	readLast func() *statetranscript.ChatMessage,
 	readRunning, readRevealed func() bool,
 	handoff *chatrun.HandoffState,
 ) {
@@ -153,7 +161,7 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 							return locales.ChatOpenSettingsCheckKey()
 						}
 						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-settings-%d", tk.msgID)), icons.Settings, locales.ChatGoToSettings, tipFn, func() {
-							a.app.OpenSettings(state.SecModels)
+							a.app.OpenSettings(statenav.SecModels)
 							a.focusMainIfPopout(cp)
 						})
 					}
@@ -190,7 +198,7 @@ func (a *view) focusMainIfPopout(cp *pane.ChatPane) {
 	}
 }
 
-func isTurnAbortedOrCanceled(view *state.SessionView, last *state.ChatMessage) bool {
+func isTurnAbortedOrCanceled(view *state.SessionView, last *statetranscript.ChatMessage) bool {
 	if view != nil && view.LastStop != nil && view.LastStop.Reason == session.StopReasonInterrupted {
 		return true
 	}
@@ -204,7 +212,7 @@ func isTurnAbortedOrCanceled(view *state.SessionView, last *state.ChatMessage) b
 
 // resumeNoteForStoppedTurn 根据持久化的 TurnStop、末尾消息状态与未完成待办映射停机恢复文案。
 // 当存在活跃子智能体/后台任务等待自动回传（hasBgWork=true）时，不误展示历史 StopReasonStalled 停滞告警。
-func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last *state.ChatMessage, hideIncompleteTodo, hasBgWork bool) string {
+func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last *statetranscript.ChatMessage, hideIncompleteTodo, hasBgWork bool) string {
 	if view != nil && view.LastStop != nil {
 		switch view.LastStop.Reason {
 		case session.StopReasonDone, "":
@@ -442,7 +450,7 @@ func (a *view) quietIconButton(key string, icon *ui.SVG, labelFn, tipFn func() s
 func (a *view) buildUserMessageActionsFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	m *state.ChatMessage,
+	m *statetranscript.ChatMessage,
 	hoverTarget ui.Element,
 	targetHovered, readLastUser, readRunning func() bool,
 ) {
@@ -554,12 +562,12 @@ func (a *view) buildUserMessageActionsFor(
 func (a *view) buildReplyActionsFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	m *state.ChatMessage,
+	m *statetranscript.ChatMessage,
 	hoverTarget ui.Element,
 	targetHovered func() bool,
 	isLastRound bool,
 	turnHovered func() bool,
-	stats *state.TurnFooterStats,
+	stats *statetranscript.TurnFooterStats,
 	sessionRunning bool,
 ) {
 	pal := theme.Reader()
@@ -593,9 +601,9 @@ func (a *view) buildReplyActionsFor(
 	a.buildExternalTurnFooterFor(cp, sid, m.Id)
 }
 
-func (a *view) copyMiniButtonFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, copiedSig *ui.Signal[bool]) {
+func (a *view) copyMiniButtonFor(view *state.SessionView, cp *pane.ChatPane, m *statetranscript.ChatMessage, copiedSig *ui.Signal[bool]) {
 	readMsgs := localeMsgsReader()
-	spec := kit.CopyButtonSpec{
+	spec := action.CopySpec{
 		Key:      paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)),
 		Label:    locales.CommonCopy,
 		Tooltip:  locales.ChatCopyMessageTooltip,

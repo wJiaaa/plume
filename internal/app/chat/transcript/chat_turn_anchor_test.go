@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/motion"
@@ -26,7 +27,7 @@ func setupTurnAnchorTranscript(
 	reduced bool,
 	floating bool,
 	viewH float32,
-) (*state.App, *state.SessionView, *pane.ChatPane, *state.TranscriptViewport, *ui.Tester) {
+) (*state.App, *state.SessionView, *pane.ChatPane, *statetranscript.TranscriptViewport, *ui.Tester) {
 	t.Helper()
 	sv := makeMultiRoundView(id, rounds, false)
 	if len(sv.Messages) >= 2 {
@@ -74,13 +75,13 @@ func setupTurnAnchorTranscript(
 	return a, sv, cp, vp, tt
 }
 
-func sendAnchoredTurn(a *state.App, sv *state.SessionView, id int, text string, steered bool) (*state.ChatMessage, *state.ChatMessage) {
+func sendAnchoredTurn(a *state.App, sv *state.SessionView, id int, text string, steered bool) (*statetranscript.ChatMessage, *statetranscript.ChatMessage) {
 	now := time.Now()
-	user := &state.ChatMessage{
+	user := &statetranscript.ChatMessage{
 		Id: id, Seq: id, Mine: true, Done: true, Steered: steered,
 		CreatedAt: now, SentAt: now, Text: text,
 	}
-	reply := &state.ChatMessage{
+	reply := &statetranscript.ChatMessage{
 		Id: id + 1, Seq: id + 1, Mine: false, Done: false,
 		CreatedAt: now, StartedAt: now, ModelID: "model-a",
 	}
@@ -120,8 +121,8 @@ func hasBackToLatestButton(tt *ui.Tester) bool {
 func TestTurnAnchorChoreographedGlideAndStaggeredReveal(t *testing.T) {
 	// 校验等待滑行门控与原生弹出/尾槽接力曲线。
 	baseT := time.Now()
-	fakeVP := &state.TranscriptViewport{
-		TurnAnchor: state.TranscriptTurnAnchor{Gliding: true, GlideEndAt: baseT.Add(turnAnchorGlideDuration)},
+	fakeVP := &statetranscript.TranscriptViewport{
+		TurnAnchor: statetranscript.TranscriptTurnAnchor{Gliding: true, GlideEndAt: baseT.Add(turnAnchorGlideDuration)},
 	}
 	if !turnAnchorWaitingForGlide(fakeVP, baseT.Add(80*time.Millisecond), baseT) {
 		t.Fatalf("视口快速上推前半段应继续隐藏气泡跳过底端区域")
@@ -633,7 +634,7 @@ func TestTurnAnchorToolGroupToReplyZeroShiftAndNoScrollbarWake(t *testing.T) {
 	}
 
 	// Stage 1: 工具调用步开始（ItemTail -> ItemToolGroup 含 RevealEntrance + embedded-tail）
-	tc := &state.ToolCallEntry{Id: "tc-1", Name: "web_search", Summary: `澳门 12月15日`, Done: false}
+	tc := &statetranscript.ToolCallEntry{Id: "tc-1", Name: "web_search", Summary: `澳门 12月15日`, Done: false}
 	reply.ToolCalls = append(reply.ToolCalls, tc)
 	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for f := range 25 {
@@ -645,7 +646,7 @@ func TestTurnAnchorToolGroupToReplyZeroShiftAndNoScrollbarWake(t *testing.T) {
 	tc.Done = true
 	reply.Done = true
 	reply.FinishedAt = time.Now()
-	finalReply := &state.ChatMessage{
+	finalReply := &statetranscript.ChatMessage{
 		Id: 953, Seq: 953, Mine: false, Done: false,
 		CreatedAt: time.Now(), StartedAt: time.Now(), ModelID: "model-a",
 	}

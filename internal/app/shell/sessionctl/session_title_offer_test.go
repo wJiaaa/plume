@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -24,7 +26,7 @@ func newTitleOfferTestApp(offer *session.TitleOffer) *state.App {
 		}
 	}
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{
 				ID:           "s-1",
@@ -35,7 +37,7 @@ func newTitleOfferTestApp(offer *session.TitleOffer) *state.App {
 		Views: map[string]*state.SessionView{
 			"s-1": {
 				Id: "s-1",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Mine: true, Text: "1"}, {Mine: false, Text: "ok", Done: true},
 					{Mine: true, Text: "2"}, {Mine: false, Text: "ok", Done: true},
 					{Mine: true, Text: "3"}, {Mine: false, Text: "ok", Done: true},

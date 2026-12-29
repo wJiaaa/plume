@@ -16,8 +16,9 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/shell/pluginops/capabilities"
 	collabsessions "plume/internal/app/shell/turnctl/collab/sessions"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
@@ -179,7 +180,7 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 		t.Fatalf("点击 startpane 中的「审阅简报」失败: %v", err)
 	}
 	h.settle()
-	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(state.PanelPreview) ||
+	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(statewf.PanelPreview) ||
 		capabilities.ResolveExistingSymlinkPath(h.panelTabTooltip(tab)) != wantIntentPath {
 		t.Fatalf("点击 startpane 审阅简报应路由打开 %q 预览，实际 tab=%+v", intentAbsPath, tab)
 	}
@@ -333,7 +334,7 @@ func TestSessionsSendMessageReceiptLiveUpdateJumpAndIsolation(t *testing.T) {
 		t.Fatal("send_message 不得再匹配已退役的独立回执卡片")
 	}
 
-	tc := &state.ToolCallEntry{
+	tc := &statetranscript.ToolCallEntry{
 		Id:      "call-send-peer-1",
 		Name:    "plume.sessions/send_message",
 		Input:   sendInput,

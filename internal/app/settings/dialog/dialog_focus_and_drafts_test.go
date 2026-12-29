@@ -12,8 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setdialog "plume/internal/app/settings/dialog"
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	toolsext "plume/internal/core/agent/tools/ext"
 	corememory "plume/internal/core/commands/memory"
 	"plume/internal/core/llm"
@@ -42,14 +42,14 @@ func TestRetryNumberFieldContinuousStepKeepsFocus(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecGeneral)
-	h.app.Settings.SetRetryOpenKind(llm.FailureNetwork)
+	h.app.Settings.SetSection(statenav.SecGeneral)
+	h.app.dialogHost.UIState().SetRetryOpenKind(llm.FailureNetwork)
 	pol := h.app.Prefs.ResolvedRetryPolicy()
 	pol.Network.Retries = llm.RetryInt(3)
 	h.app.Prefs.SetRetryPolicy(&pol)
 	h.settle()
 
-	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 700)
+	h.app.dialogHost.UIState().ScrollState().ScrollTo(0, 700)
 	h.settle()
 
 	// 找到「重试次数」数字框（RoleTextField / Label = "重试次数"）并点击聚焦。
@@ -93,10 +93,10 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 		Memory: corememory.NewStore(h.app.DataDir, nil),
 	}
 	// 写入已持久化的自定义指令，验证二次打开后丢弃脏草稿并还原持久化内容。
-	h.app.Prefs.SetPersonalization(&state.PersonalizationPrefs{CustomInstructions: "persisted-instruction"})
+	h.app.Prefs.SetPersonalization(&prefs.PersonalizationPrefs{CustomInstructions: "persisted-instruction"})
 	h.app.SavePreferences()
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecPersonalization)
+	h.app.Settings.SetSection(statenav.SecPersonalization)
 	h.settle()
 
 	pst := setdialog.PersonalizationStateForTest(&h.app.dialogHost)
@@ -117,7 +117,7 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	if h.app.Settings.SettingsOpen {
 		t.Fatal("按 Esc 应关闭设置弹窗")
 	}
-	h.app.Settings.SetSection(state.SecPersonalization)
+	h.app.Settings.SetSection(statenav.SecPersonalization)
 	h.app.Settings.SetOpen(true)
 	h.settle()
 
@@ -129,7 +129,7 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	}
 
 	// 切到记忆页，制造未保存的新增记忆草稿后关闭再重开，验证草稿被清空。
-	h.app.Settings.SetSection(state.SecMemory)
+	h.app.Settings.SetSection(statenav.SecMemory)
 	h.settle()
 
 	mst := setdialog.MemoryStateForTest(&h.app.dialogHost)
@@ -145,7 +145,7 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	if h.app.Settings.SettingsOpen {
 		t.Fatal("记忆页按 Esc 应关闭设置弹窗")
 	}
-	h.app.Settings.SetSection(state.SecMemory)
+	h.app.Settings.SetSection(statenav.SecMemory)
 	h.app.Settings.SetOpen(true)
 	h.settle()
 
@@ -160,11 +160,11 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 
 func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 	updates := make(chan func(), 64)
-	pref := state.DefaultPreferences()
+	pref := prefs.DefaultPreferences()
 	pref.ReduceMotion = "off"
 	app := newSettingsApp(t, t.TempDir(), pref, func(fn func()) { updates <- fn })
 	app.Settings.SetOpen(true)
-	app.Settings.SetSection(state.SecGeneral)
+	app.Settings.SetSection(statenav.SecGeneral)
 
 	cmdKCount := 0
 	newSessionCount := 0
@@ -228,7 +228,7 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 	genBefore := regionPix(tester.Image(), genRect)
 	appBefore := regionPix(tester.Image(), appRect)
 
-	app.Settings.SetSection(state.SecAppearance)
+	app.Settings.SetSection(statenav.SecAppearance)
 	tester.Advance(160 * time.Millisecond)
 	genAfter := regionPix(tester.Image(), genRect)
 	appAfter := regionPix(tester.Image(), appRect)

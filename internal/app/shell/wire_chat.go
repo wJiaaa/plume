@@ -36,6 +36,9 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -50,7 +53,7 @@ func (a *app) wireChatHosts() {
 	s := &a.App
 	mediaThumb := bind2R2(s, deskmedia.MediaThumbBitmapState)
 	resolvePlanApproval := bind2H(s, &a.turnHost, turnhost.ResolvePlanApproval)
-	paneSID := func(cp *state.ChatPane) string {
+	paneSID := func(cp *pane.ChatPane) string {
 		if cp != nil && cp.SessionID != "" {
 			return cp.SessionID
 		}
@@ -138,13 +141,15 @@ func (a *app) wireChatHosts() {
 		OpenSession:          a.sessions.OpenSession, ContinueSession: a.turns.ContinueSession, ContinueCurrent: a.turns.ContinueCurrent,
 		EnsureSessionLoaded: a.sessions.ShowSession,
 		RetryLastTurnFor:    func(sid string) { sessionops.RetryLastTurnFor(s, sid, a.turns.TruncateAndRunTurn) },
-		RequestRevertMessage: func(cp *state.ChatPane, msg *state.ChatMessage, isLastUser bool) {
-			turnhost.RequestRevertWithFilesFor(s, paneSID(cp), msg, isLastUser, func(sid string, m *state.ChatMessage, last bool) {
+		RequestRevertMessage: func(cp *pane.ChatPane, msg *statetranscript.ChatMessage, isLastUser bool) {
+			turnhost.RequestRevertWithFilesFor(s, paneSID(cp), msg, isLastUser, func(sid string, m *statetranscript.ChatMessage, last bool) {
 				sessionops.RequestRevertMessageSimpleFor(s, sid, m, last, func() { sessionops.ConfirmRevertMessage(s) })
 			})
 		},
-		BeginInlineEdit: func(cp *state.ChatPane, msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, paneSID(cp), msg) },
-		ForkAtMessage: func(cp *state.ChatPane, msg *state.ChatMessage) {
+		BeginInlineEdit: func(cp *pane.ChatPane, msg *statetranscript.ChatMessage) {
+			sessionops.BeginInlineEditFor(s, paneSID(cp), msg)
+		},
+		ForkAtMessage: func(cp *pane.ChatPane, msg *statetranscript.ChatMessage) {
 			sessionops.ForkAtMessageFor(s, paneSID(cp), msg, a.sessions.OpenSession, a.sessions.ReloadSessions)
 		},
 		OpenMemoryPreview:     bind2(s, turnhost.OpenMemoryFilePreview),
@@ -267,7 +272,7 @@ func (a *app) buildChatToolsHost() chattools.Host {
 }
 
 func (a *app) buildComposerHost(
-	mediaThumb func(string, int) (*ui.Bitmap, bool), paneSID func(*state.ChatPane) string,
+	mediaThumb func(string, int) (*ui.Bitmap, bool), paneSID func(*pane.ChatPane) string,
 ) chatcomposer.Host {
 	s := &a.App
 	return chatcomposer.Host{
@@ -280,7 +285,7 @@ func (a *app) buildComposerHost(
 				return chattools.PermissionModeLabelFor(m, eff)
 			},
 			OpenCommandsSettings:   bind0H(s, &a.settings.dialog, setdialog.OpenCommandsSettings),
-			SelectSettingsProvider: bind1(s, setproviders.SelectSettingsProvider),
+			SelectSettingsProvider: bind1H(s, &a.settings.providers, setproviders.SelectSettingsProvider),
 			MascotHat:              func() *pixelfox.Hat { return a.extUI.CurrentMascotHat() },
 		},
 		MediaHost: chatcomposer.MediaHost{
@@ -302,7 +307,7 @@ func (a *app) buildComposerHost(
 			SessionActions:           a.sessions,
 			SyncSessionWindowDraft:   bind1(s, deskwin.SyncSessionWindowDraftByID),
 			PushDraftToSessionWindow: bind2(s, deskwin.PushDraftToSessionWindow),
-			TogglePlanMode:           func(cp *state.ChatPane) { turnhost.TogglePlanModeFor(s, paneSID(cp)) },
+			TogglePlanMode:           func(cp *pane.ChatPane) { turnhost.TogglePlanModeFor(s, paneSID(cp)) },
 			HandleGlobalKey:          a.handleRichInputConflictShortcut,
 		},
 		TurnQueueHost: chatcomposer.TurnQueueHost{
@@ -324,10 +329,10 @@ func (a *app) isProtectedPendingRequest(requestID string) bool {
 	}
 	for _, pa := range a.AgentRuntime.Approvals {
 		if pa != nil && pa.Req.ID == requestID {
-			if pa.Kind == state.RequestKindOffer {
+			if pa.Kind == statewf.RequestKindOffer {
 				return false
 			}
-			if pa.Kind == state.RequestKindElicitation {
+			if pa.Kind == statewf.RequestKindElicitation {
 				return true
 			}
 			return a.steward.IsProtectedPluginApproval(pa)

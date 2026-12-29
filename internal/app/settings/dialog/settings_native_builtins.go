@@ -19,7 +19,8 @@ import (
 	usageset "plume/internal/app/settings/dialog/usage"
 	worktreeset "plume/internal/app/settings/dialog/worktree"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit/modelpicker"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
@@ -51,15 +52,15 @@ func (a *view) nativeSettingsBuilder(pluginID string) func() {
 	return nil
 }
 
-func (a *view) buildNativeSettingsSection(sec state.SettingsSectionID) bool {
+func (a *view) buildNativeSettingsSection(sec statenav.SettingsSectionID) bool {
 	switch sec {
-	case state.SecWorktree:
+	case statenav.SecWorktree:
 		a.buildPluginDrivenSettingsPage(worktreeset.PluginID, locales.SettingsNavWorktree, locales.SettingsWorktreeIntro, locales.SettingsPluginDisabledGeneric, icons.GitFork, true)
-	case state.SecUsage:
+	case statenav.SecUsage:
 		a.buildPluginDrivenSettingsPage(usageset.PluginID, locales.SettingsNavUsage, locales.SettingsUsageIntro, locales.SettingsPluginDisabledGeneric, icons.BarChart3, true)
-	case state.SecBrowser:
+	case statenav.SecBrowser:
 		a.buildPluginDrivenSettingsPage(browserset.PluginID, locales.SettingsNavBrowser, locales.SettingsBrowserIntro, locales.SettingsPluginDisabledGeneric, icons.Compass, true)
-	case state.SecAgents:
+	case statenav.SecAgents:
 		a.buildPluginDrivenSettingsPage(subagentset.PluginID, locales.SettingsNavAgents, locales.SettingsAgentsIntro, locales.SettingsAgentsPluginDisabled, icons.Bot, false)
 	default:
 		return false
@@ -86,17 +87,17 @@ func (a *view) resetNativeSettingsOverlays() {
 	}
 }
 
-func (a *view) hasNativeSettingsOverlay(sec state.SettingsSectionID, blockingOnly bool) bool {
+func (a *view) hasNativeSettingsOverlay(sec statenav.SettingsSectionID, blockingOnly bool) bool {
 	switch sec {
-	case state.SecUsage:
+	case statenav.SecUsage:
 		return !blockingOnly && a.usageSettingsState().HasChildOverlay()
-	case state.SecWorktree:
+	case statenav.SecWorktree:
 		return a.worktreeSettingsState().HasChildOverlay()
-	case state.SecBrowser:
+	case statenav.SecBrowser:
 		return a.browserSettingsState().HasChildOverlay()
-	case state.SecAgents:
+	case statenav.SecAgents:
 		return a.subagentsSettingsState().HasChildOverlay()
-	case state.SecPlugins:
+	case statenav.SecPlugins:
 		_ = a.app.Settings.WatchPluginDetailRev()
 		switch a.pluginsState().SelectedPluginID {
 		case usageset.PluginID:
@@ -112,14 +113,14 @@ func (a *view) hasNativeSettingsOverlay(sec state.SettingsSectionID, blockingOnl
 	return false
 }
 
-func (a *view) nativeSettingsShown(sec state.SettingsSectionID, pluginID string) bool {
+func (a *view) nativeSettingsShown(sec statenav.SettingsSectionID, pluginID string) bool {
 	if !a.app.Settings.WatchOpen() {
 		return false
 	}
 	switch a.app.Settings.WatchSection() {
 	case sec:
 		return true
-	case state.SecPlugins:
+	case statenav.SecPlugins:
 		_ = a.app.Settings.WatchPluginDetailRev()
 		return a.pluginsState().SelectedPluginID == pluginID
 	}
@@ -161,7 +162,7 @@ func (a *view) spawnSettingsHost() spawnset.Host {
 
 func (a *view) sideChatSettingsHost() sidechatset.Host {
 	return sidechatset.Host{
-		Models: func() []modelpicker.Option {
+		Models: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(a.app.Models)
 		},
@@ -198,7 +199,7 @@ func (a *view) subagentsSettingsHost() subagentset.Host {
 		h.BaseCtx = a.nativeSettingsContext
 	}
 	if h.Shown == nil {
-		h.Shown = func() bool { return a.nativeSettingsShown(state.SecAgents, subagentset.PluginID) }
+		h.Shown = func() bool { return a.nativeSettingsShown(statenav.SecAgents, subagentset.PluginID) }
 	}
 	if h.RunAsync == nil {
 		h.RunAsync = a.runSettingsAsync
@@ -213,7 +214,7 @@ func (a *view) worktreeSettingsState() *worktreeset.State {
 func (a *view) worktreeSettingsHost() worktreeset.Host {
 	h := worktreeset.Host{
 		BaseCtx:           a.nativeSettingsContext,
-		Shown:             func() bool { return a.nativeSettingsShown(state.SecWorktree, worktreeset.PluginID) },
+		Shown:             func() bool { return a.nativeSettingsShown(statenav.SecWorktree, worktreeset.PluginID) },
 		WatchWorkspaceRev: a.app.Workspace.WatchWorkspaceRev,
 		ProjectNames: func() map[string]string {
 			out := make(map[string]string, len(a.app.Projects))
@@ -288,7 +289,7 @@ func (a *view) usageSettingsState() *usageset.State {
 func (a *view) usageSettingsHost() usageset.Host {
 	h := usageset.Host{
 		BaseCtx: a.nativeSettingsContext,
-		Shown:   func() bool { return a.nativeSettingsShown(state.SecUsage, usageset.PluginID) },
+		Shown:   func() bool { return a.nativeSettingsShown(statenav.SecUsage, usageset.PluginID) },
 		NotifyToast: func(level, title, body string) {
 			a.app.PushToast(ui.Toast{Title: title, Description: body, Type: level})
 		},
@@ -316,7 +317,7 @@ func (a *view) browserSettingsHost() browserset.Host {
 		h.BaseCtx = a.nativeSettingsContext
 	}
 	if h.Shown == nil {
-		h.Shown = func() bool { return a.nativeSettingsShown(state.SecBrowser, browserset.PluginID) }
+		h.Shown = func() bool { return a.nativeSettingsShown(statenav.SecBrowser, browserset.PluginID) }
 	}
 	if h.RunAsync == nil {
 		h.RunAsync = a.runSettingsAsync

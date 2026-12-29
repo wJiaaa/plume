@@ -9,7 +9,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+
 	"plume/internal/core/agent/compaction"
 	"plume/internal/core/llm"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -71,7 +72,7 @@ func (b *liveTurnBridge) recordThinking(delta string) {
 	}
 }
 
-func (b *liveTurnBridge) syncTools(entries []*state.ToolCallEntry) {
+func (b *liveTurnBridge) syncTools(entries []*statetranscript.ToolCallEntry) {
 	h := b.hub()
 	if h == nil {
 		return
@@ -112,7 +113,7 @@ func (b *liveTurnBridge) setCompacting(stage compaction.ProgressStage) {
 	}
 }
 
-func buildLiveToolSlots(entries []*state.ToolCallEntry) ([]pluginapi.LiveToolSlot, int) {
+func buildLiveToolSlots(entries []*statetranscript.ToolCallEntry) ([]pluginapi.LiveToolSlot, int) {
 	total := 0
 	slots := make([]pluginapi.LiveToolSlot, 0, min(len(entries), pluginapi.MaxLiveActiveTools))
 	for _, tc := range entries {

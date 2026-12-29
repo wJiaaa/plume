@@ -77,7 +77,7 @@ func TestPreviewHTMLModeTogglePersistenceAndFallback(t *testing.T) {
 	}
 
 	// 2. 无头环境无原生 WebView 工厂时，渲染顶栏「预览 | 源码」分段切换与降级占位卡。
-	ref := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
+	ref := statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	tt := ui.NewTester(func() {
 		palSig := ui.NewSignal(pal)
@@ -148,7 +148,7 @@ func TestPreviewHTMLModeTogglePersistenceAndFallback(t *testing.T) {
 		t.Fatalf("Snapshot 应保留 filePath/showSource/scrollY，got=%+v", blob)
 	}
 
-	restoreRef := statewf.PanelTabRef{ID: 88, Kind: string(state.PanelPreview), Owner: st.Owner}
+	restoreRef := statewf.PanelTabRef{ID: 88, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 	if err := leaf.Restore(restoreRef, statewf.PanelRestoreVersionV1, snap.RestoreBlob); err != nil {
 		t.Fatalf("Restore HTML 标签失败：%v", err)
 	}
@@ -194,7 +194,7 @@ func TestPreviewHTMLHeaderSkipsDuplicateToggleWhenPluginDocViewerMatches(t *test
 	}
 	st := &TabState{Path: htmlPath, RelPath: "custom.html", Mode: ModeHTML, SizeBytes: 11}
 	h.setTabState(5, st)
-	ref := statewf.PanelTabRef{ID: 5, Kind: string(state.PanelPreview)}
+	ref := statewf.PanelTabRef{ID: 5, Kind: string(statewf.PanelPreview)}
 
 	tt := ui.NewTester(func() {
 		palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
@@ -363,7 +363,7 @@ func TestPreviewHTMLLargeFileJumpToLineAndExternalOpen(t *testing.T) {
 		t.Fatalf("对已打开的 HTML 跳行应自动切到源码并记录 RevealLine/TargetLine=3：showSource=%v reveal=%d target=%d",
 			smallSt.ShowSource, smallSt.RevealLine, smallSt.TargetLine)
 	}
-	smallRef := statewf.PanelTabRef{ID: smallID, Kind: string(state.PanelPreview), Owner: smallSt.Owner}
+	smallRef := statewf.PanelTabRef{ID: smallID, Kind: string(statewf.PanelPreview), Owner: smallSt.Owner}
 	smallTT := ui.NewTester(func() {
 		BuildPreviewPane(a, h, smallRef)
 	}, 640, 320)

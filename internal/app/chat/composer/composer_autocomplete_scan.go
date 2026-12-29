@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 )
@@ -81,8 +81,8 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 		})
 	}()
 }
-func scanWorkspaceEntries(roots []string, limit int) []state.AcFileEntry {
-	var out []state.AcFileEntry
+func scanWorkspaceEntries(roots []string, limit int) []pane.AcFileEntry {
+	var out []pane.AcFileEntry
 	multi := len(roots) > 1
 	for idx, root := range roots {
 		root = filepath.Clean(root)
@@ -115,7 +115,7 @@ func scanWorkspaceEntries(roots []string, limit int) []state.AcFileEntry {
 			if rootLabel != "" {
 				rel = rootLabel + "/" + rel
 			}
-			out = append(out, state.AcFileEntry{
+			out = append(out, pane.AcFileEntry{
 				Rel:       rel,
 				Abs:       p,
 				IsDir:     d.IsDir(),
@@ -245,7 +245,7 @@ func unreadableCommandMatch(dataDir, cwd string, diags []commands.Diagnostic, di
 }
 
 // discoverLocalSkills 扫描项目与个人技能目录中的 */SKILL.md。
-func discoverLocalSkills(cwd, dataDir string) []state.LocalSkill {
+func discoverLocalSkills(cwd, dataDir string) []pane.LocalSkill {
 	home, _ := os.UserHomeDir()
 	type dirSource struct {
 		dir        string
@@ -270,7 +270,7 @@ func discoverLocalSkills(cwd, dataDir string) []state.LocalSkill {
 	}
 
 	seen := map[string]bool{}
-	var out []state.LocalSkill
+	var out []pane.LocalSkill
 	for _, ds := range dirs {
 		entries, err := os.ReadDir(ds.dir)
 		if err != nil {
@@ -294,7 +294,7 @@ func discoverLocalSkills(cwd, dataDir string) []state.LocalSkill {
 				continue
 			}
 			seen[key] = true
-			out = append(out, state.LocalSkill{Name: name, Description: strings.TrimSpace(fmDesc), Path: skillFile, SourceKind: ds.sourceKind})
+			out = append(out, pane.LocalSkill{Name: name, Description: strings.TrimSpace(fmDesc), Path: skillFile, SourceKind: ds.sourceKind})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -419,10 +419,10 @@ type acFileScoreCache struct {
 	lower      []acLowerFileEntry
 	itemsValid bool
 	itemsKey   acFileItemsKey
-	items      []state.AcItem
+	items      []pane.AcItem
 }
 
-func makeAcLowerFilesKey(fileCacheGen int, files []state.AcFileEntry) acLowerFilesKey {
+func makeAcLowerFilesKey(fileCacheGen int, files []pane.AcFileEntry) acLowerFilesKey {
 	key := acLowerFilesKey{fileCacheGen: fileCacheGen, filesLen: len(files)}
 	if len(files) > 0 {
 		key.firstRel = files[0].Rel
@@ -431,7 +431,7 @@ func makeAcLowerFilesKey(fileCacheGen int, files []state.AcFileEntry) acLowerFil
 	return key
 }
 
-func (c *acFileScoreCache) ensureLowerIndex(fileCacheGen int, files []state.AcFileEntry) (acLowerFilesKey, []acLowerFileEntry) {
+func (c *acFileScoreCache) ensureLowerIndex(fileCacheGen int, files []pane.AcFileEntry) (acLowerFilesKey, []acLowerFileEntry) {
 	key := makeAcLowerFilesKey(fileCacheGen, files)
 	if c.lowerValid && c.lowerKey == key {
 		return key, c.lower

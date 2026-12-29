@@ -17,17 +17,19 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 	now := time.Now()
-	reply := &state.ChatMessage{
+	reply := &statetranscript.ChatMessage{
 		Id: 1, Seq: 2, Mine: false, Done: false, ModelID: "claude-sonnet-4-5",
 		StartedAt: now.Add(-28 * time.Second),
 		Thinking:  "正在梳理章节结构与数据核验要点，确保关键指标全部对齐。",
-		ToolCalls: []*state.ToolCallEntry{{
+		ToolCalls: []*statetranscript.ToolCallEntry{{
 			Id:        "tc-long",
 			Name:      "read_file",
 			Input:     json.RawMessage(`{"path":"internal/app/chat/running/chat_running_view.go"}`),
@@ -37,8 +39,8 @@ func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 	}
 	sv := &state.SessionView{
 		Id:       "sess-ui06",
-		Messages: []*state.ChatMessage{reply},
-		TurnRun: state.TurnRunMetrics{
+		Messages: []*statetranscript.ChatMessage{reply},
+		TurnRun: statetranscript.TurnRunMetrics{
 			StartedAt:    now.Add(-28 * time.Second),
 			ProgressAt:   now.Add(-1 * time.Second),
 			SeenProgress: true,
@@ -50,7 +52,7 @@ func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 		CurrentID: sv.Id,
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeChild)
 	cp.SessionID = sv.Id
@@ -64,7 +66,7 @@ func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 				wrap := ui.Box().Style(s.Width(s.Fill))
 				wrapSize = wrap.Size()
 				wrap.Children(func() {
-					BuildRunningIndicatorFor(a, sv, cp, []*state.ChatMessage{reply}, reply)
+					BuildRunningIndicatorFor(a, sv, cp, []*statetranscript.ChatMessage{reply}, reply)
 				})
 			})
 		}, w, 120)
@@ -124,7 +126,7 @@ func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 }
 
 func TestRunningHandoffOverlayStaysSingleLine28pxInNarrowPane(t *testing.T) {
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeChild)
 	cp.SessionID = "sess-handoff-narrow"
@@ -182,7 +184,7 @@ func TestRunningHandoffOverlayStaysSingleLine28pxInNarrowPane(t *testing.T) {
 }
 
 func TestHandoffOverlayReplySpringAndReducedMotion(t *testing.T) {
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeChild)
 	cp.SessionID = "sess-handoff-spring"
@@ -248,18 +250,18 @@ func TestHandoffOverlayReplySpringAndReducedMotion(t *testing.T) {
 }
 
 func TestRunningRowMotionActiveHeightAndSignalsClean(t *testing.T) {
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 	now := time.Now()
-	reply := &state.ChatMessage{
+	reply := &statetranscript.ChatMessage{
 		Id: 2, Seq: 2, Mine: false, Done: false, ModelID: "gpt-5",
 		StartedAt: now.Add(-12 * time.Second),
 		Thinking:  "深入分析并发状态与渲染管线性能。",
 	}
 	sv := &state.SessionView{
 		Id:       "sess-motion",
-		Messages: []*state.ChatMessage{reply},
-		TurnRun: state.TurnRunMetrics{
+		Messages: []*statetranscript.ChatMessage{reply},
+		TurnRun: statetranscript.TurnRunMetrics{
 			StartedAt:    now.Add(-12 * time.Second),
 			ProgressAt:   now,
 			SeenProgress: true,
@@ -281,7 +283,7 @@ func TestRunningRowMotionActiveHeightAndSignalsClean(t *testing.T) {
 			wrap := ui.Box().Style(s.Width(s.Fill))
 			wrapSize = wrap.Size()
 			wrap.Children(func() {
-				BuildRunningIndicatorFor(a, sv, cp, []*state.ChatMessage{reply}, reply)
+				BuildRunningIndicatorFor(a, sv, cp, []*statetranscript.ChatMessage{reply}, reply)
 			})
 		})
 	}, 540, 100)

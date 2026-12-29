@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
@@ -24,7 +25,7 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 	if kindStr == "" {
 		return statewf.PanelTabRef{}, false
 	}
-	kind := state.PanelTabKind(kindStr)
+	kind := statewf.PanelTabKind(kindStr)
 
 	scope := c.resolveRequestScope(req.Scope)
 	sid := scope.SessionID
@@ -36,7 +37,7 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 
 	// 1. 优先按显式稳定 Key 复用，其次对单实例面板按 Kind 复用。
 	if existing, ok := c.findReusableTab(layout, kindStr, explicitKey, multiple); ok {
-		if !req.Background && hadPrev && prevActive.Kind == string(state.PanelStart) && prevActive.ID != existing.ID {
+		if !req.Background && hadPrev && prevActive.Kind == string(statewf.PanelStart) && prevActive.ID != existing.ID {
 			c.dropActiveStartTabInLayout(layout)
 		}
 		if req.OpenPanel {
@@ -46,12 +47,12 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 		if !req.Background {
 			layout.ActiveTabID = existing.ID
 			c.header.RevealActiveTab = true
-			if hadPrev && prevActive.ID != existing.ID && prevActive.Kind != string(state.PanelStart) {
+			if hadPrev && prevActive.ID != existing.ID && prevActive.Kind != string(statewf.PanelStart) {
 				c.setTabVisible(prevActive, false)
 			}
 			visible := layout.Open && sid == c.activeScope.SessionID
 			c.setTabVisible(existing, visible)
-			if existing.Kind == string(state.PanelTerminal) && visible {
+			if existing.Kind == string(statewf.PanelTerminal) && visible {
 				c.focusTerminalByID(existing.ID)
 			}
 		}
@@ -123,7 +124,7 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 
 	// 3. 非开始页前台打开时原地替换当前激活或唯一开始页，避免残留空开始页。
 	replacedStart := false
-	if kind != state.PanelStart && !req.Background {
+	if kind != statewf.PanelStart && !req.Background {
 		replacedStart = c.replaceStartTabInLayout(layout, ref)
 	}
 	if !replacedStart {
@@ -136,12 +137,12 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 	if !req.Background {
 		layout.ActiveTabID = ref.ID
 		c.header.RevealActiveTab = true
-		if hadPrev && prevActive.ID != ref.ID && prevActive.Kind != string(state.PanelStart) {
+		if hadPrev && prevActive.ID != ref.ID && prevActive.Kind != string(statewf.PanelStart) {
 			c.setTabVisible(prevActive, false)
 		}
 		visible := layout.Open && sid == c.activeScope.SessionID
 		c.setTabVisible(ref, visible)
-		if kind == state.PanelTerminal && visible {
+		if kind == statewf.PanelTerminal && visible {
 			c.focusTerminalByID(ref.ID)
 		} else if sid == c.activeScope.SessionID {
 			c.pendingTermFocusID = 0
@@ -182,7 +183,7 @@ func (c *Controller) openAndSelectTab(tabID int, dropStart bool) bool {
 	tabsBefore := len(layout.Tabs)
 
 	if dropStart {
-		if prev, ok := c.activeTabInLayout(layout); ok && prev.Kind == string(state.PanelStart) && prev.ID != tabID {
+		if prev, ok := c.activeTabInLayout(layout); ok && prev.Kind == string(statewf.PanelStart) && prev.ID != tabID {
 			c.dropActiveStartTabInLayout(layout)
 		}
 	}
@@ -205,7 +206,7 @@ func (c *Controller) openAndSelectTab(tabID int, dropStart bool) bool {
 	c.header.RevealActiveTab = true
 	if isActiveScope {
 		c.setTabVisible(target, true)
-		if target.Kind == string(state.PanelTerminal) {
+		if target.Kind == string(statewf.PanelTerminal) {
 			c.focusTerminalByID(target.ID)
 		} else {
 			c.pendingTermFocusID = 0
@@ -240,7 +241,7 @@ func (c *Controller) Select(tabID int) bool {
 		c.header.RevealActiveTab = true
 		if layout.Open && isActiveScope {
 			c.setTabVisible(target, true)
-			if target.Kind == string(state.PanelTerminal) {
+			if target.Kind == string(statewf.PanelTerminal) {
 				c.focusTerminalByID(target.ID)
 			}
 		}
@@ -255,7 +256,7 @@ func (c *Controller) Select(tabID int) bool {
 	c.header.RevealActiveTab = true
 	if layout.Open && isActiveScope {
 		c.setTabVisible(target, true)
-		if target.Kind == string(state.PanelTerminal) {
+		if target.Kind == string(statewf.PanelTerminal) {
 			c.focusTerminalByID(target.ID)
 		} else {
 			c.pendingTermFocusID = 0
@@ -293,9 +294,9 @@ func (c *Controller) Close(tabID int, force bool) bool {
 
 	c.CloseAddMenu()
 	if !force {
-		if ref.Kind == string(state.PanelTerminal) && terminal.NeedsCloseConfirm(c.app, c.host.Terminal, tabID) {
+		if ref.Kind == string(statewf.PanelTerminal) && terminal.NeedsCloseConfirm(c.app, c.host.Terminal, tabID) {
 			if mainWin := c.app.MainWindow(); mainWin != nil {
-				mainWin.Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{
+				mainWin.Confirms.SetTerminalClose(&stateoverlay.TerminalCloseConfirmState{
 					TabID: tabID,
 					Title: c.TabLabelFor(ref, locales.In(locales.ActiveLocale())),
 				})
@@ -316,7 +317,7 @@ func (c *Controller) Close(tabID int, force bool) bool {
 	isActiveScope := sid == c.activeScope.SessionID
 	keepGhost := !isDetached && isActiveScope && layout.Open && len(layout.Tabs) == 1 &&
 		!c.app.ReduceMotion() && c.panelHandle.Valid() && c.panelHandle.Bounds().W >= 1 &&
-		isNonWebViewBuiltinKind(state.PanelTabKind(ref.Kind))
+		isNonWebViewBuiltinKind(statewf.PanelTabKind(ref.Kind))
 
 	c.flushClosingGhost()
 	c.setTabVisible(ref, false)
@@ -326,7 +327,7 @@ func (c *Controller) Close(tabID int, force bool) bool {
 			tab:        ref,
 			slots:      c.buildHeaderSlotsSnapshot(locales.In(locales.ActiveLocale())),
 			activeKey:  panelHeaderSlotKey{id: ref.ID, kind: ref.Kind},
-			showPopout: ref.Kind != string(state.PanelStart),
+			showPopout: ref.Kind != string(statewf.PanelStart),
 		}
 		if uiCtx := c.activePanelUICtx(); uiCtx != nil {
 			ghost.cancelFlush = uiCtx.After(480*time.Millisecond, c.flushClosingGhost)
@@ -369,7 +370,7 @@ func (c *Controller) Close(tabID int, force bool) bool {
 		layout.ActiveTabID = next.ID
 		if layout.Open && isActiveScope {
 			c.setTabVisible(next, true)
-			if next.Kind == string(state.PanelTerminal) {
+			if next.Kind == string(statewf.PanelTerminal) {
 				c.focusTerminalByID(next.ID)
 			} else {
 				c.pendingTermFocusID = 0
@@ -542,7 +543,7 @@ func (c *Controller) dropActiveStartTabInLayout(layout *scopeLayout) {
 		return
 	}
 	cur, ok := c.activeTabInLayout(layout)
-	if !ok || cur.Kind != string(state.PanelStart) {
+	if !ok || cur.Kind != string(statewf.PanelStart) {
 		return
 	}
 	for i, existing := range layout.Tabs {
@@ -558,7 +559,7 @@ func (c *Controller) replaceStartTabInLayout(layout *scopeLayout, replacement st
 	if layout == nil {
 		return false
 	}
-	if cur, ok := c.activeTabInLayout(layout); ok && cur.Kind == string(state.PanelStart) {
+	if cur, ok := c.activeTabInLayout(layout); ok && cur.Kind == string(statewf.PanelStart) {
 		for i, existing := range layout.Tabs {
 			if existing.ID == cur.ID {
 				delete(c.tabShell, existing.ID)
@@ -567,7 +568,7 @@ func (c *Controller) replaceStartTabInLayout(layout *scopeLayout, replacement st
 			}
 		}
 	}
-	if len(layout.Tabs) == 1 && layout.Tabs[0].Kind == string(state.PanelStart) {
+	if len(layout.Tabs) == 1 && layout.Tabs[0].Kind == string(statewf.PanelStart) {
 		delete(c.tabShell, layout.Tabs[0].ID)
 		layout.Tabs[0] = replacement
 		return true
@@ -579,9 +580,9 @@ func (c *Controller) appendStartTab(layout *scopeLayout) statewf.PanelTabRef {
 	tabID := c.allocTabID()
 	ref := statewf.PanelTabRef{
 		ID:    tabID,
-		Kind:  string(state.PanelStart),
+		Kind:  string(statewf.PanelStart),
 		Owner: c.activeScope,
-		Key:   string(state.PanelStart),
+		Key:   string(statewf.PanelStart),
 	}
 	c.tabShell[tabID] = &tabShellMeta{}
 	layout.Tabs = append(layout.Tabs, ref)
@@ -607,12 +608,12 @@ func (c *Controller) updateTabShellMeta(tabID int, title string, icon *ui.SVG) {
 	}
 }
 
-func (c *Controller) resolveKindMultiplicity(kind state.PanelTabKind, reqMultiple bool) (bool, statepluginsSpec, bool) {
+func (c *Controller) resolveKindMultiplicity(kind statewf.PanelTabKind, reqMultiple bool) (bool, statepluginsSpec, bool) {
 	switch kind {
-	case state.PanelTerminal, state.PanelPreview, state.PanelBrowser, state.PanelSideChat, state.PanelSubagents:
+	case statewf.PanelTerminal, statewf.PanelPreview, statewf.PanelBrowser, statewf.PanelSideChat, statewf.PanelSubagents:
 		return true, statepluginsSpec{}, false
-	case state.PanelStart, state.PanelFiles, state.PanelGit, state.PanelPlan, state.PanelReview,
-		state.PanelTasks, state.PanelWebPreview:
+	case statewf.PanelStart, statewf.PanelFiles, statewf.PanelGit, statewf.PanelPlan, statewf.PanelReview,
+		statewf.PanelTasks, statewf.PanelWebPreview:
 		return false, statepluginsSpec{}, false
 	default:
 		spec, ok := c.findPluginPanelSpec(string(kind), locales.In(locales.ActiveLocale()))

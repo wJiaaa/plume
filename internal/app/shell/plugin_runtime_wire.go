@@ -24,6 +24,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -264,7 +265,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		ReloadSessions: a.sessions.ReloadSessions,
 		OpenPlanPanel:  a.openPlanPanel,
 		FormatModels:   setproviders.FormatCapextModels,
-		ListImageModels: func() []state.ComposerModel {
+		ListImageModels: func() []pane.ComposerModel {
 			return setproviders.ImageModels(&a.App)
 		},
 		GetDefaultImageModel: func() string {
@@ -520,7 +521,7 @@ func (a *app) wirePluginProviders(pluginRT *pluginruntime.Runtime) {
 	if a == nil || pluginRT == nil {
 		return
 	}
-	provReg, rt := providers.NewRegistry(setproviders.EnsureProviderStore(&a.App)), a.RT
+	provReg, rt := providers.NewRegistry(setproviders.EnsureProviderStore(&a.App, &a.settings.providers)), a.RT
 	a.ProviderRegistry = provReg
 	if rt != nil {
 		pluginRT.SetProvidersChangedCallback(func(_ string) {

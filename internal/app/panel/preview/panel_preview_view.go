@@ -12,8 +12,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -319,13 +319,13 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 		ed.Refresh()
 	})
 
-	selQuote := &state.SelectionQuoteState{}
+	selQuote := &statetranscript.SelectionQuoteState{}
 	extraMenu := a.previewEditorExtraMenu(st, ed, selQuote)
 	edHost := kit.EditorViewWithMenu(ed, &slot.handle, extraMenu).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 	a.mountPreviewEditorSelectionQuote(tabID, st, selQuote, edHost, ed)
 }
 
-func (a *view) previewEditorExtraMenu(st *TabState, mountedEd *editor.State, selQuote *state.SelectionQuoteState) func(m locales.Messages, closeMenu func()) {
+func (a *view) previewEditorExtraMenu(st *TabState, mountedEd *editor.State, selQuote *statetranscript.SelectionQuoteState) func(m locales.Messages, closeMenu func()) {
 	if st == nil {
 		return nil
 	}
@@ -474,7 +474,7 @@ func (a *view) renderPreviewMarkdown(tabID int, st *TabState) {
 		prep = preparePreviewMarkdown(st.Text)
 		st.MdPrepared = prep
 	}
-	selQuote := &state.SelectionQuoteState{}
+	selQuote := &statetranscript.SelectionQuoteState{}
 	if prep != nil && prep.ChunkCount() > 1 {
 		indices := make([]int, prep.ChunkCount())
 		for i := range indices {

@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -54,7 +55,7 @@ func TestPanelTabGeomMatchesLayout(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-geom",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 1100}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 1100}),
 		Sessions:  []session.Summary{{ID: "sess-geom", Title: "估宽核对"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
@@ -86,18 +87,18 @@ func TestPanelTabGeomMatchesLayout(t *testing.T) {
 		return stateplugins.PanelTabMeta{Title: "inline", InlineTabs: out}, true
 	}
 
-	refFiles, ok := ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
+	refFiles, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
 	if !ok {
 		t.Fatal("打开文件标签失败")
 	}
-	refGit, _ := ctrl.Open(OpenRequest{Kind: state.PanelGit, OpenPanel: true})
+	refGit, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelGit, OpenPanel: true})
 	refPrev, _ := ctrl.Open(OpenRequest{
-		Kind:           state.PanelPreview,
+		Kind:           statewf.PanelPreview,
 		RestoreVersion: statewf.PanelRestoreVersionV1,
 		InitialBlob:    makePreviewBlob(t, t.TempDir(), "ab.md"),
 		OpenPanel:      true,
 	})
-	refInline, _ := ctrl.Open(OpenRequest{Kind: state.PanelTabKind(inlineKind), OpenPanel: true})
+	refInline, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelTabKind(inlineKind), OpenPanel: true})
 	_ = refFiles
 	_ = refGit
 	_ = refPrev

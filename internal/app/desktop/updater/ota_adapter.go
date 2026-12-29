@@ -16,7 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/infra/platform/ota"
 )
 
@@ -31,7 +31,7 @@ type OTAUpdaterConfig struct {
 	AllowDowngrade bool
 	HTTPClient     *http.Client
 	Installer      ota.Installer
-	Fallback       state.AppUpdater
+	Fallback       stateupd.AppUpdater
 	OnQuit         func()
 	OnRelaunch     func()
 	ChannelFeedURL func(channel string) string
@@ -43,7 +43,7 @@ type OTAUpdaterAdapter struct {
 }
 
 // NewDefaultUpdater 构造生产环境默认更新适配器：优先使用编译期注入的 L0 OTA 增量引擎，未配置时回落至 MygoUpdaterAdapter。
-func NewDefaultUpdater(dataDir string) state.AppUpdater {
+func NewDefaultUpdater(dataDir string) stateupd.AppUpdater {
 	embedded := ota.EmbeddedConfig()
 	var pub ed25519.PublicKey
 	if embedded.Enabled() {
@@ -122,12 +122,12 @@ func (a *OTAUpdaterAdapter) Enabled() bool {
 }
 
 // Check 使用配置默认渠道执行一次更新检查。
-func (a *OTAUpdaterAdapter) Check(ctx context.Context) (state.UpdateRelease, error) {
+func (a *OTAUpdaterAdapter) Check(ctx context.Context) (stateupd.UpdateRelease, error) {
 	return a.CheckForChannel(ctx, a.cfg.Channel)
 }
 
 // CheckForChannel 按目标更新渠道（stable / beta）拉取并验签远端清单，同时与本地基线比对增量补丁。
-func (a *OTAUpdaterAdapter) CheckForChannel(ctx context.Context, channel string) (state.UpdateRelease, error) {
+func (a *OTAUpdaterAdapter) CheckForChannel(ctx context.Context, channel string) (stateupd.UpdateRelease, error) {
 	if a == nil {
 		return nil, mygo.ErrUpdatesDisabled
 	}
@@ -288,11 +288,11 @@ func (h *otaReleaseHandle) Notes() string {
 	return h.check.ReleaseNotes
 }
 
-func (h *otaReleaseHandle) Metadata() state.UpdateReleaseMeta {
+func (h *otaReleaseHandle) Metadata() stateupd.UpdateReleaseMeta {
 	if h == nil || h.check == nil {
-		return state.UpdateReleaseMeta{}
+		return stateupd.UpdateReleaseMeta{}
 	}
-	return state.UpdateReleaseMeta{
+	return stateupd.UpdateReleaseMeta{
 		Channel:      string(ota.NormalizeChannel(string(h.check.Channel))),
 		IsDelta:      h.check.MatchedPatch != nil && h.check.DeltaSize > 0,
 		FullSize:     h.check.FullSize,
@@ -303,14 +303,14 @@ func (h *otaReleaseHandle) Metadata() state.UpdateReleaseMeta {
 }
 
 func (h *otaReleaseHandle) Install(ctx context.Context, progress func(downloaded, total int64)) error {
-	return h.PrepareWithProgress(ctx, func(p state.UpdateProgress) {
+	return h.PrepareWithProgress(ctx, func(p stateupd.UpdateProgress) {
 		if progress != nil {
 			progress(p.Downloaded, p.Total)
 		}
 	})
 }
 
-func (h *otaReleaseHandle) PrepareWithProgress(ctx context.Context, onProgress func(state.UpdateProgress)) error {
+func (h *otaReleaseHandle) PrepareWithProgress(ctx context.Context, onProgress func(stateupd.UpdateProgress)) error {
 	if h == nil || h.engine == nil || h.check == nil {
 		return errors.New("ota update handle unavailable")
 	}
@@ -318,7 +318,7 @@ func (h *otaReleaseHandle) PrepareWithProgress(ctx context.Context, onProgress f
 		if onProgress == nil {
 			return
 		}
-		onProgress(state.UpdateProgress{
+		onProgress(stateupd.UpdateProgress{
 			Phase:          mapOTAStageToPhase(ev.Stage),
 			IsDelta:        ev.Mode == ota.ModeDelta,
 			Downloaded:     ev.Downloaded,
@@ -383,29 +383,29 @@ func (h *otaReleaseHandle) ResetDownloadState() error {
 	return h.engine.ResetDownloadState(h.check.TargetVersion)
 }
 
-func mapOTAStageToPhase(st ota.Stage) state.UpdatePhase {
+func mapOTAStageToPhase(st ota.Stage) stateupd.UpdatePhase {
 	switch st {
 	case ota.StageChecking:
-		return state.UpdatePhaseChecking
+		return stateupd.UpdatePhaseChecking
 	case ota.StagePreparingBaseline:
-		return state.UpdatePhasePreparingBaseline
+		return stateupd.UpdatePhasePreparingBaseline
 	case ota.StageDownloadingPatch:
-		return state.UpdatePhaseDownloadingPatch
+		return stateupd.UpdatePhaseDownloadingPatch
 	case ota.StageVerifyingPatch:
-		return state.UpdatePhaseVerifyingPatch
+		return stateupd.UpdatePhaseVerifyingPatch
 	case ota.StageApplyingPatch:
-		return state.UpdatePhaseApplyingPatch
+		return stateupd.UpdatePhaseApplyingPatch
 	case ota.StageFallbackFull:
-		return state.UpdatePhaseFallbackFull
+		return stateupd.UpdatePhaseFallbackFull
 	case ota.StageDownloadingFull:
-		return state.UpdatePhaseDownloadingFull
+		return stateupd.UpdatePhaseDownloadingFull
 	case ota.StageVerifyingFull:
-		return state.UpdatePhaseVerifyingFull
+		return stateupd.UpdatePhaseVerifyingFull
 	case ota.StageReady:
-		return state.UpdatePhaseReady
+		return stateupd.UpdatePhaseReady
 	case ota.StageInstalling:
-		return state.UpdatePhaseInstalling
+		return stateupd.UpdatePhaseInstalling
 	default:
-		return state.UpdatePhaseNone
+		return stateupd.UpdatePhaseNone
 	}
 }

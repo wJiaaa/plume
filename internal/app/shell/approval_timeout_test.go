@@ -11,7 +11,8 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -92,7 +93,7 @@ func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 	s1 := seedTestSession(t, h, "待批准会话", nil)
 	s2 := seedTestSession(t, h, "失败会话", nil)
 	h.settle()
-	sidebarsess.SetSessionActivity(&h.app.App, s2.ID, state.ActivityFailed)
+	sidebarsess.SetSessionActivity(&h.app.App, s2.ID, statenav.ActivityFailed)
 
 	// 1. 验证入队审批触发桌面通知、设置过期时间，并在侧栏分组摘要与通知列表中居于最高优先级。
 	notified := 0
@@ -143,7 +144,7 @@ func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 
 	// 2. 验证真实 approver 计时器（统一 5 分钟超时契约）超时自动拒绝并清空待审批列表。
 	h.app.turns.ApprovalTimeout = 60 * time.Millisecond
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &approvalTestModel{} }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return &approvalTestModel{} }
 	h.app.turns.StartTurn(h.app.Views[s1.ID], "run", nil, false, h.app.Models[0])
 
 	h.applyUntil("approval timeout", func() bool {

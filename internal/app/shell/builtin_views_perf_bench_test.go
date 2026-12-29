@@ -45,6 +45,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -946,8 +947,8 @@ func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport 
 			// Wheel 内部已执行单次 Frame()，严禁再叠加 Advance/Frame 造成多帧计时失真。
 			h.tester.Wheel(wheelPt, 0, dy, true, 0)
 			wheelOps++
-			if h.app.SidebarScroll != nil {
-				if y := h.app.SidebarScroll.Y(); y > maxScrollY {
+			if sc := h.app.sidebar.rail.ScrollState().PeekMain(); sc != nil {
+				if y := sc.Y(); y > maxScrollY {
 					maxScrollY = y
 				}
 			}
@@ -1088,8 +1089,8 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 
 	sessID := "perf-toolcards-1000"
 	now := time.Now()
-	msgs := make([]*state.ChatMessage, 0, msgCount+1)
-	msgs = append(msgs, &state.ChatMessage{
+	msgs := make([]*statetranscript.ChatMessage, 0, msgCount+1)
+	msgs = append(msgs, &statetranscript.ChatMessage{
 		Id:        1,
 		Seq:       1,
 		Mine:      true,
@@ -1097,13 +1098,13 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 		Done:      true,
 		CreatedAt: now.Add(-time.Minute),
 	})
-	var targetCard *state.ToolCallEntry
-	var targetMsg *state.ChatMessage
+	var targetCard *statetranscript.ToolCallEntry
+	var targetMsg *statetranscript.ChatMessage
 	for m := range msgCount {
-		calls := make([]*state.ToolCallEntry, 0, cardsPerMsg)
+		calls := make([]*statetranscript.ToolCallEntry, 0, cardsPerMsg)
 		for k := range cardsPerMsg {
 			idx := m*cardsPerMsg + k
-			tc := &state.ToolCallEntry{
+			tc := &statetranscript.ToolCallEntry{
 				Id:         fmt.Sprintf("call-%04d", idx),
 				Name:       "read",
 				Status:     "done",
@@ -1123,7 +1124,7 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 				targetCard = tc
 			}
 		}
-		cm := &state.ChatMessage{
+		cm := &statetranscript.ChatMessage{
 			Id:        m + 2,
 			Seq:       m + 2,
 			Mine:      false,
@@ -1133,7 +1134,7 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 			CreatedAt: now.Add(-time.Duration(msgCount-m) * time.Second),
 		}
 		if m == msgCount-1 {
-			cm.Stream = state.NewStreamSignals(cm.Text, "", false)
+			cm.Stream = statetranscript.NewStreamSignals(cm.Text, "", false)
 			targetMsg = cm
 		}
 		msgs = append(msgs, cm)
@@ -1206,14 +1207,14 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	parentID := "perf-parent-sess"
 	childID := "perf-child-sess"
 	now := time.Now()
-	streamMsg := &state.ChatMessage{
+	streamMsg := &statetranscript.ChatMessage{
 		Id:        2,
 		Seq:       2,
 		Mine:      false,
 		Text:      "开始分析代码变更：",
 		Done:      false,
 		Streamed:  true,
-		Stream:    state.NewStreamSignals("开始分析代码变更：", "", false),
+		Stream:    statetranscript.NewStreamSignals("开始分析代码变更：", "", false),
 		CreatedAt: now,
 	}
 	h.app.ReplaceSessionList([]session.Summary{
@@ -1225,7 +1226,7 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	attachTestSessionView(&h.app.App, parentID, &state.SessionView{Id: parentID})
 	attachTestSessionView(&h.app.App, childID, &state.SessionView{
 		Id: childID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "请逐条流式总结 diff 风险", Done: true, CreatedAt: now.Add(-time.Second)},
 			streamMsg,
 		},

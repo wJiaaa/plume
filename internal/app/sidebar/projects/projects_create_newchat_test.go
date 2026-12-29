@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
@@ -16,7 +18,7 @@ func TestSubmitProjectCreateOpensNewChatInCreatedProject(t *testing.T) {
 	appDir := t.TempDir()
 
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Projects: []project.Project{
 			{ID: "p-old", Name: "OldProj", Path: appDir, Folders: []string{appDir}},
 		},
@@ -29,7 +31,7 @@ func TestSubmitProjectCreateOpensNewChatInCreatedProject(t *testing.T) {
 	a.Composer.Panes.Primary = left
 	a.Composer.Panes.ActiveID = left.ID
 	a.CurrentID = "sess-old"
-	a.Workspace.ProjectCreate = &state.ProjectCreateState{Name: "FreshProj", Folders: []string{projDir}}
+	a.Workspace.ProjectCreate = &statenav.ProjectCreateState{Name: "FreshProj", Folders: []string{projDir}}
 
 	var opened []string
 	h := &Host{SessionActions: &stubSessionActions{openSession: func(sessionID string) { opened = append(opened, sessionID) }}}

@@ -15,7 +15,9 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
@@ -137,11 +139,11 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 	part2 := part1 + `<Slider name="ratio" label="比例" min="0" max="100" step="10" default="20" unit="%" />` + "\n  <Text>当前：{ratio}%</Text>\n"
 	full := part2 + "</Card>\n```"
 
-	msg := &state.ChatMessage{Id: 301, Seq: -1, Mine: false, Text: prefix, Done: false}
-	view := &state.SessionView{Id: sid, Messages: []*state.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
+	msg := &statetranscript.ChatMessage{Id: 301, Seq: -1, Mine: false, Text: prefix, Done: false}
+	view := &state.SessionView{Id: sid, Messages: []*statetranscript.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 	app := &state.App{
 		RT:        rt,
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		CurrentID: sid,
 		Sessions:  []session.Summary{sum},
 		Views:     map[string]*state.SessionView{sid: view},
@@ -234,8 +236,8 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 	tt.Close()
 
 	// 重开会话（全新 SessionView），异步从 SQLite 原地恢复。
-	reopenMsg := &state.ChatMessage{Id: 1, Seq: 7, Mine: false, Text: full, Done: true}
-	reopenView := &state.SessionView{Id: sid, Messages: []*state.ChatMessage{reopenMsg}}
+	reopenMsg := &statetranscript.ChatMessage{Id: 1, Seq: 7, Mine: false, Text: full, Done: true}
+	reopenView := &state.SessionView{Id: sid, Messages: []*statetranscript.ChatMessage{reopenMsg}}
 	app.Views[sid] = reopenView
 	reopenDone := ui.NewSignal(true)
 	reopenSrc := ui.NewSignal(full)
@@ -285,10 +287,10 @@ func TestNativeUIOver2500BytesZeroNodeRebuildAndRectStable(t *testing.T) {
 		t.Fatalf("测试回复必须 > 2500 字节，实际=%d", len(full))
 	}
 
-	msg := &state.ChatMessage{Id: 401, Seq: 1, Mine: false, Text: full, Done: false}
-	sv := &state.SessionView{Id: "sess-zero-rebuild", Messages: []*state.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
+	msg := &statetranscript.ChatMessage{Id: 401, Seq: 1, Mine: false, Text: full, Done: false}
+	sv := &state.SessionView{Id: "sess-zero-rebuild", Messages: []*statetranscript.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 	app := &state.App{
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		CurrentID: sv.Id,
 		Sessions:  []session.Summary{{ID: sv.Id}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
@@ -372,10 +374,10 @@ func TestNativeUIJSONPlaceholderAndClosedDiagnosticsMerged(t *testing.T) {
 	jsonClosed := jsonOpen + `}]}` + "\n```"
 	var diags []string
 
-	msg := &state.ChatMessage{Id: 501, Seq: 1, Mine: false, Text: jsonOpen, Done: false}
-	sv := &state.SessionView{Id: "sess-json", Messages: []*state.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
+	msg := &statetranscript.ChatMessage{Id: 501, Seq: 1, Mine: false, Text: jsonOpen, Done: false}
+	sv := &state.SessionView{Id: "sess-json", Messages: []*statetranscript.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 	app := &state.App{
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		CurrentID: sv.Id,
 		Sessions:  []session.Summary{{ID: sv.Id}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
@@ -436,10 +438,10 @@ func TestNativeUIStickToBottomScrollNoBacktrackAnd3KBPause(t *testing.T) {
 		t.Fatalf("需要约 3KB 界面块，实际=%d", len(body))
 	}
 
-	msg := &state.ChatMessage{Id: 601, Seq: 1, Mine: false, Text: prefix, Done: false}
-	sv := &state.SessionView{Id: "sess-scroll", Messages: []*state.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
+	msg := &statetranscript.ChatMessage{Id: 601, Seq: 1, Mine: false, Text: prefix, Done: false}
+	sv := &state.SessionView{Id: "sess-scroll", Messages: []*statetranscript.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 	app := &state.App{
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		CurrentID: sv.Id,
 		Sessions:  []session.Summary{{ID: sv.Id}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
@@ -519,10 +521,10 @@ func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 	pal.Reduced = true
 
 	t.Run("branch_isolation", func(t *testing.T) {
-		svA := &state.SessionView{Id: "branch-a", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
-		svB := &state.SessionView{Id: "branch-b", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
+		svA := &state.SessionView{Id: "branch-a", Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
+		svB := &state.SessionView{Id: "branch-b", Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 		app := &state.App{
-			Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs:    prefs.NewStore(prefs.DefaultPreferences()),
 			Sessions: []session.Summary{{ID: "branch-a"}, {ID: "branch-b"}},
 			Views:    map[string]*state.SessionView{"branch-a": svA, "branch-b": svB},
 		}
@@ -567,10 +569,10 @@ func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 
 		sv := &state.SessionView{
 			Id:       sum.ID,
-			Messages: []*state.ChatMessage{{Id: 1, Seq: recs[1].Seq, Text: uiMD, Done: true}},
+			Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: recs[1].Seq, Text: uiMD, Done: true}},
 			NativeUI: state.SessionNativeUIStates{Loaded: true, Raw: map[string]json.RawMessage{}},
 		}
-		app := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences()), Sessions: []session.Summary{sum}, Views: map[string]*state.SessionView{sum.ID: sv}}
+		app := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences()), Sessions: []session.Summary{sum}, Views: map[string]*state.SessionView{sum.ID: sv}}
 		msgID := ui.NewSignal(1)
 		tt := ui.NewTester(func() {
 			theme.Bind(theme.StaticReader(pal))
@@ -604,7 +606,7 @@ func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 		if err != nil || len(recs2) != 2 || recs2[1].Seq != 1 {
 			t.Fatalf("重新生成后新回答应复用 Seq=1：recs=%+v err=%v", recs2, err)
 		}
-		sv.Messages = []*state.ChatMessage{{Id: 2, Seq: recs2[1].Seq, Text: uiMD, Done: true}}
+		sv.Messages = []*statetranscript.ChatMessage{{Id: 2, Seq: recs2[1].Seq, Text: uiMD, Done: true}}
 		msgID.Set(2)
 		tt.Frame()
 
@@ -649,8 +651,8 @@ func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 
 	t.Run("stop_local_interactive_but_no_send", func(t *testing.T) {
 		var sends int
-		sv := &state.SessionView{Id: "stopped", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true, Stopped: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
-		app := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences()), Sessions: []session.Summary{{ID: "stopped"}}, Views: map[string]*state.SessionView{"stopped": sv}}
+		sv := &state.SessionView{Id: "stopped", Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true, Stopped: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
+		app := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences()), Sessions: []session.Summary{{ID: "stopped"}}, Views: map[string]*state.SessionView{"stopped": sv}}
 		host := &Host{SendNativeUIMessage: func(_, _, _, _ string, _ uint64) bool { sends++; return true }}
 		tt := ui.NewTester(func() {
 			theme.Bind(theme.StaticReader(pal))
@@ -684,8 +686,8 @@ func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 
 	t.Run("legacy_block_renders_normally", func(t *testing.T) {
 		legacyMD := "```ui\n<Card title=\"旧版历史块\"><Stat label=\"耗时\" value=\"12\" unit=\"ms\" /></Card>\n```"
-		sv := &state.SessionView{Id: "legacy", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Text: legacyMD, Done: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
-		app := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences()), Sessions: []session.Summary{{ID: "legacy"}}, Views: map[string]*state.SessionView{"legacy": sv}}
+		sv := &state.SessionView{Id: "legacy", Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 1, Text: legacyMD, Done: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
+		app := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences()), Sessions: []session.Summary{{ID: "legacy"}}, Views: map[string]*state.SessionView{"legacy": sv}}
 		tt := ui.NewTester(func() {
 			theme.Bind(theme.StaticReader(pal))
 			uimd.View(legacyMD, OptionsForSession(app, nil, pal, "", "legacy", 1, KindReply)).Key("leg")

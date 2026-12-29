@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -46,26 +47,26 @@ func (a *view) effectiveStarredFor(targetSID string) []string {
 	return starred
 }
 
-func resolveEffectiveRailPick(cur state.ModelRailPick, railed, hasStarred bool, houses []kit.ModelBrand) state.ModelRailPick {
+func resolveEffectiveRailPick(cur pane.ModelRailPick, railed, hasStarred bool, houses []kit.ModelBrand) pane.ModelRailPick {
 	pick := cur
 	if pick == "" || !railed {
-		return state.RailPickAll
+		return pane.RailPickAll
 	}
-	if pick == state.RailPickFavourites {
+	if pick == pane.RailPickFavourites {
 		if !hasStarred {
-			return state.RailPickAll
+			return pane.RailPickAll
 		}
 		return pick
 	}
-	if pick == state.RailPickAll {
+	if pick == pane.RailPickAll {
 		return pick
 	}
 	for _, h := range houses {
-		if state.ModelRailPick(h) == pick {
+		if pane.ModelRailPick(h) == pick {
 			return pick
 		}
 	}
-	return state.RailPickAll
+	return pane.RailPickAll
 }
 
 func (a *view) buildModelMenuOpenFor(win *state.WindowScope, ps *state.PaneScope) {
@@ -84,7 +85,7 @@ func (a *view) buildModelMenuOpenFor(win *state.WindowScope, ps *state.PaneScope
 
 	type scopeBundle struct {
 		scope   modelMenuScope
-		cache   *state.ModelMenuCache
+		cache   *pane.ModelMenuCache
 		lock    sessionEngineLock
 		starred []string
 	}
@@ -124,7 +125,7 @@ func (a *view) buildModelMenuOpenFor(win *state.WindowScope, ps *state.PaneScope
 	ui.DynamicOn(modeMemo.Get, func(mode modelMenuOpenMode) {
 		a.buildModelMenuCard(
 			ps, pal, readRed, readMsgs, mode, targetPane, scroll, pointerGate,
-			func() (modelMenuScope, *state.ModelMenuCache, []string) {
+			func() (modelMenuScope, *pane.ModelMenuCache, []string) {
 				b := bundleMemo.Get()
 				return b.scope, b.cache, b.starred
 			},
@@ -138,12 +139,12 @@ func (a *view) buildModelMenuCard(
 	readRed func() bool,
 	readMsgs func() locales.Messages,
 	mode modelMenuOpenMode,
-	targetPane *state.ChatPane,
+	targetPane *pane.ChatPane,
 	scroll *ui.ScrollState,
 	pointerGate *overlay.PointerHoverGate,
-	readBundle func() (modelMenuScope, *state.ModelMenuCache, []string),
+	readBundle func() (modelMenuScope, *pane.ModelMenuCache, []string),
 ) {
-	effectivePickMemo := ui.NewMemo(func() state.ModelRailPick {
+	effectivePickMemo := ui.NewMemo(func() pane.ModelRailPick {
 		scope, _, _ := readBundle()
 		return resolveEffectiveRailPick(ps.ModelMenu.WatchPick(), mode.railed, len(scope.allFavs) > 0, scope.houses)
 	})
@@ -166,12 +167,12 @@ func (a *view) buildModelMenuCard(
 		_ = ps.ModelMenu.WatchCollapseRev()
 
 		baseGroups := scope.groups
-		if pick != state.RailPickAll && pick != state.RailPickFavourites {
+		if pick != pane.RailPickAll && pick != pane.RailPickFavourites {
 			baseGroups = scope.byHouse[kit.ModelBrand(pick)]
 		}
 		shown := a.filterModelGroupsFor(ps, baseGroups, query)
 		var sections []modelMenuSection
-		if pick == state.RailPickFavourites {
+		if pick == pane.RailPickFavourites {
 			favs := scope.allFavs
 			if query != "" {
 				favs = a.favouriteIndices(shown, starred)
@@ -180,7 +181,7 @@ func (a *view) buildModelMenuCard(
 				sections = append(sections, modelMenuSection{key: "__favourites__", title: m.ModelMenuFavorites(), models: favs, foldable: false})
 			}
 		} else {
-			if query == "" && pick == state.RailPickAll && len(scope.allFavs) > 0 {
+			if query == "" && pick == pane.RailPickAll && len(scope.allFavs) > 0 {
 				sections = append(sections, modelMenuSection{key: "__favourites__", title: m.ModelMenuFavorites(), models: scope.allFavs, foldable: false})
 			}
 			for _, g := range shown {
@@ -273,7 +274,7 @@ func (a *view) buildModelMenuCard(
 		chooseModel: chooseModel,
 	}
 
-	anchorBtn := ps.AnchorButtonHandle(func(cp *state.ChatPane) ui.Element { return cp.ModelBtnHandle })
+	anchorBtn := ps.AnchorButtonHandle(func(cp *pane.ChatPane) ui.Element { return cp.ModelBtnHandle })
 	spec := overlay.PopoverSpec{
 		Key:             ps.ScopedOverlayKey("model-menu"),
 		Anchor:          anchorBtn,

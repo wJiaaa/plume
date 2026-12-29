@@ -27,7 +27,10 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
@@ -179,7 +182,7 @@ func TestCollabLineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	h.app.RT.Agent.Registry().RegisterTool(probe)
 
 	toolModel := &m2ToolOnceModel{toolName: "m2_scope_probe"}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return toolModel }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return toolModel }
 
 	// 预先登记子任务，验证 Waiters 已接线到 TaskLedger 并可被 PendingSummary 查询。
 	if err := h.app.RT.Collab.Tasks().Upsert(delivery.TaskRecord{
@@ -571,8 +574,8 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	showChildSig := ui.NewSignal(false)
 	revSig := ui.NewSignal(0)
 	var parentAreaText, childAreaText bool
-	pLight := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
-	pDark := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
+	pLight := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
+	pDark := theme.Compute(true, prefs.AccentPresets[0].Color, 0.5)
 	darkSig := ui.NewSignal(false)
 
 	tester := ui.NewTester(func() {
@@ -688,7 +691,7 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 	sv := &state.SessionView{
 		Id:            "sess-main",
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{
 				Id:        1,
 				Seq:       0,
@@ -746,7 +749,7 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 				Mine:      false,
 				Done:      true,
 				CreatedAt: now,
-				ToolCalls: []*state.ToolCallEntry{{
+				ToolCalls: []*statetranscript.ToolCallEntry{{
 					Id:         "tc-sub-1",
 					Name:       "subagent_spawn",
 					Input:      json.RawMessage(`{"role":"reviewer"}`),
@@ -859,7 +862,7 @@ func TestPeerLetterSkipsAutoTitleAndRendersRow(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Models = []state.ComposerModel{{
+	h.app.Models = []pane.ComposerModel{{
 		Id:         "openai/gpt-5",
 		ProviderID: "openai",
 		ModelID:    "gpt-5",
@@ -889,7 +892,7 @@ func TestPeerLetterSkipsAutoTitleAndRendersRow(t *testing.T) {
 	sv := &state.SessionView{
 		Id:            "sess-target",
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{
 				Id:        1,
 				Seq:       0,

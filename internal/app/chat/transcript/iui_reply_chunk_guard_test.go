@@ -7,6 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
@@ -36,13 +38,13 @@ func TestReplyWithUIFenceDoesNotSetReplyRevealedOnce(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("先给出简短结论，下面附带交互界面供调整。\n\n")
 	b.WriteString("```ui\n<Card title=\"长回复卡片\">\n  <Text>说明</Text>\n")
-	for b.Len() < state.ReplyChunkMinBytes+600 {
+	for b.Len() < statetranscript.ReplyChunkMinBytes+600 {
 		b.WriteString("  <Text>这一行用于撑过长回复自动拆块阈值，保证含 ui 围栏时不拆块重挂。</Text>\n")
 	}
 	b.WriteString("</Card>\n```\n")
 	text := b.String()
 
-	msg := &state.ChatMessage{
+	msg := &statetranscript.ChatMessage{
 		Id:       501,
 		Seq:      1,
 		Mine:     false,
@@ -50,7 +52,7 @@ func TestReplyWithUIFenceDoesNotSetReplyRevealedOnce(t *testing.T) {
 		Done:     true,
 		Streamed: true,
 	}
-	sv := &state.SessionView{Id: "sess-no-split", Messages: []*state.ChatMessage{msg}}
+	sv := &state.SessionView{Id: "sess-no-split", Messages: []*statetranscript.ChatMessage{msg}}
 	app := &state.App{
 		CurrentID: "sess-no-split",
 		Sessions:  []session.Summary{{ID: "sess-no-split"}},
@@ -58,7 +60,7 @@ func TestReplyWithUIFenceDoesNotSetReplyRevealedOnce(t *testing.T) {
 	}
 	cp := app.ActivePane()
 	cp.SessionID = sv.Id
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	v := newView(app, &Host{})
 

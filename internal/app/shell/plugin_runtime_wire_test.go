@@ -27,6 +27,8 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -538,7 +540,7 @@ func TestHostActionOpenPanelFilePreviewAndPathGuard(t *testing.T) {
 		t.Fatalf("relative file_preview failed: %v", err)
 	}
 	tab, ok := h.activePanelTab()
-	if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(intentFile) {
+	if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(intentFile) {
 		t.Fatalf("expected preview tab for %q, got open=%v tab=%+v", intentFile, h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 
@@ -804,7 +806,7 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 	const rawSecret = "sk-proj-1234567890abcdef1234567890"
 	attachTestSessionView(&h.app.App, "s-err", &state.SessionView{
 		Id: "s-err",
-		Messages: []*state.ChatMessage{{
+		Messages: []*statetranscript.ChatMessage{{
 			Failed: "Authorization: Bearer " + rawSecret + " " + strings.Repeat("x", 1200),
 		}},
 	})
@@ -940,7 +942,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 		t.Fatalf("首次打开原生侧聊应成功创建顶层多实例标签: tab1=%d ok=%v", tab1, ok)
 	}
 	ref1, found := h.app.panelCtrl.TabByID(tab1)
-	if !found || ref1.Kind != string(state.PanelSideChat) || ref1.Key != string(state.PanelSideChat)+":side-child-1" {
+	if !found || ref1.Kind != string(statewf.PanelSideChat) || ref1.Key != string(statewf.PanelSideChat)+":side-child-1" {
 		t.Fatalf("首次打开侧聊标签元信息异常: found=%v ref=%+v", found, ref1)
 	}
 
@@ -952,7 +954,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	if !ok || tab1Again != tab1 {
 		t.Fatalf("同一 sideSessionId 必须聚焦已有标签 %d，实际=%d (ok=%v)", tab1, tab1Again, ok)
 	}
-	if tabs := h.app.panelCtrl.MainTabIDsByKind(state.PanelSideChat); len(tabs) != 1 {
+	if tabs := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelSideChat); len(tabs) != 1 {
 		t.Fatalf("重复聚焦不得新增标签，实际标签数=%d (%v)", len(tabs), tabs)
 	}
 
@@ -964,7 +966,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	if !ok || tab2 <= 0 || tab2 == tab1 {
 		t.Fatalf("新侧聊 sideSessionId 应获得独立 tabId，tab1=%d tab2=%d ok=%v", tab1, tab2, ok)
 	}
-	if tabs := h.app.panelCtrl.MainTabIDsByKind(state.PanelSideChat); len(tabs) != 2 {
+	if tabs := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelSideChat); len(tabs) != 2 {
 		t.Fatalf("预期存在 2 个顶层侧聊多实例标签，实际=%v", tabs)
 	}
 
@@ -1079,7 +1081,7 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 
 	// 3. ResolvePanelKind：拒绝跨插件 ext:<other>:<slot>、核心/原生面板名（含 side-chat/subagents/browser/web-preview）与未注册字符串，仅放行本插件注册槽位。
 	for _, bad := range []string{
-		string(state.PanelSideChat), string(state.PanelSubagents),
+		string(statewf.PanelSideChat), string(statewf.PanelSubagents),
 		"browser", "web-preview", "terminal", "files", "git", "tasks", "trace", "unregistered",
 	} {
 		if got := h.app.actions.ResolvePanelKind("ext.evil", bad); got != "" {
@@ -1097,7 +1099,7 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	sHijack := seedTestSession(t, h, "跨插件面板隔离会话", nil)
 	h.app.sessions.OpenSession(sHijack.ID)
 	waitSessionLoaded(t, h, sHijack.ID)
-	sideChatKind := state.PanelSideChat
+	sideChatKind := statewf.PanelSideChat
 	panelframe.LaunchPanelKind(&h.app.panels.frame, sideChatKind)
 	if len(h.app.panelCtrl.MainTabIDsByKind(sideChatKind)) != 1 {
 		t.Fatal("应先打开侧聊面板用于关闭隔离测试")
@@ -1118,7 +1120,7 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	if err := runHostOpenWithPayload("ext.evil", "terminal", nil); err == nil {
 		t.Fatal("HostActionOpenPanel 越权打开核心 terminal 面板必须返回错误")
 	}
-	if err := runHostOpenWithPayload("ext.evil", string(state.PanelBrowser), nil); err == nil {
+	if err := runHostOpenWithPayload("ext.evil", string(statewf.PanelBrowser), nil); err == nil {
 		t.Fatal("HostActionOpenPanel 越权打开原生 browser 面板必须返回错误")
 	}
 }

@@ -4,11 +4,12 @@ package modelpicker
 import (
 	"testing"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
 
-func sampleThinkingModels() []Option {
-	return []Option{
+func sampleThinkingModels() []kit.ModelPickerOption {
+	return []kit.ModelPickerOption{
 		{
 			ID:               "anthropic/claude-opus",
 			ModelID:          "claude-opus-4-7",
@@ -119,7 +120,7 @@ func TestResolveModelThinkingUnsupportedAndCustomOptions(t *testing.T) {
 		t.Fatalf("不支持思考的模型不应返回档位列表，got=%+v", info.Options)
 	}
 
-	customModels := []Option{
+	customModels := []kit.ModelPickerOption{
 		{
 			ID:               "custom/deep",
 			Name:             "Custom Deep",
@@ -180,7 +181,7 @@ func TestEffectiveAndClampThinkingEffort(t *testing.T) {
 }
 
 func TestFilterOptionsExcludesExternalEngines(t *testing.T) {
-	src := append([]Option{{ID: "  ", Name: "Blank"}}, sampleThinkingModels()...)
+	src := append([]kit.ModelPickerOption{{ID: "  ", Name: "Blank"}}, sampleThinkingModels()...)
 
 	all := FilterOptions(src, false)
 	if len(all) != 4 {

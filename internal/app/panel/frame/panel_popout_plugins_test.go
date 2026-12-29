@@ -182,7 +182,7 @@ func TestSingleInstanceWebPreviewPopoutReopenFocusesExistingPopout(t *testing.T)
 	}
 	ctrl := NewController(a, h)
 
-	ref, ok := ctrl.Open(OpenRequest{Kind: state.PanelWebPreview, OpenPanel: true})
+	ref, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelWebPreview, OpenPanel: true})
 	if !ok {
 		t.Fatal("打开单实例交互预览面板失败")
 	}
@@ -191,7 +191,7 @@ func TestSingleInstanceWebPreviewPopoutReopenFocusesExistingPopout(t *testing.T)
 		t.Fatal("弹出交互预览面板失败")
 	}
 
-	reopened, ok := ctrl.Open(OpenRequest{Kind: state.PanelWebPreview, OpenPanel: true})
+	reopened, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelWebPreview, OpenPanel: true})
 	if !ok || reopened.ID != popRef.ID {
 		t.Fatalf("再次打开已弹出单实例交互预览应复用副窗 %d，实际=%+v ok=%v", popRef.ID, reopened, ok)
 	}
@@ -204,17 +204,17 @@ func TestSingleInstanceWebPreviewPopoutReopenFocusesExistingPopout(t *testing.T)
 }
 
 func TestCoreFlatPanelKindRecognizesCanonicalBuiltinPanels(t *testing.T) {
-	for _, kind := range []state.PanelTabKind{
-		state.PanelBrowser,
-		state.PanelWebPreview,
-		state.PanelSideChat,
-		state.PanelSubagents,
+	for _, kind := range []statewf.PanelTabKind{
+		statewf.PanelBrowser,
+		statewf.PanelWebPreview,
+		statewf.PanelSideChat,
+		statewf.PanelSubagents,
 	} {
 		if !isCoreFlatPanelKind(kind) {
 			t.Fatalf("核心内置面板 %q 必须在 StartPane 顶层平铺展示", kind)
 		}
 	}
-	for _, retired := range []state.PanelTabKind{
+	for _, retired := range []statewf.PanelTabKind{
 		"ext:plume.browser:browser-panel",
 		"ext:plume.preview:preview-panel",
 		"ext:plume.side-chat:side-chat",

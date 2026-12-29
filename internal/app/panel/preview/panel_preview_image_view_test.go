@@ -200,7 +200,7 @@ func TestBuildImagePreviewPaneRenderAndInteractions(t *testing.T) {
 		ImgH:   800,
 	}
 	h.setTabState(1, st)
-	ref := statewf.PanelTabRef{ID: 1, Kind: string(state.PanelPreview)}
+	ref := statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelPreview)}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {

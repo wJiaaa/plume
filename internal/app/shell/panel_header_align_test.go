@@ -15,8 +15,8 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 )
@@ -256,7 +256,7 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 		t.Fatal("全屏模式下对话主区输入框应隐藏")
 	}
 	// 全屏时右侧面板调宽热区禁用。
-	panelDividerX := float32(1240) - kit.CardInset - state.NormalizePanelWidth(h.app.Prefs.PanelWidth())
+	panelDividerX := float32(1240) - kit.CardInset - prefs.NormalizePanelWidth(h.app.Prefs.PanelWidth())
 	h.tester.MoveTo(ui.Point{X: panelDividerX, Y: 300})
 	if h.tester.Cursor() == s.CursorResizeColumn {
 		t.Fatal("全屏模式下不应触发分栏调宽光标")

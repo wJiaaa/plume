@@ -8,6 +8,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -21,7 +22,7 @@ func TestTranscriptRoutesSubagentDeliveryVsRelayUserBubbles(t *testing.T) {
 		"</subagent_result>"
 	sv := &state.SessionView{
 		Id: "sess-relay-routing",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{
 				Id: 1, Seq: 1, Mine: true, Done: true,
 				Text: "请并行调研模块边界",
@@ -112,7 +113,7 @@ func TestTranscriptRoutesSubagentDeliveryVsRelayUserBubbles(t *testing.T) {
 		ConversationCardIDs: map[string]struct{}{},
 	}
 	for _, msg := range sv.Messages {
-		recordVisiblePluginCardItem(state.TranscriptItem{Kind: state.ItemUser, Msg: msg}, sv.Id, sv, &vis)
+		recordVisiblePluginCardItem(statetranscript.TranscriptItem{Kind: statetranscript.ItemUser, Msg: msg}, sv.Id, sv, &vis)
 	}
 	if len(vis.DeliverySeqs) != 1 {
 		t.Fatalf("仅子智能体投递行应记入 DeliverySeqs，实际=%v", vis.DeliverySeqs)

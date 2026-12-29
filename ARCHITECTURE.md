@@ -14,9 +14,9 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | 模型配置 | 单独表单或 Magpie 插件 | 统一多服务商管理（Anthropic / OpenAI / Gemini / ChatGPT OAuth / 自定义端点）+ Magpie 双向网关编辑 + 共享 `modelpicker` 选择器 |
 | 动效与滚动 | `motion.css` 与浏览器滚动 | 主题/动效统一经 `internal/ui/tokens/motion` 与 `internal/ui/tokens/theme` 门面封装（CI 强制防裸调）；全站滚动统一走 `internal/ui/atoms/layout.NativeScroll` 与 `AttachNativeListPhysics`（原生滚动物理 + 独立统一 Overlay 滚动块） |
 
-## 目录全景（双模块共 247 个生产包：根 `plume` + 240 个 `internal/` 原子包 + 6 个 `pkg/` 契约包；`check_package_layout.py` 统计 246 个 `internal/` + `pkg/` 原子包）
+## 目录全景（双模块共 252 个生产包：根 `plume` + 245 个 `internal/` 原子包 + 6 个 `pkg/` 契约包；`check_package_layout.py` 统计 251 个 `internal/` + `pkg/` 原子包）
 
-> 硬性工程红线：根目录仅 2 个 `.go` 文件；`internal/` 仅 5 个顶层大域，`internal/app/` 精确受控于 **7** 个已登记应用域白名单 `ALLOWED_APP_DOMAINS`（`chat`/`desktop`/`panel`/`settings`/`shell`/`sidebar`/`state`，不纳入 `EXACT_RELAXED_FANOUT_DIRS`）；代码目录默认直接子目录扇出 **≤ 7**（仅精确非递归集合 `EXACT_RELAXED_FANOUT_DIRS` 放宽 **3** 个容器目录：`internal/app/desktop`、`internal/app/panel`、`internal/app/settings/dialog`）；历史 `internal/app/shell/builtin`、`internal/app/state/extensions/views`、`internal/app/pluginviews` 与 `internal/plugin/builtin`（含 `ops/`、`wire_builtin_views.go`、`builtin_contract.go`、`native_views*.go`）已物理退役并由 CI 永久拦截回潮；全仓任意 Go 包手写生产 `.go` 文件数默认 **≤ 20**（仅 `EXACT_RELAXED_PKG_FILES` 精确非递归特批 `internal/app/state` **1** 个包放宽至 **30**，当前 28/30）；所有手写生产 `.go` 文件 **≤ 650 行**（零压行 AST 违规）。
+> 硬性工程红线：根目录仅 2 个 `.go` 文件；`internal/` 仅 5 个顶层大域，`internal/app/` 精确受控于 **7** 个已登记应用域白名单 `ALLOWED_APP_DOMAINS`（`chat`/`desktop`/`panel`/`settings`/`shell`/`sidebar`/`state`，不纳入 `EXACT_RELAXED_FANOUT_DIRS`）；代码目录默认直接子目录扇出 **≤ 7**（仅精确非递归集合 `EXACT_RELAXED_FANOUT_DIRS` 放宽 **3** 个容器目录：`internal/app/desktop`、`internal/app/panel`、`internal/app/settings/dialog`）；历史 `internal/app/shell/builtin`、`internal/app/state/extensions/views`、`internal/app/state/diagnostics`、`internal/app/state/{common,shared,misc}`、`internal/app/pluginviews` 与 `internal/plugin/builtin`（含 `ops/`、`wire_builtin_views.go`、`builtin_contract.go`、`native_views*.go`）均由 CI 永久拦截出现或回潮；全仓任意 Go 包手写生产 `.go` 文件数严格统一 **≤ 20**（零单包文件数特批），且 `internal/app/state` 根包受 `ALLOWED_STATE_ROOT_FILES`（18 文件）封闭清单与 `state.App` 顶层字段封闭守卫双重约束、`internal/app/state/interaction` 为 0 平铺 `.go` 纯容器目录；所有手写生产 `.go` 文件 **≤ 650 行**（零压行 AST 违规）。
 
 | 位置 | 层级 | 包数 | 职责与核心子包 |
 | :--- | :---: | :---: | :--- |
@@ -26,7 +26,7 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | `internal/core/` | L1 领域 | 46 | 零 GUI 核心业务领域层：`llm/*`、`providers/`、`workspace/{.,approval,filechanges,gitutil/{.,worktree},project/{.,scripts},resources,sandbox,scratch}`（含工作区脏路径追踪器 `WorkspaceDirtyTracker` 及覆盖工作区/ScratchDirs/插件数据目录的全路径 `.plume/config.json` 与 `.plume/skills/` 硬审批围栏）、`session/`（Schema **v9** 关系投影，含 `media_assets`、`media_lineage` 与 `trace_events` + RO 无锁并发读）、`agent/*`（内聚原生界面 `ui_help`、`NativeUIDiagnostics`、受保护目录守卫与每步 `allowTools` 前置硬拦）、`commands/*`、`appearance/*` |
 | `internal/plugin/` | L1/L3 插件 | 24 | 外部原生插件微内核（`internal/plugin/builtin/` 已整体物理退役，0 内置契约插件）：`engine/`（零 GUI 无头外部执行引擎编排）、`host/*`（纯标准库 + 契约包，含握手隔离 `<DataDir>/plugin-data/<pluginID>` 下发）、`launcher/`（不可变 staging 启动、环境净化与进程树回收）、`runtime/*`（全仓唯一插件目录/启停/设置 KV/通用闹钟与通知中心/类型化生命周期事实源，含 `serviceLifecycleWG` 确定性关停排空、仅测试夹具可用的 `test_inproc.go`（CI 强制零生产调用）、Tier A 零 GUI 规则包 `rules`、`capimpl` 公共能力底座、`capext/{.,appearancehost,media,subsessions,webhost}` 无环能力叶子——补齐 `projects.list`/`models.list`（含独立脱敏图像模型目录 `imageModels`/`defaultImageModel`）/`permissions.read` 与瘦身 `web.browser`(5)/`web.preview`(8)）、`harness/`、`cli/{.,plume-plugin}` |
 | `internal/ui/` | L2 UI | 38 | 四级原子设计原生 UI 体系（零 `*app`、零业务依赖）：`tokens/*` → `atoms/*` → `molecules/*` → `engines/*`（含 `pluginsurface`，聚焦 15 类声明式原生轻槽位、13 种轻量节点与 `<PlumeListRow>` 纯值类型 `ListRow*`，零 `pluginapi` 依赖、零 `NativeHost`、零 `View`/`ViewCache` 与零硬编码语种；零 IPC 规则独立归口 `internal/plugin/runtime/rules`） |
-| `internal/app/state/` | L3 状态内核 | 14 | 共享状态内核与动作契约：`state`（主线程 `App` 零锁 + `Runtime` 并发隔离，`App` → `WindowScope` → 持久 `PaneScope`/`ChatPane` 三级非重叠生命周期与细粒度信号）、`anim`、`diagnostics`、`environment`、`extensions/*`（`plugins` 收敛为纯值 DTO 包）、`kit/*`、`prefs`、`workflow` |
+| `internal/app/state/` | L3 状态内核 | 19 | 应用状态与跨生命周期协调内核：根包 `state` 收敛为 **18 个封闭核心文件**（`ALLOWED_STATE_ROOT_FILES`，主线程 `App` 零锁 + `Runtime` 并发隔离，`App` → `WindowScope` → 持久 `PaneScope`/`ChatPane` 三级非重叠生命周期与细粒度信号，零跨包转导出别名）；顶层精确 **7/7** 子目录：`anim`、`environment`、`extensions/{.,browserdata,collabdata,plugins}`（含插件域信号与纯值 DTO）、`interaction/{diagnostics,navigation,overlay,transcript,update,welcome}`（0 平铺 `.go` 纯容器，承接 6 类跨业务域交互状态模型）、`kit/{.,modelpicker,pane,tweakbar}`、`prefs`、`workflow`（含 `PanelTabKind` 与面板域信号）；单域私有 UI 状态归属各垂直业务域 `Host` |
 | `internal/app/panel/` | L3 右侧面板 | 12 | `frame.Controller`（主线程零锁，纳入并发 AST 守护）唯一掌管面板布局、页签生命周期、拖拽松手单点落盘与契约面板 `MountSeq` 重挂；零互引原生标签叶子面板包按 `TabRef.ID` 自治持有活资源并统一实现 `LeafPanel`（`Restore`/`Snapshot`/`SetVisible`/`Dispose`），由 `frame/{.,diagnostics,startpane}` 单向组合 |
 | `internal/app/settings/` | L3 设置中心 | 24 | `providers`、`appearance`、`storage`、`commands` → `catalog` → `models` → `dialog/*`（`usage` 与 `worktree` 等原生内置模块直连本体，经 `actions.NativeBuiltinSpec` 接入「设置 › 插件 › 内置」统一开关；保留「设置 › 默认模型 › 图像模型」配置底座供外置生图插件消费） |
 | `internal/app/desktop/` | L3 桌面宿主 | 18 | `annotate`、`bridge/{.,web/{.,chromesync,page,panelctrl,preview,search,storage,tools}}`（`web` 根包当前 15/20 文件，`web.Service` 唯一掌管租约/`MountSeq`/晋升、预览与后台搜索权威；`page` 承接纯 URL/Origin/导航策略，`storage` 承接 `browser.json`/`tabs.json` 持久化，`search` 承接 2 槽后台搜索与动态页渲染池，`chromesync`/`page`/`preview`/`search`/`storage` 均零反向依赖）、`media`、`onboarding/{.,foxintro}`、`overlays/{.,environment}`、`stage`（内建双会话分屏舞台）、`updater`、`windows`（独立会话副窗与纯身份化 `PanelPopoutWindow`） |
@@ -48,7 +48,7 @@ plume (main.go + automation_e2e.go)
         ├──→ internal/app/shell/{pluginui/{.,nativeslots,tsxhost/{.,basic,embedded,form,interaction,media}},screenhost,sessionctl,turnctl/{.,collab/*},turnhost/{.,marketops,sessionops}}
         ├──→ internal/app/{panel,settings,desktop,sidebar,chat}/*
         │         (五大垂直业务域彼此零横向 import；跨域回调由 shell/wire*.go 装配到各域 Host；internal/app 共精确 7 应用域，0 内置原生视图域)
-        ├──→ internal/app/state/{.,anim,diagnostics,environment,extensions/{.,browserdata,plugins},kit/*,prefs,workflow}
+        ├──→ internal/app/state/{.,anim,environment,extensions/{.,browserdata,collabdata,plugins},interaction/{diagnostics,navigation,overlay,transcript,update,welcome},kit/{.,modelpicker,pane,tweakbar},prefs,workflow}
         ├──→ internal/plugin/{engine,runtime} ──→ internal/plugin/{host/*,launcher} ──→ P/{pluginapi,uischema}
         │         └──→ internal/ui/engines/pluginsurface ──→ L2 atoms/molecules/tokens, P/uischema
         ├──→ L2 UI 四级原子体系 (38 包，零 *app、零业务依赖，严格 tokens < atoms < molecules < engines)：
@@ -65,11 +65,40 @@ plume (main.go + automation_e2e.go)
 
 - **两级默认拒绝依赖门禁与三端校验**（`scripts/ci/check-imports.sh` 在 Darwin/Linux/Windows 三端并发采集根模块、`pkg/`、`internal/plugin/host/...` 与普通/`-tags=e2e` 桌面构建）：
   - **Tier A（精确白名单 + 双向紧致）**：覆盖 `pkg/**`、`plume`、`internal/plugin/{host,launcher}/**`、`internal/plugin/runtime/rules`（仅允许 Go 标准库与 `pkg/uischema`）、`internal/infra/**`、`internal/ui/**` 与 `internal/app/state` 根包，拦截未授权边、幽灵包与过期未用边。
-  - **Tier B（默认拒绝显式规则 + 同域 DAG）**：未知包与已永久退役的 `internal/app/shell/builtin/...`、`internal/app/state/extensions/views/...`、`internal/app/pluginviews/...`、`internal/plugin/builtin/ops/...` 直接拒绝；对 `core/**`、`plugin/{engine,harness,cli,runtime}/**`（除已归入 Tier A 的 `runtime/rules` 外；纯文档解析库已归入 Tier A `internal/infra/doctext/documents`）、`app/state/*`、`app/{chat,desktop,panel,settings,sidebar,shell}/**` 按显式允许目标域集合默认拒绝其余边（`desktop/bridge/web` 分层单向依赖 `chromesync`/`page`/`preview`/`search`/`storage`），保留 `settings`/`chat`/`sidebar`/`desktop`/`panel`/`shell`（含封闭 3 叶子 `hosts/*` 与 `pluginops/*` 容器）与 `plugin/runtime` 同域无环 DAG，并对 `APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS`（终态精确为空 `frozenset()`，全仓 0 内部生产包允许导入 `pkg/pluginsdk`，同时在桌面普通/E2E 传递依赖中拦截 `pkg/pluginsdk`）执行双向紧致集合校验。
+  - **Tier B（默认拒绝显式规则 + 同域 DAG）**：未知包与已永久退役的 `internal/app/shell/builtin/...`、`internal/app/state/extensions/views/...`、`internal/app/pluginviews/...`、`internal/plugin/builtin/ops/...` 直接拒绝；对 `core/**`、`plugin/{engine,harness,cli,runtime}/**`（除已归入 Tier A 的 `runtime/rules` 外；纯文档解析库已归入 Tier A `internal/infra/doctext/documents`）、`app/state/*`（全部子包严禁反向导入 `state` 根包，受显式单向无环同域 DAG 约束）、`app/{chat,desktop,panel,settings,sidebar,shell}/**` 按显式允许目标域集合默认拒绝其余边（`desktop/bridge/web` 分层单向依赖 `chromesync`/`page`/`preview`/`search`/`storage`），保留 `app/state/*`、`settings`/`chat`/`sidebar`/`desktop`/`panel`/`shell`（含封闭 3 叶子 `hosts/*` 与 `pluginops/*` 容器）与 `plugin/runtime` 同域无环 DAG，并对 `APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS`（终态精确为空 `frozenset()`，全仓 0 内部生产包允许导入 `pkg/pluginsdk`，同时在桌面普通/E2E 传递依赖中拦截 `pkg/pluginsdk`）执行双向紧致集合校验。
 - 任何包不得反向引用根 `plume`；除根 `main.go` 外，任何包不得反向引用 `internal/app/shell`；应用层严禁直引 `internal/plugin/host` 或 `pkg/pluginsdk`。
 - **桌面端零 `esbuild`**：`DefaultDataDir` 与 `EnsureCLILink` 已下沉至 L0 `internal/infra/platform/cli_link.go`，三端普通与 `-tags=e2e` 桌面构建严禁直接或传递引入 `github.com/evanw/esbuild`。
 - `internal/infra/**`、`internal/core/**`、`internal/plugin/builtin/**`、`internal/plugin/engine/**`、`internal/plugin/host/**`、`internal/plugin/launcher/**`、`internal/plugin/cli/**` 严禁依赖 `mygo/ui`、`mygo/markdown`、`mygo/shader`（仅白名单 SQLite 包允许 `mygo/plugins/sqlite`、`infra/locales` 允许 `mygo/i18n`）。
 - `internal/ui/**` 严格单向递增（`tokens → atoms → molecules → engines`），与 `internal/plugin/host` 和 `pkg/pluginsdk` 编译期隔离。
+
+### `internal/app/state` 模块结构与防再膨胀边界
+
+`internal/app/state` 仅承载跨多生命周期核心协调与跨业务域共享状态，顶层严格维持 `7/7` 目录扇出，根包收敛为 **18 个封闭核心文件**，全部子包严禁反向导入 `state` 根包：
+
+```text
+internal/app/state/                  [18 封闭核心文件] App / Runtime / SessionView / WindowScope / PaneScope 与跨生命周期协调内核（ALLOWED_STATE_ROOT_FILES）
+├── anim/                            共享 GPU 动效原语、文字交换与播尾节拍
+├── environment/                     会话环境卡片投影与共享卡片/浮层组件
+├── extensions/                      扩展中心交互态与插件域信号
+│   ├── browserdata/                 内置浏览器共享数据、起始页与快照
+│   ├── collabdata/                  协作任务、子会话与面板纯值投影
+│   └── plugins/                     插件目录与槽位纯值 DTO
+├── interaction/                     [纯容器，0 平铺 .go] 跨 ≥2 业务域共享交互状态模型（零 *App/*WindowScope 依赖）
+│   ├── diagnostics/                 多域任务面板、初始化等待条与上下文清单诊断投影
+│   ├── navigation/                  纯标量舞台导航快照、侧栏共享菜单/信号与设置导航元数据
+│   ├── overlay/                     跨窗确认请求（含代际）、CmdK 与灯箱状态模型
+│   ├── transcript/                  ChatMessage、ToolCallEntry、流式缓冲/播尾门控、TranscriptItem、TranscriptViewport、划词引用
+│   ├── update/                      跨桌面更新器与设置关于页共享的 OTA 更新状态与格式化
+│   └── welcome/                     跨对话/侧栏/开场的欢迎页与 3D 狐狸开场交接状态
+├── kit/                             无业务所有权的纯工具、修订号原语与独立微控件
+│   ├── modelpicker/                 共享模型选择弹层组件
+│   ├── pane/                        聊天窗格、输入框草稿/补全、媒体缓存与分屏状态机
+│   └── tweakbar/                    网页预览调参状态与控件
+├── prefs/                           持久化偏好模型、历史归一化与响应式 prefs.Store
+└── workflow/                        审批、计划、待办、交付与面板/会话动作契约（含 PanelTabKind 与面板域信号）
+```
+
+- **唯一状态落位与防再膨胀门禁**：新增状态统一按 [spec/tech/app-concurrency.md](spec/tech/app-concurrency.md) 中的「唯一状态落位决策树」与「五条状态所有权铁律」归位（单域私有 UI 状态留在对应垂直业务域 `Host`/`Controller`，严禁塞回 `state`）；机械门禁由全仓统一 `MAX_PKG_PROD_FILES = 20`（零单包文件数特批）、`ALLOWED_STATE_ROOT_FILES`（18 文件封闭清单）、`interaction/` 纯容器禁平铺、`RETIRED_FORBIDDEN_DIRS`（永久拦截 `state/diagnostics` 与 `state/{common,shared,misc}`）、`state/**` 生产代码零跨包转导出别名、`state.App` 顶层字段封闭清单 `allowedStateAppFields` 以及 `Rule 4` 真实包路径可变 UI 状态并发追踪共同守卫（详规则见 [spec/tech/architecture-layout.md](spec/tech/architecture-layout.md) 与 [spec/tech/app-concurrency.md](spec/tech/app-concurrency.md)）。
 
 ### 跨域动作契约与主壳单点装配
 
@@ -86,7 +115,7 @@ plume (main.go + automation_e2e.go)
 | 独立工具、自动化工作流或外部服务集成 | **外置纯契约插件**（官方/第三方市场插件消费 `pkg/pluginsdk`） | 仅依赖标准库与 `pkg/`；零 `plume/internal/...` 依赖；主仓 0 内置契约插件与 0 内置原生视图，严禁恢复 `internal/plugin/builtin/ops` 或 `internal/app/pluginviews` |
 | 外部插件自定义 UI（页面/面板/设置/卡片/微控件） | 第一层槽位选 `presentation: "tsx"` / `"html"`；高频微控件走第二层原生轻槽位 | `tsx` 按 `pkg/pluginapi.SupportsUISlotPresentation` 覆盖 10 个槽位（含 `modal`、`page_sidebar`、`page_header` 与支持 `host.tool_card.updated`/`host.session.deleted` 实时推送的 `tool_card`，显式排除 `document_viewer`），`html` 覆盖 8 个可挂载视图槽位；微控件经精简版 `pkg/uischema`（15 轻槽位 / 13 轻量节点 / 64 KiB 预算）+ `pluginsurface` 零 WebView 渲染 |
 | 跨 `≥ 2` 插件复用的公共宿主能力原语 | `pkg/pluginapi` + `internal/plugin/host/capgate` + `internal/plugin/runtime/{capimpl,capext/*}` | 新增公共能力或协议字段前须证明 `≥ 2` 插件复用价值；单插件私有交互统一走该插件自己的 `ui.rpc` |
-| 核心对话 / 面板 / 设置 / 侧栏 / 桌面窗口能力 | `internal/app/{chat,panel,settings,sidebar,desktop}/` 对应垂直域 | 先确认缺少它无法完成核心主链路；五大域零横向互引，跨域回调由 `shell/wire*.go` 单点装配，文案统一走 `internal/infra/locales` |
+| 核心对话 / 面板 / 设置 / 侧栏 / 桌面窗口能力 | `internal/app/{chat,panel,settings,sidebar,desktop}/` 对应垂直域 | 先确认缺少它无法完成核心主链路；五大域零横向互引，单域私有 UI 状态留在本域 `Host`，跨业务域共享状态按 [spec/tech/app-concurrency.md](spec/tech/app-concurrency.md) 决策树归位，跨域回调由 `shell/wire*.go` 单点装配，文案统一走 `internal/infra/locales` |
 | 跨页面复用的通用 UI 组件或排版/渲染引擎 | `internal/ui/{tokens,atoms,molecules,engines}/` | 严格单向递增 `tokens → atoms → molecules → engines`；零 `*app`、零业务、零 `internal/infra/locales` 直连，文案经参数或 `TextResolver` 注入 |
 | 零 GUI 核心业务领域或通用基础设施底座 | `internal/core/*`（L1）或 `internal/infra/*`（L0） | 严禁导入 `mygo/ui`、`mygo/markdown`、`mygo/shader`；外部输入与持久化落盘经 `internal/infra/storage/*` 与 `netguard` 守卫 |
 

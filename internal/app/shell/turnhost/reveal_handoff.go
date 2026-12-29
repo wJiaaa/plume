@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 )
 
 // RevealHandoffMaxWait 限制前台流式回复播尾交接的兜底上限（覆盖快收尾 420ms 与末字显影 400ms），
@@ -17,7 +18,7 @@ var RevealHandoffMaxWait = 1600 * time.Millisecond
 
 // WaitForTrailingReplyReveal 在后台协程等待目标会话最新助手回复完成前台快收尾播完。
 func WaitForTrailingReplyReveal(ctx context.Context, a *state.App, dispatch func(func()), sessionID string) error {
-	return runReplyRevealHandoff(ctx, a, dispatch, func() (*state.SessionView, *state.ChatMessage) {
+	return runReplyRevealHandoff(ctx, a, dispatch, func() (*state.SessionView, *statetranscript.ChatMessage) {
 		view := sessionops.ResolveSessionView(a, sessionID)
 		return view, trailingAssistantReply(view)
 	}, false, nil)
@@ -29,12 +30,12 @@ func WaitForStepReplyReveal(
 	a *state.App,
 	dispatch func(func()),
 	view *state.SessionView,
-	curReply **state.ChatMessage,
+	curReply **statetranscript.ChatMessage,
 ) error {
 	if curReply == nil {
 		return nil
 	}
-	return runReplyRevealHandoff(ctx, a, dispatch, func() (*state.SessionView, *state.ChatMessage) {
+	return runReplyRevealHandoff(ctx, a, dispatch, func() (*state.SessionView, *statetranscript.ChatMessage) {
 		return view, *curReply
 	}, true, nil)
 }
@@ -48,13 +49,13 @@ func enqueueAfterReplyReveal(
 	sessionID string,
 	enqueue func(),
 ) error {
-	return runReplyRevealHandoff(ctx, a, dispatch, func() (*state.SessionView, *state.ChatMessage) {
+	return runReplyRevealHandoff(ctx, a, dispatch, func() (*state.SessionView, *statetranscript.ChatMessage) {
 		view := sessionops.ResolveSessionView(a, sessionID)
 		return view, trailingAssistantReply(view)
 	}, false, enqueue)
 }
 
-func trailingAssistantReply(view *state.SessionView) *state.ChatMessage {
+func trailingAssistantReply(view *state.SessionView) *statetranscript.ChatMessage {
 	if view == nil {
 		return nil
 	}
@@ -77,7 +78,7 @@ func runReplyRevealHandoff(
 	ctx context.Context,
 	a *state.App,
 	dispatch func(func()),
-	selectReply func() (*state.SessionView, *state.ChatMessage),
+	selectReply func() (*state.SessionView, *statetranscript.ChatMessage),
 	markDone bool,
 	onReady func(),
 ) error {
@@ -95,7 +96,7 @@ func runReplyRevealHandoff(
 	waitCh := make(chan struct{})
 	var closeWait sync.Once
 	needWait := false
-	// 因为调用方运行在后台协程，所以所有 *state.App 与 *state.ChatMessage 读写必须经 dispatch 回到主线程。
+	// 因为调用方运行在后台协程，所以所有 *state.App 与 *statetranscript.ChatMessage 读写必须经 dispatch 回到主线程。
 	dispatch(func() {
 		defer close(checked)
 		if ctx.Err() != nil {

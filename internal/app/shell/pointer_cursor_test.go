@@ -8,7 +8,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -22,7 +22,7 @@ func TestPointerPreferenceSwitchAndResetUpdateMountedApplication(t *testing.T) {
 	rootRuns := h.viewRuns
 
 	setAppearance := func() {
-		h.app.OpenSettings(state.SecAppearance)
+		h.app.OpenSettings(statenav.SecAppearance)
 		h.notifyAll()
 		h.settle()
 	}
@@ -54,7 +54,8 @@ func TestPointerPreferenceSwitchAndResetUpdateMountedApplication(t *testing.T) {
 		if !found {
 			t.Fatalf("missing %s", label)
 		}
-		h.app.Settings.SettingsScroll.ScrollTo(0, h.app.Settings.SettingsScroll.Y()+bounds.Y-360)
+		scroll := h.app.settings.dialog.UIState().ScrollState()
+		scroll.ScrollTo(0, scroll.Y()+bounds.Y-360)
 		h.settle()
 		if b2, ok := findByRole(role, label); ok {
 			bounds = b2
@@ -107,7 +108,8 @@ func TestPointerPreferenceSwitchAndResetUpdateMountedApplication(t *testing.T) {
 			assertCursorAt(on, "settings-nav-general", navBounds, wantControl)
 		}
 		if swBounds, ok := findByRole(ui.RoleSwitch, "使用指针光标"); ok {
-			h.app.Settings.SettingsScroll.ScrollTo(0, h.app.Settings.SettingsScroll.Y()+swBounds.Y-360)
+			scroll := h.app.settings.dialog.UIState().ScrollState()
+			scroll.ScrollTo(0, scroll.Y()+swBounds.Y-360)
 			h.settle()
 			if b2, ok2 := findByRole(ui.RoleSwitch, "使用指针光标"); ok2 {
 				assertCursorAt(on, "settings-pointer-switch", b2, wantControl)

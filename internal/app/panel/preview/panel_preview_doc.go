@@ -124,13 +124,13 @@ func (a *view) openMemoryDocumentPreview(sessionID, docID, name string, data []b
 			if owner != effectiveSID {
 				continue
 			}
-			ref = statewf.PanelTabRef{ID: id, Kind: string(state.PanelPreview), Owner: st.Owner}
+			ref = statewf.PanelTabRef{ID: id, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 			break
 		}
 		if ref.ID <= 0 {
 			ref = statewf.PanelTabRef{
 				ID:    a.host.allocLocalTabID(),
-				Kind:  string(state.PanelPreview),
+				Kind:  string(statewf.PanelPreview),
 				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: effectiveSID},
 			}
 		}

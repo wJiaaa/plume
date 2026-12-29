@@ -7,13 +7,15 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestDefaultModelsHostSyncKeepsBatchedDomainVersions(t *testing.T) {
 	app := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
-		Models: []state.ComposerModel{
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
+		Models: []pane.ComposerModel{
 			{Id: "test/first", Name: "First model"},
 			{Id: "test/second", Name: "Second model"},
 			{Id: "test/final", Name: "Final model"},

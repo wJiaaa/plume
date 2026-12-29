@@ -31,7 +31,7 @@ type popoverMode struct {
 }
 
 func buildPopoverOpen(st *State, spec Spec) {
-	readOptions := func() []Option {
+	readOptions := func() []kit.ModelPickerOption {
 		if spec.Options != nil {
 			return spec.Options()
 		}

@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -29,7 +30,7 @@ func TestGitPanelCatalogShortcutAlignedToR(t *testing.T) {
 	entries := listedPanelCatalog(m)
 	var found *panelCatalogEntry
 	for i := range entries {
-		if entries[i].kind == state.PanelGit {
+		if entries[i].kind == statewf.PanelGit {
 			found = &entries[i]
 			break
 		}
@@ -49,9 +50,9 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-a",
-		Prefs: state.NewPrefsStore(state.Preferences{
+		Prefs: prefs.NewStore(prefs.Preferences{
 			PanelWidth: 600, // 历史全局值不应干扰独立会话
-			PanelSessions: map[string]state.SavedPanelState{
+			PanelSessions: map[string]prefs.SavedPanelState{
 				"sess-a": {Open: true, Width: 520},
 			},
 		}),
@@ -147,7 +148,7 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	}
 	h := &Host{}
 	ctrl := NewController(a, h)
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
 
 	// 1. 可用宽 < ContentMinWidth(420) + PanelMinWidth(300) + rightChrome 且高度足够时切为上下排；拉宽后自动恢复横排。
 	if !ShouldStackSinglePanel(a, 640, 680, false, 0) {
@@ -167,7 +168,7 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	}
 
 	// 2. 真渲染上下排：对话在上、面板在下、带 4px 间距、面板带标签行与纵向拖拽分隔热区。
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	var chatBox ui.Element
 	localeReady := ui.NewSignal(false)
@@ -216,7 +217,7 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	}
 	h := &Host{}
 	ctrl := NewController(a, h)
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: false})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: false})
 
 	if !ShouldStackSinglePanel(a, 640, 680, false, 0) {
 		t.Fatal("窄窗关闭面板动画途中（Open=false）仍应维持上下排布局，防止面板瞬间跳回右侧并排")
@@ -231,7 +232,7 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	// 验证 BuildMainStageLayout 在横排/上下排切换与面板开合期间：
 	// 1. 对话子树不被重挂载（AnimateFrom 不重播、聚焦输入框不丢焦）；
 	// 2. 面板在底部以中间高度平滑收起，落位后清空 PanelLastBodyW。
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	stackedSig := ui.NewSignal(false)
 	progressSig := ui.NewSignal[float32](0)
 	ctrl.ensureLayout("sess-closing").Open = false
@@ -405,7 +406,7 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 		a := &state.App{
 			DataDir:   t.TempDir(),
 			CurrentID: "sess-start-minimal",
-			Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 360}),
+			Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 360}),
 			Sessions:  []session.Summary{{ID: "sess-start-minimal", Title: "开始页测试"}},
 			RT:        &state.Runtime{},
 		}
@@ -414,9 +415,9 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 			PopoutPanelTab:  func(int) {},
 		}
 		ctrl := NewController(a, h)
-		_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
+		_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
 
-		p := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(dark, prefs.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		localeReady := ui.NewSignal(false)

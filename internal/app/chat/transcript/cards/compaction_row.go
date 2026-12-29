@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/ui/atoms/display"
@@ -208,7 +209,7 @@ func buildCompactionLiveRow(pal ui.Reader[theme.Palette], key string, textFn fun
 	})
 }
 
-func resolveRetryEntries(m *state.ChatMessage, now time.Time) []*state.RetryEntry {
+func resolveRetryEntries(m *statetranscript.ChatMessage, now time.Time) []*statetranscript.RetryEntry {
 	if m == nil {
 		return nil
 	}
@@ -217,7 +218,7 @@ func resolveRetryEntries(m *state.ChatMessage, now time.Time) []*state.RetryEntr
 	}
 	if m.Retry != nil {
 		n := m.Retry
-		return []*state.RetryEntry{{
+		return []*statetranscript.RetryEntry{{
 			Outcome:  "waiting",
 			Attempt:  n.Attempt,
 			MaxTries: n.MaxAttempts,
@@ -231,11 +232,11 @@ func resolveRetryEntries(m *state.ChatMessage, now time.Time) []*state.RetryEntr
 	return nil
 }
 
-func retryEntryWaiting(e *state.RetryEntry) bool {
+func retryEntryWaiting(e *statetranscript.RetryEntry) bool {
 	return e != nil && e.Outcome != "gave_up" && e.Outcome != "recovered" && e.Outcome != "stopped" && !e.Deadline.IsZero()
 }
 
-func hasActiveRetryEntries(entries []*state.RetryEntry) bool {
+func hasActiveRetryEntries(entries []*statetranscript.RetryEntry) bool {
 	for _, e := range entries {
 		if retryEntryWaiting(e) {
 			return true
@@ -245,7 +246,7 @@ func hasActiveRetryEntries(entries []*state.RetryEntry) bool {
 }
 
 // BuildRetryRowForLive 订阅单会话消息与运行态信号实时刷新自动重试状态行，并在所有重试完成后立即停掉 500ms 倒计时定时器。
-func BuildRetryRowForLive(a *state.App, view *state.SessionView, scopeKey func(string) string, reduced bool, m *state.ChatMessage, onHold func(time.Time, float32)) {
+func BuildRetryRowForLive(a *state.App, view *state.SessionView, scopeKey func(string) string, reduced bool, m *statetranscript.ChatMessage, onHold func(time.Time, float32)) {
 	if m == nil {
 		return
 	}
@@ -421,9 +422,9 @@ func BuildRetryRowForLive(a *state.App, view *state.SessionView, scopeKey func(s
 }
 
 // SpliceUnifiedPlanInContext 将唯一稳定计划卡片挂载在对话流最底端（仅在尾部 ItemSlack 之前）。
-func SpliceUnifiedPlanInContext(items []state.TranscriptItem, card state.TranscriptItem) []state.TranscriptItem {
+func SpliceUnifiedPlanInContext(items []statetranscript.TranscriptItem, card statetranscript.TranscriptItem) []statetranscript.TranscriptItem {
 	i := len(items)
-	for ; i > 0 && items[i-1].Kind == state.ItemSlack; i-- {
+	for ; i > 0 && items[i-1].Kind == statetranscript.ItemSlack; i-- {
 	}
-	return append(append(append(make([]state.TranscriptItem, 0, len(items)+1), items[:i]...), card), items[i:]...)
+	return append(append(append(make([]statetranscript.TranscriptItem, 0, len(items)+1), items[:i]...), card), items[i:]...)
 }

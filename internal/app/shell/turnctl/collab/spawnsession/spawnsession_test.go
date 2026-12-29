@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -52,7 +53,7 @@ func newSpawnTestHarness(t *testing.T) *spawnTestHarness {
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		},
 	}
@@ -63,7 +64,7 @@ func newSpawnTestHarness(t *testing.T) *spawnTestHarness {
 		App:     app,
 		Runtime: rt,
 		Store:   store,
-		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			h.started.Add(1)
 			return true
 		},

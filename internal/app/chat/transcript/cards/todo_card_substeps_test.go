@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -50,7 +52,7 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 	}
 
 	// 构造真实并发场景：第 1 步执行 3 个探索工具后完结；第 2 步并发派发 7 个多智能体工具 + 3 个混排工具 = 10 条。
-	agentCalls := []*state.ToolCallEntry{
+	agentCalls := []*statetranscript.ToolCallEntry{
 		{Id: "ag-1", Name: "task", Done: false, Summary: "", Input: mustJSON(map[string]any{"subagent_type": "router", "description": "实现路由限流中间件"})},
 		{Id: "ag-2", Name: "plume.subagents/task", Done: true, DurationMs: 4200, Input: mustJSON(map[string]any{"subagent_type": "storage", "description": "实现令牌桶存储层"})},
 		{Id: "ag-3", Name: "plume.subagents/task", Done: false, Summary: "", Input: mustJSON(map[string]any{"subagent_type": "metrics", "description": "接入指标与监控上报"})},
@@ -59,27 +61,27 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 		{Id: "ag-6", Name: "plume.spawn-session/spawn_session", Done: true, DurationMs: 2100, Input: mustJSON(map[string]any{"title": "独立压测基准脚本"})},
 		{Id: "ag-7", Name: "task", Done: false, Summary: "", Input: mustJSON(map[string]any{"subagent_type": "audit", "description": "审查并发锁与边界条件"})},
 	}
-	step2Tools := append([]*state.ToolCallEntry{
+	step2Tools := append([]*statetranscript.ToolCallEntry{
 		{Id: "td-2", Name: "todo_write", Done: true, Details: todoStep2, FinishedAt: t0.Add(22 * time.Second)},
 		{Id: "rd-2", Name: "read", Done: true, Input: mustJSON(map[string]any{"path": "internal/api/limiter.go"})},
 	}, agentCalls...)
 	step2Tools = append(step2Tools,
-		&state.ToolCallEntry{Id: "tst-2", Name: "bash", Done: true, Input: mustJSON(map[string]any{"command": "go test ./internal/api/...", "description": "运行 12 项限流单测"})},
-		&state.ToolCallEntry{Id: "src-2", Name: "grep", Done: true, Input: mustJSON(map[string]any{"pattern": "router.get", "path": "src"})},
+		&statetranscript.ToolCallEntry{Id: "tst-2", Name: "bash", Done: true, Input: mustJSON(map[string]any{"command": "go test ./internal/api/...", "description": "运行 12 项限流单测"})},
+		&statetranscript.ToolCallEntry{Id: "src-2", Name: "grep", Done: true, Input: mustJSON(map[string]any{"pattern": "router.get", "path": "src"})},
 	)
 
 	a := &state.App{
 		CurrentID: "s-seven",
-		Models:    []state.ComposerModel{{Id: "anthropic/claude", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"}},
+		Models:    []pane.ComposerModel{{Id: "anthropic/claude", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"}},
 	}
 	view := &state.SessionView{
 		Id:     "s-seven",
 		Cancel: func() {},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "为公共 API 加上分布式限流", Done: true, CreatedAt: t0},
 			{
 				Id: 2, Seq: 1, ModelID: "claude-sonnet-4", Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "td-1", Name: "todo_write", Done: true, Details: todoStep1, FinishedAt: t0.Add(1 * time.Second)},
 					{Id: "rd-1", Name: "read", Done: true, Input: mustJSON(map[string]any{"path": "api/v1/routes.go"})},
 					{Id: "gp-1", Name: "grep", Done: true, Input: mustJSON(map[string]any{"pattern": "RegisterPublicRoute"})},

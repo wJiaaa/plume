@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	statediag "plume/internal/app/state/diagnostics"
+	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/core/agent/runtime/bgjobs"
 )
 

@@ -14,7 +14,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskmedia "plume/internal/app/desktop/media"
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 )
@@ -51,10 +52,10 @@ func TestMessageCopyWithImagesMixedSelectionAndComposerRoundTrip(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "已收到图片与指令。"}
 	}
 	h.settle()
@@ -210,10 +211,10 @@ func TestMessageCopyPureSingleAndMultiImages(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "收到纯图。"}
 	}
 	h.settle()

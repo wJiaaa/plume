@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -273,10 +274,10 @@ func TestStripSpawnedReportEnvelopeAndLegacyDetection(t *testing.T) {
 	if !strings.HasPrefix(body, "勘察完成") {
 		t.Fatalf("unexpected clean body: %q", body)
 	}
-	if !IsSpawnedReportDelivery(&state.ChatMessage{Mine: true, Text: raw}) {
+	if !IsSpawnedReportDelivery(&statetranscript.ChatMessage{Mine: true, Text: raw}) {
 		t.Fatal("legacy saved <session-report> message without Delivery meta must still be recognized as DeliveryRow")
 	}
-	if IsSpawnedReportDelivery(&state.ChatMessage{Mine: true, Text: "请帮我看看 <session-report> 是什么"}) {
+	if IsSpawnedReportDelivery(&statetranscript.ChatMessage{Mine: true, Text: "请帮我看看 <session-report> 是什么"}) {
 		t.Fatal("normal user message mentioning <session-report> must not be misclassified")
 	}
 }

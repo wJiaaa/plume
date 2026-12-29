@@ -19,6 +19,7 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -124,24 +125,24 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 		"url":    "https://example.com/news",
 	})
 
-	tcWrite := &state.ToolCallEntry{
+	tcWrite := &statetranscript.ToolCallEntry{
 		Id: "tc-w", Name: "write", Input: writeIn, Result: "ok", Done: true,
 		DiffPath: fibPath, DiffNew: afterSrc, DiffAdded: 2, Changes: changeRef,
 	}
-	tcBash := &state.ToolCallEntry{
+	tcBash := &statetranscript.ToolCallEntry{
 		Id: "tc-b", Name: "bash", Input: bashIn, Result: "[0, 1, 1, 2, 3, 5]\n55", Done: true, Expanded: true,
 	}
-	tcFetch := &state.ToolCallEntry{
+	tcFetch := &statetranscript.ToolCallEntry{
 		Id: "tc-f", Name: "web_fetch", Input: fetchIn, Result: "line 1\nline 2\nline 3\nline 4", Done: true, Expanded: true,
 	}
 
 	view := &state.SessionView{
 		Id:            "sess-align",
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "写一个脚本并抓取参考页", Done: true},
-			{Id: 2, Seq: 1, Done: true, ToolCalls: []*state.ToolCallEntry{tcWrite, tcBash}},
-			{Id: 3, Seq: 2, Done: true, ToolCalls: []*state.ToolCallEntry{tcFetch}},
+			{Id: 2, Seq: 1, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{tcWrite, tcBash}},
+			{Id: 3, Seq: 2, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{tcFetch}},
 			{Id: 4, Seq: 3, Done: true, Text: "已写好并验证通过。\n\n可以直接运行测试查看结果。"},
 		},
 	}
@@ -149,7 +150,7 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 	// 预先展开第一条多工具分组（先查询真实的 GroupKey）。
 	items := chattranscript.SessionTranscriptItemsCached(view, false, false)
 	for _, it := range items {
-		if it.Kind == state.ItemToolGroup {
+		if it.Kind == statetranscript.ItemToolGroup {
 			view.SetGroupOpen(it.GroupKey, true)
 		}
 	}

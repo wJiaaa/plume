@@ -20,7 +20,9 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -94,7 +96,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	a := &state.App{
 		RT:      &state.Runtime{},
 		DataDir: dataDir,
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{{
 			ID:      provID,
 			Name:    "Acme",
@@ -107,8 +109,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		}},
 	}
 	a.Settings.SetOpen(true)
-	a.Settings.SetSection(state.SecModels)
-	a.Settings.SettingsModels.SelectedID = provID
+	a.Settings.SetSection(statenav.SecModels)
 	a.RT.BindDispatch(func(fn func()) {
 		mu.Lock()
 		pending = append(pending, fn)
@@ -136,6 +137,8 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	m := locales.In("zh-Hans")
 
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	st := host.ModelsState()
+	st.SelectedID = provID
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		BuildModelsPage(a, host)
@@ -154,7 +157,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		t.Fatal("点击测试连接后未发出探测请求")
 	}
 
-	if !a.Settings.SettingsModels.TestingProviders[provID] {
+	if !st.TestingProviders[provID] {
 		t.Fatal("点击后应处于 TestingProviders 状态")
 	}
 	if _, ok := tester.Find(m.ProviderTesting()); !ok {
@@ -183,11 +186,11 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		t.Fatal("取消测试后底层 HTTP 请求未被中止")
 	}
 	drainUpdates()
-	if a.Settings.SettingsModels.TestingProviders[provID] {
+	if st.TestingProviders[provID] {
 		t.Fatal("取消测试后 TestingProviders 应已清空")
 	}
-	if _, exists := a.Settings.SettingsModels.ProviderTestResults[provID]; exists {
-		t.Fatalf("取消测试不应写入错误结果：%+v", a.Settings.SettingsModels.ProviderTestResults[provID])
+	if _, exists := st.ProviderTestResults[provID]; exists {
+		t.Fatalf("取消测试不应写入错误结果：%+v", st.ProviderTestResults[provID])
 	}
 	if len(a.PendingToasts) != 0 {
 		t.Fatalf("用户主动取消不应弹 Toast，实际=%+v", a.PendingToasts)
@@ -202,7 +205,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	}
 	waitUntil(t, "供应商连接测试成功回调", func() bool {
 		drainUpdates()
-		res, ok := a.Settings.SettingsModels.ProviderTestResults[provID]
+		res, ok := st.ProviderTestResults[provID]
 		return ok && res.OK
 	})
 	tester.Frame()
@@ -220,8 +223,8 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		t.Fatalf("切换 API 格式失败：%v", err)
 	}
 	tester.Frame()
-	if _, exists := a.Settings.SettingsModels.ProviderTestResults[provID]; exists {
-		t.Fatalf("修改连接 API 格式后应清理旧测试结果，实际仍保留：%+v", a.Settings.SettingsModels.ProviderTestResults[provID])
+	if _, exists := st.ProviderTestResults[provID]; exists {
+		t.Fatalf("修改连接 API 格式后应清理旧测试结果，实际仍保留：%+v", st.ProviderTestResults[provID])
 	}
 	assertCleanModelsSignals(t, tester)
 }
@@ -248,7 +251,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 
 	a := &state.App{
 		DataDir: dataDir,
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{{
 			ID:      "custom",
 			Name:    "Custom",
@@ -262,8 +265,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 		RT: &state.Runtime{},
 	}
 	a.Settings.SetOpen(true)
-	a.Settings.SetSection(state.SecModels)
-	a.Settings.SettingsModels.SelectedID = "custom"
+	a.Settings.SetSection(statenav.SecModels)
 	a.RT.BindDispatch(func(fn func()) {
 		mu.Lock()
 		pending = append(pending, fn)
@@ -279,6 +281,8 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	m := locales.In("zh-Hans")
 
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	st := host.ModelsState()
+	st.SelectedID = "custom"
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		BuildModelsPage(a, host)
@@ -291,7 +295,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	}
 	waitUntil(t, "普通供应商连接测试失败回调", func() bool {
 		drainUpdates()
-		res, ok := a.Settings.SettingsModels.ProviderTestResults["custom"]
+		res, ok := st.ProviderTestResults["custom"]
 		return ok && !res.OK
 	})
 	tester.Frame()
@@ -341,7 +345,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 		t.Fatal("单模型测试取消后底层请求未中止")
 	}
 	drainUpdates()
-	if a.Settings.SettingsModels.TestingModels["custom/m-one"] {
+	if st.TestingModels["custom/m-one"] {
 		t.Fatal("取消单模型测试后 TestingModels 应清空")
 	}
 	assertCleanModelsSignals(t, tester)
@@ -381,20 +385,21 @@ func TestManagedProviderBrandDoesNotVoteByModels(t *testing.T) {
 
 	a := &state.App{
 		DataDir:         t.TempDir(),
-		Prefs:           state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:           prefs.NewStore(prefs.DefaultPreferences()),
 		PluginProviders: []llm.ProviderConfig{magpieProv},
 		RT:              &state.Runtime{},
 	}
 	a.Settings.SetOpen(true)
-	a.Settings.SetSection(state.SecModels)
-	a.Settings.SettingsModels.SelectedID = "magpie"
+	a.Settings.SetSection(statenav.SecModels)
 	a.Prefs.SetModel("magpie/china-magpie/group/deepseek")
-	setproviders.RebuildModels(a, &setproviders.Host{})
+	provHost := &setproviders.Host{NotifyPopoutWindows: func() {}}
+	provHost.ModelsState().SelectedID = "magpie"
+	setproviders.RebuildModels(a, provHost)
 
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	m := locales.In("zh-Hans")
-	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	host := &Host{Providers: provHost}
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12), s.Background(p.Shell)).Children(func() {

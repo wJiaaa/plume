@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -50,21 +52,21 @@ func TestWaitingIndicatorToReplyAlignedAndSmoothHandoff(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{
 		CurrentID: "sess-handoff-align",
-		Models: []state.ComposerModel{{
+		Models: []pane.ComposerModel{{
 			Id: "deepseek/deepseek-reasoner", ModelID: "deepseek-reasoner", Name: "DeepSeek Reasoner",
 			Provider: "DeepSeek", SupportsThinking: true,
 		}},
 		ModelIdx: 0,
 	}
-	user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "卧槽", Done: true, CreatedAt: now}
-	reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now, ModelID: "deepseek-reasoner"}
-	sv := &state.SessionView{Id: "sess-handoff-align", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+	user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "卧槽", Done: true, CreatedAt: now}
+	reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now, ModelID: "deepseek-reasoner"}
+	sv := &state.SessionView{Id: "sess-handoff-align", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 	p := theme.Compute(true, s.Hex("#339cff"), 0)
 
 	// 先核对条目层 TopGap：等待态 ItemTail 紧跟 ItemUser 时必须为 12，与 ItemReply 一致。
 	waitingItems := BuildTranscriptItems(sv.Messages, true, false)
-	if len(waitingItems) != 2 || waitingItems[0].Kind != state.ItemUser || waitingItems[1].Kind != state.ItemTail {
+	if len(waitingItems) != 2 || waitingItems[0].Kind != statetranscript.ItemUser || waitingItems[1].Kind != statetranscript.ItemTail {
 		t.Fatalf("等待态应为 [ItemUser, ItemTail]，got=%+v", waitingItems)
 	}
 	if waitingItems[1].TopGap != tailAfterUserTopGap {
@@ -169,9 +171,9 @@ func TestWaitingIndicatorToReplyAlignedAndSmoothHandoff(t *testing.T) {
 func TestWaitingHandoffHoldsThroughDeferredStreamPrefix(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{CurrentID: "sess-handoff-deferred"}
-	user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "give me code", Done: true, CreatedAt: now}
-	reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now}
-	sv := &state.SessionView{Id: "sess-handoff-deferred", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+	user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "give me code", Done: true, CreatedAt: now}
+	reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now}
+	sv := &state.SessionView{Id: "sess-handoff-deferred", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 	p := theme.Compute(true, s.Hex("#339cff"), 0)
 
@@ -226,19 +228,19 @@ func TestWaitingHandoffHoldsThroughDeferredStreamPrefix(t *testing.T) {
 // TestWaitingHandoffReduceMotionAndSplicedTailTopGap 验证减弱动效瞬切以及状态胶囊/对话卡前插后尾槽恢复 6pt 间距。
 func TestWaitingHandoffReduceMotionAndSplicedTailTopGap(t *testing.T) {
 	// 1. spliceTranscriptBeforeTail 与 ensureFooterAfterAgentStatus 后 ItemTail 必须回到 6pt。
-	user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "test", Done: true}
-	reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false}
-	items := BuildTranscriptItems([]*state.ChatMessage{user, reply}, true, false)
-	spliced := spliceTranscriptBeforeTail(items, state.TranscriptItem{Kind: state.ItemConversationCard, Key: "conv-1"})
-	if last := spliced[len(spliced)-1]; last.Kind != state.ItemTail || last.TopGap != tailDefaultTopGap {
+	user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "test", Done: true}
+	reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false}
+	items := BuildTranscriptItems([]*statetranscript.ChatMessage{user, reply}, true, false)
+	spliced := spliceTranscriptBeforeTail(items, statetranscript.TranscriptItem{Kind: statetranscript.ItemConversationCard, Key: "conv-1"})
+	if last := spliced[len(spliced)-1]; last.Kind != statetranscript.ItemTail || last.TopGap != tailDefaultTopGap {
 		t.Fatalf("对话卡片插在等待尾槽前时，ItemTail.TopGap 应回到 %.0f，got=%+v", tailDefaultTopGap, last)
 	}
-	withStatus := ensureFooterAfterAgentStatus([]state.TranscriptItem{
+	withStatus := ensureFooterAfterAgentStatus([]statetranscript.TranscriptItem{
 		items[0],
-		{Kind: state.ItemAgentStatus, Key: "st-1", TopGap: 8},
+		{Kind: statetranscript.ItemAgentStatus, Key: "st-1", TopGap: 8},
 		items[1],
 	})
-	if last := withStatus[len(withStatus)-1]; last.Kind != state.ItemTail || last.TopGap != tailDefaultTopGap {
+	if last := withStatus[len(withStatus)-1]; last.Kind != statetranscript.ItemTail || last.TopGap != tailDefaultTopGap {
 		t.Fatalf("状态胶囊插在等待尾槽前时，ItemTail.TopGap 应回到 %.0f，got=%+v", tailDefaultTopGap, last)
 	}
 
@@ -246,9 +248,9 @@ func TestWaitingHandoffReduceMotionAndSplicedTailTopGap(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{CurrentID: "sess-handoff-red"}
 	a.Prefs.SetReduceMotion("on")
-	u2 := &state.ChatMessage{Id: 11, Seq: 0, Mine: true, Text: "你好", Done: true, CreatedAt: now}
-	r2 := &state.ChatMessage{Id: 12, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now}
-	sv := &state.SessionView{Id: "sess-handoff-red", Messages: []*state.ChatMessage{u2, r2}, Cancel: func() {}}
+	u2 := &statetranscript.ChatMessage{Id: 11, Seq: 0, Mine: true, Text: "你好", Done: true, CreatedAt: now}
+	r2 := &statetranscript.ChatMessage{Id: 12, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now}
+	sv := &state.SessionView{Id: "sess-handoff-red", Messages: []*statetranscript.ChatMessage{u2, r2}, Cancel: func() {}}
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 	p := theme.Compute(true, s.Hex("#339cff"), 0)
 
@@ -286,12 +288,12 @@ func TestReplyEntranceSpringAfterThinkingWithoutHandoff(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{CurrentID: "sess-reply-spring-no-handoff"}
 	a.Prefs.SetShowThinking(true)
-	user := &state.ChatMessage{Id: 21, Seq: 0, Mine: true, Text: "分析下架构", Done: true, CreatedAt: now}
-	reply := &state.ChatMessage{
+	user := &statetranscript.ChatMessage{Id: 21, Seq: 0, Mine: true, Text: "分析下架构", Done: true, CreatedAt: now}
+	reply := &statetranscript.ChatMessage{
 		Id: 22, Seq: 1, Mine: false, Done: false,
 		CreatedAt: now, StartedAt: now, Thinking: "先整理核心模块边界。",
 	}
-	sv := &state.SessionView{Id: "sess-reply-spring-no-handoff", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+	sv := &state.SessionView{Id: "sess-reply-spring-no-handoff", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 	p := theme.Compute(true, s.Hex("#339cff"), 0)
 

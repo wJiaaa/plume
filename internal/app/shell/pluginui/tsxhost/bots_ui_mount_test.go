@@ -18,7 +18,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -170,7 +170,7 @@ func TestExternalBotsUICompileAndFirstFrameMount(t *testing.T) {
 			ModelCatalog: func() ModelCatalogSnapshot {
 				return ModelCatalogSnapshot{
 					DefaultModel: "gpt-5",
-					Models: []modelpicker.Option{
+					Models: []kit.ModelPickerOption{
 						{ID: "gpt-5", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
 					},
 				}

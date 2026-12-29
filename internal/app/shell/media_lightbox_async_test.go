@@ -15,6 +15,9 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 )
@@ -72,7 +75,7 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 	})
 	sv := h.app.Views[sess.ID]
 	sv.Messages[1].ToolImages = frameImgs
-	sv.Messages[1].ToolCalls = []*state.ToolCallEntry{
+	sv.Messages[1].ToolCalls = []*statetranscript.ToolCallEntry{
 		{Id: "tc-frame-1", Name: "read", Done: true},
 	}
 	h.notifyAll()
@@ -175,10 +178,10 @@ func makeLargeNoisyPNG(t *testing.T, w, h int) []byte {
 func TestAsyncLargeImageAttachmentBlocksPrematureSendAndSendsOnceReady(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "已收到高清大图。"}
 	}
 
@@ -306,7 +309,7 @@ func TestTranscriptThumbnailsRemainVisibleBehindLightboxBackdrop(t *testing.T) {
 	sv.Messages[1].ToolImages = []llm.Content{
 		{Type: "image", Name: "mdn-turns-20.png", Path: toolAtt.MediaPath, MediaType: "image/png"},
 	}
-	sv.Messages[1].ToolCalls = []*state.ToolCallEntry{
+	sv.Messages[1].ToolCalls = []*statetranscript.ToolCallEntry{
 		{Id: "tc-browser-shot", Name: "browser_screenshot", Done: true},
 	}
 	h.notifyAll()

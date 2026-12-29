@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/atoms/mascot/pixelfox"
 )
 
@@ -26,7 +26,7 @@ func TestWelcomeFoxToggleImmediateHideNoGapAndReopenWithoutIntro(t *testing.T) {
 	}
 
 	// 1. 关掉开关：立即消失，输入框位置不变（不留空位）。
-	h.app.Prefs.SetHomePixelFox(state.BoolPtr(false))
+	h.app.Prefs.SetHomePixelFox(prefs.BoolPtr(false))
 	h.tt.Frame()
 	h.tt.Frame()
 
@@ -42,7 +42,7 @@ func TestWelcomeFoxToggleImmediateHideNoGapAndReopenWithoutIntro(t *testing.T) {
 
 	// 2. 再打开开关：直接稳坐原位，不触发开场重播。
 	h.app.Prefs.SetFoxIntroCompleted(true)
-	h.app.Prefs.SetHomePixelFox(state.BoolPtr(true))
+	h.app.Prefs.SetHomePixelFox(prefs.BoolPtr(true))
 	h.tt.Frame()
 	h.tt.Frame()
 

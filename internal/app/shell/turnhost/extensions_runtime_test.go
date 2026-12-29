@@ -15,6 +15,7 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -151,14 +152,14 @@ func TestWebFetchBlockPrivateAndIdleSummarizerWired(t *testing.T) {
 	s := &state.App{
 		RT:      rt,
 		DataDir: dataDir,
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "test/mini", ProviderID: "test", ModelID: "mini", Name: "Mini"},
 		},
 	}
 	s.Prefs.SetModel("test/mini")
 	th := &Host{
 		TurnOps: TurnOps{
-			CreateTurnModel: func(state.ComposerModel) agent.Model { return fakeModel },
+			CreateTurnModel: func(pane.ComposerModel) agent.Model { return fakeModel },
 		},
 	}
 
@@ -438,8 +439,8 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 	if got := countPluginSkills(snap1); got != 1 {
 		t.Fatalf("期望插件数据目录技能数=1，实际=%d", got)
 	}
-	if th.extHubCache != snap1 || snap1.cacheGen != s.AgentRuntime.ExtHubCacheGen {
-		t.Fatalf("首次加载应写入 th.extHubCache 并对齐 ExtHubCacheGen=%d，实际 gen=%d", s.AgentRuntime.ExtHubCacheGen, snap1.cacheGen)
+	if th.extHubCache != snap1 || snap1.cacheGen != ExtensionsHubCacheGen() {
+		t.Fatalf("首次加载应写入 th.extHubCache 并对齐 ExtensionsHubCacheGen=%d，实际 gen=%d", ExtensionsHubCacheGen(), snap1.cacheGen)
 	}
 
 	// 2. 在 2s TTL 内往插件数据目录新增第二个技能：未标脏前必须命中缓存不重扫磁盘。
@@ -451,12 +452,12 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 		t.Fatalf("2s TTL 内应命中缓存避免每帧扫盘，实际 count=%d", countPluginSkills(snapCached))
 	}
 
-	// 标脏递增 ExtHubCacheGen 后立刻重新扫盘得到 2 个插件技能。
+	// 标脏递增扩展中心缓存世代号后立刻重新扫盘得到 2 个插件技能。
 	InvalidateExtensionsHubCache(s)
 	snapFresh := loadExtensionsHubSnapshot(s, th, projDir)
-	if snapFresh == snap1 || countPluginSkills(snapFresh) != 2 || snapFresh.cacheGen != s.AgentRuntime.ExtHubCacheGen {
-		t.Fatalf("InvalidateExtensionsHubCache 后应刷新为 2 且对齐 ExtHubCacheGen=%d，实际 count=%d gen=%d",
-			s.AgentRuntime.ExtHubCacheGen, countPluginSkills(snapFresh), snapFresh.cacheGen)
+	if snapFresh == snap1 || countPluginSkills(snapFresh) != 2 || snapFresh.cacheGen != ExtensionsHubCacheGen() {
+		t.Fatalf("InvalidateExtensionsHubCache 后应刷新为 2 且对齐 ExtensionsHubCacheGen=%d，实际 count=%d gen=%d",
+			ExtensionsHubCacheGen(), countPluginSkills(snapFresh), snapFresh.cacheGen)
 	}
 
 	// 3. 验证 OpenMemoryFilePreview 对超过 512KiB 的大文件进行有界截断并标明截断。

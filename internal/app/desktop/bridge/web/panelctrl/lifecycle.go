@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 )
 
@@ -94,7 +95,7 @@ func (c *Controller) bindPanelSurfaceWindowKey(sessionID, surfaceID string, tabI
 	if c == nil || svc == nil || svc.BrowserManager() == nil {
 		return
 	}
-	baseKind := string(state.PanelBrowser)
+	baseKind := string(statewf.PanelBrowser)
 	surf := strings.TrimSpace(surfaceID)
 	if !isConcreteSurface(baseKind, surf) {
 		return

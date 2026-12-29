@@ -14,6 +14,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -22,13 +23,13 @@ import (
 )
 
 // SessionTranscriptItemsCached 返回按签名缓存的对话流虚拟化条目列表。
-func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
+func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []statetranscript.TranscriptItem {
 	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, transcriptAppFlags{})
 }
 
 // 只比较已剥离易变字段的列表结构，避免无关信号触发列表同步。
-func transcriptItemsEqual(left, right []state.TranscriptItem) bool {
-	return slices.EqualFunc(left, right, state.TranscriptItem.Equal)
+func transcriptItemsEqual(left, right []statetranscript.TranscriptItem) bool {
+	return slices.EqualFunc(left, right, statetranscript.TranscriptItem.Equal)
 }
 
 type transcriptBuildOpts struct {
@@ -38,10 +39,10 @@ type transcriptBuildOpts struct {
 	Providers, PluginProviders                                                                             []llm.ProviderConfig
 	WinStart, WinEnd                                                                                       int
 	RoundWeights                                                                                           []int
-	RoundCache                                                                                             *[]state.TranscriptRoundCacheEntry
+	RoundCache                                                                                             *[]statetranscript.TranscriptRoundCacheEntry
 }
 
-func buildTranscriptItemsForViewEx(view *state.SessionView, opts transcriptBuildOpts) []state.TranscriptItem {
+func buildTranscriptItemsForViewEx(view *state.SessionView, opts transcriptBuildOpts) []statetranscript.TranscriptItem {
 	if view == nil {
 		return nil
 	}
@@ -52,12 +53,12 @@ func buildTranscriptItemsForViewEx(view *state.SessionView, opts transcriptBuild
 }
 
 type transcriptItemBuilder struct {
-	messages           []*state.ChatMessage
+	messages           []*statetranscript.ChatMessage
 	compactionRuns     []session.CompactionRun
 	opts               transcriptBuildOpts
 	jobDescs           map[string]string
 	lastUserIdx        int
-	items              []state.TranscriptItem
+	items              []statetranscript.TranscriptItem
 	prevMsgTime        time.Time
 	emittedRun         []bool
 	lastCompletedModel string
@@ -96,18 +97,18 @@ func (b *transcriptItemBuilder) emitRunsUpTo(maxSeq int) {
 		if run.AfterSeq >= 0 && run.AfterSeq <= maxSeq {
 			b.emittedRun[rIdx] = true
 			cp := run
-			b.items = append(b.items, state.TranscriptItem{
-				Kind: state.ItemCompaction, Key: "cmp-" + cp.ID, TopGap: 12, Compaction: &cp,
+			b.items = append(b.items, statetranscript.TranscriptItem{
+				Kind: statetranscript.ItemCompaction, Key: "cmp-" + cp.ID, TopGap: 12, Compaction: &cp,
 			})
 		}
 	}
 }
 
-func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec assistantSegEmitCtx) {
+func (b *transcriptItemBuilder) emitAssistantSeg(seg []*statetranscript.ChatMessage, ec assistantSegEmitCtx) {
 	if len(seg) == 0 {
 		return
 	}
-	var pendingMembers []state.ToolGroupMember
+	var pendingMembers []statetranscript.ToolGroupMember
 	var pendingCat, pendingKey, pendingMergeAnchor string
 	flushTools := func() {
 		pendingMergeAnchor = ""
@@ -115,29 +116,29 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec as
 			return
 		}
 		merged := cards.MergeConsecutiveBashOutputs(pendingMembers, b.jobDescs)
-		b.items = append(b.items, state.TranscriptItem{
-			Kind: state.ItemToolGroup, Key: "tgrp-" + pendingKey, TopGap: b.gapBefore(10),
+		b.items = append(b.items, statetranscript.TranscriptItem{
+			Kind: statetranscript.ItemToolGroup, Key: "tgrp-" + pendingKey, TopGap: b.gapBefore(10),
 			Turn: ec.turn, GroupKey: pendingKey, GroupMembers: merged,
 		})
 		pendingMembers, pendingCat, pendingKey = nil, "", ""
 	}
-	var thoughts []*state.ChatMessage
+	var thoughts []*statetranscript.ChatMessage
 	settleThoughts := func() {
 		for _, tm := range thoughts {
-			b.items = append(b.items, state.TranscriptItem{
-				Kind: state.ItemThinking, Key: fmt.Sprintf("think-%d", tm.Id), TopGap: b.gapBefore(10),
+			b.items = append(b.items, statetranscript.TranscriptItem{
+				Kind: statetranscript.ItemThinking, Key: fmt.Sprintf("think-%d", tm.Id), TopGap: b.gapBefore(10),
 				Turn: ec.turn, Msg: tm, ThinkingLive: thinkingStillWriting(tm),
 			})
 		}
 		thoughts = nil
 	}
-	callAnchorKey := func(msgID, idx int, tc *state.ToolCallEntry) string {
+	callAnchorKey := func(msgID, idx int, tc *statetranscript.ToolCallEntry) string {
 		if id := tc.StableKey(); id != "" {
 			return fmt.Sprintf("%d-%s-%d", msgID, id, idx)
 		}
 		return fmt.Sprintf("%d-%s-%d", msgID, tc.Name, idx)
 	}
-	appendToolCalls := func(msgID int, calls []*state.ToolCallEntry) {
+	appendToolCalls := func(msgID int, calls []*statetranscript.ToolCallEntry) {
 		for idx, tc := range calls {
 			if chattools.IsUnclassifiedPendingTool(tc) {
 				// 因为未分类 pending bash 最终只会归入可合并的 explore 或 terminal，
@@ -169,20 +170,20 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec as
 			} else if merges {
 				pendingCat = cat
 			}
-			pendingMembers = append(pendingMembers, state.ToolGroupMember{Call: tc})
+			pendingMembers = append(pendingMembers, statetranscript.ToolGroupMember{Call: tc})
 		}
 	}
 
 	for i := 0; i < len(seg); i++ {
 		m := seg[i]
 		if cards.IsBackgroundCommandDelivery(m) {
-			bgBatch := []*state.ChatMessage{m}
+			bgBatch := []*statetranscript.ChatMessage{m}
 			for i+1 < len(seg) && cards.IsBackgroundCommandDelivery(seg[i+1]) {
 				i++
 				bgBatch = append(bgBatch, seg[i])
 			}
 			if bgCall := cards.BuildBackgroundDeliveryToolCall(bgBatch); bgCall != nil {
-				appendToolCalls(bgBatch[0].Id, []*state.ToolCallEntry{bgCall})
+				appendToolCalls(bgBatch[0].Id, []*statetranscript.ToolCallEntry{bgCall})
 			}
 			continue
 		}
@@ -190,13 +191,13 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec as
 		if hasVisibleRetryRows(m) {
 			settleThoughts()
 			flushTools()
-			b.items = append(b.items, state.TranscriptItem{
-				Kind: state.ItemRetry, Key: fmt.Sprintf("retry-%d", m.Id), TopGap: b.gapBefore(8), Turn: ec.turn, Msg: m,
+			b.items = append(b.items, statetranscript.TranscriptItem{
+				Kind: statetranscript.ItemRetry, Key: fmt.Sprintf("retry-%d", m.Id), TopGap: b.gapBefore(8), Turn: ec.turn, Msg: m,
 			})
 		}
 		if b.opts.ShowThinking && m.Thinking != "" {
 			if len(pendingMembers) > 0 {
-				pendingMembers = append(pendingMembers, state.ToolGroupMember{ThinkingMsg: m, ThinkingLive: thinkingStillWriting(m)})
+				pendingMembers = append(pendingMembers, statetranscript.ToolGroupMember{ThinkingMsg: m, ThinkingLive: thinkingStillWriting(m)})
 			} else {
 				thoughts = append(thoughts, m)
 			}
@@ -217,7 +218,7 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec as
 	flushTools()
 }
 
-func (b *transcriptItemBuilder) emitUserMessage(m *state.ChatMessage, msgIdx, turn int) {
+func (b *transcriptItemBuilder) emitUserMessage(m *statetranscript.ChatMessage, msgIdx, turn int) {
 	// 先挂载落在隐藏 tool_result 等前序 seq 上的压缩行；若本条是在途新消息（Seq < 0），先发射全部历史已落盘压缩行防掉底闪跳。
 	if m.Seq < 0 {
 		b.emitRunsUpTo(math.MaxInt)
@@ -234,8 +235,8 @@ func (b *transcriptItemBuilder) emitUserMessage(m *state.ChatMessage, msgIdx, tu
 	if len(b.items) == 0 {
 		gap = 0
 	}
-	b.items = append(b.items, state.TranscriptItem{
-		Kind: state.ItemUser, Key: fmt.Sprintf("user-%d", m.Id), TopGap: gap,
+	b.items = append(b.items, statetranscript.TranscriptItem{
+		Kind: statetranscript.ItemUser, Key: fmt.Sprintf("user-%d", m.Id), TopGap: gap,
 		Turn: turn, Msg: m, IsLastUser: msgIdx == b.lastUserIdx, ShowTimeSep: showTime,
 	})
 	if !m.CreatedAt.IsZero() {
@@ -247,7 +248,7 @@ func (b *transcriptItemBuilder) emitUserMessage(m *state.ChatMessage, msgIdx, tu
 }
 
 func (b *transcriptItemBuilder) emitAssistantSpan(
-	seg []*state.ChatMessage, isFinalSegOfRound bool,
+	seg []*statetranscript.ChatMessage, isFinalSegOfRound bool,
 	turn int, isLastRound, deferTrailingRuns bool,
 ) int {
 	subStart, maxSegSeq := 0, -1
@@ -272,8 +273,8 @@ func (b *transcriptItemBuilder) emitAssistantSpan(
 			b.emitRunsUpTo(cutSeq)
 		}
 		if modelChanged {
-			b.items = append(b.items, state.TranscriptItem{
-				Kind: state.ItemModelSwitch, Key: fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID),
+			b.items = append(b.items, statetranscript.TranscriptItem{
+				Kind: statetranscript.ItemModelSwitch, Key: fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID),
 				TopGap: 10, Turn: turn, FromModel: b.lastCompletedModel, ToModel: tm.ModelID,
 			})
 		}
@@ -297,7 +298,7 @@ func (b *transcriptItemBuilder) emitAssistantSpan(
 
 func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn int) {
 	roundItemsStart := len(b.items)
-	var roundAssts []*state.ChatMessage
+	var roundAssts []*statetranscript.ChatMessage
 	for k := roundStart; k < roundEnd; k++ {
 		if !b.messages[k].Mine {
 			roundAssts = append(roundAssts, b.messages[k])
@@ -306,7 +307,7 @@ func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn i
 	roundStats := cards.ComputeTurnStats(roundAssts, b.opts.Providers, b.opts.PluginProviders)
 	isLastRound := roundEnd == len(b.messages)
 	footerTarget := planRoundFooter(roundAssts, b.opts.Running, isLastRound)
-	var deliverySettledMsg *state.ChatMessage
+	var deliverySettledMsg *statetranscript.ChatMessage
 	if isLastRound && !b.opts.Running && !b.opts.BlockingBg && len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) {
 		if settledMsg, ok := roundSettledForDelivery(b.messages[roundStart:roundEnd]); ok {
 			deliverySettledMsg = settledMsg
@@ -336,8 +337,8 @@ func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn i
 	// 仅在最末已结算回合存在净文件变更时挂出唯一交付卡，位于本轮回复与工具组之后、统一操作页脚之前；
 	// 运行中、停在未结算工具步或存在未返回子 Agent / 运行中一次性后台命令时不挂出。
 	if deliverySettledMsg != nil {
-		b.items = append(b.items, state.TranscriptItem{
-			Kind: state.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, deliverySettledMsg.Id),
+		b.items = append(b.items, statetranscript.TranscriptItem{
+			Kind: statetranscript.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, deliverySettledMsg.Id),
 			TopGap: b.gapBefore(10), Turn: turn, TurnMessages: roundAssts,
 		})
 	}
@@ -345,11 +346,11 @@ func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn i
 		// 紧跟正文回复时采用 4dp 顶距（4 + 30 = 34dp），与流式运行尾槽（6 + 28 = 34dp）精确等高零跳动；
 		// 紧跟交付卡或工具组等块级卡片时采用 6dp 留白保持视觉透气。
 		footerGap := float32(6)
-		if len(b.items) > 0 && b.items[len(b.items)-1].Kind == state.ItemReply {
+		if len(b.items) > 0 && b.items[len(b.items)-1].Kind == statetranscript.ItemReply {
 			footerGap = 4
 		}
-		b.items = append(b.items, state.TranscriptItem{
-			Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", footerTarget.Id),
+		b.items = append(b.items, statetranscript.TranscriptItem{
+			Kind: statetranscript.ItemFooter, Key: fmt.Sprintf("footer-%d", footerTarget.Id),
 			TopGap: footerGap, Turn: turn, IsLastRound: isLastRound, Msg: footerTarget, TurnStats: roundStats,
 		})
 	}
@@ -361,7 +362,7 @@ func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn i
 	}
 }
 
-func (b *transcriptItemBuilder) emitRoundCached(roundStart, roundEnd, roundIdx, turn int, baseOptsSig uint64, cache *[]state.TranscriptRoundCacheEntry) {
+func (b *transcriptItemBuilder) emitRoundCached(roundStart, roundEnd, roundIdx, turn int, baseOptsSig uint64, cache *[]statetranscript.TranscriptRoundCacheEntry) {
 	if cache == nil || roundEnd == len(b.messages) {
 		b.emitRound(roundStart, roundEnd, roundIdx, turn)
 		return
@@ -388,7 +389,7 @@ func (b *transcriptItemBuilder) emitRoundCached(roundStart, roundEnd, roundIdx, 
 	if roundIdx >= len(*cache) {
 		*cache = slices.Grow(*cache, roundIdx+1-len(*cache))[:roundIdx+1]
 	}
-	(*cache)[roundIdx] = state.TranscriptRoundCacheEntry{
+	(*cache)[roundIdx] = statetranscript.TranscriptRoundCacheEntry{
 		Sig:         sig,
 		EndTime:     b.prevMsgTime,
 		EndModel:    b.lastCompletedModel,
@@ -397,7 +398,7 @@ func (b *transcriptItemBuilder) emitRoundCached(roundStart, roundEnd, roundIdx, 
 	}
 }
 
-func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, opts transcriptBuildOpts) []state.TranscriptItem {
+func buildTranscriptItemsInternal(messages []*statetranscript.ChatMessage, compactionRuns []session.CompactionRun, opts transcriptBuildOpts) []statetranscript.TranscriptItem {
 	windowed := opts.WinEnd >= 0
 	totalRounds := len(opts.RoundWeights)
 	if windowed && totalRounds == 0 {
@@ -420,7 +421,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		opts:           opts,
 		jobDescs:       cards.CollectJobDescriptions(messages),
 		lastUserIdx:    lastUserIdx,
-		items:          make([]state.TranscriptItem, 0, estCap),
+		items:          make([]statetranscript.TranscriptItem, 0, estCap),
 		emittedRun:     make([]bool, len(compactionRuns)),
 	}
 	var baseOptsSig uint64
@@ -462,8 +463,8 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	for rIdx := range compactionRuns {
 		if !b.emittedRun[rIdx] {
 			cp := compactionRuns[rIdx]
-			b.items = append(b.items, state.TranscriptItem{
-				Kind: state.ItemCompaction, Key: "cmp-" + cp.ID, TopGap: 12, RoundIdx: -1, Compaction: &cp,
+			b.items = append(b.items, statetranscript.TranscriptItem{
+				Kind: statetranscript.ItemCompaction, Key: "cmp-" + cp.ID, TopGap: 12, RoundIdx: -1, Compaction: &cp,
 			})
 		}
 	}
@@ -473,11 +474,11 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 type (
 	footerRowMeta struct {
 		isLastRound, running bool
-		stats                *state.TurnFooterStats
+		stats                *statetranscript.TurnFooterStats
 	}
 	replyActionSig struct {
 		last, run, hasStats bool
-		stats               state.TurnFooterStats
+		stats               statetranscript.TurnFooterStats
 	}
 )
 
@@ -494,13 +495,13 @@ func snapFooterMeta(sn transcriptSnap, key string) footerRowMeta {
 	return footerRowMeta{item.IsLastRound, sn.tail.Running, item.TurnStats}
 }
 
-func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {
+func snapItemByKey(sn transcriptSnap, key string) (statetranscript.TranscriptItem, bool) {
 	for index := len(sn.items) - 1; index >= 0; index-- {
 		if sn.items[index].Key == key {
 			return sn.items[index], true
 		}
 	}
-	return state.TranscriptItem{}, false
+	return statetranscript.TranscriptItem{}, false
 }
 
 func snapItemIsTurnTail(sn transcriptSnap, key string) bool {
@@ -508,7 +509,7 @@ func snapItemIsTurnTail(sn transcriptSnap, key string) bool {
 	return ok && it.IsTurnTail
 }
 
-func makeReplyRevealCallback(readSnap func() transcriptSnap, rowKey string, msg *state.ChatMessage, lastReplyRevealed *ui.Signal[bool]) func(bool) {
+func makeReplyRevealCallback(readSnap func() transcriptSnap, rowKey string, msg *statetranscript.ChatMessage, lastReplyRevealed *ui.Signal[bool]) func(bool) {
 	heldRev := false
 	return func(rev bool) {
 		sn := ui.Untrack(readSnap)
@@ -540,7 +541,7 @@ func snapItemIsLastUser(sn transcriptSnap, key string) bool {
 }
 func snapHasOtherTurnTailReply(sn transcriptSnap, excludeKey string) bool {
 	for i := len(sn.items) - 1; i >= 0; i-- {
-		if it := sn.items[i]; it.Kind == state.ItemReply && it.IsTurnTail && it.Key != excludeKey {
+		if it := sn.items[i]; it.Kind == statetranscript.ItemReply && it.IsTurnTail && it.Key != excludeKey {
 			return true
 		}
 	}
@@ -548,17 +549,17 @@ func snapHasOtherTurnTailReply(sn transcriptSnap, excludeKey string) bool {
 }
 
 // BuildTranscriptItems 按回合规则组织消息流（时间分隔、连续工作归并、重试留痕、收尾页脚、最末已结算回合交付卡与末尾状态槽）。
-func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking bool) []state.TranscriptItem {
+func BuildTranscriptItems(messages []*statetranscript.ChatMessage, running, showThinking bool) []statetranscript.TranscriptItem {
 	return buildTranscriptItemsInternal(messages, nil, transcriptBuildOpts{Running: running, ShowThinking: showThinking, WinEnd: -1})
 }
 
 // BuildTranscriptItemsForView 在保留原分组规则的同时感知会话持久化的停机状态与压缩分隔行。
-func BuildTranscriptItemsForView(view *state.SessionView, running, showThinking bool) []state.TranscriptItem {
+func BuildTranscriptItemsForView(view *state.SessionView, running, showThinking bool) []statetranscript.TranscriptItem {
 	return BuildTranscriptItemsForViewWithOptions(view, running, showThinking, false)
 }
 
 // BuildTranscriptItemsForViewWithOptions 额外感知阻塞性后台任务以控制末轮交付卡延后挂出。
-func BuildTranscriptItemsForViewWithOptions(view *state.SessionView, running, showThinking, blockingBg bool) []state.TranscriptItem {
+func BuildTranscriptItemsForViewWithOptions(view *state.SessionView, running, showThinking, blockingBg bool) []statetranscript.TranscriptItem {
 	return buildTranscriptItemsForViewEx(view, transcriptBuildOpts{Running: running, ShowThinking: showThinking, BlockingBg: blockingBg, WinEnd: -1})
 }
 

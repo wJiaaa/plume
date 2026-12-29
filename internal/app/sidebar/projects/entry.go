@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
@@ -40,6 +42,7 @@ type Host struct {
 	OnSessionWorkspaceCommitted  func(sessionID, prevCWD, newCWD string)
 
 	moves map[string]*sessionMove
+	state *ViewState
 }
 
 // 连续移动共享最后一次确认的归属。过期回包只能更新回滚基准，不能发布界面。
@@ -63,6 +66,30 @@ func (h *Host) orEmpty() *Host {
 		return &Host{}
 	}
 	return h
+}
+
+// ViewState 返回侧栏项目域私有视图缓存与元素句柄容器，首次访问时懒初始化并复用同一指针。
+func (h *Host) ViewState() *ViewState {
+	if h == nil {
+		return &ViewState{}
+	}
+	if h.state == nil {
+		h.state = &ViewState{}
+	}
+	return h.state
+}
+
+// PreserveRuntimeStateFrom 在壳层重新装配 Host 时保留长生命周期视图状态与会话移项代际记录。
+func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
+	if h == nil || prev == nil {
+		return
+	}
+	if prev.state != nil {
+		h.state = prev.state
+	}
+	if prev.moves != nil {
+		h.moves = prev.moves
+	}
 }
 
 type view struct {
@@ -101,7 +128,7 @@ func BuildBranchMenuPopoverFor(a *state.App, h *Host, win *state.WindowScope) {
 }
 
 func BuildComposerWorkspaceBar(a *state.App, h *Host) {
-	var rp *state.ChatPane
+	var rp *pane.ChatPane
 	if win := a.CurrentWindow(); win != nil {
 		rp = win.RenderPane
 	}
@@ -109,7 +136,7 @@ func BuildComposerWorkspaceBar(a *state.App, h *Host) {
 }
 
 // BuildComposerWorkspaceBarFor 为指定 ChatPane 渲染会话隔离的工作区项目与 Git 状态条。
-func BuildComposerWorkspaceBarFor(a *state.App, h *Host, cp *state.ChatPane) {
+func BuildComposerWorkspaceBarFor(a *state.App, h *Host, cp *pane.ChatPane) {
 	newView(a, h).buildComposerWorkspaceBarFor(cp)
 }
 
@@ -136,7 +163,7 @@ func BuildProjectPickerPopoverFor(a *state.App, h *Host, win *state.WindowScope)
 }
 
 // ToggleProjectPickerFor 切换打开或关闭目标窗格的项目选择器浮层（供顶栏项目面包屑与工作区条共用）。
-func ToggleProjectPickerFor(a *state.App, cp *state.ChatPane) {
+func ToggleProjectPickerFor(a *state.App, cp *pane.ChatPane) {
 	v := newView(a, nil)
 	win := a.WindowForPane(cp)
 	pickerOpen := a.Workspace.ProjectPickerOpen && win != nil &&
@@ -177,7 +204,7 @@ func BuildSidebarProjectGroup(
 // BuildSidebarProjectStickyHeader 在侧栏顶层独立透明吸顶槽内渲染当前吸顶项目头，完整复用点击/悬停/新建/菜单交互。
 func BuildSidebarProjectStickyHeader(a *state.App, h *Host, keyPrefix, projID string, onToggle func()) {
 	v := newView(a, h)
-	secKey := state.ProjectKeyPrefix + projID
+	secKey := statenav.ProjectKeyPrefix + projID
 	open := func() bool {
 		_ = v.app.SidebarSignals().WatchProjects()
 		return !sidebarsess.IsSectionCollapsed(v.app, secKey)

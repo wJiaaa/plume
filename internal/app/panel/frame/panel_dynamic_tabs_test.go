@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -97,7 +98,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-right",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 380}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 380}),
 		Sessions: []session.Summary{
 			{ID: "sess-left", Title: "左会话", CWD: "/tmp/left"},
 			{ID: "sess-right", Title: "右会话", CWD: "/tmp/right"},
@@ -110,11 +111,11 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 		PopoutPanelTab:  func(int) {},
 	}
 	ctrl := NewController(a, h)
-	if _, ok := ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true}); !ok {
+	if _, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true}); !ok {
 		t.Fatal("打开初始开始页失败")
 	}
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	popoutTabSig := ui.NewSignal(statewf.PanelTabRef{})
 	localeReady := ui.NewSignal(false)
 
@@ -142,7 +143,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	}
 
 	// 2. 打开单实例插件面板 tracker：替换开始页，显式收到激活舞台会话 sess-right 及 CWD/尺寸，不隐式误用 a.CurrentID。
-	LaunchPanelKind(h, state.PanelTabKind(singleKind))
+	LaunchPanelKind(h, statewf.PanelTabKind(singleKind))
 	tester.Frame()
 	tester.Frame()
 	tab, ok := ctrl.ActiveTab()
@@ -173,14 +174,14 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	}
 
 	// 4. 多实例面板 scratchpad 可打开多个标签；单实例 tracker 再次启动只聚焦不重复新建。
-	LaunchPanelKind(h, state.PanelTabKind(singleKind))
+	LaunchPanelKind(h, statewf.PanelTabKind(singleKind))
 	tester.Frame()
 	if snap := ctrl.LayoutSnapshot("sess-right"); len(snap.Tabs) != 1 {
 		t.Fatalf("单实例插件面板不应重复新建标签，count=%d", len(snap.Tabs))
 	}
-	LaunchPanelKind(h, state.PanelTabKind(multiKind))
+	LaunchPanelKind(h, statewf.PanelTabKind(multiKind))
 	tester.Frame()
-	LaunchPanelKind(h, state.PanelTabKind(multiKind))
+	LaunchPanelKind(h, statewf.PanelTabKind(multiKind))
 	tester.Frame()
 	snap3 := ctrl.LayoutSnapshot("sess-right")
 	if len(snap3.Tabs) != 3 {
@@ -198,7 +199,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	// 6. 验证独立弹出窗（Popout=true）显式透传 OwnerSessionID。
 	leftRef, ok := ctrl.Open(OpenRequest{
 		Scope:     statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-left"},
-		Kind:      state.PanelTabKind(singleKind),
+		Kind:      statewf.PanelTabKind(singleKind),
 		OpenPanel: false,
 	})
 	if !ok {
@@ -219,11 +220,11 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	tester.Frame()
 
 	// 7. 内建面板（终端/文件/Git/Trace）零回归验证。
-	termRef := statewf.PanelTabRef{ID: 99, Kind: string(state.PanelTerminal)}
+	termRef := statewf.PanelTabRef{ID: 99, Kind: string(statewf.PanelTerminal)}
 	if TabIconFor(h, termRef) != icons.SquareTerminal {
 		t.Fatal("内建终端面板图标不应回归")
 	}
-	if got := TabLabelFor(h, statewf.PanelTabRef{ID: 100, Kind: string(state.PanelGit)}, locales.In("zh-Hans")); got != "Git" {
+	if got := TabLabelFor(h, statewf.PanelTabRef{ID: 100, Kind: string(statewf.PanelGit)}, locales.In("zh-Hans")); got != "Git" {
 		t.Fatalf("内建 Git 面板标题不应回归，got=%q", got)
 	}
 
@@ -281,7 +282,7 @@ func TestPluginPanelBodyDoesNotRebuildOnLocaleSwitch(t *testing.T) {
 	if !ok {
 		t.Fatal("打开插件面板标签失败")
 	}
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))

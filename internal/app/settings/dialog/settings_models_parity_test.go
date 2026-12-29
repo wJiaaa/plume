@@ -11,7 +11,7 @@ import (
 
 	setcatalog "plume/internal/app/settings/catalog"
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/llm/transfer"
@@ -61,16 +61,17 @@ func TestSettingsModelsFetchApplySwitchesLostDefaultToAdded(t *testing.T) {
 	setproviders.SaveProviderModel(&h.app.App, &h.app.providersHost, "openai", catalog.DefaultProviderModel("https://api.openai.com/v1", "gpt-5.2-codex"), "")
 	setproviders.SaveProviderModel(&h.app.App, &h.app.providersHost, "openai", catalog.DefaultProviderModel("https://api.openai.com/v1", "o3-pro"), "")
 	setproviders.SetDefaultModelID(&h.app.App, &h.app.providersHost, "openai/gpt-5.2-codex")
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
 	h.tester.Frame()
 	h.settle()
 
-	setproviders.RunProviderFetchModels(&h.app.App, "openai")
-	h.applyUntil("拉取模型列表完成", func() bool { return h.app.Settings.SettingsModels.FetchModal != nil })
+	ms := h.app.providersHost.ModelsState()
+	setproviders.RunProviderFetchModels(&h.app.App, &h.app.providersHost, "openai")
+	h.applyUntil("拉取模型列表完成", func() bool { return ms.FetchModal != nil })
 	// 取消勾选当前默认模型（= 移除），新列出的 gpt-4.1-mini 默认勾着（= 添加）。
-	h.app.Settings.SettingsModels.FetchModal.Unchecked["gpt-5.2-codex"] = true
-	h.app.Settings.SettingsModels.BumpPageRev()
+	ms.FetchModal.Unchecked["gpt-5.2-codex"] = true
+	ms.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 	if !h.tester.HasText("将移除") {
@@ -101,12 +102,13 @@ func TestSettingsModelsEditorCatalogSuggestionAndManualPricing(t *testing.T) {
 	if err := setproviders.AddProvider(&h.app.App, &h.app.providersHost, "OpenAI", "https://api.openai.com/v1", llm.APIOpenAIChat, "sk", false); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SettingsModels.OpenModelModal(h.app.Providers[0], nil)
-	d := h.app.Settings.SettingsModels.ModelModal
+	ms := h.app.providersHost.ModelsState()
+	ms.OpenModelModal(h.app.Providers[0], nil)
+	d := ms.ModelModal
 	d.ModelID = "gpt-4.1-mini"
-	h.app.Settings.SettingsModels.BumpPageRev()
+	ms.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 	if d.Name != "gpt-4.1-mini" {
@@ -124,7 +126,7 @@ func TestSettingsModelsEditorCatalogSuggestionAndManualPricing(t *testing.T) {
 
 	// 改动价格后目录价格作废，按手填价格保存。
 	d.Prices[0] = "0.5"
-	h.app.Settings.SettingsModels.BumpPageRev()
+	ms.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 	if err := h.tester.Click("保存"); err != nil {
@@ -150,9 +152,9 @@ func TestSettingsModelsImportKeepsLocalKeyAndReportsProblems(t *testing.T) {
 	}
 	bundle := `{"kind":"plume.providers","version":1,"providers":[{"id":"relay","name":"Renamed","baseUrl":"https://relay2.example.com/v1","models":[{"modelId":"m1"}]},{"id":"fresh","name":"Relay","baseUrl":"https://fresh.example.com"}]}`
 	preview := transfer.PreviewProviderImport(bundle, h.app.Providers)
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SettingsModels.OpenImportModal(preview)
+	h.app.providersHost.ModelsState().OpenImportModal(preview)
 	h.tester.Frame()
 	h.settle()
 	if !h.tester.HasText("新增 1 个，覆盖 1 个") {
@@ -180,7 +182,7 @@ func TestSettingsModelsImportKeepsLocalKeyAndReportsProblems(t *testing.T) {
 func TestSettingsModelsHeader(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.setTestProvider(testProvider)
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
 	for _, size := range [][2]int{{1240, 760}, {760, 500}} {
 		h.tester.Resize(float32(size[0]), float32(size[1]))
@@ -204,7 +206,7 @@ func TestProviderTitleInlineRename(t *testing.T) {
 	if err := setproviders.AddProvider(&h.app.App, &h.app.providersHost, "Relay", "https://relay.example.com/v1", llm.APIOpenAIResponses, "", false); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
 	h.settle()
 	for _, key := range []ui.Key{ui.KeyEscape, ui.KeyEnter} {
@@ -229,7 +231,7 @@ func TestProviderTitleInlineRename(t *testing.T) {
 		if key == ui.KeyEnter {
 			want = "新名称"
 		}
-		if h.app.Settings.SettingsModels.Renaming || !h.app.Settings.SettingsOpen || h.app.Providers[0].Name != want {
+		if h.app.providersHost.ModelsState().Renaming || !h.app.Settings.SettingsOpen || h.app.Providers[0].Name != want {
 			t.Fatalf("结束编辑后应留在设置页并显示 %q，实际 %q", want, h.app.Providers[0].Name)
 		}
 	}
@@ -244,7 +246,7 @@ func TestSettingsModelsCatalogUpdateButtonShowsResult(t *testing.T) {
 		}
 		return testHTTPResponse(http.StatusServiceUnavailable, ""), nil
 	})}
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
 	h.tester.Frame()
 	h.settle()
@@ -254,7 +256,7 @@ func TestSettingsModelsCatalogUpdateButtonShowsResult(t *testing.T) {
 	if err := h.tester.Click("立即更新"); err != nil {
 		t.Fatalf("点击立即更新失败: %v", err)
 	}
-	h.applyUntil("目录更新完成", func() bool { return h.app.Settings.SettingsModels.CatalogResult != nil })
+	h.applyUntil("目录更新完成", func() bool { return h.app.providersHost.ModelsState().CatalogResult != nil })
 	h.tester.Frame()
 	h.settle()
 	if !h.tester.HasText("更新失败：HTTP 503") {

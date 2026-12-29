@@ -8,7 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
@@ -52,7 +52,7 @@ func resolveStartPaneRev(host Host) (func() uint64, func()) {
 }
 
 // Build 渲染水平居中的右侧面板「开始」页内容区。
-func Build(st *state.StartPaneState, data ViewData, host Host) {
+func Build(st *statewf.StartPaneState, data ViewData, host Host) {
 	if st == nil {
 		return
 	}
@@ -180,7 +180,7 @@ func startFnvMixStr(h uint64, s string) uint64 {
 	return startFnvMixU64(h, 0xff)
 }
 
-func startSectionsSignature(st *state.StartPaneState, filteredQuick []QuickEntry, filteredSec FilteredResult, searching bool) uint64 {
+func startSectionsSignature(st *statewf.StartPaneState, filteredQuick []QuickEntry, filteredSec FilteredResult, searching bool) uint64 {
 	h := uint64(14695981039346656037)
 	if len(filteredQuick) == 0 {
 		h = startFnvMixU64(h, 1)
@@ -227,7 +227,7 @@ func startSectionsSignature(st *state.StartPaneState, filteredQuick []QuickEntry
 }
 
 func buildSearchHeader(
-	st *state.StartPaneState,
+	st *statewf.StartPaneState,
 	data ViewData,
 	resolveData func(string) ViewData,
 	lblFn func() Labels,
@@ -380,7 +380,7 @@ func buildQuickEntries(
 }
 
 func buildPluginsRow(
-	st *state.StartPaneState,
+	st *statewf.StartPaneState,
 	keyPrefix string,
 	lblFn func() Labels,
 	rev func() uint64,

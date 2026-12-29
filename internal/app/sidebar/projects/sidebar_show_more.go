@@ -18,28 +18,20 @@ import (
 const sidebarSessionPage = 5
 
 func (a *view) projectShownCount(projectID string) int {
-	if a.app.SessionList.ShownByProject == nil {
-		return sidebarSessionPage
-	}
-	if n := a.app.SessionList.ShownByProject[projectID]; n > sidebarSessionPage {
-		return n
-	}
-	return sidebarSessionPage
+	return a.host.ViewState().ShownCount(projectID, sidebarSessionPage)
 }
 
 func (a *view) expandProjectSessions(projectID string) {
-	if a.app.SessionList.ShownByProject == nil {
-		a.app.SessionList.ShownByProject = map[string]int{}
-	}
-	a.app.SessionList.ShownByProject[projectID] = a.projectShownCount(projectID) + sidebarSessionPage
+	a.host.ViewState().SetShownCount(projectID, a.projectShownCount(projectID)+sidebarSessionPage)
 	a.app.SidebarSignals().BumpProjects()
 }
 
 func (a *view) collapseProjectSessions(projectID string) {
-	if a.app.SessionList.ShownByProject == nil {
+	st := a.host.ViewState()
+	if st.shownByProject == nil {
 		return
 	}
-	a.app.SessionList.ShownByProject[projectID] = sidebarSessionPage
+	st.SetShownCount(projectID, sidebarSessionPage)
 	a.app.SidebarSignals().BumpProjects()
 }
 

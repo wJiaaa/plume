@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -59,7 +60,7 @@ func (t *Controller) ensureEngineState() {
 	})
 }
 
-func composerModelSpec(m state.ComposerModel) turnengine.ModelSpec {
+func composerModelSpec(m pane.ComposerModel) turnengine.ModelSpec {
 	return turnengine.ModelSpec{
 		ID:           m.Id,
 		ProviderID:   m.ProviderID,
@@ -120,7 +121,7 @@ func (t *Controller) SyncBarrier() *turnengine.SessionSyncBarrier {
 
 // TurnEngineFor 按目标模型能力矩阵返回对应的零特权 TurnEngine 实例（外部插件引擎或内置 DefaultHarnessEngine）。
 func (t *Controller) TurnEngineFor(
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	store *session.Store,
 	turnAgent *agent.Kernel,
 	turnModel agent.Model,
@@ -155,7 +156,7 @@ func (t *Controller) executeTurn(
 	store *session.Store,
 	turnAgent *agent.Kernel,
 	turnModel agent.Model,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	req agent.TurnRequest,
 	cb agent.TurnCallbacks,
 	livePerm func(cwd string) (approval.PermissionResolution, uint64),
@@ -169,7 +170,7 @@ func (t *Controller) runPluginEngineTurn(
 	store *session.Store,
 	turnAgent *agent.Kernel,
 	req agent.TurnRequest,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	cb agent.TurnCallbacks,
 ) (agent.TurnResult, error) {
 	eng := t.TurnEngineFor(model, store, turnAgent, nil, req.Pricing, nil)
@@ -217,7 +218,7 @@ func (t *Controller) HandleEngineSessionForked(ctx context.Context, sourceSessio
 	t.SyncBarrier().OnSessionForked(ctx, sourceSessionID, forkedSessionID)
 }
 
-func (t *Controller) buildCompactFunc(sid string, mdl state.ComposerModel) turnhost.CompactFn {
+func (t *Controller) buildCompactFunc(sid string, mdl pane.ComposerModel) turnhost.CompactFn {
 	if t == nil || t.App == nil {
 		return nil
 	}
@@ -266,14 +267,14 @@ func (t *Controller) buildCompactFunc(sid string, mdl state.ComposerModel) turnh
 }
 
 // ExecuteEngineCompact 通过外部执行引擎发起原生 /compact 压缩，并返回可直接写盘与渲染的压缩运行记录与上下文估算。
-func (t *Controller) ExecuteEngineCompact(ctx context.Context, sessionID string, model state.ComposerModel, note string) (session.CompactionRun, *session.ContextEstimate, error) {
+func (t *Controller) ExecuteEngineCompact(ctx context.Context, sessionID string, model pane.ComposerModel, note string) (session.CompactionRun, *session.ContextEstimate, error) {
 	return t.executeEngineCompact(ctx, sessionID, "", model, note)
 }
 
 func (t *Controller) executeEngineCompact(
 	ctx context.Context,
 	sessionID, cwd string,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	note string,
 ) (session.CompactionRun, *session.ContextEstimate, error) {
 	if t == nil || t.EngineRunner == nil {
@@ -298,7 +299,7 @@ func (t *Controller) executeEngineCompact(
 	return res.Run, res.Estimate, nil
 }
 
-func (t *Controller) shouldStartEngineAutoTitle(sessionID, text string, mainModel state.ComposerModel) bool {
+func (t *Controller) shouldStartEngineAutoTitle(sessionID, text string, mainModel pane.ComposerModel) bool {
 	if t == nil || t.App == nil || t.EngineRunner == nil || !mainModel.EngineMeta().IsExternalEngine() || !mainModel.EngineMeta().SupportsAutoTitle() {
 		return false
 	}
@@ -319,7 +320,7 @@ func (t *Controller) shouldStartEngineAutoTitle(sessionID, text string, mainMode
 
 // StartEngineAutoTitleAsync 在 20s 超时上下文中异步调用外部执行引擎（action="title", ReadOnly=true）生成首轮会话标题，
 // 清洗后经 store.SetAutoTitle 落盘（绝不覆盖手工改名）并刷新侧边栏摘要。
-func (t *Controller) StartEngineAutoTitleAsync(view *state.SessionView, sid, firstText string, model state.ComposerModel, updateAndNotify func(func())) {
+func (t *Controller) StartEngineAutoTitleAsync(view *state.SessionView, sid, firstText string, model pane.ComposerModel, updateAndNotify func(func())) {
 	if t == nil || t.App == nil || t.App.RT == nil || t.EngineRunner == nil {
 		return
 	}

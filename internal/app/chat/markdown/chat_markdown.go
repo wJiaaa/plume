@@ -13,6 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/app/state/prefs"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
@@ -212,7 +214,7 @@ func (a *view) quantizedAnimPalette(p theme.Palette) theme.Palette {
 	darkC := a.app.Prefs.ContrastValueFor(true)
 	contrast := lightC + (darkC-lightC)*float64(q)
 	base := a.app.Prefs.CustomBaseColors()
-	animKey := state.MdAnimPaletteKey{Q: q, Accent: p.Accent, Contrast: contrast, Base: base}
+	animKey := pane.MdAnimPaletteKey{Q: q, Accent: p.Accent, Contrast: contrast, Base: base}
 	if !a.app.Composer.MdAnimPalValid || a.app.Composer.MdAnimPalKey != animKey {
 		a.app.Composer.MdAnimPal = theme.Mix(
 			theme.ComputeWithColors(false, p.Accent, lightC, base),
@@ -249,7 +251,7 @@ func (a *view) baseMarkdownTheme(p theme.Palette) *markdown.Theme {
 	if prof.Params.InlineColorMode != "" {
 		inlineSpec.Mode = string(prof.Params.InlineColorMode)
 	}
-	key := state.MdThemeKey{
+	key := pane.MdThemeKey{
 		Palette:         p,
 		UiFont:          a.app.Prefs.UiFontStackFor(p.DarkMix >= 0.5),
 		CodeFont:        cs.Font,
@@ -542,7 +544,7 @@ func (a *view) buildDisplayMathBlock(tex string, pal ui.Reader[theme.Palette], k
 	})
 }
 
-func findOwnerMessage(view *state.SessionView, msgID int) *state.ChatMessage {
+func findOwnerMessage(view *state.SessionView, msgID int) *statetranscript.ChatMessage {
 	if view == nil {
 		return nil
 	}

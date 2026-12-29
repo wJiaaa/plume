@@ -16,6 +16,9 @@ import (
 	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -61,7 +64,7 @@ func TestSubsessionLaunchAtomicLIFORollbackForkAndDeleteReconcile(t *testing.T) 
 			events = append(events, "init_wt")
 			return nil
 		},
-		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			events = append(events, "start_turn_fail")
 			return false
 		},
@@ -108,7 +111,7 @@ func TestSubsessionLaunchAtomicLIFORollbackForkAndDeleteReconcile(t *testing.T) 
 		App:     a,
 		Runtime: rt,
 		Store:   store,
-		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			startedCount.Add(1)
 			return true
 		},
@@ -457,9 +460,9 @@ func TestOfferPendingWaitsForMountedReplyReveal(t *testing.T) {
 		Dispatch: func(fn func()) { uiCh <- fn },
 	})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
-	p := state.DefaultPreferences()
+	p := prefs.DefaultPreferences()
 	p.ReduceMotion = "off"
-	reply := &state.ChatMessage{
+	reply := &statetranscript.ChatMessage{
 		Id:             2,
 		Mine:           false,
 		Text:           strings.Repeat("先向用户说明新开子会话的用途，", 24),
@@ -471,7 +474,7 @@ func TestOfferPendingWaitsForMountedReplyReveal(t *testing.T) {
 	const sid = "sess-offer-reveal"
 	view := &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Mine: true, Done: true, Text: "帮我拆个子任务"},
 			reply,
 		},
@@ -479,7 +482,7 @@ func TestOfferPendingWaitsForMountedReplyReveal(t *testing.T) {
 	a := &state.App{
 		RT:        rt,
 		CurrentID: sid,
-		Prefs:     state.NewPrefsStore(p),
+		Prefs:     prefs.NewStore(p),
 		Views:     map[string]*state.SessionView{sid: view},
 	}
 	svc := New(Deps{App: a, Runtime: rt})
@@ -562,7 +565,7 @@ func TestCollabHubWiringGenerationAndViewProtection(t *testing.T) {
 	newer := session.Summary{ID: "child-live", ParentSessionID: "parent-1", Owner: "plume.subagents", Title: "User Renamed"}
 	a.InsertSessionSummary(newer, 0)
 	liveView, _ := a.EnsureSessionView(newer.ID)
-	liveView.Messages = append(liveView.Messages, &state.ChatMessage{Text: "keep"})
+	liveView.Messages = append(liveView.Messages, &statetranscript.ChatMessage{Text: "keep"})
 	svcView.onSubsessionCreatedUI(session.Summary{ID: "child-live", ParentSessionID: "parent-1", Owner: "plume.subagents", Title: "Stale"})
 	got, ok := a.FindSession("child-live")
 	if !ok || got.Title != "User Renamed" || a.Views["child-live"] != liveView || len(liveView.Messages) != 1 {
@@ -609,7 +612,7 @@ func TestCollabHubWiringGenerationAndViewProtection(t *testing.T) {
 		RT:      rt2,
 		DataDir: dataDir2,
 		Views:   map[string]*state.SessionView{},
-		Models:  []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}},
+		Models:  []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}},
 	}
 	a2.InsertSessionSummary(session.Summary{ID: "parent-gen", Title: "Parent Gen"}, 0)
 	sessCtl := sessionctl.New(a2)

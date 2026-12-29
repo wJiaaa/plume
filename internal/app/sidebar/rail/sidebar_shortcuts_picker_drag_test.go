@@ -29,14 +29,14 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 		}}},
 	)
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts, "top-only"})
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery, "list-only"})
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts, "top-only"})
+	a.Prefs.SetSidebarShortcuts([]string{stateprefs.SidebarShortcutExtensions, testSidebarShortcutGallery, "list-only"})
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -75,7 +75,7 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 	if a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) {
 		t.Fatal("跨区拖入快捷列表后主机监控应从顶部导航移除")
 	}
-	wantList := []string{state.SidebarShortcutExtensions, testSidebarShortcutHosts, testSidebarShortcutGallery, "list-only"}
+	wantList := []string{stateprefs.SidebarShortcutExtensions, testSidebarShortcutHosts, testSidebarShortcutGallery, "list-only"}
 	if got := a.Prefs.ResolvedSidebarShortcuts(); !slices.Equal(got, wantList) {
 		t.Fatalf("跨区拖入快捷列表精确插位不符：want=%v got=%v", wantList, got)
 	}
@@ -172,13 +172,13 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	fx.setEnabled("plume.pr", false)
 
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarShortcuts([]string{stateprefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	tester := ui.NewTester(func() {
@@ -251,7 +251,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	}
 	if !foundSidebarOps {
 		t.Fatalf("跨区拖入快捷列表后，左侧真实侧栏（X<248）必须可见约 30px 高的「主机监控」行！orderTrack=%v, sidebarGal=%+v (before=%+v)",
-			a.SessionList.Shortcuts.OrderTrack, sidebarGal, galBefore)
+			h.ViewState().OrderTrack(), sidebarGal, galBefore)
 	}
 	if sidebarGal.Y < galBefore.Y+24 {
 		t.Fatalf("插入主机监控后左侧侧栏「画廊」必须真实下移约 32px：before=%+v after=%+v ops=%+v", galBefore, sidebarGal, sidebarOps)

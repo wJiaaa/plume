@@ -7,23 +7,23 @@ import (
 	"testing"
 	"time"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 )
 
 func TestSettingsDialogSectionSwitchMotionAndZeroFPSIdle(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetSection(statenav.SecGeneral)
 	h.settle()
 
 	// 连续向下与向上快速切换多个设置页，验证可打断性、零信号异常与稳态 0fps 收敛。
-	seq := []state.SettingsSectionID{
-		state.SecAppearance,
-		state.SecMotion,
-		state.SecStreaming,
-		state.SecModels,
-		state.SecStorage,
-		state.SecGeneral,
+	seq := []statenav.SettingsSectionID{
+		statenav.SecAppearance,
+		statenav.SecMotion,
+		statenav.SecStreaming,
+		statenav.SecModels,
+		statenav.SecStorage,
+		statenav.SecGeneral,
 	}
 	for _, sec := range seq {
 		h.app.Settings.SetSection(sec)
@@ -33,7 +33,7 @@ func TestSettingsDialogSectionSwitchMotionAndZeroFPSIdle(t *testing.T) {
 	}
 
 	// 最后切至 SecModels 并等待动画完整收敛，记录右侧主体稳态像素，与 ReduceMotion 瞬切终态逐像素比对。
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.tester.Frame()
 	for range 26 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -48,9 +48,9 @@ func TestSettingsDialogSectionSwitchMotionAndZeroFPSIdle(t *testing.T) {
 	// 开启 ReduceMotion 后重新切回再切到 SecModels：首帧即 100% 实色，逐像素应与动画终态完全一致。
 	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
-	h.app.Settings.SetSection(state.SecAppearance)
+	h.app.Settings.SetSection(statenav.SecAppearance)
 	h.tester.Frame()
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.tester.Frame()
 	h.tester.Advance(16 * time.Millisecond)
 	h.tester.Frame()

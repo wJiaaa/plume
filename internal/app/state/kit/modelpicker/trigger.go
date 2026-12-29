@@ -113,7 +113,7 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 		}
 		return ""
 	}
-	readOptions := func() []Option {
+	readOptions := func() []kit.ModelPickerOption {
 		if spec.Options != nil {
 			return spec.Options()
 		}
@@ -226,7 +226,7 @@ func BuildCompactTrigger(st *State, spec TriggerSpec) {
 		}
 		return ""
 	}
-	readOptions := func() []Option {
+	readOptions := func() []kit.ModelPickerOption {
 		if spec.Options != nil {
 			return spec.Options()
 		}

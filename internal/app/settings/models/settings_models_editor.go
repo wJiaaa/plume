@@ -9,7 +9,6 @@ import (
 
 	setcatalog "plume/internal/app/settings/catalog"
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -29,7 +28,7 @@ type providerAvatarKey struct {
 }
 
 func (a *view) providerModelsSectionSignature(providerID string) uint64 {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	prov := setproviders.FindDisplayProvider(a.app, providerID)
 	h := uint64(14695981039346656037)
 	if prov == nil {
@@ -39,7 +38,7 @@ func (a *view) providerModelsSectionSignature(providerID string) uint64 {
 	if active, ok := a.app.ActiveModel(); ok {
 		activeID = active.Id
 	}
-	effImg := setproviders.EffectiveImageModelID(a.app, a.host.Providers)
+	effImg := setproviders.EffectiveImageModelID(a.app, a.providersHost())
 	h = kit.FnvMixBool(h, prov.Enabled)
 	h = kit.FnvMixBool(h, prov.ReadOnlyConnection)
 	h = kit.FnvMixBool(h, st.FetchingProviders[prov.ID])
@@ -72,7 +71,7 @@ func (a *view) providerModelsSectionSignature(providerID string) uint64 {
 }
 
 func (a *view) buildProviderEditor(providerID string) {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	scrollSt := kit.EnsureScroll(&st.EditorScroll)
 	winSize := ui.Current().Size()
 
@@ -133,7 +132,7 @@ func (a *view) buildProviderEditor(providerID string) {
 }
 
 func (a *view) buildProviderHeading(providerID string) {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	initProv := setproviders.FindDisplayProvider(a.app, providerID)
 	if initProv == nil {
 		return
@@ -181,7 +180,7 @@ func (a *view) buildProviderHeading(providerID string) {
 						curName = cur.Name
 					}
 					if next != "" && next != curName {
-						setproviders.UpdateProvider(a.app, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.Name = next })
+						setproviders.UpdateProvider(a.app, a.providersHost(), providerID, func(cfg *llm.ProviderConfig) { cfg.Name = next })
 					} else {
 						st.DraftName = curName
 						st.BumpPageRev()
@@ -242,7 +241,7 @@ func (a *view) buildProviderHeading(providerID string) {
 		})
 
 		form.Switch("provider-enable-"+providerID, locales.ProviderEnable, enabledSig, func(on bool) {
-			setproviders.UpdateProvider(a.app, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.Enabled = on })
+			setproviders.UpdateProvider(a.app, a.providersHost(), providerID, func(cfg *llm.ProviderConfig) { cfg.Enabled = on })
 		})
 
 		ui.Row().Style(s.NoShrink(true), s.Gap(theme.Space2), s.Align(s.Center)).Children(func() {
@@ -270,14 +269,14 @@ func (a *view) buildProviderHeading(providerID string) {
 				Tone:     action.IconToneDangerHover,
 				Disabled: func() bool {
 					_ = st.WatchPageRev()
-					return setproviders.ManagedProviderBusy(a.app, providerID)
+					return setproviders.ManagedProviderBusy(a.app, a.providersHost(), providerID)
 				},
 				OnClick: func() {
 					cur := setproviders.FindDisplayProvider(a.app, providerID)
 					if cur == nil {
 						return
 					}
-					st.SetDeleteProviderConf(&state.ProviderDeleteConfirmState{
+					st.SetDeleteProviderConf(&setproviders.ProviderDeleteConfirmState{
 						ProviderID:   cur.ID,
 						ProviderName: cur.Name,
 						ModelCount:   len(cur.Models),

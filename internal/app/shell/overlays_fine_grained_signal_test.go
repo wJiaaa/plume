@@ -19,6 +19,11 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	statediag "plume/internal/app/state/interaction/diagnostics"
+	statenav "plume/internal/app/state/interaction/navigation"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -52,8 +57,8 @@ func assertReactiveCleanForOverlays(t *testing.T, tt *ui.Tester, phase string) {
 	}
 }
 
-func seedFineGrainedOverlayModels() []state.ComposerModel {
-	return []state.ComposerModel{
+func seedFineGrainedOverlayModels() []pane.ComposerModel {
+	return []pane.ComposerModel{
 		{Id: "anthropic/claude-opus-4", Provider: "Anthropic", ModelID: "claude-opus-4", Name: "Claude Opus 4", Window: "200k"},
 		{Id: "anthropic/claude-sonnet-4", Provider: "Anthropic", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4", Window: "200k"},
 		{Id: "anthropic/claude-haiku-4", Provider: "Anthropic", ModelID: "claude-haiku-4", Name: "Claude Haiku 4", Window: "200k"},
@@ -69,7 +74,7 @@ func seedFineGrainedOverlayModels() []state.ComposerModel {
 
 func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayRebuildProbes) {
 	t.Helper()
-	pref := state.DefaultPreferences()
+	pref := prefs.DefaultPreferences()
 	pref.ReduceMotion = "on"
 	a := newApp(t.TempDir(), nil, pref, nil)
 	t.Cleanup(func() { a.close() })
@@ -112,22 +117,22 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 	}
 
 	a.desktop.overlays.Builders = &probedBuilders
-	a.desktop.overlays.CurrentContextUsage = func() (state.ContextUsageInfo, bool) {
-		return state.ContextUsageInfo{
+	a.desktop.overlays.CurrentContextUsage = func() (statediag.ContextUsageInfo, bool) {
+		return statediag.ContextUsageInfo{
 			UsedTokens:  32000,
 			WindowTotal: 200000,
 			Ratio:       0.16,
 			Measured:    true,
 			Input:       20000,
 			CacheRead:   12000,
-			Segments:    []state.ContextSegment{{Key: "messages", Tokens: 32000}},
+			Segments:    []statediag.ContextSegment{{Key: "messages", Tokens: 32000}},
 		}, true
 	}
-	a.desktop.overlays.ContextUsageForSession = func(string) (state.ContextUsageInfo, bool) {
+	a.desktop.overlays.ContextUsageForSession = func(string) (statediag.ContextUsageInfo, bool) {
 		return a.desktop.overlays.CurrentContextUsage()
 	}
 
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	tt := ui.NewTester(func() {
 		probes.ctx = ui.Current()
 		theme.Bind(theme.StaticReader(pal))
@@ -234,11 +239,11 @@ func TestBatchedDomainNotificationsOpenModelSettings(t *testing.T) {
 		t.Fatal("首帧设置应关闭")
 	}
 	probes.ctx.Post(func() {
-		app.OpenSettings(state.SecModels)
+		app.OpenSettings(statenav.SecModels)
 	})
 	tester.Frame()
 	tester.Advance(time.Second)
-	if !app.Settings.SettingsOpen || app.Settings.SettingsSection != state.SecModels || !tester.Focused("模型设置") {
+	if !app.Settings.SettingsOpen || app.Settings.SettingsSection != statenav.SecModels || !tester.Focused("模型设置") {
 		t.Fatalf("设置应打开并聚焦模型页，实际 open=%v section=%q", app.Settings.SettingsOpen, app.Settings.SettingsSection)
 	}
 	tester.Key(0, ui.KeyEscape)
@@ -348,7 +353,7 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 	baseHoverOuter := probes.sidebarHoverBuilds
 
 	hc := &a.SessionList.HoverCard
-	hc.ShownKind = state.HoverCardSession
+	hc.ShownKind = statenav.HoverCardSession
 	hc.ShownID = "s-1"
 	hc.ShownRect = ui.Rect{X: 16, Y: 120, W: 210, H: 30}
 	a.SidebarSignals().ApplyHoverCard(hc.ShownKind, hc.ShownID, hc.ShownRect)
@@ -365,7 +370,7 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 	if !tt.HasText("性能火焰图排查") {
 		t.Fatalf("悬停切换至 s-2 后应原地更新标题，texts=%q", tt.Texts())
 	}
-	hc.StatsCache = map[string]state.CachedSessionStats{
+	hc.StatsCache = map[string]statenav.CachedSessionStats{
 		"s-2": {Loaded: true, Stats: session.Stats{Turns: 3, Steps: 7}},
 	}
 	a.SidebarSignals().BumpHoverStats()
@@ -429,7 +434,7 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 
 	// === 场景 4：原生确认弹窗信号开关零串扰 ===
 	envAfter := probes.envCardShellBuilds
-	mainWin.Confirms.SetBypass(&state.BypassConfirmState{IsGlobal: true, Generation: 1})
+	mainWin.Confirms.SetBypass(&stateoverlay.BypassConfirmState{IsGlobal: true, Generation: 1})
 	tt.Frame()
 	assertReactiveCleanForOverlays(t, tt, "原生信号打开 FullAccessConfirm")
 
@@ -447,7 +452,7 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 
 	// === 场景 5：存储清理与归档清空确认框通过各自原生私有信号开关，零全局广播且零无关浮层串扰 ===
 	fullAccessAfter := probes.confirmFullAccess
-	mainWin.Confirms.SetStoragePurge(&state.StoragePurgeConfirmState{Days: 30})
+	mainWin.Confirms.SetStoragePurge(&stateoverlay.StoragePurgeConfirmState{Days: 30})
 	tt.Frame()
 	assertReactiveCleanForOverlays(t, tt, "原生信号打开 StoragePurgeConfirm")
 	if probes.confirmStorage != 1 {
@@ -464,17 +469,23 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 	mainWin.Confirms.SetStoragePurge(nil)
 	tt.Frame()
 
-	a.Settings.SetArchivedClearConfirm(true)
+	a.settings.storage.State().SetArchivedClearConfirm(true)
 	tt.Frame()
 	assertReactiveCleanForOverlays(t, tt, "原生信号打开 ArchivedClearConfirm")
 	if !tt.HasText(locales.In("zh-Hans").ArchivedClearConfirmTitle()) {
 		t.Fatalf("原生信号打开归档清空确认框后应渲染标题，texts=%q", tt.Texts())
 	}
-	a.Settings.SetArchivedClearConfirm(false)
+	a.settings.storage.State().SetArchivedClearConfirm(false)
 	tt.Frame()
-	if probes.confirmStorage != 1 || probes.confirmFullAccess != fullAccessAfter {
-		t.Fatalf("开关归档清空确认框不得串扰重建其他确认弹窗：storage=%d bypass=%d/%d",
-			probes.confirmStorage, probes.confirmFullAccess, fullAccessAfter)
+	if probes.confirmStorage != 2 || probes.confirmFullAccess != fullAccessAfter ||
+		probes.modelMenuBuilds != baseModel || probes.cmdKOuterRebuilds != baseCmdK ||
+		probes.contextShellBuilds != ctxAfter || probes.envCardShellBuilds != envAfter ||
+		probes.sidebarHoverBuilds != baseHoverOuter || probes.confirmModelSwitch != 0 {
+		t.Fatalf("开关归档清空确认框应仅复用 storage/archive 槽位挂载 1 次且不得串扰其他浮层：storage=%d bypass=%d/%d model=%d cmdk=%d ctx=%d env=%d hover=%d mswitch=%d",
+			probes.confirmStorage, probes.confirmFullAccess, fullAccessAfter,
+			probes.modelMenuBuilds-baseModel, probes.cmdKOuterRebuilds-baseCmdK,
+			probes.contextShellBuilds-ctxAfter, probes.envCardShellBuilds-envAfter,
+			probes.sidebarHoverBuilds-baseHoverOuter, probes.confirmModelSwitch)
 	}
 	_ = fmt.Sprintf("verified envview=%T", envview.Prefs{})
 }

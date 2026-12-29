@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -44,7 +44,7 @@ func clickSwitchByLabel(t *testing.T, tt *ui.Tester, label string) {
 func TestSideChatSettingsFollowMainModelAndPicker(t *testing.T) {
 	savedModel := ""
 	savedConfirm := true
-	models := []modelpicker.Option{
+	models := []kit.ModelPickerOption{
 		{ID: "claude-sonnet-4", Name: "Claude Sonnet 4", Provider: "Anthropic"},
 		{ID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
 	}
@@ -55,7 +55,7 @@ func TestSideChatSettingsFollowMainModelAndPicker(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
 			BuildPage(Host{
 				KeyPrefix:       "sc-set",
-				Models:          func() []modelpicker.Option { return models },
+				Models:          func() []kit.ModelPickerOption { return models },
 				DefaultModel:    func() string { return savedModel },
 				SetDefaultModel: func(id string) error { savedModel = id; return nil },
 				ConfirmCloseTab: func() bool { return savedConfirm },
@@ -120,7 +120,7 @@ func TestSideChatSettingsFollowMainModelAndPicker(t *testing.T) {
 
 func TestSideChatSettingsFollowOffWithoutCustomOpensPicker(t *testing.T) {
 	savedModel := ""
-	models := []modelpicker.Option{
+	models := []kit.ModelPickerOption{
 		{ID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
 	}
 	palSig := ui.NewSignal(newTestPalette(false))
@@ -129,7 +129,7 @@ func TestSideChatSettingsFollowOffWithoutCustomOpensPicker(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
 			BuildPage(Host{
 				KeyPrefix:       "sc-open",
-				Models:          func() []modelpicker.Option { return models },
+				Models:          func() []kit.ModelPickerOption { return models },
 				DefaultModel:    func() string { return savedModel },
 				SetDefaultModel: func(id string) error { savedModel = id; return nil },
 			})

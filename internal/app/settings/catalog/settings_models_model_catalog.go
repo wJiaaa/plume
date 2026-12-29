@@ -8,7 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
@@ -24,7 +24,7 @@ import (
 const catalogSearchLimit = 30
 
 func (a *view) buildModelCatalogFill(
-	d *state.ModelEditorModalState,
+	d *setproviders.ModelEditorModalState,
 	trimmedID func() string,
 	onFilled func(),
 ) {
@@ -115,7 +115,7 @@ func (a *view) buildModelCatalogFill(
 }
 
 func buildCatalogResultRow(
-	d *state.ModelEditorModalState,
+	d *setproviders.ModelEditorModalState,
 	querySig *ui.Signal[string],
 	entry catalog.CatalogEntry,
 	prefixFn func() string,

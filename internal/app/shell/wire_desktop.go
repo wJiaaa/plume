@@ -32,6 +32,8 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statediag "plume/internal/app/state/interaction/diagnostics"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
@@ -106,7 +108,9 @@ func (a *app) wireDesktopHosts() {
 		ResolvedThemePalette: bind0HR(s, &a.appearanceHost, appearancehost.ResolvedThemePalette),
 	}
 	a.desktop.bridge = a.buildDesktopBridgeHost()
+	prevOverlays := a.desktop.overlays
 	a.desktop.overlays = a.buildDesktopOverlaysHost()
+	a.desktop.overlays.PreserveRuntimeStateFrom(&prevOverlays)
 	a.desktop.windows = a.buildDesktopWindowsHost()
 	a.desktop.stage = deskstage.Host{
 		IsPanelOpen:                 func() bool { return a.panelCtrl.IsPanelOpen() },
@@ -149,7 +153,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		HasExtensionsModalOpen:   bind0R(s, turnhost.HasExtensionsModalOpen),
 		HasFocusedPopoutWindow:   s.HasFocusedPopoutAtomic,
 		HasMainGitDialog: func() bool {
-			return panelgit.HasMainGitDialog(&a.panels.git, a.panelCtrl.MainTabIDsByKind(state.PanelGit))
+			return panelgit.HasMainGitDialog(&a.panels.git, a.panelCtrl.MainTabIDsByKind(statewf.PanelGit))
 		},
 		HasPluginModalOpen:           a.hasPluginOrCollabModalOpen,
 		HasSettingsChildOverlay:      func() bool { return setdialog.HasSettingsChildOverlay(s, &a.settings.dialog) },
@@ -165,7 +169,8 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		SaveCurrentSessionPanelState: func() { a.panelCtrl.PersistScope(s.CurrentID) },
 		StartAutoUpdateLoop:          bind1(s, deskupdater.StartAutoUpdateLoop),
 		ToggleOpenAtLogin:            bind1(s, deskupdater.ToggleOpenAtLogin),
-		TogglePanelKindShortcut:      func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
+		TogglePanelKindShortcut:      func(kind statewf.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
+		WatchArchivedClearConfirm:    a.settings.storage.WatchArchivedClearConfirm,
 	}
 }
 
@@ -186,10 +191,12 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			OpenURL: a.actions.OpenURL,
 		},
 		SessionActionsHost: deskoverlays.SessionActionsHost{
-			ConfirmRevertMessage:         func() { sessionops.ConfirmRevertMessage(s) },
-			ContextManifestForSession:    s.ContextManifestForSession,
-			ContextUsageForSession:       bind1HR2(s, &a.chat.composer, chatcomposer.ContextUsageForSession),
-			CurrentContextUsage:          func() (state.ContextUsageInfo, bool) { return chatcomposer.CurrentContextUsage(s, &a.chat.composer) },
+			ConfirmRevertMessage:      func() { sessionops.ConfirmRevertMessage(s) },
+			ContextManifestForSession: s.ContextManifestForSession,
+			ContextUsageForSession:    bind1HR2(s, &a.chat.composer, chatcomposer.ContextUsageForSession),
+			CurrentContextUsage: func() (statediag.ContextUsageInfo, bool) {
+				return chatcomposer.CurrentContextUsage(s, &a.chat.composer)
+			},
 			DeleteAllArchivedSessions:    func() { setstorage.DeleteAllArchivedSessions(s, &a.settings.storage) },
 			ExecuteDeliveryUndo:          bind0H(s, &a.turnHost, turnhost.ExecuteDeliveryUndo),
 			ExecuteRevertWithFiles:       func(undoFiles bool) { turnhost.ExecuteRevertWithFiles(s, &a.turnHost, undoFiles, a.turns.StartTurn) },
@@ -229,9 +236,9 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 					return false
 				}
 				ref, ok := a.panelCtrl.ActiveTab()
-				return ok && ref.Kind == string(state.PanelTerminal)
+				return ok && ref.Kind == string(statewf.PanelTerminal)
 			},
-			LaunchPanelKind:         func(kind state.PanelTabKind) { panelframe.LaunchPanelKind(&a.panels.frame, kind) },
+			LaunchPanelKind:         func(kind statewf.PanelTabKind) { panelframe.LaunchPanelKind(&a.panels.frame, kind) },
 			OpenFilesPanel:          func() { panelfiles.OpenFilesPanel(s, &a.panels.files) },
 			OpenGitPanel:            func() { panelgit.OpenGitPanel(s, &a.panels.git) },
 			OpenMemoryFilePreview:   bind2(s, turnhost.OpenMemoryFilePreview),
@@ -239,18 +246,19 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			OpenPluginMarket:        a.panels.frame.OpenPluginMarket,
 			OpenRailPage:            a.actions.OpenRailPage,
 			OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },
-			TogglePanelKindShortcut: func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
+			TogglePanelKindShortcut: func(kind statewf.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
 		},
 		EnvironmentOpsHost: deskoverlays.EnvironmentOpsHost{
-			OpenScriptEditor:           bind2(s, setdialog.OpenScriptEditor),
-			OpenScriptsSettings:        bind1(s, setdialog.OpenScriptsSettings),
+			OpenScriptEditor:           bind2H(s, &a.settings.dialog, setdialog.OpenScriptEditor),
+			OpenScriptsSettings:        bind1H(s, &a.settings.dialog, setdialog.OpenScriptsSettings),
 			PopulateEnvironmentGitHost: bind2H(s, &a.panels.git, panelgit.PopulateEnvironmentGitHost),
 			RevealProjectScript:        bind2(s, turnhost.RevealProjectScript),
 			RunProjectScript:           bind4H(s, &a.turnHost, turnhost.RunProjectScript),
 			StopProjectScript:          bind2(s, turnhost.StopProjectScript),
 			TriggerEndpointDiscovery:   bind1(s, panelframe.TriggerEndpointDiscoveryForSession),
 		},
-		PluginSlotsHost: a.desktopOverlaysPluginSlots(),
+		PluginSlotsHost:           a.desktopOverlaysPluginSlots(),
+		WatchArchivedClearConfirm: a.settings.storage.WatchArchivedClearConfirm,
 	}
 }
 
@@ -275,7 +283,7 @@ func (a *app) buildDesktopWindowsHost() deskwin.Host {
 				}
 			},
 			BuildChatTitleControlFor: func(_ *state.WindowScope, sessionID string, ps *state.PaneScope) {
-				var cp *state.ChatPane
+				var cp *pane.ChatPane
 				if ps != nil {
 					cp = ps.Pane
 				}

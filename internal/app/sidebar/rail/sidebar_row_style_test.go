@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/sidebar/rail/sessioncards"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
@@ -70,7 +71,7 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 			{ID: "s-idle", Title: "普通空闲会话", MessageCount: 1, UpdatedAt: now.Add(-20 * time.Minute).UnixMilli()},
 		},
 		Views:          map[string]*state.SessionView{"s-run": {Id: "s-run", Cancel: func() {}}},
-		Prefs:          state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:          prefs.NewStore(prefs.DefaultPreferences()),
 		CurrentID:      "s-idle",
 		SessionList:    sidebarsess.NewSessionListState(),
 		PluginSurfaces: surfState,
@@ -84,14 +85,14 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 		},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
 	}
-	nodes := []state.SessionTreeNode{
+	nodes := []sidebarsess.SessionTreeNode{
 		{Summary: a.Sessions[0]},
 		{Summary: a.Sessions[1]},
 		{Summary: a.Sessions[2]},
 		{Summary: a.Sessions[3]},
 		{Summary: a.Sessions[4]},
 	}
-	pal := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(true, prefs.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Box().Style(s.Width(280), s.Height(360), s.Padding(8)).Children(func() {

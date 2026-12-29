@@ -6,6 +6,7 @@ import (
 
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 )
 
 func TestSessionPopoutCloseDoesNotClobberMainDraft(t *testing.T) {
@@ -15,8 +16,8 @@ func TestSessionPopoutCloseDoesNotClobberMainDraft(t *testing.T) {
 	}
 	sid := a.CurrentID
 	a.Composer.Input = "主窗口正在写的草稿"
-	a.Composer.Attachments = []state.PendingAttachment{{Name: "spec.png"}}
-	a.Composer.Quotes = []state.DraftQuote{{Id: "q1", Text: "引用片段"}}
+	a.Composer.Attachments = []pane.PendingAttachment{{Name: "spec.png"}}
+	a.Composer.Quotes = []pane.DraftQuote{{Id: "q1", Text: "引用片段"}}
 
 	// 模拟独立窗打开时捕获了旧空文本，且用户并未在独立窗内编辑，随后主窗写了新草稿、独立窗关闭。
 	sw := &state.SessionPopoutWindow{

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
 
@@ -140,7 +141,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
 							if host.TogglePanelKindShortcut != nil {
-								host.TogglePanelKindShortcut(state.PanelTerminal)
+								host.TogglePanelKindShortcut(statewf.PanelTerminal)
 							}
 							a.PanelSignals().BumpFrame()
 							a.SyncStageNav()
@@ -162,7 +163,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
 							if host.TogglePanelKindShortcut != nil {
-								host.TogglePanelKindShortcut(state.PanelFiles)
+								host.TogglePanelKindShortcut(statewf.PanelFiles)
 							}
 							a.PanelSignals().BumpFrame()
 							a.SyncStageNav()
@@ -184,7 +185,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
 							if host.TogglePanelKindShortcut != nil {
-								host.TogglePanelKindShortcut(state.PanelGit)
+								host.TogglePanelKindShortcut(statewf.PanelGit)
 							}
 							a.PanelSignals().BumpFrame()
 							a.SyncStageNav()

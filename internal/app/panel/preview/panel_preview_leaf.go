@@ -58,9 +58,9 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 		return fmt.Errorf("preview: unsupported restore version %d", version)
 	}
 	switch ref.Kind {
-	case string(state.PanelReview):
+	case string(statewf.PanelReview):
 		return l.restoreReview(ref, blob)
-	case string(state.PanelPreview):
+	case string(statewf.PanelPreview):
 		return l.restorePreview(ref, blob)
 	default:
 		return fmt.Errorf("preview: unsupported panel kind %q", ref.Kind)
@@ -152,7 +152,7 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 			FilePath:   st.Path,
 			ScrollY:    scrollY,
 			ShowSource: st.ShowSource,
-			Wrap:       state.BoolPtr(st.Wrap),
+			Wrap:       stateprefs.BoolPtr(st.Wrap),
 		})
 		if err != nil {
 			return statewf.PanelLeafSnapshot{}, false
@@ -285,7 +285,7 @@ func ResetPopoutState(h *Host, tabID int, newWebView func(mygo.WebViewOptions) (
 
 // TabLabel 返回指定预览或审核标签的顶栏显示标题。
 func TabLabel(h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
-	if ref.Kind == string(state.PanelReview) {
+	if ref.Kind == string(statewf.PanelReview) {
 		if rst := h.reviewState(ref.ID); rst != nil && strings.TrimSpace(rst.Title) != "" {
 			return rst.Title
 		}
@@ -307,7 +307,7 @@ func TabLabel(h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
 
 // TabIcon 返回指定预览或审核标签的矢量图标。
 func TabIcon(h *Host, ref statewf.PanelTabRef) *ui.SVG {
-	if ref.Kind == string(state.PanelReview) {
+	if ref.Kind == string(statewf.PanelReview) {
 		return icons.FileCode
 	}
 	if st := h.tabState(ref.ID); st != nil {
@@ -329,7 +329,7 @@ func TabIcon(h *Host, ref statewf.PanelTabRef) *ui.SVG {
 
 // TabTooltip 返回指定预览或审核标签的悬停提示文本。
 func TabTooltip(h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
-	if ref.Kind == string(state.PanelReview) {
+	if ref.Kind == string(statewf.PanelReview) {
 		if rst := h.reviewState(ref.ID); rst != nil && strings.TrimSpace(rst.Title) != "" {
 			return rst.Title
 		}

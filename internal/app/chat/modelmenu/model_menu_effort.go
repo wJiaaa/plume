@@ -8,13 +8,14 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) thinkingModelAndOptionsForPane(cp *state.ChatPane) (state.ComposerModel, []kit.ThinkingOption, int) {
+func (a *view) thinkingModelAndOptionsForPane(cp *pane.ChatPane) (pane.ComposerModel, []kit.ThinkingOption, int) {
 	model, ok := a.modelForPane(cp)
 	if !ok {
 		model = a.app.CurrentComposerModel(a.app.ModelIdx)
@@ -24,7 +25,7 @@ func (a *view) thinkingModelAndOptionsForPane(cp *state.ChatPane) (state.Compose
 	return model, options, idx
 }
 
-func (a *view) paneHasAdjustableThinking(cp *state.ChatPane) bool {
+func (a *view) paneHasAdjustableThinking(cp *pane.ChatPane) bool {
 	if len(a.app.Models) == 0 {
 		return false
 	}
@@ -43,7 +44,7 @@ func buildInlineEffortBars(pal ui.Reader[theme.Palette], litCountFn func() int, 
 	overlay.InlineEffortBars(pal, litCountFn, isMaxFn)
 }
 
-func (a *view) stepThinkingEffortForPane(ps *state.PaneScope, cp *state.ChatPane, delta int) bool {
+func (a *view) stepThinkingEffortForPane(ps *state.PaneScope, cp *pane.ChatPane, delta int) bool {
 	if delta == 0 || !a.paneHasAdjustableThinking(cp) {
 		return false
 	}
@@ -62,12 +63,12 @@ func (a *view) stepThinkingEffortForPane(ps *state.PaneScope, cp *state.ChatPane
 	return true
 }
 
-func (a *view) isPaneSessionRunning(cp *state.ChatPane) bool {
+func (a *view) isPaneSessionRunning(cp *pane.ChatPane) bool {
 	sv := a.app.ViewForPane(cp)
 	return sv != nil && sv.Cancel != nil
 }
 
-func (a *view) paneSessionRunning(cp *state.ChatPane) bool {
+func (a *view) paneSessionRunning(cp *pane.ChatPane) bool {
 	_ = a.app.WatchStageNav()
 	_ = a.app.WatchViewsRev()
 	sid := a.paneSessionID(cp)
@@ -79,7 +80,7 @@ func (a *view) paneSessionRunning(cp *state.ChatPane) bool {
 // buildModelMenuEffortFooter 在主会话模型弹层底部挂载共享推理强度点阵滑杆；不支持多档调节时自动折叠零占位。
 func (a *view) buildModelMenuEffortFooter(
 	ps *state.PaneScope,
-	targetPane *state.ChatPane,
+	targetPane *pane.ChatPane,
 	_ ui.Reader[theme.Palette],
 	readRed func() bool,
 	readMsgs func() locales.Messages,

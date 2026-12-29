@@ -218,8 +218,9 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 		h.tester.Advance(16 * time.Millisecond)
 	}
 
-	if kit.ScrollMaxY(h.app.Settings.SettingsScroll) < 100 {
-		t.Fatalf("设置页应存在足够溢出内容以检验原生滚动，got MaxY=%.1f", kit.ScrollMaxY(h.app.Settings.SettingsScroll))
+	dlgUI := h.app.settings.dialog.UIState()
+	if kit.ScrollMaxY(dlgUI.SettingsScroll) < 100 {
+		t.Fatalf("设置页应存在足够溢出内容以检验原生滚动，got MaxY=%.1f", kit.ScrollMaxY(dlgUI.SettingsScroll))
 	}
 
 	// 依据 settings.go 居中模态弹窗尺寸计算设置内容区精确右缘坐标（1240×760 -> left=32, w=1176, top=57, h=646）。
@@ -236,8 +237,8 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	// 1. 滚动条完全隐藏时，直接点击设置页最右缘（不提前移入唤醒）不得误触发 85% 翻页。
 	h.tester.ClickAt(ui.Point{X: edgeX, Y: trackBottomY})
 	h.tester.Advance(250 * time.Millisecond)
-	if kit.ScrollY(h.app.Settings.SettingsScroll) > 1 {
-		t.Fatalf("滚动条隐藏期直接点击最右缘不得误触发翻页，got Y=%.1f", kit.ScrollY(h.app.Settings.SettingsScroll))
+	if kit.ScrollY(dlgUI.SettingsScroll) > 1 {
+		t.Fatalf("滚动条隐藏期直接点击最右缘不得误触发翻页，got Y=%.1f", kit.ScrollY(dlgUI.SettingsScroll))
 	}
 
 	// 2. 指针移入设置内容区最右缘唤醒独立 Overlay 滚动条并推进淡入（>12% 可见），随后点击下方轨道应平滑向下翻页。
@@ -247,12 +248,12 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	for range 22 {
 		h.tester.Advance(16 * time.Millisecond)
 	}
-	if kit.ScrollY(h.app.Settings.SettingsScroll) < 80 {
-		t.Fatalf("右缘唤醒并淡入可见后点击下方轨道应平滑向下翻页，got Y=%.1f", kit.ScrollY(h.app.Settings.SettingsScroll))
+	if kit.ScrollY(dlgUI.SettingsScroll) < 80 {
+		t.Fatalf("右缘唤醒并淡入可见后点击下方轨道应平滑向下翻页，got Y=%.1f", kit.ScrollY(dlgUI.SettingsScroll))
 	}
 
 	// 3. 在滑块位置按下并向下拖拽，应实时跟手带动设置页滚动，松手后正确清态。
-	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 0)
+	dlgUI.ScrollState().ScrollTo(0, 0)
 	h.tester.Frame()
 	h.tester.MoveTo(ui.Point{X: edgeX, Y: thumbStartY})
 	h.tester.Advance(64 * time.Millisecond)
@@ -261,8 +262,8 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Release(ui.Point{X: edgeX, Y: thumbStartY + 180})
 	h.tester.Frame()
-	if kit.ScrollY(h.app.Settings.SettingsScroll) < 60 {
-		t.Fatalf("拖拽设置页独立 Overlay 滚动块应明显带动页面向下滚动，got Y=%.1f", kit.ScrollY(h.app.Settings.SettingsScroll))
+	if kit.ScrollY(dlgUI.SettingsScroll) < 60 {
+		t.Fatalf("拖拽设置页独立 Overlay 滚动块应明显带动页面向下滚动，got Y=%.1f", kit.ScrollY(dlgUI.SettingsScroll))
 	}
 }
 

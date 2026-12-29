@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -12,7 +11,6 @@ import (
 	"go/types"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -72,6 +70,61 @@ var forbiddenLegacyIdents = map[string]bool{
 	"ensureBus":           true,
 	"EnsureCollabRuntime": true,
 	"RenderPopout":        true,
+}
+
+// allowedStateAppFields 封闭登记 internal/app/state.App 允许存在的顶层命名字段（42 个）。
+// 删减字段自由通过；严禁未经架构评审向 state.App 新增顶层字段，防止单域私有状态重新回流根结构体。
+var allowedStateAppFields = map[string]bool{
+	// 后台并发运行时唯一入口
+	"RT": true,
+	// 数据目录、偏好与模型供应商
+	"DataDir":                 true,
+	"ErrorText":               true,
+	"AgentRuntime":            true,
+	"PendingToasts":           true,
+	"Prefs":                   true,
+	"Providers":               true,
+	"PluginProviders":         true,
+	"ProviderRegistry":        true,
+	"ProviderHTTPClient":      true,
+	"NewProviderModel":        true,
+	"Models":                  true,
+	"modelCatalogRev":         true,
+	"ProjectModelOverrideFor": true,
+	"ModelIdx":                true,
+	// 会话摘要、视图登记、草稿与导航历史（含六大受保护核心槽位）
+	"Sessions":   true,
+	"Projects":   true,
+	"Views":      true,
+	"draft":      true,
+	"drafts":     true,
+	"CurrentID":  true,
+	"history":    true,
+	"historyIdx": true,
+	// 插件独立页借用右侧面板作用域
+	"panelScope": true,
+	// 侧栏与主内容列宽布局
+	"SidebarOpen":         true,
+	"SessionList":         true,
+	"ChatTitleMenuHandle": true,
+	"ChatPaneHandle":      true,
+	"ChatSplit":           true,
+	"SplitStage":          true,
+	// 显式命名子域状态与多窗作用域
+	"Host":           true,
+	"HostRuntime":    true,
+	"Workspace":      true,
+	"SessionWindows": true,
+	"Settings":       true,
+	"Composer":       true,
+	"windows":        true,
+	// 跨窗格思考档位记忆、插件 UI 表面/规则与宿主薄外观状态
+	"LastChosenThinkingEffort": true,
+	"PluginSurfaces":           true,
+	"PluginRules":              true,
+	"Appearance":               true,
+	// Toast 窗口所有权与票据状态
+	"toastOwners": true,
 }
 
 // 基线主线程 *state.App 字段集合；运行时还会自动并入从 internal/app/state 的 type App struct 动态解析出的全部字段（除 RT）。
@@ -151,6 +204,104 @@ var knownUISubstatePtrTypes = map[string]bool{
 	"desktop/stage.Controller":  true,
 }
 
+// knownPaneUISubstatePtrTypes 登记 internal/app/state/kit/pane 中主线程独占的可变 UI 状态指针类型，
+// 刻意排除纯值 DTO/枚举/键（如 ComposerModel、PendingAttachment、WorkspaceFileRef、SplitState），防止清掉 state 根包别名后出现漏检或误报。
+var knownPaneUISubstatePtrTypes = map[string]bool{
+	"ChatPane":                   true,
+	"Manager":                    true,
+	"ComposerAutocompleteState":  true,
+	"ComposerUIState":            true,
+	"ComposerDraftState":         true,
+	"PaneComposerSignals":        true,
+	"SharedComposerCaches":       true,
+	"AttachmentChipSessionState": true,
+	"QuoteChipSessionState":      true,
+	"MediaBitmapCache":           true,
+	"MarkdownImageCache":         true,
+	"VideoThumbCache":            true,
+	"ModelMenuCache":             true,
+	"ChatFindState":              true,
+	"PlanCardState":              true,
+	"WorkspaceFileRefCache":      true,
+	"FileCandidatesMenuState":    true,
+	"PaneMarkdownState":          true,
+	"SplitController":            true,
+}
+
+// knownInteractionUISubstateTypes 按 internal/app/state/interaction/<subpkg> 子包登记明确的主线程可变 UI 状态结构体名，
+// 登记各交互状态子包的真实包路径以支撑并发所有权追踪（纯值传递 isPtr==false 与纯 DTO 指针不纳入，确保零误报）。
+var knownInteractionUISubstateTypes = map[string]map[string]bool{
+	"transcript": {
+		"ChatMessage":          true,
+		"ToolCallEntry":        true,
+		"TranscriptViewport":   true,
+		"TranscriptItem":       true,
+		"StreamSignals":        true,
+		"ReplyRevealGate":      true,
+		"SelectionQuoteState":  true,
+		"RevealPumpState":      true,
+		"TranscriptTurnAnchor": true,
+		"TurnRunMetrics":       true,
+	},
+	"overlay": {
+		"RevertModalState":          true,
+		"RevertConfirmState":        true,
+		"RevertWithFilesState":      true,
+		"ConfirmDialogState":        true,
+		"ConfirmDialogsUIState":     true,
+		"BypassConfirmState":        true,
+		"RetryConfirmState":         true,
+		"ModelSwitchConfirmState":   true,
+		"FileDeleteConfirmState":    true,
+		"FileConflictConfirmState":  true,
+		"TerminalCloseConfirmState": true,
+		"TerminalRenameState":       true,
+		"StoragePurgeConfirmState":  true,
+		"CmdKUIState":               true,
+		"LightboxUIState":           true,
+		"ImageLightboxState":        true,
+		"VideoLightboxState":        true,
+	},
+	"navigation": {
+		"ProjectMenuState":        true,
+		"ProjectRemoveState":      true,
+		"ProjectCreateState":      true,
+		"SessionMenuState":        true,
+		"SessionRenameState":      true,
+		"SessionDeleteState":      true,
+		"SessionListState":        true,
+		"SidebarShortcutsUIState": true,
+		"SidebarHoverCardState":   true,
+		"SessionGroupMenuState":   true,
+		"SessionGroupDialogState": true,
+		"SessionGroupDeleteState": true,
+		"SessionGroupsState":      true,
+		"WindowLayoutSignals":     true,
+		"SidebarReactiveSignals":  true,
+		"ChatSplitState":          true,
+	},
+	"diagnostics": {
+		"JobsPanelState":        true,
+		"JobOutputCache":        true,
+		"ForceKillConfirm":      true,
+		"SetupStatusBar":        true,
+		"SetupBarState":         true,
+		"ContextInventoryState": true,
+		"ScriptsSettingsState":  true,
+		"ScriptEditorForm":      true,
+		"RepoImportState":       true,
+	},
+	"update": {
+		"UpdateState": true,
+	},
+	"welcome": {
+		"FoxIntroUIState":       true,
+		"WelcomeFoxPaneState":   true,
+		"WelcomeFoxWindowState": true,
+		"pointerMoveHub":        true,
+	},
+}
+
 // valKind 描述变量或表达式在线程所有权与调度分析中的语义类别。
 type valKind uint8
 
@@ -222,15 +373,17 @@ type typeDef struct {
 }
 
 type structInfo struct {
-	pf               *parsedFile
-	name             string
-	embedsApp        bool
-	embedsUISubstate bool
-	hasUIPtr         bool
-	directFields     map[string]bool
-	embeddedStructs  []string // 匿名嵌入的结构体名或 "pkgDir#StructName"
-	fieldKinds       map[string]valKind
-	fieldType        map[string]string // 同包结构体名或 "pkgDir#StructName"（已剥离 *）
+	pf                      *parsedFile
+	name                    string
+	embedsApp               bool
+	embedsUISubstate        bool
+	hasUIPtr                bool
+	hasConcurrencyPrimitive bool
+	isMutableUIState        bool
+	directFields            map[string]bool
+	embeddedStructs         []string // 匿名嵌入的结构体名或 "pkgDir#StructName"
+	fieldKinds              map[string]valKind
+	fieldType               map[string]string // 同包结构体名或 "pkgDir#StructName"（已剥离 *）
 }
 
 type funcInfo struct {
@@ -316,8 +469,6 @@ type checker struct {
 	fset         *token.FileSet
 	errors       []string
 	seenErrors   map[string]bool
-	warnings     []string
-	seenWarnings map[string]bool
 	filesChecked int
 
 	filesByPkg map[string][]*parsedFile
@@ -406,14 +557,6 @@ func (c *checker) addErrCol(pos token.Pos, rel, msg string) {
 	c.errors = append(c.errors, formatted)
 }
 
-func (c *checker) addWarn(msg string) {
-	if c.seenWarnings[msg] {
-		return
-	}
-	c.seenWarnings[msg] = true
-	c.warnings = append(c.warnings, msg)
-}
-
 func main() {
 	root := flag.String("root", ".", "repository root to inspect")
 	flag.Parse()
@@ -431,11 +574,6 @@ func main() {
 	c := newChecker(absRoot)
 	c.run()
 
-	// 新增共享字段提醒固定输出至 stdout，既不影响成功退出码，也不掩盖硬违规。
-	for _, w := range c.warnings {
-		fmt.Fprintln(os.Stdout, w)
-	}
-
 	if len(c.errors) > 0 {
 		sort.Strings(c.errors)
 		for _, e := range c.errors {
@@ -444,7 +582,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "check-app-concurrency: 共发现 %d 处 AST 架构/并发红线违规。\n", len(c.errors))
 		os.Exit(1)
 	}
-	fmt.Printf("OK  check-app-concurrency (Go AST): 已校验 %d 个 Go 文件，8 条架构与并发红线全部通过。\n", c.filesChecked)
+	fmt.Printf("OK  check-app-concurrency (Go AST): 已校验 %d 个 Go 文件，全部架构与并发红线均已通过。\n", c.filesChecked)
 }
 
 func newChecker(absRoot string) *checker {
@@ -460,7 +598,6 @@ func newChecker(absRoot string) *checker {
 		root:              absRoot,
 		fset:              token.NewFileSet(),
 		seenErrors:        map[string]bool{},
-		seenWarnings:      map[string]bool{},
 		filesByPkg:        map[string][]*parsedFile{},
 		pkgTypes:          map[string]map[string]*typeDef{},
 		pkgStructs:        map[string]map[string]*structInfo{},
@@ -637,8 +774,8 @@ func (c *checker) run() {
 
 	// Rule 5d: 统一检查 state.App.{CurrentID,Sessions,Views,Draft,History,HistoryIdx} 生产写入边界与 ReplaceSessionList 权威发布调用点
 	c.checkProtectedAppWrites()
-	// Rule 5e: 对比 Git 基线提醒 state.App 新增共享字段（非阻断，固定输出至 stdout）
-	c.checkNewStateAppFields()
+	// Rule 5e: 严格校验 state.App 顶层命名字段仅允许登记在封闭白名单 allowedStateAppFields 中（删减自由，新增硬阻断）
+	c.checkAllowedStateAppFields()
 
 	// Pass 2: 逐文件执行全部 8 条 AST 红线校验
 	for _, pf := range parsed {
@@ -1153,6 +1290,93 @@ func (c *checker) resolveTypeAlias(pf *parsedFile, expr ast.Expr, visited map[st
 	return c.resolveTypeAlias(td.pf, td.spec.Type, visited)
 }
 
+func interactionSubpkgFromPath(p string) (string, bool) {
+	if dir, ok := internalAppPkgDir(p); ok {
+		p = dir
+	}
+	if sub, ok := strings.CutPrefix(p, "internal/app/state/interaction/"); ok && sub != "" {
+		return sub, true
+	}
+	return "", false
+}
+
+func (pf *parsedFile) dotImportInteractionSubpkg() (string, bool) {
+	for _, p := range pf.dotImports {
+		if sub, ok := interactionSubpkgFromPath(p); ok {
+			return sub, true
+		}
+	}
+	return "", false
+}
+
+// isInteractionUISubstateType 判断 internal/app/state/interaction/<subpkg> 中的类型名
+// 是否为主线程可变 UI 状态结构体（若工作区存在源码定义且非结构体，如枚举/接口，则直接排除以杜绝误报）。
+func (c *checker) isInteractionUISubstateType(subpkg, pkgDir, name string) bool {
+	if name == "" {
+		return false
+	}
+	if td := c.pkgTypes[pkgDir][name]; td != nil {
+		if _, isStruct := stripParens(td.spec.Type).(*ast.StructType); !isStruct {
+			return false
+		}
+	}
+	if known := knownInteractionUISubstateTypes[subpkg]; known != nil && known[name] {
+		return true
+	}
+	switch subpkg {
+	case "transcript":
+		return strings.HasSuffix(name, "State") || strings.HasSuffix(name, "Signals") ||
+			strings.HasSuffix(name, "Gate") || strings.HasSuffix(name, "Viewport")
+	case "overlay":
+		return strings.HasSuffix(name, "State") || strings.HasSuffix(name, "Modal") ||
+			strings.HasSuffix(name, "Dialog") || strings.HasSuffix(name, "Confirm") ||
+			strings.HasSuffix(name, "Signals")
+	case "navigation":
+		return strings.HasSuffix(name, "State") || strings.HasSuffix(name, "Signals") ||
+			strings.HasSuffix(name, "Menu") || strings.HasSuffix(name, "Dialog") ||
+			strings.HasSuffix(name, "Cache")
+	case "diagnostics":
+		// 排除字符串枚举 SubagentTaskState 等非结构体类型（若源码存在上方已拦截，此处对无源码桩夹具做双保险）。
+		if name == "SubagentTaskState" {
+			return false
+		}
+		return strings.HasSuffix(name, "State") || strings.HasSuffix(name, "Signals") ||
+			strings.HasSuffix(name, "Cache") || strings.HasSuffix(name, "Confirm") ||
+			strings.HasSuffix(name, "StatusBar") || strings.HasSuffix(name, "Form")
+	case "update":
+		return strings.HasSuffix(name, "State") || strings.HasSuffix(name, "Signals")
+	case "welcome":
+		return strings.HasSuffix(name, "State") || strings.HasSuffix(name, "Signals") ||
+			strings.HasSuffix(name, "Hub")
+	default:
+		return strings.HasSuffix(name, "State") || strings.HasSuffix(name, "Signals") ||
+			strings.HasSuffix(name, "Modal") || strings.HasSuffix(name, "Dialog") ||
+			strings.HasSuffix(name, "Confirm") || strings.HasSuffix(name, "Cache") ||
+			strings.HasSuffix(name, "Viewport")
+	}
+}
+
+func isHostOrCoordinatorStructName(name string) bool {
+	return name == "Host" || strings.HasSuffix(name, "Host") ||
+		name == "Deps" || strings.HasSuffix(name, "Deps") ||
+		name == "view" ||
+		name == "Runtime" || strings.HasSuffix(name, "Runtime")
+}
+
+func isStateNamedStruct(name string) bool {
+	return name == "State" || strings.HasSuffix(name, "State")
+}
+
+func isCoreExcludedFromAutoMutableUIState(pkgDir, name string) bool {
+	if pkgDir == "internal/app/state" {
+		switch name {
+		case "App", "Runtime", "RuntimeConfig", "SessionView":
+			return true
+		}
+	}
+	return false
+}
+
 // resolveStateTypeName 穿透别名、指针与 Go 泛型实例化参数（*ast.IndexExpr / *ast.IndexListExpr），
 // 判断选择器或裸标识符指向的包类别与类型名。
 func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCategory string, typeName string, isPtr bool) {
@@ -1178,6 +1402,9 @@ func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCatego
 			return "", "", isPtr
 		}
 		impPath := pf.resolvePkgPath(pkgIdent.Name)
+		if subpkg, ok := interactionSubpkgFromPath(impPath); ok {
+			return "interaction/" + subpkg, x.Sel.Name, isPtr
+		}
 		switch {
 		case impPath == "plume/internal/app/state" || isImportPathMatch(impPath, "internal/app/state"):
 			return "state", x.Sel.Name, isPtr
@@ -1197,8 +1424,16 @@ func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCatego
 			return "mygoui", x.Sel.Name, isPtr
 		case impPath == "sync":
 			return "sync", x.Sel.Name, isPtr
+		case impPath == "sync/atomic":
+			return "atomic", x.Sel.Name, isPtr
 		}
 	case *ast.Ident:
+		if subpkg, ok := interactionSubpkgFromPath(pf.pkgDir); ok {
+			return "interaction/" + subpkg, x.Name, isPtr
+		}
+		if subpkg, ok := pf.dotImportInteractionSubpkg(); ok {
+			return "interaction/" + subpkg, x.Name, isPtr
+		}
 		switch {
 		case pf.pkgDir == "internal/app/state" || pf.hasDotImport("internal/app/state"):
 			return "state", x.Name, isPtr
@@ -1216,6 +1451,8 @@ func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCatego
 			return "mygoui", x.Name, isPtr
 		case pf.hasDotImport("sync"):
 			return "sync", x.Name, isPtr
+		case pf.hasDotImport("sync/atomic"):
+			return "atomic", x.Name, isPtr
 		}
 	}
 	return "", "", isPtr
@@ -1236,8 +1473,8 @@ func (c *checker) isUIPtrTypeExpr(pf *parsedFile, expr ast.Expr) (string, bool) 
 			return "*stateplugins.Registry", true
 		}
 	case "pane":
-		if name == "ChatPane" {
-			return "*pane.ChatPane", true
+		if knownPaneUISubstatePtrTypes[name] {
+			return "*pane." + name, true
 		}
 	case "panelframe":
 		if knownUISubstatePtrTypes["panel/frame."+name] {
@@ -1246,6 +1483,12 @@ func (c *checker) isUIPtrTypeExpr(pf *parsedFile, expr ast.Expr) (string, bool) 
 	case "desktopstage":
 		if knownUISubstatePtrTypes["desktop/stage."+name] {
 			return "*stage." + name, true
+		}
+	default:
+		if subpkg, ok := strings.CutPrefix(cat, "interaction/"); ok {
+			if c.isInteractionUISubstateType(subpkg, "internal/app/state/interaction/"+subpkg, name) {
+				return "*" + subpkg + "." + name, true
+			}
 		}
 	}
 	// 同包内指向嵌入 state.App 或受控 UI 子状态指针的结构体指针（如 *view / *app）同样是 UI 指针
@@ -1342,8 +1585,8 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 			return kindUIActionIface, ""
 		}
 	case "pane":
-		if isPtr && name == "ChatPane" {
-			return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/state/kit/pane", "ChatPane")
+		if isPtr && knownPaneUISubstatePtrTypes[name] {
+			return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/state/kit/pane", name)
 		}
 	case "panelframe":
 		if isPtr && knownUISubstatePtrTypes["panel/frame."+name] {
@@ -1363,6 +1606,13 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 		}
 		if reactivePrimitiveNames[name] {
 			return kindReactiveHandle, ""
+		}
+	default:
+		if subpkg, ok := strings.CutPrefix(cat, "interaction/"); ok {
+			pkgDir := "internal/app/state/interaction/" + subpkg
+			if isPtr && c.isInteractionUISubstateType(subpkg, pkgDir, name) {
+				return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, pkgDir, name)
+			}
 		}
 	}
 
@@ -1391,6 +1641,9 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 			if si.embedsUISubstate {
 				return kindUISubstatePtr, ref
 			}
+			if isPtr && si.isMutableUIState {
+				return kindUISubstatePtr, ref
+			}
 			return kindUnknown, ref
 		}
 	case *ast.SelectorExpr:
@@ -1403,6 +1656,9 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 						return kindApp, ref
 					}
 					if si.embedsUISubstate {
+						return kindUISubstatePtr, ref
+					}
+					if isPtr && si.isMutableUIState {
 						return kindUISubstatePtr, ref
 					}
 					return kindUnknown, ref
@@ -1564,7 +1820,56 @@ func (c *checker) lookupSamePkgStructMethod(pkgDir, structRef, methodName string
 	return nil
 }
 
-// computeStructClosures 以不动点方式计算全包结构体的 embedsApp、embedsUISubstate、hasUIPtr（支持跨包与任意深度嵌套字段）与字段所有权分类。
+// isConcurrencyPrimitiveTypeExpr 判断字段类型是否包含跨线程同步原语或宿主/运行时调度句柄。
+// 持有这些字段的结构体属于并发桥接/运行时宿主，严禁整结构体归类为 isMutableUIState 以免误伤其线程安全字段。
+func (c *checker) isConcurrencyPrimitiveTypeExpr(pf *parsedFile, expr ast.Expr) bool {
+	if pf == nil || expr == nil {
+		return false
+	}
+	cat, name, _ := c.resolveStateTypeName(pf, expr)
+	switch cat {
+	case "atomic":
+		return true
+	case "sync":
+		switch name {
+		case "Mutex", "RWMutex", "Map", "Once", "WaitGroup", "Pool", "Cond":
+			return true
+		}
+	}
+	k, _ := c.classifyTypeExpr(pf, expr)
+	switch k {
+	case kindRuntime, kindTrustedDispatch, kindApp, kindWindow, kindUIContext, kindUIActionIface:
+		return true
+	}
+	return false
+}
+
+// isKnownMutableUIStateTypeExpr 判断类型表达式（值或指针）是否指向已知共享可变 UI 状态结构体（kit/pane、interaction/* 等），
+// 用于将外层 Host/容器持有的值字段与指针字段统一归类为 kindUISubstatePtr，而不污染外层 Host 自身无关字段。
+func (c *checker) isKnownMutableUIStateTypeExpr(pf *parsedFile, expr ast.Expr) bool {
+	if pf == nil || expr == nil {
+		return false
+	}
+	cat, name, _ := c.resolveStateTypeName(pf, expr)
+	switch cat {
+	case "state":
+		return knownUISubstatePtrTypes[name]
+	case "pane":
+		return knownPaneUISubstatePtrTypes[name]
+	case "panelframe":
+		return knownUISubstatePtrTypes["panel/frame."+name]
+	case "desktopstage":
+		return knownUISubstatePtrTypes["desktop/stage."+name]
+	default:
+		if subpkg, ok := strings.CutPrefix(cat, "interaction/"); ok {
+			return c.isInteractionUISubstateType(subpkg, "internal/app/state/interaction/"+subpkg, name)
+		}
+	}
+	return false
+}
+
+// computeStructClosures 以不动点方式计算全包结构体的 embedsApp、embedsUISubstate、hasUIPtr（支持跨包与任意深度嵌套字段）、
+// isMutableUIState（垂直域可变 UI 状态结构体）与字段所有权分类。
 func (c *checker) computeStructClosures() {
 	// Pass A: 字段直接类型（先全包完成，再进行跨包不动点传播）
 	for pkgDir, smap := range c.pkgStructs {
@@ -1588,6 +1893,9 @@ func (c *checker) computeStructClosures() {
 				if c.inlineTypeHasUIPtr(si.pf, field.Type, map[string]bool{}) {
 					si.hasUIPtr = true
 				}
+				if c.isConcurrencyPrimitiveTypeExpr(si.pf, field.Type) {
+					si.hasConcurrencyPrimitive = true
+				}
 				kind, structName := c.classifyTypeExpr(si.pf, field.Type)
 				// 因为 kindUIActionIface 仅约束接口方法本身，所以绝不复用 kindUISubstatePtr 的匿名嵌入传播语义，避免外层 Host 无关字段误报。
 				if len(field.Names) == 0 && kind == kindUISubstatePtr {
@@ -1599,6 +1907,7 @@ func (c *checker) computeStructClosures() {
 						si.fieldKinds[fn.Name] = kind
 					} else if isDispatchFnType(field.Type) && (fn.Name == "Update" || fn.Name == "UpdateAndNotify" || fn.Name == "Dispatch" || fn.Name == "PostUI") {
 						si.fieldKinds[fn.Name] = kindTrustedDispatch
+						si.hasConcurrencyPrimitive = true
 					}
 					if structName != "" {
 						si.fieldType[fn.Name] = structName
@@ -1621,7 +1930,7 @@ func (c *checker) computeStructClosures() {
 		}
 	}
 
-	// Pass B: 全包不动点传播 embedsApp、embedsUISubstate 与嵌套结构体 hasUIPtr
+	// Pass B1: 全包不动点传播 embedsApp、embedsUISubstate、hasConcurrencyPrimitive 与嵌套结构体 hasUIPtr
 	changed := true
 	for changed {
 		changed = false
@@ -1647,6 +1956,10 @@ func (c *checker) computeStructClosures() {
 								si.embedsUISubstate = true
 								changed = true
 							}
+							if other.hasConcurrencyPrimitive && !si.hasConcurrencyPrimitive {
+								si.hasConcurrencyPrimitive = true
+								changed = true
+							}
 						}
 					}
 					if !si.hasUIPtr && c.typeExprContainsUIPtrStruct(si.pf, field.Type, map[string]bool{}) {
@@ -1658,15 +1971,78 @@ func (c *checker) computeStructClosures() {
 		}
 	}
 
-	// Pass C: 刷新嵌入了 embedsApp / embedsUISubstate 结构体字段的 fieldKinds
+	// Pass B2: 全包不动点识别垂直业务域内的可变 UI 状态结构体（含响应式原语或已知可变 UI 子状态）。
+	// 因为 Host/Deps/view/Runtime 及含 atomic/sync/Runtime 的并发桥接结构体需要放行自身无关字段与线程安全回调，
+	// 所以仅标记纯 UI 状态结构体本身，严禁污染外层 Host 或写入 embedsUISubstate/Rule 1。
+	changed = true
+	for changed {
+		changed = false
+		for pkgDir, smap := range c.pkgStructs {
+			for _, si := range smap {
+				if si.isMutableUIState || si.hasConcurrencyPrimitive || si.embedsApp ||
+					isHostOrCoordinatorStructName(si.name) || isCoreExcludedFromAutoMutableUIState(pkgDir, si.name) {
+					continue
+				}
+				td := c.pkgTypes[pkgDir][si.name]
+				if td == nil {
+					continue
+				}
+				st, ok := td.spec.Type.(*ast.StructType)
+				if !ok || st.Fields == nil {
+					continue
+				}
+				for _, field := range st.Fields.List {
+					_, _, isFieldPtr := c.resolveStateTypeName(si.pf, field.Type)
+					kind, sname := c.classifyTypeExpr(si.pf, field.Type)
+					other := c.lookupStruct(pkgDir, sname)
+					otherMutable := other != nil && (other.isMutableUIState || other.embedsUISubstate)
+					knownMutable := c.isKnownMutableUIStateTypeExpr(si.pf, field.Type)
+					switch {
+					case kind == kindReactiveHandle:
+						si.isMutableUIState = true
+					case len(field.Names) == 0 && (otherMutable || knownMutable):
+						si.isMutableUIState = true
+					case len(field.Names) > 0 && !isFieldPtr && (otherMutable || knownMutable):
+						si.isMutableUIState = true
+					case len(field.Names) > 0 && isFieldPtr && isStateNamedStruct(si.name) && (kind == kindUISubstatePtr || otherMutable || knownMutable):
+						si.isMutableUIState = true
+					}
+					if si.isMutableUIState {
+						changed = true
+						break
+					}
+				}
+			}
+		}
+	}
+
+	// Pass C: 刷新结构体字段的 fieldKinds（将值字段与指针字段形式持有的可变 UI 子状态精准标为 kindUISubstatePtr，不污染外层 Host）。
 	for pkgDir, smap := range c.pkgStructs {
 		for _, si := range smap {
 			for fname, sname := range si.fieldType {
 				if other := c.lookupStruct(pkgDir, sname); other != nil {
 					if other.embedsApp {
 						si.fieldKinds[fname] = kindApp
-					} else if other.embedsUISubstate && si.fieldKinds[fname] == kindUnknown {
+					} else if (other.embedsUISubstate || other.isMutableUIState) && si.fieldKinds[fname] == kindUnknown {
 						si.fieldKinds[fname] = kindUISubstatePtr
+					}
+				}
+			}
+			td := c.pkgTypes[pkgDir][si.name]
+			if td == nil {
+				continue
+			}
+			st, ok := td.spec.Type.(*ast.StructType)
+			if !ok || st.Fields == nil {
+				continue
+			}
+			for _, field := range st.Fields.List {
+				if len(field.Names) == 0 || !c.isKnownMutableUIStateTypeExpr(si.pf, field.Type) {
+					continue
+				}
+				for _, fn := range field.Names {
+					if si.fieldKinds[fn.Name] == kindUnknown {
+						si.fieldKinds[fn.Name] = kindUISubstatePtr
 					}
 				}
 			}
@@ -2099,6 +2475,10 @@ func (c *checker) checkProdRules(pf *parsedFile) {
 	if pf.pkgDir == "internal/app/state" {
 		c.checkNoBusType(pf)
 	}
+	// Rule 5f: internal/app/state/** 生产代码严禁跨包类型别名与跨包符号/构造函数透传转导出
+	if isStatePkgDir(pf.pkgDir) {
+		c.checkNoStateReexportAliases(pf)
+	}
 	// Rule 1: 包级 UI 指针外挂表（含别名/命名 map/嵌套结构体，放行包级函数值内局部 map）+ 全文件顶层宿主指针键 map
 	c.checkUIPtrMaps(pf)
 	// Rule 2 & 3: 互斥锁白名单/配额/包级锁禁令/禁用名 + 独立拦截 sync.Cond 与 sync.NewCond
@@ -2107,6 +2487,101 @@ func (c *checker) checkProdRules(pf *parsedFile) {
 	c.checkGoroutineIsolation(pf)
 	// Rule 8: DispatchFn() 逐调用点作用域/对象/控制流判空精确校验
 	c.checkUncheckedDispatchFn(pf)
+}
+
+func isStatePkgDir(pkgDir string) bool {
+	return pkgDir == "internal/app/state" || strings.HasPrefix(pkgDir, "internal/app/state/")
+}
+
+func isRepoInternalImportPath(impPath string) bool {
+	return strings.HasPrefix(impPath, "plume/") ||
+		impPath == "github.com/wJiaaa/plume/pkg" ||
+		strings.HasPrefix(impPath, "github.com/wJiaaa/plume/pkg/")
+}
+
+// checkNoStateReexportAliases 拦截 internal/app/state/** 生产代码中的跨包类型别名（type X = pkg.Y）
+// 与包级导出符号/构造函数透传转导出（var Exported = pkg.Exported），防止再次制造透明转发壳。
+func (c *checker) checkNoStateReexportAliases(pf *parsedFile) {
+	for _, decl := range pf.file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		switch gd.Tok {
+		case token.TYPE:
+			for _, spec := range gd.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok || !ts.Assign.IsValid() {
+					continue
+				}
+				rhs := stripParens(ts.Type)
+				for {
+					if star, ok := rhs.(*ast.StarExpr); ok {
+						rhs = stripParens(star.X)
+						continue
+					}
+					if stripped := stripGenericIndex(rhs); stripped != rhs {
+						rhs = stripped
+						continue
+					}
+					break
+				}
+				sel, ok := rhs.(*ast.SelectorExpr)
+				if !ok {
+					continue
+				}
+				pkgIdent, ok := stripParens(sel.X).(*ast.Ident)
+				if !ok {
+					continue
+				}
+				impPath := pf.resolvePkgPath(pkgIdent.Name)
+				if impPath == "" {
+					continue
+				}
+				c.addErr(
+					ts.Pos(),
+					pf.rel,
+					fmt.Sprintf(
+						"internal/app/state/** 生产代码禁止跨包类型别名转导出 type %s = %s.%s（来源 %s）；请让调用方直接导入真实定义包",
+						ts.Name.Name, pkgIdent.Name, sel.Sel.Name, impPath,
+					),
+				)
+			}
+		case token.VAR:
+			for _, spec := range gd.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok || len(vs.Values) == 0 {
+					continue
+				}
+				for i, name := range vs.Names {
+					if name == nil || !ast.IsExported(name.Name) || i >= len(vs.Values) {
+						continue
+					}
+					rhs := stripGenericIndex(stripParens(vs.Values[i]))
+					sel, ok := rhs.(*ast.SelectorExpr)
+					if !ok {
+						continue
+					}
+					pkgIdent, ok := stripParens(sel.X).(*ast.Ident)
+					if !ok {
+						continue
+					}
+					impPath := pf.resolvePkgPath(pkgIdent.Name)
+					if !isRepoInternalImportPath(impPath) || !ast.IsExported(sel.Sel.Name) {
+						continue
+					}
+					c.addErr(
+						name.Pos(),
+						pf.rel,
+						fmt.Sprintf(
+							"internal/app/state/** 生产代码禁止跨包符号/构造函数透传转导出 var %s = %s.%s（来源 %s）；请让调用方直接引用真实定义包",
+							name.Name, pkgIdent.Name, sel.Sel.Name, impPath,
+						),
+					)
+				}
+			}
+		}
+	}
 }
 
 func (c *checker) checkNoBusType(pf *parsedFile) {
@@ -4541,142 +5016,30 @@ func exprContainsNode(root, target ast.Node) bool {
 	return found
 }
 
-// --- Rule 5e: state.App 新增共享字段非阻断提醒（WARN [APP_FIELD]，输出至 stdout） ---
+// --- Rule 5e: state.App 顶层命名字段显式封闭白名单硬守卫（allowedStateAppFields） ---
 
-type appFieldDecl struct {
-	name string
-	line int
-}
-
-func extractNamedFieldsFromStruct(fset *token.FileSet, st *ast.StructType) []appFieldDecl {
-	if st == nil || st.Fields == nil {
-		return nil
+func (c *checker) checkAllowedStateAppFields() {
+	if !c.foundStateApp || c.stateAppStruct == nil || c.stateAppStruct.Fields == nil || c.stateAppPF == nil {
+		return
 	}
-	var out []appFieldDecl
-	for _, f := range st.Fields.List {
-		for _, id := range f.Names {
+	pf := c.stateAppPF
+	for _, field := range c.stateAppStruct.Fields.List {
+		for _, id := range field.Names {
 			if id == nil || id.Name == "" || id.Name == "_" {
 				continue
 			}
-			line := 0
-			if fset != nil && id.Pos().IsValid() {
-				line = fset.Position(id.Pos()).Line
-			}
-			out = append(out, appFieldDecl{name: id.Name, line: line})
-		}
-	}
-	return out
-}
-
-func extractAppStructNamedFields(fset *token.FileSet, file *ast.File) ([]appFieldDecl, bool) {
-	if file == nil {
-		return nil, false
-	}
-	for _, decl := range file.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.TYPE {
-			continue
-		}
-		for _, spec := range gd.Specs {
-			ts, ok := spec.(*ast.TypeSpec)
-			if !ok || ts.Name.Name != "App" {
+			if allowedStateAppFields[id.Name] {
 				continue
 			}
-			if st, ok := ts.Type.(*ast.StructType); ok {
-				return extractNamedFieldsFromStruct(fset, st), true
-			}
+			c.addErr(
+				id.Pos(),
+				pf.rel,
+				fmt.Sprintf(
+					"state.App 顶层字段受封闭白名单约束（allowedStateAppFields），禁止新增未登记字段 %s；请按 spec/tech/app-concurrency.md 状态落位决策树将单域私有状态归入各自垂直域 Host、跨多域交互模型归入 internal/app/state/interaction/<subpkg>，仅经架构评审批准后方可登记白名单",
+					id.Name,
+				),
+			)
 		}
-	}
-	return nil, false
-}
-
-func diffAddedAppFields(baseFields, curFields []appFieldDecl) []appFieldDecl {
-	baseSet := make(map[string]bool, len(baseFields))
-	for _, f := range baseFields {
-		baseSet[f.name] = true
-	}
-	seen := map[string]bool{}
-	var added []appFieldDecl
-	for _, f := range curFields {
-		if baseSet[f.name] || seen[f.name] {
-			continue
-		}
-		seen[f.name] = true
-		added = append(added, f)
-	}
-	return added
-}
-
-func canonicalPath(p string) string {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return filepath.Clean(p)
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(resolved)
-	}
-	return filepath.Clean(abs)
-}
-
-func (c *checker) checkNewStateAppFields() {
-	if !c.foundStateApp || c.stateAppStruct == nil {
-		return
-	}
-	// 仅在扫描根本身是 Git 仓库顶层时执行对照；非 Git 临时夹具或子目录夹具静默跳过，绝不回读外层工作区。
-	topCmd := exec.Command("git", "-C", c.root, "rev-parse", "--show-toplevel")
-	topOut, err := topCmd.Output()
-	if err != nil {
-		return
-	}
-	topPath := strings.TrimSpace(string(topOut))
-	if topPath == "" || canonicalPath(c.root) != canonicalPath(topPath) {
-		return
-	}
-
-	baseRef := strings.TrimSpace(os.Getenv("PLUME_APP_FIELD_BASE_REF"))
-	if baseRef == "" {
-		if strings.TrimSpace(os.Getenv("CI")) != "" {
-			baseRef = "HEAD^1"
-		} else {
-			baseRef = "HEAD"
-		}
-	}
-
-	showCmd := exec.Command("git", "-C", c.root, "show", baseRef+":internal/app/state/app.go")
-	var errBuf bytes.Buffer
-	showCmd.Stderr = &errBuf
-	baseBytes, showErr := showCmd.Output()
-	if showErr != nil {
-		reason := strings.TrimSpace(errBuf.String())
-		if nl := strings.IndexByte(reason, '\n'); nl >= 0 {
-			reason = strings.TrimSpace(reason[:nl])
-		}
-		if reason == "" {
-			reason = showErr.Error()
-		}
-		c.addWarn(fmt.Sprintf("WARN [APP_FIELD] 无法读取 Git 基线 %s:internal/app/state/app.go（%s），已跳过 state.App 新增共享字段提醒并继续执行完整硬门禁。", baseRef, reason))
-		return
-	}
-
-	baseFset := token.NewFileSet()
-	baseFile, parseErr := parser.ParseFile(baseFset, "internal/app/state/app.go", baseBytes, 0)
-	if parseErr != nil {
-		c.addWarn(fmt.Sprintf("WARN [APP_FIELD] 无法解析 Git 基线 %s:internal/app/state/app.go（%v），已跳过 state.App 新增共享字段提醒并继续执行完整硬门禁。", baseRef, parseErr))
-		return
-	}
-	baseFields, foundBase := extractAppStructNamedFields(baseFset, baseFile)
-	if !foundBase {
-		c.addWarn(fmt.Sprintf("WARN [APP_FIELD] Git 基线 %s:internal/app/state/app.go 未找到 type App struct，已跳过 state.App 新增共享字段提醒并继续执行完整硬门禁。", baseRef))
-		return
-	}
-
-	curRel := "internal/app/state/app.go"
-	if c.stateAppPF != nil && c.stateAppPF.rel != "" {
-		curRel = c.stateAppPF.rel
-	}
-	curFields := extractNamedFieldsFromStruct(c.fset, c.stateAppStruct)
-	for _, added := range diffAddedAppFields(baseFields, curFields) {
-		c.addWarn(fmt.Sprintf("WARN [APP_FIELD] %s (%s:%d): state.App 新增共享字段，请核对真实读者、所属模块、写入规则与失败恢复（对照基线 %s）。", added.name, curRel, added.line, baseRef))
 	}
 }
 
@@ -5316,19 +5679,20 @@ func (c *checker) checkMutexAndCond(pf *parsedFile) {
 // --- 词法作用域与对象绑定模型（供 Rule 4 与 Rule 8 共用）---
 
 type binding struct {
-	id             int
-	name           string
-	pos            token.Pos
-	kind           valKind
-	structName     string // 若为同包或跨包结构体值/指针，记录限定结构体名
-	fromDispatchFn bool
-	trustedDisp    bool
-	uiActionMethod string // 若为源自 kindUIActionIface 的方法值/方法表达式，记录对应方法名
-	reactiveMethod string // 若为源自 kindReactiveHandle 的方法值/方法表达式，记录对应方法名
-	closure        *ast.FuncLit
-	closurePF      *parsedFile
-	closureScope   *lexScope
-	reassigned     bool
+	id               int
+	name             string
+	pos              token.Pos
+	kind             valKind
+	structName       string // 若为同包或跨包结构体值/指针，记录限定结构体名
+	fromDispatchFn   bool
+	trustedDisp      bool
+	uiActionMethod   string // 若为源自 kindUIActionIface 的方法值/方法表达式，记录对应方法名
+	reactiveMethod   string // 若为源自 kindReactiveHandle 的方法值/方法表达式，记录对应方法名
+	uiSubstateMethod string // 若为源自 kindUISubstatePtr 已知方法的方法值，记录对应方法名
+	closure          *ast.FuncLit
+	closurePF        *parsedFile
+	closureScope     *lexScope
+	reassigned       bool
 }
 
 type lexScope struct {
@@ -5552,7 +5916,13 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 				return kindUnknown, ""
 			}
 			if c.exprRootsInAppMainField(pf, sc, x.X) {
-				return kindUISubstatePtr, ""
+				_, sname := c.evalExprKind(pf, sc, x.X)
+				return kindUISubstatePtr, sname
+			}
+			// 对 Host 持有的值形式可变 UI 子状态取址（如 st := &h.Scripts）必须保留 kindUISubstatePtr 与结构体名，防止绕过 Rule 4。
+			k, sname := c.evalExprKind(pf, sc, x.X)
+			if k != kindUnknown || sname != "" {
+				return k, sname
 			}
 		}
 		return kindUnknown, ""
@@ -5737,6 +6107,29 @@ func (c *checker) reactiveMethodExpr(pf *parsedFile, sc *lexScope, expr ast.Expr
 	return ""
 }
 
+// uiSubstateMethodExpr 判断表达式是否指向或中转自 kindUISubstatePtr 上已声明方法的方法值，命中时返回方法名。
+// 仅当目标选择器经 AST 确认为结构体方法（而非普通值字段，如 cp.SessionID）时才命中，避免主线程快照值字段误报。
+func (c *checker) uiSubstateMethodExpr(pf *parsedFile, sc *lexScope, expr ast.Expr) string {
+	if expr == nil {
+		return ""
+	}
+	expr = stripParens(expr)
+	switch x := expr.(type) {
+	case *ast.Ident:
+		if sc != nil {
+			if b := sc.lookup(x.Name); b != nil && b.uiSubstateMethod != "" {
+				return b.uiSubstateMethod
+			}
+		}
+	case *ast.SelectorExpr:
+		baseKind, baseStruct := c.evalExprKind(pf, sc, x.X)
+		if baseKind == kindUISubstatePtr && baseStruct != "" && c.lookupStructMethod(pf.pkgDir, baseStruct, x.Sel.Name) != nil {
+			return x.Sel.Name
+		}
+	}
+	return ""
+}
+
 func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding, rhs ast.Expr) {
 	if b == nil || rhs == nil {
 		return
@@ -5747,6 +6140,7 @@ func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding
 	b.trustedDisp = false
 	b.uiActionMethod = ""
 	b.reactiveMethod = ""
+	b.uiSubstateMethod = ""
 	b.closure = nil
 	b.closurePF = nil
 	b.closureScope = nil
@@ -5771,11 +6165,12 @@ func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding
 			b.trustedDisp = src.trustedDisp
 			b.uiActionMethod = src.uiActionMethod
 			b.reactiveMethod = src.reactiveMethod
+			b.uiSubstateMethod = src.uiSubstateMethod
 			b.closure = src.closure
 			b.closurePF = src.closurePF
 			b.closureScope = src.closureScope
 			if b.kind == kindUnknown && (prevKind == kindUIActionIface || prevKind == kindReactiveHandle) &&
-				b.uiActionMethod == "" && b.reactiveMethod == "" && b.closure == nil && !b.trustedDisp {
+				b.uiActionMethod == "" && b.reactiveMethod == "" && b.uiSubstateMethod == "" && b.closure == nil && !b.trustedDisp {
 				b.kind = prevKind
 			}
 			return
@@ -5791,6 +6186,12 @@ func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding
 		b.kind = kindUnknown
 		b.structName = ""
 		b.reactiveMethod = method
+		return
+	}
+	if method := c.uiSubstateMethodExpr(pf, sc, rhs); method != "" {
+		b.kind = kindUnknown
+		b.structName = ""
+		b.uiSubstateMethod = method
 		return
 	}
 	k, sname := c.evalExprKind(pf, sc, rhs)
@@ -6606,6 +7007,10 @@ func (c *checker) launchBackgroundCallable(pf *parsedFile, sc *lexScope, callee 
 		c.addErr(callee.Pos(), pf.rel, fmt.Sprintf("%s调用主线程响应式句柄方法 .%s()", c.bgErrPrefix(ctx), method))
 		return
 	}
+	if method := c.uiSubstateMethodExpr(pf, sc, callee); method != "" {
+		c.addErr(callee.Pos(), pf.rel, fmt.Sprintf("%s调用主线程 UI 状态方法 .%s()", c.bgErrPrefix(ctx), method))
+		return
+	}
 	switch fn := callee.(type) {
 	case *ast.FuncLit:
 		c.enterBgFuncLit(ctx, pf, sc, fn, args)
@@ -6622,7 +7027,20 @@ func (c *checker) launchBackgroundCallable(pf *parsedFile, sc *lexScope, callee 
 			c.enterBgPkgFunc(ctx, fi, args)
 		}
 	case *ast.SelectorExpr:
-		_, sname := c.evalExprKind(pf, sc, fn.X)
+		baseKind, sname := c.evalExprKind(pf, sc, fn.X)
+		switch baseKind {
+		case kindUISubstatePtr:
+			c.addErr(fn.Pos(), pf.rel, fmt.Sprintf("%s调用主线程 UI 状态方法 .%s()", c.bgErrPrefix(ctx), fn.Sel.Name))
+			return
+		case kindSessionView:
+			c.addErr(fn.Pos(), pf.rel, fmt.Sprintf("%s调用主线程 SessionView 方法 .%s()", c.bgErrPrefix(ctx), fn.Sel.Name))
+			return
+		case kindApp:
+			if c.appMainMethods[fn.Sel.Name] {
+				c.addErr(fn.Pos(), pf.rel, fmt.Sprintf("%s调用主线程方法 .%s()", c.bgErrPrefix(ctx), fn.Sel.Name))
+				return
+			}
+		}
 		if sname != "" {
 			if fi := c.lookupSamePkgStructMethod(pf.pkgDir, sname, fn.Sel.Name); fi != nil && fi.decl != nil && fi.decl.Body != nil {
 				c.enterBgPkgFunc(ctx, fi, args)
@@ -6729,6 +7147,9 @@ func (c *checker) bindBgCallArg(caller *bgContext, param *binding, arg ast.Expr,
 			if src.reactiveMethod != "" {
 				param.reactiveMethod = src.reactiveMethod
 			}
+			if src.uiSubstateMethod != "" {
+				param.uiSubstateMethod = src.uiSubstateMethod
+			}
 			if param.kind == kindUnknown {
 				param.kind = src.kind
 			}
@@ -6744,6 +7165,10 @@ func (c *checker) bindBgCallArg(caller *bgContext, param *binding, arg ast.Expr,
 	}
 	if method := c.reactiveMethodExpr(caller.pf, caller.scope, arg); method != "" {
 		param.reactiveMethod = method
+		return
+	}
+	if method := c.uiSubstateMethodExpr(caller.pf, caller.scope, arg); method != "" {
+		param.uiSubstateMethod = method
 		return
 	}
 	if c.isExprTrustedDispatcher(caller.pf, caller.scope, arg, caller.knownBools) {
@@ -7168,6 +7593,8 @@ func (c *checker) inspectBgCall(ctx *bgContext, call *ast.CallExpr) {
 			c.addErr(f.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), b.uiActionMethod))
 		} else if b != nil && b.reactiveMethod != "" {
 			c.addErr(f.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程响应式句柄方法 .%s()", c.bgErrPrefix(ctx), b.reactiveMethod))
+		} else if b != nil && b.uiSubstateMethod != "" {
+			c.addErr(f.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 状态方法 .%s()", c.bgErrPrefix(ctx), b.uiSubstateMethod))
 		} else {
 			c.inspectBgExpr(ctx, fun)
 		}
@@ -7226,12 +7653,16 @@ func (c *checker) inspectBgCall(ctx *bgContext, call *ast.CallExpr) {
 						c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), b.uiActionMethod))
 					} else if b.reactiveMethod != "" {
 						c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程响应式句柄方法 .%s()", c.bgErrPrefix(ctx), b.reactiveMethod))
+					} else if b.uiSubstateMethod != "" {
+						c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 状态方法 .%s()", c.bgErrPrefix(ctx), b.uiSubstateMethod))
 					}
 				}
 			} else if method := c.uiActionMethodExpr(ctx.pf, ctx.scope, a); method != "" {
 				c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), method))
 			} else if method := c.reactiveMethodExpr(ctx.pf, ctx.scope, a); method != "" {
 				c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程响应式句柄方法 .%s()", c.bgErrPrefix(ctx), method))
+			} else if method := c.uiSubstateMethodExpr(ctx.pf, ctx.scope, a); method != "" {
+				c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 状态方法 .%s()", c.bgErrPrefix(ctx), method))
 			}
 		}
 	}

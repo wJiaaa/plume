@@ -27,7 +27,7 @@ import (
 
 func openNewBrowserPanelTab(h *harness, sid string) (statewf.PanelTabRef, bool) {
 	return h.app.panelCtrl.Open(panelframe.OpenRequest{
-		Kind:      state.PanelBrowser,
+		Kind:      statewf.PanelBrowser,
 		Scope:     statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
 		Title:     locales.In("").BrowserPanelTitle(),
 		Icon:      icons.Compass,
@@ -303,7 +303,7 @@ func TestBrowserMultiWindowEmptyTitleStartPaneLiveLinksAndFocusRouting(t *testin
 	h.app.sessions.OpenSession(sid)
 	waitSessionLoaded(t, h, sid)
 
-	browserKind := string(state.PanelBrowser)
+	browserKind := string(statewf.PanelBrowser)
 	mZH := locales.In("zh-Hans")
 
 	// 1. 打开两个独立停靠浏览器面板并各自加载页面。
@@ -369,14 +369,14 @@ func TestBrowserMultiWindowEmptyTitleStartPaneLiveLinksAndFocusRouting(t *testin
 	if act, ok := h.app.panelCtrl.ActiveTab(); !ok || act.ID != ref2.ID {
 		t.Fatalf("点击开始页 Elastic 链接应聚焦面板 %d，实际=%+v", ref2.ID, act)
 	}
-	if ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser); len(ids) != 2 {
+	if ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser); len(ids) != 2 {
 		t.Fatalf("聚焦已有浏览器链接不得新建第 3 个空白面板，实际=%v", ids)
 	}
 
 	// OpenBrowserPanel 同样应聚焦现有窗口而非新建空白起始页。
 	h.app.nativeWeb.PanelCtrl().OpenBrowserPanel(sid)
 	h.settle()
-	if ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser); len(ids) != 2 {
+	if ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser); len(ids) != 2 {
 		t.Fatalf("OpenBrowserPanel 应聚焦已有窗口而非新建空白面板，实际=%v", ids)
 	}
 

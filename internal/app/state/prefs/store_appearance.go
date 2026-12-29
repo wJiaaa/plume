@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/core/appearance"
+	"plume/internal/core/appearance/background"
 	"plume/internal/ui/engines/markdown/syntax"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/theme"
@@ -184,6 +185,27 @@ func (s *Store) SetChatBackground(v *ChatBackgroundPrefs) {
 	s.chatBackground.set(optMapIn(v, chatBackgroundToVal), chatBackgroundEqual)
 }
 
+// SetGlobalChatBackground 按规范化后的核心背景图配置写入全局聊天背景偏好（bg 为 nil 或文件名非法时清空）。
+func (s *Store) SetGlobalChatBackground(bg *background.GlobalConfig) {
+	if s == nil {
+		return
+	}
+	if bg == nil || !background.IsValidFileName(bg.File) {
+		s.SetChatBackground(nil)
+		return
+	}
+	onNew := bg.OnNewChat
+	inChat := bg.InChat
+	s.SetChatBackground(&ChatBackgroundPrefs{
+		File:      bg.File,
+		Fit:       string(background.NormalizeFit(bg.Fit)),
+		Strength:  background.NormalizeStrength(bg.Strength),
+		Effect:    string(background.NormalizeEffect(bg.Effect)),
+		OnNewChat: &onNew,
+		InChat:    &inChat,
+	})
+}
+
 // 兼容 Preferences 全部既有外观派生读方法与规范化写方法（仅订阅各方法实际依赖的细粒度信号）。
 
 func (s *Store) VibrancyEnabled() bool         { return s.vibrancy.or(true) }
@@ -236,6 +258,17 @@ func (s *Store) AccentHexFor(dark bool) string {
 }
 func (s *Store) UiFontStackFor(dark bool) string {
 	return SanitizeFontStack(s.pickByThemeMode(dark, &s.lightUIFont, &s.darkUIFont))
+}
+
+// ResolvedUIFontStackFor 返回指定明暗模式下已净化并补齐中文字体回退的界面字体栈（未配置时返回空串）。
+func (s *Store) ResolvedUIFontStackFor(dark bool) string {
+	if s == nil {
+		return ""
+	}
+	if raw := s.UiFontStackFor(dark); raw != "" {
+		return WithHanFallback(raw)
+	}
+	return ""
 }
 func (s *Store) MotionSnapshot() MotionSnapshot {
 	return optOr(s.interactionMotion.get(), defaultMotionSnapshot)

@@ -16,8 +16,8 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	browserset "plume/internal/app/settings/dialog/browser"
-	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/ui/tokens/theme"
 )
@@ -351,7 +351,7 @@ func (b *Bridge) BuildWebPreviewPanelHost() panelwebpreview.Host {
 		},
 		WatchLocal: ctrl.WatchPreview,
 		BuildViewport: func(snapshotID string) {
-			ctrl.BuildPreviewViewport(string(state.PanelWebPreview), snapshotID, 1, false)
+			ctrl.BuildPreviewViewport(string(statewf.PanelWebPreview), snapshotID, 1, false)
 		},
 		WebViewAvailable: func() bool { return b.EnsureService() != nil },
 		HasLiveHandle:    ctrl.PreviewHasLiveHandle,
@@ -364,17 +364,17 @@ func (b *Bridge) BuildWebPreviewPanelHost() panelwebpreview.Host {
 				return false, panelctrl.ErrServiceClosed
 			}
 			_, _, _, newWV := fc.ResolveWebViewTarget(info.TabID, nil)
-			ctrl.SyncSurfaceMount(string(state.PanelWebPreview), info.TabID, 1, info.WindowID, info.Popout, newWV, false)
+			ctrl.SyncSurfaceMount(string(statewf.PanelWebPreview), info.TabID, 1, info.WindowID, info.Popout, newWV, false)
 			return false, nil
 		},
 		ActivateInPanel: func(sessionID, snapshotID string) error {
-			return ctrl.PreviewMoveToPanel(b.lifeCtx(), sessionID, string(state.PanelWebPreview), snapshotID)
+			return ctrl.PreviewMoveToPanel(b.lifeCtx(), sessionID, string(statewf.PanelWebPreview), snapshotID)
 		},
 		SelectSnapshot: func(sessionID, snapshotID string) error {
-			return ctrl.PreviewMoveToPanel(b.lifeCtx(), sessionID, string(state.PanelWebPreview), snapshotID)
+			return ctrl.PreviewMoveToPanel(b.lifeCtx(), sessionID, string(statewf.PanelWebPreview), snapshotID)
 		},
 		Reload: func(sessionID, snapshotID string) error {
-			return ctrl.PreviewReload(b.lifeCtx(), sessionID, string(state.PanelWebPreview), snapshotID)
+			return ctrl.PreviewReload(b.lifeCtx(), sessionID, string(statewf.PanelWebPreview), snapshotID)
 		},
 		ReturnToChat: func(_, snapshotID string) error {
 			ctrl.PreviewReturnFromPanel(snapshotID)

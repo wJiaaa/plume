@@ -18,6 +18,7 @@ import (
 	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/peer"
 	"plume/internal/core/llm"
@@ -52,7 +53,7 @@ type StartTurnFunc func(
 	text, displayText string,
 	images []llm.Content,
 	isContinue bool,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	cause delivery.TurnCause,
 	fileRefs ...llm.FileAttachment,
 ) bool

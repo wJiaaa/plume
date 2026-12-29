@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -29,7 +30,7 @@ type Host struct {
 	BuildCodeBlock                    func(stateplugins.CodeBlockReq) bool
 	OpenFilePreviewAtLine             func(filePath string, line int)
 	OpenFilePreviewAtTime             func(filePath string, startPos time.Duration, autoplay bool)
-	VideoThumbState                   func(absPath string, maxSide int) (state.VideoThumbMeta, bool)
+	VideoThumbState                   func(absPath string, maxSide int) (pane.VideoThumbMeta, bool)
 	OnPluginCodeBlockRendered         func(paneID, blockID string)
 	OpenMarkdownImageLightbox         func(sessionID, paneID, cwd string, msgID int, clickedDest, clickedAlt string)
 	OpenDocumentMarkdownImageLightbox func(root, docText, clickedDest, clickedAlt string)
@@ -76,7 +77,7 @@ func ConfigureDocumentMarkdownOptions(a *state.App, h *Host, opts *markdown.Opti
 }
 
 // OptionsForPane 返回绑定到目标 ChatPane 独占槽位的 *markdown.Options，双分屏同帧互不串位。
-func OptionsForPane(a *state.App, h *Host, target *state.ChatPane, p theme.Palette, cwd string, msgID int, kind OptionKind) *markdown.Options {
+func OptionsForPane(a *state.App, h *Host, target *pane.ChatPane, p theme.Palette, cwd string, msgID int, kind OptionKind) *markdown.Options {
 	return newView(a, h).optionsForPane(target, p, cwd, msgID, kind)
 }
 
@@ -119,6 +120,6 @@ func ReplyMarkdownTheme(a *state.App, p theme.Palette) *markdown.Theme {
 }
 
 // ResolveWorkspaceFileRefFor 委托 filelink 解析当前工作区内的文件或目录引用（供气泡内联 @文件芯片复用）。
-func ResolveWorkspaceFileRefFor(a *state.App, cwd, sessionID, raw string, ctx *ui.Context) state.WorkspaceFileRef {
+func ResolveWorkspaceFileRefFor(a *state.App, cwd, sessionID, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
 	return filelink.ResolveWorkspaceFileRefFor(a, cwd, sessionID, raw, ctx)
 }

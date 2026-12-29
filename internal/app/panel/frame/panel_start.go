@@ -9,17 +9,16 @@ import (
 
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/panel/git"
-	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
 
 // isCoreFlatPanelKind 判定平铺在开始页顶部的核心快捷面板，其余第三方/扩展面板自动收纳进「插件 >」子菜单。
-func isCoreFlatPanelKind(kind state.PanelTabKind) bool {
+func isCoreFlatPanelKind(kind statewf.PanelTabKind) bool {
 	switch kind {
-	case state.PanelGit, state.PanelFiles, state.PanelTerminal, state.PanelTasks,
-		state.PanelBrowser, state.PanelWebPreview, state.PanelPreview,
-		state.PanelSideChat, state.PanelSubagents:
+	case statewf.PanelGit, statewf.PanelFiles, statewf.PanelTerminal, statewf.PanelTasks,
+		statewf.PanelBrowser, statewf.PanelWebPreview, statewf.PanelPreview,
+		statewf.PanelSideChat, statewf.PanelSubagents:
 		return true
 	default:
 		return false
@@ -34,7 +33,7 @@ func (c *Controller) buildPanelStartPane(ref statewf.PanelTabRef) {
 func (c *Controller) buildPanelStartPaneScoped(
 	ref statewf.PanelTabRef,
 	sid, keyPrefix string,
-	onLaunch func(state.PanelTabKind),
+	onLaunch func(statewf.PanelTabKind),
 ) {
 	c.startPane.SyncSession(sid)
 	// 不把整个开始页套进语言 DynamicOn，保证顶部搜索框在语言切换时零重建、不丢焦点与搜索词；
@@ -71,7 +70,7 @@ func (c *Controller) buildStartPaneOverlays() {
 		if !c.startPane.HasOpenMenu() || !c.IsPanelOpen() {
 			return startOverlayKey{}
 		}
-		if tab, ok := c.ActiveTab(); ok && tab.Kind != string(state.PanelStart) {
+		if tab, ok := c.ActiveTab(); ok && tab.Kind != string(statewf.PanelStart) {
 			return startOverlayKey{}
 		}
 		var custID, plugID uint64
@@ -108,11 +107,11 @@ func (c *Controller) buildStartPaneOverlays() {
 func (c *Controller) prepareStartPaneView(
 	ref statewf.PanelTabRef,
 	sid, keyPrefix string,
-	onLaunch func(state.PanelTabKind),
+	onLaunch func(statewf.PanelTabKind),
 	m locales.Messages,
 ) (startpane.ViewData, startpane.Host) {
 	cwd := strings.TrimSpace(c.app.SessionCWD(sid))
-	var pluginSnap state.StartPanePluginSnapshot
+	var pluginSnap statewf.StartPanePluginSnapshot
 	if c.host != nil && c.host.CollectStartPanePlugins != nil {
 		pluginSnap = c.host.CollectStartPanePlugins(sid, cwd, m)
 	}
@@ -196,7 +195,7 @@ func (c *Controller) prepareStartPaneView(
 			}
 		}
 	}
-	launchKind := func(kind state.PanelTabKind) {
+	launchKind := func(kind statewf.PanelTabKind) {
 		if onLaunch != nil {
 			onLaunch(kind)
 			return
@@ -218,11 +217,11 @@ func (c *Controller) prepareStartPaneView(
 			extKey = externalPluginPanelPrefix + pid + ":" + slot
 		}
 		if c.hasPluginPanelKind(extKey) {
-			launchKind(state.PanelTabKind(extKey))
+			launchKind(statewf.PanelTabKind(extKey))
 			return
 		}
 		if c.hasPluginPanelKind(slot) {
-			launchKind(state.PanelTabKind(slot))
+			launchKind(statewf.PanelTabKind(slot))
 			return
 		}
 		if c.host != nil && c.host.OpenRailPage != nil && c.host.HasRailPage != nil {
@@ -235,7 +234,7 @@ func (c *Controller) prepareStartPaneView(
 				return
 			}
 		}
-		launchKind(state.PanelTabKind(extKey))
+		launchKind(statewf.PanelTabKind(extKey))
 	}
 
 	sections := startpane.CollectAllSections(c.app, &c.startPane, &c.startHarvest, sid, cwd, pluginSnap, startpane.CollectCallbacks{
@@ -300,7 +299,7 @@ func (c *Controller) prepareStartPaneView(
 				c.host.OpenBrowserOmnibox(sid, cwd, raw)
 				return
 			}
-			c.launchPanelKind(state.PanelBrowser)
+			c.launchPanelKind(statewf.PanelBrowser)
 		},
 		OpenPluginMarket: c.host.OpenPluginMarket,
 	}

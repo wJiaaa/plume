@@ -130,7 +130,7 @@ func (a *app) wireHosts() {
 		BuildSettingsModelsOverlays:          bind0H(s, &a.settings.models, setmodels.BuildSettingsModelsOverlays),
 		BuildCommandsSettingsOverlays:        bind0H(s, &a.settings.dialog, setdialog.BuildCommandsSettingsOverlays),
 		BuildPersonalizationSettingsOverlays: bind0H(s, &a.settings.dialog, setdialog.BuildPersonalizationSettingsOverlays),
-		BuildScriptsSettingsOverlays:         bind0(s, setdialog.BuildScriptsSettingsOverlays),
+		BuildScriptsSettingsOverlays:         bind0H(s, &a.settings.dialog, setdialog.BuildScriptsSettingsOverlays),
 		BuildSettingsExtOverlays:             bind0H(s, &a.settings.dialog, setdialog.BuildSettingsExtOverlays),
 		BuildExtensionsOverlays:              bind0H(s, &a.turnHost, turnhost.BuildExtensionsOverlays),
 		IsUpdateDialogOpen:                   bind0R(s, deskupdater.IsUpdateDialogOpen),

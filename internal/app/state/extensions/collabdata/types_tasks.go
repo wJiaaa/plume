@@ -14,43 +14,20 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// TaskState 复用宿主任务账本的五态生命周期枚举，消除插件协议层重复枚举转换。
-type TaskState = delivery.TaskState
-
-// TaskQueued 等常量直接映射 delivery 任务生命周期状态。
-const (
-	TaskQueued  TaskState = delivery.TaskQueued
-	TaskRunning TaskState = delivery.TaskRunning
-	TaskDone    TaskState = delivery.TaskDone
-	TaskFailed  TaskState = delivery.TaskFailed
-	TaskStopped TaskState = delivery.TaskStopped
-)
-
 // ValidTaskState 报告 s 是否为合法的任务生命周期枚举值。
-func ValidTaskState(s TaskState) bool {
+func ValidTaskState(s delivery.TaskState) bool {
 	switch s {
-	case TaskQueued, TaskRunning, TaskDone, TaskFailed, TaskStopped:
+	case delivery.TaskQueued, delivery.TaskRunning, delivery.TaskDone, delivery.TaskFailed, delivery.TaskStopped:
 		return true
 	default:
 		return false
 	}
 }
 
-// TaskOrigin 复用宿主任务账本的来源枚举。
-type TaskOrigin = delivery.TaskOrigin
-
-// TaskOriginLocal 等常量直接映射 delivery 任务来源分类。
-const (
-	TaskOriginLocal          TaskOrigin = delivery.TaskOriginLocal
-	TaskOriginProviderNative TaskOrigin = delivery.TaskOriginProviderNative
-	TaskOriginSideChat       TaskOrigin = delivery.TaskOriginSidechat
-	TaskOriginSpawn          TaskOrigin = delivery.TaskOriginSpawn
-)
-
 // ValidTaskOrigin 报告 o 是否为合法的任务来源枚举值。
-func ValidTaskOrigin(o TaskOrigin) bool {
+func ValidTaskOrigin(o delivery.TaskOrigin) bool {
 	switch o {
-	case TaskOriginLocal, TaskOriginProviderNative, TaskOriginSideChat, TaskOriginSpawn:
+	case delivery.TaskOriginLocal, delivery.TaskOriginProviderNative, delivery.TaskOriginSidechat, delivery.TaskOriginSpawn:
 		return true
 	default:
 		return false
@@ -134,7 +111,7 @@ func (t TaskSnapshot) CanStop() bool {
 
 // IsIncomplete 报告该任务是否处于失败、停止或非正常完成的未完结状态。
 func (t TaskSnapshot) IsIncomplete() bool {
-	if t.State == TaskStopped || t.State == TaskFailed {
+	if t.State == delivery.TaskStopped || t.State == delivery.TaskFailed {
 		return true
 	}
 	reason := strings.ToLower(strings.TrimSpace(t.StopReason))
@@ -146,7 +123,7 @@ func (t TaskSnapshot) ShowWayBack() bool {
 	if t.IsProviderNative() || t.State.IsActive() {
 		return false
 	}
-	return (t.IsIncomplete() && t.Resumable) || t.State == TaskFailed || t.State == TaskStopped
+	return (t.IsIncomplete() && t.Resumable) || t.State == delivery.TaskFailed || t.State == delivery.TaskStopped
 }
 
 // HasReportOutput 报告任务是否包含任意可渲染的结构化或文本回报产物。
@@ -214,7 +191,7 @@ type SubagentPanelSnapshot struct {
 	ParentSessionID string
 	SelectedTaskID  string
 	Tasks           []TaskSnapshot
-	Rounds          []RoundWindow
+	Rounds          []delivery.TaskRoundWindow
 }
 
 // SelectedTask 按显式选中优先、最新活跃其次、最新记录兜底的顺序解析当前面板聚焦的任务。
@@ -247,12 +224,12 @@ func (s SubagentPanelSnapshot) Equal(o SubagentPanelSnapshot) bool {
 
 // DeliveryEntry 描述单条子智能体后台回报投递元信息。
 type DeliveryEntry struct {
-	TaskID      string    `json:"taskId"`
-	SessionID   string    `json:"sessionId,omitempty"`
-	Agent       string    `json:"agent"`
-	Description string    `json:"description,omitempty"`
-	State       TaskState `json:"status,omitempty"`
-	StopReason  string    `json:"stopReason,omitempty"`
+	TaskID      string             `json:"taskId"`
+	SessionID   string             `json:"sessionId,omitempty"`
+	Agent       string             `json:"agent"`
+	Description string             `json:"description,omitempty"`
+	State       delivery.TaskState `json:"status,omitempty"`
+	StopReason  string             `json:"stopReason,omitempty"`
 }
 
 // DeliveryRowSnapshot 描述对话流后台回报投递行的规范化纯值状态。
@@ -352,7 +329,7 @@ func parseDeliveryEntriesFromBody(body, summary, sourceSession, status string) [
 			SessionID:   cmp.Or(strings.TrimSpace(attrs["session_id"]), strings.TrimSpace(sourceSession)),
 			Agent:       NormalizeAgentName(attrs["agent"]),
 			Description: cmp.Or(desc, strings.TrimSpace(summary)),
-			State:       TaskState(cmp.Or(strings.TrimSpace(attrs["status"]), strings.TrimSpace(status))),
+			State:       delivery.TaskState(cmp.Or(strings.TrimSpace(attrs["status"]), strings.TrimSpace(status))),
 			StopReason:  stopReason,
 		})
 	}
@@ -381,7 +358,7 @@ func boolPtrEqual(a, b *bool) bool {
 	return *a == *b
 }
 
-func roundWindowEqual(a, b RoundWindow) bool {
+func roundWindowEqual(a, b delivery.TaskRoundWindow) bool {
 	return a.RoundIdx == b.RoundIdx &&
 		a.StartMs == b.StartMs &&
 		a.EndMs == b.EndMs &&
@@ -389,17 +366,17 @@ func roundWindowEqual(a, b RoundWindow) bool {
 }
 
 // TaskStateLabel 将任务生命周期枚举映射为当前语言的统一展示文案（供子智能体面板与交付行复用）。
-func TaskStateLabel(st TaskState) string {
+func TaskStateLabel(st delivery.TaskState) string {
 	switch st {
-	case TaskQueued:
+	case delivery.TaskQueued:
 		return locales.SubagentsStateQueued()
-	case TaskRunning:
+	case delivery.TaskRunning:
 		return locales.NotifyStatusRunning()
-	case TaskDone:
+	case delivery.TaskDone:
 		return locales.CommonDone()
-	case TaskFailed:
+	case delivery.TaskFailed:
 		return locales.NotifyStatusFailed()
-	case TaskStopped:
+	case delivery.TaskStopped:
 		return strings.Trim(locales.SessionExportStopped(), "()（）")
 	default:
 		return string(st)

@@ -11,6 +11,7 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -23,7 +24,7 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-wait-deduct"
 
-	m1 := &state.ChatMessage{
+	m1 := &statetranscript.ChatMessage{
 		Id:           100,
 		Seq:          1,
 		Done:         false,
@@ -35,7 +36,7 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 	sv := &state.SessionView{
 		Id:       "sess-wait-deduct",
 		Cancel:   func() {},
-		Messages: []*state.ChatMessage{m1},
+		Messages: []*statetranscript.ChatMessage{m1},
 	}
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 
@@ -45,9 +46,9 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 		c = ui.Current()
 		theme.Bind(theme.StaticReader(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage {
-				return []*state.ChatMessage{m1}
-			}, func() *state.ChatMessage {
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*statetranscript.ChatMessage {
+				return []*statetranscript.ChatMessage{m1}
+			}, func() *statetranscript.ChatMessage {
 				return m1
 			})
 		})
@@ -56,7 +57,7 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 	m1.CreatedAt = c.Now()
 	m1.StartedAt = c.Now()
 	m1.RunStartedAt = c.Now()
-	sv.TurnRun = state.TurnRunMetrics{}
+	sv.TurnRun = statetranscript.TurnRunMetrics{}
 	a.ViewSignal(sv.Id, sv).BumpRunning()
 	tt.Frame()
 
@@ -90,7 +91,7 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 
 	// 3. 人工等待结束后再运行 8 秒：净耗时应为 12s + 8s = 20s，绝非 5m 20s。
 	a.AgentRuntime.Approvals = nil
-	m1.ToolCalls = []*state.ToolCallEntry{{
+	m1.ToolCalls = []*statetranscript.ToolCallEntry{{
 		Id:        "tc-cmd-1",
 		Name:      "bash",
 		Input:     []byte(`{"command":"make check-fast","description":"执行快速校验"}`),
@@ -118,11 +119,11 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 func TestSyncHumanWaitMetricsDeductsWhileSessionUnmounted(t *testing.T) {
 	t0 := time.Unix(1_700_000_000, 0)
 	a := &state.App{CurrentID: "other-session"}
-	m := &state.ChatMessage{Id: 55, Seq: 1, StartedAt: t0, RunStartedAt: t0}
+	m := &statetranscript.ChatMessage{Id: 55, Seq: 1, StartedAt: t0, RunStartedAt: t0}
 	sv := &state.SessionView{
 		Id:       "bg-session",
 		Cancel:   func() {},
-		Messages: []*state.ChatMessage{{Id: 54, Seq: 0, Mine: true, Done: true}, m},
+		Messages: []*statetranscript.ChatMessage{{Id: 54, Seq: 0, Mine: true, Done: true}, m},
 	}
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 

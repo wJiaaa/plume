@@ -9,20 +9,21 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 )
 
 func TestFontSmoothingPreferenceDefaultAndJSON(t *testing.T) {
-	def := state.DefaultPreferences()
+	def := prefs.DefaultPreferences()
 	if def.FontSmoothing != nil || def.FontSmoothingEnabled() {
 		t.Fatalf("默认偏好应关闭细锐字体平滑（沿用 macOS 原生）：FontSmoothing=%v enabled=%v", def.FontSmoothing, def.FontSmoothingEnabled())
 	}
 
-	raw, err := json.Marshal(state.Preferences{FontSmoothing: state.BoolPtr(true)})
+	raw, err := json.Marshal(prefs.Preferences{FontSmoothing: prefs.BoolPtr(true)})
 	if err != nil {
 		t.Fatalf("序列化偏好失败：%v", err)
 	}
-	var decoded state.Preferences
+	var decoded prefs.Preferences
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("反序列化偏好失败：%v", err)
 	}
@@ -64,7 +65,7 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 	h.app.Host.SetFontSmoothing = func(on bool) {
 		calls = append(calls, on)
 	}
-	h.app.OpenSettings(state.SecAppearance)
+	h.app.OpenSettings(statenav.SecAppearance)
 	h.notifyAll()
 	h.settle()
 
@@ -84,7 +85,7 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 		defer ticker.Stop()
 		deadline := time.After(5 * time.Second)
 		for {
-			saved, err := state.LoadPreferences(h.app.DataDir)
+			saved, err := prefs.LoadPreferences(h.app.DataDir)
 			if err == nil && (saved.FontSmoothing == nil) == wantNil && saved.FontSmoothingEnabled() == wantEnabled {
 				return
 			}
@@ -98,7 +99,7 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 
 	swRect := findSwitch()
 	if swRect.Y > 620 {
-		h.app.Settings.SettingsScroll.ScrollTo(0, swRect.Y-360)
+		h.app.settings.dialog.UIState().ScrollState().ScrollTo(0, swRect.Y-360)
 		h.settle()
 		swRect = findSwitch()
 	}

@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
@@ -300,7 +301,7 @@ func buildRequestSplitButton(pal ui.Reader[theme.Palette], spec requestSplitBtnS
 }
 
 func (a *view) buildApprovalFeedbackBox(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	pa *state.PendingApproval,
 	pal ui.Reader[theme.Palette],
 	isNarrow ui.Reader[bool],
@@ -373,7 +374,7 @@ func (a *view) buildApprovalFeedbackBox(
 }
 
 func (a *view) buildApprovalCardActions(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	pa *state.PendingApproval,
 	pal ui.Reader[theme.Palette],
 	isNarrow ui.Reader[bool],
@@ -452,7 +453,7 @@ func (a *view) buildApprovalCardActions(
 }
 
 func (a *view) buildApprovalSplitPrimaryButton(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	pa *state.PendingApproval,
 	pal ui.Reader[theme.Palette],
 	showKeys ui.Reader[bool],
@@ -482,7 +483,7 @@ func (a *view) buildApprovalSplitPrimaryButton(
 }
 
 func (a *view) buildApprovalSplitMenu(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	pa *state.PendingApproval,
 	pal ui.Reader[theme.Palette],
 	splitMenuOpen *ui.Signal[bool],

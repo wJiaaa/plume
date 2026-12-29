@@ -15,7 +15,7 @@ import (
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	panelbrowser "plume/internal/app/panel/browser"
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext/webhost"
@@ -65,7 +65,7 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	var panelTabID int
 	h.applyUntil("等待原生浏览器面板打开并创建标签", func() bool {
 		h.tester.Frame()
-		ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)
+		ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser)
 		if len(ids) > 0 && len(webSvc.BrowserManager().ListTabs(sid)) > 0 {
 			panelTabID = ids[len(ids)-1]
 			return true
@@ -100,7 +100,7 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	}
 	h.applyUntil("等待停用前浏览器面板恢复挂载", func() bool {
 		h.tester.Frame()
-		return len(h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)) > 0 && len(webSvc.BrowserManager().ListTabs(sid)) > 0
+		return len(h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser)) > 0 && len(webSvc.BrowserManager().ListTabs(sid)) > 0
 	})
 	if err := h.app.actions.SetPluginEnabled(panelbrowser.PluginID, false); err != nil {
 		t.Fatalf("disable browser: %v", err)
@@ -114,7 +114,7 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 			!h.app.actions.IsPluginEnabled(panelbrowser.PluginID) &&
 			!hasNativeBrowserTool() &&
 			!h.app.Prefs.PluginEnabled(panelbrowser.PluginID, true) &&
-			len(h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)) == 0 &&
+			len(h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser)) == 0 &&
 			len(webSvc.BrowserManager().ListTabs(sid)) == 0
 	})
 
@@ -133,7 +133,7 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	}
 	h.applyUntil("重新启用后新页面与新标签可用", func() bool {
 		h.tester.Frame()
-		return len(h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)) > 0 && len(webSvc.BrowserManager().ListTabs(sid)) > 0
+		return len(h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser)) > 0 && len(webSvc.BrowserManager().ListTabs(sid)) > 0
 	})
 	if !webSvc.IsLeaseActive(h.app.nativeWeb.PanelCtrl().BrowserLease()) {
 		t.Fatal("重新启用后的原生浏览器活跃租约应为有效态")

@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -289,7 +290,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 }
 
 // CollectTurnChangeRefs 按稳定顺序收集回合内助手消息与工具调用上的全部文件变更引用。
-func CollectTurnChangeRefs(turnMsgs []*state.ChatMessage) []*llm.FileChangeRef {
+func CollectTurnChangeRefs(turnMsgs []*statetranscript.ChatMessage) []*llm.FileChangeRef {
 	var refs []*llm.FileChangeRef
 	for _, m := range turnMsgs {
 		if m == nil {
@@ -355,7 +356,7 @@ func faintToMutedHoverColor[H ui.BoolValue](pal ui.Reader[theme.Palette], hot H)
 	)
 }
 
-func todoMsgStartMs(m *state.ChatMessage) int64 {
+func todoMsgStartMs(m *statetranscript.ChatMessage) int64 {
 	if !m.CreatedAt.IsZero() {
 		return m.CreatedAt.UnixMilli()
 	}

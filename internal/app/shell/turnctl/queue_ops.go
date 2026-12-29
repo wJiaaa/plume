@@ -14,6 +14,8 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -215,7 +217,7 @@ func (t *Controller) EditQueueItem(view *state.SessionView, itemID string) {
 	if !ok {
 		return
 	}
-	draft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(a, &state.ChatMessage{
+	draft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(a, &statetranscript.ChatMessage{
 		Mine: true, Text: picked.Text, DisplayText: picked.DisplayText, Images: picked.Attachments, FileRefs: picked.FileRefs,
 	})
 	sessionops.RestoreSessionDraft(a, view.Id, draft, restoredAtts, true)
@@ -367,7 +369,7 @@ func (t *Controller) SendQueueItemNow(view *state.SessionView, itemID string) {
 }
 
 // startQueuedTurn 供队首续发和手动立即发送共用，只有通过启动守卫才摘除对应的内存项。
-func (t *Controller) startQueuedTurn(view *state.SessionView, item session.QueueItem, model state.ComposerModel) bool {
+func (t *Controller) startQueuedTurn(view *state.SessionView, item session.QueueItem, model pane.ComposerModel) bool {
 	meta, cause := queuedTurnMeta(item)
 	meta.queueItemID = item.ID
 	if !t.startTurnCore(view, item.Text, item.Attachments, false, model, cause, item.Delivery, meta, item.FileRefs...) || view.Cancel == nil {
@@ -600,6 +602,6 @@ func (t *Controller) dispatchSteeredBubbleWithResult(view *state.SessionView, it
 	})
 }
 
-func isEmptyStreamingAssistant(m *state.ChatMessage) bool {
+func isEmptyStreamingAssistant(m *statetranscript.ChatMessage) bool {
 	return m != nil && !m.Mine && !m.Done && m.Text == "" && m.Thinking == "" && len(m.ToolCalls) == 0
 }

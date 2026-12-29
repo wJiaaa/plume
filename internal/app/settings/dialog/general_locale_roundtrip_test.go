@@ -14,8 +14,8 @@ import (
 
 func TestGeneralAndRetryLocaleRoundTrip(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	app.Settings.SetRetryOpenKind(llm.FailureNetwork)
 	host := newNarrowSettingsHost()
+	host.UIState().SetRetryOpenKind(llm.FailureNetwork)
 	zh := locales.In("zh-Hans")
 	en := locales.In("en")
 
@@ -80,8 +80,8 @@ func TestGeneralAndRetryLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("切换英文触发常规/重试页根视图重建：rootBuilds=%d", rootBuilds)
 	}
-	if app.Settings.RetryOpenKind != llm.FailureNetwork {
-		t.Fatalf("切换英文后请求重试折叠面板展开态丢失：got=%q", app.Settings.RetryOpenKind)
+	if host.UIState().RetryOpenKind != llm.FailureNetwork {
+		t.Fatalf("切换英文后请求重试折叠面板展开态丢失：got=%q", host.UIState().RetryOpenKind)
 	}
 	for _, want := range enWanted {
 		if !tt.HasText(want) {
@@ -99,8 +99,8 @@ func TestGeneralAndRetryLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("切回中文触发常规/重试页根视图重建：rootBuilds=%d", rootBuilds)
 	}
-	if app.Settings.RetryOpenKind != llm.FailureNetwork {
-		t.Fatalf("切回中文后请求重试折叠面板展开态丢失：got=%q", app.Settings.RetryOpenKind)
+	if host.UIState().RetryOpenKind != llm.FailureNetwork {
+		t.Fatalf("切回中文后请求重试折叠面板展开态丢失：got=%q", host.UIState().RetryOpenKind)
 	}
 	for _, want := range zhWanted {
 		if !tt.HasText(want) {

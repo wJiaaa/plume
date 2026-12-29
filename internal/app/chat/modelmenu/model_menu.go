@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -59,13 +60,13 @@ func (a *view) toggleModelStar(id string) {
 
 // filterModelGroupsFor 对齐 Plume model-grouping.ts filterGroups：
 // 不分大小写、忽略空格/下划线/连字符；供应商名命中保留整组，否则匹配模型显示名或 modelID。
-func (a *view) filterModelGroupsFor(ps *state.PaneScope, groups []state.ModelGroup, query string) []state.ModelGroup {
+func (a *view) filterModelGroupsFor(ps *state.PaneScope, groups []pane.ModelGroup, query string) []pane.ModelGroup {
 	needle := kit.NormalizeModelSearch(query)
 	if needle == "" {
 		return groups
 	}
 	search := a.ensureModelMenuCacheFor(ps).Search
-	var out []state.ModelGroup
+	var out []pane.ModelGroup
 	for _, g := range groups {
 		normProv := g.NormProvider
 		if normProv == "" && g.Provider != "" {
@@ -83,13 +84,13 @@ func (a *view) filterModelGroupsFor(ps *state.PaneScope, groups []state.ModelGro
 			}
 		}
 		if len(matched) > 0 {
-			out = append(out, state.ModelGroup{Provider: g.Provider, NormProvider: normProv, Models: matched})
+			out = append(out, pane.ModelGroup{Provider: g.Provider, NormProvider: normProv, Models: matched})
 		}
 	}
 	return out
 }
 
-func (a *view) favouriteIndices(groups []state.ModelGroup, starred []string) []int {
+func (a *view) favouriteIndices(groups []pane.ModelGroup, starred []string) []int {
 	if len(starred) == 0 {
 		return nil
 	}
@@ -109,7 +110,7 @@ func (a *view) favouriteIndices(groups []state.ModelGroup, starred []string) []i
 	return rows
 }
 
-func (a *view) openModelMenuFor(cp *state.ChatPane) {
+func (a *view) openModelMenuFor(cp *pane.ChatPane) {
 	win := a.app.WindowForPane(cp)
 	ps := win.EnsurePane(cp)
 	if ps == nil {
@@ -138,7 +139,7 @@ func (a *view) closeModelMenuFor(ps *state.PaneScope) {
 }
 
 // composerModelTriggerLabelFor 返回目标 ChatPane 生效模型及其展示名称（重名时带供应商前缀）。
-func (a *view) composerModelTriggerLabelFor(cp *state.ChatPane) (state.ComposerModel, string) {
+func (a *view) composerModelTriggerLabelFor(cp *pane.ChatPane) (pane.ComposerModel, string) {
 	cache := a.ensureModelMenuCache()
 	model, ok := a.modelForPane(cp)
 	if !ok {
@@ -151,7 +152,7 @@ func (a *view) composerModelTriggerLabelFor(cp *state.ChatPane) (state.ComposerM
 	return model, label
 }
 
-func modelTriggerTooltip(m locales.Messages, model state.ComposerModel) string {
+func modelTriggerTooltip(m locales.Messages, model pane.ComposerModel) string {
 	if strings.TrimSpace(model.Window) != "" {
 		return m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
 	}
@@ -163,14 +164,14 @@ func modelTriggerTooltip(m locales.Messages, model state.ComposerModel) string {
 
 // sessionMotionScopeFor 返回触发器槽位的会话隔离键：切换会话或切换空白页项目时换新槽位跳过翻落与宽度弹簧，
 // 同会话内手动切换模型时保持不变以保留原有切换动效。
-func (a *view) sessionMotionScopeFor(cp *state.ChatPane) string {
+func (a *view) sessionMotionScopeFor(cp *pane.ChatPane) string {
 	if sid := a.paneSessionID(cp); sid != "" {
 		return sid
 	}
 	return "blank:" + a.app.Prefs.SelectedProjectID()
 }
 
-func paneScopedKey(cp *state.ChatPane, name string) string {
+func paneScopedKey(cp *pane.ChatPane, name string) string {
 	if cp != nil {
 		return cp.ScopedKey(name)
 	}
@@ -193,7 +194,7 @@ type triggerEffortSnap struct {
 }
 
 // buildModelTriggerFor 为指定 ChatPane 画模型与推理强度单入口合体触发按钮，并隔离按钮 Key 与锚点元素引用。
-func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
+func (a *view) buildModelTriggerFor(compact bool, cp *pane.ChatPane) {
 	c := ui.Current()
 	pal := theme.Reader()
 	palRed := theme.ReducedOf(pal)
@@ -466,7 +467,7 @@ type readOnlyBadgeSnap struct {
 }
 
 // buildReadOnlyModelBadgeFor 渲染子智能体插话输入框右下角的只读模型徽章（含同款内联 4 格推理强度柱）。
-func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
+func (a *view) buildReadOnlyModelBadgeFor(cp *pane.ChatPane, tip string) {
 	c := ui.Current()
 	pal := theme.Reader()
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }

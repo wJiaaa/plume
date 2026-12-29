@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -46,13 +47,20 @@ func cachedHubSnapshot(th *Host) *extensionsHubSnapshot {
 	return &extensionsHubSnapshot{}
 }
 
+var extHubCacheGen atomic.Uint64
+
+// ExtensionsHubCacheGen 返回扩展中心快照缓存当前单调递增世代号（无锁只读查询）。
+func ExtensionsHubCacheGen() uint64 {
+	return extHubCacheGen.Load()
+}
+
 // InvalidateExtensionsHubCache 递增扩展中心快照缓存世代号以立即失效缓存，下次渲染重新加载技能与 MCP 状态。
 func InvalidateExtensionsHubCache(s *state.App) {
 	if s == nil {
 		return
 	}
-	// 因为全仓各处失效调用方仅持有 *state.App，所以通过递增 ExtHubCacheGen 驱动 turnhost.Host.extHubCache 失效。
-	s.AgentRuntime.ExtHubCacheGen++
+	// 因为失效触发点分布于壳层、插件动作与市场异步回调，所以经包级原子世代号驱动 turnhost.Host.extHubCache 失效（零互斥锁）。
+	extHubCacheGen.Add(1)
 	marketops.ClearIconNegativeCache(s, true, func() { syncExtensionsHub(s) })
 }
 
@@ -62,7 +70,7 @@ func loadExtensionsHubSnapshot(s *state.App, th *Host, cwd string) *extensionsHu
 	}
 	cleanCWD := strings.TrimSpace(cwd)
 	now := time.Now()
-	wantGen := s.AgentRuntime.ExtHubCacheGen
+	wantGen := ExtensionsHubCacheGen()
 	if th != nil && th.extHubCache != nil {
 		cache := th.extHubCache
 		if cache.valid && cache.cacheGen == wantGen && cache.cwd == cleanCWD && now.Sub(cache.fetchedAt) < extensionsHubCacheTTL {

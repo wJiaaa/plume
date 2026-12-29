@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/nativeui"
@@ -49,7 +50,7 @@ func TestFollowupVisibilityAndCopyFormatting(t *testing.T) {
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "top-1"
 
-	replyMsg := &state.ChatMessage{Id: 10, Seq: 3, Mine: false, Text: replyText, Done: true}
+	replyMsg := &statetranscript.ChatMessage{Id: 10, Seq: 3, Mine: false, Text: replyText, Done: true}
 	if !v.shouldHideFollowupFor(sessView, cp, replyMsg) {
 		t.Fatalf("顶层助手完成回复在插件启用时应隐藏 :followup")
 	}
@@ -69,7 +70,7 @@ func TestFollowupVisibilityAndCopyFormatting(t *testing.T) {
 	}
 
 	// 用户气泡复制时自动剥离 <interface-values>。
-	userMsg := &state.ChatMessage{
+	userMsg := &statetranscript.ChatMessage{
 		Id:   11,
 		Mine: true,
 		Text: "开始部署\n\n<interface-values>\n{\"env\":\"prod\"}\n</interface-values>",
@@ -79,11 +80,11 @@ func TestFollowupVisibilityAndCopyFormatting(t *testing.T) {
 	}
 
 	// 含工具调用时不隐藏 :followup。
-	toolMsg := &state.ChatMessage{
+	toolMsg := &statetranscript.ChatMessage{
 		Id:        12,
 		Mine:      false,
 		Text:      "调用工具\n:followup[继续]",
-		ToolCalls: []*state.ToolCallEntry{{Id: "t1", Name: "bash", Done: true}},
+		ToolCalls: []*statetranscript.ToolCallEntry{{Id: "t1", Name: "bash", Done: true}},
 		Done:      true,
 	}
 	if v.shouldHideFollowupFor(sessView, cp, toolMsg) {
@@ -122,12 +123,12 @@ func TestNativeUICopyWithToolCallsSparseIndexAndChildPaneFollowup(t *testing.T) 
 			},
 		},
 	}
-	m := &state.ChatMessage{
+	m := &statetranscript.ChatMessage{
 		Id:        20,
 		Seq:       5,
 		Mine:      false,
 		Done:      true,
-		ToolCalls: []*state.ToolCallEntry{{Id: "tc-1", Name: "bash", Done: true}},
+		ToolCalls: []*statetranscript.ToolCallEntry{{Id: "tc-1", Name: "bash", Done: true}},
 		Text:      "说明\n```ui\n<Card title=\"工具卡\"><Text text=\"完成\" /></Card>\n```\n:followup[保持原样]",
 	}
 	app := &state.App{
@@ -156,7 +157,7 @@ func TestNativeUICopyWithToolCallsSparseIndexAndChildPaneFollowup(t *testing.T) 
 	// 3. SessionTranscriptItemsCachedForApp 显式透传 isChild=true 时，即使草稿子会话不在 Sessions 列表也保留 :followup。
 	childDraftView := &state.SessionView{
 		Id: "",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 30, Mine: false, Done: true, Text: "子窗回复\n" + strings.Repeat("正文行\n\n", 40) + ":followup[子窗不剥离]"},
 		},
 	}
@@ -191,7 +192,7 @@ func TestFollowupSuppressedWhenChoicesBlockPresent(t *testing.T) {
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "top-mutex"
 
-	msg := &state.ChatMessage{Id: 40, Seq: 6, Mine: false, Text: combined, Done: true}
+	msg := &statetranscript.ChatMessage{Id: 40, Seq: 6, Mine: false, Text: combined, Done: true}
 	transformed := v.transformReplyText(sv, cp, msg, msg.Text, false, v.shouldHideFollowupFor(sv, cp, msg))
 	if strings.Contains(transformed, ":followup[") {
 		t.Fatalf("含 ```choices 卡片的回复展示时必须剥离尾部 :followup 行，got=%q", transformed)
@@ -230,7 +231,7 @@ func TestFormatMessageForCopyUsesSourceLineState(t *testing.T) {
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "top-copy"
 
-	msg := &state.ChatMessage{Id: 50, Seq: 7, Mine: false, Text: md, Done: true}
+	msg := &statetranscript.ChatMessage{Id: 50, Seq: 7, Mine: false, Text: md, Done: true}
 	copied := v.formatMessageForCopy(sv, cp, msg)
 	if !strings.Contains(copied, "比例: 82") {
 		t.Fatalf("formatMessageForCopy did not align SourceLine state key: %q", copied)

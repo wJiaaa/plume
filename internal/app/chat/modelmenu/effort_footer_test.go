@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -21,7 +22,7 @@ import (
 
 func TestModelMenuEffortFooterVisibilityAndDirectStopSelection(t *testing.T) {
 	a := &state.App{
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{
 				Id:               "deepseek/deepseek-v3",
 				ProviderID:       "deepseek",
@@ -137,7 +138,7 @@ func TestModelMenuRailedMinimalEffortFooter(t *testing.T) {
 		{ID: llm.ThinkingMax},
 	}
 	a := &state.App{
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "company/gpt-6.2", ProviderID: "company", Provider: "公司", ModelID: "gpt-6.2-sol", Name: "gpt-6.2-sol", SupportsThinking: true, ThinkingOptions: fiveOpts},
 			{Id: "company/gpt-6.3", ProviderID: "company", Provider: "公司", ModelID: "gpt-6.3-astra", Name: "gpt-6.3-astra", SupportsThinking: true, ThinkingOptions: fiveOpts},
 			{Id: "magpie/claude-opus", ProviderID: "magpie", Provider: "Magpie", ModelID: "claude-opus-4-7", Name: "Claude Opus 4.7", SupportsThinking: true, ThinkingOptions: fiveOpts},
@@ -247,7 +248,7 @@ func TestModelMenuEffortFooterPersistentSevenStops(t *testing.T) {
 		{ID: llm.ThinkingPersistent},
 	}
 	a := &state.App{
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "codex/gpt-6.3-astra", ProviderID: "codex", Provider: "Codex CLI", ModelID: "gpt-6.3-astra", Name: "GPT-6.3-Astra", SupportsThinking: true, ThinkingOptions: sevenOpts},
 			{Id: "anthropic/claude-sonnet-5.5", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-sonnet-5.5", Name: "Claude Sonnet 5.5", SupportsThinking: true, ThinkingOptions: sevenOpts},
 			{Id: "anthropic/claude-opus-5", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-opus-5", Name: "Claude Opus 5", SupportsThinking: true, ThinkingOptions: sevenOpts},
@@ -312,7 +313,7 @@ func TestModelMenuEffortNextTurnHintLifecycleAndSplitIsolation(t *testing.T) {
 		{ID: llm.ThinkingMax},
 	}
 	a := &state.App{
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{
 				Id:               "anthropic/claude-opus-4-7",
 				ProviderID:       "anthropic",
@@ -458,7 +459,7 @@ func TestModelMenuEffortHintVisualShots(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &state.App{
-				Models: []state.ComposerModel{
+				Models: []pane.ComposerModel{
 					{Id: "openai/gpt-5.4", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.4", Name: "GPT-5.4", ContextTokens: 400_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
 					{Id: "anthropic/claude-opus-4-7", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-opus-4-7", Name: "Claude Opus 4.7", ContextTokens: 200_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
 					{Id: "anthropic/claude-sonnet-4-6", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", ContextTokens: 200_000, SupportsThinking: true, ThinkingOptions: fiveOpts},

@@ -10,37 +10,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/storage/actor"
 	storageprefs "plume/internal/infra/storage/prefs"
-)
-
-// WorkspaceScope / PersonalizationPrefs / RailNav* 转发自底层契约包，便于垂直业务域统一经 state 引用。
-type WorkspaceScope = workspace.Scope
-type PersonalizationPrefs = prefs.PersonalizationPrefs
-type RailNavSlot = stateplugins.RailNavSlot
-type RailNavPlacement = stateplugins.RailNavPlacement
-
-const (
-	RailNavSlotTopBar       = stateplugins.RailNavSlotTopBar
-	RailNavSlotShortcutList = stateplugins.RailNavSlotShortcutList
-
-	RailNavPlacementAny          = stateplugins.RailNavPlacementAny
-	RailNavPlacementTopBar       = stateplugins.RailNavPlacementTopBar
-	RailNavPlacementShortcutList = stateplugins.RailNavPlacementShortcutList
-)
-
-var (
-	NormalizedRailNavPlacement  = stateplugins.NormalizedRailNavPlacement
-	EffectiveRailNavDefaultSlot = stateplugins.EffectiveRailNavDefaultSlot
 )
 
 // RuntimeConfig 是主线程单向发布给后台协程的只读配置快照，作为两域之间唯一的运行期热读配置通道。
@@ -545,4 +522,66 @@ func (r *Runtime) Close(waitTimeout time.Duration, onBeforeWait func(), onAfterW
 			r.Data.Close()
 		}
 	})
+}
+
+// ExpectAsyncDispatch 委托至 UI 派发子句柄，声明生产异步 UI 生命周期。
+func (r *Runtime) ExpectAsyncDispatch() {
+	if u := r.ensureUI(); u != nil {
+		u.ExpectAsyncDispatch()
+	}
+}
+
+// BindDispatch 委托至 UI 派发子句柄绑定（或解绑）主线程调度函数并 FIFO 回放启动期缓冲回调。
+func (r *Runtime) BindDispatch(fn func(fn func())) {
+	if u := r.ensureUI(); u != nil {
+		u.BindDispatch(fn)
+	}
+}
+
+// HasDispatch 委托至 UI 派发子句柄报告当前是否已绑定活跃调度器且未关停。
+func (r *Runtime) HasDispatch() bool {
+	return r != nil && r.UI != nil && r.UI.HasDispatch()
+}
+
+// DispatchFn 在已绑定主线程调度器时返回 r.Dispatch，未绑定时返回 nil 供无头测试走同步内联路径。
+func (r *Runtime) DispatchFn() func(func()) {
+	if !r.HasDispatch() {
+		return nil
+	}
+	return r.Dispatch
+}
+
+// Dispatch 委托至 UI 派发子句柄将回调投递至 UI 主线程。
+func (r *Runtime) Dispatch(fn func()) {
+	if u := r.ensureUI(); u != nil {
+		u.Dispatch(fn)
+	}
+}
+
+// PostUI 委托至 UI 派发子句柄安全投递回调；r 为 nil 时同步内联执行以兼容轻量无头单测。
+func (r *Runtime) PostUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if r == nil {
+		fn()
+		return
+	}
+	r.ensureUI().PostUI(fn)
+}
+
+// CallUI 委托至 UI 派发子句柄在主线程同步执行 fn，同时实时遵循 r.LifeCtx 取消状态。
+func (r *Runtime) CallUI(ctx context.Context, fn func()) bool {
+	if r == nil {
+		return callUIInline(ctx, nil, fn)
+	}
+	return r.ensureUI().callUIWithLife(ctx, r.LifeCtx, fn)
+}
+
+// Closed 返回在 Runtime.Close 开始关停时关闭的信号通道；零值 Runtime 返回 nil。
+func (r *Runtime) Closed() <-chan struct{} {
+	if r == nil || r.UI == nil {
+		return nil
+	}
+	return r.UI.Closed()
 }

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/agent/delivery/subagent"
 )
@@ -44,7 +44,7 @@ func AuthorizedRoots(projects []ProjectOption, activeCWD string) []string {
 func BuildCatalog(
 	activeCWD string,
 	projects []ProjectOption,
-	models []modelpicker.Option,
+	models []kit.ModelPickerOption,
 	defaultModel, defaultThinking string,
 	rawTools []ToolOption,
 ) Catalog {

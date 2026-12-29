@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -63,7 +64,7 @@ func assertModelMenuReactiveClean(t *testing.T, tt *ui.Tester) {
 }
 
 func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
-	models := make([]state.ComposerModel, 0, 10)
+	models := make([]pane.ComposerModel, 0, 10)
 	for i := range 10 {
 		prov := "OpenAI"
 		provID := "openai"
@@ -71,7 +72,7 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 			prov = "Anthropic"
 			provID = "anthropic"
 		}
-		models = append(models, state.ComposerModel{
+		models = append(models, pane.ComposerModel{
 			Id:            fmt.Sprintf("%s/model-%02d", provID, i),
 			ProviderID:    provID,
 			Provider:      prov,
@@ -210,13 +211,13 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 }
 
 func TestModelMenuTriggerReclickTogglesClosedAndSplitPanes(t *testing.T) {
-	models := make([]state.ComposerModel, 0, 10)
+	models := make([]pane.ComposerModel, 0, 10)
 	for i := range 10 {
 		prov, provID := "OpenAI", "openai"
 		if i >= 5 {
 			prov, provID = "Anthropic", "anthropic"
 		}
-		models = append(models, state.ComposerModel{
+		models = append(models, pane.ComposerModel{
 			Id:            fmt.Sprintf("%s/model-%02d", provID, i),
 			ProviderID:    provID,
 			Provider:      prov,

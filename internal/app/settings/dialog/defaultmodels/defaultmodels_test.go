@@ -9,20 +9,21 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func sampleChatOptions() []modelpicker.Option {
-	return []modelpicker.Option{
+func sampleChatOptions() []kit.ModelPickerOption {
+	return []kit.ModelPickerOption{
 		{ID: "anthropic/claude-haiku-4-5", ModelID: "claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic", Window: "200K"},
 		{ID: "openai/gpt-5-mini", ModelID: "gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI", Window: "400K"},
 	}
 }
 
-func sampleImageOptions() []modelpicker.Option {
-	return []modelpicker.Option{
+func sampleImageOptions() []kit.ModelPickerOption {
+	return []kit.ModelPickerOption{
 		{ID: "openai/gpt-image-1", ModelID: "gpt-image-1", Name: "GPT Image 1", Provider: "OpenAI"},
 		{ID: "google/imagen-4", ModelID: "imagen-4", Name: "Imagen 4", Provider: "Google"},
 	}
@@ -324,11 +325,11 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 	selectedChatSig := ui.NewSignal("anthropic/claude-haiku-4-5")
 
 	host := Host{
-		ChatModels: func() []modelpicker.Option {
+		ChatModels: func() []kit.ModelPickerOption {
 			_ = rev.Get()
 			return chatOpts
 		},
-		ImageModels: func() []modelpicker.Option {
+		ImageModels: func() []kit.ModelPickerOption {
 			_ = rev.Get()
 			return imgOpts
 		},
@@ -371,7 +372,7 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 	}
 
 	// 2. 运行期新增模型并触发信号刷新（不重挂载页面），下拉列表应即时出现新模型。
-	chatOpts = append(chatOpts, modelpicker.Option{
+	chatOpts = append(chatOpts, kit.ModelPickerOption{
 		ID: "deepseek/deepseek-v4", ModelID: "deepseek-v4", Name: "DeepSeek V4", Provider: "DeepSeek", Window: "128K",
 	})
 	rev.Set(rev.Peek() + 1)

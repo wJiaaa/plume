@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
@@ -43,12 +44,12 @@ func computeTurnAnchorTargetSpace(viewH, bottomInset float32) float32 {
 	return layout.ComputeTurnAnchorTargetSpace(viewH, bottomInset)
 }
 
-func findTurnAnchorRowIndex(items []state.TranscriptItem, msgID int) int {
+func findTurnAnchorRowIndex(items []statetranscript.TranscriptItem, msgID int) int {
 	if msgID <= 0 {
 		return -1
 	}
 	for i := len(items) - 1; i >= 0; i-- {
-		if items[i].Kind == state.ItemUser && items[i].Msg != nil && items[i].Msg.Id == msgID {
+		if items[i].Kind == statetranscript.ItemUser && items[i].Msg != nil && items[i].Msg.Id == msgID {
 			return i
 		}
 	}
@@ -60,9 +61,9 @@ func findTurnAnchorRowIndex(items []state.TranscriptItem, msgID int) int {
 // - 内容超过 targetSpace 后外层高度自动随内容增长并由原生 FollowEnd 无缝跟底，流式结束即拆回普通行；
 // - 用户手动上滚后冻结并随滚离平滑收窄最小高，避免回底残余空白。
 func reconcileTurnAnchorSnap(
-	vp *state.TranscriptViewport,
+	vp *statetranscript.TranscriptViewport,
 	scrollSt *ui.ScrollState,
-	items []state.TranscriptItem,
+	items []statetranscript.TranscriptItem,
 	hasLater, holding bool,
 	in turnAnchorInputs,
 ) turnAnchorSnapResult {
@@ -134,8 +135,8 @@ func reconcileTurnAnchorSnap(
 
 func startTurnAnchorGlide(
 	c *ui.Context,
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	scrollSt *ui.ScrollState,
 	now time.Time,
 	tracker *turnAnchorTracker,
@@ -166,8 +167,8 @@ func startTurnAnchorGlide(
 
 func snapTurnAnchorToEnd(
 	c *ui.Context,
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	scrollSt *ui.ScrollState,
 	itemCount int,
 	startGen uint64,
@@ -197,8 +198,8 @@ func snapTurnAnchorToEnd(
 
 func (a *view) applyTurnAnchorSnapEffects(
 	c *ui.Context,
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	scrollSt *ui.ScrollState,
 	sn transcriptSnap,
 	followReleasedSig *ui.Signal[bool],
@@ -253,8 +254,8 @@ func (a *view) applyTurnAnchorSnapEffects(
 }
 
 func syncTurnAnchorGlide(
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	scrollSt *ui.ScrollState,
 	sn transcriptSnap,
 	now time.Time,
@@ -300,7 +301,7 @@ func syncTurnAnchorGlide(
 	return false
 }
 
-func freezeTurnAnchorOnUserScroll(vp *state.TranscriptViewport) bool {
+func freezeTurnAnchorOnUserScroll(vp *statetranscript.TranscriptViewport) bool {
 	if vp == nil {
 		return false
 	}
@@ -318,13 +319,13 @@ func freezeTurnAnchorOnUserScroll(vp *state.TranscriptViewport) bool {
 // 并仅在用户冻结上滚或内容已超目标净高时通知快照回收最小高，稳态与流式未满屏期间零额外刷新。
 func buildAnchoredTurnRow(
 	c *ui.Context,
-	vp *state.TranscriptViewport,
+	vp *statetranscript.TranscriptViewport,
 	snapMemo *ui.Memo[transcriptSnap],
 	anchoredMsgID *int,
 	anchoredRowH, anchoredContentH *float32,
 	bumpWindow func(),
 	trackInner func(ui.Element),
-	renderContentRow func(state.TranscriptItem),
+	renderContentRow func(statetranscript.TranscriptItem),
 ) {
 	boundID := vp.TurnAnchor.MsgID
 	*anchoredMsgID, *anchoredRowH, *anchoredContentH = boundID, 0, 0
@@ -335,7 +336,7 @@ func buildAnchoredTurnRow(
 	})
 	// 仅在快照仍属于本回合 boundID 时透出子项，防止发送下一条消息切换锚定瞬间，
 	// 即将被卸载的旧 ItemAnchoredTurn 容器抢先幽灵挂载新气泡并消耗入场动效标记。
-	boundItemsMemo := ui.NewMemoFunc(func() []state.TranscriptItem {
+	boundItemsMemo := ui.NewMemoFunc(func() []statetranscript.TranscriptItem {
 		sn := snapMemo.Get()
 		if sn.turnAnchorMsgID != boundID {
 			return nil
@@ -372,7 +373,7 @@ func buildAnchoredTurnRow(
 			}
 		})
 		inner.Children(func() {
-			ui.For(boundItemsMemo.Get, func(sub state.TranscriptItem) string { return sub.Key }, renderContentRow)
+			ui.For(boundItemsMemo.Get, func(sub statetranscript.TranscriptItem) string { return sub.Key }, renderContentRow)
 		})
 	})
 }
@@ -401,16 +402,16 @@ func (a *view) scanChatFindMatches(view *state.SessionView, cp *pane.ChatPane, q
 		StripFollowup:  stripFollowup,
 		ReplyTransform: replyTransform,
 		IsRegularUser:  isRegularUserMsg,
-		IsHiddenDelivery: func(m *state.ChatMessage) bool {
+		IsHiddenDelivery: func(m *statetranscript.ChatMessage) bool {
 			if cards.IsBackgroundCommandDelivery(m) {
 				return true
 			}
 			return (m.Delivery != nil || cards.IsSpawnedReportDelivery(m)) && !isRelayUserBubble(m)
 		},
-		IsSuppressedReply: func(m *state.ChatMessage) bool {
+		IsSuppressedReply: func(m *statetranscript.ChatMessage) bool {
 			return isChildSuppressedReply(view, cp, m)
 		},
-		UserSpokenText: func(m *state.ChatMessage) string {
+		UserSpokenText: func(m *statetranscript.ChatMessage) string {
 			disp := m.DisplayText
 			if cp != nil && cp.Child.UserText != nil {
 				disp = paneUserText(cp, m)
@@ -422,7 +423,7 @@ func (a *view) scanChatFindMatches(view *state.SessionView, cp *pane.ChatPane, q
 
 func (a *view) jumpToChatFindMatch(
 	view *state.SessionView,
-	vp *state.TranscriptViewport,
+	vp *statetranscript.TranscriptViewport,
 	match pane.ChatFindMatch,
 	sn transcriptSnap,
 	bumpWindow func(),
@@ -477,7 +478,7 @@ func findTranscriptRowIndex(sn transcriptSnap, match pane.ChatFindMatch) int {
 		}
 	}
 	for idx, it := range sn.listItems {
-		if it.Msg != nil && it.Msg.Id == match.MsgID && ((match.IsUser && it.Kind == state.ItemUser) || (!match.IsUser && it.Kind == state.ItemReply)) {
+		if it.Msg != nil && it.Msg.Id == match.MsgID && ((match.IsUser && it.Kind == statetranscript.ItemUser) || (!match.IsUser && it.Kind == statetranscript.ItemReply)) {
 			return idx
 		}
 	}
@@ -487,7 +488,7 @@ func findTranscriptRowIndex(sn transcriptSnap, match pane.ChatFindMatch) int {
 func (a *view) buildChatFindOverlayFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	vp *state.TranscriptViewport,
+	vp *statetranscript.TranscriptViewport,
 	readSnap func() transcriptSnap,
 	readDockW func() float32,
 	readListW func() float32,
@@ -509,7 +510,7 @@ func (a *view) buildChatFindOverlayFor(
 func (a *view) buildChatFindBarMounted(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	vp *state.TranscriptViewport,
+	vp *statetranscript.TranscriptViewport,
 	find *pane.ChatFindState,
 	readSnap func() transcriptSnap,
 	readDockW func() float32,

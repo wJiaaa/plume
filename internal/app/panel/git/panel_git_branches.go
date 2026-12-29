@@ -15,8 +15,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	llmops "plume/internal/core/llm/ops"
 	"plume/internal/core/workspace/gitutil"
@@ -472,7 +472,7 @@ func generateCommitMessageThreeTier(
 	ctx context.Context,
 	ag *agent.Kernel,
 	plan commitGenPlan,
-	runOneshot func(ctx context.Context, model state.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error),
+	runOneshot func(ctx context.Context, model pane.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error),
 	sessionID, root, patch, source, locale string,
 ) (string, error) {
 	switch plan.tier {
@@ -507,8 +507,8 @@ func generateCommitMessageThreeTier(
 	}
 }
 
-func (a *view) directCommitModelCandidates() []state.ComposerModel {
-	out := make([]state.ComposerModel, 0, len(a.app.Models)+3)
+func (a *view) directCommitModelCandidates() []pane.ComposerModel {
+	out := make([]pane.ComposerModel, 0, len(a.app.Models)+3)
 	addByID := func(want string) {
 		if w := strings.TrimSpace(want); w != "" {
 			for _, m := range a.app.Models {

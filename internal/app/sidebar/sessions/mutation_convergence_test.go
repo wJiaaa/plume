@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 )
 
@@ -93,7 +95,7 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 	}
 
 	// 3. 重命名提交：等待落盘期间仅置 Saving=true 并推进 MenusRev，不提前刷 SessionsRev。
-	renameSt := &state.SessionRenameState{SessionID: created.ID, WindowID: state.MainWindowID, Draft: "用户手改标题"}
+	renameSt := &statenav.SessionRenameState{SessionID: created.ID, WindowID: state.MainWindowID, Draft: "用户手改标题"}
 	a.SessionList.Rename = renameSt
 	sbBefore = sb.PeekSessions()
 	menusBefore := sb.MenusRev.Peek()
@@ -223,7 +225,7 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 			t.Fatalf("DBWriter 拒收归档时应回滚且不切走活跃会话或广播归档：archived=%v cur=%q events=%d", cur.Archived, a.CurrentID, archiveEvents)
 		}
 
-		renameSt := &state.SessionRenameState{SessionID: created.ID, WindowID: state.MainWindowID, Draft: "拒收标题"}
+		renameSt := &statenav.SessionRenameState{SessionID: created.ID, WindowID: state.MainWindowID, Draft: "拒收标题"}
 		a.SessionList.Rename = renameSt
 		v.submitSessionRenameFor(a.MainWindow())
 		if renameSt.Saving || renameSt.ErrText == "" {
@@ -308,7 +310,7 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 			t.Fatal("归档写库失败必须回滚标记并保留会话运行态")
 		}
 
-		renameSt := &state.SessionRenameState{SessionID: created.ID, WindowID: state.MainWindowID, Draft: "失败标题"}
+		renameSt := &statenav.SessionRenameState{SessionID: created.ID, WindowID: state.MainWindowID, Draft: "失败标题"}
 		a.SessionList.Rename = renameSt
 		v.submitSessionRenameFor(a.MainWindow())
 		drainSessionDispatch(t, dispatchCh, 1)
@@ -379,7 +381,7 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 		a.PatchSessionSummary(sSteward.ID, func(cur *session.Summary) { cur.Steward = "com.example.new" })
 
 		// 3. 发起重命名后删除该会话（clearMutationGens 清空 renameGen）：迟到回包不得重建摘要或卡住弹窗。
-		renameSt := &state.SessionRenameState{SessionID: sDel.ID, WindowID: state.MainWindowID, Draft: "已删会话新名"}
+		renameSt := &statenav.SessionRenameState{SessionID: sDel.ID, WindowID: state.MainWindowID, Draft: "已删会话新名"}
 		a.SessionList.Rename = renameSt
 		v.submitSessionRenameFor(a.MainWindow())
 		v.removeDeletedSessions([]string{sDel.ID}, map[string]bool{sDel.ID: true})
@@ -618,7 +620,7 @@ func TestArchiveInSplitCommitsSingleStageNav(t *testing.T) {
 	runCase := func(t *testing.T, archiveFocused bool) {
 		t.Helper()
 		a := &state.App{
-			Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 			Sessions: []session.Summary{
 				{ID: "s-left", Title: "左会话"},
 				{ID: "s-right", Title: "右会话"},
@@ -632,10 +634,10 @@ func TestArchiveInSplitCommitsSingleStageNav(t *testing.T) {
 		a.SyncSplitPanesFromController(res.NextCurrentID)
 		a.SyncStageNav()
 
-		var snaps []state.StageNavSnapshot
+		var snaps []statenav.StageNavSnapshot
 		tt := ui.NewTester(func() {
 			first := true
-			ui.Watch(a.WatchStageNav, func(cur, _ state.StageNavSnapshot) {
+			ui.Watch(a.WatchStageNav, func(cur, _ statenav.StageNavSnapshot) {
 				if first {
 					first = false
 					return

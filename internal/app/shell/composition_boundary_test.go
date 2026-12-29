@@ -23,7 +23,8 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/pluginops/capabilities"
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/session"
@@ -1202,7 +1203,7 @@ func newBoundaryCompositionApp(t *testing.T) (*app, *session.Store, *pluginrunti
 	t.Cleanup(func() { _ = store.Close() })
 
 	disp := newBoundaryDispatcher()
-	a := newApp(dataDir, store, state.DefaultPreferences(), disp.dispatch)
+	a := newApp(dataDir, store, prefs.DefaultPreferences(), disp.dispatch)
 	a.RT.Ext.MarketManager = nil
 	t.Cleanup(func() {
 		disp.drain()
@@ -1352,7 +1353,7 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	}
 	// 注入可立即触发的 ready 批次验证：旧代捕获的 gen0Wake/gen0Loaded 是 no-op，
 	// 而活跃代 OnSessionLoaded 仅在 hub.ReadyCount(sid) > 0 时尝试唤醒。
-	a.Models = []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
+	a.Models = []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
 	sWake, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "r7-wake-target"})
 	if err != nil {
 		t.Fatalf("create sWake: %v", err)
@@ -1585,7 +1586,7 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		})
 		a.RT.Collab.Coordinator = coord
 		a.RT.Collab.Waiters = coord
-		a.Models = []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
+		a.Models = []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
 		sRoll, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "r7-lifo-rollback"})
 		if err != nil {
 			t.Fatalf("create sRoll: %v", err)

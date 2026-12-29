@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -34,7 +35,7 @@ func newSessionsTestEnv(t *testing.T) (*session.Store, *state.App, *state.Runtim
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		},
 	}

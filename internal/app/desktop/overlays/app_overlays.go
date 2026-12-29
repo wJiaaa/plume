@@ -8,6 +8,7 @@ import (
 
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/ui/molecules/overlay"
 )
 
@@ -47,6 +48,11 @@ func (a *view) showByCond(fn func(), cond func() bool) {
 		return
 	}
 	ui.Show(cond, fn)
+}
+
+func (a *view) watchStorageOrArchiveConfirmOpen(win *state.WindowScope) bool {
+	return win.Confirms.WatchStorageConfirmOpen() ||
+		(win == a.app.MainWindow() && a.host.WatchArchivedClearConfirm != nil && a.host.WatchArchivedClearConfirm())
 }
 
 func (a *view) buildGlobalOverlays(drawerTop float32) {
@@ -239,9 +245,10 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	a.showByCond(func() { a.buildRetryConfirmDialog(win) }, func() bool {
 		return a.app.RetryConfirmationInWindow(win.Confirms.WatchRetry(), "")
 	})
-	a.showByCond(a.buildArchivedClearDialog, a.app.Settings.WatchArchivedClearConfirm)
 	if b.BuildStorageAndArchiveConfirmDialogs != nil {
-		a.showByCond(func() { b.BuildStorageAndArchiveConfirmDialogs(win) }, win.Confirms.WatchStorageConfirmOpen)
+		a.showByCond(func() { b.BuildStorageAndArchiveConfirmDialogs(win) }, func() bool {
+			return a.watchStorageOrArchiveConfirmOpen(win)
+		})
 	}
 	if b.BuildTerminalCloseConfirmDialog != nil {
 		a.showByCond(func() { b.BuildTerminalCloseConfirmDialog(win) }, func() bool {
@@ -267,10 +274,10 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 			return win.Confirms.WatchModelSwitch() != nil
 		})
 	}
-	a.buildImageLightboxFor(win, func(lb *state.ImageLightboxState) bool {
+	a.buildImageLightboxFor(win, func(lb *stateoverlay.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && !a.app.IsPopoutPaneID(lb.PaneID)
 	})
-	a.buildVideoLightboxFor(win, func(vlb *state.VideoLightboxState) bool {
+	a.buildVideoLightboxFor(win, func(vlb *stateoverlay.VideoLightboxState) bool {
 		return vlb != nil && !a.app.IsPopoutPaneID(vlb.PaneID)
 	})
 	if host.Annotate != nil {
@@ -370,10 +377,10 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 			return a.app.SessionList.ConfirmDelete != nil && win.OwnsSharedConfirm(a.app.SessionList.ConfirmDelete.WindowID)
 		})
 	}
-	a.buildImageLightboxFor(win, func(lb *state.ImageLightboxState) bool {
+	a.buildImageLightboxFor(win, func(lb *stateoverlay.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && lb.PaneID == cp.ID
 	})
-	a.buildVideoLightboxFor(win, func(vlb *state.VideoLightboxState) bool {
+	a.buildVideoLightboxFor(win, func(vlb *stateoverlay.VideoLightboxState) bool {
 		return vlb != nil && vlb.PaneID == cp.ID
 	})
 }

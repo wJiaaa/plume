@@ -14,6 +14,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -37,11 +40,11 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	})
 	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "帮我规划任务", Done: true},
 			{
 				Id: 2, Seq: 1, Text: "已生成待办。", Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-todo", Name: "todo_write", Done: true, Details: todoDet},
 				},
 			},
@@ -62,7 +65,7 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	if h.tester.HasText("停在第 2 步") {
 		t.Fatalf("执行态计划卡不应再渲染已取消的底部状态栏，画面=%q", h.tester.Texts())
 	}
-	if _, ok := h.findPanelTab(state.PanelPlan); h.app.panelCtrl.IsPanelOpen() || ok {
+	if _, ok := h.findPanelTab(statewf.PanelPlan); h.app.panelCtrl.IsPanelOpen() || ok {
 		t.Fatal("初始挂载执行态待办卡绝不应自动打开右侧计划栏")
 	}
 
@@ -128,7 +131,7 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 		t.Fatalf("点击待办卡顶栏详情入口失败: %v", err)
 	}
 	h.settle()
-	if _, ok := h.findPanelTab(state.PanelPlan); !h.app.panelCtrl.IsPanelOpen() || !ok {
+	if _, ok := h.findPanelTab(statewf.PanelPlan); !h.app.panelCtrl.IsPanelOpen() || !ok {
 		t.Fatal("主动点击待办卡顶栏详情应打开右侧计划面板")
 	}
 }
@@ -147,7 +150,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	mgr := h.app.AgentRuntime.Workflow.FileChanges
-	toolCalls := make([]*state.ToolCallEntry, 0, 7)
+	toolCalls := make([]*statetranscript.ToolCallEntry, 0, 7)
 	for i := 1; i <= 7; i++ {
 		relPath := fmt.Sprintf("pkg/file%d.go", i)
 		absPath := filepath.Join(cwd, relPath)
@@ -168,14 +171,14 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 		}
 		ref := mgr.RecordAfterToolWrite(sess.ID, cwd, absPath, beforePtr, beforeStat, after, warn)
 		rel()
-		toolCalls = append(toolCalls, &state.ToolCallEntry{
+		toolCalls = append(toolCalls, &statetranscript.ToolCallEntry{
 			Id: fmt.Sprintf("call-%d", i), Name: "write", Done: true, Changes: ref,
 		})
 	}
 
 	view := &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "修改七个文件", Done: true},
 			{Id: 2, Seq: 1, Done: true, ToolCalls: toolCalls},
 			{Id: 3, Seq: 2, Text: "已修改 7 个文件。", Done: true},
@@ -395,7 +398,7 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 	view := &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "分析上下文", Done: true, CreatedAt: now},
 			{
 				Id: 2, Seq: 1, Mine: false, Text: "完成。", Done: true,
@@ -414,7 +417,7 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
-	h.app.Models = []state.ComposerModel{
+	h.app.Models = []pane.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
 	h.app.ModelIdx = 0
@@ -506,7 +509,7 @@ func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
 	view := &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "检查规则文件", Done: true, CreatedAt: now},
 			{
 				Id: 2, Seq: 1, Mine: false, Text: "完成。", Done: true,
@@ -527,7 +530,7 @@ func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
-	h.app.Models = []state.ComposerModel{
+	h.app.Models = []pane.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
 	h.app.ModelIdx = 0

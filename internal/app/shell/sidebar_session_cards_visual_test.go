@@ -14,6 +14,8 @@ import (
 	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
 	"plume/internal/app/sidebar/rail/sessioncards"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -39,18 +41,18 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	attachTestSessionView(&h.app.App, "sc-wait-1", &state.SessionView{
 		Id:      "sc-wait-1",
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: waitStart},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: waitStart},
 	})
 	attachTestSessionView(&h.app.App, "sc-run-1", &state.SessionView{Id: "sc-run-1", Cancel: func() {}})
 	attachTestSessionView(&h.app.App, "sc-done-1", &state.SessionView{
 		Id: "sc-done-1",
-		Messages: []*state.ChatMessage{{
+		Messages: []*statetranscript.ChatMessage{{
 			Done:         true,
 			RunStartedAt: doneStart,
 			FinishedAt:   doneEnd,
 		}},
 	})
-	h.app.SessionList.Activity["sc-done-1"] = state.ActivityDone
+	h.app.SessionList.Activity["sc-done-1"] = statenav.ActivityDone
 
 	// 驱动原生主线程 Tracker：待审批、运行中、后台已完成三态。
 	h.app.sessionCards.RecordTurnStarted("sc-wait-1", waitStart)
@@ -313,17 +315,17 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	attachTestSessionView(&h.app.App, sHotRun.ID, &state.SessionView{
 		Id:      sHotRun.ID,
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: hotRunStart},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: hotRunStart},
 	})
 	attachTestSessionView(&h.app.App, sHotWait.ID, &state.SessionView{
 		Id:      sHotWait.ID,
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: hotWaitStart},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: hotWaitStart},
 	})
 	vHotDisposed := attachTestSessionView(&h.app.App, sHotDisposed.ID, &state.SessionView{
 		Id:      sHotDisposed.ID,
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: hotRunStart},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: hotRunStart},
 	})
 	vHotDisposed.Disposed = true
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{

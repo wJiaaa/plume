@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"plume/internal/app/shell/turnhost/sessionops"
-	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/core/session"
 	"plume/internal/plugin/runtime/capext/media"
 )
@@ -47,7 +47,7 @@ func (h *Host) OpenAuthorizedMediaLightbox(sessionID, paneID, mediaRef string) b
 	if err != nil || objectID == "" {
 		return false
 	}
-	h.deps.App.OpenImageLightboxFor(paneID, []state.LightboxImage{{
+	h.deps.App.OpenImageLightboxFor(paneID, []stateoverlay.LightboxImage{{
 		Title:      objectID,
 		Path:       objectID,
 		FromBubble: true,

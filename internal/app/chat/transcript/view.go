@@ -15,6 +15,8 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
@@ -56,7 +58,7 @@ func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
 	})
 }
 
-func (a *view) resolveMessageModelUntracked(cp *pane.ChatPane, sv *state.SessionView, msgs ...*state.ChatMessage) (string, string) {
+func (a *view) resolveMessageModelUntracked(cp *pane.ChatPane, sv *state.SessionView, msgs ...*statetranscript.ChatMessage) (string, string) {
 	pair := ui.Untrack(func() [2]string {
 		id, name := a.app.ResolveMessageModel(cp, sv, msgs...)
 		return [2]string{id, name}
@@ -107,7 +109,7 @@ func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 	}
 	comp := cp.EnsureComposer()
 	comp.NextQuoteID++
-	comp.Quotes = append(comp.Quotes, state.DraftQuote{Id: fmt.Sprintf("%s-q-%d", cp.ID, comp.NextQuoteID), Text: text, From: from, PendingInsert: true})
+	comp.Quotes = append(comp.Quotes, pane.DraftQuote{Id: fmt.Sprintf("%s-q-%d", cp.ID, comp.NextQuoteID), Text: text, From: from, PendingInsert: true})
 	if comp.InputHandle.Valid() {
 		comp.InputHandle.Focus()
 	}
@@ -556,7 +558,7 @@ func (a *view) buildUserBubbleVideoTile(
 		title = filepath.Base(file.Path)
 	}
 	var tileEl ui.Element
-	metaMemo := ui.NewMemo(func() state.VideoThumbMeta {
+	metaMemo := ui.NewMemo(func() pane.VideoThumbMeta {
 		_ = a.app.Composer.VideoThumbs.EnsureVersion().Get()
 		m, _ := a.host.Markdown.VideoThumbState(file.Path, userBubbleVideoThumbMaxSide)
 		return m
@@ -579,7 +581,7 @@ func (a *view) buildUserBubbleVideoTile(
 				valid = origin.W > 4 && origin.H > 4
 			}
 			meta := ui.Untrack(metaMemo.Get)
-			a.app.OpenVideoLightboxFor(pid, state.VideoLightboxState{
+			a.app.OpenVideoLightboxFor(pid, stateoverlay.VideoLightboxState{
 				Path:          file.Path,
 				Title:         title,
 				OriginRect:    origin,

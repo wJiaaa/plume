@@ -10,7 +10,7 @@ import (
 
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
@@ -122,7 +122,7 @@ func TestShellAppearanceThemedBoxCardsStayIsolated(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.app.Prefs.SetReduceMotion("off")
-	h.app.OpenSettings(state.SecAppearance)
+	h.app.OpenSettings(statenav.SecAppearance)
 	h.notifyAll()
 	h.tester.SetDark(false)
 	h.settle()
@@ -175,7 +175,7 @@ func TestShellSidebarReduceMotionBidirectionalHotToggle(t *testing.T) {
 	h.settle()
 
 	// 1. ReduceMotion=on 下折叠「对话」分组：必须单帧瞬切无持续动画。
-	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.SectionKeyRecent)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, statenav.SectionKeyRecent)
 	h.tester.Frame()
 	if h.tester.Animating() {
 		t.Fatalf("ReduceMotion=on 折叠侧栏分组不应产生动画")
@@ -185,7 +185,7 @@ func TestShellSidebarReduceMotionBidirectionalHotToggle(t *testing.T) {
 	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Frame()
 
-	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.SectionKeyRecent)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, statenav.SectionKeyRecent)
 	h.tester.Frame()
 	if !h.tester.Animating() {
 		t.Fatalf("从 ReduceMotion=on 热切为 off 后，常驻侧栏分组展开应恢复动画，却仍被静态冻结")

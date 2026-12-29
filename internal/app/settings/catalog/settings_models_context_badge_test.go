@@ -8,8 +8,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setcatalog "plume/internal/app/settings/catalog"
+	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/transfer"
 	"plume/internal/infra/locales"
@@ -70,7 +72,7 @@ func TestImageModelRowReservesUnpaintedContextColumn(t *testing.T) {
 func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 	a := &state.App{
 		RT:    &state.Runtime{},
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{
 			{
 				ID:      "openai",
@@ -84,8 +86,11 @@ func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 			},
 		},
 	}
-	a.Settings.SettingsModels.OpenFetchModal("openai", []string{"gpt-4o", "gpt-5"})
-	a.Settings.SettingsModels.OpenImportModal(transfer.ProviderImportPreview{
+	provHost := &setproviders.Host{}
+	catHost := &setcatalog.Host{Providers: provHost}
+	st := provHost.ModelsState()
+	st.OpenFetchModal("openai", []string{"gpt-4o", "gpt-5"})
+	st.OpenImportModal(transfer.ProviderImportPreview{
 		Entries: []transfer.ProviderImportEntry{
 			{
 				Provider:   llm.ProviderConfig{ID: "anthropic", Name: "Anthropic", BaseURL: "https://api.anthropic.com"},
@@ -95,7 +100,7 @@ func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 			},
 		},
 	})
-	d := &state.ModelEditorModalState{
+	d := &setproviders.ModelEditorModalState{
 		ProviderID: "openai",
 		BaseURL:    "https://api.openai.com/v1",
 		ModelID:    "gpt-4o",
@@ -109,13 +114,13 @@ func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
 			ui.Dynamic(func() {
-				_ = a.Settings.SettingsModels.WatchPageRev()
-				setcatalog.BuildProviderModelsSection(a, &setcatalog.Host{}, a.Providers[0])
+				_ = st.WatchPageRev()
+				setcatalog.BuildProviderModelsSection(a, catHost, a.Providers[0])
 			})
-			setcatalog.BuildModelCatalogFill(a, &setcatalog.Host{}, d, func() string { return d.ModelID }, func() { filled = true })
+			setcatalog.BuildModelCatalogFill(a, catHost, d, func() string { return d.ModelID }, func() { filled = true })
 		})
-		setcatalog.BuildFetchModelsDialog(a, &setcatalog.Host{})
-		setcatalog.BuildProviderImportDialog(a, &setcatalog.Host{})
+		setcatalog.BuildFetchModelsDialog(a, catHost)
+		setcatalog.BuildProviderImportDialog(a, catHost)
 	}, 960, 900)
 	tester.Frame()
 
@@ -127,7 +132,7 @@ func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 		t.Fatalf("点击导入弹窗取消失败：%v", err)
 	}
 	tester.Frame()
-	if a.Settings.SettingsModels.ImportModal != nil {
+	if st.ImportModal != nil {
 		t.Fatal("取消后 ImportModal 应关闭")
 	}
 
@@ -139,14 +144,14 @@ func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 		t.Fatalf("切换拉取模型行勾选失败：%v", err)
 	}
 	tester.Frame()
-	if !a.Settings.SettingsModels.FetchModal.Unchecked["gpt-5"] {
+	if !st.FetchModal.Unchecked["gpt-5"] {
 		t.Fatal("点击 gpt-5 后应记录为 Unchecked")
 	}
 	if err := tester.Click(m.CommonCancel()); err != nil {
 		t.Fatalf("点击拉取模型弹窗取消失败：%v", err)
 	}
 	tester.Frame()
-	if a.Settings.SettingsModels.FetchModal != nil {
+	if st.FetchModal != nil {
 		t.Fatal("取消后 FetchModal 应关闭")
 	}
 

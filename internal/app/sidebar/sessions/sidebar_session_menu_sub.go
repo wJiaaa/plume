@@ -8,13 +8,14 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 )
 
-func (a *view) resolveSessionMenuAnchor(menu *state.SessionMenuState, win *state.WindowScope) (anchor, col ui.Element) {
+func (a *view) resolveSessionMenuAnchor(menu *statenav.SessionMenuState, win *state.WindowScope) (anchor, col ui.Element) {
 	if menu == nil || menu.FromPoint {
 		return ui.Element{}, ui.Element{}
 	}
@@ -32,7 +33,7 @@ func (a *view) resolveSessionMenuAnchor(menu *state.SessionMenuState, win *state
 		}
 		return anchor, col
 	}
-	if h := a.app.SessionMenuAnchorHandle; h.Valid() {
+	if h := a.host.ViewState().SessionMenuAnchorHandle(); h.Valid() {
 		return h, ui.Element{}
 	}
 	return ui.Element{}, ui.Element{}
@@ -42,9 +43,9 @@ func (a *view) resolveSessionMenuAnchor(menu *state.SessionMenuState, win *state
 func (a *view) buildProjectSortMenu() {
 	overlay.PopoverHost(func() bool {
 		_ = a.app.SidebarSignals().WatchMenus()
-		return a.app.SessionList.ProjectSortMenuOpen && a.app.SessionList.ProjectSortBtnHandle.Valid()
+		return a.app.SessionList.ProjectSortMenuOpen && a.host.ViewState().ProjectSortBtnHandle().Valid()
 	}, func() {
-		anchor := a.app.SessionList.ProjectSortBtnHandle
+		anchor := a.host.ViewState().ProjectSortBtnHandle()
 		if !anchor.Valid() {
 			return
 		}
@@ -71,7 +72,7 @@ func (a *view) buildProjectSortMenu() {
 					_ = a.app.SidebarSignals().WatchProjects()
 					allCollapsed := len(a.app.Projects) > 0
 					for _, proj := range a.app.Projects {
-						if !a.isSectionCollapsed(state.ProjectKeyPrefix + proj.ID) {
+						if !a.isSectionCollapsed(statenav.ProjectKeyPrefix + proj.ID) {
 							allCollapsed = false
 							break
 						}
@@ -137,7 +138,7 @@ func (a *view) buildProjectSortMenu() {
 }
 
 // buildSessionMenuGroupsPage 在同一菜单卡片内渲染「返回 / 逻辑分组列表 / 移出当前分组 / 新建分组…」页面。
-func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary session.Summary, m locales.Messages) {
+func (a *view) buildSessionMenuGroupsPage(menu *statenav.SessionMenuState, summary session.Summary, m locales.Messages) {
 	curGrp, _ := a.app.FindGroup(summary.GroupID)
 	closeMenu := func() {
 		a.app.CloseSessionMenu()
@@ -213,7 +214,7 @@ func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary 
 }
 
 // buildSessionMenuProjectsPage 在同一菜单卡片内渲染「返回 / 项目列表 / 从 X 中移除」页面（对齐旧版 SessionMenu mode="projects"）。
-func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summary session.Summary, m locales.Messages) {
+func (a *view) buildSessionMenuProjectsPage(menu *statenav.SessionMenuState, summary session.Summary, m locales.Messages) {
 	isRunning := a.hasRunningSessionOrSubsessions(summary.ID)
 	curProj, _ := a.app.FindProject(summary.ProjectID)
 	closeMenu := func() {
@@ -310,7 +311,7 @@ func (a *view) renderSidebarPluginMenuItems(keyPrefix string, items []stateplugi
 
 // buildSessionOpenInSubmenu 渲染「打开方式 ›」右侧悬停子菜单，并经 onHover 与 onCancelLeave 协同局部 160ms 离开宽限计时。
 func (a *view) buildSessionOpenInSubmenu(
-	menu *state.SessionMenuState,
+	menu *statenav.SessionMenuState,
 	summary session.Summary,
 	openInItems []stateplugins.SidebarMenuItem,
 	onHover func(bool),

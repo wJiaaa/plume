@@ -135,7 +135,7 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 		},
 	})
 
-	var launched []state.PanelTabKind
+	var launched []statewf.PanelTabKind
 	var closedTabs []int
 	var forceClosedTabs []int
 	var previewedPaths []string
@@ -153,7 +153,7 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 		RT:          rt,
 		PluginUIMgr: func() *pluginui.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
-		LaunchPanelKind: func(kind state.PanelTabKind) {
+		LaunchPanelKind: func(kind statewf.PanelTabKind) {
 			launched = append(launched, kind)
 		},
 		ClosePanelTab: func(tabID int) {
@@ -166,7 +166,7 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 			ref, ok := tabs[tabID]
 			return ref, ok
 		},
-		MainTabIDsByKind: func(kind state.PanelTabKind) []int {
+		MainTabIDsByKind: func(kind statewf.PanelTabKind) []int {
 			var ids []int
 			for id, ref := range tabs {
 				if ref.Kind == string(kind) {
@@ -678,7 +678,7 @@ func TestHostClosePanelErrorPaths(t *testing.T) {
 		{
 			name: "missing ClosePanelTab",
 			deps: func(d Deps) Deps {
-				d.MainTabIDsByKind = func(state.PanelTabKind) []int { return []int{1} }
+				d.MainTabIDsByKind = func(statewf.PanelTabKind) []int { return []int{1} }
 				return d
 			},
 			pluginID: "ext.owner",
@@ -687,7 +687,7 @@ func TestHostClosePanelErrorPaths(t *testing.T) {
 		{
 			name: "missing ForceClosePanelTab",
 			deps: func(d Deps) Deps {
-				d.MainTabIDsByKind = func(state.PanelTabKind) []int { return []int{1} }
+				d.MainTabIDsByKind = func(statewf.PanelTabKind) []int { return []int{1} }
 				return d
 			},
 			pluginID: "ext.owner",

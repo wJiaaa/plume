@@ -5,13 +5,15 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	statenav "plume/internal/app/state/interaction/navigation"
 )
 
 func TestDismissSidebarHoverCardPreservesRectAndLeavingSignal(t *testing.T) {
 	a := &App{}
 	hc := &a.SessionList.HoverCard
 	origRect := ui.Rect{X: 12, Y: 240, W: 220, H: 32}
-	hc.ShownKind = HoverCardSession
+	hc.ShownKind = statenav.HoverCardSession
 	hc.ShownID = "s1"
 	hc.ShownRect = origRect
 	hc.MeasuredH = 92
@@ -25,7 +27,7 @@ func TestDismissSidebarHoverCardPreservesRectAndLeavingSignal(t *testing.T) {
 
 	a.DismissSidebarHoverCard()
 
-	if hc.ShownKind != HoverCardNone || hc.ShownID != "" {
+	if hc.ShownKind != statenav.HoverCardNone || hc.ShownID != "" {
 		t.Fatalf("Dismiss 后应清空展示身份：kind=%v id=%q", hc.ShownKind, hc.ShownID)
 	}
 	if hc.ShownRect != origRect {
@@ -37,7 +39,7 @@ func TestDismissSidebarHoverCardPreservesRectAndLeavingSignal(t *testing.T) {
 	if !hc.LeavingSig.Peek() {
 		t.Fatal("已处于 Leaving=true 淡出态时 Dismiss 严禁反转 LeavingSig 为 false 导致幽灵复活")
 	}
-	if sb.HoverKind.Peek() != HoverCardNone || sb.HoverID.Peek() != "" {
+	if sb.HoverKind.Peek() != statenav.HoverCardNone || sb.HoverID.Peek() != "" {
 		t.Fatalf("Dismiss 后必须同步清空原生 HoverKind/HoverID 信号：kind=%v id=%q", sb.HoverKind.Peek(), sb.HoverID.Peek())
 	}
 	if sb.RailMeterRev.Peek() <= beforeMeter {

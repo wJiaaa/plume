@@ -30,13 +30,13 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 		{ID: testSidebarShortcutPullRequests, Title: "拉取请求"},
 	}
 	for _, availW := range []float32{220, 216, 200, 180} {
-		baseVis, baseOv := partitionTopNavItems(items, availW, state.SidebarTopNavMaxVisible, ui.Font{Size: 13, Weight: 500})
+		baseVis, baseOv := partitionTopNavItems(items, availW, stateprefs.SidebarTopNavMaxVisible, ui.Font{Size: 13, Weight: 500})
 		baseIDs := make([]string, len(baseVis))
 		for i, it := range baseVis {
 			baseIDs[i] = it.ID
 		}
 		for _, candidate := range baseVis {
-			vis, ov := partitionTopNavItems(items, availW, state.SidebarTopNavMaxVisible, ui.Font{Size: 13, Weight: 500})
+			vis, ov := partitionTopNavItems(items, availW, stateprefs.SidebarTopNavMaxVisible, ui.Font{Size: 13, Weight: 500})
 			gotIDs := make([]string, len(vis))
 			for i, it := range vis {
 				gotIDs[i] = it.ID
@@ -56,7 +56,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 	const sidebarW = float32(240)
 
@@ -104,7 +104,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 		{ID: testSidebarShortcutScheduled, Title: "定时任务", Icon: icons.Clock, Order: 30},
 	}
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: PluginSlotsHost{
@@ -120,7 +120,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 			},
 		},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	tester := ui.NewTester(func() {
@@ -136,7 +136,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 	tester.Advance(320 * time.Millisecond)
 	tester.Frame()
 
-	topHandle0 := a.SessionList.Shortcuts.TopNavAnchorHandle
+	topHandle0 := h.ViewState().TopNavAnchorHandle()
 	notifyHandle0 := a.MainWindow().NotifyBtnHandle
 	homeRect0, okH0 := tester.Find("主页")
 	settingsRect0, okS0 := tester.Find("设置")
@@ -152,7 +152,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 	if !tester.HasText("自定义主机监控侧栏") {
 		t.Fatalf("切到主机监控后中部主体应渲染插件自定义侧栏，texts=%q", tester.Texts())
 	}
-	if a.SessionList.Shortcuts.TopNavAnchorHandle != topHandle0 {
+	if h.ViewState().TopNavAnchorHandle() != topHandle0 {
 		t.Fatal("切入插件自定义侧栏时顶部横向导航栏被重建（违反三段式常驻骨架）")
 	}
 	if a.MainWindow().NotifyBtnHandle != notifyHandle0 {
@@ -175,7 +175,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 	if !tester.HasText("新对话") {
 		t.Fatalf("切回主页后默认对话侧栏主体未恢复，texts=%q", tester.Texts())
 	}
-	if a.SessionList.Shortcuts.TopNavAnchorHandle != topHandle0 || a.MainWindow().NotifyBtnHandle != notifyHandle0 {
+	if h.ViewState().TopNavAnchorHandle() != topHandle0 || a.MainWindow().NotifyBtnHandle != notifyHandle0 {
 		t.Fatal("切回主页时顶部导航栏或底部 Footer 发生意外重建")
 	}
 

@@ -10,6 +10,8 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -64,11 +66,11 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 		},
 	}
 
-	nodes := []state.SessionTreeNode{
+	nodes := []sidebarsess.SessionTreeNode{
 		{Summary: a.Sessions[0]},
 		{Summary: a.Sessions[1]},
 	}
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -108,8 +110,8 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 		name  string
 		draft state.SessionDraft
 	}{
-		{"附件草稿", state.SessionDraft{Attachments: []state.PendingAttachment{{Name: "spec.md"}}}},
-		{"引用草稿", state.SessionDraft{Quotes: []state.DraftQuote{{Id: "q-1", Text: "引用片段"}}}},
+		{"附件草稿", state.SessionDraft{Attachments: []pane.PendingAttachment{{Name: "spec.md"}}}},
+		{"引用草稿", state.SessionDraft{Quotes: []pane.DraftQuote{{Id: "q-1", Text: "引用片段"}}}},
 		{"文本草稿", state.SessionDraft{Text: "未发送文本"}},
 	} {
 		a.SaveSessionDraft("s-b", tc.draft)

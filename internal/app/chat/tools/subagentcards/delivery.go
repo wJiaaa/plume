@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
@@ -22,7 +23,7 @@ import (
 type deliveryPileKey struct {
 	taskID     string
 	agent      string
-	state      collabdata.TaskState
+	state      delivery.TaskState
 	stopReason string
 }
 
@@ -263,7 +264,7 @@ func buildFallbackDeliveryContent(
 	ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MaxWidth(s.Percent(100))).Children(func() {
 		av := display.HashedAvatar("general", nil)
 		display.AgentAvatarAnimated(rowKey+"-fallback-av", av, 14, func() display.AvatarMood {
-			mood, _ := deliveryEntryMoodAndFailed(collabdata.DeliveryEntry{State: collabdata.TaskState(snapMemo.Get().Status)})
+			mood, _ := deliveryEntryMoodAndFailed(collabdata.DeliveryEntry{State: delivery.TaskState(snapMemo.Get().Status)})
 			return mood
 		}, hovered)
 		ui.Text(func() string {
@@ -283,28 +284,28 @@ func resolveRoleAvatar(host Host, rawAgent string) display.Avatar {
 	return display.HashedAvatar(role, nil)
 }
 
-func deliveryEntryState(e collabdata.DeliveryEntry) collabdata.TaskState {
+func deliveryEntryState(e collabdata.DeliveryEntry) delivery.TaskState {
 	switch strings.ToLower(strings.TrimSpace(string(e.State))) {
 	case "queued":
-		return collabdata.TaskQueued
+		return delivery.TaskQueued
 	case "running":
-		return collabdata.TaskRunning
+		return delivery.TaskRunning
 	case "failed", "error":
-		return collabdata.TaskFailed
+		return delivery.TaskFailed
 	case "stopped", "cancelled", "canceled":
-		return collabdata.TaskStopped
+		return delivery.TaskStopped
 	default:
-		return collabdata.TaskDone
+		return delivery.TaskDone
 	}
 }
 
 func deliveryEntryMoodAndFailed(e collabdata.DeliveryEntry) (display.AvatarMood, bool) {
 	st := deliveryEntryState(e)
 	sr := strings.ToLower(strings.TrimSpace(e.StopReason))
-	if st == collabdata.TaskFailed {
+	if st == delivery.TaskFailed {
 		return display.AvatarMoodFailed, true
 	}
-	if st == collabdata.TaskStopped || (sr != "" && sr != "done" && sr != "completed") {
+	if st == delivery.TaskStopped || (sr != "" && sr != "done" && sr != "completed") {
 		return display.AvatarMoodStopped, false
 	}
 	return display.AvatarMoodDone, false
@@ -313,10 +314,10 @@ func deliveryEntryMoodAndFailed(e collabdata.DeliveryEntry) (display.AvatarMood,
 func deliveryEntryOutcomeText(e collabdata.DeliveryEntry) string {
 	st := deliveryEntryState(e)
 	sr := strings.ToLower(strings.TrimSpace(e.StopReason))
-	if st == collabdata.TaskFailed {
+	if st == delivery.TaskFailed {
 		return locales.SubagentsDeliveryOutcomeFailed()
 	}
-	if st == collabdata.TaskStopped || (sr != "" && sr != "done" && sr != "completed") {
+	if st == delivery.TaskStopped || (sr != "" && sr != "done" && sr != "completed") {
 		return locales.SubagentsDeliveryOutcomeIncomplete()
 	}
 	return ""

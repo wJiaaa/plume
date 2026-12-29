@@ -3,14 +3,16 @@ package state
 import (
 	"strings"
 	"testing"
+
+	"plume/internal/app/state/kit/pane"
 )
 
 func TestResolveBoundModel(t *testing.T) {
-	host := ComposerModel{Id: "openai/gpt-5", Provider: "openai", ModelID: "gpt-5"}
-	codexA := ComposerModel{Id: "codex/m1", Provider: "codex", ModelID: "m1", AgentID: "com.plume.codex:codex", PluginID: "com.plume.codex"}
-	codexB := ComposerModel{Id: "codex/m2", Provider: "codex", ModelID: "m2", AgentID: "com.plume.codex:codex", PluginID: "com.plume.codex"}
+	host := pane.ComposerModel{Id: "openai/gpt-5", Provider: "openai", ModelID: "gpt-5"}
+	codexA := pane.ComposerModel{Id: "codex/m1", Provider: "codex", ModelID: "m1", AgentID: "com.plume.codex:codex", PluginID: "com.plume.codex"}
+	codexB := pane.ComposerModel{Id: "codex/m2", Provider: "codex", ModelID: "m2", AgentID: "com.plume.codex:codex", PluginID: "com.plume.codex"}
 
-	models := []ComposerModel{host, codexA, codexB}
+	models := []pane.ComposerModel{host, codexA, codexB}
 	// 默认内置 harness 归一化为空，直接返回选中索引。
 	if got, err := ResolveBoundModel(models, 0, "plume.default-harness", host.Id, ""); err != nil || got.Id != host.Id {
 		t.Fatalf("default harness resolve mismatch: got=%+v err=%v", got, err)

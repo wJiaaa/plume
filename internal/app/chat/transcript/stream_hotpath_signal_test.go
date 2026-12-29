@@ -7,13 +7,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestStreamSignalsBidirectionalHasTextHasThinkingAndOnReset(t *testing.T) {
 	// 1. 直接 NewStreamSignals 与 Stream.Sync 入口：HasText 按非空白字符判断，HasThinking 严格按 Thinking != ""（非 TrimSpace）。
-	ss := state.NewStreamSignals("   ", " ", false)
+	ss := statetranscript.NewStreamSignals("   ", " ", false)
 	if ss.HasText.Peek() {
 		t.Fatal("纯空白文本初始化 HasText 应为 false")
 	}
@@ -36,8 +37,8 @@ func TestStreamSignalsBidirectionalHasTextHasThinkingAndOnReset(t *testing.T) {
 	if !a.AttachSessionView("s-stream", sv) {
 		t.Fatal("AttachSessionView 应成功")
 	}
-	msg := &state.ChatMessage{Id: 2, Mine: false, Done: false, StartedAt: time.Now()}
-	sv.Messages = []*state.ChatMessage{
+	msg := &statetranscript.ChatMessage{Id: 2, Mine: false, Done: false, StartedAt: time.Now()}
+	sv.Messages = []*statetranscript.ChatMessage{
 		{Id: 1, Mine: true, Text: "hi", Done: true},
 		msg,
 	}

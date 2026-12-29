@@ -12,6 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -29,7 +30,7 @@ func TestSubmitInlineEditLocksPaneSessionAndResendsSync(t *testing.T) {
 	modelB := modelA
 	modelB.Id = "eng-prov/model-b"
 	modelB.ModelID = "model-b"
-	a.Models = []state.ComposerModel{modelA, modelB}
+	a.Models = []pane.ComposerModel{modelA, modelB}
 
 	sA, err := store.CreateWithOptions(ctx, session.CreateOptions{Model: modelA.Id, HarnessID: modelA.AgentID})
 	if err != nil {
@@ -48,13 +49,13 @@ func TestSubmitInlineEditLocksPaneSessionAndResendsSync(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	msgA := &state.ChatMessage{Id: 1, Seq: seqA, Mine: true, Text: "原始 A", Done: true}
-	msgB := &state.ChatMessage{
+	msgA := &statetranscript.ChatMessage{Id: 1, Seq: seqA, Mine: true, Text: "原始 A", Done: true}
+	msgB := &statetranscript.ChatMessage{
 		Id: 2, Seq: seqB, Mine: true, Text: "原始 B", Done: true,
 		InlineEditing: true, InlineEditDraft: "  修改后的 B  ",
 	}
-	viewA := &state.SessionView{Id: sA.ID, Messages: []*state.ChatMessage{msgA}}
-	viewB := &state.SessionView{Id: sB.ID, Messages: []*state.ChatMessage{msgB}}
+	viewA := &state.SessionView{Id: sA.ID, Messages: []*statetranscript.ChatMessage{msgA}}
+	viewB := &state.SessionView{Id: sB.ID, Messages: []*statetranscript.ChatMessage{msgB}}
 	a.ReplaceSessionList([]session.Summary{sA, sB})
 	a.Views[sA.ID] = viewA
 	a.Views[sB.ID] = viewB
@@ -115,11 +116,11 @@ func TestSubmitInlineEditAsyncExpansionExitsEditLocksSessionAndGrantsPeer(t *tes
 		t.Fatal(err)
 	}
 
-	msg := &state.ChatMessage{
+	msg := &statetranscript.ChatMessage{
 		Id: 1, Seq: seqTarget, Mine: true, Text: "旧提问", Done: true,
 		InlineEditing: true, InlineEditDraft: "请结合 @session:" + sPeer.ID + " 重新处理",
 	}
-	viewTarget := &state.SessionView{Id: sTarget.ID, Messages: []*state.ChatMessage{msg}}
+	viewTarget := &state.SessionView{Id: sTarget.ID, Messages: []*statetranscript.ChatMessage{msg}}
 	a.ReplaceSessionList([]session.Summary{sTarget, sPeer, sOther})
 	a.Views[sTarget.ID] = viewTarget
 	a.CurrentID = sTarget.ID
@@ -197,16 +198,16 @@ func TestSubmitInlineEditEmptyDraftWithFileRefAndFileChangeConfirm(t *testing.T)
 	ref := fcMgr.RecordAfterToolWrite(sum.ID, ws, target, beforePtr, beforeStat, "package main\n// v1\n", warn)
 	rel()
 
-	userMsg := &state.ChatMessage{
+	userMsg := &statetranscript.ChatMessage{
 		Id: 1, Seq: seq0, Mine: true, Text: "修改文件", Done: true,
 		FileRefs:      []llm.FileAttachment{{Name: "spec.md", Path: filepath.Join(ws, "spec.md")}},
 		InlineEditing: true, InlineEditDraft: "   ",
 	}
-	replyMsg := &state.ChatMessage{
+	replyMsg := &statetranscript.ChatMessage{
 		Id: 2, Seq: seq1, Mine: false, Text: "已修改", Done: true,
-		ToolCalls: []*state.ToolCallEntry{{Id: "call-1", Name: "write", Done: true, Changes: ref}},
+		ToolCalls: []*statetranscript.ToolCallEntry{{Id: "call-1", Name: "write", Done: true, Changes: ref}},
 	}
-	view := &state.SessionView{Id: sum.ID, Messages: []*state.ChatMessage{userMsg, replyMsg}}
+	view := &state.SessionView{Id: sum.ID, Messages: []*statetranscript.ChatMessage{userMsg, replyMsg}}
 	a.ReplaceSessionList([]session.Summary{sum})
 	a.Views[sum.ID] = view
 	a.CurrentID = sum.ID

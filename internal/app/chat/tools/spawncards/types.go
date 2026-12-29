@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	statewf "plume/internal/app/state/workflow"
 )
@@ -55,7 +56,7 @@ type Host struct {
 	UpdateProposalOptions func(sessionID, proposalID string, opts collabdata.SpawnProposalUpdate, done func(error))
 	ResolveOffer          func(sessionID, offerID string, dec collabdata.SpawnOfferDecision, done func(error))
 	OpenSession           func(sessionID string) error
-	Models                func() []modelpicker.Option
+	Models                func() []kit.ModelPickerOption
 	ThinkingContext       func(sessionID string) (fallbackModels []string, fallbackEfforts []string)
 }
 

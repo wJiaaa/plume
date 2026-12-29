@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
@@ -47,9 +48,9 @@ func subagentComposerPlaceholder(det collabdata.TaskSnapshot) string {
 		return locales.SubagentsComposerNativePH()
 	}
 	switch det.State {
-	case collabdata.TaskRunning:
+	case delivery.TaskRunning:
 		return locales.SubagentsComposerSteerPH()
-	case collabdata.TaskQueued:
+	case delivery.TaskQueued:
 		return locales.SubagentsComposerQueuedPH()
 	default:
 		return locales.SubagentsComposerFinishedPH()
@@ -78,7 +79,7 @@ func (p *panelController) buildChildPaneConfig(taskID string) ChildPaneConfig {
 	badgeTip := ui.Untrack(locales.SubagentsModelBadgeTip)
 	placeholder := ui.Untrack(func() string { return subagentComposerPlaceholder(det) })
 	return ChildPaneConfig{
-		ComposerDisabled:   det.State != collabdata.TaskRunning || isNative,
+		ComposerDisabled:   det.State != delivery.TaskRunning || isNative,
 		ReadOnlyModelBadge: !isNative,
 		ModelBadgeTip:      badgeTip,
 		Placeholder:        placeholder,
@@ -107,7 +108,7 @@ func (p *panelController) buildChildPaneConfig(taskID string) ChildPaneConfig {
 
 type turnFooterRenderKey struct {
 	id                 string
-	state              collabdata.TaskState
+	state              delivery.TaskState
 	resultLen          int
 	errorLen           int
 	yieldedCount       int

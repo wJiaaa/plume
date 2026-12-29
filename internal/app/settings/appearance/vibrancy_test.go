@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -22,7 +22,7 @@ func TestAppearanceVibrancySwitchGatedByWindowCapability(t *testing.T) {
 	var toggleCalls []bool
 	host.SetWindowVibrancy = func(on bool) {
 		toggleCalls = append(toggleCalls, on)
-		a.Prefs.SetVibrancy(state.BoolPtr(on))
+		a.Prefs.SetVibrancy(prefs.BoolPtr(on))
 	}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -60,7 +60,7 @@ func TestAppearanceVibrancySwitchGatedByWindowCapability(t *testing.T) {
 	}
 
 	// 2. 具备窗口能力且当前实时材质关闭（c.Vibrancy()==false、用户偏好为关）时，开关仍必须显示，允许用户热开启。
-	a.Prefs.SetVibrancy(state.BoolPtr(false))
+	a.Prefs.SetVibrancy(prefs.BoolPtr(false))
 	a.SetWindowVibrancySupported(true)
 	tester.Frame()
 
@@ -82,7 +82,7 @@ func TestAppearanceVibrancySwitchGatedByWindowCapability(t *testing.T) {
 	}
 
 	// 3. 具备能力时点击「恢复默认」，将 Prefs.Vibrancy 复位为 nil 并调用 Host.SetVibrancy(true)。
-	a.Prefs.SetVibrancy(state.BoolPtr(false))
+	a.Prefs.SetVibrancy(prefs.BoolPtr(false))
 	tester.Frame()
 	var resetRect ui.Rect
 	foundReset := false

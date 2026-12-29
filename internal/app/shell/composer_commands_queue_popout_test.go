@@ -18,6 +18,9 @@ import (
 	setdialog "plume/internal/app/settings/dialog"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
@@ -56,8 +59,8 @@ func TestComposerClearInheritsProjectManagePreservesAttachmentsAndAsyncAbort(t *
 	h.app.sessions.OpenSession(sB.ID)
 	h.applyUntil("加载 sB", func() bool { return !h.app.CurrentView().Loading })
 	h.app.Composer.Input = "/commands"
-	h.app.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "note.txt", TextBody: "hello"}}
-	h.app.Composer.Quotes = []state.DraftQuote{{Id: "q-1", Text: "引文片段"}}
+	h.app.Composer.Attachments = []pane.PendingAttachment{{Id: "att-1", Name: "note.txt", TextBody: "hello"}}
+	h.app.Composer.Quotes = []pane.DraftQuote{{Id: "q-1", Text: "引文片段"}}
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).Creating = true
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).CreateBusy = true
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).CreateName = "dirty"
@@ -66,7 +69,7 @@ func TestComposerClearInheritsProjectManagePreservesAttachmentsAndAsyncAbort(t *
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).DeleteTarget = &commands.DiskCommand{Name: "x"}
 
 	h.app.turns.SubmitComposer("/commands", false, nil)
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands || h.app.Composer.Input != "" {
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands || h.app.Composer.Input != "" {
 		t.Fatalf("/commands 应清空文本并打开命令设置：open=%v sec=%q input=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.app.Composer.Input)
 	}
 	if len(h.app.Composer.Attachments) != 1 || len(h.app.Composer.Quotes) != 1 {
@@ -106,7 +109,7 @@ func TestComposerClearInheritsProjectManagePreservesAttachmentsAndAsyncAbort(t *
 	h.app.sessions.OpenSession(sB.ID)
 	h.applyUntil("重开 sB", func() bool { return !h.app.CurrentView().Loading })
 	h.app.Composer.Input = "/review orig"
-	h.app.Composer.Attachments = []state.PendingAttachment{{Id: "att-2", Name: "keep.txt", TextBody: "keep"}}
+	h.app.Composer.Attachments = []pane.PendingAttachment{{Id: "att-2", Name: "keep.txt", TextBody: "keep"}}
 	h.app.turns.SendFromComposer("/review orig")
 	if !h.app.Composer.Ac.Expanding || h.app.Composer.Input != "/review orig" || len(h.app.Composer.Attachments) != 1 {
 		t.Fatalf("异步展开启动时不得提前清空草稿：expanding=%v input=%q atts=%d", h.app.Composer.Ac.Expanding, h.app.Composer.Input, len(h.app.Composer.Attachments))
@@ -174,7 +177,7 @@ func TestComposerQueueOrderStoppedConsecutiveSteerAndResend(t *testing.T) {
 
 	h := newHarness(t)
 	// 因为本用例精确断言 orderedTurnModel 收到的提示词序列，关闭自动标题与动态标题刷新以避免额外模型调用。
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	om := &orderedTurnModel{
 		release: make(chan struct{}),
 		notify:  func() { h.app.RT.Dispatch(func() {}) },
@@ -182,7 +185,7 @@ func TestComposerQueueOrderStoppedConsecutiveSteerAndResend(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseAll := func() { releaseOnce.Do(func() { close(om.release) }) }
 	t.Cleanup(releaseAll)
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return om }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return om }
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	s1 := seedTestSession(t, h, "队列顺序会话", nil)
@@ -254,7 +257,7 @@ func TestComposerQueueOrderStoppedConsecutiveSteerAndResend(t *testing.T) {
 	var release2Once sync.Once
 	release2 := func() { release2Once.Do(func() { close(om2.release) }) }
 	t.Cleanup(release2)
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return om2 }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return om2 }
 
 	h.app.turns.SendFromComposer("待重发原始消息")
 	h.applyUntil("原始轮次启动", func() bool { return len(om2.promptsCopy()) == 1 })
@@ -299,14 +302,14 @@ func TestComposerSubmitGuardsAcrossWindows(t *testing.T) {
 				}
 				draft := state.SessionDraft{
 					Text:        raw,
-					Attachments: []state.PendingAttachment{{Id: "img", Kind: "image", Label: "图片 1", IsImage: true, Loading: raw == "图片说明"}},
-					Quotes:      []state.DraftQuote{{Id: "quote", Text: "参考"}},
+					Attachments: []pane.PendingAttachment{{Id: "img", Kind: "image", Label: "图片 1", IsImage: true, Loading: raw == "图片说明"}},
+					Quotes:      []pane.DraftQuote{{Id: "quote", Text: "参考"}},
 				}
 				h.app.UpdateSessionDraft(s.ID, draft)
 				submit(raw, false, nil)
 				if raw == "/commands" {
 					draft.Text = ""
-					if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands {
+					if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands {
 						t.Error("应打开命令设置")
 					}
 					h.app.CloseSettings()
@@ -334,7 +337,7 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 
 	h := newHarness(t)
 	// 因为本用例精确断言 orderedTurnModel 收到的提示词序列，关闭自动标题与动态标题刷新以避免额外模型调用。
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	om := &orderedTurnModel{
 		release: make(chan struct{}),
 		notify:  func() { h.app.RT.Dispatch(func() {}) },
@@ -342,7 +345,7 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseAll := func() { releaseOnce.Do(func() { close(om.release) }) }
 	t.Cleanup(releaseAll)
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return om }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return om }
 
 	dirA := t.TempDir()
 	dirB := t.TempDir()
@@ -392,7 +395,7 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 
 	swDraft.Input = "/commands"
 	deskwin.SubmitSessionWindowComposer(&h.app.App, &h.app.desktop.windows, sw, swDraft.Input, false, nil)
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands || swDraft.Input != "" || mainFocused == 0 {
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands || swDraft.Input != "" || mainFocused == 0 {
 		t.Fatalf("独立窗 /commands 无参（无模型）应清输入、打开命令设置并聚焦主窗：open=%v sec=%q input=%q focused=%d", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, swDraft.Input, mainFocused)
 	}
 	h.app.CloseSettings()

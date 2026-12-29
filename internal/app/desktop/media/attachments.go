@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/doctext"
 	"plume/internal/infra/locales"
@@ -31,38 +31,38 @@ func (a *view) mediaDir() string {
 
 // saveImageAttachment 做安全像素尺寸护栏与无损优化后按内容哈希存进 <DataDir>/media/blobs/，返回待发附件；
 // 全程避免在主线程同步全分辨率 ui.DecodeBitmap，缩略图由受限后台工作池生成并直接预热内存 LRU。
-func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (state.PendingAttachment, error) {
+func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (pane.PendingAttachment, error) {
 	if len(raw) == 0 {
-		return state.PendingAttachment{}, errors.New(locales.AttachImageEmpty())
+		return pane.PendingAttachment{}, errors.New(locales.AttachImageEmpty())
 	}
 	if len(raw) > MaxImageAttachmentBytes {
-		return state.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
+		return pane.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
 	}
 	if !llm.IsImageDimensionsSafe(raw) {
-		return state.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
+		return pane.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
 	}
 	if mediaType == "" {
 		mediaType = detectImageMediaType(raw, name)
 	}
 	ext := extForImageMediaType(mediaType)
 	if ext == "" {
-		return state.PendingAttachment{}, errors.New(locales.AttachImageUnsupported(mediaType))
+		return pane.PendingAttachment{}, errors.New(locales.AttachImageUnsupported(mediaType))
 	}
 	optRaw, optMT, _, optErr := llm.OptimizeLocalImageLossless(raw, mediaType)
 	if optErr != nil {
-		return state.PendingAttachment{}, optErr
+		return pane.PendingAttachment{}, optErr
 	}
 	mediaType = optMT
 	ext = extForImageMediaType(mediaType)
 	dir := a.mediaDir()
 	filename, _, err := llm.WriteMediaBlobAtomic(dir, ext, optRaw)
 	if err != nil {
-		return state.PendingAttachment{}, err
+		return pane.PendingAttachment{}, err
 	}
 	return a.finalizeImageAttachment(name, filename, optRaw, mediaType), nil
 }
 
-func (a *view) finalizeImageAttachment(name, filename string, raw []byte, mediaType string) state.PendingAttachment {
+func (a *view) finalizeImageAttachment(name, filename string, raw []byte, mediaType string) pane.PendingAttachment {
 	dir := a.mediaDir()
 	now := time.Now()
 	// 尽力刷新既有缩略图时间戳，避免并发 GC 误判；缩略图不存在时无害忽略。
@@ -101,7 +101,7 @@ func (a *view) finalizeImageAttachment(name, filename string, raw []byte, mediaT
 		name = locales.AttachClipboardName() + extForImageMediaType(mediaType)
 	}
 	a.app.Composer.NextAttachmentID++
-	return state.PendingAttachment{
+	return pane.PendingAttachment{
 		Id:        fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
 		Name:      name,
 		Kind:      kit.AttachmentKindImage,
@@ -140,21 +140,21 @@ func existingManagedMediaBlobID(mediaDir, cleanPath string, isSymlink bool) (str
 // - 支持抽字的文档（PDF/DOCX/ODT/PPTX/ODP/XLSX/XLSM/XLSB/ODS/ZIP）经 doctext 抽取文字层（上限 12 万字，区分扫描件 ImageOnly，解析失败自动降级 Bodiless）；
 // - 可读且 ≤ 512 KiB 的 UTF-8 文本带全文并记录总字数供 >3 万字智能截断；
 // - 其余二进制、未知或超大（> 512 KiB）非图片普通文件以零全量读取 Bodiless 挂接，发送时只传名/类型/路径。
-func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) {
+func (a *view) loadFileAttachment(path string) (pane.PendingAttachment, error) {
 	cleanPath := filepath.Clean(path)
 	linfo, err := os.Lstat(cleanPath)
 	if err != nil {
-		return state.PendingAttachment{}, err
+		return pane.PendingAttachment{}, err
 	}
 	isSymlink := linfo.Mode()&os.ModeSymlink != 0
 	info, err := os.Stat(cleanPath)
 	if err != nil {
-		return state.PendingAttachment{}, err
+		return pane.PendingAttachment{}, err
 	}
 	name := filepath.Base(cleanPath)
 	if info.IsDir() {
 		a.app.Composer.NextAttachmentID++
-		return state.PendingAttachment{
+		return pane.PendingAttachment{
 			Id:         fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
 			Name:       name,
 			Kind:       kit.AttachmentKindFolder,
@@ -172,17 +172,17 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 	if kind == kit.AttachmentKindImage && info.Size() <= MaxImageAttachmentBytes {
 		if outsideWorkspace {
 			if err := a.checkOutsideWorkspaceAttachmentSafety(cleanPath, isSymlink); err != nil {
-				return state.PendingAttachment{}, err
+				return pane.PendingAttachment{}, err
 			}
 		}
 		raw, err := os.ReadFile(cleanPath)
 		if err != nil {
-			return state.PendingAttachment{}, err
+			return pane.PendingAttachment{}, err
 		}
 		if mt := detectImageMediaType(raw, name); extForImageMediaType(mt) != "" {
 			if existingID, ok := existingManagedMediaBlobID(a.mediaDir(), cleanPath, isSymlink); ok {
 				if !llm.IsImageDimensionsSafe(raw) {
-					return state.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
+					return pane.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
 				}
 				att := a.finalizeImageAttachment(name, existingID, raw, mt)
 				att.SourcePath = cleanPath
@@ -190,17 +190,17 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 			}
 			att, err := a.saveImageAttachment(name, raw, mt)
 			if err != nil {
-				return state.PendingAttachment{}, err
+				return pane.PendingAttachment{}, err
 			}
 			att.SourcePath = cleanPath
 			return att, nil
 		}
 		// 非位图图片（如 .svg/.ico/.heic/.avif）：SVG 按可读文本抽字，其余降级 bodiless。
-		var att state.PendingAttachment
+		var att pane.PendingAttachment
 		if strings.EqualFold(filepath.Ext(name), ".svg") && len(raw) <= maxTextAttachmentBytes && utf8.Valid(raw) && !kit.LooksBinary(raw) {
 			text, truncated, totalChars := doctext.TruncateMaxChars(string(raw), doctext.MaxChars)
 			a.app.Composer.NextAttachmentID++
-			att = state.PendingAttachment{
+			att = pane.PendingAttachment{
 				Id: fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID), Name: name, Kind: kit.AttachmentKindImage,
 				MediaType: "image/svg+xml", SourcePath: cleanPath, TextBody: text, TotalChars: totalChars,
 				Truncated: truncated || totalChars > InlineTextChars,
@@ -213,17 +213,17 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 
 	if outsideWorkspace {
 		if err := a.checkOutsideWorkspaceAttachmentSafety(cleanPath, isSymlink); err != nil {
-			return state.PendingAttachment{}, err
+			return pane.PendingAttachment{}, err
 		}
 	}
 	att, err := a.loadNonImageRegularAttachment(cleanPath, name, kind, info)
 	if err != nil {
-		return state.PendingAttachment{}, err
+		return pane.PendingAttachment{}, err
 	}
 	return a.maybeImportOutsideWorkspaceFile(att, cleanPath, info, outsideWorkspace)
 }
 
-func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.AttachmentKind, info os.FileInfo) (state.PendingAttachment, error) {
+func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.AttachmentKind, info os.FileInfo) (pane.PendingAttachment, error) {
 	// 支持抽字的文档（PDF/DOCX/ODT/PPTX/ODP/XLSX/XLSM/XLSB/ODS/ZIP_LIKE）；损坏或无法抽取的归档自动降级 Bodiless。
 	ext := strings.ToLower(filepath.Ext(name))
 	if doctext.IsExtractableExt(ext) {
@@ -234,7 +234,7 @@ func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.At
 			return a.makeBodilessAttachment(name, kind, mimeType, cleanPath), nil
 		}
 		a.app.Composer.NextAttachmentID++
-		att := state.PendingAttachment{
+		att := pane.PendingAttachment{
 			Id:         fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
 			Name:       name,
 			Kind:       kind,
@@ -258,11 +258,11 @@ func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.At
 		if mt := detectImageMediaType(head, name); extForImageMediaType(mt) != "" && info.Size() <= MaxImageAttachmentBytes {
 			raw, err := os.ReadFile(cleanPath)
 			if err != nil {
-				return state.PendingAttachment{}, err
+				return pane.PendingAttachment{}, err
 			}
 			att, err := a.saveImageAttachment(name, raw, mt)
 			if err != nil {
-				return state.PendingAttachment{}, err
+				return pane.PendingAttachment{}, err
 			}
 			att.SourcePath = cleanPath
 			return att, nil
@@ -272,12 +272,12 @@ func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.At
 
 	raw, err := os.ReadFile(cleanPath)
 	if err != nil {
-		return state.PendingAttachment{}, err
+		return pane.PendingAttachment{}, err
 	}
 	if mt := detectImageMediaType(raw, name); extForImageMediaType(mt) != "" {
 		att, err := a.saveImageAttachment(name, raw, mt)
 		if err != nil {
-			return state.PendingAttachment{}, err
+			return pane.PendingAttachment{}, err
 		}
 		att.SourcePath = cleanPath
 		return att, nil
@@ -292,7 +292,7 @@ func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.At
 	// 纯文本 / 代码 / CSV：抽取至 12 万字，超 3 万字在发送时智能截断为 4000 字 + 磁盘路径。
 	text, truncated, totalChars := doctext.TruncateMaxChars(string(raw), doctext.MaxChars)
 	a.app.Composer.NextAttachmentID++
-	return state.PendingAttachment{
+	return pane.PendingAttachment{
 		Id:         fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
 		Name:       name,
 		Kind:       kind,
@@ -304,7 +304,7 @@ func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.At
 	}, nil
 }
 
-func (a *view) makeBodilessAttachment(name string, kind kit.AttachmentKind, mimeType, cleanPath string) state.PendingAttachment {
+func (a *view) makeBodilessAttachment(name string, kind kit.AttachmentKind, mimeType, cleanPath string) pane.PendingAttachment {
 	a.app.Composer.NextAttachmentID++
 	if kind == "" {
 		kind = kit.AttachmentKindBinary
@@ -312,7 +312,7 @@ func (a *view) makeBodilessAttachment(name string, kind kit.AttachmentKind, mime
 	if mimeType == "" {
 		mimeType = "application/octet-stream"
 	}
-	return state.PendingAttachment{
+	return pane.PendingAttachment{
 		Id:         fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
 		Name:       name,
 		Kind:       kind,

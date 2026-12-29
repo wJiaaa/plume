@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -31,7 +32,7 @@ func GarbageCollectMediaAsync(a *state.App) {
 	newView(a).garbageCollectMediaAsync()
 }
 
-func LoadFileAttachment(a *state.App, path string) (state.PendingAttachment, error) {
+func LoadFileAttachment(a *state.App, path string) (pane.PendingAttachment, error) {
 	return newView(a).loadFileAttachment(path)
 }
 
@@ -56,7 +57,7 @@ func PruneOrphanScratchAsync(a *state.App) {
 	newView(a).pruneOrphanScratchAsync()
 }
 
-func SaveImageAttachment(a *state.App, name string, raw []byte, mediaType string) (state.PendingAttachment, error) {
+func SaveImageAttachment(a *state.App, name string, raw []byte, mediaType string) (pane.PendingAttachment, error) {
 	return newView(a).saveImageAttachment(name, raw, mediaType)
 }
 
@@ -78,6 +79,6 @@ func BuildMessageClipboardData(
 }
 
 // DecodeClipboardMessage 解析系统剪贴板中的 Plume 图文消息私有载荷并还原安全有效的待发图片附件。
-func DecodeClipboardMessage(a *state.App, data transfer.Data) (text string, atts []state.PendingAttachment, oldLabels []string, ok bool) {
+func DecodeClipboardMessage(a *state.App, data transfer.Data) (text string, atts []pane.PendingAttachment, oldLabels []string, ok bool) {
 	return newView(a).decodeClipboardMessage(data)
 }

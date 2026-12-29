@@ -13,6 +13,7 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -57,11 +58,11 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 	a := &state.App{CurrentID: "sess-run-mig"}
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-run-mig"
-	m1 := &state.ChatMessage{Id: 10, Seq: 1, Done: true, CreatedAt: now, StartedAt: now}
-	m2 := &state.ChatMessage{Id: 11, Seq: 2, Done: false, CreatedAt: now, StartedAt: now, Thinking: "初始分析"}
+	m1 := &statetranscript.ChatMessage{Id: 10, Seq: 1, Done: true, CreatedAt: now, StartedAt: now}
+	m2 := &statetranscript.ChatMessage{Id: 11, Seq: 2, Done: false, CreatedAt: now, StartedAt: now, Thinking: "初始分析"}
 	sv := &state.SessionView{
 		Id:       "sess-run-mig",
-		Messages: []*state.ChatMessage{m1, m2},
+		Messages: []*statetranscript.ChatMessage{m1, m2},
 		Cancel:   func() {},
 	}
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
@@ -83,7 +84,7 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 					})
 				}
 				ui.Column().Key("tail-wrap").Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(func() {
-					chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return sv.Messages[len(sv.Messages)-1] })
+					chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*statetranscript.ChatMessage { return sv.Messages }, func() *statetranscript.ChatMessage { return sv.Messages[len(sv.Messages)-1] })
 				})
 			})
 		})
@@ -109,7 +110,7 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 
 	// 2. 同一回合追加 todo_write 工具并迁移运行行宿主（slot 0 -> 1）。
 	todoIn, _ := json.Marshal(map[string]any{"todos": []map[string]any{{"id": "1", "content": "核对状态", "status": "in_progress"}}})
-	m2.ToolCalls = []*state.ToolCallEntry{{Id: "tc-todo-1", Name: "todo_write", Input: todoIn, StartedAt: c.Now()}}
+	m2.ToolCalls = []*statetranscript.ToolCallEntry{{Id: "tc-todo-1", Name: "todo_write", Input: todoIn, StartedAt: c.Now()}}
 	m2.SyncStream(true)
 	hostSlot.Set(1)
 	a.ViewSignal(sv.Id, sv).BumpMessages()
@@ -148,15 +149,15 @@ func TestRunningRowReducedMotionInstantMount(t *testing.T) {
 	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-run-red"
-	msg := &state.ChatMessage{Id: 20, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "reduced motion"}
-	sv := &state.SessionView{Id: "sess-run-red", Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
+	msg := &statetranscript.ChatMessage{Id: 20, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "reduced motion"}
+	sv := &state.SessionView{Id: "sess-run-red", Messages: []*statetranscript.ChatMessage{msg}, Cancel: func() {}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
 		a.BindWindowMotion(ui.Current())
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*statetranscript.ChatMessage { return sv.Messages }, func() *statetranscript.ChatMessage { return msg })
 		})
 	}, 480, 80)
 	tt.Frame()
@@ -179,14 +180,14 @@ func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	a.Prefs.SetReduceMotion("off")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-run-blank"
-	msg := &state.ChatMessage{Id: 30, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "梳理上下文"}
-	sv := &state.SessionView{Id: "sess-run-blank", Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
+	msg := &statetranscript.ChatMessage{Id: 30, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "梳理上下文"}
+	sv := &state.SessionView{Id: "sess-run-blank", Messages: []*statetranscript.ChatMessage{msg}, Cancel: func() {}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*statetranscript.ChatMessage { return sv.Messages }, func() *statetranscript.ChatMessage { return msg })
 		})
 	}, 520, 80)
 	tt.SetLocale("zh-Hans")
@@ -215,7 +216,7 @@ func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 
 	// 2. 从 retrying 切到工具执行中，再到流式输出正文：逐 16ms 核验交接帧绝不跌穿为 0 墨水空白死区。
 	msg.Retry = nil
-	msg.ToolCalls = []*state.ToolCallEntry{{Id: "tc-r1", Name: "read", Pending: true}}
+	msg.ToolCalls = []*statetranscript.ToolCallEntry{{Id: "tc-r1", Name: "read", Pending: true}}
 	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for i := range 22 {
 		tt.Advance(16 * time.Millisecond)

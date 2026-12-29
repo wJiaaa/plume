@@ -18,7 +18,7 @@ import (
 	"plume/internal/infra/locales"
 )
 
-func (c *Controller) openSingletonDiagTab(kind state.PanelTabKind) {
+func (c *Controller) openSingletonDiagTab(kind statewf.PanelTabKind) {
 	c.CloseAddMenu()
 	_, _ = c.Open(OpenRequest{
 		Kind:      kind,
@@ -30,7 +30,7 @@ func (c *Controller) openTasksPanel(locateJobID string) {
 	if id := strings.TrimSpace(locateJobID); id != "" {
 		c.app.AgentRuntime.JobsPanel.RequestLocate(id)
 	}
-	c.openSingletonDiagTab(state.PanelTasks)
+	c.openSingletonDiagTab(statewf.PanelTasks)
 }
 
 func (c *Controller) copyDiagText(text string) {
@@ -199,7 +199,7 @@ func (c *Controller) scopeTerminalRefs(sessionID string) []statewf.PanelTabRef {
 	}
 	var refs []statewf.PanelTabRef
 	for _, ref := range layout.Tabs {
-		if ref.Kind == string(state.PanelTerminal) {
+		if ref.Kind == string(statewf.PanelTerminal) {
 			refs = append(refs, ref)
 		}
 	}
@@ -248,7 +248,7 @@ func (c *Controller) openSubagentFromTasks(sessionID, taskID string) {
 		c.host.OpenSubagentTask(sessionID, taskID)
 		return
 	}
-	c.launchPanelKind(state.PanelSubagents)
+	c.launchPanelKind(statewf.PanelSubagents)
 }
 
 func (c *Controller) stopSubagentFromTasks(taskID string) error {
@@ -282,7 +282,7 @@ func (c *Controller) discoverJobEndpointsAsync(sessionID string, jobs []bgjobs.J
 
 func discoverJobEndpointsForApp(
 	rt *state.Runtime,
-	panelSig *state.PanelReactiveSignals,
+	panelSig *statewf.PanelReactiveSignals,
 	agentRuntime *state.AgentRuntimeState,
 	sessionID string,
 	jobs []bgjobs.JobSnapshot,

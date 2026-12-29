@@ -92,9 +92,7 @@ func themeTarget(a *state.App, h *Host, watchPrefs bool) theme.Target {
 	dark := resolvedDarkTarget(a, h)
 	uiFont := ""
 	if a != nil {
-		if raw := a.Prefs.UiFontStackFor(EffectiveDarkTarget(a, h)); raw != "" {
-			uiFont = state.WithHanFallback(raw)
-		}
+		uiFont = a.Prefs.ResolvedUIFontStackFor(EffectiveDarkTarget(a, h))
 	}
 	reduced := false
 	if a != nil {

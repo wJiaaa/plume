@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -17,7 +17,7 @@ import (
 func TestSubagentEditorCreateValidationAndReadOnlyLock(t *testing.T) {
 	store := subagent.NewRoleStore(t.TempDir(), nil)
 	t.Cleanup(store.Close)
-	host := newStoreBackedHost(t, store, t.TempDir(), []modelpicker.Option{
+	host := newStoreBackedHost(t, store, t.TempDir(), []kit.ModelPickerOption{
 		{ID: "openai/gpt-5", Name: "GPT-5", Provider: "OpenAI"},
 	})
 	st := NewState()

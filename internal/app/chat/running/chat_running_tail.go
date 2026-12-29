@@ -10,8 +10,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -110,7 +110,7 @@ var runningTailSwapAttr = theme.MotionAttr(motion.Spec{
 })
 
 type runningTailSpec struct {
-	cp           *state.ChatPane
+	cp           *pane.ChatPane
 	turnKey      int
 	reduced      bool
 	readRed      func() bool

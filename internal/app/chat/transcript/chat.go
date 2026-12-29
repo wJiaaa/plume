@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
@@ -335,7 +336,7 @@ func (a *view) buildChatStageContent(
 	})
 	a.buildFloatingApprovalOverlay(cp, dock.curDockWMemo.Get)
 }
-func (a *view) returnToBottom(vp *state.TranscriptViewport, now time.Time, reduced bool) {
+func (a *view) returnToBottom(vp *statetranscript.TranscriptViewport, now time.Time, reduced bool) {
 	if vp == nil {
 		return
 	}
@@ -352,7 +353,7 @@ func (a *view) returnToBottom(vp *state.TranscriptViewport, now time.Time, reduc
 	vp.Returning, vp.ReturnEndAt, vp.ReturnGoal = true, now.Add(anim.ReturnGlideDuration), scrollSt.MaxY()
 	scrollSt.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: anim.ReturnGlideDuration, Ease: ui.EaseOut})
 }
-func (a *view) syncReturnToBottom(vp *state.TranscriptViewport, now time.Time) {
+func (a *view) syncReturnToBottom(vp *statetranscript.TranscriptViewport, now time.Time) {
 	if vp == nil || !vp.Returning {
 		return
 	}
@@ -390,8 +391,8 @@ func autoPageThreshold(viewH, maxY float32) float32 {
 // 通过单页落地栅栏防止连续雪崩展开，并在向前翻页时短时驱动顶部居中加载胶囊。
 type transcriptAutoPager struct {
 	c               *ui.Context
-	vp              *state.TranscriptViewport
-	listEl          *ui.ListElement[state.TranscriptItem, string]
+	vp              *statetranscript.TranscriptViewport
+	listEl          *ui.ListElement[statetranscript.TranscriptItem, string]
 	bumpWindow      func()
 	loadingEarlier  *ui.Signal[bool]
 	hideTimerCancel func()
@@ -402,8 +403,8 @@ type transcriptAutoPager struct {
 
 func newTranscriptAutoPager(
 	c *ui.Context,
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	bumpWindow func(),
 ) *transcriptAutoPager {
 	p := &transcriptAutoPager{

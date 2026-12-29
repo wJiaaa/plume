@@ -9,8 +9,10 @@ import (
 	"plume/internal/app/settings/dialog/defaultmodels"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -66,7 +68,7 @@ func (a *view) saveSideChatDefaultModel(modelID string) error {
 
 func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 	c := ui.Current()
-	resolveChatModel := func() (state.ComposerModel, bool) {
+	resolveChatModel := func() (pane.ComposerModel, bool) {
 		_ = a.app.ModelCatalogRev()
 		id := strings.TrimSpace(a.app.Prefs.Model())
 		if idx := a.app.ModelIndexByID(id); idx >= 0 {
@@ -131,11 +133,11 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			_ = a.app.Settings.WatchSideChatModel()
 			return a.sideChatDefaultModelValue()
 		},
-		ChatModels: func() []modelpicker.Option {
+		ChatModels: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(a.app.Models)
 		},
-		ImageModels: func() []modelpicker.Option {
+		ImageModels: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(setproviders.ImageModels(a.app))
 		},
@@ -209,7 +211,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			setproviders.SetDefaultModelID(a.app, a.host.Providers, modelID)
 		},
 		OnSelectImageModel: func(modelID string) {
-			setproviders.SetImageModelID(a.app, modelID)
+			setproviders.SetImageModelID(a.app, a.host.Providers, modelID)
 		},
 		OnSelectTitleModel: func(modelID string) {
 			a.app.Prefs.SetTitleModel(strings.TrimSpace(modelID))
@@ -239,7 +241,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			return nil
 		},
 		OnSelectSideChatModel: a.saveSideChatDefaultModel,
-		OnOpenModelsSettings:  func() { a.switchSettingsSection(state.SecModels) },
+		OnOpenModelsSettings:  func() { a.switchSettingsSection(statenav.SecModels) },
 	}
 }
 
@@ -250,7 +252,7 @@ func (a *view) buildDefaultModelsSettingsPage() {
 
 func (a *view) buildDefaultModelsSettingsOverlays() {
 	ui.DynamicOn(func() bool {
-		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecDefaultModels
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == statenav.SecDefaultModels
 	}, func(active bool) {
 		if !active {
 			return

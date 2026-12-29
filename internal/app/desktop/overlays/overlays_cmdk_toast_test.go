@@ -15,6 +15,9 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -99,7 +102,7 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	var openedSID string
 	a := &state.App{
 		CurrentID: "s-cur",
-		Prefs:     state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
+		Prefs:     prefs.NewStore(prefs.Preferences{ReduceMotion: "on"}),
 		Projects:  []project.Project{{ID: "proj-1", Name: "当前项目", Path: "/tmp/proj1"}},
 		Sessions:  []session.Summary{{ID: "s-cur", Title: "会话", ProjectID: "proj-1", CWD: "/tmp/proj1"}},
 	}
@@ -186,7 +189,7 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 			ProjectNameForSession: func(session.Summary) string { return "" },
 		},
 		PanelNavigationHost: PanelNavigationHost{
-			TogglePanelKindShortcut: func(kind state.PanelTabKind) { called["term"] = kind == state.PanelTerminal },
+			TogglePanelKindShortcut: func(kind statewf.PanelTabKind) { called["term"] = kind == statewf.PanelTerminal },
 			OpenFilesPanel:          func() { called["files"] = true },
 			OpenGitPanel:            func() { called["git"] = true },
 		},
@@ -259,7 +262,7 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 
 	// 1. 生图画廊图片（Root == "" 且 FromBubble == false）：不得再因 Root == "" 误判为气泡图。
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "gallery.png", Path: insideImg, FromBubble: false}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "gallery.png", Path: insideImg, FromBubble: false}}, 0)
 	tester.Frame()
 	if err := tester.Click("标注"); err != nil {
 		t.Fatalf("点击标注按钮失败: %v", err)
@@ -270,7 +273,7 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 	}
 
 	// 2. 气泡图片（FromBubble == true）：正确透传 fromBubble=true。
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "bubble.png", Path: insideImg, FromBubble: true}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "bubble.png", Path: insideImg, FromBubble: true}}, 0)
 	tester.Frame()
 	if err := tester.Click("标注"); err != nil {
 		t.Fatalf("点击气泡图标注失败: %v", err)
@@ -282,7 +285,7 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 
 	// 3. 携带 Root 的图片若 Path 越界出 Root：必须拦截并弹错，绝不调用 OpenLightboxAnnotate。
 	a.PendingToasts = nil
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "escape.png", Path: outsideImg, Root: root, FromBubble: false}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "escape.png", Path: outsideImg, Root: root, FromBubble: false}}, 0)
 	tester.Frame()
 	if err := tester.Click("标注"); err != nil {
 		t.Fatalf("点击越界图标注按钮失败: %v", err)

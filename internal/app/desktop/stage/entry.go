@@ -8,6 +8,7 @@ import (
 
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -81,7 +82,7 @@ type Host struct {
 	RestoreSessionPanelState     func(sessionID string)
 	SaveCurrentSessionPanelState func()
 	SessionActions               statewf.SessionActions
-	SetSessionActivity           func(sessionID string, activity state.SessionActivity)
+	SetSessionActivity           func(sessionID string, activity statenav.SessionActivity)
 	SyncOpenPanelsWorkspace      func(force bool)
 	SyncStageGeometry            func()
 }

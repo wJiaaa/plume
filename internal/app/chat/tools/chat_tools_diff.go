@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui/editor"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 
-	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/infra/locales"
@@ -250,7 +250,7 @@ func formatDelaySecondsZH(sec int) string {
 	return fmt.Sprintf("%d 分 %d 秒后", sec/60, sec%60)
 }
 
-func extractBgDeliveryCount(tc *state.ToolCallEntry) int {
+func extractBgDeliveryCount(tc *statetranscript.ToolCallEntry) int {
 	if tc == nil {
 		return 1
 	}
@@ -261,7 +261,7 @@ func extractBgDeliveryCount(tc *state.ToolCallEntry) int {
 }
 
 // formatSpecializedToolLabel 为 bash_output、后台送达、monitor、协作工具、定时唤醒与 MCP 工具生成专属中文标签。
-func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, running bool, zh bool) (ToolCallLabel, bool) {
+func formatSpecializedToolLabel(m locales.Messages, tc *statetranscript.ToolCallEntry, running bool, zh bool) (ToolCallLabel, bool) {
 	raw := tc.EffectiveInput()
 	canon := canonicalBuiltinToolName(tc.Name)
 	switch canon {
@@ -400,7 +400,7 @@ func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, run
 	}
 }
 
-func formatSessionsToolLabel(m locales.Messages, tc *state.ToolCallEntry, running bool, canon string) ToolCallLabel {
+func formatSessionsToolLabel(m locales.Messages, tc *statetranscript.ToolCallEntry, running bool, canon string) ToolCallLabel {
 	raw := tc.EffectiveInput()
 	var verb, subj, note string
 	switch canon {
@@ -478,7 +478,7 @@ func isSensitiveBrowserInput(sel, label string) bool {
 	return false
 }
 
-func formatBrowserToolLabel(m locales.Messages, tc *state.ToolCallEntry, running bool) ToolCallLabel {
+func formatBrowserToolLabel(m locales.Messages, tc *statetranscript.ToolCallEntry, running bool) ToolCallLabel {
 	raw := tc.EffectiveInput()
 	hostNote := formatBrowserHostOrBase(cmp.Or(ExtractToolJSONString(tc.Details, "url"), ExtractToolJSONString(raw, "url")))
 	titleNote := strings.TrimSpace(ExtractToolJSONString(tc.Details, "title"))
@@ -532,7 +532,7 @@ func formatBrowserToolLabel(m locales.Messages, tc *state.ToolCallEntry, running
 	}
 }
 
-func formatBrowserActLabel(m locales.Messages, tc *state.ToolCallEntry, raw json.RawMessage, hostNote string, running bool) ToolCallLabel {
+func formatBrowserActLabel(m locales.Messages, tc *statetranscript.ToolCallEntry, raw json.RawMessage, hostNote string, running bool) ToolCallLabel {
 	var parsed struct {
 		Action   string `json:"action"`
 		Selector string `json:"selector"`

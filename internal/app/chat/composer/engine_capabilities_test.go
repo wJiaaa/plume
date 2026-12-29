@@ -10,6 +10,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -19,7 +21,7 @@ import (
 func TestContextUsagePrefersEstimateWindowTokens(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{
 				Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro",
 				ContextTokens: 200000, AgentID: "coder", PluginID: "com.vendor.coder",
@@ -30,7 +32,7 @@ func TestContextUsagePrefersEstimateWindowTokens(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"s1": {
 				Id: "s1",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Mine: true, Text: "hello"},
 					{Mine: false, Done: true, Usage: &llm.Usage{Input: 400000, Output: 124288, Total: 524288}},
 				},
@@ -78,7 +80,7 @@ func TestContextUsagePluginEngineUsesEstimateInsteadOfCumulativeUsage(t *testing
 	estAt := time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC)
 	a := &state.App{
 		CurrentID: "s-codex",
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{
 				Id: "eng-com-plumeai-codex-codex/gpt-6.2-sol", ProviderID: "eng-com-plumeai-codex-codex",
 				ModelID: "gpt-6.2-sol", Name: "GPT-6.2-Sol", ContextTokens: 0,
@@ -90,7 +92,7 @@ func TestContextUsagePluginEngineUsesEstimateInsteadOfCumulativeUsage(t *testing
 		Views: map[string]*state.SessionView{
 			"s-codex": {
 				Id: "s-codex",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Mine: true, Text: "梳理架构", CreatedAt: estAt.Add(-10 * time.Second)},
 					{
 						Mine: false, Done: true, CreatedAt: estAt, FinishedAt: estAt.Add(time.Second),
@@ -124,8 +126,8 @@ func TestContextUsagePluginEngineUsesEstimateInsteadOfCumulativeUsage(t *testing
 
 	// 新发用户消息（晚于 estAt）应作为增量叠加，而早于 estAt 的消息绝不重复计入。
 	a.Views["s-codex"].Messages = append(a.Views["s-codex"].Messages,
-		&state.ChatMessage{Mine: true, Text: "already included", CreatedAt: estAt.Add(-time.Second)},
-		&state.ChatMessage{Mine: true, Text: "follow-up question after estimate", CreatedAt: estAt.Add(5 * time.Second)},
+		&statetranscript.ChatMessage{Mine: true, Text: "already included", CreatedAt: estAt.Add(-time.Second)},
+		&statetranscript.ChatMessage{Mine: true, Text: "follow-up question after estimate", CreatedAt: estAt.Add(5 * time.Second)},
 	)
 	infoDelta, ok := ContextUsageForSession(a, nil, "s-codex")
 	if !ok || infoDelta.UsedTokens <= 87917 || infoDelta.UsedTokens >= 90000 {
@@ -144,7 +146,7 @@ func TestContextUsagePluginEngineUsesEstimateInsteadOfCumulativeUsage(t *testing
 func TestContextUsageUsesTargetAPIModelWindowOnSwitch(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{
 				Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro",
 				ContextTokens: 200000, AgentID: "coder", PluginID: "com.vendor.coder",
@@ -157,7 +159,7 @@ func TestContextUsageUsesTargetAPIModelWindowOnSwitch(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"s1": {
 				Id: "s1",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Mine: true, Text: "hello"},
 					{Mine: false, Done: true, Usage: &llm.Usage{Input: 50000, Output: 14000, Total: 64000}},
 				},
@@ -192,7 +194,7 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 	a := &state.App{
 		CurrentID: "s1",
 		Sessions:  []session.Summary{{ID: "s1", CWD: "/ws/s1"}},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{
 				Id:         "eng-vendor-coder/pro",
 				ProviderID: "eng-vendor-coder",
@@ -251,13 +253,13 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 	}
 
 	m := locales.In("")
-	trig := state.ComposerTrigger{Kind: state.TriggerSlash, StartRune: 0, EndRune: 1, Query: ""}
+	trig := pane.ComposerTrigger{Kind: pane.TriggerSlash, StartRune: 0, EndRune: 1, Query: ""}
 	items := BuildAutocompleteItems(a, host, m, trig, time.Now())
 	if len(calls) != 1 || calls[0].agentID != "coder" || calls[0].cwd != "/ws/s1" {
 		t.Fatalf("外部引擎模型应按 AgentID+CWD 调用 1 次 EngineSlashCommands，got=%+v", calls)
 	}
 
-	byCmd := map[string]state.AcItem{}
+	byCmd := map[string]pane.AcItem{}
 	compactCount := 0
 	for _, it := range items {
 		byCmd[it.CommandName] = it
@@ -306,7 +308,7 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 	if !hasGlobalHelp {
 		t.Fatalf("CWDCommands=false 的外部引擎应保留全局斜杠命令 /global-help，items=%+v", minItems)
 	}
-	atItems := BuildAutocompleteItems(a, host, m, state.ComposerTrigger{Kind: state.TriggerAt, StartRune: 0, EndRune: 1, Query: "compact"}, time.Now())
+	atItems := BuildAutocompleteItems(a, host, m, pane.ComposerTrigger{Kind: pane.TriggerAt, StartRune: 0, EndRune: 1, Query: "compact"}, time.Now())
 	for _, it := range atItems {
 		if it.Id == "at-compact" {
 			t.Fatalf("不支持 Compact 的引擎不应暴露 @compact 快捷项：%+v", it)
@@ -317,7 +319,7 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 func TestContextUsageHiddenWhenEngineDisablesContextEstimate(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-no-est",
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{
 				Id: "eng-minimal/basic", ProviderID: "eng-minimal", ModelID: "basic", Name: "Basic",
 				ContextTokens: 200000, AgentID: "minimal", PluginID: "com.vendor.minimal",
@@ -328,7 +330,7 @@ func TestContextUsageHiddenWhenEngineDisablesContextEstimate(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"s-no-est": {
 				Id: "s-no-est",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Mine: true, Text: "hello"},
 					{Mine: false, Done: true, Usage: &llm.Usage{Input: 1000, Output: 500, Total: 1500}},
 				},
@@ -344,7 +346,7 @@ func TestContextUsageHiddenWhenEngineDisablesContextEstimate(t *testing.T) {
 func TestManualCompactGuardedWhenEngineDisablesCompact(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-no-compact",
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{
 				Id: "eng-minimal/basic", ProviderID: "eng-minimal", Provider: "Minimal Engine",
 				ModelID: "basic", Name: "Basic", AgentID: "minimal", PluginID: "com.vendor.minimal",

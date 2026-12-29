@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout/viewport"
@@ -78,7 +79,7 @@ type menuRenderCtx struct {
 	pal         ui.Reader[theme.Palette]
 	readRed     func() bool
 	readMsgs    func() locales.Messages
-	targetPane  *state.ChatPane
+	targetPane  *pane.ChatPane
 	searchable  bool
 	snapMemo    *ui.Memo[menuSnapshot]
 	windowMemo  *ui.Memo[visibleMenuWindow]

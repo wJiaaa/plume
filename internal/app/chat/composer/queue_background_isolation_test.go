@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -28,8 +30,8 @@ func TestComposerQueueStripHidesBackgroundNoticesAndPreservesHumanQueueOps(t *te
 	}
 	a := &state.App{
 		CurrentID: "s-q-iso",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
-		Models:    []state.ComposerModel{{Id: "m1", Name: "Claude", Provider: "Anthropic", ContextTokens: 200000}},
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+		Models:    []pane.ComposerModel{{Id: "m1", Name: "Claude", Provider: "Anthropic", ContextTokens: 200000}},
 		Views:     map[string]*state.SessionView{"s-q-iso": sv},
 	}
 

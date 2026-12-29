@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -60,7 +61,7 @@ func (a *view) buildSessionMenu(win *state.WindowScope) {
 	})
 }
 
-func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.Element, locale string, win *state.WindowScope) {
+func (a *view) renderActiveSessionMenu(menu *statenav.SessionMenuState, anchor ui.Element, locale string, win *state.WindowScope) {
 	summary, ok := a.app.FindSession(menu.SessionID)
 	if !ok {
 		a.app.CloseSessionMenu()
@@ -239,7 +240,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 
 type sessionMenuMainCtx struct {
 	r                    ui.Reader[theme.Palette]
-	menu                 *state.SessionMenuState
+	menu                 *statenav.SessionMenuState
 	summary              session.Summary
 	m                    locales.Messages
 	popoutPaneID         string

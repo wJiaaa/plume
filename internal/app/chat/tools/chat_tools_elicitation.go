@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/infra/locales"
@@ -22,7 +23,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildElicitationCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, readSrc func() string) {
+func (a *view) buildElicitationCardFor(cp *pane.ChatPane, pa *state.PendingApproval, readExtra func() int, readSrc func() string) {
 	f := pa.Elicit
 	if f == nil {
 		return
@@ -73,7 +74,7 @@ func (a *view) buildElicitationCardFor(cp *state.ChatPane, pa *state.PendingAppr
 }
 
 func (a *view) buildElicitationHeader(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID, serverName string,
 	readSrc func() string,
 	readExtra func() int,
@@ -110,7 +111,7 @@ func (a *view) buildElicitationHeader(
 }
 
 func (a *view) buildElicitationBody(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	pa *state.PendingApproval,
 	f *stateext.ElicitationForm,
 	serverName string,
@@ -225,7 +226,7 @@ func (a *view) buildElicitationBody(
 }
 
 func (a *view) buildElicitationField(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	f *stateext.ElicitationForm,
 	revSig *ui.Signal[uint64],
@@ -306,7 +307,7 @@ func (a *view) buildElicitationField(
 }
 
 func (a *view) buildElicitationTextInput(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	f *stateext.ElicitationForm,
 	label string,
@@ -381,7 +382,7 @@ func (a *view) buildElicitationTextInput(
 	})
 }
 
-func (a *view) resolveElicitation(cp *state.ChatPane, pa *state.PendingApproval, sid string, ans mcp.ElicitAnswer) error {
+func (a *view) resolveElicitation(cp *pane.ChatPane, pa *state.PendingApproval, sid string, ans mcp.ElicitAnswer) error {
 	if a.host.ResolveElicitation != nil {
 		err := a.host.ResolveElicitation(pa.Req.ID, ans)
 		if err == nil && (sid == "" || !a.hasPendingApprovalForSession(sid)) {

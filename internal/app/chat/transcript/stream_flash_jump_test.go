@@ -15,6 +15,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
@@ -63,13 +64,13 @@ func findLeafAccessRectContaining(tt *ui.Tester, substr string) (ui.Rect, bool) 
 	return best, found
 }
 
-func findListItemByKey(items []state.TranscriptItem, key string) (state.TranscriptItem, bool) {
+func findListItemByKey(items []statetranscript.TranscriptItem, key string) (statetranscript.TranscriptItem, bool) {
 	for _, it := range items {
 		if it.Key == key {
 			return it, true
 		}
 	}
-	return state.TranscriptItem{}, false
+	return statetranscript.TranscriptItem{}, false
 }
 
 func assertTranscriptCleanReactive(t *testing.T, tt *ui.Tester) {
@@ -88,9 +89,9 @@ func assertTranscriptCleanReactive(t *testing.T, tt *ui.Tester) {
 func TestStreamFinishWithPendingPaceNoWhiteFlashAndZeroRowRebuild(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{}
-	user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "请总结本次流式渲染修复要点。", Done: true, CreatedAt: now}
-	reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now}
-	sv := &state.SessionView{Id: "sess-4a", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+	user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "请总结本次流式渲染修复要点。", Done: true, CreatedAt: now}
+	reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now}
+	sv := &state.SessionView{Id: "sess-4a", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	var c *ui.Context
@@ -189,12 +190,12 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{}
 	a.Prefs.SetShowThinking(true)
-	user := &state.ChatMessage{Id: 1, Seq: -1, Mine: true, Text: "帮我生成 2026 年 12 月分析报告并落盘。", Done: true, CreatedAt: now}
-	reply := &state.ChatMessage{
+	user := &statetranscript.ChatMessage{Id: 1, Seq: -1, Mine: true, Text: "帮我生成 2026 年 12 月分析报告并落盘。", Done: true, CreatedAt: now}
+	reply := &statetranscript.ChatMessage{
 		Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now,
 		Thinking: "先整理排障报告结构，准备写入目标文件。", ThinkingStartedAt: now, ThinkingOpen: true,
 	}
-	sv := &state.SessionView{Id: "sess-4b", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+	sv := &state.SessionView{Id: "sess-4b", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	var c *ui.Context
@@ -243,9 +244,9 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 	}
 
 	// 2. 流式正文紧接发起带 \uXXXX 编码路径的 write 工具调用（同时改变 reply-2 的 HasTail / IsTurnTail）。
-	tc := &state.ToolCallEntry{Id: "tc-write-1", Name: "write", Pending: true}
+	tc := &statetranscript.ToolCallEntry{Id: "tc-write-1", Name: "write", Pending: true}
 	tc.AppendPartialInput(`{"path":"2026\u5e7412\u670809\u65e5.md","content":"第一行\n第二行\n`)
-	reply.ToolCalls = []*state.ToolCallEntry{tc}
+	reply.ToolCalls = []*statetranscript.ToolCallEntry{tc}
 	reply.SyncStream(true)
 	a.ViewSignal(sv.Id, sv).BumpMessages()
 
@@ -275,7 +276,7 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 	// 3. 推进至工具组平滑落定并追加新一轮用户消息，验证历史 user-1 / reply-2 的 listItems 依然 0 变化。
 	tt.Advance(450 * time.Millisecond)
 	userRowBeforeNext, _ := findListItemByKey(snapWithTool.listItems, "user-1")
-	sv.Messages = append(sv.Messages, &state.ChatMessage{Id: 3, Seq: 2, Mine: true, Text: "继续下一轮", Done: true, CreatedAt: c.Now()})
+	sv.Messages = append(sv.Messages, &statetranscript.ChatMessage{Id: 3, Seq: 2, Mine: true, Text: "继续下一轮", Done: true, CreatedAt: c.Now()})
 	sv.Cancel = nil
 	a.ViewSignal(sv.Id, sv).BumpRunning()
 	reply.Done = true
@@ -294,7 +295,7 @@ func TestStreamReplyRemountWithPendingPaceNeverFlashesZero(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{}
 	prefix := "这是一段已经通过流式节奏放出的稳定正文，哪怕极端重挂也绝不允许白闪归零。"
-	reply := &state.ChatMessage{
+	reply := &statetranscript.ChatMessage{
 		Id: 9, Seq: 1, Mine: false, Done: true, Streamed: true,
 		Text: prefix + "收尾新字。", CreatedAt: now, StartedAt: now, FinishedAt: now.Add(time.Second),
 	}
@@ -302,7 +303,7 @@ func TestStreamReplyRemountWithPendingPaceNeverFlashesZero(t *testing.T) {
 	anim.AdvanceReplyPrefixFor(&reply.Pace, prefix, false, now, false, "word", 0)
 	anim.AdvanceReplyPrefixFor(&reply.Pace, prefix, false, now.Add(time.Second), false, "word", 0)
 	reply.RevealedPrefix = len(prefix)
-	sv := &state.SessionView{Id: "sess-remount", Messages: []*state.ChatMessage{reply}}
+	sv := &state.SessionView{Id: "sess-remount", Messages: []*statetranscript.ChatMessage{reply}}
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
@@ -325,14 +326,14 @@ func TestStreamReplyRemountWithPendingPaceNeverFlashesZero(t *testing.T) {
 }
 
 func TestStreamReplyNoReplayWhenToolCapsuleAppearsOrFastTailActivates(t *testing.T) {
-	setupSettledReply := func(t *testing.T, id, intro string, firstTool *state.ToolCallEntry) (*state.App, *state.SessionView, *state.ChatMessage, *ui.Tester) {
+	setupSettledReply := func(t *testing.T, id, intro string, firstTool *statetranscript.ToolCallEntry) (*state.App, *state.SessionView, *statetranscript.ChatMessage, *ui.Tester) {
 		t.Helper()
 		now := time.Unix(1_700_000_000, 0)
 		a := newWiringTestApp()
 		a.Prefs.SetReduceMotion("off")
-		user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "检查一下页面交互并定位原因。", CreatedAt: now}
-		reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now}
-		sv := &state.SessionView{Id: id, Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+		user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "检查一下页面交互并定位原因。", CreatedAt: now}
+		reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now}
+		sv := &state.SessionView{Id: id, Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 		a.CurrentID = sv.Id
 		a.Views = map[string]*state.SessionView{sv.Id: sv}
 
@@ -357,7 +358,7 @@ func TestStreamReplyNoReplayWhenToolCapsuleAppearsOrFastTailActivates(t *testing
 			tt.Advance(32 * time.Millisecond)
 			tt.Frame()
 		}
-		reply.ToolCalls = []*state.ToolCallEntry{firstTool}
+		reply.ToolCalls = []*statetranscript.ToolCallEntry{firstTool}
 		reply.SyncStream(true)
 		a.ViewSignal(sv.Id, sv).BumpMessages()
 		for range 30 {
@@ -375,7 +376,7 @@ func TestStreamReplyNoReplayWhenToolCapsuleAppearsOrFastTailActivates(t *testing
 
 	t.Run("并发追加第二个工具时已播完正文不得重置白闪", func(t *testing.T) {
 		intro := "我会把初始化和无子会话提示分开处理，先补回归测试再修复并验证。"
-		first := &state.ToolCallEntry{Id: "tc-read-1", Name: "read", Input: json.RawMessage(`{"path":"README.md"}`), Pending: true}
+		first := &statetranscript.ToolCallEntry{Id: "tc-read-1", Name: "read", Input: json.RawMessage(`{"path":"README.md"}`), Pending: true}
 		a, sv, reply, tt := setupSettledReply(t, "sess-parallel-tool-no-replay", intro, first)
 
 		proseRect, ok := findLeafAccessRectContaining(tt, "分开处理")
@@ -387,7 +388,7 @@ func TestStreamReplyNoReplayWhenToolCapsuleAppearsOrFastTailActivates(t *testing
 			t.Fatalf("触发前正文墨水像素过少：inkBefore=%d", inkBefore)
 		}
 
-		reply.ToolCalls = append(reply.ToolCalls, &state.ToolCallEntry{Id: "tc-bash-2", Name: "bash", Input: json.RawMessage(`{"command":"go test ./..."}`), Pending: true})
+		reply.ToolCalls = append(reply.ToolCalls, &statetranscript.ToolCallEntry{Id: "tc-bash-2", Name: "bash", Input: json.RawMessage(`{"command":"go test ./..."}`), Pending: true})
 		reply.SyncStream(true)
 		a.ViewSignal(sv.Id, sv).BumpMessages()
 
@@ -410,7 +411,7 @@ func TestStreamReplyNoReplayWhenToolCapsuleAppearsOrFastTailActivates(t *testing
 
 	t.Run("未分类bash后收到第二个工具使胶囊首次显身时正文不闪", func(t *testing.T) {
 		intro := "先执行命令确认当前状态，再读取相关文件核对调用链。"
-		first := &state.ToolCallEntry{Id: "tc-bash-unclassified", Name: "bash", Pending: true}
+		first := &statetranscript.ToolCallEntry{Id: "tc-bash-unclassified", Name: "bash", Pending: true}
 		a, sv, reply, tt := setupSettledReply(t, "sess-capsule-first-appear-no-replay", intro, first)
 
 		proseRect, ok := findLeafAccessRectContaining(tt, "确认当前状态")
@@ -423,7 +424,7 @@ func TestStreamReplyNoReplayWhenToolCapsuleAppearsOrFastTailActivates(t *testing
 			t.Fatalf("仅未分类 pending bash 时工具胶囊不应提前显现，texts=%q", tt.Texts())
 		}
 
-		reply.ToolCalls = append(reply.ToolCalls, &state.ToolCallEntry{Id: "tc-read-2", Name: "read", Input: json.RawMessage(`{"path":"main.go"}`), Pending: true})
+		reply.ToolCalls = append(reply.ToolCalls, &statetranscript.ToolCallEntry{Id: "tc-read-2", Name: "read", Input: json.RawMessage(`{"path":"main.go"}`), Pending: true})
 		reply.SyncStream(true)
 		a.ViewSignal(sv.Id, sv).BumpMessages()
 
@@ -453,7 +454,7 @@ func TestStreamReplyNoReplayWhenToolCapsuleAppearsOrFastTailActivates(t *testing
 			paras = append(paras, strings.Repeat("这是第 "+string(rune('0'+i))+" 段用于撑满视口并验证长回复停底滚动稳定性的说明文本。", 3))
 		}
 		longIntro := strings.Join(paras, "\n\n")
-		first := &state.ToolCallEntry{Id: "tc-read-long", Name: "read", Input: json.RawMessage(`{"path":"go.mod"}`), Pending: true}
+		first := &statetranscript.ToolCallEntry{Id: "tc-read-long", Name: "read", Input: json.RawMessage(`{"path":"go.mod"}`), Pending: true}
 		a, sv, reply, tt := setupSettledReply(t, "sess-long-fasttail-no-collapse", longIntro, first)
 
 		vp := a.TranscriptViewportFor(a.ActivePane(), sv)

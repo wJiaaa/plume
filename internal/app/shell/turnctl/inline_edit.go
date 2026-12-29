@@ -10,12 +10,14 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 )
 
 // SubmitInlineEdit 在 UI 主线程提交指定窗格用户消息气泡的原地编辑：
 // 先锁定目标会话并退出原地编辑态，再执行同步/异步补全展开、@session 授权与截断重发（含文件变更确认）。
-func (t *Controller) SubmitInlineEdit(cp *state.ChatPane, msg *state.ChatMessage) {
+func (t *Controller) SubmitInlineEdit(cp *pane.ChatPane, msg *statetranscript.ChatMessage) {
 	if t == nil || t.App == nil || msg == nil {
 		return
 	}
@@ -30,7 +32,7 @@ func (t *Controller) SubmitInlineEdit(cp *state.ChatPane, msg *state.ChatMessage
 		if rawEdited != "" && strings.Contains(rawEdited, "@session:") {
 			t.GrantPeerSessionsFromRaw(sid, rawEdited)
 		}
-		sessionops.SubmitInlineEditFor(a, sid, msg, func(app *state.App, targetSID string, m *state.ChatMessage, edited string, fb sessionops.TruncateAndRunFn) {
+		sessionops.SubmitInlineEditFor(a, sid, msg, func(app *state.App, targetSID string, m *statetranscript.ChatMessage, edited string, fb sessionops.TruncateAndRunFn) {
 			turnhost.RequestEditResendWithFilesFor(app, t.TurnHost, targetSID, m, edited, fb)
 		}, t.TruncateAndRunTurn)
 	}

@@ -15,6 +15,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -24,18 +26,18 @@ import (
 
 func makeTodoSessionView(sid string, items []workflow.TodoItem, running bool, stopReason session.TurnStopReason, failedMsg string) *state.SessionView {
 	det, _ := json.Marshal(workflow.TodoDetails{Todos: items})
-	assistant := &state.ChatMessage{
+	assistant := &statetranscript.ChatMessage{
 		Id:     2,
 		Seq:    1,
 		Done:   !running,
 		Failed: failedMsg,
-		ToolCalls: []*state.ToolCallEntry{
+		ToolCalls: []*statetranscript.ToolCallEntry{
 			{Id: "tc-todo", Name: "todo_write", Done: true, Details: det},
 		},
 	}
 	view := &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请按清单推进", Done: true},
 			assistant,
 		},
@@ -277,22 +279,22 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "s-derive",
-		Models:    []state.ComposerModel{{Id: "anthropic/claude", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"}},
+		Models:    []pane.ComposerModel{{Id: "anthropic/claude", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"}},
 	}
 	view := &state.SessionView{
 		Id: "s-derive",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请帮我加限流", Done: true, CreatedAt: t0},
 			{
 				Id: 2, Seq: 1, ModelID: "claude-sonnet-4", Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "sp-1", Name: "submit_plan", Done: true, Details: planDet, FinishedAt: t0.Add(2 * time.Second)},
 					{Id: "td-1", Name: "todo_write", Done: true, Details: todo1, FinishedAt: t0.Add(10 * time.Second)},
 				},
 			},
 			{
 				Id: 3, Seq: 2, ModelID: "claude-sonnet-4", Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "td-2", Name: "todo_write", Done: true, Details: todo2, FinishedAt: t0.Add(34 * time.Second)},
 					{Id: "wr-1", Name: "write", Done: true, Input: writeIn, FinishedAt: t0.Add(40 * time.Second)},
 					{Id: "sh-1", Name: "bash", Done: true, IsError: true, Input: bashIn, Result: "2 of 12 tests failed: window reset late\ndetail line", FinishedAt: t0.Add(45 * time.Second)},
@@ -354,7 +356,7 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 		{ID: "2", Content: "编写限流测试", Status: workflow.TodoInProgress},
 		{ID: "3", Content: "收尾文档", Status: workflow.TodoPending},
 	}})
-	view.Messages[2].ToolCalls = append(view.Messages[2].ToolCalls, &state.ToolCallEntry{
+	view.Messages[2].ToolCalls = append(view.Messages[2].ToolCalls, &statetranscript.ToolCallEntry{
 		Id: "td-3", Name: "todo_write", Done: true, Details: todo3, FinishedAt: t0.Add(50 * time.Second),
 	})
 	a.ViewSignal(view.Id, view).BumpMessages()
@@ -371,7 +373,7 @@ func TestTodoCardFloatingPopupAndEnvSlideAnimation(t *testing.T) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	view := &state.SessionView{
 		Id: "s-wide-history",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "排查 8 智能体内存问题并补全 19 项核验", Done: true},
 			{Id: 2, Seq: 1, Done: false},
 		},
@@ -407,7 +409,7 @@ func TestTodoCardFloatingPopupAndEnvSlideAnimation(t *testing.T) {
 			{ID: "2", Content: "输出最终复核结论", Status: workflow.TodoPending},
 		},
 	})
-	view.Messages[1].ToolCalls = []*state.ToolCallEntry{{Id: "tc-1", Name: "todo_write", Done: true, Details: det}}
+	view.Messages[1].ToolCalls = []*statetranscript.ToolCallEntry{{Id: "tc-1", Name: "todo_write", Done: true, Details: det}}
 	a.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	tt.Advance(220 * time.Millisecond)
@@ -517,7 +519,7 @@ func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 		{ID: "1", Content: "收集依赖", Status: workflow.TodoCompleted, DurationSec: 12},
 		{ID: "2", Content: "运行门禁", ActiveForm: "正在运行门禁", Status: workflow.TodoInProgress},
 	}})
-	view.Messages[1].ToolCalls = append(view.Messages[1].ToolCalls, &state.ToolCallEntry{
+	view.Messages[1].ToolCalls = append(view.Messages[1].ToolCalls, &statetranscript.ToolCallEntry{
 		Id: "tc-todo-2", Name: "todo_write", Done: true, Details: step2Det,
 	})
 	a.ViewSignal(view.Id, view).BumpMessages()

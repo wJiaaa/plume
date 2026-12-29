@@ -7,6 +7,7 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 )
 
@@ -74,7 +75,7 @@ func (t *Controller) pumpPostTurnWakes(view *state.SessionView) bool {
 
 // deferRevealPumpIfNeeded 在前台可见流式回复仍在播尾时启用快收尾并暂缓自动出队；
 // 非前台、已播完或已开减少动效时直接返回 false，保持零延迟推进。
-func (t *Controller) deferRevealPumpIfNeeded(view *state.SessionView, reply *state.ChatMessage) bool {
+func (t *Controller) deferRevealPumpIfNeeded(view *state.SessionView, reply *statetranscript.ChatMessage) bool {
 	a := t.App
 	if a == nil || view == nil || reply == nil || !reply.NeedsRevealHandoff(a.ReduceMotion(), a.HasAtEndTranscript(view)) {
 		return false
@@ -153,7 +154,7 @@ func (t *Controller) buildSteerRevealConsumer(
 	ctx context.Context,
 	snap *turnLaunchSnapshot,
 	sessionID string,
-	curReply **state.ChatMessage,
+	curReply **statetranscript.ChatMessage,
 ) func() (session.QueueItem, func(), bool) {
 	if snap == nil || snap.rt == nil || snap.rt.Agent == nil || sessionID == "" {
 		return nil

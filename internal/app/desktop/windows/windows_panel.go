@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -181,7 +182,7 @@ func (a *view) popoutPanelTab(tabID int) {
 					closeTitle = host.PanelTabLabel(pw.TabRef, locales.In(locales.ActiveLocale()))
 				}
 				mainWin := a.app.MainWindow()
-				mainWin.Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{
+				mainWin.Confirms.SetTerminalClose(&stateoverlay.TerminalCloseConfirmState{
 					TabID: pw.TabRef.ID,
 					Title: closeTitle,
 				})
@@ -192,7 +193,7 @@ func (a *view) popoutPanelTab(tabID int) {
 			})
 			return
 		}
-		if (strings.HasPrefix(pw.TabRef.Kind, "ext:") || pw.TabRef.Kind == string(state.PanelSideChat)) && host.ClosePanelTab != nil {
+		if (strings.HasPrefix(pw.TabRef.Kind, "ext:") || pw.TabRef.Kind == string(statewf.PanelSideChat)) && host.ClosePanelTab != nil {
 			// 因为契约插件面板或原生侧边聊天可能声明关闭前确认守卫（如删除非空侧聊子会话），
 			// 所以原生关窗须先阻止系统直接销毁，统一经 ClosePanelTab(tabID, false) 走关闭守卫链路。
 			e.PreventDefault()

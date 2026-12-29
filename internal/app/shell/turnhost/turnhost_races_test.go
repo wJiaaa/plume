@@ -14,6 +14,8 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -27,7 +29,7 @@ func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 	a := &state.App{
 		RT:        &state.Runtime{Agent: &agent.Kernel{}},
 		CurrentID: "sess-a",
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "p/model-a", ProviderID: "p", ModelID: "model-a", Name: "Model A"},
 			{Id: "p/model-b", ProviderID: "p", ModelID: "model-b", Name: "Model B"},
 		},
@@ -45,7 +47,7 @@ func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 	var sentViewID, sentText string
 	th := &Host{
 		TurnOps: TurnOps{
-			SendMessageToViewWithDelivery: func(view *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+			SendMessageToViewWithDelivery: func(view *state.SessionView, _ bool, rawText string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 				if view != nil {
 					sentViewID = view.Id
 				}
@@ -168,10 +170,10 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 		},
 	}
 	a.Composer.FileExistCWD = projA
-	a.Composer.FileExistCache = map[string]state.WorkspacePathKind{"a.go": state.WorkspacePathFile}
-	a.Composer.ExtFileExistCache = map[string]state.WorkspacePathKind{
-		filepath.Join(canonA, "keep.go"):   state.WorkspacePathFile,
-		filepath.Join(canonB, "change.go"): state.WorkspacePathFile,
+	a.Composer.FileExistCache = map[string]pane.WorkspacePathKind{"a.go": pane.WorkspacePathFile}
+	a.Composer.ExtFileExistCache = map[string]pane.WorkspacePathKind{
+		filepath.Join(canonA, "keep.go"):   pane.WorkspacePathFile,
+		filepath.Join(canonB, "change.go"): pane.WorkspacePathFile,
 	}
 	a.WorkspaceCacheEntryFor(projA).GitStatusGen = 7
 
@@ -193,7 +195,7 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 	})
 
 	// 1. 后台会话 B 修改 projB 文件：绝不得清空 projA 的 FileExistCache 或扰动 projA 的 WorkspaceCache。
-	curReplyB := &state.ChatMessage{Id: 1}
+	curReplyB := &statetranscript.ChatMessage{Id: 1}
 	depsB := CallbackDeps{
 		App:               a,
 		View:              a.Views["sess-b"],
@@ -207,7 +209,7 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 		llm.Content{DiffPath: "change.go"},
 	)
 
-	if len(a.Composer.FileExistCache) != 1 || a.Composer.FileExistCache["a.go"] != state.WorkspacePathFile || a.Composer.FileExistCWD != projA {
+	if len(a.Composer.FileExistCache) != 1 || a.Composer.FileExistCache["a.go"] != pane.WorkspacePathFile || a.Composer.FileExistCWD != projA {
 		t.Fatalf("后台修改 projB 不得清空激活会话 projA 的 FileExistCache：cache=%v cwd=%q", a.Composer.FileExistCache, a.Composer.FileExistCWD)
 	}
 	if a.WorkspaceCacheEntryFor(projA).GitStatusGen != 7 {
@@ -231,7 +233,7 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 	}
 
 	// 2. 激活会话 A 修改 projA 文件：应正常清空 projA 的 FileExistCache。
-	curReplyA := &state.ChatMessage{Id: 2}
+	curReplyA := &statetranscript.ChatMessage{Id: 2}
 	depsA := CallbackDeps{
 		App:               a,
 		View:              a.Views["sess-a"],
@@ -367,11 +369,11 @@ func TestRevertAndEditResendForNonActiveSessionIsolation(t *testing.T) {
 	_ = store.Append(ctx, sB.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "修改 B 的代码"}}})
 	_ = store.Append(ctx, sB.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "已修改"}}})
 
-	msgA := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "会话 A 的问题", Done: true}
-	msgB := &state.ChatMessage{Id: 10, Seq: 0, Mine: true, Text: "修改 B 的代码", Done: true}
-	replyB := &state.ChatMessage{
+	msgA := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "会话 A 的问题", Done: true}
+	msgB := &statetranscript.ChatMessage{Id: 10, Seq: 0, Mine: true, Text: "修改 B 的代码", Done: true}
+	replyB := &statetranscript.ChatMessage{
 		Id: 11, Seq: 1, Mine: false, Text: "已修改", Done: true,
-		ToolCalls: []*state.ToolCallEntry{{Id: "call-1", Name: "write", Done: true, Changes: ref}},
+		ToolCalls: []*statetranscript.ToolCallEntry{{Id: "call-1", Name: "write", Done: true, Changes: ref}},
 	}
 
 	sB.Model = "p/model-b"
@@ -383,26 +385,26 @@ func TestRevertAndEditResendForNonActiveSessionIsolation(t *testing.T) {
 		RT:        rt,
 		DataDir:   dataDir,
 		CurrentID: sA.ID,
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "p/model-a", ProviderID: "p", ModelID: "model-a"},
 			{Id: "p/model-b", ProviderID: "p", ModelID: "model-b"},
 		},
 		ModelIdx: 0,
 		Sessions: []session.Summary{sA, sB},
 		Views: map[string]*state.SessionView{
-			sA.ID: {Id: sA.ID, Messages: []*state.ChatMessage{msgA}},
-			sB.ID: {Id: sB.ID, Messages: []*state.ChatMessage{msgB, replyB}},
+			sA.ID: {Id: sA.ID, Messages: []*statetranscript.ChatMessage{msgA}},
+			sB.ID: {Id: sB.ID, Messages: []*statetranscript.ChatMessage{msgB, replyB}},
 		},
 	}
 	a.AgentRuntime.Workflow.FileChanges = fcMgr
 	a.Composer.Input = "正在输入的 A 草稿"
-	a.Composer.Attachments = []state.PendingAttachment{{Id: "att-a", Name: "a.png"}}
+	a.Composer.Attachments = []pane.PendingAttachment{{Id: "att-a", Name: "a.png"}}
 
 	// 1. 对非激活会话 sB 调用 RequestEditResendWithFilesFor（无文件变更的另一条消息）验证严格命中 sB 模型而非 sA 模型。
-	msgBNoChange := &state.ChatMessage{Id: 12, Seq: 2, Mine: true, Text: "无文件变更消息", Done: true}
+	msgBNoChange := &statetranscript.ChatMessage{Id: 12, Seq: 2, Mine: true, Text: "无文件变更消息", Done: true}
 	a.Views[sB.ID].Messages = append(a.Views[sB.ID].Messages, msgBNoChange)
 	var resendViewID, resendModelID string
-	RequestEditResendWithFilesFor(a, nil, sB.ID, msgBNoChange, "编辑后的 B", func(v *state.SessionView, _ int, _ string, _ []llm.Content, m state.ComposerModel, _ ...llm.FileAttachment) {
+	RequestEditResendWithFilesFor(a, nil, sB.ID, msgBNoChange, "编辑后的 B", func(v *state.SessionView, _ int, _ string, _ []llm.Content, m pane.ComposerModel, _ ...llm.FileAttachment) {
 		resendViewID = v.Id
 		resendModelID = m.Id
 	})
@@ -443,8 +445,8 @@ func TestSessionHasDraftAttachmentsIsolation(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-a",
 	}
-	a.SaveSessionDraft("sess-c", state.SessionDraft{Attachments: []state.PendingAttachment{{Id: "att-c", Name: "c.txt"}}})
-	a.Composer.Attachments = []state.PendingAttachment{{Id: "att-a", Name: "a.txt"}}
+	a.SaveSessionDraft("sess-c", state.SessionDraft{Attachments: []pane.PendingAttachment{{Id: "att-c", Name: "c.txt"}}})
+	a.Composer.Attachments = []pane.PendingAttachment{{Id: "att-a", Name: "a.txt"}}
 
 	if !sessionops.SessionHasDraftAttachments(a, "sess-a") {
 		t.Fatal("当前激活会话 sess-a 带有附件时应返回 true")
@@ -459,12 +461,12 @@ func TestSessionHasDraftAttachmentsIsolation(t *testing.T) {
 	if !ok {
 		t.Fatal("打开副分屏失败")
 	}
-	secondary.EnsureComposer().Quotes = []state.DraftQuote{{}}
+	secondary.EnsureComposer().Quotes = []pane.DraftQuote{{}}
 	if !sessionops.SessionHasDraftAttachments(a, "sess-b") {
 		t.Fatal("副分屏正在编辑的引文应阻止手动压缩")
 	}
 	secondary.Composer.Quotes = nil
-	a.SaveSessionDraft("sess-b", state.SessionDraft{Attachments: []state.PendingAttachment{{Id: "old"}}})
+	a.SaveSessionDraft("sess-b", state.SessionDraft{Attachments: []pane.PendingAttachment{{Id: "old"}}})
 	a.CurrentID = "sess-b"
 	if sessionops.SessionHasDraftAttachments(a, "sess-b") || !sessionops.SessionHasDraftAttachments(a, "sess-a") {
 		t.Fatal("聚焦副分屏后应读取各自的活输入，已移除的附件不能从旧快照复活")

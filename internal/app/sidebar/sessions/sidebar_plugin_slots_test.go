@@ -100,7 +100,7 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Key("title-anchor").Style(s.Width(28), s.Height(28)).Ref(&a.ChatTitleMenuHandle)
-			ui.Box().Key("row-anchor").Style(s.Width(28), s.Height(28)).Ref(&a.SessionMenuAnchorHandle)
+			ui.Box().Key("row-anchor").Style(s.Width(28), s.Height(28)).Ref(h.ViewState().SessionMenuAnchorHandleRef())
 			BuildSessionMenu(a, h)
 		})
 	}, 960, 640)
@@ -247,7 +247,7 @@ func TestSidebarOpenInSubmenuBuiltInSplitEntry(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Key("title-anchor").Style(s.Width(28), s.Height(28)).Ref(&a.ChatTitleMenuHandle)
-			ui.Box().Key("row-anchor").Style(s.Width(28), s.Height(28)).Ref(&a.SessionMenuAnchorHandle)
+			ui.Box().Key("row-anchor").Style(s.Width(28), s.Height(28)).Ref(h.ViewState().SessionMenuAnchorHandleRef())
 			BuildSessionMenu(a, h)
 		})
 	}, 960, 640)

@@ -15,6 +15,8 @@ import (
 	turncollab "plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
@@ -46,7 +48,7 @@ func newCollabTestState(t *testing.T, store *session.Store) (*state.App, *state.
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		},
 		ModelIdx: 0,
@@ -72,7 +74,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 			App:            a,
 			Runtime:        rt,
 			ReloadSessions: func() { reconciled.Add(1) },
-			StartTurn: func(view *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+			StartTurn: func(view *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 				// 触发 StartTurn 拒启前关闭 store，使 LIFO 删库补偿失败并走 OnSessionReconcile。
 				_ = store.Close()
 				return false
@@ -123,7 +125,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		svc := turncollab.New(turncollab.Deps{
 			App:     a,
 			Runtime: rt,
-			StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+			StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 				startCalls.Add(1)
 				return false
 			},
@@ -167,7 +169,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 			RT:      rt,
 			DataDir: dataDir,
 			Views:   map[string]*state.SessionView{},
-			Models:  []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}},
+			Models:  []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}},
 		}
 		a.InsertSessionSummary(session.Summary{ID: "parent-wake", Title: "Parent"}, 0)
 		a.InsertSessionSummary(session.Summary{ID: "archived-wake", Title: "Archived", Archived: true}, 0)
@@ -301,7 +303,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 	// 模拟冷重启：Sessions 中存在摘要，但 Views[childID] 为空（用户尚未打开子面板）。
 	a.ReplaceSessionList([]session.Summary{parentSum, childSum})
 	a.Views = map[string]*state.SessionView{}
-	a.Models = []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
+	a.Models = []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
 
 	sessCtl := sessionctl.New(a)
 	var (
@@ -315,7 +317,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 		App:      a,
 		Runtime:  rt,
 		Sessions: sessCtl,
-		StartTurn: func(view *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(view *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			startTurnCount++
 			sawLoading = view.Loading
 			sawMsgCount = len(view.Messages)
@@ -403,7 +405,7 @@ func TestSubsessionTurnIsLaunchNotHuman(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.ReplaceSessionList([]session.Summary{parentSum, spawnedSum})
-	a.Models = []state.ComposerModel{{
+	a.Models = []pane.ComposerModel{{
 		Id:         "openai/gpt-5",
 		ProviderID: "openai",
 		ModelID:    "gpt-5",
@@ -418,7 +420,7 @@ func TestSubsessionTurnIsLaunchNotHuman(t *testing.T) {
 	observedCh := make(chan observedCause, 1)
 	finishedCh := make(chan struct{}, 1)
 
-	a.NewProviderModel = func(state.ComposerModel) agent.Model {
+	a.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return stubSubsessionModel{
 			onStream: func(context.Context) {
 				cause, has := rt.Collab.Causes().Current(spawnedSum.ID)
@@ -636,7 +638,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.ReplaceSessionList([]session.Summary{parentSum, childSum})
-	a.Models = []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}}
+	a.Models = []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}}
 
 	sessCtl := sessionctl.New(a)
 	turnCtl := turnctl.New(a, sessCtl)
@@ -682,7 +684,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	confirm()
 
 	// 验证 turnhost.OnSteered 消费非人类插话项时同样不升格 CauseHuman，但消费人类项（Origin/FromPlugin 为空）仍正常升格。
-	curReply := &state.ChatMessage{Id: 1}
+	curReply := &statetranscript.ChatMessage{Id: 1}
 	cb := turnhost.BuildTurnCallbacks(turnhost.CallbackDeps{
 		App:                a,
 		View:               childView,
@@ -691,7 +693,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 		Update:             func(fn func()) { rt.Dispatch(fn) },
 		UpdateAndNotify:    func(fn func()) { rt.Dispatch(fn) },
 		NewMessage:         turnCtl.NewMessage,
-		MarkWaitingRetries: func(*state.ChatMessage, string) {},
+		MarkWaitingRetries: func(*statetranscript.ChatMessage, string) {},
 	})
 	cb.OnSteered(peeked, 2)
 	if rt.Collab.Causes().CanAutoSpawn(childSum.ID) {

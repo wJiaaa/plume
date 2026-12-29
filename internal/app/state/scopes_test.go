@@ -8,13 +8,16 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
+	statenav "plume/internal/app/state/interaction/navigation"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 )
 
 func TestSplitPanesIndependentModelMenuAndAutocompleteIsolation(t *testing.T) {
 	a := &App{
-		Models: []ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", Provider: "OpenAI", Name: "GPT-5"},
 			{Id: "anthropic/claude-opus-4", Provider: "Anthropic", Name: "Claude Opus 4"},
 		},
@@ -117,7 +120,7 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 	mainWin.SetNotifyOpen(true)
 	mainPane.ModelMenu.SetOpen(true)
 	mainWin.OpenSessionBypassConfirm("primary", "s-main")
-	mainWin.OpenImageLightbox("", []LightboxImage{{Title: "main.png", Path: "main.png"}}, 0)
+	mainWin.OpenImageLightbox("", []stateoverlay.LightboxImage{{Title: "main.png", Path: "main.png"}}, 0)
 	// 重新打开主窗临时弹层（OpenImageLightbox 内部会先清理本窗临时弹层）
 	mainWin.SetNotifyOpen(true)
 	mainPane.ModelMenu.SetOpen(true)
@@ -129,15 +132,15 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 	sessPane.SetPermOpen(true)
 	swPane.EnsureComposer().Ac.Open = true
 	sessWin.EnvCard.OverlayOpen = true
-	sessWin.OpenImageLightbox(swPane.ID, []LightboxImage{{Title: "popout.png", Path: "popout.png"}}, 0)
+	sessWin.OpenImageLightbox(swPane.ID, []stateoverlay.LightboxImage{{Title: "popout.png", Path: "popout.png"}}, 0)
 	sessPane.ModelMenu.SetOpen(true)
 	sessPane.SetPermOpen(true)
 	swPane.EnsureComposer().Ac.Open = true
 	sessWin.EnvCard.OverlayOpen = true
 	sessWin.RefreshPanePopoverState()
 
-	panelWin.OpenImageLightbox(panelWinID, []LightboxImage{{Title: "panel.png", Path: "panel.png"}}, 0)
-	panelWin.Confirms.SetTerminalClose(&TerminalCloseConfirmState{TabID: 7, Title: "term-1"})
+	panelWin.OpenImageLightbox(panelWinID, []stateoverlay.LightboxImage{{Title: "panel.png", Path: "panel.png"}}, 0)
+	panelWin.Confirms.SetTerminalClose(&stateoverlay.TerminalCloseConfirmState{TabID: 7, Title: "term-1"})
 	_ = ui.Untrack(panelWin.Confirms.WatchTerminalClose)
 	panelWin.ShiftHeld = true
 	panelWin.RefreshPanePopoverState()
@@ -242,7 +245,7 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 
 	// 副窗打开 Rename 与 RevertModal：主窗不得认领，且主窗自身 Bypass 确认仍独立可用。
 	popWin.SetConfirmTarget(popID, "s-pop")
-	a.SessionList.Rename = &SessionRenameState{SessionID: "s-pop", WindowID: popID, Draft: "x"}
+	a.SessionList.Rename = &statenav.SessionRenameState{SessionID: "s-pop", WindowID: popID, Draft: "x"}
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-pop", WindowID: popID}
 	a.AgentRuntime.Workflow.BumpRevertModal()
 	gotConfirm := mainWin.OpenSessionBypassConfirm("primary", "s-main")
@@ -284,7 +287,7 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 	if mainWin.Confirms.TargetPaneID != "" {
 		t.Fatalf("副窗打开/关闭确认弹窗不应污染主窗 TargetPaneID，got=%q", mainWin.Confirms.TargetPaneID)
 	}
-	a.SessionList.Rename = &SessionRenameState{SessionID: "s-main", WindowID: MainWindowID, Draft: "ok"}
+	a.SessionList.Rename = &statenav.SessionRenameState{SessionID: "s-main", WindowID: MainWindowID, Draft: "ok"}
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-main", WindowID: MainWindowID}
 	a.AgentRuntime.Workflow.BumpRevertModal()
 	if !mainWin.HasSessionDialog() || !ownsRevert(mainWin) {
@@ -353,8 +356,8 @@ func TestWindowScopeSelectionQuoteObserversIsolationAndCleanup(t *testing.T) {
 	panelID := PanelWindowID(12)
 	panelWin := a.EnsureWindow(panelID, true)
 
-	mainQ := &SelectionQuoteState{ListRect: ui.Rect{X: 0, Y: 0, W: 400, H: 400}}
-	panelQ := &SelectionQuoteState{ListRect: ui.Rect{X: 0, Y: 0, W: 400, H: 400}}
+	mainQ := &transcript.SelectionQuoteState{ListRect: ui.Rect{X: 0, Y: 0, W: 400, H: 400}}
+	panelQ := &transcript.SelectionQuoteState{ListRect: ui.Rect{X: 0, Y: 0, W: 400, H: 400}}
 	mainTick := mainQ.EnsureTick()
 	panelTick := panelQ.EnsureTick()
 
@@ -407,16 +410,13 @@ func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
 	popID := SessionWindowID("s-rw")
 	popWin := a.EnsureWindow(popID, true)
 
-	var onboardHits, lightboxHits, updHits, storageHits, archClearHits, modelsHits, datePickerHits, popModalHits, popLightboxHits int
+	var onboardHits, lightboxHits, updHits, storageHits, popModalHits, popLightboxHits int
 	var lastPopModal bool
 	tt := ui.NewTester(func() {
 		ui.Watch(mainWin.WatchOnboardingOpen, func(_, _ bool) { onboardHits++ })
 		ui.Watch(mainWin.Lightbox.WatchOpen, func(_, _ bool) { lightboxHits++ })
 		ui.Watch(a.WatchUpdateModalOpen, func(_, _ bool) { updHits++ })
 		ui.Watch(mainWin.Confirms.WatchStorageConfirmOpen, func(_, _ bool) { storageHits++ })
-		ui.Watch(a.Settings.WatchArchivedClearConfirm, func(_, _ bool) { archClearHits++ })
-		ui.Watch(a.Settings.SettingsModels.WatchOverlayRev, func(_, _ uint64) { modelsHits++ })
-		ui.Watch(a.Settings.WatchStorageDatePickerOpen, func(_, _ bool) { datePickerHits++ })
 		ui.Watch(func() bool { return a.WatchPopoutModalOpen(popID) }, func(open, _ bool) {
 			popModalHits++
 			lastPopModal = open
@@ -442,7 +442,7 @@ func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
 	tt.Frame()
 
 	before = lightboxHits
-	a.OpenImageLightbox([]LightboxImage{{Title: "a.png", Path: "a.png"}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "a.png", Path: "a.png"}}, 0)
 	tt.Frame()
 	if lightboxHits == before || !mainWin.Lightbox.IsOpen() {
 		t.Fatal("OpenImageLightbox 必须唤醒 Lightbox.WatchOpen")
@@ -458,10 +458,10 @@ func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
 		t.Fatal("BumpUpd 必须唤醒 WatchUpdateModalOpen")
 	}
 
-	// 验证存储确认框、归档清空确认框、日历弹层与模型子弹窗均通过原生细粒度信号唤醒订阅者，
+	// 验证存储确认框通过原生细粒度信号唤醒订阅者，
 	// 且 Confirms.Reset 原地清空后不切断存储确认信号指针。
 	before = storageHits
-	mainWin.Confirms.SetStoragePurge(&StoragePurgeConfirmState{Days: 7})
+	mainWin.Confirms.SetStoragePurge(&stateoverlay.StoragePurgeConfirmState{Days: 7})
 	tt.Frame()
 	if storageHits == before || !mainWin.Confirms.HasStorageConfirmOpen() {
 		t.Fatal("SetStoragePurge 必须唤醒 WatchStorageConfirmOpen")
@@ -480,35 +480,8 @@ func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
 	mainWin.Confirms.SetArchivedBatchDeleteIDs(nil)
 	tt.Frame()
 
-	before = archClearHits
-	a.Settings.SetArchivedClearConfirm(true)
-	tt.Frame()
-	if archClearHits == before || !a.Settings.IsArchivedClearConfirm() {
-		t.Fatal("SetArchivedClearConfirm 必须唤醒 WatchArchivedClearConfirm")
-	}
-	a.Settings.SetArchivedClearConfirm(false)
-	tt.Frame()
-
-	before = modelsHits
-	a.Settings.SettingsModels.OpenAddModal()
-	tt.Frame()
-	if modelsHits == before {
-		t.Fatal("SettingsModels.OpenAddModal 必须唤醒 SettingsModels.WatchOverlayRev")
-	}
-	a.Settings.SettingsModels.SetAddModal(nil)
-	tt.Frame()
-
-	before = datePickerHits
-	a.Settings.SetStorageDatePickerOpen(true)
-	tt.Frame()
-	if datePickerHits == before || !a.Settings.IsStorageDatePickerOpen() {
-		t.Fatal("SetStorageDatePickerOpen 必须唤醒 WatchStorageDatePickerOpen")
-	}
-	a.Settings.SetStorageDatePickerOpen(false)
-	tt.Frame()
-
 	// 验证副窗内新增的 TerminalClose/FileDelete/FileCandidates 等弹窗也会唤醒 WatchPopoutModalOpen 并与 HasPopoutModalOpen 完全一致。
-	popWin.Confirms.SetTerminalClose(&TerminalCloseConfirmState{TabID: 1, Title: "zsh"})
+	popWin.Confirms.SetTerminalClose(&stateoverlay.TerminalCloseConfirmState{TabID: 1, Title: "zsh"})
 	tt.Frame()
 	if !lastPopModal || !a.HasPopoutModalOpen(popID) {
 		t.Fatalf("副窗打开 TerminalClose 后 WatchPopoutModalOpen/HasPopoutModalOpen 应为 true: watch=%v has=%v", lastPopModal, a.HasPopoutModalOpen(popID))
@@ -520,7 +493,7 @@ func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
 	}
 
 	// 验证 Popout 窗 Lightbox 原地 Reset 不切断底层信号指针，重开后仍可靠唤醒 WatchPopoutModalOpen 与 Lightbox.WatchOpen。
-	popWin.OpenImageLightbox(popID, []LightboxImage{{Title: "pop.png", Path: "pop.png"}}, 0)
+	popWin.OpenImageLightbox(popID, []stateoverlay.LightboxImage{{Title: "pop.png", Path: "pop.png"}}, 0)
 	tt.Frame()
 	if !lastPopModal || !a.HasPopoutModalOpen(popID) {
 		t.Fatalf("副窗打开灯箱后 WatchPopoutModalOpen/HasPopoutModalOpen 应为 true: watch=%v has=%v", lastPopModal, a.HasPopoutModalOpen(popID))
@@ -531,7 +504,7 @@ func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
 		t.Fatalf("Lightbox.Reset 后应保持信号连通并回落为 false: watch=%v has=%v", lastPopModal, a.HasPopoutModalOpen(popID))
 	}
 	beforePopLB := popLightboxHits
-	popWin.OpenImageLightbox(popID, []LightboxImage{{Title: "pop2.png", Path: "pop2.png"}}, 0)
+	popWin.OpenImageLightbox(popID, []stateoverlay.LightboxImage{{Title: "pop2.png", Path: "pop2.png"}}, 0)
 	tt.Frame()
 	if popLightboxHits == beforePopLB || !lastPopModal {
 		t.Fatalf("Lightbox.Reset 后再次打开必须仍唤醒原信号订阅者: lbHits=%d->%d lastPopModal=%v",

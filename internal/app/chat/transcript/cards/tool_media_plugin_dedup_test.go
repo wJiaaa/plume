@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -17,20 +18,20 @@ func TestBuildToolMediaStripExcludesPluginHandledImages(t *testing.T) {
 		"mediaRefs": []string{"media://_imagegen/gen-v2-ref.png"},
 		"items":     []map[string]any{{"mediaRef": "media://_imagegen/gen-v2-item.png"}},
 	})
-	handledCall := &state.ToolCallEntry{
+	handledCall := &statetranscript.ToolCallEntry{
 		Id:      "call-img-gen",
 		Name:    "plume.image/image_generate",
 		Done:    true,
 		Details: genDetails,
 	}
-	normalCall := &state.ToolCallEntry{
+	normalCall := &statetranscript.ToolCallEntry{
 		Id:   "call-read",
 		Name: "read",
 		Done: true,
 	}
 	view := &state.SessionView{
-		Messages: []*state.ChatMessage{{
-			ToolCalls: []*state.ToolCallEntry{normalCall, handledCall},
+		Messages: []*statetranscript.ChatMessage{{
+			ToolCalls: []*statetranscript.ToolCallEntry{normalCall, handledCall},
 			ToolImages: []llm.Content{
 				{Type: "image", Name: "gen-v2-ref.png", Path: "gen-v2-ref.png", MediaType: "image/png"},
 				{Type: "image", Name: "gen-v2-item.png", Path: "gen-v2-item.png", MediaType: "image/png"},
@@ -51,8 +52,8 @@ func TestBuildToolMediaStripExcludesPluginHandledImages(t *testing.T) {
 				nil,
 				"s1",
 				"grp-1",
-				[]state.ToolGroupMember{{Call: normalCall}},
-				[]state.ToolGroupMember{{Call: handledCall}},
+				[]statetranscript.ToolGroupMember{{Call: normalCall}},
+				[]statetranscript.ToolGroupMember{{Call: handledCall}},
 			)
 		})
 	}, 480, 240)

@@ -14,8 +14,10 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -40,9 +42,9 @@ func assertCleanReactive(t *testing.T, tt *ui.Tester) {
 
 func newWiringTestApp() *state.App {
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Views: map[string]*state.SessionView{},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "claude-sonnet", Name: "Claude Sonnet", ContextTokens: 200000},
 		},
 	}
@@ -116,14 +118,14 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	})
 	a.Views["sess-left"] = &state.SessionView{
 		Id: "sess-left",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "左屏用户提问", Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: "左屏助手回复", Done: true},
 		},
 	}
 	a.Views["sess-right"] = &state.SessionView{
 		Id: "sess-right",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 11, Seq: 0, Mine: true, Text: "右屏用户提问", Done: true},
 			{Id: 12, Seq: 1, Mine: false, Text: "右屏助手回复", Done: true},
 		},
@@ -291,7 +293,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	}
 
 	// 2. 多轮对话态：1280px 宽屏下保留 QuestionNav、消息流与输入框统一按 864px 居中（底边距 19px）。
-	a.Views["sess-child"].Messages = []*state.ChatMessage{
+	a.Views["sess-child"].Messages = []*statetranscript.ChatMessage{
 		{Id: 1, Seq: 0, Mine: true, Text: "第一问", Done: true},
 		{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true},
 		{Id: 3, Seq: 2, Mine: true, Text: "第二问", Done: true},
@@ -368,7 +370,7 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 			a.ReplaceSessionList([]session.Summary{{ID: "sess-side", Title: "侧边聊天", CWD: "/tmp/proj"}})
 			a.Views["sess-side"] = &state.SessionView{
 				Id: "sess-side",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: 1, Seq: 0, Mine: true, Text: "第一句", Done: true},
 					{Id: 2, Seq: 1, Mine: false, Text: "侧边回复第一段", Done: true},
 					{Id: 3, Seq: 2, Mine: true, Text: "第二句", Done: true},
@@ -429,7 +431,7 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	})
 	a.Views["sess-a"] = &state.SessionView{
 		Id: "sess-a",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "你好", Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: "收到，这是一段可供划选的回复。", Done: true},
 		},
@@ -437,7 +439,7 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	}
 	a.Views["sess-b"] = &state.SessionView{
 		Id: "sess-b",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 3, Seq: 0, Mine: true, Text: "第二屏你好", Done: true},
 			{Id: 4, Seq: 1, Mine: false, Text: "第二屏回复", Done: true},
 		},
@@ -556,8 +558,8 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	assertCleanReactive(t, selTester)
 
 	// 4. 验证 MentionItems 扩展槽在 @ 补全列表中的接入。
-	items := composer.BuildAutocompleteItems(a, compHost, locales.In(""), state.ComposerTrigger{
-		Kind:  state.TriggerAt,
+	items := composer.BuildAutocompleteItems(a, compHost, locales.In(""), pane.ComposerTrigger{
+		Kind:  pane.TriggerAt,
 		Query: "rev",
 	}, time.Now())
 	foundMention := false

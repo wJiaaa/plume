@@ -44,20 +44,21 @@ func (a *view) archivedGroupStateReaders(
 	resolveData func(bool) archivedViewData,
 ) (isForced, isExpanded func() bool, labelFn, countFn func() string) {
 	c := ui.Current()
+	st := a.storageState()
 	isForced = func() bool {
-		_ = a.app.Settings.WatchArchivedRev()
-		return strings.TrimSpace(querySig.Get()) != "" || a.app.Settings.ArchivedProjectFilter != "" || a.app.Settings.ArchivedSelectMode
+		_ = st.WatchArchivedRev()
+		return strings.TrimSpace(querySig.Get()) != "" || st.ArchivedProjectFilter != "" || st.ArchivedSelectMode
 	}
 	isExpanded = func() bool {
-		_ = a.app.Settings.WatchArchivedRev()
-		return isForced() || a.app.Settings.ArchivedExpandedGroups[gKey]
+		_ = st.WatchArchivedRev()
+		return isForced() || st.ArchivedExpandedGroups[gKey]
 	}
 
 	// 因为分组在被筛选或删空移出前可能触发一次末帧绑定读取，所以保留最近一次有效标题与条数避免闪空。
 	var lastLabel string
 	var lastCount int
 	readHeaderMeta := func() (string, int) {
-		_ = a.app.Settings.WatchArchivedRev()
+		_ = st.WatchArchivedRev()
 		sb := a.app.SidebarSignals()
 		_, _ = sb.WatchSessions(), sb.WatchProjects()
 		for _, g := range resolveData(false).groups {
@@ -99,8 +100,9 @@ func (a *view) buildArchivedGroupSection(
 		return len(keys) > 0 && keys[0] == gKey
 	}
 
+	st := a.storageState()
 	sessionsMemo := ui.NewMemoFunc(func() []session.Summary {
-		_ = a.app.Settings.WatchArchivedRev()
+		_ = st.WatchArchivedRev()
 		sb := a.app.SidebarSignals()
 		_, _ = sb.WatchSessions(), sb.WatchProjects()
 		for _, g := range resolveData(false).groups {
@@ -272,9 +274,11 @@ func (a *view) buildArchivedGroupHeaderRow(spec archivedGroupHeaderSpec, ap arch
 		OnHover:    func(in bool) { hovered.Set(in) },
 		OnClick: func() {
 			if !ui.Untrack(spec.isForced) {
-				next := !a.app.Settings.ArchivedExpandedGroups[gKey]
-				a.app.Settings.ArchivedExpandedGroups[gKey] = next
-				a.app.Settings.BumpArchivedRev()
+				st := a.storageState()
+				st.EnsureArchivedMaps()
+				next := !st.ArchivedExpandedGroups[gKey]
+				st.ArchivedExpandedGroups[gKey] = next
+				st.BumpArchivedRev()
 				if spec.onAfterToggle != nil {
 					spec.onAfterToggle(next)
 				}
@@ -299,6 +303,7 @@ func (a *view) buildArchivedGroupHeaderRow(spec archivedGroupHeaderSpec, ap arch
 
 func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette) {
 	c := ui.Current()
+	st := a.storageState()
 	titleFor := func(locale string) string {
 		if sess.Title != "" {
 			return sess.Title
@@ -307,14 +312,14 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette)
 	}
 	watchArchivedBool := func(read func() bool) func() bool {
 		return func() bool {
-			_ = a.app.Settings.WatchArchivedRev()
+			_ = st.WatchArchivedRev()
 			return read()
 		}
 	}
 	ui.Row().Key("arch-"+sess.ID).Style(
 		s.Width(s.Fill), s.Padding(10, 16, 10, 32), s.Gap(12), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(ap.lineSoft),
 	).Children(func() {
-		ui.Show(watchArchivedBool(func() bool { return a.app.Settings.ArchivedSelectMode }), func() {
+		ui.Show(watchArchivedBool(func() bool { return st.ArchivedSelectMode }), func() {
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key: "arch-cb-" + sess.ID,
 				Label: func() string {
@@ -329,7 +334,7 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette)
 				Justify: s.Center,
 				OnClick: func() { a.toggleArchivedSelected(sess.ID) },
 				Children: func(_ primitive.InteractiveState) {
-					ui.DynamicOn(watchArchivedBool(func() bool { return a.app.Settings.ArchivedSelected[sess.ID] }), func(checked bool) {
+					ui.DynamicOn(watchArchivedBool(func() bool { return st.ArchivedSelected[sess.ID] }), func(checked bool) {
 						ic, col := icons.Square, ap.inkFaint
 						if checked {
 							ic, col = icons.CheckSquare, ap.accent
@@ -352,7 +357,7 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette)
 				s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip),
 			},
 			OnClick: func() {
-				if a.app.Settings.ArchivedSelectMode {
+				if st.ArchivedSelectMode {
 					a.toggleArchivedSelected(sess.ID)
 					return
 				}
@@ -372,14 +377,14 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette)
 						}).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					})
 					ui.Text(func() string {
-						_ = a.app.Settings.WatchArchivedRev()
+						_ = st.WatchArchivedRev()
 						loc := locales.In(c.Locale())
 						return loc.SettingsArchivedItemDetail(sess.MessageCount, kit.SessionAgeIfValid(loc, sess.UpdatedAt, kit.WallNow(c)))
 					}).Style(s.FontSize(12), s.TextColor(ap.inkFaint), s.SingleLine(true))
 				})
 			},
 		})
-		ui.Show(watchArchivedBool(func() bool { return !a.app.Settings.ArchivedSelectMode }), func() {
+		ui.Show(watchArchivedBool(func() bool { return !st.ArchivedSelectMode }), func() {
 			ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:   "arch-restore-" + sess.ID,
@@ -390,7 +395,7 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette)
 						if a.host.SetSessionArchived != nil {
 							a.host.SetSessionArchived(sess.ID, false)
 						}
-						a.app.Settings.BumpArchivedRev()
+						st.BumpArchivedRev()
 					},
 				})
 				action.Button(action.ButtonSpec{

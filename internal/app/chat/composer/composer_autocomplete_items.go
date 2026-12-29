@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/chat/composer/mentions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
@@ -21,7 +22,7 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-func acItemsContentEqual(a, b []state.AcItem) bool {
+func acItemsContentEqual(a, b []pane.AcItem) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -71,7 +72,7 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 		cursor = totalRunes
 	}
 	effPlain, effCursor := effectiveAutocompleteInput(plain, cursor, pc.draft.ComposerField.PreeditText())
-	var trig state.ComposerTrigger
+	var trig pane.ComposerTrigger
 	if ac.CachedTrigValid && ac.CachedTrigInput == effPlain && ac.CachedTrigCursor == effCursor {
 		trig = ac.CachedTrig
 	} else {
@@ -81,13 +82,13 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 		ac.CachedTrigCursor = effCursor
 		ac.CachedTrig = trig
 	}
-	if trig.Kind == state.TriggerSlash && !pc.draft.ComposerField.CaretInPlainFirstPara() {
-		trig = state.ComposerTrigger{}
+	if trig.Kind == pane.TriggerSlash && !pc.draft.ComposerField.CaretInPlainFirstPara() {
+		trig = pane.ComposerTrigger{}
 	}
-	if isSub, isSide := a.composerSessionRole(pc); isSub && !isSide && (trig.Kind == state.TriggerSlash || trig.Kind == state.TriggerDollar) {
-		trig = state.ComposerTrigger{}
+	if isSub, isSide := a.composerSessionRole(pc); isSub && !isSide && (trig.Kind == pane.TriggerSlash || trig.Kind == pane.TriggerDollar) {
+		trig = pane.ComposerTrigger{}
 	}
-	if trig.Kind == state.TriggerNone {
+	if trig.Kind == pane.TriggerNone {
 		clearAutocompleteState(ac)
 		return changed()
 	}
@@ -96,21 +97,21 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 		ac.SlashWasActive = false
 		return changed()
 	}
-	ac.Dismissed = state.ComposerTrigger{}
+	ac.Dismissed = pane.ComposerTrigger{}
 
 	switch trig.Kind {
-	case state.TriggerSlash:
+	case pane.TriggerSlash:
 		if !ac.SlashWasActive {
 			ac.SlashWasActive = true
 			a.refreshLocalExtensionsFor(pc, true)
 		} else {
 			a.ensureLocalExtensionsLoadedFor(pc)
 		}
-	case state.TriggerAt:
+	case pane.TriggerAt:
 		ac.SlashWasActive = false
 		a.ensureWorkspaceFilesLoadedFor(pc)
 		a.ensureLocalExtensionsLoadedFor(pc)
-	case state.TriggerDollar:
+	case pane.TriggerDollar:
 		ac.SlashWasActive = false
 		a.ensureLocalExtensionsLoadedFor(pc)
 	}
@@ -118,11 +119,11 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 	loc := ui.Untrack(c.Locale)
 	var sessionsSig, touchedSig uint64
 	var nowMin int64
-	if trig.Kind == state.TriggerAt {
+	if trig.Kind == pane.TriggerAt {
 		sessionsSig, touchedSig = a.computeAtAutocompleteSigs(pc)
 		nowMin = c.Now().Unix() / 60
 	}
-	cacheKey := state.AcItemsCacheKey{
+	cacheKey := pane.AcItemsCacheKey{
 		Trig:          trig,
 		FileCacheGen:  ac.FileCacheGen,
 		ExtCacheGen:   ac.ExtCacheGen,
@@ -136,7 +137,7 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 		CommandsLen:   len(ac.Commands),
 		SkillsLen:     len(ac.Skills),
 	}
-	var items []state.AcItem
+	var items []pane.AcItem
 	hasMentions := a.host.MentionAggregator != nil || (a.host.HasMentionProviders != nil && a.host.HasMentionProviders())
 	if !hasMentions && a.host.HasMentionProviders == nil && a.host.MentionItems != nil {
 		hasMentions = true
@@ -145,13 +146,13 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 	if !hasCommands && a.host.HasCommandProviders == nil && (a.host.SlashCommands != nil || a.host.DollarCommands != nil) {
 		hasCommands = true
 	}
-	hasDynamicPlugins := (trig.Kind == state.TriggerSlash && a.host.EngineSlashCommands != nil) ||
-		(trig.Kind == state.TriggerAt && hasMentions) ||
-		((trig.Kind == state.TriggerSlash || trig.Kind == state.TriggerDollar) && hasCommands)
+	hasDynamicPlugins := (trig.Kind == pane.TriggerSlash && a.host.EngineSlashCommands != nil) ||
+		(trig.Kind == pane.TriggerAt && hasMentions) ||
+		((trig.Kind == pane.TriggerSlash || trig.Kind == pane.TriggerDollar) && hasCommands)
 	if !hasDynamicPlugins && ac.CachedItemsValid && ac.CachedItemsKey == cacheKey {
 		items = ac.Items
 	} else {
-		items = a.buildAutocompleteItemsWithSigFor(pc, locales.In(loc), trig, c.Now(), touchedSig, trig.Kind == state.TriggerAt)
+		items = a.buildAutocompleteItemsWithSigFor(pc, locales.In(loc), trig, c.Now(), touchedSig, trig.Kind == pane.TriggerAt)
 		ac.CachedItemsKey = cacheKey
 		ac.CachedItemsValid = true
 	}
@@ -163,7 +164,7 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 	}
 	ac.Trigger = trig
 	ac.Items = items
-	if trig.Kind == state.TriggerSlash && len(items) == 0 {
+	if trig.Kind == pane.TriggerSlash && len(items) == 0 {
 		ac.Open = false
 		ac.Active = 0
 		return changed()
@@ -179,11 +180,11 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 	return changed()
 }
 
-func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
+func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, trig pane.ComposerTrigger, now time.Time) []pane.AcItem {
 	return a.buildAutocompleteItemsWithSigFor(pc, m, trig, now, 0, false)
 }
 
-func (a *view) atFileAcItemsFor(pc paneComposer, m locales.Messages, q string, qm acQueryMatcher, touchedSig uint64, hasTouchedSig bool) []state.AcItem {
+func (a *view) atFileAcItemsFor(pc paneComposer, m locales.Messages, q string, qm acQueryMatcher, touchedSig uint64, hasTouchedSig bool) []pane.AcItem {
 	ac := pc.ac
 	if len(ac.Files) == 0 {
 		return nil
@@ -216,12 +217,12 @@ func (a *view) atFileAcItemsFor(pc paneComposer, m locales.Messages, q string, q
 }
 
 func scoreAndBuildAtFileItems(
-	files []state.AcFileEntry,
+	files []pane.AcFileEntry,
 	lowerFiles []acLowerFileEntry,
 	qm acQueryMatcher,
 	sv *state.SessionView,
 	groupLabel string,
-) []state.AcItem {
+) []pane.AcItem {
 	type scoredFile struct{ idx, score int }
 	fileHits := make([]scoredFile, 0, min(len(files), 64))
 	for idx, f := range files {
@@ -250,19 +251,19 @@ func scoreAndBuildAtFileItems(
 		return files[fileHits[i].idx].Rel < files[fileHits[j].idx].Rel
 	})
 	limit := min(len(fileHits), 28)
-	items := make([]state.AcItem, 0, limit)
+	items := make([]pane.AcItem, 0, limit)
 	for i := 0; i < limit; i++ {
 		f := files[fileHits[i].idx]
-		kind, base := state.AcKindFile, filepath.Base(f.Rel)
+		kind, base := pane.AcKindFile, filepath.Base(f.Rel)
 		icon, insert := kit.FileIconForName(base), "@"+f.Rel
 		if f.IsDir {
-			kind, icon, insert = state.AcKindDir, icons.Folder, "@"+f.Rel+"/"
+			kind, icon, insert = pane.AcKindDir, icons.Folder, "@"+f.Rel+"/"
 		}
 		dirPart := filepath.Dir(f.Rel)
 		if dirPart == "." {
 			dirPart = ""
 		}
-		items = append(items, state.AcItem{
+		items = append(items, pane.AcItem{
 			Id:       "file-" + f.Rel,
 			GroupKey: "files",
 			Group:    groupLabel,
@@ -279,37 +280,37 @@ func scoreAndBuildAtFileItems(
 func (a *view) buildAutocompleteItemsWithSigFor(
 	pc paneComposer,
 	m locales.Messages,
-	trig state.ComposerTrigger,
+	trig pane.ComposerTrigger,
 	now time.Time,
 	touchedSig uint64,
 	hasTouchedSig bool,
-) []state.AcItem {
+) []pane.AcItem {
 	ac, q := pc.ac, trig.Query
 	qm := prepAcQuery(q)
 	isSub, isSide := a.composerSessionRole(pc)
 	switch trig.Kind {
-	case state.TriggerSlash:
+	case pane.TriggerSlash:
 		if isSub && !isSide {
 			return nil
 		}
 		ranked := commands.RankEntries(a.slashCommandEntriesFor(pc.sid(), m, ac.Commands), q)
-		out := make([]state.AcItem, 0, len(ranked))
+		out := make([]pane.AcItem, 0, len(ranked))
 		for _, entry := range ranked {
 			if isSide && isSidechatBlockedSlashCommand(entry.Name, entry.Action) {
 				continue
 			}
 			switch entry.Action {
 			case commands.ActionClear, commands.ActionManage, commands.ActionCompact, commands.ActionPlan:
-				kind, ic := state.AcKindCommand, icons.ListChecks
+				kind, ic := pane.AcKindCommand, icons.ListChecks
 				switch entry.Action {
 				case commands.ActionClear:
-					kind, ic = state.AcKindClear, icons.Eraser
+					kind, ic = pane.AcKindClear, icons.Eraser
 				case commands.ActionManage:
-					kind, ic = state.AcKindManage, icons.Settings2
+					kind, ic = pane.AcKindManage, icons.Settings2
 				case commands.ActionCompact:
 					ic = icons.Minimize2
 				}
-				out = append(out, state.AcItem{
+				out = append(out, pane.AcItem{
 					Id: "cmd-" + entry.Name, GroupKey: "builtin", Group: m.AcGroupCommands(),
 					Kind: kind, Title: "/" + entry.Name, ArgHint: entry.ArgumentHint,
 					Subtitle: entry.Description, Insert: "/" + entry.Name, CommandName: entry.Name, Icon: ic,
@@ -330,9 +331,9 @@ func (a *view) buildAutocompleteItemsWithSigFor(
 				case "review":
 					ic = icons.FileSearch
 				}
-				out = append(out, state.AcItem{
+				out = append(out, pane.AcItem{
 					Id: "cmd-" + entry.Name, GroupKey: "custom", Group: m.CmdGroupCustom(),
-					Kind: state.AcKindCommand, Title: "/" + entry.Name, ArgHint: entry.ArgumentHint,
+					Kind: pane.AcKindCommand, Title: "/" + entry.Name, ArgHint: entry.ArgumentHint,
 					Subtitle: subtitle, Badge: entry.Source, Insert: "/" + entry.Name,
 					CommandName: entry.Name, CommandPath: cmdPath, Icon: ic,
 				})
@@ -340,7 +341,7 @@ func (a *view) buildAutocompleteItemsWithSigFor(
 		}
 		return a.appendMCPPromptAcItems(out, q)
 
-	case state.TriggerDollar:
+	case pane.TriggerDollar:
 		if isSub && !isSide {
 			return nil
 		}
@@ -354,7 +355,7 @@ func (a *view) buildAutocompleteItemsWithSigFor(
 		scored = a.appendPluginDollarCommandItemsScored(scored, m, qm)
 		return rankScoredAcItems(scored, qm.lower != "")
 
-	case state.TriggerAt:
+	case pane.TriggerAt:
 		fileItems := a.atFileAcItemsFor(pc, m, q, qm, touchedSig, hasTouchedSig)
 		out := a.mergeAtMentionItems(pc, m, q, fileItems)
 		sessCount := 0
@@ -374,11 +375,11 @@ func (a *view) buildAutocompleteItemsWithSigFor(
 					}
 				}
 			}
-			out = append(out, state.AcItem{
+			out = append(out, pane.AcItem{
 				Id:        "sess-" + s.ID,
 				GroupKey:  "history",
 				Group:     m.AcGroupHistory(),
-				Kind:      state.AcKindSession,
+				Kind:      pane.AcKindSession,
 				Title:     title,
 				Subtitle:  kit.SessionAgeIfValid(m, s.UpdatedAt, now),
 				Badge:     m.CmdKGroupSession(),
@@ -393,11 +394,11 @@ func (a *view) buildAutocompleteItemsWithSigFor(
 		}
 		lq := strings.ToLower(q)
 		if q == "" || strings.Contains("浏览本机文件browse local files file", lq) || strings.Contains(strings.ToLower(m.AcBrowseFilesTitle()), lq) {
-			out = append(out, state.AcItem{
+			out = append(out, pane.AcItem{
 				Id:       "pick-local-file",
 				GroupKey: "action",
 				Group:    m.CmdKGroupAction(),
-				Kind:     state.AcKindPickFile,
+				Kind:     pane.AcKindPickFile,
 				Title:    m.AcBrowseFilesTitle(),
 				Subtitle: m.AcBrowseFilesSubtitle(),
 				Icon:     icons.Paperclip,
@@ -411,9 +412,9 @@ func (a *view) buildAutocompleteItemsWithSigFor(
 	return nil
 }
 
-func clearAutocompleteState(ac *state.ComposerAutocompleteState) {
+func clearAutocompleteState(ac *pane.ComposerAutocompleteState) {
 	ac.Open, ac.Items, ac.SlashWasActive = false, nil, false
-	ac.Dismissed, ac.LastTriggerKey, ac.CachedItemsValid = state.ComposerTrigger{}, "", false
+	ac.Dismissed, ac.LastTriggerKey, ac.CachedItemsValid = pane.ComposerTrigger{}, "", false
 }
 
 // clearComposerTextOnly 仅清空当前激活窗格输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
@@ -471,7 +472,7 @@ func isSidechatBlockedSlashCommand(name string, action commands.BuiltinAction) b
 }
 
 // appendAtCompactItem 向 @ 自动补全候选追加 @compact 快捷压缩项。
-func appendAtCompactItem(out []state.AcItem, m locales.Messages, q string) []state.AcItem {
+func appendAtCompactItem(out []pane.AcItem, m locales.Messages, q string) []pane.AcItem {
 	sub := m.AcCompactSubtitle()
 	lq := strings.ToLower(strings.TrimSpace(q))
 	if lq != "" {
@@ -479,15 +480,15 @@ func appendAtCompactItem(out []state.AcItem, m locales.Messages, q string) []sta
 			return out
 		}
 	}
-	return append(out, state.AcItem{
-		Id: "at-compact", GroupKey: "action", Group: m.CmdKGroupAction(), Kind: state.AcKindCommand,
+	return append(out, pane.AcItem{
+		Id: "at-compact", GroupKey: "action", Group: m.CmdKGroupAction(), Kind: pane.AcKindCommand,
 		Title: "@compact", Subtitle: sub, Badge: m.AcBadgeBuiltin(),
 		Insert: "@compact", CommandName: "compact", Icon: icons.Minimize2,
 	})
 }
 
 type scoredAcItem struct {
-	item state.AcItem
+	item pane.AcItem
 	rank int
 }
 
@@ -524,7 +525,7 @@ func acSkillMatchRank(qm acQueryMatcher, name, description string) (int, bool) {
 	return -1, false
 }
 
-func rankScoredAcItems(scored []scoredAcItem, hasQuery bool) []state.AcItem {
+func rankScoredAcItems(scored []scoredAcItem, hasQuery bool) []pane.AcItem {
 	if len(scored) == 0 {
 		return nil
 	}
@@ -533,16 +534,16 @@ func rankScoredAcItems(scored []scoredAcItem, hasQuery bool) []state.AcItem {
 			return scored[i].rank < scored[j].rank
 		})
 	}
-	out := make([]state.AcItem, len(scored))
+	out := make([]pane.AcItem, len(scored))
 	for i, sc := range scored {
 		out[i] = sc.item
 	}
 	return out
 }
 
-func (a *view) mergeAtMentionItems(pc paneComposer, m locales.Messages, q string, fileItems []state.AcItem) []state.AcItem {
+func (a *view) mergeAtMentionItems(pc paneComposer, m locales.Messages, q string, fileItems []pane.AcItem) []pane.AcItem {
 	if a.host.MentionAggregator == nil {
-		out := a.appendPluginMentionItems(pc, m, q, make([]state.AcItem, 0, len(fileItems)+10))
+		out := a.appendPluginMentionItems(pc, m, q, make([]pane.AcItem, 0, len(fileItems)+10))
 		return append(out, fileItems...)
 	}
 	res := a.host.MentionAggregator.Query(mentions.Query{
@@ -552,7 +553,7 @@ func (a *view) mergeAtMentionItems(pc paneComposer, m locales.Messages, q string
 		Query:     q,
 		Locale:    locales.ActiveLocale(),
 	}, m)
-	out := make([]state.AcItem, 0, len(fileItems)+len(res.Items)+10)
+	out := make([]pane.AcItem, 0, len(fileItems)+len(res.Items)+10)
 	for _, sec := range res.Sections {
 		if sec.Kind == mentions.SectionSubagents {
 			out = append(out, sec.Items...)

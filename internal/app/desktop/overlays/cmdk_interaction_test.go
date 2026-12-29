@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -123,7 +124,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 				},
 			}
 			v := newView(a, h)
-			p := theme.Compute(tc.dark, state.AccentPresets[0].Color, 0.5)
+			p := theme.Compute(tc.dark, prefs.AccentPresets[0].Color, 0.5)
 			baseBG := s.RGB(230, 236, 244)
 
 			tt := ui.NewTesterWith(func() {
@@ -269,7 +270,7 @@ func TestCmdKHoverFollowAndKeyboardLock(t *testing.T) {
 		},
 	}
 	v := newView(a, h)
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
@@ -380,7 +381,7 @@ func TestCmdKHoverFollowAndKeyboardLock(t *testing.T) {
 }
 
 func TestCmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	a.Prefs.SetReduceMotion("off")
 	win := a.MainWindow()
 	win.CmdK.SetOpen(true)
@@ -391,7 +392,7 @@ func TestCmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
 			ProjectNameForSession: func(session.Summary) string { return "" },
 		},
 	}
-	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
 
 	bgClicks := 0
 	tester := ui.NewTester(func() {

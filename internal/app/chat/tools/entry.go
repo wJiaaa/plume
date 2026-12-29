@@ -16,7 +16,9 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -29,7 +31,7 @@ import (
 type Host struct {
 	Markdown *chatmd.Host
 
-	BuildThinkingBlock      func(view *state.SessionView, m *state.ChatMessage, live bool)
+	BuildThinkingBlock      func(view *state.SessionView, m *statetranscript.ChatMessage, live bool)
 	EffectivePermission     func(sessionID string) (mode agent.PermissionMode, tightened bool, warnings []string)
 	HasAnyOverlayOpen       func() bool
 	HasModalBackdropOpen    func() bool
@@ -80,12 +82,12 @@ func newView(a *state.App, h *Host) *view {
 
 // BuildApprovalBannerFor 为指定 ChatPane 渲染会话隔离的审批/问答横幅与非可见会话提示条。
 // 当窗格启用 InlineRequestHost 时，当前会话请求已迁至消息流底部内联槽，本入口仅承接跨会话跳转提示条。
-func BuildApprovalBannerFor(a *state.App, h *Host, cp *state.ChatPane) {
+func BuildApprovalBannerFor(a *state.App, h *Host, cp *pane.ChatPane) {
 	newView(a, h).buildApprovalBannerFor(cp)
 }
 
 // BuildInlineRequestFor 在主对话消息流底部（ItemInlineRequest）内联渲染当前窗格的审批/提问/计划/MCP 表单卡。
-func BuildInlineRequestFor(a *state.App, h *Host, cp *state.ChatPane) {
+func BuildInlineRequestFor(a *state.App, h *Host, cp *pane.ChatPane) {
 	newView(a, h).buildInlineRequestFor(cp)
 }
 
@@ -95,7 +97,7 @@ func BuildNonChatApprovalBanner(a *state.App, h *Host) {
 }
 
 // BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
-func BuildPlanApprovalCardFor(a *state.App, h *Host, cp *state.ChatPane, pa *state.PendingApproval, extraCount int) {
+func BuildPlanApprovalCardFor(a *state.App, h *Host, cp *pane.ChatPane, pa *state.PendingApproval, extraCount int) {
 	v, readExtra := newView(a, h), func() int { return extraCount }
 	if v.tryBuildPluginRequestCard(cp, pa, nil, readExtra, false) {
 		return
@@ -124,26 +126,26 @@ func BuildPermissionMenuFor(a *state.App, h *Host, win *state.WindowScope, ps *s
 }
 
 // BuildPermissionTriggerFor 为指定 ChatPane 渲染按会话工作区生效的权限模式切换触发器。
-func BuildPermissionTriggerFor(a *state.App, h *Host, iconOnly bool, cp *state.ChatPane) {
+func BuildPermissionTriggerFor(a *state.App, h *Host, iconOnly bool, cp *pane.ChatPane) {
 	newView(a, h).buildPermissionTriggerFor(iconOnly, cp)
 }
-func BuildToolGroup(a *state.App, h *Host, sv *state.SessionView, groupKey string, members []state.ToolGroupMember, tailLive bool) {
+func BuildToolGroup(a *state.App, h *Host, sv *state.SessionView, groupKey string, members []statetranscript.ToolGroupMember, tailLive bool) {
 	BuildToolGroupFor(a, h, sv, a.ActivePane(), groupKey, members, tailLive)
 }
 
 // BuildToolGroupFor 为指定 ChatPane 与会话视图渲染工具调用聚合分组。
-func BuildToolGroupFor(a *state.App, h *Host, sv *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool) {
+func BuildToolGroupFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.ChatPane, groupKey string, members []statetranscript.ToolGroupMember, tailLive bool) {
 	if len(members) > 0 {
 		newView(a, h).buildToolGroupReactive(
 			sv, cp, groupKey,
-			func() []state.ToolGroupMember { return members },
+			func() []statetranscript.ToolGroupMember { return members },
 			func() bool { return tailLive },
 		)
 	}
 }
 
 // BuildToolGroupLive 为流式追加成员的工具组挂载 Retained 响应式分组视图，保持入场、换句与行露出动画连续。
-func BuildToolGroupLive(a *state.App, h *Host, sv *state.SessionView, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool) {
+func BuildToolGroupLive(a *state.App, h *Host, sv *state.SessionView, groupKey string, readMembers func() []statetranscript.ToolGroupMember, readTailLive func() bool) {
 	newView(a, h).buildToolGroupReactive(sv, a.ActivePane(), groupKey, readMembers, readTailLive)
 }
 
@@ -152,9 +154,9 @@ func BuildToolGroupForLive(
 	a *state.App,
 	h *Host,
 	sv *state.SessionView,
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	groupKey string,
-	readMembers func() []state.ToolGroupMember,
+	readMembers func() []statetranscript.ToolGroupMember,
 	readTailLive func() bool,
 ) {
 	newView(a, h).buildToolGroupReactive(sv, cp, groupKey, readMembers, readTailLive)
@@ -250,7 +252,7 @@ func toolLangFromMessages(m locales.Messages) string {
 }
 
 // EvalToolExpandFields 对外部插件注册的 ToolLineRule 求值并返回展开详情字段（零 IPC）。
-func EvalToolExpandFields(m locales.Messages, tc *state.ToolCallEntry) []ToolLineExpandField {
+func EvalToolExpandFields(m locales.Messages, tc *statetranscript.ToolCallEntry) []ToolLineExpandField {
 	if tc == nil {
 		return nil
 	}
@@ -306,7 +308,7 @@ func (a *view) isProtectedRequestCard(pa *state.PendingApproval) bool {
 	return pa.Req.IsEscalation || pa.Req.MustAskHuman || pa.Req.BypassNonExempt
 }
 
-func (a *view) baseRequestCardReq(cp *state.ChatPane, pa *state.PendingApproval) stateplugins.RequestCardReq {
+func (a *view) baseRequestCardReq(cp *pane.ChatPane, pa *state.PendingApproval) stateplugins.RequestCardReq {
 	sid, paneID, kind := pa.Req.SessionID, "", "approval"
 	if sid == "" {
 		sid = a.paneSessionID(cp)
@@ -328,7 +330,7 @@ func (a *view) baseRequestCardReq(cp *state.ChatPane, pa *state.PendingApproval)
 	}
 }
 
-func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingApproval) bool {
+func (a *view) hasPluginRequestCardMatch(cp *pane.ChatPane, pa *state.PendingApproval) bool {
 	if a.host.MatchRequestCard == nil || a.isProtectedRequestCard(pa) {
 		return false
 	}
@@ -336,7 +338,7 @@ func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingAp
 	return a.host.MatchRequestCard(a.baseRequestCardReq(cp, pa))
 }
 
-func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, readSrc func() string, readExtra func() int, hostManagedMotion bool) bool {
+func (a *view) tryBuildPluginRequestCard(cp *pane.ChatPane, pa *state.PendingApproval, readSrc func() string, readExtra func() int, hostManagedMotion bool) bool {
 	if a.host.MatchRequestCard == nil || a.host.BuildRequestCard == nil || a.isProtectedRequestCard(pa) {
 		return false
 	}
@@ -392,7 +394,7 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 }
 
 // formatSubagentToolLabel 格式化子任务与协作会话工具（stop_subagent / yield / spawn_session / hand_off_to_session / dismiss_task / archive_session）标签。
-func formatSubagentToolLabel(m locales.Messages, tc *state.ToolCallEntry, running bool) (ToolCallLabel, bool) {
+func formatSubagentToolLabel(m locales.Messages, tc *statetranscript.ToolCallEntry, running bool) (ToolCallLabel, bool) {
 	if tc == nil {
 		return ToolCallLabel{}, false
 	}

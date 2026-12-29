@@ -92,6 +92,10 @@ func (a *app) wireNativeHostBridges() {
 
 func (a *app) wireSettingsHosts() {
 	s := &a.App
+	prevProv := a.settings.providers
+	prevApp := a.settings.appearance
+	prevStor := a.settings.storage
+	prevDlg := a.settings.dialog
 	a.settings.providers = setproviders.Host{
 		EffectiveProjectImageModel: func(cwd string) string { return sidebarproj.EffectiveProjectConfigFor(s, cwd).Effective.ImageModel },
 		NotifyPopoutWindows:        a.notifyPopoutWindows,
@@ -102,6 +106,7 @@ func (a *app) wireSettingsHosts() {
 			WarmupAll:      func() {},
 		},
 	}
+	a.settings.providers.PreserveRuntimeStateFrom(&prevProv)
 	a.settings.models = setmodels.Host{
 		ToggleModelStar: bind1(s, chatmodelmenu.ToggleModelStar),
 		Providers:       &a.settings.providers,
@@ -123,6 +128,7 @@ func (a *app) wireSettingsHosts() {
 		SetThemeSource:             bind1H(s, &a.appearanceHost, appearancehost.SetThemeSource),
 		SetWindowVibrancy:          bind1(s, appearancehost.SetWindowVibrancy),
 	}
+	a.settings.appearance.PreserveRuntimeStateFrom(&prevApp)
 	a.settings.storage = setstorage.Host{
 		AppVersionString:          bind0R(s, deskupdater.AppVersionString),
 		CancelPendingUpdate:       bind0(s, deskupdater.CancelPendingUpdate),
@@ -141,6 +147,7 @@ func (a *app) wireSettingsHosts() {
 		SetUpdateChannel:          bind1(s, deskupdater.SetUpdateChannel),
 		UpdateProgressRatio:       bind0R(s, deskupdater.UpdateProgressRatio),
 	}
+	a.settings.storage.PreserveRuntimeStateFrom(&prevStor)
 	a.settings.dialog = setdialog.Host{
 		Appearance:      &a.settings.appearance,
 		Models:          &a.settings.models,
@@ -182,6 +189,7 @@ func (a *app) wireSettingsHosts() {
 		ToggleCmdK:        bind0(s, deskoverlays.ToggleCmdK),
 		ToggleOpenAtLogin: bind1(s, deskupdater.ToggleOpenAtLogin),
 	}
+	a.settings.dialog.PreserveRuntimeStateFrom(&prevDlg)
 }
 
 func (a *app) wirePanelHosts() {
@@ -316,6 +324,9 @@ func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)
 
 func (a *app) wireSidebarHosts() {
 	s := &a.App
+	prevSess := a.sidebar.sessions
+	prevProj := a.sidebar.projects
+	prevRail := a.sidebar.rail
 	syncOpenPanels := a.turns.MakeSyncOpenPanelsWithBarrier(a.panelCtrl.SyncOpenPanelsWorkspace, a.sessions.NotifyBranchWorkspaceMutated)
 	a.sidebar.sessions = sidebarsess.Host{
 		AllDisplayProviders:          bind0R(s, setproviders.AllDisplayProviders),
@@ -400,4 +411,7 @@ func (a *app) wireSidebarHosts() {
 		ToggleSidebarClean:      bind0(s, deskbridge.ToggleSidebarClean),
 		UnreadNotificationCount: func() int { return deskoverlays.UnreadNotificationCount(s, &a.desktop.overlays) },
 	}
+	a.sidebar.sessions.PreserveRuntimeStateFrom(&prevSess)
+	a.sidebar.projects.PreserveRuntimeStateFrom(&prevProj)
+	a.sidebar.rail.PreserveRuntimeStateFrom(&prevRail)
 }

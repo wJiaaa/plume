@@ -9,11 +9,13 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 )
 
 func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *testing.T) {
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.Preferences{PanelWidth: 500}),
+		Prefs: prefs.NewStore(prefs.Preferences{PanelWidth: 500}),
 	}
 	h := &Host{}
 	NewController(a, h)
@@ -59,7 +61,7 @@ func TestClosePanelReturnsFocusToActiveSplitPaneOrLegacyInput(t *testing.T) {
 	a := &state.App{}
 	h := &Host{}
 	ctrl := NewController(a, h)
-	if _, ok := ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true}); !ok {
+	if _, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true}); !ok {
 		t.Fatal("预期成功打开开始页标签")
 	}
 
@@ -101,7 +103,7 @@ func TestClosePanelReturnsFocusToActiveSplitPaneOrLegacyInput(t *testing.T) {
 	// 2. 收起为单屏后，关闭最后一个面板标签应回焦单屏全局 a.InputHandle。
 	a.Composer.Panes.ClosePane(sec.ID)
 	splitSig.Set(false)
-	ref2, ok := ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
+	ref2, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
 	if !ok {
 		t.Fatal("预期重新打开开始页标签")
 	}

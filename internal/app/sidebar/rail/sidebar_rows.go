@@ -9,8 +9,8 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -107,7 +107,7 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 				return
 			}
 			a.app.SessionList.Shortcuts.ExitAllEditModes()
-			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardSession, ctx.sessionID, false, ui.Point{})
+			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, statenav.HoverCardSession, ctx.sessionID, false, ui.Point{})
 			mods := ctx.c.Modifiers()
 			if a.host.InterceptSidebarClick == nil || !a.host.InterceptSidebarClick(ctx.sessionID, mods) {
 				if a.host.OpenSession != nil {
@@ -175,7 +175,7 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 			if ps := a.app.ActivePaneScope(); ps != nil {
 				ps.ComposerFocusedLast = false
 			}
-			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardSession, ctx.sessionID, false, ui.Point{})
+			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, statenav.HoverCardSession, ctx.sessionID, false, ui.Point{})
 		}
 	})
 	mainBtn.OnFocus(func(focused bool) {
@@ -196,7 +196,7 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 			dragEl = *ctx.shell
 		}
 		srcKind := ctx.opts.sourceKind
-		consumeDrag = sidebarsess.BindSessionRowDrag(a.app, mainBtn, sidebarsess.SessionRowDragSpec{
+		consumeDrag = sidebarsess.BindSessionRowDrag(a.app, a.host.sessionsHost(), mainBtn, sidebarsess.SessionRowDragSpec{
 			SourceKind: srcKind,
 			ProjectID:  ctx.opts.projectID,
 			SessionID:  ctx.sessionID,
@@ -227,7 +227,7 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 			return
 		}
 		if ev.Button == 0 {
-			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardSession, ctx.sessionID, true, ev.Window)
+			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, statenav.HoverCardSession, ctx.sessionID, true, ev.Window)
 		}
 	})
 }
@@ -310,7 +310,7 @@ func (a *view) buildSessionRowHoverActions(ctx *sessionRowViewCtx) {
 					a.app.SidebarSignals().BumpMenus()
 					return
 				}
-				a.app.SessionMenuAnchorHandle = moreBtn
+				a.sessionsState().SetSessionMenuAnchorHandle(moreBtn)
 				sidebarsess.OpenSessionMenuAtAnchor(a.app, ctx.sessionID, ctx.rowKey)
 			},
 			ctx.openMenuEl,
@@ -318,15 +318,14 @@ func (a *view) buildSessionRowHoverActions(ctx *sessionRowViewCtx) {
 		bindSessionRowKbFocus(archiveBtn, ctx.kbModeSig)
 		bindSessionRowKbFocus(moreBtn, ctx.kbModeSig)
 		ui.Effect(func() {
-			if ctx.menuOpenFn() && a.app.SessionList.Menu != nil && !a.app.SessionList.Menu.FromPoint && a.app.SessionMenuAnchorHandle != moreBtn {
-				a.app.SessionMenuAnchorHandle = moreBtn
+			sessState := a.sessionsState()
+			if ctx.menuOpenFn() && a.app.SessionList.Menu != nil && !a.app.SessionList.Menu.FromPoint && sessState.SessionMenuAnchorHandle() != moreBtn {
+				sessState.SetSessionMenuAnchorHandle(moreBtn)
 				ctx.c.Post(a.app.SidebarSignals().BumpMenus)
 			}
 		})
 		ui.OnCleanup(func() {
-			if a.app.SessionMenuAnchorHandle == moreBtn {
-				a.app.SessionMenuAnchorHandle = ui.Element{}
-			}
+			a.sessionsState().ClearSessionMenuAnchorIf(moreBtn)
 		})
 	})
 }
@@ -412,17 +411,17 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		hoveredSig.Set(in)
 		if in {
 			if !menuOpenRaw() && !sidebarsess.IsSidebarDragging(a.app) {
-				sidebarsess.TrackSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardSession, sessionID, shell.Bounds())
+				sidebarsess.TrackSidebarHoverCard(a.app, a.host.Sessions, statenav.HoverCardSession, sessionID, shell.Bounds())
 			}
 			return
 		}
-		sidebarsess.LeaveSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardSession, sessionID)
+		sidebarsess.LeaveSidebarHoverCard(a.app, a.host.Sessions, statenav.HoverCardSession, sessionID)
 	})
 	shell.OnPointerMove(func(x, y float32) {
 		if !menuOpenRaw() && !sidebarsess.IsSidebarDragging(a.app) {
 			b := shell.Bounds()
 			sidebarsess.MoveSidebarHoverCard(
-				a.app, a.host.Sessions, state.HoverCardSession, sessionID, b, ui.Point{X: b.X + x, Y: b.Y + y},
+				a.app, a.host.Sessions, statenav.HoverCardSession, sessionID, b, ui.Point{X: b.X + x, Y: b.Y + y},
 			)
 		}
 	})

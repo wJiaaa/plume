@@ -12,6 +12,7 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -25,7 +26,7 @@ import (
 
 // buildAskOptionPreviewPane 在限高只读滚动容器内展示当前聚焦/选中选项的 Markdown Preview，禁用一切交互动作与远端图片拉取。
 func (a *view) buildAskOptionPreviewPane(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	stepIdx int,
 	stepSt *askStepState,
@@ -106,7 +107,7 @@ func formatAskActionLabel(m locales.Messages, raw string) string {
 }
 
 // buildAskActionURLRow 使用 workflow.AskAction.DisplayHost 唯一校验并渲染提问卡外部操作链接行。
-func buildAskActionURLRow(cp *state.ChatPane, a *view, pa *state.PendingApproval) {
+func buildAskActionURLRow(cp *pane.ChatPane, a *view, pa *state.PendingApproval) {
 	if pa == nil || pa.AskPayload == nil || pa.AskPayload.Action == nil {
 		return
 	}
@@ -171,7 +172,7 @@ func askNumberRangeHintFn(q workflow.AskQuestion) func() string {
 }
 
 func (a *view) buildAskSingleQuestionNotes(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	stepIdx int,
 	stepSt *askStepState,

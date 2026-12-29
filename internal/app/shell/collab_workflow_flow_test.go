@@ -29,6 +29,8 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -150,7 +152,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 		t.Fatalf("测试长回复需超过 450 字符，实际=%d", utf8.RuneCountInString(longReply))
 	}
 	releaseSpawnReply := make(chan struct{})
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return plan10SpawnReplyModel{
 			spawnMarker: "请在隔离工作树中完成校验并汇报精简结论。",
 			replyText:   longReply,
@@ -282,13 +284,13 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("写入源会话 spawn_session tool_result 失败: %v", err)
 	}
-	originView.Messages = append(originView.Messages, &state.ChatMessage{
+	originView.Messages = append(originView.Messages, &statetranscript.ChatMessage{
 		Id:        len(originView.Messages) + 1,
 		Seq:       len(originView.Messages),
 		Done:      true,
 		CreatedAt: time.Now(),
 		Text:      "已生成隔离工作树重构提案，请点击下方卡片按钮审批启动。",
-		ToolCalls: []*state.ToolCallEntry{{
+		ToolCalls: []*statetranscript.ToolCallEntry{{
 			Id:      "call-p10-spawn-1",
 			Name:    spawnToolName,
 			Summary: propDet.Title,
@@ -380,7 +382,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 	}
 
 	// 6. 源会话由宿主 CollabHub OnWake 自动唤醒消费 spawned_report 精简回传并渲染到源会话对话流，核验结构化投递与 400 字截断。
-	var reportEntry *state.ChatMessage
+	var reportEntry *statetranscript.ChatMessage
 	pumpPlan10Until(t, h, "源会话自动消费并呈现 spawned_report 精简回传", func() bool {
 		ov := h.app.Views[originSum.ID]
 		if ov == nil {
@@ -560,7 +562,7 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 	pumpPlan10Until(t, h, "划选动作打开原生侧聊面板", func() bool {
 		tab, ok := h.activePanelTab()
 		if !h.app.panelCtrl.IsPanelOpen() || !ok ||
-			tab.Kind != string(state.PanelSideChat) {
+			tab.Kind != string(statewf.PanelSideChat) {
 			return false
 		}
 		if len(h.app.Composer.VisibleChildPanes) != 1 || h.app.Composer.VisibleChildPanes[0].PaneRect.W <= 0 {
@@ -670,7 +672,7 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 	pumpPlan10Until(t, h, "QueueActions 重开原生侧聊面板并消费父队列项", func() bool {
 		tab, ok := h.activePanelTab()
 		if !h.app.panelCtrl.IsPanelOpen() || !ok ||
-			tab.Kind != string(state.PanelSideChat) {
+			tab.Kind != string(statewf.PanelSideChat) {
 			return false
 		}
 		remain, err := h.store.ListQueue(ctx, parentSum.ID)
@@ -720,15 +722,15 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 	h.app.ReplaceSessionList([]session.Summary{parentSum, localChild})
 	attachTestSessionView(&h.app.App, localChild.ID, &state.SessionView{
 		Id: localChild.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Text: localChildReply, Done: true},
 		},
 	})
 	attachTestSessionView(&h.app.App, parentSum.ID, &state.SessionView{
 		Id: parentSum.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Done: true, CreatedAt: now.Add(-120 * time.Second), Text: "第 1 轮：请派发本地探索子智能体"},
-			{Id: 2, Seq: 1, Done: true, CreatedAt: now.Add(-110 * time.Second), Text: "已完成本地探索子智能体任务。", ToolCalls: []*state.ToolCallEntry{
+			{Id: 2, Seq: 1, Done: true, CreatedAt: now.Add(-110 * time.Second), Text: "已完成本地探索子智能体任务。", ToolCalls: []*statetranscript.ToolCallEntry{
 				{Id: "call-p10-local-1", Name: "task", Summary: "本地安全扫描", Done: true, Status: "done"},
 			}},
 			{Id: 3, Seq: 2, Mine: true, Done: true, CreatedAt: now.Add(-50 * time.Second), Text: "第 2 轮：请通过外部执行引擎派发原生子智能体"},
@@ -818,7 +820,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 		tab, ok := h.activePanelTab()
 		return h.app.panelCtrl.IsPanelOpen() &&
 			ok &&
-			tab.Kind == string(state.PanelSubagents) &&
+			tab.Kind == string(statewf.PanelSubagents) &&
 			h.tester.HasText(nativeResult)
 	})
 	if len(h.app.Composer.VisibleChildPanes) != 0 {
@@ -930,7 +932,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 		tab, ok := h.activePanelTab()
 		return h.app.panelCtrl.IsPanelOpen() &&
 			ok &&
-			tab.Kind == string(state.PanelSubagents) &&
+			tab.Kind == string(statewf.PanelSubagents) &&
 			h.tester.HasText(sessionBResult)
 	})
 	assertPlan10DiagnosticsEmpty(t, h.tester)
@@ -1060,17 +1062,17 @@ func TestSubtasksThousandPartialRefresh120FPS(t *testing.T) {
 	}
 
 	baseTime := time.Now().Add(-60 * time.Minute)
-	msgs := make([]*state.ChatMessage, 0, (histRounds+1)*2)
+	msgs := make([]*statetranscript.ChatMessage, 0, (histRounds+1)*2)
 	ledger := h.app.RT.Collab.Tasks()
 	msgID := 1
 	for r := 0; r < histRounds; r++ {
 		roundT := baseTime.Add(time.Duration(r) * time.Minute)
 		msgs = append(msgs,
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{
 				Id: msgID, Seq: msgID - 1, Mine: true, Done: true, CreatedAt: roundT,
 				Text: fmt.Sprintf("历史第 %02d 轮：请并发巡检模块组 #%02d 的架构边界、类型安全与渲染性能。", r+1, r+1),
 			},
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{
 				Id: msgID + 1, Seq: msgID, Done: true, CreatedAt: roundT.Add(40 * time.Second),
 				Text: fmt.Sprintf("历史第 %02d 轮巡检已完成，全部 50 个子智能体均已输出结构化结论并归档。\n\n- 覆盖范围：模块组 #%02d 全部核心包\n- 结论：静态规范、导入分层与无头回归均正常。", r+1, r+1),
 			},
@@ -1096,11 +1098,11 @@ func TestSubtasksThousandPartialRefresh120FPS(t *testing.T) {
 	// 第 21 轮（最新活跃回合）：含 2 个并发流式运行中子任务。
 	latestRoundT := baseTime.Add(time.Duration(histRounds) * time.Minute)
 	msgs = append(msgs,
-		&state.ChatMessage{
+		&statetranscript.ChatMessage{
 			Id: msgID, Seq: msgID - 1, Mine: true, Done: true, CreatedAt: latestRoundT,
 			Text: "第 21 轮（最新活跃回合）：请持续跟踪最终收敛验证。",
 		},
-		&state.ChatMessage{
+		&statetranscript.ChatMessage{
 			Id: msgID + 1, Seq: msgID, Done: false, CreatedAt: latestRoundT.Add(5 * time.Second),
 			Text: "正在并发执行最新回合子任务并实时流式同步进度。",
 		},

@@ -17,7 +17,9 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/prompt"
@@ -272,7 +274,7 @@ func (t *Controller) deliverCollabQueueItem(pid, cid string, storeChild session.
 		return errors.New("side-chat session is busy")
 	}
 
-	text, atts := deskmedia.RestoreAttachmentsFromMessage(a, &state.ChatMessage{
+	text, atts := deskmedia.RestoreAttachmentsFromMessage(a, &statetranscript.ChatMessage{
 		Mine:        true,
 		Text:        picked.Text,
 		DisplayText: picked.DisplayText,
@@ -322,7 +324,7 @@ func (t *Controller) StartTurnAs(
 	text, displayText string,
 	images []llm.Content,
 	isContinue bool,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	cause delivery.TurnCause,
 	fileRefs ...llm.FileAttachment,
 ) bool {

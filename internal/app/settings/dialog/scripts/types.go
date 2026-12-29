@@ -4,7 +4,6 @@ package scripts
 import (
 	"github.com/egoist/mygo/ui"
 
-	statediag "plume/internal/app/state/diagnostics"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -82,7 +81,7 @@ func (ic Icons) ForScript(kind corescripts.ScriptIcon) *ui.SVG {
 // Host 向项目脚本设置页注入脚本存储、项目列表与可选变更通知回调（彻底解耦 *state.App）。
 type Host struct {
 	Store     *corescripts.Store
-	Projects  []statediag.ProjectChoice
+	Projects  []ProjectChoice
 	Reduced   bool
 	Icons     Icons
 	OnChanged func()

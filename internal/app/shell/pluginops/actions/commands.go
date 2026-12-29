@@ -15,6 +15,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/runtime/extproviders"
@@ -462,7 +463,7 @@ func (c *Commands) applyExternalCommandPanel(pluginID string, payload map[string
 	if extUI := c.host.extUI(); extUI != nil {
 		extKind := "ext:" + pid + ":" + slotID
 		if extUI.HasPanelKind(extKind) && c.host.deps.LaunchPanelKind != nil {
-			c.host.deps.LaunchPanelKind(state.PanelTabKind(extKind))
+			c.host.deps.LaunchPanelKind(statewf.PanelTabKind(extKind))
 		}
 	}
 }

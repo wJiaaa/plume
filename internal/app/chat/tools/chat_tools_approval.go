@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
@@ -118,12 +119,12 @@ type approvalBannerKey struct {
 }
 
 // HasVisibleApprovalBannerFor 报告指定窗格当前是否存在活跃待展示的审批/问答/表单/他话待审卡（含内联与浮动）。
-func HasVisibleApprovalBannerFor(a *state.App, cp *state.ChatPane) bool {
+func HasVisibleApprovalBannerFor(a *state.App, cp *pane.ChatPane) bool {
 	return a != nil && len(a.AgentRuntime.Approvals) > 0 && newView(a, nil).computeApprovalBannerKey(cp, false).mode != 0
 }
 
 // HasInlineRequestFor 报告启用消息流内联宿主的窗格当前是否存在本会话待处理请求卡。
-func HasInlineRequestFor(a *state.App, cp *state.ChatPane) bool {
+func HasInlineRequestFor(a *state.App, cp *pane.ChatPane) bool {
 	if a == nil || cp == nil || !cp.WatchInlineRequestHost() || len(a.AgentRuntime.Approvals) == 0 {
 		return false
 	}
@@ -131,7 +132,7 @@ func HasInlineRequestFor(a *state.App, cp *state.ChatPane) bool {
 }
 
 // HasInlineRequestOrExitingFor 报告消息流末尾是否需要保留内联请求槽（活跃请求或处于受控退场期）。
-func HasInlineRequestOrExitingFor(a *state.App, cp *state.ChatPane) bool {
+func HasInlineRequestOrExitingFor(a *state.App, cp *pane.ChatPane) bool {
 	if a == nil || cp == nil || !cp.WatchInlineRequestHost() {
 		return false
 	}
@@ -143,7 +144,7 @@ func HasInlineRequestOrExitingFor(a *state.App, cp *state.ChatPane) bool {
 }
 
 // HasVisibleFloatingBannerFor 报告输入框上方浮动槽位此刻是否实际显示着浮卡或跨会话提示条。
-func HasVisibleFloatingBannerFor(a *state.App, cp *state.ChatPane) bool {
+func HasVisibleFloatingBannerFor(a *state.App, cp *pane.ChatPane) bool {
 	if a == nil || len(a.AgentRuntime.Approvals) == 0 {
 		return false
 	}
@@ -156,7 +157,7 @@ func HasVisibleFloatingBannerFor(a *state.App, cp *state.ChatPane) bool {
 
 // ApprovalBannerSuppressesInlineCard 报告指定窗格审批卡是否正在展示或处于受控退场交接期，
 // 供输入框占位提示与旧内联待办卡片统一订阅。
-func ApprovalBannerSuppressesInlineCard(a *state.App, cp *state.ChatPane) bool {
+func ApprovalBannerSuppressesInlineCard(a *state.App, cp *pane.ChatPane) bool {
 	if a != nil {
 		_, _ = a.WatchApprovalsRev(), a.WatchStageNav()
 	}
@@ -164,7 +165,7 @@ func ApprovalBannerSuppressesInlineCard(a *state.App, cp *state.ChatPane) bool {
 	return exiting || HasVisibleApprovalBannerFor(a, cp)
 }
 
-func (a *view) computeApprovalBannerKey(cp *state.ChatPane, checkPlugin bool) approvalBannerKey {
+func (a *view) computeApprovalBannerKey(cp *pane.ChatPane, checkPlugin bool) approvalBannerKey {
 	if len(a.app.AgentRuntime.Approvals) == 0 {
 		return approvalBannerKey{}
 	}
@@ -183,7 +184,7 @@ func (a *view) computeApprovalBannerKey(cp *state.ChatPane, checkPlugin bool) ap
 
 // buildInlineRequestFor 在消息流末尾（ItemInlineRequest）内联渲染当前窗格待处理请求卡，
 // 采用左对齐限宽静默卡（无毛玻璃与投影）并在结算后播受控退场（4.A）。
-func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
+func (a *view) buildInlineRequestFor(cp *pane.ChatPane) {
 	pal := theme.Reader()
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
 		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
@@ -246,7 +247,7 @@ func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
 
 // buildApprovalBannerFor 按目标窗格会话隔离渲染审批/问答/MCP 表单卡，并以受控入退场容器防止父槽坍塌下坠。
 // 当窗格启用 InlineRequestHost 时，本槽位仅负责渲染跨会话跳转提示条（mode==1）。
-func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
+func (a *view) buildApprovalBannerFor(cp *pane.ChatPane) {
 	pal := theme.Reader()
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
 		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
@@ -320,7 +321,7 @@ func usesComposerFrame(pa *state.PendingApproval, pluginCard bool) bool {
 	return !pluginCard && (pa.Kind != statewf.RequestKindPlan || pa.PlanPayload == nil)
 }
 
-func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingApproval, readSrc func() string, readExtra func() int, sid string, pal ui.Reader[theme.Palette]) {
+func (a *view) renderApprovalHeadCard(cp *pane.ChatPane, pa *state.PendingApproval, readSrc func() string, readExtra func() int, sid string, pal ui.Reader[theme.Palette]) {
 	if pa != nil && pa.ShownAt.IsZero() {
 		pa.ShownAt = approvalClockNow(ui.Current())
 	}
@@ -506,7 +507,7 @@ func (a *view) rejudgeApprovals(match func(pa *state.PendingApproval) bool) {
 // clampApprovalCardScrollMaxH 按窗格挂载模式为审批卡、问答卡与 Elicitation 卡计算滚动区高度上限：
 // 独立悬浮宿主（FloatingApprovalHost）直接依据底部 composer-dock 总高；
 // 嵌入式子会话（!FloatingApprovalHost）的卡片位于 composer-dock 内部，改读不含自身的 ComposerCardH 防自激震荡。
-func clampApprovalCardScrollMaxH(winH float32, cp *state.ChatPane, ceiling float32, hasCustomRow bool) float32 {
+func clampApprovalCardScrollMaxH(winH float32, cp *pane.ChatPane, ceiling float32, hasCustomRow bool) float32 {
 	if cp != nil && cp.WatchFloatingApprovalHost() {
 		return clampFloatingCardScrollMaxH(winH, cp.EnsureComposerDockH(), ceiling, hasCustomRow)
 	}
@@ -577,7 +578,7 @@ func (a *view) buildFullAccessConfirmDialogFor(win *state.WindowScope) {
 			detail = locales.PermBypassGlobalConfirmDetail
 			confirmLabel = locales.PermBypassGlobalConfirmButton
 		}
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey: "fullaccess-backdrop", DialogKey: "fullaccess-dialog",
 			Width: 480, MinWidth: 320, EstHeight: 340, Icon: icons.TriangleAlert, IconSize: 17,
 			Title: title, TitleSize: 15, Detail: detail, DetailSize: 13.5,

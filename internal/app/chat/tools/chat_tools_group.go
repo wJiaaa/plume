@@ -12,6 +12,8 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -57,14 +59,14 @@ func (a *view) buildGroupBadgesAndSources(sid, cwd string, pal ui.Reader[theme.P
 	})
 }
 
-func (a *view) buildToolGroupFor(sv *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool) {
+func (a *view) buildToolGroupFor(sv *state.SessionView, cp *pane.ChatPane, groupKey string, members []statetranscript.ToolGroupMember, tailLive bool) {
 	if len(members) > 0 {
-		a.buildToolGroupReactive(sv, cp, groupKey, func() []state.ToolGroupMember { return members }, func() bool { return tailLive })
+		a.buildToolGroupReactive(sv, cp, groupKey, func() []statetranscript.ToolGroupMember { return members }, func() bool { return tailLive })
 	}
 }
 
 // buildToolGroupReactive 按目标 ChatPane 隔离控件 key 与会话 CWD，在成员追加与状态切换期间保持动画连续。
-func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *state.ChatPane, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool) {
+func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *pane.ChatPane, groupKey string, readMembers func() []statetranscript.ToolGroupMember, readTailLive func() bool) {
 	pal, sid := theme.Reader(), a.paneSessionID(cp)
 	if sv != nil && sv.Id != "" {
 		sid = sv.Id
@@ -83,12 +85,12 @@ func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *state.ChatPane,
 		}
 		return a.computeToolGroupSnap(sv, sid, groupKey, members, readTailLive != nil && readTailLive())
 	}, nil)
-	ui.DynamicOn(func() *state.ChatMessage {
+	ui.DynamicOn(func() *statetranscript.ChatMessage {
 		if sn := snapMemo.Get(); len(sn.calls) == 0 && a.host.BuildThinkingBlock != nil {
 			return sn.tailLiveThink
 		}
 		return nil
-	}, func(thinkMsg *state.ChatMessage) {
+	}, func(thinkMsg *statetranscript.ChatMessage) {
 		if thinkMsg != nil {
 			win := a.app.CurrentWindow()
 			prev := win.RenderPane
@@ -105,7 +107,7 @@ func (a *view) resolveGroupHead(
 	m locales.Messages,
 	sn toolGroupSnap,
 	hk string,
-) (cur *state.ToolCallEntry, glide bool, headline, swKey string, lbl ToolCallLabel, marks toolMarks) {
+) (cur *statetranscript.ToolCallEntry, glide bool, headline, swKey string, lbl ToolCallLabel, marks toolMarks) {
 	if len(sn.calls) == 0 {
 		return nil, false, "", toolGroupSummaryKey, ToolCallLabel{}, toolMarks{}
 	}
@@ -156,7 +158,7 @@ func (a *view) resolveGroupHead(
 
 func (a *view) renderToolGroupWrap(
 	sv *state.SessionView,
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	groupKey, sid, cwd string,
 	pal ui.Reader[theme.Palette],
 	snapMemo *ui.Memo[toolGroupSnap],
@@ -258,12 +260,12 @@ func (a *view) renderToolGroupWrap(
 							return toolWordsState{swKey, text, glide, words, marks}
 						}, 12.5, a.app.ReduceMotion(), func() s.Color { return chipBg().Over(pal.Peek().Shell) })
 						a.buildGroupBadgesAndSources(sid, cwd, pal, snapMemo, heldKey, chipBg)
-						ui.DynamicOn(func() *state.ChatMessage {
+						ui.DynamicOn(func() *statetranscript.ChatMessage {
 							if sn := snapMemo.Get(); sn.tailLiveThink != nil && sn.runningCount == 0 {
 								return sn.tailLiveThink
 							}
 							return nil
-						}, func(thinkMsg *state.ChatMessage) {
+						}, func(thinkMsg *statetranscript.ChatMessage) {
 							if thinkMsg != nil {
 								a.buildTailLiveThought(cp, groupKey, thinkMsg, a.app.ReduceMotion())
 							}
@@ -354,13 +356,13 @@ func (a *view) renderToolGroupWrap(
 	})
 }
 
-func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, groupKey, cwd string, snapMemo *ui.Memo[toolGroupSnap], prevSingleKey string) {
+func (a *view) buildToolGroupRows(sv *state.SessionView, cp *pane.ChatPane, groupKey, cwd string, snapMemo *ui.Memo[toolGroupSnap], prevSingleKey string) {
 	const defaultVisibleRows = 8
 	c, showAll := ui.Current(), ui.NewSignal(false)
 	readRed := func() bool { return a.app.ReduceMotion() || theme.Peek().Reduced }
 	rowsMemo := ui.NewMemoFunc(func() (res toolRowsView) {
 		sn := snapMemo.Get()
-		vis := make([]state.ToolGroupMember, 0, len(sn.members))
+		vis := make([]statetranscript.ToolGroupMember, 0, len(sn.members))
 		for _, mb := range sn.members {
 			if (mb.Call != nil && !IsUnclassifiedPendingTool(mb.Call)) || (mb.Call == nil && mb.ThinkingMsg != nil) {
 				vis = append(vis, mb)
@@ -462,7 +464,7 @@ func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, gro
 	})
 }
 
-func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, groupKey string, idx int, tc *state.ToolCallEntry, cwd string) {
+func (a *view) buildToolCallRow(sv *state.SessionView, cp *pane.ChatPane, groupKey string, idx int, tc *statetranscript.ToolCallEntry, cwd string) {
 	c, pal, sid := ui.Current(), theme.Reader(), ""
 	readRed := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(pal)() }
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }

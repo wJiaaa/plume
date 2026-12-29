@@ -29,6 +29,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
+	statenav "plume/internal/app/state/interaction/navigation"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
@@ -145,7 +146,7 @@ func (b *Bridge) WireRuntime() {
 		NotifyPanelMeta: func() { app.PanelSignals().BumpTabMeta() },
 		OpenBrowserTab: func(scope statewf.PanelOwnerKey, background bool) (statewf.PanelTabRef, bool) {
 			return b.frameCtrl().Open(panelframe.OpenRequest{
-				Kind:       state.PanelBrowser,
+				Kind:       statewf.PanelBrowser,
 				Scope:      scope,
 				Title:      locales.In("").BrowserPanelTitle(),
 				Icon:       icons.Compass,
@@ -159,7 +160,7 @@ func (b *Bridge) WireRuntime() {
 		OpenBackgroundTab: b.openBackgroundTab,
 		OpenPreviewPanel:  b.OpenNativeWebPreviewPanel,
 		OnNewBlankTab: func(_ string, _ string) {
-			if ref, ok := b.frameCtrl().ActiveTab(); ok && ref.Kind == string(state.PanelBrowser) {
+			if ref, ok := b.frameCtrl().ActiveTab(); ok && ref.Kind == string(statewf.PanelBrowser) {
 				if b.deps.App != nil {
 					b.onNewBlankTab(ref.ID)
 				}
@@ -177,22 +178,22 @@ func (b *Bridge) WireRuntime() {
 		ResolveSurfaceID: func(_ string) string {
 			fc := b.frameCtrl()
 			if fc == nil {
-				return string(state.PanelBrowser)
+				return string(statewf.PanelBrowser)
 			}
-			if ref, ok := fc.ActiveTab(); ok && ref.Kind == string(state.PanelBrowser) {
+			if ref, ok := fc.ActiveTab(); ok && ref.Kind == string(statewf.PanelBrowser) {
 				return b.panelCtrl.BrowserSurfaceID(ref.ID)
 			}
-			if ids := fc.MainTabIDsByKind(state.PanelBrowser); len(ids) > 0 {
+			if ids := fc.MainTabIDsByKind(statewf.PanelBrowser); len(ids) > 0 {
 				return b.panelCtrl.BrowserSurfaceID(ids[len(ids)-1])
 			}
-			return string(state.PanelBrowser)
+			return string(statewf.PanelBrowser)
 		},
 		ResolveSessionCWD: func(sid string) string {
 			return b.resolveSessionCWDSafe(b.lifeCtx(), sid)
 		},
 		OnStopInspectForAgent: b.panelCtrl.StopInspectForAgent,
 		OnRevealBrowserPanel:  func(sid string) { app.RT.PostUI(func() { b.panelCtrl.RevealBrowserPanelPolite(sid) }) },
-		OnOpenBrowserSettings: func() { app.RT.PostUI(func() { app.OpenSettings(state.SecBrowser) }) },
+		OnOpenBrowserSettings: func() { app.RT.PostUI(func() { app.OpenSettings(statenav.SecBrowser) }) },
 		OnBrowserMutated:      func(sid, tabID string) { b.panelCtrl.NotifyBrowserPageMeta(sid, tabID) },
 		OnPreviewMutated:      func(_, _ string) { b.panelCtrl.NotifyPreview() },
 		OnPendingChanged:      func(_ string) { b.panelCtrl.NotifyLocal() },
@@ -520,7 +521,7 @@ func (b *Bridge) hasWindowFocused() bool {
 	return b != nil && b.deps.HasWindowFocused != nil && b.deps.HasWindowFocused()
 }
 
-func (b *Bridge) openBackgroundTab(kind state.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey) {
+func (b *Bridge) openBackgroundTab(kind statewf.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey) {
 	if fc := b.frameCtrl(); fc != nil {
 		_, _ = fc.Open(panelframe.OpenRequest{Kind: kind, Title: title, Icon: icon, Background: true, Scope: scope})
 	}

@@ -19,6 +19,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -362,7 +364,7 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 		RT:       rt,
 		DataDir:  dataDir,
 		Projects: []project.Project{{ID: "p1", Name: "Alpha", Path: "/tmp/alpha"}},
-		Models:   []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}},
+		Models:   []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}},
 		Views: map[string]*state.SessionView{
 			"s1": {Id: "s1", Cancel: func() {}},
 		},
@@ -402,7 +404,7 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 		CompactSession: func(sid, _ string) { compactedSID = sid },
 		ReloadSessions: func() { reloaded++ },
 		OpenPlanPanel:  func(sid, _, title, _, _ string) { openedPlan = sid + ":" + title },
-		FormatModels: func(models []state.ComposerModel) []map[string]any {
+		FormatModels: func(models []pane.ComposerModel) []map[string]any {
 			return []map[string]any{{"id": models[0].Id}}
 		},
 		ResolveTurnModel: func(string) (agent.Model, string) {
@@ -628,7 +630,7 @@ func TestBackendAndDesktopModelsListImageCatalogSeparationAndPriority(t *testing
 		t.Fatalf("headless DefaultImageModel should fallback to first enabled image model %q, got %q", resp.ImageModels[0].ID, resp.DefaultImageModel)
 	}
 
-	rt.PublishConfig(state.BuildRuntimeConfig(state.Preferences{ImageModel: "studio/custom-painter"}))
+	rt.PublishConfig(state.BuildRuntimeConfig(prefs.Preferences{ImageModel: "studio/custom-painter"}))
 	raw2, err := gate.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapModelsList, Action: "list"})
 	if err != nil {
 		t.Fatalf("headless models.list after global default failed: %v", err)
@@ -643,7 +645,7 @@ func TestBackendAndDesktopModelsListImageCatalogSeparationAndPriority(t *testing
 	t.Cleanup(func() { deskRT.Close(time.Second, nil, nil) })
 	app := &state.App{
 		RT: deskRT,
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
 		},
 	}
@@ -653,7 +655,7 @@ func TestBackendAndDesktopModelsListImageCatalogSeparationAndPriority(t *testing
 	deskBackend := NewBackend(BackendDeps{RT: deskRT, PluginRT: deskPluginRT, Store: store, DataDir: dataDir, ProviderReg: provReg})
 	desktop := NewDesktop(deskBackend, DesktopDeps{
 		App: app,
-		FormatModels: func(models []state.ComposerModel) []map[string]any {
+		FormatModels: func(models []pane.ComposerModel) []map[string]any {
 			out := make([]map[string]any, 0, len(models))
 			for _, m := range models {
 				out = append(out, map[string]any{
@@ -663,8 +665,8 @@ func TestBackendAndDesktopModelsListImageCatalogSeparationAndPriority(t *testing
 			}
 			return out
 		},
-		ListImageModels: func() []state.ComposerModel {
-			return []state.ComposerModel{
+		ListImageModels: func() []pane.ComposerModel {
+			return []pane.ComposerModel{
 				{Id: "openai/gpt-image-1", ProviderID: "openai", ModelID: "gpt-image-1", Name: "GPT Image 1", Provider: "OpenAI", ImageOutput: true},
 				{Id: "studio/custom-painter", ProviderID: "studio", ModelID: "custom-painter", Name: "Custom Painter", Provider: "Studio", ImageOutput: true},
 			}

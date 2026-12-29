@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
@@ -54,7 +55,7 @@ func (a *view) themeForKind(p theme.Palette, kind OptionKind) *markdown.Theme {
 	}
 }
 
-func (a *view) sharedImageCacheFor(target *state.ChatPane, kind OptionKind) *markdown.ImageCache {
+func (a *view) sharedImageCacheFor(target *pane.ChatPane, kind OptionKind) *markdown.ImageCache {
 	if target == nil {
 		target = a.app.PrimaryPane()
 	}
@@ -78,7 +79,7 @@ func (a *view) sharedImageCacheFor(target *state.ChatPane, kind OptionKind) *mar
 
 // optionsForPane 为每条消息分配独立不可变的 *markdown.Options，按值捕获 (msgID, paneID, sessionID, cwd)，
 // 并与所属窗格槽位共享解码图片缓存，既根除跨消息串号又避免虚拟列表滚动重复解码高清图。
-func (a *view) optionsForPane(target *state.ChatPane, p theme.Palette, cwd string, msgID int, kind OptionKind) *markdown.Options {
+func (a *view) optionsForPane(target *pane.ChatPane, p theme.Palette, cwd string, msgID int, kind OptionKind) *markdown.Options {
 	if target == nil {
 		target = a.app.ActivePane()
 	}

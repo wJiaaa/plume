@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -56,7 +57,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 		{"internal/ui/tokens/icons.go", "package icons\n", "package icons\nvar FileDiff = 1\n"},
 		{"README.md", "# Plume\nold line\n", "# Plume\nnew line\n"},
 	}
-	var toolCalls []*state.ToolCallEntry
+	var toolCalls []*statetranscript.ToolCallEntry
 	var firstPath string
 	for i, s := range specs {
 		abs := filepath.Join(ws, s.rel)
@@ -79,12 +80,12 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 		}
 		ref := mgr.RecordAfterToolWrite("sess-vis", ws, abs, bPtr, bStat, s.after, warn)
 		rel()
-		toolCalls = append(toolCalls, &state.ToolCallEntry{Id: s.rel, Name: "write", Done: true, Changes: ref})
+		toolCalls = append(toolCalls, &statetranscript.ToolCallEntry{Id: s.rel, Name: "write", Done: true, Changes: ref})
 	}
 
 	view := &state.SessionView{
 		Id: "sess-vis",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请修改 4 个文件", Done: true},
 			{Id: 2, Seq: 1, Done: true, ToolCalls: toolCalls},
 			{Id: 3, Seq: 2, Text: "已完成。", Done: true},
@@ -262,10 +263,10 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	assertCleanReactive(t, tt)
 
 	// 零净文件变更但含警告时，BuildDeliveryCard 必须不渲染任何内容。
-	warnMsgs := []*state.ChatMessage{
+	warnMsgs := []*statetranscript.ChatMessage{
 		{
 			Id: 10, Seq: 0, Done: true,
-			ToolCalls: []*state.ToolCallEntry{
+			ToolCalls: []*statetranscript.ToolCallEntry{
 				{Id: "w1", Name: "bash", Done: true, Changes: &llm.FileChangeRef{
 					IDs:     []string{"00000000-0000-4000-8000-000000000001"},
 					Warning: "命令执行前已有超过 200 个未提交改动文件",
@@ -295,7 +296,7 @@ func TestDeliveryCardMoreThanFiveFilesTwoLevelCollapse(t *testing.T) {
 		"pkg/file1.go", "pkg/file2.go", "pkg/file3.go", "pkg/file4.go",
 		"pkg/file5.go", "pkg/file6.go", "pkg/file7.go",
 	}
-	var toolCalls []*state.ToolCallEntry
+	var toolCalls []*statetranscript.ToolCallEntry
 	for _, relPath := range rels {
 		abs := filepath.Join(ws, relPath)
 		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
@@ -315,12 +316,12 @@ func TestDeliveryCardMoreThanFiveFilesTwoLevelCollapse(t *testing.T) {
 		}
 		ref := mgr.RecordAfterToolWrite("sess-7files", ws, abs, bPtr, bStat, after, warn)
 		rel()
-		toolCalls = append(toolCalls, &state.ToolCallEntry{Id: relPath, Name: "write", Done: true, Changes: ref})
+		toolCalls = append(toolCalls, &statetranscript.ToolCallEntry{Id: relPath, Name: "write", Done: true, Changes: ref})
 	}
 
 	view := &state.SessionView{
 		Id: "sess-7files",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "修改 7 个文件", Done: true},
 			{Id: 2, Seq: 1, Done: true, ToolCalls: toolCalls},
 			{Id: 3, Seq: 2, Text: "已完成。", Done: true},
@@ -434,46 +435,46 @@ func TestDeliveryCardMoreThanFiveFilesTwoLevelCollapse(t *testing.T) {
 
 func TestSpliceAgentStatusGroupsPlacesCapsuleBeforeItemTailAndFooter(t *testing.T) {
 	t.Run("running_round_status_before_standalone_tail", func(t *testing.T) {
-		items := []state.TranscriptItem{
-			{Kind: state.ItemUser, Key: "u0", RoundIdx: 0},
-			{Kind: state.ItemToolGroup, Key: "tgrp-0", RoundIdx: 0},
-			{Kind: state.ItemTail, Key: "transcript-tail", RoundIdx: -1},
+		items := []statetranscript.TranscriptItem{
+			{Kind: statetranscript.ItemUser, Key: "u0", RoundIdx: 0},
+			{Kind: statetranscript.ItemToolGroup, Key: "tgrp-0", RoundIdx: 0},
+			{Kind: statetranscript.ItemTail, Key: "transcript-tail", RoundIdx: -1},
 		}
 		groups := []stateplugins.TranscriptStatusGroup{
 			{RoundIdx: 0, GroupKey: "r0", TaskIDs: []string{"sa-1"}},
 		}
 		got, _ := SpliceAgentStatusGroups(items, "sess-1", 0, 1, false, groups)
-		if len(got) != 4 || got[2].Kind != state.ItemAgentStatus || got[3].Kind != state.ItemTail {
+		if len(got) != 4 || got[2].Kind != statetranscript.ItemAgentStatus || got[3].Kind != statetranscript.ItemTail {
 			t.Fatalf("运行态状态胶囊必须位于 ItemTail 之前，got=%+v", got)
 		}
 	})
 
 	t.Run("ungrouped_status_before_standalone_tail", func(t *testing.T) {
-		items := []state.TranscriptItem{
-			{Kind: state.ItemUser, Key: "u0", RoundIdx: 0},
-			{Kind: state.ItemTail, Key: "transcript-tail", RoundIdx: -1},
+		items := []statetranscript.TranscriptItem{
+			{Kind: statetranscript.ItemUser, Key: "u0", RoundIdx: 0},
+			{Kind: statetranscript.ItemTail, Key: "transcript-tail", RoundIdx: -1},
 		}
 		groups := []stateplugins.TranscriptStatusGroup{
 			{RoundIdx: -1, GroupKey: "", TaskIDs: []string{"sa-1"}},
 		}
 		got, _ := SpliceAgentStatusGroups(items, "sess-1", 0, 1, false, groups)
-		if len(got) != 3 || got[1].Kind != state.ItemAgentStatus || got[2].Kind != state.ItemTail {
+		if len(got) != 3 || got[1].Kind != statetranscript.ItemAgentStatus || got[2].Kind != statetranscript.ItemTail {
 			t.Fatalf("未分组状态胶囊必须位于 ItemTail 之前，got=%+v", got)
 		}
 	})
 
 	t.Run("idle_round_status_before_delivery_and_footer", func(t *testing.T) {
-		items := []state.TranscriptItem{
-			{Kind: state.ItemUser, Key: "u0", RoundIdx: 0},
-			{Kind: state.ItemReply, Key: "reply-1", RoundIdx: 0},
-			{Kind: state.ItemDelivery, Key: "delivery-t1-1", RoundIdx: 0},
-			{Kind: state.ItemFooter, Key: "footer-1", RoundIdx: 0},
+		items := []statetranscript.TranscriptItem{
+			{Kind: statetranscript.ItemUser, Key: "u0", RoundIdx: 0},
+			{Kind: statetranscript.ItemReply, Key: "reply-1", RoundIdx: 0},
+			{Kind: statetranscript.ItemDelivery, Key: "delivery-t1-1", RoundIdx: 0},
+			{Kind: statetranscript.ItemFooter, Key: "footer-1", RoundIdx: 0},
 		}
 		groups := []stateplugins.TranscriptStatusGroup{
 			{RoundIdx: 0, GroupKey: "r0", TaskIDs: []string{"sa-1"}},
 		}
 		got, _ := SpliceAgentStatusGroups(items, "sess-1", 0, 1, false, groups)
-		if len(got) != 5 || got[2].Kind != state.ItemAgentStatus || got[3].Kind != state.ItemDelivery || got[4].Kind != state.ItemFooter {
+		if len(got) != 5 || got[2].Kind != statetranscript.ItemAgentStatus || got[3].Kind != statetranscript.ItemDelivery || got[4].Kind != statetranscript.ItemFooter {
 			t.Fatalf("非 busy 态状态胶囊必须位于 ItemDelivery 与 ItemFooter 之前，got=%+v", got)
 		}
 	})

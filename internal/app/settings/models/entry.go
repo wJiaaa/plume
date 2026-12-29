@@ -20,13 +20,28 @@ func (h *Host) orEmpty() *Host {
 	return h
 }
 
+func (h *Host) providersHost() *setproviders.Host {
+	if h == nil {
+		return &setproviders.Host{}
+	}
+	if h.Providers == nil {
+		h.Providers = &setproviders.Host{}
+	}
+	return h.Providers
+}
+
+// ModelsState 返回共享供应商宿主上的模型设置页状态指针（首次访问时惰性初始化）。
+func (h *Host) ModelsState() *setproviders.SettingsModelsState {
+	return h.providersHost().ModelsState()
+}
+
 func (h *Host) catalogHost() *setcatalog.Host {
 	if h == nil {
 		return nil
 	}
 	return &setcatalog.Host{
 		ToggleModelStar: h.ToggleModelStar,
-		Providers:       h.Providers,
+		Providers:       h.providersHost(),
 	}
 }
 
@@ -37,6 +52,14 @@ type view struct {
 
 func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
+}
+
+func (a *view) modelsState() *setproviders.SettingsModelsState {
+	return a.host.ModelsState()
+}
+
+func (a *view) providersHost() *setproviders.Host {
+	return a.host.providersHost()
 }
 
 // BuildModelsPage 渲染「设置 › 模型」主页面。

@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
@@ -18,7 +18,7 @@ import (
 )
 
 func buildDynamicSection(
-	st *state.StartPaneState,
+	st *statewf.StartPaneState,
 	keyPrefix string,
 	sec SectionSnapshot,
 	lbl Labels,
@@ -74,7 +74,7 @@ func buildDynamicSection(
 }
 
 func buildSectionFooter(
-	st *state.StartPaneState,
+	st *statewf.StartPaneState,
 	secKey string,
 	sec SectionSnapshot,
 	lbl Labels,

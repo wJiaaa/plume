@@ -20,6 +20,8 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/subagent"
@@ -36,7 +38,7 @@ func (b *Bridge) HasModalOpen() bool {
 	if fc == nil {
 		return false
 	}
-	for _, id := range fc.MainTabIDsByKind(state.PanelSideChat) {
+	for _, id := range fc.MainTabIDsByKind(statewf.PanelSideChat) {
 		if panelsidechat.HasOpenCloseConfirm(b.deps.SideChatHost, id) {
 			return true
 		}
@@ -56,7 +58,7 @@ func (b *Bridge) SyncVisibleSideChatTab(tabID int, childSessionID string) {
 	if b == nil || tabID <= 0 || fc == nil {
 		return
 	}
-	vis := slices.Contains(fc.VisibleTabIDsByKind(state.PanelSideChat), tabID)
+	vis := slices.Contains(fc.VisibleTabIDsByKind(statewf.PanelSideChat), tabID)
 	b.setVisibleSideChatTab(tabID, childSessionID, vis)
 }
 
@@ -107,7 +109,7 @@ func (b *Bridge) wireSideChatPanelHost() {
 	sh.Snapshot = func(tabID int, parentID, childID, tabKey string) collabdata.SideChatPanelSnapshot {
 		cid := strings.TrimSpace(childID)
 		if cid == "" {
-			if suffix, ok := strings.CutPrefix(strings.TrimSpace(tabKey), string(state.PanelSideChat)+":"); ok {
+			if suffix, ok := strings.CutPrefix(strings.TrimSpace(tabKey), string(statewf.PanelSideChat)+":"); ok {
 				cid = strings.TrimSpace(suffix)
 			}
 		}
@@ -223,7 +225,7 @@ func (b *Bridge) addSideChatChildQuote(tabID int, childSessionID, quoteText, fro
 		if p := cp.Lookup(paneID); p != nil {
 			comp := p.EnsureComposer()
 			comp.NextQuoteID++
-			comp.Quotes = append(comp.Quotes, state.DraftQuote{
+			comp.Quotes = append(comp.Quotes, pane.DraftQuote{
 				Id:            fmt.Sprintf("sq-%d", comp.NextQuoteID),
 				Text:          quoteText,
 				From:          fromRole,
@@ -236,7 +238,7 @@ func (b *Bridge) addSideChatChildQuote(tabID int, childSessionID, quoteText, fro
 		}
 	}
 	draft := app.SavedSessionDraft(childSessionID)
-	draft.Quotes = append(draft.Quotes, state.DraftQuote{
+	draft.Quotes = append(draft.Quotes, pane.DraftQuote{
 		Id:            fmt.Sprintf("sq-%d", len(draft.Quotes)+1),
 		Text:          quoteText,
 		From:          fromRole,
@@ -348,23 +350,51 @@ func (b *Bridge) subagentRoleAvatars() map[string]display.Avatar {
 	return display.AssignAvatars(seeds, nil)
 }
 
+// deriveChildLiveMeta 从审批队列与会话消息切片纯函数推导子智能体会话实时状态，直接构造 collabdata.ChildLiveMeta。
+func deriveChildLiveMeta(sessionID string, approvals []*state.PendingApproval, messages []*statetranscript.ChatMessage) collabdata.ChildLiveMeta {
+	cid := strings.TrimSpace(sessionID)
+	if cid == "" {
+		return collabdata.ChildLiveMeta{}
+	}
+	meta := collabdata.ChildLiveMeta{
+		WaitingApproval: state.HasPendingApproval(approvals, cid),
+	}
+	if len(messages) == 0 {
+		return meta
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if m == nil {
+			continue
+		}
+		meta.Reconnecting = meta.Reconnecting || m.Retry != nil
+		for j := len(m.ToolCalls) - 1; meta.CurrentActivity == "" && j >= 0; j-- {
+			tc := m.ToolCalls[j]
+			if tc != nil && !tc.Done {
+				// 因为纯函数投影不得产生副作用，所以先值拷贝再解析参数，避免改写调用方持有的 ToolCallEntry.ParsedArgs 缓存。
+				tcCopy := *tc
+				meta.CurrentActivity = cmp.Or(strings.TrimSpace(tcCopy.EnsureParsedArgs().Description), strings.TrimSpace(tc.Summary), tc.Name)
+			}
+		}
+	}
+	last := messages[len(messages)-1]
+	meta.Writing = meta.CurrentActivity != "" || (last != nil && !last.Mine && (strings.TrimSpace(last.Text) != "" || len(last.ToolCalls) > 0))
+	return meta
+}
+
 func (b *Bridge) subagentChildLiveMeta(childSessionID string) collabdata.ChildLiveMeta {
 	sid := strings.TrimSpace(childSessionID)
 	if b == nil || b.deps.App == nil || sid == "" {
 		return collabdata.ChildLiveMeta{}
 	}
 	app := b.deps.App
-	var msgs []*state.ChatMessage
+	var msgs []*statetranscript.ChatMessage
 	if v := app.Views[sid]; v != nil {
 		msgs = v.Messages
 	}
-	m := state.DeriveChildSessionLiveMeta(sid, app.AgentRuntime.Approvals, msgs)
-	return collabdata.ChildLiveMeta{
-		WaitingApproval: m.WaitingApproval,
-		Reconnecting:    m.Reconnecting,
-		Writing:         m.Writing,
-		CurrentActivity: cmp.Or(chattranscript.SessionToolActivity(app, sid), m.CurrentActivity),
-	}
+	meta := deriveChildLiveMeta(sid, app.AgentRuntime.Approvals, msgs)
+	meta.CurrentActivity = cmp.Or(chattranscript.SessionToolActivity(app, sid), meta.CurrentActivity)
+	return meta
 }
 
 func (b *Bridge) loadSubagentPanelSnapshot(parentSessionID, boundTaskID string) collabdata.SubagentPanelSnapshot {
@@ -389,12 +419,12 @@ func (b *Bridge) loadSubagentPanelSnapshot(parentSessionID, boundTaskID string) 
 			tasks[i].ApplyLiveMeta(b.subagentChildLiveMeta(cid))
 		}
 	}
-	var rounds []collabdata.RoundWindow
+	var rounds []delivery.TaskRoundWindow
 	if v := app.Views[pid]; v != nil && len(v.Messages) > 0 {
 		refs := chatcards.CollectTranscriptRoundRefs(v.Messages)
-		rounds = make([]collabdata.RoundWindow, len(refs))
+		rounds = make([]delivery.TaskRoundWindow, len(refs))
 		for i, r := range refs {
-			rounds[i] = collabdata.RoundWindow{
+			rounds[i] = delivery.TaskRoundWindow{
 				RoundIdx:    r.RoundIdx,
 				ToolCallIDs: r.ToolCallIDs,
 				StartMs:     r.StartMs,

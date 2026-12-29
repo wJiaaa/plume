@@ -23,6 +23,8 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/atoms/mascot/pixelfox"
 )
 
@@ -74,7 +76,7 @@ func (h *welcomeFoxHarness) sendFromHome(t *testing.T, text string, attachImg bo
 	comp := h.cp.EnsureComposer()
 	comp.Input = text
 	if attachImg {
-		comp.Attachments = []state.PendingAttachment{{Id: "img-1", Name: "shot.png", IsImage: true}}
+		comp.Attachments = []pane.PendingAttachment{{Id: "img-1", Name: "shot.png", IsImage: true}}
 	}
 	h.syncSignals()
 	h.tt.Frame()
@@ -842,7 +844,7 @@ func TestWelcomeFoxInConversation(t *testing.T) {
 	})
 	t.Run("关掉开关立即消失", func(t *testing.T) {
 		h, _, _ := setup(t)
-		h.app.Prefs.SetHomePixelFox(state.BoolPtr(false))
+		h.app.Prefs.SetHomePixelFox(prefs.BoolPtr(false))
 		h.step()
 		if _, n := h.orange(); n != 0 {
 			t.Fatalf("关掉开关后应立即消失，像素 %d", n)

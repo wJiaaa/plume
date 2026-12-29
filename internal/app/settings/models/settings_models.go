@@ -62,7 +62,7 @@ func providerListSignature(providers []llm.ProviderConfig) uint64 {
 }
 
 func (a *view) buildModelsPage() {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	c, r := ui.Current(), theme.Reader()
 	effectiveSelectedID := ui.NewMemo(func() string {
 		_ = st.WatchPageRev()
@@ -146,7 +146,7 @@ func (a *view) buildModelsPage() {
 
 	ui.DynamicOn(func() string {
 		_ = st.WatchPageRev()
-		if store := setproviders.EnsureProviderStore(a.app); store != nil {
+		if store := a.providersHost().EnsureStore(a.app.DataDir); store != nil {
 			if uerr := store.UnreadableError(); uerr != nil {
 				return uerr.Error()
 			}
@@ -210,13 +210,13 @@ func (a *view) buildProviderListPane(narrow bool, effectiveSelectedID *ui.Memo[s
 	} else {
 		paneAttrs = append(paneAttrs, s.Width(220), s.Height(s.Fill), s.BorderWidth(0, 1, 0, 0))
 	}
-	scrollSt := kit.EnsureScroll(&a.app.Settings.SettingsModels.ProviderListScroll)
+	st := a.modelsState()
+	scrollSt := kit.EnsureScroll(&st.ProviderListScroll)
 	ui.Column().Key("models-provider-pane").Style(paneAttrs...).Children(func() {
 		layout.NativeScroll("models-provider-scroll", scrollSt, layout.NativeScrollOptions{
 			TopInset:    4,
 			BottomInset: func() float32 { return 4 },
 		}, func() {
-			st := &a.app.Settings.SettingsModels
 			ui.DynamicOn(func() uint64 {
 				_ = st.WatchPageRev()
 				return providerListSignature(setproviders.AllDisplayProviders(a.app))
@@ -257,7 +257,7 @@ func (a *view) buildProviderListPane(narrow bool, effectiveSelectedID *ui.Memo[s
 									)
 								}),
 							},
-							OnClick: func() { setproviders.SelectSettingsProvider(a.app, id) },
+							OnClick: func() { setproviders.SelectSettingsProvider(a.app, a.providersHost(), id) },
 							Children: func(_ primitive.InteractiveState) {
 								buildProviderBrandBadge(item, 22)
 								nameFg := s.Palette.Text
@@ -328,7 +328,7 @@ func (a *view) buildEmptyProvidersPane() {
 					Tone:  action.TonePrimary,
 					Size:  action.SizeLG,
 					OnClick: func() {
-						a.app.Settings.SettingsModels.OpenAddModal()
+						a.modelsState().OpenAddModal()
 					},
 				})
 			})
@@ -338,7 +338,7 @@ func (a *view) buildEmptyProvidersPane() {
 
 // buildModelCatalogStatus 显示模型目录的来源、版本日期与条目数，并给出手动更新入口：上限、能力和价格都从这份目录来。
 func (a *view) buildModelCatalogStatus() {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
@@ -377,7 +377,7 @@ func (a *view) buildModelCatalogStatus() {
 				Tone:     action.ToneGhost,
 				Size:     action.SizeXS,
 				Disabled: func() bool { return k.updating },
-				OnClick:  func() { setproviders.UpdateModelCatalogNow(a.app, a.host.Providers) },
+				OnClick:  func() { setproviders.UpdateModelCatalogNow(a.app, a.providersHost()) },
 			})
 			if k.hasRes {
 				textFn, col := locales.ModelSettingsCatalogUnchanged, inkFaint

@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/shell/turnctl"
 	turncollab "plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -121,7 +122,7 @@ func TestCapextSubsessionAdapterStartForwardsDisplayTextAndSteerIgnoresIt(t *tes
 		App:     a,
 		Runtime: rt,
 		Turns:   turnCtl,
-		StartTurn: func(_ *state.SessionView, text, displayText string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(_ *state.SessionView, text, displayText string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			gotPrompt = text
 			gotDisplay = displayText
 			return true

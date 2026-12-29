@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/tokens/theme"
@@ -20,7 +20,7 @@ func (a *view) shutdownAndFlush(timeout time.Duration) {
 	}
 	cancel := a.app.HostRuntime.Upd.Cancel
 	done := a.app.HostRuntime.Upd.ActiveDone
-	if a.app.HostRuntime.Upd.Status == state.UpdateDownloading {
+	if a.app.HostRuntime.Upd.Status == stateupd.UpdateDownloading {
 		a.app.HostRuntime.Upd.Paused = true
 	}
 	a.app.HostRuntime.Upd.Cancel = nil
@@ -41,7 +41,7 @@ func (a *view) cleanupOldFilesAsync() {
 	upd := a.app.Host.Updater
 	run := func() {
 		var err error
-		if cleaner, ok := upd.(state.CleanupAppUpdater); ok {
+		if cleaner, ok := upd.(stateupd.CleanupAppUpdater); ok {
 			err = cleaner.CleanupOldFiles()
 		} else if target := ResolveCurrentAppPath(); target != "" {
 			err = ota.NewPlatformInstaller().CleanupPendingOldFiles(target)
@@ -77,7 +77,7 @@ func (a *view) startAutoUpdateLoop(stopCh <-chan struct{}) {
 			a.app.RT.Dispatch(func() {
 				hours := a.app.Prefs.ResolvedUpdateCheckHours()
 				status := a.app.HostRuntime.Upd.Status
-				if hours > 0 && status != state.UpdateDownloading && status != state.UpdatePaused && status != state.UpdateReady {
+				if hours > 0 && status != stateupd.UpdateDownloading && status != stateupd.UpdatePaused && status != stateupd.UpdateReady {
 					a.checkForUpdates(false)
 				}
 				if hours <= 0 {

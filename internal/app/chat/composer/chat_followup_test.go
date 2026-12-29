@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -15,7 +16,7 @@ import (
 func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 	sv := &state.SessionView{
 		Id: "s-top",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Mine: false, Done: true, Text: "分析已完成。\n:followup[顺便补充单元测试]"},
 		},
 	}
@@ -43,7 +44,7 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 	if got := v.activeFollowupSuggestionFor(sv, &pc, true); got != "" {
 		t.Fatalf("生成中不应展示 :followup，got=%q", got)
 	}
-	sv.Messages[0].ToolCalls = []*state.ToolCallEntry{{Id: "t1", Name: "read", Done: true}}
+	sv.Messages[0].ToolCalls = []*statetranscript.ToolCallEntry{{Id: "t1", Name: "read", Done: true}}
 	if got := v.activeFollowupSuggestionFor(sv, &pc, false); got != "" {
 		t.Fatalf("末条停在工具调用上不应展示 :followup，got=%q", got)
 	}

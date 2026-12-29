@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statediag "plume/internal/app/state/interaction/diagnostics"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
@@ -16,7 +18,7 @@ import (
 
 func TestContextPopoverNearLimitHandoffButton(t *testing.T) {
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{ID: "sess-top", Title: "长对话", ProjectID: "proj-1"},
 			{ID: "sess-child", Title: "子任务", ParentSessionID: "sess-top"},
@@ -28,7 +30,7 @@ func TestContextPopoverNearLimitHandoffButton(t *testing.T) {
 	ps.Pane.SessionID = "sess-top"
 	ps.SetContextOpen(true)
 
-	usage := state.ContextUsageInfo{
+	usage := statediag.ContextUsageInfo{
 		UsedTokens:  86000,
 		WindowTotal: 100000,
 		Ratio:       0.86,
@@ -37,13 +39,13 @@ func TestContextPopoverNearLimitHandoffButton(t *testing.T) {
 	var handedOffID string
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{
-			ContextUsageForSession: func(string) (state.ContextUsageInfo, bool) { return usage, true },
+			ContextUsageForSession: func(string) (statediag.ContextUsageInfo, bool) { return usage, true },
 		},
 		SessionMetaHost: SessionMetaHost{
 			HandoffToNewSession: func(sid string) { handedOffID = sid },
 		},
 	}
-	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
 
 	tester := ui.NewTester(func() {
 		theme.Bind(palSig)
@@ -84,7 +86,7 @@ func TestContextPopoverNearLimitHandoffButton(t *testing.T) {
 
 func TestContextPopoverHidesHandoffForChildSession(t *testing.T) {
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{ID: "sess-child", Title: "子任务", ParentSessionID: "sess-top"},
 		},
@@ -95,16 +97,16 @@ func TestContextPopoverHidesHandoffForChildSession(t *testing.T) {
 	ps.Pane.SessionID = "sess-child"
 	ps.SetContextOpen(true)
 
-	usage := state.ContextUsageInfo{UsedTokens: 90000, WindowTotal: 100000, Ratio: 0.90, Measured: true}
+	usage := statediag.ContextUsageInfo{UsedTokens: 90000, WindowTotal: 100000, Ratio: 0.90, Measured: true}
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{
-			ContextUsageForSession: func(string) (state.ContextUsageInfo, bool) { return usage, true },
+			ContextUsageForSession: func(string) (statediag.ContextUsageInfo, bool) { return usage, true },
 		},
 		SessionMetaHost: SessionMetaHost{
 			HandoffToNewSession: func(string) {},
 		},
 	}
-	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
 
 	tester := ui.NewTester(func() {
 		theme.Bind(palSig)
@@ -131,20 +133,20 @@ func TestContextPopoverHidesHandoffForChildSession(t *testing.T) {
 }
 
 func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	a.Prefs.SetReduceMotion("on")
 	win := a.MainWindow()
 	ps := win.EnsurePane(a.ActivePane())
 	ps.SetContextOpen(true)
 
-	usage := state.ContextUsageInfo{
+	usage := statediag.ContextUsageInfo{
 		UsedTokens:  42000,
 		WindowTotal: 100000,
 		Ratio:       0.42,
 		Measured:    true,
 		CacheRead:   12000,
 		Input:       8000,
-		Segments: []state.ContextSegment{
+		Segments: []statediag.ContextSegment{
 			{Key: "systemPrompt", Tokens: 10000},
 			{Key: "memoryFiles", Tokens: 12000},
 			{Key: "messages", Tokens: 20000},
@@ -155,10 +157,10 @@ func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 	}
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{
-			CurrentContextUsage: func() (state.ContextUsageInfo, bool) { return usage, true },
+			CurrentContextUsage: func() (statediag.ContextUsageInfo, bool) { return usage, true },
 		},
 	}
-	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
 
 	tester := ui.NewTester(func() {
 		theme.Bind(palSig)
@@ -186,7 +188,7 @@ func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 		t.Fatalf("点击记忆文件行后应展开文件明细，texts=%q", tester.Texts())
 	}
 
-	palSig.Set(theme.Compute(true, state.AccentPresets[0].Color, 0.5))
+	palSig.Set(theme.Compute(true, prefs.AccentPresets[0].Color, 0.5))
 	tester.SetLocale("en")
 	tester.Frame()
 	if !tester.HasText(locales.In("en").ContextWindowTitle()) {
@@ -197,7 +199,7 @@ func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 
 func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{ID: "sess-manifest", Title: "清单测试"},
 		},
@@ -208,7 +210,7 @@ func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
 	ps.Pane.SessionID = "sess-manifest"
 	ps.SetContextOpen(true)
 
-	usage := state.ContextUsageInfo{
+	usage := statediag.ContextUsageInfo{
 		UsedTokens:  36000,
 		WindowTotal: 128000,
 		Ratio:       0.28,
@@ -216,7 +218,7 @@ func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
 		CacheRead:   14000,
 		Input:       4000,
 	}
-	manifest := state.ContextManifestInfo{
+	manifest := statediag.ContextManifestInfo{
 		SessionID:         "sess-manifest",
 		TurnID:            "turn-42",
 		StepIndex:         2,
@@ -228,7 +230,7 @@ func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
 		ReadOnlyReasons:   []string{"plan", "policy", "isolation", "inherited"},
 		DirectToolCount:   7,
 		DeferredToolCount: 19,
-		Segments: []state.ContextManifestSegment{
+		Segments: []statediag.ContextManifestSegment{
 			{ID: "s0.charter", Layer: "S0_charter", Tokens: 1200},
 			{ID: "s1.role", Layer: "S1_persona_role", Tokens: 650},
 			{ID: "s2.ws", Layer: "S2_workspace_project", Tokens: 900},
@@ -243,11 +245,11 @@ func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
 
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{
-			ContextUsageForSession:    func(string) (state.ContextUsageInfo, bool) { return usage, true },
-			ContextManifestForSession: func(string) (state.ContextManifestInfo, bool) { return manifest, true },
+			ContextUsageForSession:    func(string) (statediag.ContextUsageInfo, bool) { return usage, true },
+			ContextManifestForSession: func(string) (statediag.ContextManifestInfo, bool) { return manifest, true },
 		},
 	}
-	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
 
 	tester := ui.NewTester(func() {
 		theme.Bind(palSig)
@@ -292,7 +294,7 @@ func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
 	}
 
 	// 切换至英文 + 深色主题，断言全部清单文案与原因零重建实时切换。
-	palSig.Set(theme.Compute(true, state.AccentPresets[0].Color, 0.5))
+	palSig.Set(theme.Compute(true, prefs.AccentPresets[0].Color, 0.5))
 	tester.SetLocale("en")
 	tester.Frame()
 

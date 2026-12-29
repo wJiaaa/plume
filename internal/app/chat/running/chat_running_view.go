@@ -13,7 +13,9 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -43,8 +45,10 @@ type runningStatus struct {
 	warn      bool
 }
 
-func (a *view) buildRunningIndicatorFor(sv *state.SessionView, cp *state.ChatPane, turnMsgs []*state.ChatMessage, msg *state.ChatMessage) {
-	a.buildRunningIndicatorReactive(sv, cp, func() []*state.ChatMessage { return turnMsgs }, func() *state.ChatMessage { return msg }, nil)
+func (a *view) buildRunningIndicatorFor(sv *state.SessionView, cp *pane.ChatPane, turnMsgs []*statetranscript.ChatMessage, msg *statetranscript.ChatMessage) {
+	readTurnMsgs := func() []*statetranscript.ChatMessage { return turnMsgs }
+	readMsg := func() *statetranscript.ChatMessage { return msg }
+	a.buildRunningIndicatorReactive(sv, cp, readTurnMsgs, readMsg, nil)
 }
 
 // buildRunningIndicatorReactive 对齐旧 Plume RunningRow.tsx + RunningIndicator.tsx：
@@ -54,9 +58,9 @@ func (a *view) buildRunningIndicatorFor(sv *state.SessionView, cp *state.ChatPan
 // - 9 情绪 ThinkingOrb + SwapText(650ms 防闪) + ContentTransition 数值滚动。
 func (a *view) buildRunningIndicatorReactive(
 	sv *state.SessionView,
-	cp *state.ChatPane,
-	readTurnMsgs func() []*state.ChatMessage,
-	readMsg func() *state.ChatMessage,
+	cp *pane.ChatPane,
+	readTurnMsgs func() []*statetranscript.ChatMessage,
+	readMsg func() *statetranscript.ChatMessage,
 	handoff *HandoffState,
 ) {
 	c := ui.Current()
@@ -77,7 +81,7 @@ func (a *view) buildRunningIndicatorReactive(
 		priorTurnKey, priorTurnActive = sv.TurnRun.TurnKey, true
 	}
 	clockTick := ui.NewSignal(uint64(0))
-	var fallbackRun state.TurnRunMetrics
+	var fallbackRun statetranscript.TurnRunMetrics
 	var latestNextWake time.Duration
 	computeSnap := func(now time.Time) runningViewSnap {
 		msgs := locales.In(c.Locale())
@@ -109,7 +113,7 @@ func (a *view) buildRunningIndicatorReactive(
 					waitText = locales.ChatWaitingPlan()
 				}
 			}
-			modelID, modelName := a.app.ResolveMessageModel(cp, sv, append(append([]*state.ChatMessage(nil), turnMsgs...), m)...)
+			modelID, modelName := a.app.ResolveMessageModel(cp, sv, append(append([]*statetranscript.ChatMessage(nil), turnMsgs...), m)...)
 			waitStyle := markdown.NormalizeWaitIndicator(a.app.Prefs.ResolvedStreamText().WaitIndicator)
 			latestNextWake = 0
 			return runningViewSnap{mode: 0, turnKey: turnKey, waitStyle: waitStyle, waitText: waitText, modelID: modelID, modelName: modelName}
@@ -188,7 +192,7 @@ func (a *view) buildRunningIndicatorReactive(
 		if awaiting {
 			statusKey = "silent"
 		}
-		modelID, modelName := a.app.ResolveMessageModel(cp, sv, append(append([]*state.ChatMessage(nil), turnMsgs...), m)...)
+		modelID, modelName := a.app.ResolveMessageModel(cp, sv, append(append([]*statetranscript.ChatMessage(nil), turnMsgs...), m)...)
 		waitStyle := markdown.NormalizeWaitIndicator(a.app.Prefs.ResolvedStreamText().WaitIndicator)
 		showTrace := streaming && run.SeenProgress && len(run.Arrivals) > 0
 		var arrivals []anim.TextArrival
@@ -332,7 +336,7 @@ func (a *view) buildRunningIndicatorReactive(
 }
 
 func (a *view) renderRunningActiveRow(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	turnKey int,
 	pal ui.Reader[theme.Palette],
 	readRed func() bool,
@@ -582,7 +586,7 @@ func (a *view) renderRunningActiveRow(
 
 // renderRunningLeadIcon 在运行态与等待确认态复用同一套 20×20 图标族，避免同回合切态时从品牌标/点阵球突变为粗虚线圆环。
 func renderRunningLeadIcon(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	turnKey int,
 	readWaitStyle, readMood func() string,
 	modelID, modelName string,

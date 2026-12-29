@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/markdown/diagram"
@@ -181,7 +182,7 @@ func (a *view) buildNativeUIBlock(
 		}
 		return false
 	}
-	currentPersistKey := func(owner *state.ChatMessage) string {
+	currentPersistKey := func(owner *statetranscript.ChatMessage) string {
 		if owner != nil && owner.Seq >= 0 {
 			return fmt.Sprintf("seq:%d:idx:%d", owner.Seq, srcLine)
 		}

@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo"
 
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/anthropic"
 	"plume/internal/core/llm/catalog"
@@ -31,7 +31,7 @@ func testHTTPResponse(status int, body string) *http.Response {
 
 func TestSettingsModelsEmptyAndAddProviderFlow(t *testing.T) {
 	h := newSettingsHarness(t)
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
 	h.tester.Frame()
 	h.settle()
@@ -46,15 +46,16 @@ func TestSettingsModelsEmptyAndAddProviderFlow(t *testing.T) {
 	}
 	h.tester.Frame()
 	h.settle()
-	if h.app.Settings.SettingsModels.AddModal == nil {
+	ms := h.app.providersHost.ModelsState()
+	if ms.AddModal == nil {
 		t.Fatal("应打开添加供应商弹窗")
 	}
-	h.app.Settings.SettingsModels.AddModal.Name = "OpenAI"
-	h.app.Settings.SettingsModels.AddModal.BaseURL = "https://api.openai.com/v1"
-	h.app.Settings.SettingsModels.AddModal.Api = llm.APIOpenAIResponses
-	h.app.Settings.SettingsModels.AddModal.ApiKey = "sk-test-openai"
-	h.app.Settings.SettingsModels.AddModal.AutoFetch = false
-	h.app.Settings.SettingsModels.BumpPageRev()
+	ms.AddModal.Name = "OpenAI"
+	ms.AddModal.BaseURL = "https://api.openai.com/v1"
+	ms.AddModal.Api = llm.APIOpenAIResponses
+	ms.AddModal.ApiKey = "sk-test-openai"
+	ms.AddModal.AutoFetch = false
+	ms.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 
@@ -116,24 +117,26 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 	}}
 	setproviders.RebuildModels(&h.app.App, &h.app.providersHost)
 	setproviders.SetDefaultModelID(&h.app.App, &h.app.providersHost, "openai/gpt-5.2-codex")
-	setproviders.SelectSettingsProvider(&h.app.App, "openai")
+	setproviders.SelectSettingsProvider(&h.app.App, &h.app.providersHost, "openai")
 
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
 	h.tester.Frame()
 	h.settle()
+
+	ms := h.app.providersHost.ModelsState()
 
 	// 1. 测试供应商连接与单模型测速（走内存 mock RoundTripper）
 	if err := h.tester.Click("测试连接"); err != nil {
 		t.Fatalf("点击测试连接失败: %v", err)
 	}
 	h.applyUntil("供应商连接测试完成", func() bool {
-		_, ok := h.app.Settings.SettingsModels.ProviderTestResults["openai"]
+		_, ok := ms.ProviderTestResults["openai"]
 		return ok
 	})
 	h.tester.Frame()
 	h.settle()
-	if res := h.app.Settings.SettingsModels.ProviderTestResults["openai"]; !res.OK {
+	if res := ms.ProviderTestResults["openai"]; !res.OK {
 		t.Fatalf("供应商测试应成功，得到: %+v", res)
 	}
 
@@ -141,7 +144,7 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 		t.Fatalf("点击单模型测试失败: %v", err)
 	}
 	h.applyUntil("单模型测试完成", func() bool {
-		_, ok := h.app.Settings.SettingsModels.ModelTestResults["openai/gpt-5.2-codex"]
+		_, ok := ms.ModelTestResults["openai/gpt-5.2-codex"]
 		return ok
 	})
 	h.tester.Frame()
@@ -163,7 +166,7 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 		t.Fatalf("点击拉取模型失败: %v", err)
 	}
 	h.applyUntil("拉取模型列表完成", func() bool {
-		return h.app.Settings.SettingsModels.FetchModal != nil
+		return ms.FetchModal != nil
 	})
 	h.tester.Frame()
 	h.settle()
@@ -184,11 +187,11 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 	}
 	h.tester.Frame()
 	h.settle()
-	if h.app.Settings.SettingsModels.ModelModal == nil {
+	if ms.ModelModal == nil {
 		t.Fatal("应打开模型编辑器弹窗")
 	}
-	h.app.Settings.SettingsModels.ModelModal.Name = "o3 Pro Reasoning"
-	h.app.Settings.SettingsModels.BumpPageRev()
+	ms.ModelModal.Name = "o3 Pro Reasoning"
+	ms.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 
@@ -212,7 +215,7 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 	}
 
 	// 5. 切回 OpenAI 并测试批量选择删除与多协议模型分发
-	setproviders.SelectSettingsProvider(&h.app.App, "openai")
+	setproviders.SelectSettingsProvider(&h.app.App, &h.app.providersHost, "openai")
 	h.tester.Frame()
 	h.settle()
 

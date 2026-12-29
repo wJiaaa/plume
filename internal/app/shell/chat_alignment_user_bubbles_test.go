@@ -20,7 +20,9 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/motion"
 )
@@ -172,7 +174,7 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 	h.settle()
 
 	firstUser := h.app.CurrentView().Messages[0]
-	turnhost.RequestRevertWithFilesFor(&h.app.App, "", firstUser, false, func(sid string, msg *state.ChatMessage, last bool) {
+	turnhost.RequestRevertWithFilesFor(&h.app.App, "", firstUser, false, func(sid string, msg *statetranscript.ChatMessage, last bool) {
 		sessionops.RequestRevertMessageSimpleFor(&h.app.App, sid, msg, last, func() { sessionops.ConfirmRevertMessage(&h.app.App) })
 	})
 	h.settle()
@@ -184,7 +186,7 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 	h.settle()
 
 	lastUserNow := h.app.CurrentView().Messages[2]
-	turnhost.RequestRevertWithFilesFor(&h.app.App, "", lastUserNow, true, func(sid string, msg *state.ChatMessage, last bool) {
+	turnhost.RequestRevertWithFilesFor(&h.app.App, "", lastUserNow, true, func(sid string, msg *statetranscript.ChatMessage, last bool) {
 		sessionops.RequestRevertMessageSimpleFor(&h.app.App, sid, msg, last, func() { sessionops.ConfirmRevertMessage(&h.app.App) })
 	})
 	h.applyUntil("最后一条用户消息直接撤回", func() bool {
@@ -451,7 +453,7 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 2
 		})
-		h.app.Composer.Attachments = []state.PendingAttachment{
+		h.app.Composer.Attachments = []pane.PendingAttachment{
 			{Id: "att-unhover", Name: "unhover.png", IsImage: true, MediaType: "image/png"},
 		}
 		h.notifyAll()

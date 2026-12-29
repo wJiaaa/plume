@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/engines/markdown"
 )
 
@@ -36,13 +37,13 @@ func (a *view) combineResolveRevision(rev uint64, sessionID string) uint64 {
 	return ((rev + 1) << 20) ^ uint64(touched)
 }
 
-func (a *view) resolveWorkspaceFileRef(cwd, raw string, ctx *ui.Context) state.WorkspaceFileRef {
+func (a *view) resolveWorkspaceFileRef(cwd, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
 	return a.resolveWorkspaceFileRefFor(cwd, a.app.ActiveSessionID(), raw, ctx)
 }
 
-func (a *view) resolveWorkspaceFileRefFor(cwd, sessionID, raw string, ctx *ui.Context) state.WorkspaceFileRef {
+func (a *view) resolveWorkspaceFileRefFor(cwd, sessionID, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
 	if raw == "" || (cwd == "" && !strings.HasPrefix(raw, LocalLinkScheme)) {
-		return state.WorkspaceFileRef{}
+		return pane.WorkspaceFileRef{}
 	}
 	rev := MarkdownWorkspaceIndexes.Revision.Load()
 	touched := 0
@@ -118,7 +119,7 @@ func WorkspacePathHasSymlink(root, rel string) bool {
 	return false
 }
 
-func MarkdownFileLinkCaption(ref state.WorkspaceFileRef, label string) (string, string) {
+func MarkdownFileLinkCaption(ref pane.WorkspaceFileRef, label string) (string, string) {
 	pathPart := ref.Written
 	if pathPart == "" {
 		pathPart = ref.RelPath

@@ -9,7 +9,9 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -50,6 +52,8 @@ type Host struct {
 	hoverLeaveCancel func()
 	// rowCards 是插件侧栏行登记的悬停卡片内容，按行 Key 索引（见 RegisterRowCard）。
 	rowCards map[string]*rowCardEntry
+	scroll   *SidebarScrollState
+	state    *ViewState
 }
 
 func (h *Host) cancelHoverOpen() {
@@ -98,6 +102,68 @@ func (h *Host) orEmpty() *Host {
 		return &Host{}
 	}
 	return h
+}
+
+// ScrollState 返回常驻侧栏与抽屉侧栏共用的滚动状态容器，首次访问时懒初始化并复用同一指针。
+func (h *Host) ScrollState() *SidebarScrollState {
+	if h == nil {
+		return &SidebarScrollState{}
+	}
+	if h.scroll == nil {
+		h.scroll = &SidebarScrollState{}
+	}
+	return h.scroll
+}
+
+// ViewState 返回侧栏会话域私有视图缓存与元素句柄容器，首次访问时懒初始化并复用同一指针。
+func (h *Host) ViewState() *ViewState {
+	if h == nil {
+		return &ViewState{}
+	}
+	if h.state == nil {
+		h.state = &ViewState{}
+	}
+	return h.state
+}
+
+// PreserveRuntimeStateFrom 在壳层重新装配 Host 时保留长生命周期滚动态、视图缓存、行卡片与代际记录。
+func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
+	if h == nil || prev == nil {
+		return
+	}
+	if prev.scroll != nil {
+		h.scroll = prev.scroll
+	}
+	if prev.state != nil {
+		h.state = prev.state
+	}
+	if prev.pinnedGen != nil {
+		h.pinnedGen = prev.pinnedGen
+	}
+	if prev.unreadGen != nil {
+		h.unreadGen = prev.unreadGen
+	}
+	if prev.archivedGen != nil {
+		h.archivedGen = prev.archivedGen
+	}
+	if prev.renameGen != nil {
+		h.renameGen = prev.renameGen
+	}
+	if prev.stewardGen != nil {
+		h.stewardGen = prev.stewardGen
+	}
+	if prev.groupGen != nil {
+		h.groupGen = prev.groupGen
+	}
+	if prev.hoverOpenCancel != nil {
+		h.hoverOpenCancel = prev.hoverOpenCancel
+	}
+	if prev.hoverLeaveCancel != nil {
+		h.hoverLeaveCancel = prev.hoverLeaveCancel
+	}
+	if prev.rowCards != nil {
+		h.rowCards = prev.rowCards
+	}
 }
 
 type view struct {
@@ -196,19 +262,19 @@ func IsSidebarDragging(a *state.App) bool {
 	return newView(a, nil).isSidebarDragging()
 }
 
-func LeaveSidebarHoverCard(a *state.App, h *Host, kind state.SidebarHoverCardKind, id string) {
+func LeaveSidebarHoverCard(a *state.App, h *Host, kind statenav.SidebarHoverCardKind, id string) {
 	newView(a, h).leaveSidebarHoverCard(kind, id)
 }
 
 // PressSidebarHoverCard 在按下或点击侧栏会话/项目行时平滑收起悬停卡并登记短冷却点击抑制，
 // 杜绝 MouseDown 瞬移左上角、已淡出旧卡幽灵复活与点击瞬间卡片回弹遮挡点击反馈。
-func PressSidebarHoverCard(a *state.App, h *Host, kind state.SidebarHoverCardKind, id string, hasPt bool, pt ui.Point) {
+func PressSidebarHoverCard(a *state.App, h *Host, kind statenav.SidebarHoverCardKind, id string, hasPt bool, pt ui.Point) {
 	newView(a, h).pressSidebarHoverCard(kind, id, hasPt, pt)
 }
 
 // MoveSidebarHoverCard 在侧栏行内未按压移动光标时做极轻量 O(1) 检查，
 // 让点击收起或滚动/弹窗关闭后仍停留在行内的光标经轻微移动即可重新唤醒悬停卡。
-func MoveSidebarHoverCard(a *state.App, h *Host, kind state.SidebarHoverCardKind, id string, rect ui.Rect, pt ui.Point) {
+func MoveSidebarHoverCard(a *state.App, h *Host, kind statenav.SidebarHoverCardKind, id string, rect ui.Rect, pt ui.Point) {
 	newView(a, h).moveSidebarHoverCard(kind, id, rect, pt)
 }
 
@@ -296,7 +362,7 @@ func ApplyInitialTitle(a *state.App, sessionID, title string) bool {
 	return true
 }
 
-func ResolveComposerModelPricing(a *state.App, h *Host, model state.ComposerModel) *llm.ModelPricing {
+func ResolveComposerModelPricing(a *state.App, h *Host, model pane.ComposerModel) *llm.ModelPricing {
 	return newView(a, h).resolveComposerModelPricing(model)
 }
 
@@ -310,7 +376,7 @@ func SessionStatusRollup(a *state.App, h *Host, id string) SessionRollupStatus {
 	return newView(a, h).sessionStatusRollup(id)
 }
 
-func SetSessionActivity(a *state.App, id string, mark state.SessionActivity) {
+func SetSessionActivity(a *state.App, id string, mark statenav.SessionActivity) {
 	newView(a, nil).setSessionActivity(id, mark)
 }
 
@@ -330,7 +396,7 @@ func ShouldShowSessionInSidebar(a *state.App, h *Host, sum session.Summary) bool
 	return newView(a, h).shouldShowSessionInSidebar(sum)
 }
 
-func SidebarGroups(a *state.App, h *Host) *state.SidebarGroupsCache {
+func SidebarGroups(a *state.App, h *Host) *SidebarGroupsCache {
 	return newView(a, h).sidebarGroups()
 }
 
@@ -342,7 +408,7 @@ func ToggleSectionCollapsed(a *state.App, key string) {
 	newView(a, nil).toggleSectionCollapsed(key)
 }
 
-func TrackSidebarHoverCard(a *state.App, h *Host, kind state.SidebarHoverCardKind, id string, rect ui.Rect) {
+func TrackSidebarHoverCard(a *state.App, h *Host, kind statenav.SidebarHoverCardKind, id string, rect ui.Rect) {
 	newView(a, h).trackSidebarHoverCard(kind, id, rect)
 }
 
@@ -431,7 +497,7 @@ func BuildSidebarGroupBlock(
 // BuildSidebarGroupStickyHeader 在侧栏顶层独立透明吸顶槽内渲染当前吸顶的逻辑分组头。
 func BuildSidebarGroupStickyHeader(a *state.App, h *Host, keyPrefix, groupID string, onToggle func()) {
 	v := newView(a, h)
-	secKey := state.GroupKeyPrefix + groupID
+	secKey := statenav.GroupKeyPrefix + groupID
 	open := func() bool {
 		_ = v.app.SidebarSignals().WatchGroups()
 		return !v.isSectionCollapsed(secKey)

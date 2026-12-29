@@ -3,8 +3,7 @@ package shell
 import (
 	"testing"
 
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/agent"
 )
 
@@ -22,12 +21,12 @@ func TestAlwaysAllowOwnerUsesRealPluginCatalogName(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.settle()
 
 	opened := false
 	for y := float32(0); y <= 3000 && !opened; y += 120 {
-		kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, y)
+		h.app.settings.dialog.UIState().ScrollState().ScrollTo(0, y)
 		h.settle()
 		if h.tester.Click("管理") == nil {
 			h.settle()

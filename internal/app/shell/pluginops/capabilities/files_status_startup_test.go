@@ -18,6 +18,8 @@ import (
 
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -243,7 +245,7 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	app := &state.App{
 		DataDir:     dataDir,
 		Views:       map[string]*state.SessionView{},
-		SessionList: state.SessionListState{Activity: map[string]state.SessionActivity{}},
+		SessionList: state.SessionListState{Activity: map[string]statenav.SessionActivity{}},
 	}
 	pluginRT := pluginruntime.New(dataDir, func(fn func()) { fn() })
 	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
@@ -301,7 +303,7 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	app.AttachSessionView("s-obs", &state.SessionView{
 		Id:      "s-obs",
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: startAt},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: startAt},
 	})
 	app.SyncAnyRunning()
 	app.BumpApprovals()
@@ -336,7 +338,7 @@ func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *
 	app := &state.App{
 		DataDir:     dataDir,
 		Views:       map[string]*state.SessionView{},
-		SessionList: state.SessionListState{Activity: map[string]state.SessionActivity{}},
+		SessionList: state.SessionListState{Activity: map[string]statenav.SessionActivity{}},
 	}
 	pluginRT := pluginruntime.New(dataDir, func(fn func()) { fn() })
 	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
@@ -387,7 +389,7 @@ func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *
 	app.AttachSessionView("s-short", &state.SessionView{
 		Id:      "s-short",
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: time.UnixMilli(1700006000000)},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: time.UnixMilli(1700006000000)},
 	})
 	app.SyncAnyRunning()
 	app.BumpApprovals()

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -30,7 +31,7 @@ func makeLongMarkdownReply(round int) string {
 
 func makeMultiRoundView(id string, rounds int, longReplies bool) *state.SessionView {
 	base := time.Date(2026, 6, 1, 10, 0, 0, 0, time.Local)
-	msgs := make([]*state.ChatMessage, 0, rounds*2)
+	msgs := make([]*statetranscript.ChatMessage, 0, rounds*2)
 	for r := 0; r < rounds; r++ {
 		at := base.Add(time.Duration(r) * time.Minute)
 		replyText := fmt.Sprintf("这是第 %d 轮的简洁回复内容。", r+1)
@@ -38,7 +39,7 @@ func makeMultiRoundView(id string, rounds int, longReplies bool) *state.SessionV
 			replyText = makeLongMarkdownReply(r)
 		}
 		msgs = append(msgs,
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{
 				Id:        r*2 + 1,
 				Seq:       r*2 + 1,
 				Mine:      true,
@@ -46,7 +47,7 @@ func makeMultiRoundView(id string, rounds int, longReplies bool) *state.SessionV
 				Done:      true,
 				CreatedAt: at,
 			},
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{
 				Id:        r*2 + 2,
 				Seq:       r*2 + 2,
 				Mine:      false,
@@ -69,12 +70,12 @@ func TestTranscriptCompactionRowsOnlyRemountOnSnapshotChange(t *testing.T) {
 	revision := ui.NewSignal(0)
 	mounts := map[string]int{}
 	tt := ui.NewTester(func() {
-		items := ui.NewMemoFunc(func() []state.TranscriptItem {
+		items := ui.NewMemoFunc(func() []statetranscript.TranscriptItem {
 			_ = revision.Get()
 			return SessionTranscriptItemsCached(view, false, false)
 		}, transcriptItemsEqual)
-		ui.List(items, func(it state.TranscriptItem) string { return it.Key }, func(it state.TranscriptItem, _ ui.ListRow) {
-			if it.Kind == state.ItemCompaction {
+		ui.List(items, func(it statetranscript.TranscriptItem) string { return it.Key }, func(it statetranscript.TranscriptItem, _ ui.ListRow) {
+			if it.Kind == statetranscript.ItemCompaction {
 				mounts[it.Key]++
 			}
 			ui.Box().Style(s.Height(25))
@@ -107,7 +108,7 @@ func TestTranscriptWindowDefault10RoundsAndSkipOffscreenParsing(t *testing.T) {
 	shortSV := makeMultiRoundView("win-short-25", 25, false)
 	shortApp := &state.App{CurrentID: shortSV.Id, Views: map[string]*state.SessionView{shortSV.Id: shortSV}}
 	shortItems, ss, se, stotal, _ := sessionTranscriptItemsWindowedForApp(shortApp, shortSV, &shortSV.TranscriptViewport, false, false, false)
-	if ss != 15 || se != 25 || stotal != 25 || len(shortItems) == 0 || shortItems[0].Kind != state.ItemUser || shortItems[0].RoundIdx != 15 {
+	if ss != 15 || se != 25 || stotal != 25 || len(shortItems) == 0 || shortItems[0].Kind != statetranscript.ItemUser || shortItems[0].RoundIdx != 15 {
 		t.Fatalf("短回复 25 轮默认应展示 (15,25) 且首项直接为第 15 轮用户消息，got (%d,%d)/%d first=%+v", ss, se, stotal, shortItems[0])
 	}
 
@@ -130,7 +131,7 @@ func TestTranscriptWindowDefault10RoundsAndSkipOffscreenParsing(t *testing.T) {
 	}
 	var userRounds []int
 	for _, it := range items {
-		if it.Kind == state.ItemUser {
+		if it.Kind == statetranscript.ItemUser {
 			userRounds = append(userRounds, it.RoundIdx)
 		}
 	}
@@ -141,7 +142,7 @@ func TestTranscriptWindowDefault10RoundsAndSkipOffscreenParsing(t *testing.T) {
 	// 核心性能契约：窗外旧轮（0..start-1）绝不触发 Markdown 拆块解析；窗内（start..24）正常拆块。
 	for r := 0; r < start; r++ {
 		asst := sv.Messages[r*2+1]
-		if len(asst.Text) < state.ReplyChunkMinBytes {
+		if len(asst.Text) < statetranscript.ReplyChunkMinBytes {
 			t.Fatalf("测试数据长度不足拆块阈值：%d", len(asst.Text))
 		}
 		if asst.ReplyChunks != nil {
@@ -186,8 +187,8 @@ func TestTranscriptWindowCrossRoundBoundaries(t *testing.T) {
 		}
 		// 每轮预留 seq 间隔（r*3+1 用户、r*3+2 助手，r*3+3 可作为轮间隐藏 seq）。
 		sv.Messages = append(sv.Messages,
-			&state.ChatMessage{Id: r*2 + 1, Seq: r*3 + 1, Mine: true, Text: fmt.Sprintf("问题 %d", r+1), Done: true, CreatedAt: at},
-			&state.ChatMessage{Id: r*2 + 2, Seq: r*3 + 2, Mine: false, Text: fmt.Sprintf("回答 %d", r+1), Done: true, ModelID: modelID, CreatedAt: at.Add(10 * time.Second)},
+			&statetranscript.ChatMessage{Id: r*2 + 1, Seq: r*3 + 1, Mine: true, Text: fmt.Sprintf("问题 %d", r+1), Done: true, CreatedAt: at},
+			&statetranscript.ChatMessage{Id: r*2 + 2, Seq: r*3 + 2, Mine: false, Text: fmt.Sprintf("回答 %d", r+1), Done: true, ModelID: modelID, CreatedAt: at.Add(10 * time.Second)},
 		)
 	}
 	sv.CompactionRuns = []session.CompactionRun{
@@ -205,15 +206,15 @@ func TestTranscriptWindowCrossRoundBoundaries(t *testing.T) {
 	var sawTimeSep, sawModelSwitch, sawOldCmp, sawBetweenCmp, sawTailCmp bool
 	for _, it := range items {
 		switch it.Kind {
-		case state.ItemUser:
+		case statetranscript.ItemUser:
 			if it.RoundIdx == 5 && it.ShowTimeSep {
 				sawTimeSep = true
 			}
-		case state.ItemModelSwitch:
+		case statetranscript.ItemModelSwitch:
 			if it.RoundIdx == 5 && it.FromModel == "model-old" && it.ToModel == "model-new" {
 				sawModelSwitch = true
 			}
-		case state.ItemCompaction:
+		case statetranscript.ItemCompaction:
 			switch it.Compaction.ID {
 			case "cmp-old":
 				sawOldCmp = true
@@ -246,10 +247,10 @@ func TestTranscriptWindowCrossRoundBoundaries(t *testing.T) {
 		t.Fatalf("重定位后窗口应为 (0,10)，got (%d,%d)", es, ee)
 	}
 	for _, it := range earlyItems {
-		if it.Kind == state.ItemTail || it.HasTail {
+		if it.Kind == statetranscript.ItemTail || it.HasTail {
 			t.Fatalf("hasLater 时不应挂载 ItemTail/HasTail：%#v", it)
 		}
-		if it.Kind == state.ItemCompaction && it.Compaction != nil && it.Compaction.ID == "cmp-tail" {
+		if it.Kind == statetranscript.ItemCompaction && it.Compaction != nil && it.Compaction.ID == "cmp-tail" {
 			t.Fatal("hasLater 时不应提前发射末尾未归属压缩行 cmp-tail")
 		}
 	}
@@ -257,7 +258,7 @@ func TestTranscriptWindowCrossRoundBoundaries(t *testing.T) {
 	if got := firstVisibleTranscriptRound(earlyItems, 0); got != 0 {
 		t.Fatalf("firstVis=0 应命中第 0 轮，got %d", got)
 	}
-	withSlack := append(append([]state.TranscriptItem(nil), earlyItems...), state.TranscriptItem{Kind: state.ItemSlack, Key: "slack", RoundIdx: -1})
+	withSlack := append(append([]statetranscript.TranscriptItem(nil), earlyItems...), statetranscript.TranscriptItem{Kind: statetranscript.ItemSlack, Key: "slack", RoundIdx: -1})
 	if got := firstVisibleTranscriptRound(withSlack, len(withSlack)-1); got != 9 {
 		t.Fatalf("firstVis 落在末尾非回合项时应回扫命中第 9 轮，got %d", got)
 	}
@@ -280,7 +281,7 @@ func TestTranscriptWindowViewportCacheIsolationAndReset(t *testing.T) {
 		t.Fatalf("主窗默认窗口及缓存切片容量保护异常：(%d,%d) len=%d cap=%d", ms, me, len(mainItems), cap(mainItems))
 	}
 	// 追加不会污染缓存。
-	_ = append(mainItems, state.TranscriptItem{Kind: state.ItemSlack, Key: "tmp"})
+	_ = append(mainItems, statetranscript.TranscriptItem{Kind: statetranscript.ItemSlack, Key: "tmp"})
 	if len(mainVP.WindowCacheItems) != len(mainItems) {
 		t.Fatal("返回切片的三索引保护失效，append 污染了主窗缓存")
 	}
@@ -546,7 +547,7 @@ func TestTranscriptRoundCacheReuseAndInvalidation(t *testing.T) {
 
 	// 末尾回合新增工具调用触发全窗缓存失效，但历史第 0..4 回合必须命中 RoundCache（签名不变）。
 	lastAsst := sv.Messages[len(sv.Messages)-1]
-	lastAsst.ToolCalls = append(lastAsst.ToolCalls, &state.ToolCallEntry{
+	lastAsst.ToolCalls = append(lastAsst.ToolCalls, &statetranscript.ToolCallEntry{
 		Id: "tc-live-1", Name: "bash", Input: []byte(`{"command":"git status"}`), Done: true,
 	})
 	_, _, _, _, _ = sessionTranscriptItemsWindowedForApp(a, sv, vp, true, false, false)
@@ -606,13 +607,13 @@ func TestTranscriptWindowWheelScrollAutoLoadsPageByPage(t *testing.T) {
 }
 
 func TestTranscriptStreamingHotPathUsesStreamSignalsWithoutRebuildingHistory(t *testing.T) {
-	histUser := &state.ChatMessage{Id: 1, Seq: 1, Mine: true, Text: "历史第一问", Done: true}
-	histReply := &state.ChatMessage{Id: 2, Seq: 2, Mine: false, Text: "历史第一答内容稳定不变。", Done: true}
-	liveUser := &state.ChatMessage{Id: 3, Seq: 3, Mine: true, Text: "当前流式提问", Done: true}
-	liveReply := &state.ChatMessage{Id: 4, Seq: 4, Mine: false, Text: "正在流式输出：", Done: false}
+	histUser := &statetranscript.ChatMessage{Id: 1, Seq: 1, Mine: true, Text: "历史第一问", Done: true}
+	histReply := &statetranscript.ChatMessage{Id: 2, Seq: 2, Mine: false, Text: "历史第一答内容稳定不变。", Done: true}
+	liveUser := &statetranscript.ChatMessage{Id: 3, Seq: 3, Mine: true, Text: "当前流式提问", Done: true}
+	liveReply := &statetranscript.ChatMessage{Id: 4, Seq: 4, Mine: false, Text: "正在流式输出：", Done: false}
 	sv := &state.SessionView{
 		Id:       "stream-hotpath",
-		Messages: []*state.ChatMessage{histUser, histReply, liveUser, liveReply},
+		Messages: []*statetranscript.ChatMessage{histUser, histReply, liveUser, liveReply},
 		Cancel:   func() {},
 	}
 	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}

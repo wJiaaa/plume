@@ -6,17 +6,18 @@ import (
 
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 )
 
 // resendModel 只允许未绑定模型的旧会话使用请求中的显式选择，已改选的会话拒绝过期请求。
-func (t *Controller) resendModel(id, requested string) (state.ComposerModel, bool) {
+func (t *Controller) resendModel(id, requested string) (pane.ComposerModel, bool) {
 	a := t.App
 	if requested == "" {
 		return a.ModelForSession(id)
 	}
 	row, _ := a.FindSession(id)
 	if row.Model != "" && row.Model != requested || id == "" && a.Composer.DraftModelID != "" && a.Composer.DraftModelID != requested {
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
 	idx := a.ModelIndexByID(requested)
 	model, err := state.ResolveBoundModel(a.Models, idx, row.HarnessID, row.Model, row.Owner)

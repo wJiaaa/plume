@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -23,12 +24,12 @@ func (m fixedRefreshTitleModel) Stream(context.Context, []llm.Message, func(stri
 	}, nil
 }
 
-func buildCompletedTurns(n int, userText, replyText string) []*state.ChatMessage {
-	msgs := make([]*state.ChatMessage, 0, n*2)
+func buildCompletedTurns(n int, userText, replyText string) []*statetranscript.ChatMessage {
+	msgs := make([]*statetranscript.ChatMessage, 0, n*2)
 	for i := 0; i < n; i++ {
 		msgs = append(msgs,
-			&state.ChatMessage{Mine: true, Text: userText},
-			&state.ChatMessage{Mine: false, Text: replyText, Done: true},
+			&statetranscript.ChatMessage{Mine: true, Text: userText},
+			&statetranscript.ChatMessage{Mine: false, Text: replyText, Done: true},
 		)
 	}
 	return msgs

@@ -12,7 +12,7 @@ import (
 	deskbridge "plume/internal/app/desktop/bridge"
 	setdialog "plume/internal/app/settings/dialog"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/commands"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -53,7 +53,7 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	h.tester.Key(0, ui.KeyEnter)
 	h.tester.Frame()
 
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands || h.app.Composer.Input != "" {
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands || h.app.Composer.Input != "" {
 		t.Fatalf("/commands 应清空输入并打开命令设置页：open=%v sec=%q input=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.app.Composer.Input)
 	}
 	h.applyUntil("命令页初始扫描完成", func() bool {
@@ -72,8 +72,8 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("切到常规设置页失败：%v", err)
 	}
 	h.tester.Frame()
-	if h.app.Settings.SettingsCommandsActive || setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ScopeMenuOpen {
-		t.Fatalf("切到非命令章节应重置 commandsActive 与瞬态菜单：active=%v menu=%v", h.app.Settings.SettingsCommandsActive, setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ScopeMenuOpen)
+	if h.app.settings.dialog.UIState().SettingsCommandsActive || setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ScopeMenuOpen {
+		t.Fatalf("切到非命令章节应重置 commandsActive 与瞬态菜单：active=%v menu=%v", h.app.settings.dialog.UIState().SettingsCommandsActive, setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ScopeMenuOpen)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -93,7 +93,7 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("点击 Cmd+K 条目 %q 失败：%v", cmdKSettingsCmd, err)
 	}
 	h.tester.Frame()
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands {
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands {
 		t.Fatalf("点击 Cmd+K「设置 · 命令」应直达命令设置页：open=%v sec=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
 	h.applyUntil("Cmd+K 打开命令页扫描完成", func() bool {
@@ -330,8 +330,8 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("点击关闭设置按钮失败：%v", err)
 	}
 	h.settle()
-	if h.app.Settings.SettingsOpen || h.app.Settings.SettingsCommandsActive {
-		t.Fatalf("关闭设置后应重置状态：open=%v active=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsCommandsActive)
+	if h.app.Settings.SettingsOpen || h.app.settings.dialog.UIState().SettingsCommandsActive {
+		t.Fatalf("关闭设置后应重置状态：open=%v active=%v", h.app.Settings.SettingsOpen, h.app.settings.dialog.UIState().SettingsCommandsActive)
 	}
 
 	if err := h.tester.Focus("消息"); err != nil {
@@ -391,7 +391,7 @@ func TestCommandsSettingsE2ECloseAnimationNoRescan(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newHarness(t)
 	h.app.Prefs.SetReduceMotion("off")
-	h.app.OpenSettings(state.SecCommands)
+	h.app.OpenSettings(statenav.SecCommands)
 	h.notifyAll()
 	h.settle()
 	h.applyUntil("初始命令扫描完成", func() bool {
@@ -423,8 +423,8 @@ func TestCommandsSettingsE2ECloseAnimationNoRescan(t *testing.T) {
 		t.Fatal("测试应覆盖至少一帧退场动画渲染")
 	}
 	h.settle()
-	if setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).LoadGen != genBefore || h.app.Settings.SettingsCommandsActive {
-		t.Fatalf("退场完成后状态异常：LoadGen=%d(want %d) active=%v", setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).LoadGen, genBefore, h.app.Settings.SettingsCommandsActive)
+	if setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).LoadGen != genBefore || h.app.settings.dialog.UIState().SettingsCommandsActive {
+		t.Fatalf("退场完成后状态异常：LoadGen=%d(want %d) active=%v", setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).LoadGen, genBefore, h.app.settings.dialog.UIState().SettingsCommandsActive)
 	}
 }
 
@@ -443,7 +443,7 @@ func TestCommandsSettingsE2ERefreshSyncClearsAndProjectRemovedDuringAsync(t *tes
 		t.Fatal("添加测试项目失败")
 	}
 
-	h.app.OpenSettings(state.SecCommands)
+	h.app.OpenSettings(statenav.SecCommands)
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ShownProject = projA.Path
 	h.tester.Frame()
 	h.applyUntil("项目 A 初始加载完成", func() bool {
@@ -514,7 +514,7 @@ func TestCommandsSettingsE2EResetOverlaysOnCloseAndSwitch(t *testing.T) {
 	}
 
 	m := locales.In("zh")
-	h.app.OpenSettings(state.SecCommands)
+	h.app.OpenSettings(statenav.SecCommands)
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ShownProject = proj.Path
 	h.notifyAll()
 	h.tester.Frame()
@@ -552,9 +552,9 @@ func TestCommandsSettingsE2EResetOverlaysOnCloseAndSwitch(t *testing.T) {
 	if setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).DeleteTarget == nil {
 		t.Fatal("点击删除按钮后应弹出删除确认框")
 	}
-	setdialog.SwitchSettingsSection(&h.app.App, &h.app.settings.dialog, state.SecGeneral)
+	setdialog.SwitchSettingsSection(&h.app.App, &h.app.settings.dialog, statenav.SecGeneral)
 	h.tester.Frame()
-	setdialog.SwitchSettingsSection(&h.app.App, &h.app.settings.dialog, state.SecCommands)
+	setdialog.SwitchSettingsSection(&h.app.App, &h.app.settings.dialog, statenav.SecCommands)
 	h.tester.Frame()
 	if setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).DeleteTarget != nil || setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).Creating {
 		t.Fatalf("切离章节再切回后弹窗应已清空：creating=%v target=%+v",
@@ -573,7 +573,7 @@ func TestCommandsSettingsE2ERelativeProjectIgnored(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-rel", Name: "RelProj", Path: "rel-proj"}}
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ShownProject = "rel-proj"
-	h.app.OpenSettings(state.SecCommands)
+	h.app.OpenSettings(statenav.SecCommands)
 	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("忽略相对路径项目并加载个人命令完成", func() bool {

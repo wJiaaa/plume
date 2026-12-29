@@ -13,6 +13,7 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -24,7 +25,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 			cp := a.EnsurePanes().Primary
 			cp.SessionID = "sess-tail-swap"
 
-			var msg *state.ChatMessage
+			var msg *statetranscript.ChatMessage
 			sv := &state.SessionView{
 				Id:     "sess-tail-swap",
 				Cancel: func() {},
@@ -35,7 +36,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 				c := ui.Current()
 				if msg == nil {
 					now := c.Now()
-					msg = &state.ChatMessage{
+					msg = &statetranscript.ChatMessage{
 						Id:        200,
 						Seq:       1,
 						Done:      false,
@@ -43,7 +44,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 						StartedAt: now,
 						Thinking:  "开始思考",
 					}
-					sv.Messages = []*state.ChatMessage{msg}
+					sv.Messages = []*statetranscript.ChatMessage{msg}
 				}
 				theme.Bind(theme.StaticReader(p))
 				ui.Column().Style(s.Width(rowW), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
@@ -51,8 +52,8 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 						a,
 						sv,
 						cp,
-						func() []*state.ChatMessage { return sv.Messages },
-						func() *state.ChatMessage { return msg },
+						func() []*statetranscript.ChatMessage { return sv.Messages },
+						func() *statetranscript.ChatMessage { return msg },
 					)
 				})
 			}, rowW, 60)
@@ -218,7 +219,7 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-tail-first"
 
-	var msg *state.ChatMessage
+	var msg *statetranscript.ChatMessage
 	sv := &state.SessionView{Id: "sess-tail-first", Cancel: func() {}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
@@ -226,8 +227,8 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 		c := ui.Current()
 		if msg == nil {
 			now := c.Now()
-			msg = &state.ChatMessage{Id: 210, Seq: 1, Done: false, CreatedAt: now, StartedAt: now}
-			sv.Messages = []*state.ChatMessage{msg}
+			msg = &statetranscript.ChatMessage{Id: 210, Seq: 1, Done: false, CreatedAt: now, StartedAt: now}
+			sv.Messages = []*statetranscript.ChatMessage{msg}
 		}
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(640), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
@@ -235,8 +236,8 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 				a,
 				sv,
 				cp,
-				func() []*state.ChatMessage { return sv.Messages },
-				func() *state.ChatMessage { return msg },
+				func() []*statetranscript.ChatMessage { return sv.Messages },
+				func() *statetranscript.ChatMessage { return msg },
 			)
 		})
 	}, 640, 60)
@@ -261,14 +262,14 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 	cpRed := aRed.EnsurePanes().Primary
 	cpRed.SessionID = "sess-tail-red"
 
-	var msgRed *state.ChatMessage
+	var msgRed *statetranscript.ChatMessage
 	svRed := &state.SessionView{Id: "sess-tail-red", Cancel: func() {}}
 	ttRed := ui.NewTester(func() {
 		c := ui.Current()
 		if msgRed == nil {
 			now := c.Now()
-			msgRed = &state.ChatMessage{Id: 220, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "初始思考"}
-			svRed.Messages = []*state.ChatMessage{msgRed}
+			msgRed = &statetranscript.ChatMessage{Id: 220, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "初始思考"}
+			svRed.Messages = []*statetranscript.ChatMessage{msgRed}
 		}
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(640), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
@@ -276,8 +277,8 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 				aRed,
 				svRed,
 				cpRed,
-				func() []*state.ChatMessage { return svRed.Messages },
-				func() *state.ChatMessage { return msgRed },
+				func() []*statetranscript.ChatMessage { return svRed.Messages },
+				func() *statetranscript.ChatMessage { return msgRed },
 			)
 		})
 	}, 640, 60)

@@ -5,10 +5,10 @@
 1. 根目录仅允许 main.go（≤ 30 行）与 automation_e2e.go（≤ 15 行）；
 2. resources/ 仅允许应用图标源 icon.png；
 3. 根目录外全部 Go 代码只能落在 internal/ 或 pkg/（外部市场插件独立存放于 plume-plugins 仓库）；
-4. internal/ 顶层仅允许 5 大域目录 {infra, core, plugin, ui, app}，internal/app/ 顶层仅允许精确 7 个已登记应用域目录（ALLOWED_APP_DOMAINS），且 internal/ 与 internal/app/ 根目录禁止平铺 .go 文件；
+4. internal/ 顶层仅允许 5 大域目录 {infra, core, plugin, ui, app}，internal/app/ 顶层仅允许精确 7 个已登记应用域目录（ALLOWED_APP_DOMAINS），且 internal/、internal/app/ 与纯容器目录 internal/app/state/interaction/ 禁止平铺 .go 文件；
 5. internal/ 与 pkg/ 下默认代码目录直接子目录扇出宽度严格 ≤ 7（internal/app 由封闭集合 ALLOWED_APP_DOMAINS 精确受控，不纳入 EXACT_RELAXED_FANOUT_DIRS）；仅对 EXACT_RELAXED_FANOUT_DIRS 精确匹配（非递归）的可扩展容器目录放宽直接子目录扇出宽度，其下级子目录与其余目录仍受默认上限约束；
-6. 全仓任意 Go 包手写生产 .go 文件数默认严格 ≤ 20（仅 EXACT_RELAXED_PKG_FILES 精确匹配特批包放宽至对应上限，自动排除 // Code generated ... DO NOT EDIT.）；
-7. 已永久退役的旧目录 internal/app/shell/builtin、internal/app/state/extensions/views、internal/app/pluginviews、internal/plugin/builtin 与 internal/plugin/builtin/ops（及其下任何 Go 文件）严禁回添。
+6. 全仓任意 Go 包手写生产 .go 文件数严格 ≤ 20（零特批包，自动排除 // Code generated ... DO NOT EDIT.），且 internal/app/state 根包手写生产 .go 文件受封闭白名单 ALLOWED_STATE_ROOT_FILES 约束（删除自由，任何新增未登记生产文件必须阻断）；
+7. 已永久退役的旧目录与禁止建立的杂物桶目录（internal/app/shell/builtin、internal/app/state/extensions/views、internal/app/state/diagnostics、internal/app/state/{common,shared,misc}、internal/app/pluginviews、internal/plugin/builtin 与 internal/plugin/builtin/ops，及其下任何 Go 文件）严禁回添。
 """
 
 import os
@@ -31,7 +31,11 @@ ALLOWED_APP_DOMAINS = {
     "sidebar",
     "state",
 }
-FORBIDDEN_FLAT_GO_DIRS = {"internal", "internal/app"}
+FORBIDDEN_FLAT_GO_DIRS = {
+    "internal",
+    "internal/app",
+    "internal/app/state/interaction",
+}
 MAX_DIR_FANOUT = 7
 # 精确非递归放宽扇出白名单：仅允许以下可扩展容器目录的直接子目录突破 MAX_DIR_FANOUT，
 # 匹配规则严格为 rel_dir in EXACT_RELAXED_FANOUT_DIRS，不向其下级子目录递归生效。
@@ -48,6 +52,22 @@ RETIRED_FORBIDDEN_DIRS = {
     "internal/app/state/extensions/views": (
         "历史内置原生视图旧目录 internal/app/state/extensions/views 已永久退役，"
         "禁止回添该目录或其下任何 Go 文件；外部插件 UI 统一走 TSX/HTML 契约槽位"
+    ),
+    "internal/app/state/diagnostics": (
+        "旧目录 internal/app/state/diagnostics 已永久退役（脚本编辑器状态归回设置域，"
+        "诊断投影迁至 internal/app/state/interaction/diagnostics），禁止回添该目录或其下任何 Go 文件"
+    ),
+    "internal/app/state/common": (
+        "禁止在 internal/app/state/ 下建立无边界杂物桶子包 internal/app/state/common；"
+        "请按状态落位决策树归入明确职责子包或各自垂直业务域"
+    ),
+    "internal/app/state/shared": (
+        "禁止在 internal/app/state/ 下建立无边界杂物桶子包 internal/app/state/shared；"
+        "请按状态落位决策树归入明确职责子包或各自垂直业务域"
+    ),
+    "internal/app/state/misc": (
+        "禁止在 internal/app/state/ 下建立无边界杂物桶子包 internal/app/state/misc；"
+        "请按状态落位决策树归入明确职责子包或各自垂直业务域"
     ),
     "internal/app/pluginviews": (
         "内置原生视图应用域 internal/app/pluginviews 已物理退役（0 内置原生视图），"
@@ -101,11 +121,28 @@ RETIRED_FORBIDDEN_FILES = {
     ),
 }
 MAX_PKG_PROD_FILES = 20
-# 精确单包生产文件数特批表（仅匹配完整相对包路径，不向子包递归生效）：
-# 经用户批准：避免强耦合核心包因 20 文件硬卡被迫跨无关文件硬塞或制造跨包 DTO/转发别名。
-EXACT_RELAXED_PKG_FILES = {
-    "internal/app/state": 30,
-}
+# internal/app/state 根包封闭生产文件白名单（精确 18 个核心协调文件；自动排除 _test.go 与生成文件）。
+# 删除已有文件自由通过，严禁未经架构评审新增不在清单内的生产 .go 文件。
+ALLOWED_STATE_ROOT_FILES = frozenset({
+    "app.go",
+    "agent_runtime.go",
+    "agent_runtime_hubs.go",
+    "agent_runtime_ui.go",
+    "window_host.go",
+    "notifications.go",
+    "scopes.go",
+    "window_overlays.go",
+    "panes.go",
+    "split_stage.go",
+    "session.go",
+    "session_collections.go",
+    "session_drafts.go",
+    "session_models.go",
+    "workspace.go",
+    "navigation.go",
+    "settings_reactive.go",
+    "nativeui_host.go",
+})
 SKIP_DIRS = {".git", ".mygo", "build", "node_modules", "vendor", ".agents", "testdata"}
 RE_GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
 
@@ -241,10 +278,11 @@ def check_layout(root: str) -> tuple[list[str], dict[str, int]]:
     else:
         errors.append("缺少 internal/app/ 目录")
 
-    # 4. 全仓遍历：禁止越界顶层 Go 包、禁止非放宽目录扇出 > 7、禁止平铺 .go 的聚合目录、全仓任意包生产文件 <= 20
+    # 4. 全仓遍历：禁止越界顶层 Go 包、禁止非放宽目录扇出 > 7、禁止平铺 .go 的容器目录、全仓任意包生产文件 <= 20、state 根包受封闭清单约束
     pkg_counts: Counter[str] = Counter()
     bad_top_go_dirs: set[str] = set()
     fanout_violations: list[tuple[str, int, list[str]]] = []
+    extra_state_root_files: list[str] = []
     max_fanout_seen = 0
 
     for dirpath, dirnames, filenames in os.walk(root):
@@ -269,7 +307,7 @@ def check_layout(root: str) -> tuple[list[str], dict[str, int]]:
             continue
         if rel_dir in FORBIDDEN_FLAT_GO_DIRS:
             errors.append(
-                f"目录 {rel_dir}/ 仅作大域容器，禁止平铺 .go 文件（ADR-0005）：发现 {', '.join(go_names[:5])}"
+                f"目录 {rel_dir}/ 仅作纯容器目录，禁止平铺 .go 文件（ADR-0005）：发现 {', '.join(go_names[:5])}"
             )
             continue
 
@@ -279,6 +317,8 @@ def check_layout(root: str) -> tuple[list[str], dict[str, int]]:
             full = os.path.join(dirpath, name)
             if is_generated_go_file(full):
                 continue
+            if rel_dir == "internal/app/state" and name not in ALLOWED_STATE_ROOT_FILES:
+                extra_state_root_files.append(name)
             pkg_counts[rel_dir] += 1
 
     for d in sorted(bad_top_go_dirs):
@@ -290,25 +330,28 @@ def check_layout(root: str) -> tuple[list[str], dict[str, int]]:
             f"目录 {rel_dir}/ 直接子目录扇出宽度 {cnt} 超过红线 {MAX_DIR_FANOUT}（ADR-0005）：{', '.join(subs)}"
         )
 
+    if extra_state_root_files:
+        errors.append(
+            f"internal/app/state 根包采用封闭生产文件清单（ALLOWED_STATE_ROOT_FILES，仅允许 {len(ALLOWED_STATE_ROOT_FILES)} 个核心文件），"
+            f"禁止新增未登记生产文件：{', '.join(extra_state_root_files)}；"
+            "请先按 spec/tech/app-concurrency.md 状态落位决策树判断归属（单域私有状态归各自垂直域 Host、"
+            "跨多域交互模型归 internal/app/state/interaction/<subpkg>、通用辅助归 kit/prefs/workflow/extensions），"
+            "仅确需跨生命周期协调且经架构评审批准后方可登记白名单"
+        )
+
     if pkg_counts.get("internal/app/shell", 0) == 0:
         errors.append("未在 internal/app/shell 找到桌面应用主壳生产 Go 文件")
 
     for rel_dir, count in sorted(pkg_counts.items()):
-        limit = EXACT_RELAXED_PKG_FILES.get(rel_dir, MAX_PKG_PROD_FILES)
-        if count > limit:
+        if count > MAX_PKG_PROD_FILES:
             errors.append(
-                f"{rel_dir} 生产 Go 文件数 {count} 超过原子单包硬上限 {limit}（ADR-0005），请按内聚子职责拆包"
+                f"{rel_dir} 生产 Go 文件数 {count} 超过原子单包硬上限 {MAX_PKG_PROD_FILES}（ADR-0005），请按内聚子职责拆包"
             )
 
     max_pkg_files = max(pkg_counts.values()) if pkg_counts else 0
-    max_default_pkg_files = max(
-        (cnt for rel_dir, cnt in pkg_counts.items() if rel_dir not in EXACT_RELAXED_PKG_FILES),
-        default=0,
-    )
     stats = {
         "pkg_count": len(pkg_counts),
         "max_pkg_files": max_pkg_files,
-        "max_default_pkg_files": max_default_pkg_files,
         "max_fanout_seen": max_fanout_seen,
     }
     return errors, stats
@@ -328,8 +371,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"check-package-layout: 根入口（2 文件）、resources/ 纯洁性、internal/ 五大域、"
         f"internal/app/ {len(ALLOWED_APP_DOMAINS)} 应用域、"
-        f"全仓 {stats['pkg_count']} 个原子包均通过 ADR-0005 门禁（默认最大单包 {stats['max_default_pkg_files']}/{MAX_PKG_PROD_FILES} 文件，"
-        f"特批 {len(EXACT_RELAXED_PKG_FILES)} 包最高 {stats['max_pkg_files']} 文件，"
+        f"全仓 {stats['pkg_count']} 个原子包均通过 ADR-0005 门禁（最大单包 {stats['max_pkg_files']}/{MAX_PKG_PROD_FILES} 文件，"
+        f"state 根包封闭清单 {len(ALLOWED_STATE_ROOT_FILES)} 文件，"
         f"最大默认目录扇出 {stats['max_fanout_seen']}/{MAX_DIR_FANOUT}，精确放宽 {len(EXACT_RELAXED_FANOUT_DIRS)} 个容器目录）。"
     )
     return 0

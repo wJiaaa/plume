@@ -15,8 +15,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
@@ -159,14 +159,14 @@ type welcomeLayout struct {
 }
 
 // welcomeTargetPane 返回首页内容所属的窗格；未指定时取当前活动窗格。
-func (a *view) welcomeTargetPane(cp *state.ChatPane) *state.ChatPane {
+func (a *view) welcomeTargetPane(cp *pane.ChatPane) *pane.ChatPane {
 	if cp != nil {
 		return cp
 	}
 	return a.app.ActivePane()
 }
 
-func (a *view) welcomeDraftFor(cp *state.ChatPane) *pane.ComposerDraftState {
+func (a *view) welcomeDraftFor(cp *pane.ChatPane) *pane.ComposerDraftState {
 	target := a.welcomeTargetPane(cp)
 	if target != nil {
 		return &target.EnsureComposer().ComposerDraftState
@@ -187,7 +187,7 @@ func (a *view) newWelcomeLineMemo() *ui.Memo[welcomeLineState] {
 }
 
 func (a *view) newWelcomeLayoutMemo(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	winSize, paneSize ui.Reader[ui.Size],
 	lineMemo *ui.Memo[welcomeLineState],
 ) *ui.Memo[welcomeLayout] {
@@ -224,7 +224,7 @@ func (a *view) newWelcomeLayoutMemo(
 
 func (a *view) buildWelcomeHero(
 	pal ui.Reader[theme.Palette],
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	draft *pane.ComposerDraftState,
 	mountedAt time.Time,
 	lineMemo *ui.Memo[welcomeLineState],
@@ -289,7 +289,7 @@ func (a *view) buildWelcomeHero(
 
 // buildHeroBrandMark 挂载首页羽毛标志，并登记它的位置供首次启动开场对齐。
 // 开场一开始就给首页截图，截图里的羽毛必须已经停稳，所以那时不播落羽入场。
-func (a *view) buildHeroBrandMark(cp *state.ChatPane, layoutMemo *ui.Memo[welcomeLayout], playEntrance bool, readRed func() bool) {
+func (a *view) buildHeroBrandMark(cp *pane.ChatPane, layoutMemo *ui.Memo[welcomeLayout], playEntrance bool, readRed func() bool) {
 	target := a.welcomeTargetPane(cp)
 	intro := &a.app.WindowForPane(target).Intro
 	mark := buildWelcomeBrandMark(welcomeBrandMarkSpec{
@@ -311,7 +311,7 @@ func (a *view) buildHeroBrandMark(cp *state.ChatPane, layoutMemo *ui.Memo[welcom
 
 // buildPersistentComposerStage 在单一常驻容器内统一承载欢迎页 9:11 光学居中滚动与对话态底部停靠，
 // 确保 buildComposer 在 ChatPane 全生命周期仅挂载一次，且多行草稿与审批卡增高在同一 Flex 排版内零滞后完成。
-func (a *view) buildPersistentComposerStage(cp *state.ChatPane, opts PersistentStageOptions, buildComposer func()) {
+func (a *view) buildPersistentComposerStage(cp *pane.ChatPane, opts PersistentStageOptions, buildComposer func()) {
 	c := ui.Current()
 	pal := theme.Reader()
 	palRed := theme.ReducedOf(pal)
@@ -355,7 +355,7 @@ func (a *view) buildPersistentComposerStage(cp *state.ChatPane, opts PersistentS
 	// 再于下一帧 AfterFrame（紧贴同帧 tracks.sync(true) 写回 y=0 之前）把常驻滚动状态回挂，避免帧前读到旧偏移。
 	type scrollSyncKey struct {
 		centered bool
-		nav      state.StageNavSnapshot
+		nav      statenav.StageNavSnapshot
 		draftRev uint64
 	}
 	firstScrollSync := true
@@ -484,7 +484,7 @@ func (a *view) buildPersistentComposerStage(cp *state.ChatPane, opts PersistentS
 	})
 }
 
-func (a *view) welcomeBannerHeight(cp *state.ChatPane) float32 {
+func (a *view) welcomeBannerHeight(cp *pane.ChatPane) float32 {
 	target := a.welcomeTargetPane(cp)
 	if target != nil && target.BannerH != nil {
 		if h := target.BannerH(); h > 0 {
@@ -494,7 +494,7 @@ func (a *view) welcomeBannerHeight(cp *state.ChatPane) float32 {
 	return 0
 }
 
-func (a *view) liveWelcomeViewportHeight(cp *state.ChatPane) float32 {
+func (a *view) liveWelcomeViewportHeight(cp *pane.ChatPane) float32 {
 	if cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()) {
 		if a.app.ChatSplit.LiveStageH != nil {
 			if h := a.app.ChatSplit.LiveStageH(); h > 0 {
@@ -507,7 +507,7 @@ func (a *view) liveWelcomeViewportHeight(cp *state.ChatPane) float32 {
 
 // resolveWelcomeViewportHeight 在新挂载首帧 sc.Size().Height 尚未提交（为 0）且无 LiveStageH 时，
 // 按「同窗格历史高度 → 主舞台静态高度 → 窗口净高」优先级扣除顶部提示条高度提供精确回退，避免 Grow(9) 塌缩引起输入框单帧跳闪。
-func (a *view) resolveWelcomeViewportHeight(cp *state.ChatPane, winSize ui.Reader[ui.Size]) float32 {
+func (a *view) resolveWelcomeViewportHeight(cp *pane.ChatPane, winSize ui.Reader[ui.Size]) float32 {
 	bannerH := a.welcomeBannerHeight(cp)
 	if cp != nil && cp.StageH > 0 {
 		return max(float32(0), cp.StageH-bannerH)

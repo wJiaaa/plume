@@ -13,6 +13,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -80,7 +81,7 @@ func TestSessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 		if !created || view2 == nil || view2 == view1 {
 			t.Fatalf("应登记全新视图 view2，created=%v same=%v", created, view2 == view1)
 		}
-		view2.Messages = []*state.ChatMessage{{Id: 99, Mine: true, Text: "新视图消息"}}
+		view2.Messages = []*statetranscript.ChatMessage{{Id: 99, Mine: true, Text: "新视图消息"}}
 		view2.Queue = []session.QueueItem{{ID: "q-new-view", Text: "新视图队列"}}
 
 		staleLoadCB()

@@ -17,6 +17,7 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/ui/engines/pluginsurface"
@@ -70,7 +71,7 @@ func TestBindTSXChatPaneDraftPromptDoesNotAutoSend(t *testing.T) {
 		sessionID = "sess-pr-42"
 		paneID    = "pane-pr-1"
 	)
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { fn() })
 	t.Cleanup(a.close)
 
 	a.InsertSessionSummary(session.Summary{
@@ -365,7 +366,7 @@ export default function ContextProbe() {
 }
 
 func TestBindTSXChatPaneWorkbenchHooksAndStreamingMarkdown(t *testing.T) {
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { fn() })
 	t.Cleanup(a.close)
 
 	wsDir := t.TempDir()

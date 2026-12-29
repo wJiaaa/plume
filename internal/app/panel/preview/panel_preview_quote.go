@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
@@ -46,10 +48,10 @@ type previewSelQuoteSource struct {
 	onCardScroll          func(ui.ScrollEvent) bool
 }
 
-func (a *view) buildPreviewDraftQuote(st *TabState, rawText string, startLine, endLine int) (state.DraftQuote, bool) {
+func (a *view) buildPreviewDraftQuote(st *TabState, rawText string, startLine, endLine int) (pane.DraftQuote, bool) {
 	text := strings.TrimSpace(rawText)
 	if text == "" {
-		return state.DraftQuote{}, false
+		return pane.DraftQuote{}, false
 	}
 	var srcPath, srcLabel string
 	if st != nil {
@@ -71,7 +73,7 @@ func (a *view) buildPreviewDraftQuote(st *TabState, rawText string, startLine, e
 	} else if endLine < startLine {
 		endLine = startLine
 	}
-	return state.DraftQuote{
+	return pane.DraftQuote{
 		Text:        text,
 		From:        "file",
 		SourcePath:  srcPath,
@@ -114,7 +116,7 @@ func editorSelectionLineRange(ed *editor.State) (startLine, endLine int) {
 	return startLine, endLine
 }
 
-func (a *view) bindPreviewMarkdownContextMenu(selectHost ui.Element, st *TabState, q *state.SelectionQuoteState) {
+func (a *view) bindPreviewMarkdownContextMenu(selectHost ui.Element, st *TabState, q *statetranscript.SelectionQuoteState) {
 	c := ui.Current()
 	selectHost.ContextMenu(func(menu *ui.Menu) {
 		theme.StylePopoverMenu(menu)
@@ -137,7 +139,7 @@ func (a *view) bindPreviewMarkdownContextMenu(selectHost ui.Element, st *TabStat
 func (a *view) mountPreviewMarkdownSelectionQuote(
 	tabID int,
 	st *TabState,
-	q *state.SelectionQuoteState,
+	q *statetranscript.SelectionQuoteState,
 	selectHost, viewportEl ui.Element,
 	scrollSt *ui.ScrollState,
 ) {
@@ -185,7 +187,7 @@ func (a *view) mountPreviewMarkdownSelectionQuote(
 func (a *view) mountPreviewEditorSelectionQuote(
 	tabID int,
 	st *TabState,
-	q *state.SelectionQuoteState,
+	q *statetranscript.SelectionQuoteState,
 	editorWrap ui.Element,
 	mountedEd *editor.State,
 ) {
@@ -247,7 +249,7 @@ func (a *view) watchPreviewSelectionOverlayBlocked(st *TabState, winScope *state
 	return treeOpen || (a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen())
 }
 
-func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQuoteState, src previewSelQuoteSource) {
+func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *statetranscript.SelectionQuoteState, src previewSelQuoteSource) {
 	if a == nil || a.host == nil || a.host.AddFileQuote == nil || q == nil || !src.viewportEl.Valid() {
 		return
 	}

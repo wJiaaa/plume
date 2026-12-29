@@ -14,6 +14,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
@@ -57,7 +58,7 @@ type navQuestion struct {
 }
 
 // rewriteNavQuestionText 让问题导航和气泡显示同一段正文：宿主改写了用户消息时，导航里的预览也用改写后的。
-func rewriteNavQuestionText(cp *pane.ChatPane, qs []navQuestion, messages []*state.ChatMessage, msgs locales.Messages) {
+func rewriteNavQuestionText(cp *pane.ChatPane, qs []navQuestion, messages []*statetranscript.ChatMessage, msgs locales.Messages) {
 	if cp == nil || cp.Child.UserText == nil {
 		return
 	}
@@ -85,10 +86,15 @@ func truncateUTF8Runes(str string, maxRunes int) string {
 	return str
 }
 
-func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem, messages []*state.ChatMessage, resolveSession kit.SessionRefResolver) []navQuestion {
+func collectNavQuestionsFor(
+	msgs locales.Messages,
+	items []statetranscript.TranscriptItem,
+	messages []*statetranscript.ChatMessage,
+	resolveSession kit.SessionRefResolver,
+) []navQuestion {
 	itemIdxByMsgID := make(map[int]int, len(items))
 	for idx, it := range items {
-		if it.Kind == state.ItemUser && it.Msg != nil && !it.Msg.Steered {
+		if it.Kind == statetranscript.ItemUser && it.Msg != nil && !it.Msg.Steered {
 			itemIdxByMsgID[it.Msg.Id] = idx
 		}
 	}
@@ -122,7 +128,7 @@ func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem,
 	return out
 }
 
-func jumpToNavQuestion(vp *state.TranscriptViewport, q navQuestion, totalRounds int, roundWeights []int, bumpWindow func()) {
+func jumpToNavQuestion(vp *statetranscript.TranscriptViewport, q navQuestion, totalRounds int, roundWeights []int, bumpWindow func()) {
 	vp.Returning = false
 	freezeTurnAnchorOnUserScroll(vp)
 	if vp.ListEl != nil {
@@ -427,8 +433,8 @@ func (a *view) buildQuestionNavFor(
 
 func (a *view) buildBackToLatestButton(
 	cp *pane.ChatPane,
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	readContentBelow func() float32,
 	readSnap func() transcriptSnap,
 	bumpWindow func(),

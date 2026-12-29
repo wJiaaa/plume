@@ -14,7 +14,7 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webprev "plume/internal/app/desktop/bridge/web/preview"
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 )
 
 // Controller 统一管理原生内置浏览器与交互网页预览的面板投影状态、局部刷新通知、
@@ -154,7 +154,7 @@ func (c *Controller) SetPreviewEnabled(enabled bool) {
 
 // BrowserSurfaceID 返回指定面板标签 ID 对应的多实例浏览器表面标识（browser:<tabID>）。
 func (c *Controller) BrowserSurfaceID(tabID int) string {
-	base := string(state.PanelBrowser)
+	base := string(statewf.PanelBrowser)
 	if tabID > 0 {
 		return fmt.Sprintf("%s:%d", base, tabID)
 	}

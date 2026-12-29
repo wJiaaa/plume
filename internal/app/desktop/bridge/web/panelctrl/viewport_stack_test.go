@@ -107,7 +107,7 @@ func TestBuildBrowserPersistentWebViewStackAccessHiddenAndBackdropShield(t *test
 		t.Fatal(err)
 	}
 	page1, page2 := drv.page(tab1.ID), drv.page(tab2.ID)
-	pctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
+	pctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
 
 	pal := theme.Compute(false, s.Hex("#3B82F6"), 0.5)
 	pal.Reduced = true
@@ -196,7 +196,7 @@ func TestSelectPersistentBrowserTabIDsKeepsSiblingDockedAndIsolatesPopout(t *tes
 	}
 
 	pctrl := newFakePanelController()
-	kind := string(state.PanelBrowser)
+	kind := string(statewf.PanelBrowser)
 	pctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: kind, Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
 	pctrl.addTab(statewf.PanelTabRef{ID: 2, Kind: kind, Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
 	pctrl.addTab(statewf.PanelTabRef{ID: 3, Kind: kind, Owner: statewf.PanelOwnerKey{WindowID: "panel-pop-3", SessionID: sid}}, true)
@@ -254,8 +254,8 @@ func TestMainModalBackdropGatesBrowserAndPreviewWithoutDestroying(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	pctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
-	pctrl.addTab(statewf.PanelTabRef{ID: 2, Kind: string(state.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: "pop-2", SessionID: sid}}, true)
+	pctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
+	pctrl.addTab(statewf.PanelTabRef{ID: 2, Kind: string(statewf.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: "pop-2", SessionID: sid}}, true)
 
 	const snapID = "snap-modal"
 	if _, _, err := svc.PreviewHost().CreateOrUpdate(ctx, bctrl.PreviewLease(), webprev.PreviewCreateRequest{

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace"
 )
 
@@ -18,7 +18,7 @@ const (
 
 type extProbeEntry struct {
 	safe    bool
-	kind    state.WorkspacePathKind
+	kind    pane.WorkspacePathKind
 	at      time.Time
 	ready   bool
 	probing bool
@@ -55,10 +55,10 @@ func isLexicalUnsafeLocalPath(rawPath string) bool {
 // 1. 纯词法零 I/O 拦截敏感/数据/伪设备路径；
 // 2. 命中内存缓存直接返回（主线程 0 lstat / 0 os.Stat）；
 // 3. 未命中或过期时经 ScanSlots 在后台协程探测并推送 Revision 通知 UI 刷新。
-func (s *WorkspaceIndexStore) ProbeExternalLocal(dataDir, absPath string, onReady func()) (state.WorkspacePathKind, bool, bool) {
+func (s *WorkspaceIndexStore) ProbeExternalLocal(dataDir, absPath string, onReady func()) (pane.WorkspacePathKind, bool, bool) {
 	clean := filepath.Clean(absPath)
 	if clean == "" || !filepath.IsAbs(clean) || isLexicalUnsafeLocalPath(clean) || workspace.IsSecretPath(clean) || isLexicalSubpath(dataDir, clean) {
-		return state.WorkspacePathMissing, false, true
+		return pane.WorkspacePathMissing, false, true
 	}
 	now := time.Now()
 	key := dataDir + "\x00" + clean
@@ -85,14 +85,14 @@ func (s *WorkspaceIndexStore) ProbeExternalLocal(dataDir, absPath string, onRead
 		s.startExtProbeLocked(entry, dataDir, clean, onReady)
 	}
 	s.Mu.Unlock()
-	return state.WorkspacePathMissing, false, false
+	return pane.WorkspacePathMissing, false, false
 }
 
 // ProbeExternalLocalSync 供低频点击/菜单与无事件循环的同步单测解析本机绝对路径，复用有界缓存并避免重复 Canonical。
-func (s *WorkspaceIndexStore) ProbeExternalLocalSync(dataDir, absPath string) (state.WorkspacePathKind, bool) {
+func (s *WorkspaceIndexStore) ProbeExternalLocalSync(dataDir, absPath string) (pane.WorkspacePathKind, bool) {
 	clean := filepath.Clean(absPath)
 	if clean == "" || !filepath.IsAbs(clean) || isLexicalUnsafeLocalPath(clean) || workspace.IsSecretPath(clean) || isLexicalSubpath(dataDir, clean) {
-		return state.WorkspacePathMissing, false
+		return pane.WorkspacePathMissing, false
 	}
 	now := time.Now()
 	key := dataDir + "\x00" + clean
@@ -123,7 +123,7 @@ func (s *WorkspaceIndexStore) ProbeExternalLocalSync(dataDir, absPath string) (s
 func (s *WorkspaceIndexStore) startExtProbeLocked(entry *extProbeEntry, dataDir, clean string, onReady func()) {
 	entry.probing = true
 	go func() {
-		kind, safe := func() (state.WorkspacePathKind, bool) {
+		kind, safe := func() (pane.WorkspacePathKind, bool) {
 			s.AcquireScanSlot()
 			defer s.ReleaseScanSlot()
 			return probeExternalLocalDisk(dataDir, clean)
@@ -172,22 +172,22 @@ func (s *WorkspaceIndexStore) pruneExtProbesLocked(keep string) {
 	}
 }
 
-func probeExternalLocalDisk(dataDir, clean string) (state.WorkspacePathKind, bool) {
+func probeExternalLocalDisk(dataDir, clean string) (pane.WorkspacePathKind, bool) {
 	canonAbs := workspace.Canonical(clean)
 	if workspace.IsSecretPath(canonAbs) || workspace.IsDataDirPath(dataDir, canonAbs) {
-		return state.WorkspacePathMissing, false
+		return pane.WorkspacePathMissing, false
 	}
 	if err := workspace.IsSafeLocalPreviewPath(clean, nil); err != nil {
-		return state.WorkspacePathMissing, false
+		return pane.WorkspacePathMissing, false
 	}
 	info, err := os.Stat(clean)
 	if err != nil {
-		return state.WorkspacePathMissing, false
+		return pane.WorkspacePathMissing, false
 	}
 	if info.IsDir() {
-		return state.WorkspacePathDir, true
+		return pane.WorkspacePathDir, true
 	}
-	return state.WorkspacePathFile, true
+	return pane.WorkspacePathFile, true
 }
 
 func (s *WorkspaceIndexStore) pruneRootsLocked(keep string) {

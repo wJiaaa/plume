@@ -8,6 +8,8 @@ import (
 
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -49,7 +51,7 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT:    rt,
-		Prefs: state.NewPrefsStore(state.Preferences{PermissionMode: string(approval.PermissionAuto)}),
+		Prefs: prefs.NewStore(prefs.Preferences{PermissionMode: string(approval.PermissionAuto)}),
 		Sessions: []session.Summary{
 			{ID: "parent-bypass", Title: "Parent"},
 			{ID: "steward-bypass", Title: "Stewarded", Steward: "com.demo.st"},
@@ -70,7 +72,7 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 	// 2a. 定时唤醒（AttendanceUnattended）保留 bypass。
 	snapCron := tc.captureTurnLaunchSnapshot(
 		a.Views["parent-bypass"], nil, nil, "定时巡检", "", nil, false, false,
-		state.ComposerModel{Id: "p/m1"}, delivery.TurnCause{}, &session.RecordDeliveryMeta{Kind: "scheduled_wakeup"}, turnLaunchMeta{}, nil,
+		pane.ComposerModel{Id: "p/m1"}, delivery.TurnCause{}, &session.RecordDeliveryMeta{Kind: "scheduled_wakeup"}, turnLaunchMeta{}, nil,
 	)
 	cronRes, _ := snapCron.livePerm.source(project.GlobalSnapshot{})("")
 	if snapCron.attendanceSnap != approval.AttendanceUnattended || cronRes.Mode != approval.PermissionBypass {
@@ -80,7 +82,7 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 	// 2b. Steward 托管长任务保留 bypass 且 MaxGrant 钳制为 GrantOnce。
 	snapSteward := tc.captureTurnLaunchSnapshot(
 		a.Views["steward-bypass"], nil, nil, "执行长任务", "", nil, false, false,
-		state.ComposerModel{Id: "p/m1"}, delivery.TurnCause{}, nil, turnLaunchMeta{}, nil,
+		pane.ComposerModel{Id: "p/m1"}, delivery.TurnCause{}, nil, turnLaunchMeta{}, nil,
 	)
 	stewardRes, _ := snapSteward.livePerm.source(project.GlobalSnapshot{})("")
 	if stewardRes.Mode != approval.PermissionBypass || stewardRes.MaxGrant != approval.GrantOnce {
@@ -90,7 +92,7 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 	// 2c. 拍档/子会话继承父会话 bypass 且标记 AttendanceDelegated。
 	snapPartner := tc.captureTurnLaunchSnapshot(
 		a.Views["partner-bot"], nil, nil, "拍档任务", "", nil, false, false,
-		state.ComposerModel{Id: "p/m1"}, delivery.TurnCause{}, nil, turnLaunchMeta{}, nil,
+		pane.ComposerModel{Id: "p/m1"}, delivery.TurnCause{}, nil, turnLaunchMeta{}, nil,
 	)
 	partnerRes, _ := snapPartner.livePerm.source(project.GlobalSnapshot{})("")
 	if snapPartner.attendanceSnap != approval.AttendanceDelegated || partnerRes.Mode != approval.PermissionBypass {
@@ -103,7 +105,7 @@ func TestParentPermissionChangeCascadesToFollowParentChild(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT:    rt,
-		Prefs: state.NewPrefsStore(state.Preferences{PermissionMode: string(approval.PermissionAuto)}),
+		Prefs: prefs.NewStore(prefs.Preferences{PermissionMode: string(approval.PermissionAuto)}),
 		Sessions: []session.Summary{
 			{ID: "parent-1"},
 			{ID: "child-follow", ParentSessionID: "parent-1", Owner: "subagents"},
@@ -166,7 +168,7 @@ func TestPlanExitClearsLiveReadOnlyBeforePermissionChange(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT:       rt,
-		Prefs:    state.NewPrefsStore(state.Preferences{PermissionMode: string(approval.PermissionAuto)}),
+		Prefs:    prefs.NewStore(prefs.Preferences{PermissionMode: string(approval.PermissionAuto)}),
 		Sessions: []session.Summary{{ID: "sess-plan"}},
 		Views:    map[string]*state.SessionView{"sess-plan": {Id: "sess-plan"}},
 	}
@@ -268,10 +270,10 @@ func TestComposerSubmitSettlesPendingQuestionExcludingOutcomeReply(t *testing.T)
 		comp.Attachments = nil
 		comp.Quotes = nil
 		if tcCase.attach {
-			comp.Attachments = []state.PendingAttachment{{Name: "shot.png"}}
+			comp.Attachments = []pane.PendingAttachment{{Name: "shot.png"}}
 		}
 		if tcCase.quote {
-			comp.Quotes = []state.DraftQuote{{Id: "q-1", Text: "excerpt"}}
+			comp.Quotes = []pane.DraftQuote{{Id: "q-1", Text: "excerpt"}}
 		}
 		_ = tc.submitComposerWithCallback(tcCase.text, tcCase.later, nil, nil)
 		if len(mainCh) != 0 {

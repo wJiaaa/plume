@@ -9,8 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setdialog "plume/internal/app/settings/dialog"
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/websearch"
 	toolsext "plume/internal/core/agent/tools/ext"
@@ -44,7 +43,7 @@ func TestSettingsOverlayLocaleSwitchPreservesDraftScrollAndHandles(t *testing.T)
 		h.app.RT.Ext.ExtBundle = &toolsext.Bundle{WebSearchStore: store}
 		h.app.Prefs.SetReduceMotion("on")
 		h.app.Settings.SetOpen(true)
-		h.app.Settings.SetSection(state.SecWebSearch)
+		h.app.Settings.SetSection(statenav.SecWebSearch)
 		h.tester.Resize(1120, 480)
 		h.settle()
 
@@ -82,7 +81,7 @@ func TestSettingsOverlayLocaleSwitchPreservesDraftScrollAndHandles(t *testing.T)
 			t.Fatalf("Tavily 密钥草稿未写入状态：draft=%q", wst.DraftKeys[websearch.KeyTavily])
 		}
 
-		scroll := kit.EnsureScroll(&h.app.Settings.SettingsScroll)
+		scroll := h.app.dialogHost.UIState().ScrollState()
 		maxY := ui.Untrack(scroll.MaxY)
 		if maxY <= 20 {
 			t.Fatalf("SettingsScroll 期望存在可滚动余量以便验证滚动保留，maxY=%.1f", maxY)
@@ -162,7 +161,7 @@ func TestSettingsOverlayLocaleSwitchPreservesDraftScrollAndHandles(t *testing.T)
 
 		h.app.Prefs.SetReduceMotion("on")
 		h.app.Settings.SetOpen(true)
-		h.app.Settings.SetSection(state.SecPersonalization)
+		h.app.Settings.SetSection(statenav.SecPersonalization)
 		h.tester.Resize(1120, 520)
 		h.settle()
 
@@ -180,7 +179,7 @@ func TestSettingsOverlayLocaleSwitchPreservesDraftScrollAndHandles(t *testing.T)
 			t.Fatalf("输入草稿未写入表单状态或控件：draft=%q", pst.InstructionsDraft)
 		}
 
-		scroll := kit.EnsureScroll(&h.app.Settings.SettingsScroll)
+		scroll := h.app.dialogHost.UIState().ScrollState()
 		maxY := ui.Untrack(scroll.MaxY)
 		if maxY <= 20 {
 			t.Fatalf("个性化页 SettingsScroll 期望存在可滚动余量，maxY=%.1f", maxY)
@@ -248,10 +247,10 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		}
 
 		h.app.Settings.SetOpen(true)
-		h.app.Settings.SetSection(state.SecGeneral)
+		h.app.Settings.SetSection(statenav.SecGeneral)
 		h.settle()
 
-		scroll := kit.EnsureScroll(&h.app.Settings.SettingsScroll)
+		scroll := h.app.dialogHost.UIState().ScrollState()
 		scroll.ScrollTo(0, 180)
 		h.tester.Frame()
 		beforeScrollY := ui.Untrack(scroll.Y)
@@ -319,10 +318,11 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		h.app.Prefs.SetReduceMotion("on")
 		h.app.setTestProvider(testProvider)
 		h.app.Settings.SetOpen(true)
-		h.app.Settings.SetSection(state.SecModels)
+		h.app.Settings.SetSection(statenav.SecModels)
 		h.settle()
 
-		keyHandleBefore := h.app.Settings.SettingsModels.KeyH
+		ms := h.app.providersHost.ModelsState()
+		keyHandleBefore := ms.KeyH
 		if !keyHandleBefore.Valid() || keyHandleBefore.ID() == 0 {
 			t.Fatalf("模型供应商 API Key 输入框句柄未就绪：valid=%v id=%d", keyHandleBefore.Valid(), keyHandleBefore.ID())
 		}
@@ -331,8 +331,8 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		const keyDraft = "sk-unsaved-draft-987"
 		h.tester.Type(keyDraft)
 		h.tester.Frame()
-		if !strings.Contains(h.app.Settings.SettingsModels.DraftAPIKey, keyDraft) {
-			t.Fatalf("模型页 API Key 草稿未写入状态：draft=%q", h.app.Settings.SettingsModels.DraftAPIKey)
+		if !strings.Contains(ms.DraftAPIKey, keyDraft) {
+			t.Fatalf("模型页 API Key 草稿未写入状态：draft=%q", ms.DraftAPIKey)
 		}
 
 		remakesBeforeEN := len(h.tester.Remakes())
@@ -340,12 +340,12 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		h.tester.Frame()
 
 		assertNoSettingsRemakes(t, "models zh->en", h.tester.Remakes()[remakesBeforeEN:])
-		if h.app.Settings.SettingsModels.KeyH != keyHandleBefore || !keyHandleBefore.Valid() {
+		if ms.KeyH != keyHandleBefore || !keyHandleBefore.Valid() {
 			t.Fatalf("模型页切英文后 API Key 句柄被重建：before=%d after=%d valid=%v",
-				keyHandleBefore.ID(), h.app.Settings.SettingsModels.KeyH.ID(), keyHandleBefore.Valid())
+				keyHandleBefore.ID(), ms.KeyH.ID(), keyHandleBefore.Valid())
 		}
-		if !strings.Contains(h.app.Settings.SettingsModels.DraftAPIKey, keyDraft) {
-			t.Fatalf("模型页切英文后草稿丢失：draft=%q", h.app.Settings.SettingsModels.DraftAPIKey)
+		if !strings.Contains(ms.DraftAPIKey, keyDraft) {
+			t.Fatalf("模型页切英文后草稿丢失：draft=%q", ms.DraftAPIKey)
 		}
 		for _, want := range []string{
 			en.SettingsNavModels(),
@@ -362,11 +362,11 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		h.tester.Frame()
 
 		assertNoSettingsRemakes(t, "models en->zh", h.tester.Remakes()[remakesBeforeZH:])
-		if h.app.Settings.SettingsModels.KeyH != keyHandleBefore || !keyHandleBefore.Valid() {
+		if ms.KeyH != keyHandleBefore || !keyHandleBefore.Valid() {
 			t.Fatalf("模型页切回中文后 API Key 句柄被重建")
 		}
-		if !strings.Contains(h.app.Settings.SettingsModels.DraftAPIKey, keyDraft) {
-			t.Fatalf("模型页切回中文后草稿丢失：draft=%q", h.app.Settings.SettingsModels.DraftAPIKey)
+		if !strings.Contains(ms.DraftAPIKey, keyDraft) {
+			t.Fatalf("模型页切回中文后草稿丢失：draft=%q", ms.DraftAPIKey)
 		}
 		if !h.tester.HasText(zh.ProviderConnectionSection()) {
 			t.Fatalf("模型页切回中文后未恢复文案 %q，texts=%v", zh.ProviderConnectionSection(), h.tester.Texts())
@@ -388,7 +388,7 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 			UpdatedAt:    time.Now().Add(-2 * time.Hour).Unix(),
 		}}
 		h.app.Settings.SetOpen(true)
-		h.app.Settings.SetSection(state.SecArchived)
+		h.app.Settings.SetSection(statenav.SecArchived)
 		h.settle()
 
 		// 在归档搜索输入框输入草稿。
@@ -404,12 +404,13 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		if !foundSearch {
 			t.Fatalf("找不到归档页搜索框，access=%+v", h.tester.AccessAll())
 		}
+		st := h.app.storageHost.State()
 		h.tester.ClickAt(ui.Point{X: searchRect.X + searchRect.W/2, Y: searchRect.Y + searchRect.H/2})
 		h.tester.Frame()
 		h.tester.Type("alpha")
 		h.tester.Frame()
-		if h.app.Settings.ArchivedQuery != "alpha" {
-			t.Fatalf("归档页搜索草稿未生效：query=%q", h.app.Settings.ArchivedQuery)
+		if st.ArchivedQuery != "alpha" {
+			t.Fatalf("归档页搜索草稿未生效：query=%q", st.ArchivedQuery)
 		}
 
 		remakesBeforeEN := len(h.tester.Remakes())
@@ -417,8 +418,8 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		h.tester.Frame()
 
 		assertNoSettingsRemakes(t, "archived zh->en", h.tester.Remakes()[remakesBeforeEN:])
-		if h.app.Settings.ArchivedQuery != "alpha" || !hasTextFieldValue(h.tester, "alpha") {
-			t.Fatalf("归档页切英文后搜索草稿丢失：query=%q", h.app.Settings.ArchivedQuery)
+		if st.ArchivedQuery != "alpha" || !hasTextFieldValue(h.tester, "alpha") {
+			t.Fatalf("归档页切英文后搜索草稿丢失：query=%q", st.ArchivedQuery)
 		}
 		for _, want := range []string{
 			en.SettingsNavArchived(),
@@ -436,8 +437,8 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		h.tester.Frame()
 
 		assertNoSettingsRemakes(t, "archived en->zh", h.tester.Remakes()[remakesBeforeZH:])
-		if h.app.Settings.ArchivedQuery != "alpha" || !hasTextFieldValue(h.tester, "alpha") {
-			t.Fatalf("归档页切回中文后搜索草稿丢失：query=%q", h.app.Settings.ArchivedQuery)
+		if st.ArchivedQuery != "alpha" || !hasTextFieldValue(h.tester, "alpha") {
+			t.Fatalf("归档页切回中文后搜索草稿丢失：query=%q", st.ArchivedQuery)
 		}
 		for _, want := range []string{
 			zh.SettingsNavArchived(),

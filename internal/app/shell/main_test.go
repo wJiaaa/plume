@@ -20,6 +20,8 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -238,7 +240,7 @@ func (h *harness) panelTabs() []statewf.PanelTabRef {
 	return h.app.panelCtrl.LayoutSnapshot(h.app.panelCtrl.CurrentScope().SessionID).Tabs
 }
 
-func (h *harness) findPanelTab(kind state.PanelTabKind) (statewf.PanelTabRef, bool) {
+func (h *harness) findPanelTab(kind statewf.PanelTabKind) (statewf.PanelTabRef, bool) {
 	for _, ref := range h.panelTabs() {
 		if ref.Kind == string(kind) {
 			return ref, true
@@ -309,10 +311,10 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { store.Close() })
 	h := &harness{t: t, store: store, model: &scriptedModel{next: make(chan string)}, updates: make(chan func(), 256)}
-	h.app = newApp(dataDir, store, state.DefaultPreferences(), func(fn func()) { h.updates <- fn })
+	h.app = newApp(dataDir, store, stateprefs.DefaultPreferences(), func(fn func()) { h.updates <- fn })
 	h.app.RT.Ext.MarketManager = nil
 	h.app.Host.ReadClipboardFiles = nil
-	h.app.NewProviderModel = func(cm state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(cm pane.ComposerModel) agent.Model {
 		h.usedIDs = append(h.usedIDs, cm.ModelID)
 		return h.model
 	}
@@ -494,7 +496,7 @@ func TestWithoutModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecModels {
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecModels {
 		t.Errorf("应打开设置的模型页，open=%v sec=%v 画面上是 %q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.tester.Texts())
 	}
 }
@@ -675,7 +677,7 @@ func TestProviderModelChoice(t *testing.T) {
 	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
 		raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
 		lastRaw = raw
-		var saved state.Preferences
+		var saved stateprefs.Preferences
 		return json.Unmarshal(raw, &saved) == nil && saved.Model == "magpie/company/a"
 	}) {
 		t.Fatalf("偏好没写对：%s", lastRaw)

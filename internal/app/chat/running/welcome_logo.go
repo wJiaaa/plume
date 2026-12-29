@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/assets"
 	"plume/internal/ui/tokens/theme"
 )
@@ -413,7 +413,7 @@ func clampByte(v float64) uint8 {
 }
 
 type welcomeBrandMarkSpec struct {
-	Pane         *state.ChatPane
+	Pane         *pane.ChatPane
 	Size         func() s.Length
 	PlayEntrance bool
 	ReadReduced  func() bool

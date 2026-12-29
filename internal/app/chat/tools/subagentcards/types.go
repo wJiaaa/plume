@@ -89,17 +89,17 @@ func ParseTaskCardSnapshot(spec CardSpec, engineMeta func(string) (string, strin
 
 	if snap.Origin == "" {
 		if isNative || (snap.Provider != "" && snap.ChildSessionID == "") {
-			snap.Origin = collabdata.TaskOriginProviderNative
+			snap.Origin = delivery.TaskOriginProviderNative
 		} else if snap.ChildSessionID != "" {
-			snap.Origin = collabdata.TaskOriginLocal
+			snap.Origin = delivery.TaskOriginLocal
 		}
 	}
-	if snap.Origin == collabdata.TaskOriginProviderNative {
+	if snap.Origin == delivery.TaskOriginProviderNative {
 		snap.ChildSessionID = ""
 	}
 
 	defaultAgent := "general"
-	if isNative || snap.Origin == collabdata.TaskOriginProviderNative {
+	if isNative || snap.Origin == delivery.TaskOriginProviderNative {
 		defaultAgent = cmp.Or(snap.Provider, "subagent")
 	}
 	rawAgent := cmp.Or(strings.TrimSpace(det.Agent), strings.TrimSpace(preview.Agent), defaultAgent)
@@ -140,46 +140,46 @@ func ParseDeliveryRowSnapshot(spec DeliverySpec) collabdata.DeliveryRowSnapshot 
 }
 
 // AvatarMoodForTask 将任务状态与审批等待标志映射为头像表情。
-func AvatarMoodForTask(state collabdata.TaskState, waiting bool) display.AvatarMood {
+func AvatarMoodForTask(state delivery.TaskState, waiting bool) display.AvatarMood {
 	if waiting {
 		return display.AvatarMoodWaiting
 	}
 	switch state {
-	case collabdata.TaskQueued:
+	case delivery.TaskQueued:
 		return display.AvatarMoodWaiting
-	case collabdata.TaskRunning:
+	case delivery.TaskRunning:
 		return display.AvatarMoodWorking
-	case collabdata.TaskDone:
+	case delivery.TaskDone:
 		return display.AvatarMoodDone
-	case collabdata.TaskFailed:
+	case delivery.TaskFailed:
 		return display.AvatarMoodFailed
-	case collabdata.TaskStopped:
+	case delivery.TaskStopped:
 		return display.AvatarMoodStopped
 	default:
 		return display.AvatarMoodIdle
 	}
 }
 
-func inferCardTaskState(status string, done, isErr bool) collabdata.TaskState {
+func inferCardTaskState(status string, done, isErr bool) delivery.TaskState {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "queued":
-		return collabdata.TaskQueued
+		return delivery.TaskQueued
 	case "running", "pending":
-		return collabdata.TaskRunning
+		return delivery.TaskRunning
 	case "done", "completed", "success":
-		return collabdata.TaskDone
+		return delivery.TaskDone
 	case "failed", "error":
-		return collabdata.TaskFailed
+		return delivery.TaskFailed
 	case "stopped", "cancelled", "canceled":
-		return collabdata.TaskStopped
+		return delivery.TaskStopped
 	}
 	if isErr {
-		return collabdata.TaskFailed
+		return delivery.TaskFailed
 	}
 	if done {
-		return collabdata.TaskDone
+		return delivery.TaskDone
 	}
-	return collabdata.TaskRunning
+	return delivery.TaskRunning
 }
 
 func sanitizeCardSummary(raw string) string {

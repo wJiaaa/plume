@@ -129,22 +129,22 @@ func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 	}
 
 	// 2. 打开强调色 ColorPicker 弹层，连续更新强调色模拟拖拽，弹层与色块预设不得重建关闭。
-	a.Settings.SetColorPickerKey("set-color-accent")
+	host.UIState().SetColorPickerKey("set-color-accent")
 	tester.Frame()
-	if a.Settings.PeekColorPickerKey() != "set-color-accent" {
+	if host.UIState().PeekColorPickerKey() != "set-color-accent" {
 		t.Fatal("ColorPicker 应处于打开态")
 	}
 	for _, hex := range []string{"#FF3366", "#22AA88", "#6644EE"} {
 		a.Prefs.SetLightAccentColor(hex)
 		tester.Frame()
-		if a.Settings.PeekColorPickerKey() != "set-color-accent" {
+		if host.UIState().PeekColorPickerKey() != "set-color-accent" {
 			t.Fatalf("调色 %s 期间 ColorPicker 弹层被异常关闭", hex)
 		}
 	}
 	if rootBuilds != 1 {
 		t.Fatalf("调色期间不应触发根视图重建，rootBuilds=%d", rootBuilds)
 	}
-	a.Settings.SetColorPickerKey("")
+	host.UIState().SetColorPickerKey("")
 	tester.Frame()
 
 	// 3. 行内代码样式已收口至「阅读排版」，外观页应展示跳转入口且不再残留旧描边开关。
@@ -238,12 +238,13 @@ func TestAppearanceMigratedStringsLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("初始挂载不应重复构建根视图：rootBuilds=%d", rootBuilds)
 	}
-	uiFontHandleBefore := a.Settings.AppearanceFonts.UiFontHandle
+	fonts := host.FontsState()
+	uiFontHandleBefore := fonts.UiFontHandle
 	if !uiFontHandleBefore.Valid() {
 		t.Fatal("UI 字体输入框句柄应有效")
 	}
-	a.Settings.AppearanceFonts.UiFontEditing = true
-	a.Settings.AppearanceFonts.UiFontDraft = "Inter, sans-serif"
+	fonts.UiFontEditing = true
+	fonts.UiFontDraft = "Inter, sans-serif"
 	for _, want := range zhWanted {
 		if !tester.HasText(want) {
 			t.Fatalf("中文态外观页缺少词条 %q", want)
@@ -255,9 +256,9 @@ func TestAppearanceMigratedStringsLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("切英文不应触发外观页根视图重建：rootBuilds=%d", rootBuilds)
 	}
-	if a.Settings.AppearanceFonts.UiFontHandle != uiFontHandleBefore || !a.Settings.AppearanceFonts.UiFontEditing || a.Settings.AppearanceFonts.UiFontDraft != "Inter, sans-serif" {
+	if fonts.UiFontHandle != uiFontHandleBefore || !fonts.UiFontEditing || fonts.UiFontDraft != "Inter, sans-serif" {
 		t.Fatalf("切英文后 UI 字体输入框实例或编辑草稿丢失：sameHandle=%v editing=%v draft=%q",
-			a.Settings.AppearanceFonts.UiFontHandle == uiFontHandleBefore, a.Settings.AppearanceFonts.UiFontEditing, a.Settings.AppearanceFonts.UiFontDraft)
+			fonts.UiFontHandle == uiFontHandleBefore, fonts.UiFontEditing, fonts.UiFontDraft)
 	}
 	for _, want := range enWanted {
 		if !tester.HasText(want) {
@@ -286,7 +287,7 @@ func TestAppearanceMigratedStringsLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("切回中文不应触发外观页根视图重建：rootBuilds=%d", rootBuilds)
 	}
-	if a.Settings.AppearanceFonts.UiFontHandle != uiFontHandleBefore || a.Settings.AppearanceFonts.UiFontDraft != "Inter, sans-serif" {
+	if fonts.UiFontHandle != uiFontHandleBefore || fonts.UiFontDraft != "Inter, sans-serif" {
 		t.Fatalf("切回中文后 UI 字体输入框实例或草稿丢失")
 	}
 	for _, want := range zhWanted {

@@ -7,8 +7,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statepane "plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -51,7 +51,7 @@ type wtChipMountKey struct {
 	wtPluginOn bool
 }
 
-func (a *view) resolveBarPane(cp *state.ChatPane) (*state.ChatPane, string, string, string) {
+func (a *view) resolveBarPane(cp *statepane.ChatPane) (*statepane.ChatPane, string, string, string) {
 	pane := cp
 	if pane == nil {
 		pane = a.app.ActivePane()
@@ -66,7 +66,7 @@ func (a *view) resolveBarPane(cp *state.ChatPane) (*state.ChatPane, string, stri
 	return pane, sid, paneID, winID
 }
 
-func (a *view) readWorkspaceBarSnap(cp *state.ChatPane, locale string) workspaceBarSnap {
+func (a *view) readWorkspaceBarSnap(cp *statepane.ChatPane, locale string) workspaceBarSnap {
 	sb := a.app.SidebarSignals()
 	_ = sb.WatchProjects()
 	_ = sb.WatchSessions()
@@ -104,7 +104,7 @@ func (a *view) readWorkspaceBarSnap(cp *state.ChatPane, locale string) workspace
 	return snap
 }
 
-func (a *view) readWorktreeChipMountKey(cp *state.ChatPane) wtChipMountKey {
+func (a *view) readWorktreeChipMountKey(cp *statepane.ChatPane) wtChipMountKey {
 	_ = a.app.SidebarSignals().WatchSessions()
 	_ = a.app.WatchStageNav()
 	_ = a.app.PluginsSignals().WatchCatalog()
@@ -117,7 +117,7 @@ func (a *view) readWorktreeChipMountKey(cp *state.ChatPane) wtChipMountKey {
 	}
 }
 
-func (a *view) renderWorkspaceBarLeft(cp *state.ChatPane, snap workspaceBarSnap, r ui.Reader[theme.Palette]) {
+func (a *view) renderWorkspaceBarLeft(cp *statepane.ChatPane, snap workspaceBarSnap, r ui.Reader[theme.Palette]) {
 	pane := cp
 	if pane == nil {
 		pane = a.app.ActivePane()
@@ -153,7 +153,7 @@ func (a *view) renderWorkspaceBarLeft(cp *state.ChatPane, snap workspaceBarSnap,
 
 // buildComposerWorkspaceBarFor 画在指定窗格输入框外层托盘顶部的工作区状态条：
 // 仅订阅 Sidebar/Workspace/Git/Plugins/StageNav 与细粒度偏好信号并以精准快照 Memo 保活芯片与锚点，输入打字零重建。
-func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
+func (a *view) buildComposerWorkspaceBarFor(cp *statepane.ChatPane) {
 	c := ui.Current()
 	r := theme.Reader()
 	snapMemo := ui.NewMemo(func() workspaceBarSnap {
@@ -205,7 +205,7 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 }
 
 func (a *view) buildWorkspaceProjectChip(
-	cp *state.ChatPane, projName string, hasProj bool,
+	cp *statepane.ChatPane, projName string, hasProj bool,
 	pickerOpenHere func() bool, uiSize float32, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
 	projLabel, projIcon, projTip := m.SidebarSectionChats(), icons.MessageSquare, m.SidebarSectionChats()
@@ -300,7 +300,7 @@ func (a *view) buildWorkspaceProjectChip(
 }
 
 func (a *view) buildWorkspaceGitChip(
-	cp *state.ChatPane, sid, cwd string, gitSt *gitutil.Status,
+	cp *statepane.ChatPane, sid, cwd string, gitSt *gitutil.Status,
 	branchOpenHere func() bool, uiSize float32, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
 	if cwd == "" || gitSt == nil {
@@ -404,7 +404,7 @@ func (a *view) buildWorkspaceGitChip(
 	}
 }
 
-func (a *view) buildWorkspaceChangesControls(cp *state.ChatPane, cwd string, gitSt *gitutil.Status, uiSize float32, r ui.Reader[theme.Palette], m locales.Messages) {
+func (a *view) buildWorkspaceChangesControls(cp *statepane.ChatPane, cwd string, gitSt *gitutil.Status, uiSize float32, r ui.Reader[theme.Palette], m locales.Messages) {
 	if cwd == "" || gitSt == nil || !gitSt.IsRepo || len(gitSt.Changes) == 0 {
 		return
 	}

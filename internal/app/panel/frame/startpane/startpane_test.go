@@ -16,8 +16,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/frame/startpane"
-	"plume/internal/app/state"
 	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -83,7 +83,7 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 	dumpDir := os.Getenv("PLUME_STARTPANE_VISUAL_DIR")
 
 	for _, dark := range []bool{false, true} {
-		st := &state.StartPaneState{}
+		st := &statewf.StartPaneState{}
 		spPrefs := prefs.StartPanePrefs{}
 		rev := ui.NewSignal[uint64](0)
 		bump := func() { rev.Set(rev.Peek() + 1) }
@@ -165,7 +165,7 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 			OpenPluginMarket:    func() { openedMarket = true },
 		}
 
-		p := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(dark, prefs.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		const winW, winH = 820, 760
@@ -410,7 +410,7 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 }
 
 func TestStartPanePluginsPopoverZeroJitterOnPressHold(t *testing.T) {
-	st := &state.StartPaneState{}
+	st := &statewf.StartPaneState{}
 	rev := ui.NewSignal[uint64](0)
 	bump := func() { rev.Set(rev.Peek() + 1) }
 

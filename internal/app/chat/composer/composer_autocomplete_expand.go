@@ -17,6 +17,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/commands"
@@ -43,7 +44,7 @@ type ComposerExpandSnapshot struct {
 	extLoaded          bool
 	locale             string
 	commands           []commands.DiskCommand
-	skills             []state.LocalSkill
+	skills             []pane.LocalSkill
 	referencedSessions []referencedSessionMeta
 	store              *session.Store
 	mcpMgr             *mcp.Manager
@@ -60,7 +61,7 @@ type ComposerExpandResult struct {
 	ErrMsg               string
 	Scanned              bool
 	Cmds                 []commands.DiskCommand
-	Skills               []state.LocalSkill
+	Skills               []pane.LocalSkill
 	ReferencedSessionIDs []string
 }
 
@@ -82,7 +83,7 @@ func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (C
 	extKey := cwd + "\x00" + dataDir
 	extLoaded := a.app.Composer.Ac.ExtCacheKey == extKey && !a.app.Composer.Ac.ExtCacheAt.IsZero()
 	var cmds []commands.DiskCommand
-	var skills []state.LocalSkill
+	var skills []pane.LocalSkill
 	if extLoaded {
 		cmds = slices.Clone(a.app.Composer.Ac.Commands)
 		skills = slices.Clone(a.app.Composer.Ac.Skills)
@@ -355,8 +356,8 @@ func (a *view) submitChildExpandedMessage(
 	pc paneComposer,
 	targetView *state.SessionView,
 	sid, raw string,
-	atts []state.PendingAttachment,
-	qs []state.DraftQuote,
+	atts []pane.PendingAttachment,
+	qs []pane.DraftQuote,
 	deliver commands.Delivery,
 	later bool,
 	clearDraft func(),
@@ -409,7 +410,7 @@ func (a *view) submitChildExpandedMessage(
 	dispatch(syncText, syncDeliver)
 }
 
-func (a *view) applyScannedLocalExtensions(extKey string, cmds []commands.DiskCommand, skills []state.LocalSkill) {
+func (a *view) applyScannedLocalExtensions(extKey string, cmds []commands.DiskCommand, skills []pane.LocalSkill) {
 	wantKey := a.app.CurrentSessionCWD() + "\x00" + a.app.DataDir
 	if extKey != wantKey {
 		return

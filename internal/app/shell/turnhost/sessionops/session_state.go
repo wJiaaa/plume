@@ -16,6 +16,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -23,7 +24,15 @@ import (
 	"plume/internal/infra/locales"
 )
 
-var nextQueueItemSeq atomic.Uint64
+var (
+	nextQueueItemSeq atomic.Uint64
+	nextMsgID        atomic.Int64
+)
+
+// NextMsgID 分配进程内无锁单调递增的本地消息视图 ID。
+func NextMsgID() int {
+	return int(nextMsgID.Add(1))
+}
 
 // ResolveParentPermissionMode 在主线程沿父会话链（最多 4 层，防环）解析派生子会话应继承的父对话生效权限档位；
 // 顶层会话或无父会话返回空串（由 ResolvePermission 回退至全局默认档位）。
@@ -322,7 +331,7 @@ func RemoveQueueItemMemory(view *state.SessionView, itemID string) {
 }
 
 // RecordRetryWaiting 记录或合并单条助手消息最近一次请求波动的等待重试状态。
-func RecordRetryWaiting(m *state.ChatMessage, notice llm.RetryNotice, now time.Time) {
+func RecordRetryWaiting(m *statetranscript.ChatMessage, notice llm.RetryNotice, now time.Time) {
 	if m == nil {
 		return
 	}
@@ -345,7 +354,7 @@ func RecordRetryWaiting(m *state.ChatMessage, notice llm.RetryNotice, now time.T
 		prev.Deadline = now.Add(delay)
 		return
 	}
-	m.Retries = append(m.Retries, &state.RetryEntry{
+	m.Retries = append(m.Retries, &statetranscript.RetryEntry{
 		Outcome:  "waiting",
 		Attempt:  notice.Attempt,
 		MaxTries: notice.MaxAttempts,
@@ -358,7 +367,7 @@ func RecordRetryWaiting(m *state.ChatMessage, notice llm.RetryNotice, now time.T
 }
 
 // MarkWaitingRetries 将所有等待中的重试记录批量收口为指定终态（recovered / stopped / gave_up）。
-func MarkWaitingRetries(m *state.ChatMessage, outcome string) {
+func MarkWaitingRetries(m *statetranscript.ChatMessage, outcome string) {
 	if m == nil {
 		return
 	}
@@ -389,15 +398,14 @@ func ClassifyFailureHint(msg string) string {
 }
 
 // StoredMessage 将持久化会话记录转换为界面可渲染的 ChatMessage 视图模型。
-func StoredMessage(a *state.App, rec session.Record) *state.ChatMessage {
+func StoredMessage(_ *state.App, rec session.Record) *statetranscript.ChatMessage {
 	msg := rec.Message
 	var createdAt time.Time
 	if msg.Timestamp > 0 {
 		createdAt = time.UnixMilli(msg.Timestamp)
 	}
-	a.NextMsgID++
-	m := &state.ChatMessage{
-		Id:             a.NextMsgID,
+	m := &statetranscript.ChatMessage{
+		Id:             NextMsgID(),
 		Seq:            rec.Seq,
 		ClientID:       rec.ClientID,
 		Mine:           msg.Role == llm.RoleUser,
@@ -432,7 +440,7 @@ func StoredMessage(a *state.App, rec session.Record) *state.ChatMessage {
 		m.FileRefs = append([]llm.FileAttachment(nil), msg.Attachments...)
 	}
 	for _, tu := range msg.ToolUses() {
-		m.ToolCalls = append(m.ToolCalls, &state.ToolCallEntry{
+		m.ToolCalls = append(m.ToolCalls, &statetranscript.ToolCallEntry{
 			Id:    tu.ID,
 			Name:  tu.Name,
 			Input: tu.Input,
@@ -464,7 +472,7 @@ func StoredMessage(a *state.App, rec session.Record) *state.ChatMessage {
 }
 
 // FindTurnToolCall 在当前步及本轮前置助手消息中按 callID 逆序定位已注册的工具调用条目，支持并发/跨步回填。
-func FindTurnToolCall(view *state.SessionView, cur *state.ChatMessage, callID string) (*state.ChatMessage, *state.ToolCallEntry) {
+func FindTurnToolCall(view *state.SessionView, cur *statetranscript.ChatMessage, callID string) (*statetranscript.ChatMessage, *statetranscript.ToolCallEntry) {
 	if callID == "" {
 		return cur, nil
 	}
@@ -500,7 +508,7 @@ func FindTurnToolCall(view *state.SessionView, cur *state.ChatMessage, callID st
 
 // LastSettledDeliveryRefsFromMessages 按对话流一致的切轮与结算规则提取最末已结算回合的全部文件变更引用。
 // 若最末回合尚未结算或无任何带快照 ID 的文件变更，返回 nil。
-func LastSettledDeliveryRefsFromMessages(messages []*state.ChatMessage) []*llm.FileChangeRef {
+func LastSettledDeliveryRefsFromMessages(messages []*statetranscript.ChatMessage) []*llm.FileChangeRef {
 	if len(messages) == 0 {
 		return nil
 	}
@@ -515,7 +523,7 @@ func LastSettledDeliveryRefsFromMessages(messages []*state.ChatMessage) []*llm.F
 	if !isDeliveryRoundSettled(round) {
 		return nil
 	}
-	var roundAssts []*state.ChatMessage
+	var roundAssts []*statetranscript.ChatMessage
 	for _, m := range round {
 		if m != nil && !m.Mine {
 			roundAssts = append(roundAssts, m)
@@ -536,7 +544,7 @@ func LastSettledDeliveryRefsFromRecords(records []session.Record) []*llm.FileCha
 	if len(records) == 0 {
 		return nil
 	}
-	msgs := make([]*state.ChatMessage, 0, len(records))
+	msgs := make([]*statetranscript.ChatMessage, 0, len(records))
 	for i := 0; i < len(records); i++ {
 		rec := records[i]
 		if rec.Message.Synthetic && rec.Delivery == nil && rec.Peer == nil {
@@ -545,7 +553,7 @@ func LastSettledDeliveryRefsFromRecords(records []session.Record) []*llm.FileCha
 		if rec.Message.IsToolResultOnly() {
 			continue
 		}
-		m := &state.ChatMessage{
+		m := &statetranscript.ChatMessage{
 			Mine:     rec.Message.Role == llm.RoleUser,
 			Text:     rec.Message.Text(),
 			Steered:  rec.Message.Steered,
@@ -564,7 +572,7 @@ func LastSettledDeliveryRefsFromRecords(records []session.Record) []*llm.FileCha
 			m.FileChanges = &fc
 		}
 		for _, tu := range rec.Message.ToolUses() {
-			m.ToolCalls = append(m.ToolCalls, &state.ToolCallEntry{
+			m.ToolCalls = append(m.ToolCalls, &statetranscript.ToolCallEntry{
 				Id:   tu.ID,
 				Name: tu.Name,
 				Done: true,
@@ -589,12 +597,12 @@ func LastSettledDeliveryRefsFromRecords(records []session.Record) []*llm.FileCha
 	return LastSettledDeliveryRefsFromMessages(msgs)
 }
 
-func isRegularDeliveryRoundUser(m *state.ChatMessage) bool {
+func isRegularDeliveryRoundUser(m *statetranscript.ChatMessage) bool {
 	return m != nil && m.Mine && !m.Steered && m.Delivery == nil &&
 		!cards.IsBackgroundCommandDelivery(m) && !cards.IsSpawnedReportDelivery(m)
 }
 
-func isDeliveryRoundSettled(round []*state.ChatMessage) bool {
+func isDeliveryRoundSettled(round []*statetranscript.ChatMessage) bool {
 	if len(round) == 0 {
 		return false
 	}
@@ -612,11 +620,11 @@ func isDeliveryRoundSettled(round []*state.ChatMessage) bool {
 	return false
 }
 
-func isDeliveryReplySettled(m *state.ChatMessage) bool {
+func isDeliveryReplySettled(m *statetranscript.ChatMessage) bool {
 	return m.Done && (len(m.ToolCalls) == 0 || m.Stopped || m.Failed != "")
 }
 
-func isDeliverySilentTodoTick(m *state.ChatMessage) bool {
+func isDeliverySilentTodoTick(m *statetranscript.ChatMessage) bool {
 	if m == nil || m.Mine || !m.Done || m.Stopped || m.Failed != "" || strings.TrimSpace(m.Text) != "" || len(m.ToolCalls) == 0 {
 		return false
 	}

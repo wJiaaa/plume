@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -34,7 +35,7 @@ func seedDeliveryPopoverFixture(t *testing.T) (*state.App, *state.SessionView, s
 		{"README.md", "# Plume\nold readme\n", "# Plume\nnew readme\n"},
 		{"cfg/app.toml", "mode = 'dev'\n", "mode = 'prod'\n"},
 	}
-	var toolCalls []*state.ToolCallEntry
+	var toolCalls []*statetranscript.ToolCallEntry
 	var paths []string
 	for _, spec := range files {
 		abs := filepath.Join(ws, spec.rel)
@@ -54,7 +55,7 @@ func seedDeliveryPopoverFixture(t *testing.T) (*state.App, *state.SessionView, s
 		}
 		ref := mgr.RecordAfterToolWrite("sess-pop", ws, abs, bPtr, bStat, spec.after, warn)
 		rel()
-		toolCalls = append(toolCalls, &state.ToolCallEntry{Id: spec.rel, Name: "write", Done: true, Changes: ref})
+		toolCalls = append(toolCalls, &statetranscript.ToolCallEntry{Id: spec.rel, Name: "write", Done: true, Changes: ref})
 		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 			abs = resolved
 		}
@@ -63,7 +64,7 @@ func seedDeliveryPopoverFixture(t *testing.T) (*state.App, *state.SessionView, s
 
 	view := &state.SessionView{
 		Id: "sess-pop",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "编辑两个文件", Done: true},
 			{Id: 2, Seq: 1, Done: true, ToolCalls: toolCalls},
 			{Id: 3, Seq: 2, Text: "已完成。", Done: true},
@@ -348,9 +349,9 @@ func TestDeliveryPopoverRefreshesMountedDiffOnThemeFlip(t *testing.T) {
 
 	view := &state.SessionView{
 		Id: "sess-diff-theme",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "edit readme", Done: true},
-			{Id: 2, Seq: 1, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "tc-1", Name: "write", Done: true, Changes: ref}}},
+			{Id: 2, Seq: 1, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "tc-1", Name: "write", Done: true, Changes: ref}}},
 		},
 	}
 	a := &state.App{

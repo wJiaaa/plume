@@ -20,6 +20,9 @@ import (
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -155,7 +158,7 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
-	h.app.Models = []state.ComposerModel{{
+	h.app.Models = []pane.ComposerModel{{
 		Id:               "deepseek/deepseek-reasoner-extremely-long",
 		Name:             "deepseek-reasoner-extremely-long-v3",
 		Provider:         "DeepSeek",
@@ -172,7 +175,7 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 	// 使用已建会话并设为 760×450（工作区净高 < 单屏上下排 414px 门限），验证 760px 最小三栏横排下推理强度钮退让为 28×28 纯图标且发送不溢出。
 	attachTestSessionView(&h.app.App, "s-narrow-3col", &state.SessionView{
 		Id:       "s-narrow-3col",
-		Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "hi", Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "hi", Done: true}},
 	})
 	h.app.CommitActiveSession("s-narrow-3col")
 	h.app.SyncStageNav()
@@ -289,13 +292,13 @@ func TestPopoverEscapeClosesContextMenuAndSettingsPopovers(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.OpenSettings(state.SecModels)
-	h.app.Settings.SettingsModels.SetTransferMenuOpen(true)
+	h.app.OpenSettings(statenav.SecModels)
+	h.app.settings.providers.ModelsState().SetTransferMenuOpen(true)
 	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
-	if h.app.Settings.SettingsModels.TransferMenuOpen {
+	if h.app.settings.providers.ModelsState().TransferMenuOpen {
 		t.Fatal("模型设置更多浮层按 Escape 应关闭")
 	}
 }

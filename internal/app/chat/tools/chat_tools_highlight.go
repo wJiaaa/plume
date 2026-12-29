@@ -13,7 +13,9 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -80,7 +82,7 @@ func extractURLsFromText(text string, limit int) []string {
 }
 
 // ToolCallColoredBadge 返回单条工具调用对应的多色官方品牌/语义图标（全程复用 EnsureParsedArgs 缓存，零重复 JSON 反序列化）。
-func ToolCallColoredBadge(tc *state.ToolCallEntry) *icons.BrandBadge {
+func ToolCallColoredBadge(tc *statetranscript.ToolCallEntry) *icons.BrandBadge {
 	if tc == nil {
 		return icons.BadgeSearch
 	}
@@ -100,7 +102,7 @@ func ToolCallColoredBadge(tc *state.ToolCallEntry) *icons.BrandBadge {
 
 // CollectGroupBrandBadges 从整组工具调用提取去重的彩色官方品牌图标（具体品牌优先，最多返回 maxCount 枚）。
 // 仅对联网工具（web_search / web_fetch）解析返回正文中的 URL，避免读取本地代码文件里的 import URL 误挂网站图标。
-func CollectGroupBrandBadges(calls []*state.ToolCallEntry, maxCount int) []*icons.BrandBadge {
+func CollectGroupBrandBadges(calls []*statetranscript.ToolCallEntry, maxCount int) []*icons.BrandBadge {
 	if maxCount <= 0 {
 		maxCount = 4
 	}
@@ -179,7 +181,7 @@ func renderBrandBadgeClusterReactive(badges []*icons.BrandBadge, chipBg func() s
 }
 
 // countDistinctWebSources 统计工具组命中的去重网页来源链接数量，供胶囊右侧「N 个来源」展示。
-func countDistinctWebSources(calls []*state.ToolCallEntry) int {
+func countDistinctWebSources(calls []*statetranscript.ToolCallEntry) int {
 	seen := map[string]bool{}
 	for _, tc := range calls {
 		if tc == nil {
@@ -277,7 +279,7 @@ func renderToolLeadingIcon(ik string, entering bool, toolName string, badge *ico
 	}
 }
 
-func isBrowserCallGroup(calls []*state.ToolCallEntry) bool {
+func isBrowserCallGroup(calls []*statetranscript.ToolCallEntry) bool {
 	for _, tc := range calls {
 		if tc != nil && isBrowserToolName(tc.Name) {
 			return true
@@ -374,7 +376,7 @@ func secondTickerSignal(startAt time.Time, format func(time.Duration) string) ui
 	return startTickerSignal(initVal, wait, sample)
 }
 
-func (a *view) emptyResultStatusText(sessionID string, m locales.Messages, tc *state.ToolCallEntry) string {
+func (a *view) emptyResultStatusText(sessionID string, m locales.Messages, tc *statetranscript.ToolCallEntry) string {
 	switch a.effectiveToolCallStatus(sessionID, tc) {
 	case "stopped":
 		return m.ToolStatusStopped()
@@ -386,7 +388,7 @@ func (a *view) emptyResultStatusText(sessionID string, m locales.Messages, tc *s
 		return m.ToolNoOutput()
 	}
 }
-func (a *view) bgJobTerminalStatusNotice(sessionID string, tc *state.ToolCallEntry, p theme.Palette) (string, s.Color) {
+func (a *view) bgJobTerminalStatusNotice(sessionID string, tc *statetranscript.ToolCallEntry, p theme.Palette) (string, s.Color) {
 	if tc == nil || !tc.Done {
 		return "", s.Transparent
 	}
@@ -413,7 +415,7 @@ func (a *view) bgJobTerminalStatusNotice(sessionID string, tc *state.ToolCallEnt
 	return "", s.Transparent
 }
 
-func (a *view) buildTailLiveThought(cp *state.ChatPane, groupKey string, liveThink *state.ChatMessage, reduced bool) {
+func (a *view) buildTailLiveThought(cp *pane.ChatPane, groupKey string, liveThink *statetranscript.ChatMessage, reduced bool) {
 	c, pal, elapsedSig := ui.Current(), theme.Reader(), ui.NewSignal(time.Duration(0))
 	var cancel func()
 	stop := func() {
@@ -460,7 +462,7 @@ func (a *view) buildTailLiveThought(cp *state.ChatPane, groupKey string, liveThi
 	})
 }
 
-func groupBadgeKeyAndSources(calls []*state.ToolCallEntry) (ids string, ws int) {
+func groupBadgeKeyAndSources(calls []*statetranscript.ToolCallEntry) (ids string, ws int) {
 	if badges := CollectGroupBrandBadges(calls, 4); len(badges) > 1 {
 		parts := make([]string, len(badges))
 		for i, b := range badges {
@@ -476,7 +478,7 @@ func groupBadgeKeyAndSources(calls []*state.ToolCallEntry) (ids string, ws int) 
 	return ids, 0
 }
 
-func (a *view) buildInlineGroupThought(view *state.SessionView, cp *state.ChatPane, groupKey string, idx int, m *state.ChatMessage, live bool) {
+func (a *view) buildInlineGroupThought(view *state.SessionView, cp *pane.ChatPane, groupKey string, idx int, m *statetranscript.ChatMessage, live bool) {
 	pal := theme.Reader()
 	attrs := []s.Attr{s.Width(s.Fill), s.Padding(4, 10)}
 	if idx > 0 {

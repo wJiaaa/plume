@@ -13,7 +13,7 @@ import (
 	panelfiles "plume/internal/app/panel/files"
 	panelgit "plume/internal/app/panel/git"
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace"
 )
 
@@ -46,8 +46,8 @@ func (s *Controller) SyncPopoutPanelsForCWD(cleanScope string) {
 		if ref.Owner.SessionID == app.CurrentID {
 			continue
 		}
-		switch state.PanelTabKind(ref.Kind) {
-		case state.PanelFiles:
+		switch statewf.PanelTabKind(ref.Kind) {
+		case statewf.PanelFiles:
 			if s.PanelFiles == nil {
 				continue
 			}
@@ -58,14 +58,14 @@ func (s *Controller) SyncPopoutPanelsForCWD(cleanScope string) {
 				}
 				panelfiles.RebindTab(app, s.PanelFiles, ref.ID, cwd, extra, true)
 			}
-		case state.PanelGit:
+		case statewf.PanelGit:
 			if s.PanelGit == nil {
 				continue
 			}
 			if cwd := app.SessionCWD(ref.Owner.SessionID); overlaps(cwd) {
 				panelgit.RefreshTab(app, s.PanelGit, ref.ID, cwd, true)
 			}
-		case state.PanelPreview:
+		case statewf.PanelPreview:
 			if s.PanelPreview == nil {
 				continue
 			}

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
@@ -78,7 +79,7 @@ func TestMarkdownTableHorizontalScrollThumbWrapModeAndDrag(t *testing.T) {
 
 	sv := &state.SessionView{
 		Id: "sess-tbl-thumb",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 101, Seq: 1, Mine: false, Text: tblMD, Done: true},
 		},
 	}
@@ -216,7 +217,7 @@ func TestMarkdownTableInitialWrapModeHasNoPhantomScrollbar(t *testing.T) {
 			sessionID := "sess-init-wrap-" + tc.name
 			sv := &state.SessionView{
 				Id: sessionID,
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: tc.msgID, Seq: 1, Mine: false, Text: tblMD, Done: true},
 				},
 			}
@@ -272,7 +273,7 @@ func TestMarkdownTableCardStyleCopyAndShortColumnBalance(t *testing.T) {
 
 	sv := &state.SessionView{
 		Id: "sess-tbl-card",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 301, Seq: 1, Mine: false, Text: tblMD, Done: true},
 		},
 	}

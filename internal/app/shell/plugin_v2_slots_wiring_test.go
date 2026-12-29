@@ -26,6 +26,8 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -146,7 +148,7 @@ func (s *stubV2ShellSlots) RunInTerminal(req stateplugins.TerminalRunReq, onFall
 
 func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
@@ -206,7 +208,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, csvFile)
 	h.applyUntil("csv preview loaded", func() bool {
 		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(state.PanelPreview) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) {
 			return false
 		}
 		h.tester.Frame()
@@ -217,7 +219,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 		t.Fatal("expected document_viewer slot rendered for .csv file")
 	}
 	tab, ok := h.activePanelTab()
-	if !ok || tab.Kind != string(state.PanelPreview) {
+	if !ok || tab.Kind != string(statewf.PanelPreview) {
 		t.Fatal("expected active preview tab")
 	}
 	beforeSource := len(stub.docViewers)
@@ -336,7 +338,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 
 func TestPluginV2ReplyTransformDisplayOnlyAndOriginalPreserved(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
@@ -380,7 +382,7 @@ func TestPluginV2ReplyTransformDisplayOnlyAndOriginalPreserved(t *testing.T) {
 
 func TestPluginV2TerminalOpenerAndRunnerWiring(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
@@ -417,7 +419,7 @@ func TestPluginV2TerminalOpenerAndRunnerWiring(t *testing.T) {
 	// 4. terminal_opener 返回 handled=false 时自动回退打开内置终端标签。
 	stub.openTermHandled, stub.openTermErr = false, nil
 	panelframe.AddTerminalTab(&h.app.panels.frame)
-	if tabs := h.panelTabs(); len(tabs) != 1 || tabs[0].Kind != string(state.PanelTerminal) {
+	if tabs := h.panelTabs(); len(tabs) != 1 || tabs[0].Kind != string(statewf.PanelTerminal) {
 		t.Fatalf("expected fallback to built-in terminal tab when opener returns handled=false, got %+v", tabs)
 	}
 }

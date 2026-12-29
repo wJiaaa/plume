@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui/video"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 )
 
 const (
@@ -101,7 +102,7 @@ func commitVideoThumbResult(a *state.App, key string, res decodedVideoThumb) {
 	// MyGo 要求 Bitmap.UpdateYUV 必须在 UI 主线程调用，后台只传输纯内存 YUVImage 平面。
 	bmp := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
 	bmp.UpdateYUV(res.yuv)
-	a.Composer.VideoThumbs.Put(key, state.VideoThumbMeta{
+	a.Composer.VideoThumbs.Put(key, pane.VideoThumbMeta{
 		Bitmap:   bmp,
 		Width:    res.w,
 		Height:   res.h,
@@ -111,24 +112,24 @@ func commitVideoThumbResult(a *state.App, key string, res decodedVideoThumb) {
 }
 
 // VideoThumbState 查询本地视频的封面缩略图与自然宽高/时长；未命中时在后台受限解码池抽帧并回主线程刷新。
-func VideoThumbState(a *state.App, absPath string, maxSide int) (state.VideoThumbMeta, bool) {
+func VideoThumbState(a *state.App, absPath string, maxSide int) (pane.VideoThumbMeta, bool) {
 	if a == nil {
-		return state.VideoThumbMeta{}, false
+		return pane.VideoThumbMeta{}, false
 	}
 	clean := filepath.Clean(strings.TrimSpace(absPath))
 	key := videoThumbCacheKey(clean, maxSide)
 	if key == "" {
-		return state.VideoThumbMeta{}, false
+		return pane.VideoThumbMeta{}, false
 	}
 	if meta, ok := a.Composer.VideoThumbs.Get(key); ok {
 		return meta, false
 	}
 	if a.Composer.VideoThumbs.Failed[key] {
-		return state.VideoThumbMeta{Failed: true}, false
+		return pane.VideoThumbMeta{Failed: true}, false
 	}
 	a.Composer.VideoThumbs.Init()
 	if a.Composer.VideoThumbs.Loading[key] {
-		return state.VideoThumbMeta{Loading: true}, true
+		return pane.VideoThumbMeta{Loading: true}, true
 	}
 
 	var dispatch func(func())
@@ -141,7 +142,7 @@ func VideoThumbState(a *state.App, absPath string, maxSide int) (state.VideoThum
 		if meta, ok := a.Composer.VideoThumbs.Get(key); ok {
 			return meta, false
 		}
-		return state.VideoThumbMeta{Failed: true}, false
+		return pane.VideoThumbMeta{Failed: true}, false
 	}
 
 	a.Composer.VideoThumbs.Loading[key] = true
@@ -151,5 +152,5 @@ func VideoThumbState(a *state.App, absPath string, maxSide int) (state.VideoThum
 			commitVideoThumbResult(a, key, res)
 		})
 	})
-	return state.VideoThumbMeta{Loading: true}, true
+	return pane.VideoThumbMeta{Loading: true}, true
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
@@ -18,19 +19,19 @@ import (
 
 // FindScanSpec 描述会话内容查找扫描的消息列表、文本转换规则与过滤回调。
 type FindScanSpec struct {
-	Messages          []*state.ChatMessage
+	Messages          []*statetranscript.ChatMessage
 	Query             string
 	StripFollowup     bool
 	ReplyTransform    func(string) string
-	UserSpokenText    func(m *state.ChatMessage) string
-	IsRegularUser     func(m *state.ChatMessage) bool
-	IsHiddenDelivery  func(m *state.ChatMessage) bool
-	IsSuppressedReply func(m *state.ChatMessage) bool
+	UserSpokenText    func(m *statetranscript.ChatMessage) string
+	IsRegularUser     func(m *statetranscript.ChatMessage) bool
+	IsHiddenDelivery  func(m *statetranscript.ChatMessage) bool
+	IsSuppressedReply func(m *statetranscript.ChatMessage) bool
 }
 
 // attachPaneSearchHighlight 为目标窗格的消息 Markdown 选项绑定响应式查找高亮读取器。
 // 查找未打开或当前消息无高亮词时返回零值，避免非命中消息在翻页时被无效重绘。
-func attachPaneSearchHighlight(opts *markdown.Options, cp *state.ChatPane, msgID int, kind OptionKind, pal ui.Reader[theme.Palette]) {
+func attachPaneSearchHighlight(opts *markdown.Options, cp *pane.ChatPane, msgID int, kind OptionKind, pal ui.Reader[theme.Palette]) {
 	if opts == nil || cp == nil || msgID == 0 || (kind != KindReply && kind != KindBubble) {
 		return
 	}
@@ -113,7 +114,7 @@ func ScanSessionMessagesForFind(spec FindScanSpec) []pane.ChatFindMatch {
 	return out
 }
 
-func appendUserFindMatches(out []pane.ChatFindMatch, m *state.ChatMessage, roundIdx int, spec FindScanSpec) []pane.ChatFindMatch {
+func appendUserFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMessage, roundIdx int, spec FindScanSpec) []pane.ChatFindMatch {
 	if spec.IsHiddenDelivery != nil && spec.IsHiddenDelivery(m) {
 		return out
 	}
@@ -147,7 +148,7 @@ func appendUserFindMatches(out []pane.ChatFindMatch, m *state.ChatMessage, round
 	return out
 }
 
-func appendReplyFindMatches(out []pane.ChatFindMatch, m *state.ChatMessage, roundIdx int, spec FindScanSpec) []pane.ChatFindMatch {
+func appendReplyFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMessage, roundIdx int, spec FindScanSpec) []pane.ChatFindMatch {
 	if m.Delivery != nil || (m.Peer != nil && len(m.Peer.Letters) > 0) {
 		return out
 	}

@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/agent"
 )
 
@@ -22,7 +22,7 @@ func openAlwaysAllowDialog(t *testing.T, subjects ...string) *settingsHarness {
 	t.Helper()
 	h := newSettingsHarness(t)
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetSection(statenav.SecGeneral)
 	for _, subject := range subjects {
 		if err := h.app.RT.Data.AlwaysAllow.Grant(agent.AlwaysAllowGrant{Subject: subject}); err != nil {
 			t.Fatal(err)

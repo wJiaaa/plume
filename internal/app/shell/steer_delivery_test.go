@@ -12,6 +12,8 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
@@ -63,7 +65,7 @@ func TestSteerBoundaryPromotionTranscriptAndColdUnsteer(t *testing.T) {
 		step1Entered: make(chan struct{}),
 		step1Release: make(chan struct{}),
 	}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return bm }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return bm }
 
 	h.sendByEnter("先分析整体架构")
 	h.applyUntil("会话已建库", func() bool { return h.app.CurrentID != "" })
@@ -99,7 +101,7 @@ func TestSteerBoundaryPromotionTranscriptAndColdUnsteer(t *testing.T) {
 	items := chattranscript.BuildTranscriptItemsForView(view, false, false)
 	steeredFound := false
 	for _, it := range items {
-		if it.Kind == state.ItemUser && it.Msg != nil && it.Msg.Steered {
+		if it.Kind == statetranscript.ItemUser && it.Msg != nil && it.Msg.Steered {
 			steeredFound = true
 			if it.Turn != 1 {
 				t.Fatalf("Steered 气泡应留在 Turn 1 不切新回合，got Turn=%d", it.Turn)
@@ -131,7 +133,7 @@ func TestSteerBoundaryPromotionTranscriptAndColdUnsteer(t *testing.T) {
 func TestSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T) {
 	// 1. 回合内含 Steered 插话：整回合唯一页脚、汇总统计、IsLastUser 归普通用户消息、运行中 lastTurn 不断链。
 	base := time.Now().Add(-30 * time.Second)
-	msgs := []*state.ChatMessage{
+	msgs := []*statetranscript.ChatMessage{
 		{Id: 1, Seq: 0, Mine: true, Text: "原问题", Done: true, CreatedAt: base},
 		{Id: 2, Seq: 1, Mine: false, Text: "前半段回复", Done: true, StartedAt: base.Add(time.Second), FinishedAt: base.Add(4 * time.Second), OutputTokens: 120},
 		{Id: 3, Seq: 2, Mine: true, Steered: true, Text: "中途插话", Done: true, CreatedAt: base.Add(5 * time.Second)},
@@ -139,13 +141,13 @@ func TestSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T) {
 	}
 	items := chattranscript.BuildTranscriptItems(msgs, false, false)
 	footerCount := 0
-	var footerStats *state.TurnFooterStats
+	var footerStats *statetranscript.TurnFooterStats
 	lastUserID := -1
 	for _, it := range items {
-		if it.Kind == state.ItemUser && it.IsLastUser && it.Msg != nil {
+		if it.Kind == statetranscript.ItemUser && it.IsLastUser && it.Msg != nil {
 			lastUserID = it.Msg.Id
 		}
-		if it.Kind == state.ItemFooter && it.Msg != nil {
+		if it.Kind == statetranscript.ItemFooter && it.Msg != nil {
 			footerCount++
 			footerStats = it.TurnStats
 			if it.Msg.Id != 4 {
@@ -166,7 +168,7 @@ func TestSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T) {
 	liveItems := chattranscript.BuildTranscriptItems(msgs, true, false)
 	var liveTurnCount int
 	for _, it := range liveItems {
-		if it.HasTail || it.Kind == state.ItemTail {
+		if it.HasTail || it.Kind == statetranscript.ItemTail {
 			liveTurnCount = len(it.TurnMessages)
 		}
 	}
@@ -223,7 +225,7 @@ func TestSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T) {
 	stopView := &state.SessionView{
 		Id:            sStop.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 10, Seq: 0, Mine: true, Text: "首字前就中止的消息", Done: true, CreatedAt: time.Now()},
 		},
 		LastStop: &session.TurnStop{Reason: session.StopReasonAborted},
@@ -244,7 +246,7 @@ func TestSteeredQueueClearedOnStopAndTurnEndNoDuplicateSend(t *testing.T) {
 	blockCh := make(chan struct{})
 	enteredCh := make(chan struct{})
 	var callCount atomic.Int32
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return &blockOnceModel{entered: enteredCh, release: blockCh, calls: &callCount}
 	}
 
@@ -491,7 +493,7 @@ func TestSendNowInterruptInjectsPrevAndRedirectContext(t *testing.T) {
 	view := h.app.Views[s1.ID]
 
 	mdl := &sendNowInterruptCaptureModel{step1Started: make(chan struct{})}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return mdl }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return mdl }
 
 	h.app.turns.SendMessageToViewWithDelivery(view, false, "先做旧任务", nil, nil, commands.DeliveryDefault, false)
 	<-mdl.step1Started

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -16,8 +17,8 @@ func TestJumpFlashHighlightsTargetBubbleOnceAndSettles(t *testing.T) {
 	app := newWiringTestApp()
 	cp := app.Composer.Panes.Primary
 	cp.SessionID = "jump-flash"
-	msg := &state.ChatMessage{Id: 42, Seq: 1, Mine: true, Text: "需要定位的历史提问", Done: true}
-	sv := &state.SessionView{Id: cp.SessionID, Messages: []*state.ChatMessage{msg}}
+	msg := &statetranscript.ChatMessage{Id: 42, Seq: 1, Mine: true, Text: "需要定位的历史提问", Done: true}
+	sv := &state.SessionView{Id: cp.SessionID, Messages: []*statetranscript.ChatMessage{msg}}
 	app.Views[sv.Id] = sv
 	vp := app.TranscriptViewportFor(cp, sv)
 	p := theme.Compute(false, theme.AccentBlue, 0)
@@ -56,9 +57,9 @@ func TestJumpFlashHighlightsTargetBubbleOnceAndSettles(t *testing.T) {
 }
 
 func TestJumpPendingScrollTriggersJumpFlash(t *testing.T) {
-	vp := &state.TranscriptViewport{PendingJumpMsgID: 19}
-	items := []state.TranscriptItem{
-		{Key: "u-19", Kind: state.ItemUser, Msg: &state.ChatMessage{Id: 19, Mine: true}},
+	vp := &statetranscript.TranscriptViewport{PendingJumpMsgID: 19}
+	items := []statetranscript.TranscriptItem{
+		{Key: "u-19", Kind: statetranscript.ItemUser, Msg: &statetranscript.ChatMessage{Id: 19, Mine: true}},
 	}
 	applyTranscriptWindowPendingScroll(vp, items)
 	if vp.PendingJumpMsgID != 0 {

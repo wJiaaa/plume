@@ -12,7 +12,9 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -39,7 +41,7 @@ func (p *stubQueueActions) QueueActions(req stateplugins.QueueActionReq) []state
 
 func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.Preferences{SelectedProjectID: "proj-a"}),
+		Prefs: prefs.NewStore(prefs.Preferences{SelectedProjectID: "proj-a"}),
 		Views: map[string]*state.SessionView{
 			"s1": {Id: "s1", Cancel: func() {}},
 		},
@@ -163,7 +165,7 @@ func TestComposerHistoryRestoresTextAndAttachments(t *testing.T) {
 	a.Composer.InitDefaults()
 	sv := &state.SessionView{
 		Id: "s1",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{
 				Id:   1,
 				Mine: true,
@@ -231,7 +233,7 @@ func TestAutocompleteAtCompactAndSubsessionFiltering(t *testing.T) {
 	// 1. 主会话 @ 补全包含 @compact
 	mainCP := pane.NewChatPane("primary", pane.ModeFull)
 	mainCP.SessionID = "main-1"
-	atItems := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, state.ComposerTrigger{Kind: state.TriggerAt, Query: "comp"}, now)
+	atItems := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, pane.ComposerTrigger{Kind: pane.TriggerAt, Query: "comp"}, now)
 	foundCompact := false
 	for _, it := range atItems {
 		if it.Insert == "@compact" {
@@ -259,7 +261,7 @@ func TestAutocompleteAtCompactAndSubsessionFiltering(t *testing.T) {
 	})
 	sideCP := pane.NewChatPane("side", pane.ModeChild)
 	sideCP.SessionID = "side-1"
-	sideSlash := sideView.buildAutocompleteItemsFor(sideView.composerBinding(sideCP), m, state.ComposerTrigger{Kind: state.TriggerSlash, Query: ""}, now)
+	sideSlash := sideView.buildAutocompleteItemsFor(sideView.composerBinding(sideCP), m, pane.ComposerTrigger{Kind: pane.TriggerSlash, Query: ""}, now)
 	if len(sideSlash) == 0 {
 		t.Fatalf("侧边聊天应保留非屏蔽的 / 命令")
 	}
@@ -280,13 +282,13 @@ func TestAutocompleteAtCompactAndSubsessionFiltering(t *testing.T) {
 	// 3. 子 Agent 等非侧边聊天子会话禁止 / 与 $，仅保留 @
 	subCP := pane.NewChatPane("sub", pane.ModeChild)
 	subCP.SessionID = "sub-1"
-	if got := v.buildAutocompleteItemsFor(v.composerBinding(subCP), m, state.ComposerTrigger{Kind: state.TriggerSlash, Query: ""}, now); len(got) != 0 {
+	if got := v.buildAutocompleteItemsFor(v.composerBinding(subCP), m, pane.ComposerTrigger{Kind: pane.TriggerSlash, Query: ""}, now); len(got) != 0 {
 		t.Fatalf("非侧边聊天子会话不应弹出 / 补全，got=%+v", got)
 	}
-	if got := v.buildAutocompleteItemsFor(v.composerBinding(subCP), m, state.ComposerTrigger{Kind: state.TriggerDollar, Query: ""}, now); len(got) != 0 {
+	if got := v.buildAutocompleteItemsFor(v.composerBinding(subCP), m, pane.ComposerTrigger{Kind: pane.TriggerDollar, Query: ""}, now); len(got) != 0 {
 		t.Fatalf("非侧边聊天子会话不应弹出 $ 补全，got=%+v", got)
 	}
-	subAt := v.buildAutocompleteItemsFor(v.composerBinding(subCP), m, state.ComposerTrigger{Kind: state.TriggerAt, Query: "comp"}, now)
+	subAt := v.buildAutocompleteItemsFor(v.composerBinding(subCP), m, pane.ComposerTrigger{Kind: pane.TriggerAt, Query: "comp"}, now)
 	if len(subAt) == 0 || subAt[0].Insert != "@compact" {
 		t.Fatalf("非侧边聊天子会话应保留 @ 补全（含 @compact），got=%+v", subAt)
 	}
@@ -343,7 +345,7 @@ func TestComposerFitOmitsThinkingWidthWhenButtonHidden(t *testing.T) {
 	}
 
 	a := &state.App{
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "agy/orchestrator", Name: "Orchestrator (Neon)", SupportsThinking: false},
 		},
 		ModelIdx: 0,
@@ -367,14 +369,14 @@ func TestChildSteerModeComposerGuardsAndForcesSteer(t *testing.T) {
 	var sentCount int
 
 	a := &state.App{
-		Models: []state.ComposerModel{{Id: "m1", Name: "TestModel"}},
+		Models: []pane.ComposerModel{{Id: "m1", Name: "TestModel"}},
 		Views: map[string]*state.SessionView{
 			"child-1": {Id: "child-1"},
 		},
 	}
 	v := newView(a, &Host{
 		TurnQueueHost: TurnQueueHost{
-			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, deliver commands.Delivery, later bool) bool {
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []pane.PendingAttachment, _ []pane.DraftQuote, deliver commands.Delivery, later bool) bool {
 				sentCount++
 				sentDeliver = deliver
 				sentLater = later
@@ -413,8 +415,8 @@ func TestChildSteerModeComposerGuardsAndForcesSteer(t *testing.T) {
 func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
-		Models: []state.ComposerModel{
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+		Models: []pane.ComposerModel{
 			{Id: "m1", Name: "Model One", SupportsThinking: true},
 			{Id: "m2", Name: "Model Two", SupportsThinking: true},
 		},
@@ -450,13 +452,13 @@ func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T)
 	}
 
 	// 变更模型列表、排队条、引用芯片与附件，验证 richinput 零重建、零失焦。
-	a.Models = append(a.Models, state.ComposerModel{Id: "m3", Name: "Model Three", SupportsThinking: true})
+	a.Models = append(a.Models, pane.ComposerModel{Id: "m3", Name: "Model Three", SupportsThinking: true})
 	a.Views["s1"].Queue = []session.QueueItem{
 		{ID: "q1", Text: "排队第一条"},
 		{ID: "q2", Text: "排队第二条"},
 	}
-	a.Composer.Quotes = []state.DraftQuote{{Id: "qt1", Text: "引用片段", PendingInsert: true}}
-	a.Composer.Attachments = []state.PendingAttachment{{Id: "att1", Name: "spec.md", SourcePath: "/tmp/spec.md", Kind: "file"}}
+	a.Composer.Quotes = []pane.DraftQuote{{Id: "qt1", Text: "引用片段", PendingInsert: true}}
+	a.Composer.Attachments = []pane.PendingAttachment{{Id: "att1", Name: "spec.md", SourcePath: "/tmp/spec.md", Kind: "file"}}
 	a.BumpModelCatalogRev()
 	cp.EnsureComposer().ComposerSignals().BumpDraft()
 	a.ViewSignal("s1", a.Views["s1"]).BumpQueue()
@@ -534,12 +536,12 @@ func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testi
 	makeTester := func(disabled bool) (*pane.ChatPane, *ui.Tester) {
 		a := &state.App{
 			CurrentID: "child-done",
-			Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
-			Models:    []state.ComposerModel{{Id: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", Provider: "Google", ContextTokens: 1000000}},
+			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+			Models:    []pane.ComposerModel{{Id: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", Provider: "Google", ContextTokens: 1000000}},
 			Views: map[string]*state.SessionView{
 				"child-done": {
 					Id: "child-done",
-					Messages: []*state.ChatMessage{
+					Messages: []*statetranscript.ChatMessage{
 						{Id: 1, Mine: true, Done: true, Text: "请帮我分析这份超长业务报告并整理全部关键数据指标"},
 						{Id: 2, Mine: false, Done: true, ModelID: "gemini-2.5-pro", Usage: &llm.Usage{Input: 45000, Output: 3200, Total: 48200}, Text: "已完成分析，核心指标汇总如下。"},
 					},
@@ -723,7 +725,7 @@ func TestAutocompleteDollarSkillRankingAndNoiseFilter(t *testing.T) {
 	}
 	mainCP := pane.NewChatPane("primary", pane.ModeFull)
 	mainCP.SessionID = "s-rank"
-	mainCP.EnsureComposer().Ac.Skills = []state.LocalSkill{
+	mainCP.EnsureComposer().Ac.Skills = []pane.LocalSkill{
 		{Name: "audit", Description: "云舟 flows 评审检查"},
 		{Name: "check", Description: "Reviews diffs, PRs, release readiness, and publishing follow-through."},
 		{Name: "flows", Description: "精确同名技能"},
@@ -744,7 +746,7 @@ func TestAutocompleteDollarSkillRankingAndNoiseFilter(t *testing.T) {
 	m := locales.In("zh-Hans")
 	now := time.Now()
 
-	got := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, state.ComposerTrigger{Kind: state.TriggerDollar, Query: "flows"}, now)
+	got := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, pane.ComposerTrigger{Kind: pane.TriggerDollar, Query: "flows"}, now)
 	gotTitles := make([]string, 0, len(got))
 	for _, it := range got {
 		gotTitles = append(gotTitles, it.Title)
@@ -755,16 +757,16 @@ func TestAutocompleteDollarSkillRankingAndNoiseFilter(t *testing.T) {
 	}
 
 	// 名称首字母缩写子序列（frc -> flows-role-comment）仍可召回。
-	subseq := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, state.ComposerTrigger{Kind: state.TriggerDollar, Query: "frc"}, now)
+	subseq := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, pane.ComposerTrigger{Kind: pane.TriggerDollar, Query: "frc"}, now)
 	if len(subseq) != 1 || subseq[0].Title != "$flows-role-comment" {
 		t.Fatalf("$frc 名称子序列应命中 $flows-role-comment，got=%+v", subseq)
 	}
 
 	// @flows 附带的技能条目应复用同一排序规则且过滤 $check 噪声。
-	atItems := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, state.ComposerTrigger{Kind: state.TriggerAt, Query: "flows"}, now)
+	atItems := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, pane.ComposerTrigger{Kind: pane.TriggerAt, Query: "flows"}, now)
 	var atSkills []string
 	for _, it := range atItems {
-		if it.Kind == state.AcKindSkill {
+		if it.Kind == pane.AcKindSkill {
 			atSkills = append(atSkills, it.Title)
 		}
 	}

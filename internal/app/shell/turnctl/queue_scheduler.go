@@ -59,8 +59,8 @@ func composerDraftText(d *pane.ComposerDraftState) string {
 func composerDraftMatches(
 	d *pane.ComposerDraftState,
 	wantText string,
-	wantAtts []state.PendingAttachment,
-	wantQuotes []state.DraftQuote,
+	wantAtts []pane.PendingAttachment,
+	wantQuotes []pane.DraftQuote,
 ) bool {
 	if d == nil {
 		return false
@@ -74,10 +74,10 @@ func composerDraftMatches(
 func (t *Controller) Send(text string) { t.SendMessage(text, nil, "") }
 
 // SendMessage 以文本、附件与可选引用发送当前会话消息。
-func (t *Controller) SendMessage(rawText string, atts []state.PendingAttachment, quote string) {
-	var qs []state.DraftQuote
+func (t *Controller) SendMessage(rawText string, atts []pane.PendingAttachment, quote string) {
+	var qs []pane.DraftQuote
 	if q := strings.TrimSpace(quote); q != "" {
-		qs = []state.DraftQuote{{Text: q}}
+		qs = []pane.DraftQuote{{Text: q}}
 	}
 	t.SendMessageToViewWithDelivery(t.App.CurrentView(), true, rawText, atts, qs, commands.DeliveryDefault, false)
 }
@@ -276,14 +276,14 @@ func (t *Controller) sendFromComposerCore(text string, later bool, setText func(
 // 校验运行态未关闭、来源窗格、目标会话与完整草稿快照后直接走本控制器受理链路，
 // 仅在确认受理后清稿并触发一次 onAccepted，拒绝或目标变化时完整保留原有输入、附件与引用。
 func (t *Controller) finishAsyncComposerSend(
-	originPane *state.ChatPane,
-	originAc *state.ComposerAutocompleteState,
+	originPane *pane.ChatPane,
+	originAc *pane.ComposerAutocompleteState,
 	originDraft *pane.ComposerDraftState,
 	extKey, targetID string,
 	targetView *state.SessionView,
 	initialInput string,
-	atts []state.PendingAttachment,
-	qs []state.DraftQuote,
+	atts []pane.PendingAttachment,
+	qs []pane.DraftQuote,
 	later bool,
 	setText func(string),
 	res chatcomposer.ComposerExpandResult,
@@ -478,8 +478,8 @@ func (t *Controller) SendMessageToViewWithDelivery(
 	view *state.SessionView,
 	allowCreateDraft bool,
 	rawText string,
-	atts []state.PendingAttachment,
-	quotes []state.DraftQuote,
+	atts []pane.PendingAttachment,
+	quotes []pane.DraftQuote,
 	deliver commands.Delivery,
 	later bool,
 ) bool {
@@ -488,7 +488,7 @@ func (t *Controller) SendMessageToViewWithDelivery(
 
 func (t *Controller) sendMessageToViewWithDeliveryCore(
 	view *state.SessionView, allowCreateDraft bool, rawText, explicitDisplay string,
-	atts []state.PendingAttachment, quotes []state.DraftQuote,
+	atts []pane.PendingAttachment, quotes []pane.DraftQuote,
 	deliver commands.Delivery, later, isHuman bool,
 	deliveryMeta *session.RecordDeliveryMeta, peerGrants []string,
 ) statewf.BackgroundDeliveryResult {
@@ -614,7 +614,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 }
 
 // restoreRejectedHumanDraftIfEmpty 在压缩期拦截发送时兜底把已清空的草稿原样退回目标会话输入框，避免丢稿。
-func (t *Controller) restoreRejectedHumanDraftIfEmpty(sessionID, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote) {
+func (t *Controller) restoreRejectedHumanDraftIfEmpty(sessionID, rawText string, atts []pane.PendingAttachment, quotes []pane.DraftQuote) {
 	a := t.App
 	cur := a.SnapshotSessionDraft(sessionID)
 	if strings.TrimSpace(cur.Text) != "" || len(cur.Attachments) > 0 || len(cur.Quotes) > 0 {

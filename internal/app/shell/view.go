@@ -18,11 +18,12 @@ import (
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/turnhost"
 	sidebarrail "plume/internal/app/sidebar/rail"
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/motion"
@@ -396,7 +397,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	})
 	type pillWatchKey struct {
 		has     bool
-		status  state.UpdateStatus
+		status  stateupd.UpdateStatus
 		targetW float32
 	}
 	// 与 NavStartXAnimation 共用 180ms smoothstep 曲线（峰值斜率 1.5），确保单帧位移 <= 24% 且零过冲。
@@ -619,10 +620,10 @@ func (a *app) panelTabMeta(tabID int, kind string, m locales.Messages) (stateplu
 	if a == nil {
 		return stateplugins.PanelTabMeta{}, false
 	}
-	if kind == string(state.PanelSubagents) {
+	if kind == string(statewf.PanelSubagents) {
 		return turnhost.SubagentPanelTabMeta(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID, m), true
 	}
-	if pc := a.nativeWeb.PanelCtrl(); pc != nil && kind == string(state.PanelBrowser) && pc.BrowserEnabled() {
+	if pc := a.nativeWeb.PanelCtrl(); pc != nil && kind == string(statewf.PanelBrowser) && pc.BrowserEnabled() {
 		return pc.BrowserPanelTabMeta(tabID, m), true
 	}
 	if a.extUI != nil {

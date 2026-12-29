@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -32,7 +32,7 @@ type modelEditorSignals struct {
 	thinkingRev *ui.Signal[uint64]
 }
 
-func syncModelIDDerivedFields(d *state.ModelEditorModalState) {
+func syncModelIDDerivedFields(d *setproviders.ModelEditorModalState) {
 	if d.ModelID == d.LastModelID {
 		return
 	}
@@ -48,7 +48,7 @@ func syncModelIDDerivedFields(d *state.ModelEditorModalState) {
 	d.LastModelID = d.ModelID
 }
 
-func newModelEditorSignals(d *state.ModelEditorModalState) *modelEditorSignals {
+func newModelEditorSignals(d *setproviders.ModelEditorModalState) *modelEditorSignals {
 	syncModelIDDerivedFields(d)
 	ms := &modelEditorSignals{
 		id:          ui.NewSignal(d.ModelID),
@@ -69,7 +69,7 @@ func newModelEditorSignals(d *state.ModelEditorModalState) *modelEditorSignals {
 	return ms
 }
 
-func (ms *modelEditorSignals) syncFrom(d *state.ModelEditorModalState) {
+func (ms *modelEditorSignals) syncFrom(d *setproviders.ModelEditorModalState) {
 	syncModelIDDerivedFields(d)
 	if ms.id.Peek() != d.ModelID {
 		ms.id.Set(d.ModelID)
@@ -137,7 +137,7 @@ type modelEditorValidation struct {
 	stored          *llm.ModelPricing
 }
 
-func computeModelValidation(d *state.ModelEditorModalState, id, ctxRaw, outRaw string, imageOut bool, prices [4]string) modelEditorValidation {
+func computeModelValidation(d *setproviders.ModelEditorModalState, id, ctxRaw, outRaw string, imageOut bool, prices [4]string) modelEditorValidation {
 	v := modelEditorValidation{
 		trimmedID:    strings.TrimSpace(id),
 		pricesOK:     true,
@@ -165,7 +165,7 @@ func computeModelValidation(d *state.ModelEditorModalState, id, ctxRaw, outRaw s
 	return v
 }
 
-func buildModelThinkingLevels(d *state.ModelEditorModalState, rev *ui.Signal[uint64]) {
+func buildModelThinkingLevels(d *setproviders.ModelEditorModalState, rev *ui.Signal[uint64]) {
 	c := ui.Current()
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })

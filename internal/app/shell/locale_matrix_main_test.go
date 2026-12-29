@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -74,10 +76,10 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	sid := seedZeroRebuildLongSession(t, h)
 	v := h.app.CurrentView()
 	now := h.now()
-	htmlMathMsg := &state.ChatMessage{
+	htmlMathMsg := &statetranscript.ChatMessage{
 		Id: 901, Seq: len(v.Messages), Mine: false, Done: true, CreatedAt: now, FinishedAt: now,
 		Text: "<details>\n隐藏的详情正文\n</details>\n\n$$\nE = mc^2\n$$",
-		ToolCalls: []*state.ToolCallEntry{{
+		ToolCalls: []*statetranscript.ToolCallEntry{{
 			Id: "tc-t4-hist", Name: "bash", Input: json.RawMessage(`{"command":"echo ok"}`),
 			Result: "ok\n", Done: true, StartedAt: now, FinishedAt: now,
 		}},
@@ -181,12 +183,12 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	}
 
 	// 展开历史工具调用项 + 验证流式回复的 HTML <details> 默认摘要与 Math 文本变化刷新在语言往返下正常且零根重建。
-	liveMsg := &state.ChatMessage{
+	liveMsg := &statetranscript.ChatMessage{
 		Id: 902, Seq: len(v.Messages) + 1, Mine: false, Done: false, CreatedAt: now,
 		Text: "<details>\n隐藏的详情正文\n</details>\n\n$$\nE = mc^2\n$$",
 	}
 	liveMsg.EnsureStream().Sync(liveMsg.Text, "", false, false)
-	v.Messages = []*state.ChatMessage{htmlMathMsg, liveMsg}
+	v.Messages = []*statetranscript.ChatMessage{htmlMathMsg, liveMsg}
 	htmlMathMsg.ToolCalls[0].Expanded = true
 	htmlMathMsg.ToolCalls[0].BumpDelta()
 	h.app.SessionSignal(sid).BumpMessages()
@@ -223,7 +225,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		proj := project.Project{ID: "proj-t4", Name: "AlphaProj", Path: projDir}
 		h.app.Projects = []project.Project{proj}
 		h.app.ReplaceSessionList([]session.Summary{{ID: "s-p1", Title: "Project Chat", ProjectID: proj.ID, UpdatedAt: time.Now().UnixMilli()}})
-		h.app.Workspace.ProjectMenu = &state.ProjectMenuState{
+		h.app.Workspace.ProjectMenu = &statenav.ProjectMenuState{
 			ProjectID: proj.ID, FromPoint: true, Point: ui.Point{X: 160, Y: 180},
 		}
 		sb := h.app.SidebarSignals()
@@ -263,7 +265,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 	t.Run("会话删除确认含工作树与临时工作区往返与Escape", func(t *testing.T) {
 		h := newT4Harness(t)
 		h.app.ReplaceSessionList([]session.Summary{{ID: "s-del", Title: "Delete Probe", UpdatedAt: time.Now().UnixMilli()}})
-		h.app.SessionList.ConfirmDelete = &state.SessionDeleteState{
+		h.app.SessionList.ConfirmDelete = &statenav.SessionDeleteState{
 			SessionID:              "s-del",
 			Title:                  "Delete Probe",
 			Messages:               4,
@@ -314,11 +316,12 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		h.app.Providers = append(h.app.Providers, llm.ProviderConfig{
 			ID: "prov-t4", Name: "T4 Custom Provider", API: llm.APIOpenAIChat, BaseURL: "https://example.com/v1",
 		})
-		h.app.OpenSettings(state.SecModels)
-		h.app.Settings.SettingsModels.SetSelectedID("prov-t4")
-		h.app.Settings.SettingsModels.OpenAddModal()
-		h.app.Settings.SettingsModels.AddModal.Name = "MyGateway"
-		h.app.Settings.SettingsModels.BumpPageRev()
+		h.app.OpenSettings(statenav.SecModels)
+		modelsState := h.app.settings.providers.ModelsState()
+		modelsState.SetSelectedID("prov-t4")
+		modelsState.OpenAddModal()
+		modelsState.AddModal.Name = "MyGateway"
+		modelsState.BumpPageRev()
 		h.settle()
 
 		rootBefore := h.viewRuns
@@ -335,10 +338,10 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		assertT4HasAnyTextOrLabel(t, "设置模型+二级弹窗-英文", h.tester,
 			en.SettingsTitle(), en.SettingsNavModels(), en.ModelSettingsAddProvider(),
 		)
-		if h.app.Settings.SettingsModels.AddModal == nil || h.app.Settings.SettingsModels.AddModal.Name != "MyGateway" ||
-			h.app.Settings.SettingsModels.SelectedID != "prov-t4" || !h.app.Settings.SettingsOpen {
+		if modelsState.AddModal == nil || modelsState.AddModal.Name != "MyGateway" ||
+			modelsState.SelectedID != "prov-t4" || !h.app.Settings.SettingsOpen {
 			t.Fatalf("切英文丢失二级弹窗草稿或选中状态：modal=%+v selected=%q settingsOpen=%v",
-				h.app.Settings.SettingsModels.AddModal, h.app.Settings.SettingsModels.SelectedID, h.app.Settings.SettingsOpen)
+				modelsState.AddModal, modelsState.SelectedID, h.app.Settings.SettingsOpen)
 		}
 
 		// 英文 → 中文
@@ -354,31 +357,32 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		// 第 1 次 Escape 仅关闭二级弹窗，设置主弹窗保持打开。
 		h.tester.Key(0, ui.KeyEscape)
 		h.settle()
-		if h.app.Settings.SettingsModels.AddModal != nil {
+		if modelsState.AddModal != nil {
 			t.Fatal("第一次 Escape 应关闭添加供应商二级弹窗")
 		}
 		if !h.app.Settings.SettingsOpen {
 			t.Fatal("第一次 Escape 不应误关外层设置主弹窗")
 		}
-		if h.app.Settings.SettingsModels.SelectedID != "prov-t4" {
-			t.Fatalf("关闭二级弹窗后当前选中项应保留为 prov-t4，got=%q", h.app.Settings.SettingsModels.SelectedID)
+		if modelsState.SelectedID != "prov-t4" {
+			t.Fatalf("关闭二级弹窗后当前选中项应保留为 prov-t4，got=%q", modelsState.SelectedID)
 		}
 
 		// 遍历验证常规/外观/命令/默认模型/已归档（保留搜索词）/存储分页中→英→中零重建更新。
-		h.app.Settings.SetArchivedQuery("audit")
+		storState := h.app.settings.storage.State()
+		storState.SetArchivedQuery("audit")
 		sections := []struct {
-			sec    state.SettingsSectionID
+			sec    statenav.SettingsSectionID
 			zhWant string
 			enWant string
 		}{
-			{state.SecGeneral, zh.SettingsGeneralBehaviorGroup(), en.SettingsGeneralBehaviorGroup()},
-			{state.SecAppearance, zh.SettingsNavAppearance(), en.SettingsNavAppearance()},
-			{state.SecMotion, zh.SettingsNavMotion(), en.SettingsNavMotion()},
-			{state.SecStreaming, zh.SettingsNavStreaming(), en.SettingsNavStreaming()},
-			{state.SecCommands, zh.SettingsNavCommands(), en.SettingsNavCommands()},
-			{state.SecDefaultModels, zh.SettingsNavDefaultModels(), en.SettingsNavDefaultModels()},
-			{state.SecArchived, zh.SettingsNavArchived(), en.SettingsNavArchived()},
-			{state.SecStorage, zh.SettingsStorageRefresh(), en.SettingsStorageRefresh()},
+			{statenav.SecGeneral, zh.SettingsGeneralBehaviorGroup(), en.SettingsGeneralBehaviorGroup()},
+			{statenav.SecAppearance, zh.SettingsNavAppearance(), en.SettingsNavAppearance()},
+			{statenav.SecMotion, zh.SettingsNavMotion(), en.SettingsNavMotion()},
+			{statenav.SecStreaming, zh.SettingsNavStreaming(), en.SettingsNavStreaming()},
+			{statenav.SecCommands, zh.SettingsNavCommands(), en.SettingsNavCommands()},
+			{statenav.SecDefaultModels, zh.SettingsNavDefaultModels(), en.SettingsNavDefaultModels()},
+			{statenav.SecArchived, zh.SettingsNavArchived(), en.SettingsNavArchived()},
+			{statenav.SecStorage, zh.SettingsStorageRefresh(), en.SettingsStorageRefresh()},
 		}
 		for _, sc := range sections {
 			h.app.OpenSettings(sc.sec)
@@ -396,8 +400,8 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 				t.Fatalf("设置分页 %s 往返切语言发生根重建：%d -> %d", sc.sec, rootBefore, h.viewRuns)
 			}
 		}
-		if h.app.Settings.ArchivedQuery != "audit" {
-			t.Fatalf("切语言后已归档搜索词应保留为 audit，got=%q", h.app.Settings.ArchivedQuery)
+		if storState.ArchivedQuery != "audit" {
+			t.Fatalf("切语言后已归档搜索词应保留为 audit，got=%q", storState.ArchivedQuery)
 		}
 
 		// 第 2 次 Escape 关闭设置主弹窗。

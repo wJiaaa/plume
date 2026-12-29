@@ -33,7 +33,8 @@
 ### 3. 膨胀时的正确解法、函数高内聚与命名
 
 - **先降重封装、再语义拆解**：当文件自然排版接近 650 行时，**第一优先级**是抽提跨模块或同包重复模式与通用 helper 到 L2 `internal/ui/`、`internal/app/state/kit` 或包内公共封装；**第二优先级**才是按清晰业务子职责语义化拆文件或拆包。
-- **函数规模与落位**：业务逻辑/算法函数目标 **≤ 80 行**，UI 布局构建函数目标 **≤ 120 行**，嵌套深度不超过 4 层；新增共享状态归 `internal/app/state`，通用无状态展示辅助归 `internal/app/state/kit`，新交互域归 `internal/app/<domain>/<atom>`，严禁把业务逻辑堆回 `internal/app/shell`。
+- **函数规模与状态落位**：业务逻辑/算法函数目标 **≤ 80 行**，UI 布局构建函数目标 **≤ 120 行**，嵌套深度不超过 4 层；单域私有 UI 状态归属各自垂直业务域 `Host`/`Controller`，跨业务域共享状态按 [`app-concurrency.md`](./app-concurrency.md) 中的「唯一状态落位决策树」归位，通用无业务展示辅助归 `internal/app/state/kit`，严禁把单域状态或业务逻辑堆回 `internal/app/state` 根包与 `internal/app/shell`。
+- **禁止状态层透明转导出别名壳**：严禁在 `internal/app/state/**` 生产代码中制造跨包类型别名（`type X = pkg.Y`）或符号/构造函数透传转导出（`var X = pkg.X`）；调用方一律直引真实定义包（由 `scripts/ci/check-app-concurrency.sh` 机械拦截）。
 - **命名即位置**：各原子包统一按 `<领域前缀>_<子职责>.go` 命名（如 `panel_git_diff_item.go`、`settings_models_fetch.go`、`chat_tools_approval.go`、`tool_bash.go`）。
 - **低认知负荷风格**：统一 `gofmt -s` 格式；避免 `≥ 2` 个位置布尔参数（改用具名 `Options`/`Spec`）。
 
@@ -47,4 +48,4 @@
 
 - `scripts/ci/check-file-size.sh`、`scripts/ci/lib/check_file_size.py`
 - `scripts/ci/check-code-readability.sh`、`scripts/ci/lib/run_ast_checker.sh`
-- 相关 rule：[`architecture-layout.md`](./architecture-layout.md)、[`../comments.md`](../comments.md)
+- 相关 rule：[`architecture-layout.md`](./architecture-layout.md)、[`app-concurrency.md`](./app-concurrency.md)、[`../comments.md`](../comments.md)

@@ -27,7 +27,7 @@ func TestSidebarSessionMenuExportsDiagnosticBundle(t *testing.T) {
 	}
 	tt := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			ui.Box().Key("row-anchor").Style(s.Width(28), s.Height(28)).Ref(&a.SessionMenuAnchorHandle)
+			ui.Box().Key("row-anchor").Style(s.Width(28), s.Height(28)).Ref(h.ViewState().SessionMenuAnchorHandleRef())
 			BuildSessionMenu(a, h)
 		})
 	}, 960, 640)

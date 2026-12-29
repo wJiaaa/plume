@@ -58,7 +58,7 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 		detail = locales.RevertFilesBlockedDetail
 	}
 
-	spec := kit.ConfirmDialogSpec{
+	spec := overlay.ConfirmDialogSpec{
 		BackdropKey:    "revert-files-backdrop",
 		DialogKey:      "revert-files-dialog",
 		Width:          460,
@@ -215,7 +215,7 @@ func (a *view) buildDeliveryUndoConfirmDialog(win *state.WindowScope) {
 		return
 	}
 	reqTitle, reqDetail := req.Title, req.Detail
-	kit.ConfirmDialog(kit.ConfirmDialogSpec{
+	kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "delivery-undo-backdrop",
 		DialogKey:    "delivery-undo-dialog",
 		Width:        420,
@@ -250,7 +250,7 @@ func (a *view) buildRevertConfirmDialog(win *state.WindowScope) {
 	if win.Confirms.PeekRevert() == nil {
 		return
 	}
-	kit.ConfirmDialog(kit.ConfirmDialogSpec{
+	kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey: "revert-backdrop", DialogKey: "revert-dialog", Width: 400, EstHeight: 168,
 		Title: locales.RevertConfirmTitle, Detail: locales.RevertConfirmDetail,
 		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: locales.RevertConfirmButton, ConfirmTone: overlay.DialogToneDanger,
@@ -275,7 +275,7 @@ func (a *view) buildRetryConfirmDialog(win *state.WindowScope) {
 	if win.Confirms.PeekRetry() == nil {
 		return
 	}
-	kit.ConfirmDialog(kit.ConfirmDialogSpec{
+	kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey: "retry-backdrop", DialogKey: "retry-dialog", Width: 420, EstHeight: 190,
 		Title: locales.RetryConfirmTitle, Detail: locales.RetryConfirmDetail,
 		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: locales.RetryConfirmButton, ConfirmTone: overlay.DialogToneDanger,
@@ -289,26 +289,6 @@ func (a *view) buildRetryConfirmDialog(win *state.WindowScope) {
 			a.app.CloseRetryConfirmation(win)
 			if a.host.RetryLastTurn != nil {
 				a.host.RetryLastTurn(targetSID)
-			}
-		},
-	})
-}
-
-func (a *view) buildArchivedClearDialog() {
-	if !a.app.Settings.IsArchivedClearConfirm() {
-		return
-	}
-	kit.ConfirmDialog(kit.ConfirmDialogSpec{
-		BackdropKey: "arch-clear-backdrop", DialogKey: "arch-clear-dialog", Width: 400, EstHeight: 168,
-		Title: locales.ArchivedClearConfirmTitle, Detail: locales.ArchivedClearConfirmDetail,
-		CancelKey: "arch-clear-cancel", ConfirmKey: "arch-clear-ok", ConfirmLabel: locales.ArchivedClearConfirmButton, ConfirmTone: overlay.DialogToneDanger,
-		OnCancel: func() {
-			a.app.Settings.SetArchivedClearConfirm(false)
-		},
-		OnConfirm: func() {
-			a.app.Settings.SetArchivedClearConfirm(false)
-			if a.host.DeleteAllArchivedSessions != nil {
-				a.host.DeleteAllArchivedSessions()
 			}
 		},
 	})

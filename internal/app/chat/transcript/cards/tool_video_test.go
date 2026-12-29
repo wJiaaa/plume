@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -23,8 +25,8 @@ func TestToolMediaStripVideoThumbOpensVideoLightbox(t *testing.T) {
 	details, _ := json.Marshal(map[string]any{
 		"shownVideos": []map[string]string{{"path": "/work/rec.mp4", "mimeType": "video/mp4"}},
 	})
-	members := []state.ToolGroupMember{{
-		Call: &state.ToolCallEntry{Id: "tc-vid-1", Name: "record_window", Done: true, Details: details},
+	members := []statetranscript.ToolGroupMember{{
+		Call: &statetranscript.ToolCallEntry{Id: "tc-vid-1", Name: "record_window", Done: true, Details: details},
 	}}
 
 	sig := ToolMediaStripSignature(nil, members, nil)
@@ -35,8 +37,8 @@ func TestToolMediaStripVideoThumbOpensVideoLightbox(t *testing.T) {
 	a := &state.App{CurrentID: "sess-tool-vid"}
 	releasedPane := ""
 	h := &Host{
-		VideoThumbState: func(string, int) (state.VideoThumbMeta, bool) {
-			return state.VideoThumbMeta{Bitmap: bmp, Width: 1920, Height: 1080, Duration: 22 * time.Second}, false
+		VideoThumbState: func(string, int) (pane.VideoThumbMeta, bool) {
+			return pane.VideoThumbMeta{Bitmap: bmp, Width: 1920, Height: 1080, Duration: 22 * time.Second}, false
 		},
 		BeforeOpenVideoLightbox: func(paneID string) { releasedPane = paneID },
 	}

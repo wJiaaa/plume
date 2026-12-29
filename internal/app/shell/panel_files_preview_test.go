@@ -109,7 +109,7 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 	}
 	foundRenamed := false
 	for _, tab := range h.panelTabs() {
-		if tab.Kind == string(state.PanelPreview) && filepath.Clean(h.panelTabTooltip(tab)) == filepath.Clean(renamed) {
+		if tab.Kind == string(statewf.PanelPreview) && filepath.Clean(h.panelTabTooltip(tab)) == filepath.Clean(renamed) {
 			foundRenamed = true
 		}
 	}
@@ -185,7 +185,7 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 		t.Fatalf("确认永久删除后文件应消失：err=%v", err)
 	}
 	for _, tab := range h.panelTabs() {
-		if tab.Kind == string(state.PanelPreview) && filepath.Clean(h.panelTabTooltip(tab)) == filepath.Clean(renamed) {
+		if tab.Kind == string(statewf.PanelPreview) && filepath.Clean(h.panelTabTooltip(tab)) == filepath.Clean(renamed) {
 			t.Fatal("永久删除文件后应自动关闭对应已打开预览标签")
 		}
 	}
@@ -244,7 +244,7 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, outsideFile)
 	h.applyUntil("Markdown 预览加载完成", func() bool {
 		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(state.PanelPreview) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) {
 			return false
 		}
 		snap, ok := panelpreview.InspectTab(&h.app.panels.preview, tab.ID)
@@ -294,7 +294,7 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-restore"})
 	h.applyUntil("恢复预览加载完成", func() bool {
 		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(state.PanelPreview) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) {
 			return false
 		}
 		snap, ok := panelpreview.InspectTab(&h.app.panels.preview, tab.ID)
@@ -313,7 +313,7 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, wavPath)
 	h.applyUntil("音频预览加载完成", func() bool {
 		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(state.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(wavPath) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(wavPath) {
 			return false
 		}
 		snap, ok := panelpreview.InspectTab(&h.app.panels.preview, tab.ID)

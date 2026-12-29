@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/preview"
-	"plume/internal/app/state"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -80,7 +79,7 @@ func (c *Controller) ensureHydratedLayout(scope statewf.PanelOwnerKey) *scopeLay
 		return layout
 	}
 	layout.Hydrated = true
-	var saved state.SavedPanelState
+	var saved stateprefs.SavedPanelState
 	ok := ui.Untrack(func() bool {
 		var found bool
 		saved, found = c.app.Prefs.PanelSession(sid)
@@ -99,7 +98,7 @@ func (c *Controller) ensureHydratedLayout(scope statewf.PanelOwnerKey) *scopeLay
 func (c *Controller) hydrateLayoutFromSaved(
 	layout *scopeLayout,
 	scope statewf.PanelOwnerKey,
-	saved state.SavedPanelState,
+	saved stateprefs.SavedPanelState,
 ) {
 	wantActiveKey := strings.TrimSpace(saved.ActiveKey)
 
@@ -112,7 +111,7 @@ func (c *Controller) hydrateLayoutFromSaved(
 	var pendingMounts []pendingMountEvent
 
 	var restored []statewf.PanelTabRef
-	var deferred []state.SavedPanelTab
+	var deferred []stateprefs.SavedPanelTab
 	deferredActiveKey := ""
 	usedKeys := map[string]struct{}{}
 	deferredSeen := map[string]struct{}{}
@@ -124,8 +123,8 @@ func (c *Controller) hydrateLayoutFromSaved(
 		if kindStr == "" {
 			continue
 		}
-		kind := state.PanelTabKind(kindStr)
-		if kind == state.PanelStart {
+		kind := statewf.PanelTabKind(kindStr)
+		if kind == statewf.PanelStart {
 			continue
 		}
 
@@ -159,7 +158,7 @@ func (c *Controller) hydrateLayoutFromSaved(
 			continue
 		}
 
-		if kind == state.PanelTasks {
+		if kind == statewf.PanelTasks {
 			if existing, ok := findRefByKind(restored, kindStr); ok {
 				if matchesActiveKey(existing, explicitKey, kindStr, wantActiveKey) {
 					activeID = existing.ID
@@ -368,17 +367,17 @@ func (c *Controller) PersistScope(sessionID string) {
 		return
 	}
 
-	savedTabs := make([]state.SavedPanelTab, 0, len(layout.Tabs)+len(layout.DeferredTabs))
+	savedTabs := make([]stateprefs.SavedPanelTab, 0, len(layout.Tabs)+len(layout.DeferredTabs))
 	seenKind := map[string]struct{}{}
 	seenKey := map[string]struct{}{}
 	activeKey := ""
 
 	for _, ref := range layout.Tabs {
-		if ref.Kind == "" || ref.Kind == string(state.PanelStart) {
+		if ref.Kind == "" || ref.Kind == string(statewf.PanelStart) {
 			continue
 		}
-		kind := state.PanelTabKind(ref.Kind)
-		var savedTab state.SavedPanelTab
+		kind := statewf.PanelTabKind(ref.Kind)
+		var savedTab stateprefs.SavedPanelTab
 		var ok bool
 
 		if leaf := c.leafForKind(kind); leaf != nil {
@@ -397,7 +396,7 @@ func (c *Controller) PersistScope(sessionID string) {
 				// 因为空载荷不需要版本号，加载规范化会将其归零。
 				restoreVer = 0
 			}
-			savedTab = state.SavedPanelTab{
+			savedTab = stateprefs.SavedPanelTab{
 				Key:            ref.Key,
 				Kind:           ref.Kind,
 				Owner:          inferPanelOwner(ref.Kind),
@@ -406,11 +405,11 @@ func (c *Controller) PersistScope(sessionID string) {
 				RestoreBlob:    blob,
 			}
 			ok = true
-		} else if kind == state.PanelTasks {
+		} else if kind == statewf.PanelTasks {
 			if _, dup := seenKind[ref.Kind]; dup {
 				continue
 			}
-			savedTab = state.SavedPanelTab{
+			savedTab = stateprefs.SavedPanelTab{
 				Key:   ref.Key,
 				Kind:  ref.Kind,
 				Owner: stateprefs.BuiltinPanelOwner,
@@ -432,7 +431,7 @@ func (c *Controller) PersistScope(sessionID string) {
 			if meta := c.tabShell[ref.ID]; meta != nil {
 				title = strings.TrimSpace(meta.Title)
 			}
-			savedTab = state.SavedPanelTab{
+			savedTab = stateprefs.SavedPanelTab{
 				Key:   ref.Key,
 				Kind:  ref.Kind,
 				Owner: inferPanelOwner(ref.Kind),
@@ -476,7 +475,7 @@ func (c *Controller) PersistScope(sessionID string) {
 		activeKey = layout.DeferredActiveKey
 	}
 
-	saved := state.SavedPanelState{
+	saved := stateprefs.SavedPanelState{
 		Open:      savedOpen,
 		Width:     layout.Width,
 		ActiveKey: activeKey,

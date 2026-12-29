@@ -10,7 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/workflow"
@@ -58,7 +60,7 @@ func CountStreamedContentLines(partial string) int {
 }
 
 // IsUnclassifiedPendingTool 对齐 turn-blocks.ts unclassified：命令尚未出齐的 pending bash 暂缓上屏，防分类跳动。
-func IsUnclassifiedPendingTool(tc *state.ToolCallEntry) bool {
+func IsUnclassifiedPendingTool(tc *statetranscript.ToolCallEntry) bool {
 	return tc != nil && tc.Pending && !tc.Done && tc.Name == "bash" && strings.TrimSpace(tc.EnsureParsedArgs().Command) == ""
 }
 
@@ -100,7 +102,7 @@ func ToolSemanticIcon(name string) *ui.SVG {
 }
 
 // ToolCategory 返回工具在对话流中的分组类别（直接复用 ToolCallEntry.EnsureParsedArgs 缓存结果，零重复解析）。
-func ToolCategory(tc *state.ToolCallEntry) string {
+func ToolCategory(tc *statetranscript.ToolCallEntry) string {
 	if tc == nil {
 		return ""
 	}
@@ -189,9 +191,9 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 }
 
 type toolGroupSnap struct {
-	members                                                    []state.ToolGroupMember
-	calls                                                      []*state.ToolCallEntry
-	tailLiveThink                                              *state.ChatMessage
+	members                                                    []statetranscript.ToolGroupMember
+	calls                                                      []*statetranscript.ToolCallEntry
+	tailLiveThink                                              *statetranscript.ChatMessage
 	completedThoughts, runningCount, failedCount, stoppedCount int
 	deniedCount, totalAdded, totalRemoved                      int
 	single, singleBgLive, isLive, expandable, open, tailLive   bool
@@ -202,7 +204,7 @@ type toolGroupSnap struct {
 
 type indexedToolMember struct {
 	idx int
-	mb  state.ToolGroupMember
+	mb  statetranscript.ToolGroupMember
 }
 type toolRowsView struct {
 	total int
@@ -226,7 +228,7 @@ func memberStableKey(item indexedToolMember) string {
 	return fmt.Sprintf("e:%d", item.idx)
 }
 
-func (a *view) computeToolGroupSnap(sv *state.SessionView, sid, groupKey string, members []state.ToolGroupMember, tailLive bool) toolGroupSnap {
+func (a *view) computeToolGroupSnap(sv *state.SessionView, sid, groupKey string, members []statetranscript.ToolGroupMember, tailLive bool) toolGroupSnap {
 	sn := toolGroupSnap{members: members, tailLive: tailLive}
 	for _, mb := range members {
 		if mb.Call != nil && !IsUnclassifiedPendingTool(mb.Call) {
@@ -277,13 +279,13 @@ func (a *view) computeToolGroupSnap(sv *state.SessionView, sid, groupKey string,
 	return sn
 }
 
-func paneScopedKey(cp *state.ChatPane, name string) string {
+func paneScopedKey(cp *pane.ChatPane, name string) string {
 	if cp != nil {
 		return cp.ScopedKey(name)
 	}
 	return name
 }
-func (a *view) paneSessionID(cp *state.ChatPane) string {
+func (a *view) paneSessionID(cp *pane.ChatPane) string {
 	if cp != nil {
 		if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
 			_ = a.app.EnsurePanes()
@@ -292,7 +294,7 @@ func (a *view) paneSessionID(cp *state.ChatPane) string {
 	}
 	return a.app.CurrentID
 }
-func (a *view) paneCollapsedApprovalPtr(cp *state.ChatPane) *string {
+func (a *view) paneCollapsedApprovalPtr(cp *pane.ChatPane) *string {
 	if cp == nil {
 		cp = a.app.ActivePane()
 	}
@@ -304,21 +306,21 @@ func (a *view) paneCollapsedApprovalPtr(cp *state.ChatPane) *string {
 func (a *view) clearPaneCollapsedApproval(id string) {
 	a.app.ClearCollapsedApprovalID(id)
 }
-func (a *view) focusPaneComposerInput(cp *state.ChatPane) {
+func (a *view) focusPaneComposerInput(cp *pane.ChatPane) {
 	if cp != nil && cp.EnsureComposer().InputHandle != (ui.Element{}) {
 		cp.EnsureComposer().InputHandle.Focus()
 	} else if a.app.Composer.InputHandle != (ui.Element{}) {
 		a.app.Composer.InputHandle.Focus()
 	}
 }
-func (a *view) paneColumnHandle(cp *state.ChatPane) ui.Element {
+func (a *view) paneColumnHandle(cp *pane.ChatPane) ui.Element {
 	if cp != nil && cp.PaneHandle != (ui.Element{}) {
 		return cp.PaneHandle
 	}
 	return a.app.ChatPaneHandle
 }
 
-func (a *view) planCardViewportCompactAndHeight(cp *state.ChatPane, winSize ui.Size) (compact bool, maxCardH, stageW float32) {
+func (a *view) planCardViewportCompactAndHeight(cp *pane.ChatPane, winSize ui.Size) (compact bool, maxCardH, stageW float32) {
 	winW, winH := winSize.Width, winSize.Height
 	stageW = a.app.ChatSplit.StageW
 	if cp != nil && cp.StageW > 0 {

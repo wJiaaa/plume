@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/feedback"
@@ -73,10 +74,10 @@ func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []Notifi
 		case a.host.HasPendingApprovalForSession != nil && a.host.HasPendingApprovalForSession(sess.ID):
 			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusApproval(), Color: p.Warning, Priority: -1, Unread: true}
 			hasCand = true
-		case !visible && a.app.SessionActivity(sess.ID) == state.ActivityFailed:
+		case !visible && a.app.SessionActivity(sess.ID) == statenav.ActivityFailed:
 			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusFailed(), Color: p.Danger, Priority: 0, Unread: true}
 			hasCand = true
-		case !visible && a.app.SessionActivity(sess.ID) == state.ActivityDone:
+		case !visible && a.app.SessionActivity(sess.ID) == statenav.ActivityDone:
 			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusDone(), Color: p.Ok, Priority: 1, Unread: true}
 			hasCand = true
 		case a.app.IsRunning(sess.ID):
@@ -138,7 +139,7 @@ func (a *view) unreadNotificationCount() int {
 		if a.isSessionVisibleOnScreen(target.ID) {
 			continue
 		}
-		if act := a.app.SessionActivity(sess.ID); act == state.ActivityDone || act == state.ActivityFailed {
+		if act := a.app.SessionActivity(sess.ID); act == statenav.ActivityDone || act == statenav.ActivityFailed {
 			seenSessions[target.ID] = true
 		}
 	}

@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -99,7 +100,7 @@ func TestHomeBackdropLeavesWithTheWelcomePage(t *testing.T) {
 		t.Fatal("backdrop never appeared")
 	}
 	h.app.ActivePane().EnsureComposer()
-	attachTestSessionView(&h.app.App, "s-backdrop", &state.SessionView{Id: "s-backdrop", Messages: []*state.ChatMessage{{Done: true}}})
+	attachTestSessionView(&h.app.App, "s-backdrop", &state.SessionView{Id: "s-backdrop", Messages: []*statetranscript.ChatMessage{{Done: true}}})
 	h.app.CommitActiveSession("s-backdrop")
 	h.app.SyncStageNav()
 	h.settle()

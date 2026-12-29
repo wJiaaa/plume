@@ -15,7 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
@@ -27,7 +27,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func resolveAttachmentKind(att state.PendingAttachment) kit.AttachmentKind {
+func resolveAttachmentKind(att pane.PendingAttachment) kit.AttachmentKind {
 	if att.Kind != "" {
 		return att.Kind
 	}
@@ -40,7 +40,7 @@ func resolveAttachmentKind(att state.PendingAttachment) kit.AttachmentKind {
 	return kit.DetectAttachmentKind(att.Name, att.MediaType)
 }
 
-func relabelPendingAttachments(atts []state.PendingAttachment, m locales.Messages) {
+func relabelPendingAttachments(atts []pane.PendingAttachment, m locales.Messages) {
 	seen := make(map[kit.AttachmentKind]int, len(atts))
 	for i := range atts {
 		kind := resolveAttachmentKind(atts[i])
@@ -50,7 +50,7 @@ func relabelPendingAttachments(atts []state.PendingAttachment, m locales.Message
 	}
 }
 
-func ensureAttachmentLabelsFor(atts []state.PendingAttachment, m locales.Messages) {
+func ensureAttachmentLabelsFor(atts []pane.PendingAttachment, m locales.Messages) {
 	need := false
 	for i := range atts {
 		if atts[i].Kind == "" || atts[i].Label == "" {
@@ -97,7 +97,7 @@ func (a *view) composerChipMetrics(cardW float32) (availW, fontSize, lineH float
 	return availW, fontSize, lineH
 }
 
-func hasImageAttachments(atts []state.PendingAttachment) bool {
+func hasImageAttachments(atts []pane.PendingAttachment) bool {
 	for _, att := range atts {
 		if att.IsImage {
 			return true
@@ -111,7 +111,7 @@ func syncInsertedChipSetFor(draft *pane.ComposerDraftState) {
 }
 
 // attachPendingAttachmentsFor 为目标窗格新追加的一批附件续编同门类占位名，并在输入框光标处同步落下原子内联芯片。
-func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []state.PendingAttachment, locale string) {
+func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []pane.PendingAttachment, locale string) {
 	if len(added) == 0 {
 		return
 	}
@@ -157,7 +157,7 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []state.Pend
 
 // insertClipboardMessageFor 将从剪贴板解码出的 Plume 图文消息插入目标窗格当前光标/选区：
 // 纯图片消息复用 attachPendingAttachmentsFor；图文混排按当前草稿剩余同门类序号续编并单趟重写占位符，避免与既有芯片重名碰撞。
-func (a *view) insertClipboardMessageFor(cp *pane.ChatPane, text string, added []state.PendingAttachment, oldLabels []string, locale string) {
+func (a *view) insertClipboardMessageFor(cp *pane.ChatPane, text string, added []pane.PendingAttachment, oldLabels []string, locale string) {
 	if len(added) == 0 {
 		return
 	}
@@ -296,13 +296,13 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 		presentSet[id] = true
 	}
 
-	activeByID := make(map[string]state.PendingAttachment, len(draft.Attachments))
+	activeByID := make(map[string]pane.PendingAttachment, len(draft.Attachments))
 	for _, att := range draft.Attachments {
 		activeByID[att.Id] = att
 	}
 
 	changed := false
-	var restored []state.PendingAttachment
+	var restored []pane.PendingAttachment
 	for _, id := range present {
 		if _, active := activeByID[id]; active {
 			continue
@@ -315,7 +315,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 		}
 	}
 
-	var next []state.PendingAttachment
+	var next []pane.PendingAttachment
 	if len(restored) > 0 {
 		addedSet := make(map[string]bool, len(activeByID))
 		for _, id := range present {
@@ -336,7 +336,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 			addedSet[att.Id] = true
 		}
 	} else {
-		next = make([]state.PendingAttachment, 0, len(draft.Attachments))
+		next = make([]pane.PendingAttachment, 0, len(draft.Attachments))
 		for _, att := range draft.Attachments {
 			if draft.AttachmentChips.Inserted[att.Id] && !presentSet[att.Id] {
 				stashDetachedAttachmentFor(draft, att)
@@ -361,9 +361,9 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
-func stashDetachedAttachmentFor(draft *pane.ComposerDraftState, att state.PendingAttachment) {
+func stashDetachedAttachmentFor(draft *pane.ComposerDraftState, att pane.PendingAttachment) {
 	if draft.AttachmentChips.Detached == nil {
-		draft.AttachmentChips.Detached = map[string]state.PendingAttachment{}
+		draft.AttachmentChips.Detached = map[string]pane.PendingAttachment{}
 	}
 	draft.AttachmentChips.Detached[att.Id] = att
 }
@@ -374,7 +374,7 @@ func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32
 		return
 	}
 	draft := pc.draft
-	next := make([]state.PendingAttachment, 0, len(draft.Attachments))
+	next := make([]pane.PendingAttachment, 0, len(draft.Attachments))
 	removed := false
 	for _, att := range draft.Attachments {
 		if att.Id == id {
@@ -420,13 +420,13 @@ func (a *view) syncAttachmentLocaleOnChangeFor(loc string, pc paneComposer, card
 	a.syncDraftCrossWindow(pc)
 }
 
-func findAttachmentByID(atts []state.PendingAttachment, id string) (state.PendingAttachment, bool) {
+func findAttachmentByID(atts []pane.PendingAttachment, id string) (pane.PendingAttachment, bool) {
 	for _, att := range atts {
 		if att.Id == id {
 			return att, true
 		}
 	}
-	return state.PendingAttachment{}, false
+	return pane.PendingAttachment{}, false
 }
 func (a *view) checkSentPathExists(m locales.Messages, label, name, srcPath string) bool {
 	if strings.TrimSpace(srcPath) == "" {
@@ -458,9 +458,9 @@ func (a *view) appendPluginDollarCommandItemsScored(out []scoredAcItem, m locale
 			subtitle = entry.ArgumentHint
 		}
 		out = append(out, scoredAcItem{
-			item: state.AcItem{
+			item: pane.AcItem{
 				Id: "ext-dollar-" + entry.Source + "-" + entry.Name, GroupKey: "custom", Group: m.CmdGroupCustom(),
-				Kind: state.AcKindCommand, Title: "$" + entry.Name, Subtitle: subtitle,
+				Kind: pane.AcKindCommand, Title: "$" + entry.Name, Subtitle: subtitle,
 				Badge: entry.Source, Insert: "$" + entry.Name, CommandName: entry.Name, Icon: icons.Terminal,
 			},
 			rank: rank,
@@ -517,8 +517,8 @@ func composerPlaceholderWithApprovalFor(m locales.Messages, running, waitingAppr
 	return m.ChatComposerPlaceholder()
 }
 
-func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAttachment, att state.PendingAttachment) {
-	var lb []state.LightboxImage
+func (a *view) previewImageAttachmentFor(paneID string, atts []pane.PendingAttachment, att pane.PendingAttachment) {
+	var lb []stateoverlay.LightboxImage
 	idx := -1
 	for _, item := range atts {
 		if !item.IsImage {
@@ -527,7 +527,7 @@ func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAtta
 		if item.Id == att.Id {
 			idx = len(lb)
 		}
-		lb = append(lb, state.LightboxImage{Title: item.Name, Path: item.MediaPath, FromBubble: true})
+		lb = append(lb, stateoverlay.LightboxImage{Title: item.Name, Path: item.MediaPath, FromBubble: true})
 	}
 	if idx >= 0 {
 		a.app.OpenImageLightboxFor(paneID, lb, idx)

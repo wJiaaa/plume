@@ -23,12 +23,12 @@ func (a *view) buildProviderModelRow(
 	mod llm.ProviderModel,
 	topDivider, managed bool,
 ) {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	fullID := prov.ID + "/" + mod.ModelID
 	isImage := llm.IsImageModel(mod)
 	isDefaultMemo := ui.NewMemo(func() bool {
 		if isImage {
-			return setproviders.EffectiveImageModelID(a.app, a.host.Providers) == fullID
+			return setproviders.EffectiveImageModelID(a.app, a.providersHost()) == fullID
 		}
 		activeModel, hasActive := a.app.ActiveModel()
 		return hasActive && activeModel.Id == fullID
@@ -103,9 +103,9 @@ func (a *view) buildProviderModelRow(
 							return
 						}
 						if isImage {
-							setproviders.SetImageModelID(a.app, fullID)
+							setproviders.SetImageModelID(a.app, a.providersHost(), fullID)
 						} else {
-							setproviders.SetDefaultModelID(a.app, a.host.Providers, fullID)
+							setproviders.SetDefaultModelID(a.app, a.providersHost(), fullID)
 						}
 						return
 					}
@@ -249,7 +249,7 @@ func (a *view) buildProviderModelRowActions(
 	rowKey, fullID string,
 	isImage, testing, managed bool,
 ) {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	if managed {
 		isStarredMemo := ui.NewMemo(func() bool { return a.app.IsModelStarred(fullID) })
 		ui.DynamicOn(isStarredMemo.Get, func(isStarred bool) {
@@ -277,7 +277,7 @@ func (a *view) buildProviderModelRowActions(
 		return
 	}
 	ui.Row().Style(s.NoShrink(true), s.Gap(theme.Space2), s.Align(s.Center)).Children(func() {
-		setproviders.BuildModelTestButton(a.app, a.host.Providers, rowKey+"-test", prov.ID, mod.ModelID, isImage, testing)
+		setproviders.BuildModelTestButton(a.app, a.providersHost(), rowKey+"-test", prov.ID, mod.ModelID, isImage, testing)
 		menuKey := prov.ID + "/" + mod.ModelID
 		menuOpenFn := func() bool {
 			return st.WatchRowMenuKey() == menuKey

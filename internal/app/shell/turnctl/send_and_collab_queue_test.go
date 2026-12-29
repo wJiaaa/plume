@@ -16,6 +16,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
@@ -157,14 +158,14 @@ func TestRunOneshotTextDirectAndExternalEngineAndCanceledCtx(t *testing.T) {
 
 	// 2. 非外部引擎通过 CallUI 构造模型并优先消费注入的 ResolveComposerModelPricing。
 	pricingCalled := false
-	tc.ResolveComposerModelPricing = func(m state.ComposerModel) *llm.ModelPricing {
+	tc.ResolveComposerModelPricing = func(m pane.ComposerModel) *llm.ModelPricing {
 		pricingCalled = m.ModelID == "direct-v1"
 		return &llm.ModelPricing{Input: 1.5, Output: 3.0}
 	}
-	directModel := state.ComposerModel{
+	directModel := pane.ComposerModel{
 		Id: "anthropic/direct-v1", ProviderID: "anthropic", ModelID: "direct-v1", Name: "Direct",
 	}
-	a.NewProviderModel = func(state.ComposerModel) agent.Model {
+	a.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return oneshotStubModel{reply: "direct-reply-ok"}
 	}
 	done := make(chan struct{})

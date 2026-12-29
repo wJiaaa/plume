@@ -90,7 +90,7 @@ func TestGitPanelImageDiffAndRenameSubtitle(t *testing.T) {
 	st.EnsureMaps()
 	h.setTabState(7, st)
 	v := newView(a, h)
-	ref := statewf.PanelTabRef{ID: 7, Kind: string(state.PanelGit)}
+	ref := statewf.PanelTabRef{ID: 7, Kind: string(statewf.PanelGit)}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
@@ -190,7 +190,7 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 
 	h.setTabState(9, st)
 	v := newView(a, h)
-	ref := statewf.PanelTabRef{ID: 9, Kind: string(state.PanelGit), Owner: st.Owner}
+	ref := statewf.PanelTabRef{ID: 9, Kind: string(statewf.PanelGit), Owner: st.Owner}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
@@ -265,7 +265,7 @@ func TestGitPanelRiskyRepoBannerAndSilentFetchCancel(t *testing.T) {
 	h := &Host{}
 	h.setTabState(11, st)
 	v := newView(a, h)
-	ref := statewf.PanelTabRef{ID: 11, Kind: string(state.PanelGit)}
+	ref := statewf.PanelTabRef{ID: 11, Kind: string(statewf.PanelGit)}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
@@ -375,7 +375,7 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	// 2. 渲染验证 staged / unstaged 各自仅显示本作用域的 1 条 Annotation（绝不串行）
 	h.setTabState(19, st)
 	v := newView(a, h)
-	ref := statewf.PanelTabRef{ID: 19, Kind: string(state.PanelGit), Owner: st.Owner}
+	ref := statewf.PanelTabRef{ID: 19, Kind: string(statewf.PanelGit), Owner: st.Owner}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
@@ -433,7 +433,7 @@ func newDiffCommentDeliveryFixture(t *testing.T, h *Host, repo string, tabID int
 		Fit:     fit,
 	}
 	h.setTabState(tabID, st)
-	return st, statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelGit), Owner: owner}
+	return st, statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelGit), Owner: owner}
 }
 
 func TestCountDiffCommentsInPrompt(t *testing.T) {

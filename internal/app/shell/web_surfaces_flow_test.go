@@ -33,8 +33,8 @@ import (
 	webprev "plume/internal/app/desktop/bridge/web/preview"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	panelbrowser "plume/internal/app/panel/browser"
-	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -523,12 +523,12 @@ func postPreviewBridge(t *testing.T, snapID, msgType string, payload map[string]
 
 func mountedBrowserPanelTabAndSurf(h *harness) (int, string) {
 	if h != nil && h.app != nil && h.app.panelCtrl != nil && h.app.nativeWeb != nil && h.app.nativeWeb.PanelCtrl() != nil {
-		if ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser); len(ids) > 0 {
+		if ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser); len(ids) > 0 {
 			id := ids[len(ids)-1]
 			return id, h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(id)
 		}
 	}
-	return 0, string(state.PanelBrowser)
+	return 0, string(statewf.PanelBrowser)
 }
 
 func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
@@ -579,7 +579,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("默认内置浏览器路由失败: %v", err)
 	}
 	h.applyUntil("routeOpenURL 在 PanelOpen==false 时自动展开受控浏览器面板", func() bool {
-		_, ok := h.findPanelTab(state.PanelBrowser)
+		_, ok := h.findPanelTab(statewf.PanelBrowser)
 		return h.app.panelCtrl.IsPanelOpen() &&
 			ok &&
 			len(svc.BrowserManager().ListTabs(sid)) >= 1
@@ -842,12 +842,12 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("凭预检 ID 发布交互预览失败，got isErr=%v content=%s", pubOut.IsError, pubOut.Content)
 	}
 
-	previewPanelSurfID := string(state.PanelWebPreview)
+	previewPanelSurfID := string(statewf.PanelWebPreview)
 	if err := h.app.nativeWeb.PanelCtrl().PreviewMoveToPanel(context.Background(), sid, previewPanelSurfID, "demo-widget"); err != nil {
 		t.Fatalf("PreviewMoveToPanel 失败: %v", err)
 	}
 	h.applyUntil("原生交互预览面板创建并挂载活页面", func() bool {
-		_, ok := h.findPanelTab(state.PanelWebPreview)
+		_, ok := h.findPanelTab(statewf.PanelWebPreview)
 		return ok && drv.latestPreviewPage("demo-widget") != nil
 	})
 	h.settle()
@@ -1057,7 +1057,7 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 	h.applyUntil("等待 p1 标签页与面板创建", func() bool {
 		h.tester.Frame()
 		tabs = svc.BrowserManager().ListTabs(sid)
-		ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)
+		ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser)
 		if len(tabs) > 0 && len(ids) > 0 {
 			panelTabID = ids[len(ids)-1]
 			return true
@@ -1082,7 +1082,7 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 	h.applyUntil("等待 p2 标签页与面板创建", func() bool {
 		h.tester.Frame()
 		tabs = svc.BrowserManager().ListTabs(sid)
-		ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)
+		ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser)
 		if len(ids) == 0 {
 			return false
 		}
@@ -1119,7 +1119,7 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 	h.applyUntil("等待重新启用后的面板与标签就绪", func() bool {
 		h.tester.Frame()
 		tabs = svc.BrowserManager().ListTabs(sid)
-		ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)
+		ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser)
 		if len(tabs) > 0 && len(ids) > 0 {
 			panelTabID = ids[len(ids)-1]
 			return true
@@ -1253,7 +1253,7 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 	// 3. 打开右侧活交互预览面板，在 1600x900 视口内对 220 条消息主对话流执行稳态预热与高频滚屏采样 >=60 帧（80 帧）。
 	h.app.nativeWeb.OpenNativeWebPreviewPanel(sid, panelIDs[totalPanels-1])
 	h.applyUntil("右侧活预览面板就绪", func() bool {
-		_, ok := h.findPanelTab(state.PanelWebPreview)
+		_, ok := h.findPanelTab(statewf.PanelWebPreview)
 		return h.app.panelCtrl.IsPanelOpen() && ok
 	})
 	h.settle()

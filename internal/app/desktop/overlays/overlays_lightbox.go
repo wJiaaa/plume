@@ -12,6 +12,7 @@ import (
 
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay/lightbox"
 	"plume/internal/ui/tokens/theme"
@@ -39,12 +40,12 @@ func cancelTimer(fn *func()) {
 }
 
 func (a *view) buildImageLightbox() {
-	a.buildImageLightboxFor(a.app.MainWindow(), func(lb *state.ImageLightboxState) bool {
+	a.buildImageLightboxFor(a.app.MainWindow(), func(lb *stateoverlay.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0
 	})
 }
 
-func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.ImageLightboxState) bool) {
+func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*stateoverlay.ImageLightboxState) bool) {
 	if win == nil {
 		win = a.app.MainWindow()
 	}
@@ -59,7 +60,7 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.I
 	}
 	isReduced := func() bool { return ui.Untrack(reducedOf) || a.app.ReduceMotion() }
 	watchReduced := func() bool { return reducedOf() || a.app.WatchReduceMotion() }
-	readLB := func() *state.ImageLightboxState {
+	readLB := func() *stateoverlay.ImageLightboxState {
 		if lb := win.Lightbox.WatchActive(); match(lb) {
 			return lb
 		}
@@ -109,7 +110,7 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.I
 		ctrl.scheduleCopiedReset(initLB.CopiedUntil.Sub(c.Now()))
 	}
 
-	ui.Watch(readLB, func(lb, _ *state.ImageLightboxState) {
+	ui.Watch(readLB, func(lb, _ *stateoverlay.ImageLightboxState) {
 		// 灯箱直接交接给标注浮层时同属暗房舞台，跳过 260ms 退场暗幕与缩略图回飞，避免与标注浮层交错亮闪。
 		handoffToAnnotate := lb == nil && a.host != nil && deskannotate.HasOpen(a.host.Annotate)
 		open, animating, sliding := st.syncFromApp(c, lb, r.Peek().RCard, isReduced() || handoffToAnnotate, a.resolveLightboxSource)
@@ -197,7 +198,7 @@ type lightboxModalCtrl struct {
 	r                          ui.Reader[theme.Palette]
 	st                         *lightboxMotionState
 	winSize                    ui.Reader[ui.Size]
-	curLB                      func() *state.ImageLightboxState
+	curLB                      func() *stateoverlay.ImageLightboxState
 	isReduced, watchReduced    func() bool
 	animSig, slidingSig        *ui.Signal[bool]
 	idxSig                     *ui.Signal[int]
@@ -207,7 +208,7 @@ type lightboxModalCtrl struct {
 	cancelCopied               func()
 }
 
-func (ctrl *lightboxModalCtrl) syncSignalsFromLB(lb *state.ImageLightboxState) {
+func (ctrl *lightboxModalCtrl) syncSignalsFromLB(lb *stateoverlay.ImageLightboxState) {
 	if lb == nil {
 		return
 	}

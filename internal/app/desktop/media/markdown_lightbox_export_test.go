@@ -15,6 +15,7 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 )
 
 func encodeSolidPNG(t *testing.T, w, h int) []byte {
@@ -116,7 +117,7 @@ func TestMarkdownStandaloneImagesOpenLightboxAndExcludeLinkedAndRemote(t *testin
 	}
 	md := "![图一](one.png)\n\n[![链接图](one.png)](https://example.com)\n\n![远程图](https://example.com/pic.png)\n\n![图二](two.png)\n"
 	view := a.CreateDraftView()
-	view.Messages = []*state.ChatMessage{{Id: 42, Mine: false, Text: md, Done: true}}
+	view.Messages = []*statetranscript.ChatMessage{{Id: 42, Mine: false, Text: md, Done: true}}
 	a.CurrentID = ""
 
 	deskmedia.OpenMarkdownImageLightbox(a, a.CurrentID, "", cwd, 42, "two.png", "图二")
@@ -135,7 +136,7 @@ func TestMarkdownStandaloneImagesOpenLightboxAndExcludeLinkedAndRemote(t *testin
 	a.CurrentID = "sess-main"
 	a.Views = map[string]*state.SessionView{
 		"sess-main":   {Id: "sess-main"},
-		"sess-popout": {Id: "sess-popout", Messages: []*state.ChatMessage{{Id: 99, Mine: false, Text: md, Done: true}}},
+		"sess-popout": {Id: "sess-popout", Messages: []*statetranscript.ChatMessage{{Id: 99, Mine: false, Text: md, Done: true}}},
 	}
 	deskmedia.OpenMarkdownImageLightbox(a, "sess-popout", "popout:sess-popout", cwd, 99, "one.png", "图一")
 	popLB := a.WindowForPaneID("popout:sess-popout").Lightbox.PeekActive()
@@ -193,8 +194,8 @@ func TestMarkdownMixedParagraphInlineImageOpensClickedNotFirst(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-a",
 		Views: map[string]*state.SessionView{
-			"sess-a": {Id: "sess-a", Messages: []*state.ChatMessage{{Id: 10, Text: md, Done: true}}},
-			"sess-b": {Id: "sess-b", Messages: []*state.ChatMessage{{Id: 20, Text: md, Done: true}}},
+			"sess-a": {Id: "sess-a", Messages: []*statetranscript.ChatMessage{{Id: 10, Text: md, Done: true}}},
+			"sess-b": {Id: "sess-b", Messages: []*statetranscript.ChatMessage{{Id: 20, Text: md, Done: true}}},
 		},
 	}
 
@@ -296,7 +297,7 @@ func TestMarkdownLightboxAbsolutePathAndSymlinkSecurityParity(t *testing.T) {
 		DataDir:   dataDir,
 		CurrentID: "sess-abs",
 		Views: map[string]*state.SessionView{
-			"sess-abs": {Id: "sess-abs", Messages: []*state.ChatMessage{{Id: 7, Text: md, Done: true}}},
+			"sess-abs": {Id: "sess-abs", Messages: []*statetranscript.ChatMessage{{Id: 7, Text: md, Done: true}}},
 		},
 	}
 

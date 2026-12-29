@@ -12,6 +12,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -22,7 +23,7 @@ func TestSidebarSessionRenameAndMutationsKeepSiblingRowIdentity(t *testing.T) {
 	now := time.Now().UnixMilli()
 	a := &state.App{
 		SidebarOpen: true,
-		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
 		Projects: []project.Project{
 			{ID: "p1", Name: "工程甲", Path: "/tmp/p1"},
 			{ID: "p2", Name: "工程乙", Path: "/tmp/p2"},
@@ -63,17 +64,20 @@ func TestSidebarSessionRenameAndMutationsKeepSiblingRowIdentity(t *testing.T) {
 	tester := newPermanentSidebarTester(t, a, h, true, 260)
 
 	// 采集首帧挂载后的全部项目、分组与会话行活体元素身份。
-	projP1 := a.SessionList.ProjEls["p1"]
-	projP2 := a.SessionList.ProjEls["p2"]
-	grpG1 := a.SessionList.Groups.Els["g1"]
-	grpG2 := a.SessionList.Groups.Els["g2"]
-	sessG1 := a.SessionList.SessEls["group:g1:s-g1"]
-	sessG2 := a.SessionList.SessEls["group:g1:s-g2"]
-	sessP1 := a.SessionList.SessEls["p1:s-p1"]
-	sessP2 := a.SessionList.SessEls["p1:s-p2"]
-	sessP3 := a.SessionList.SessEls["p2:s-p3"]
-	sessL1 := a.SessionList.SessEls["loose::s-l1"]
-	sessL2 := a.SessionList.SessEls["loose::s-l2"]
+	projEl := func(id string) ui.Element { el, _ := projHost.ViewState().ProjectEl(id); return el }
+	grpEl := func(id string) ui.Element { el, _ := sessHost.ViewState().GroupEl(id); return el }
+	sessEl := func(key string) ui.Element { el, _ := sessHost.ViewState().SessionEl(key); return el }
+	projP1 := projEl("p1")
+	projP2 := projEl("p2")
+	grpG1 := grpEl("g1")
+	grpG2 := grpEl("g2")
+	sessG1 := sessEl("group:g1:s-g1")
+	sessG2 := sessEl("group:g1:s-g2")
+	sessP1 := sessEl("p1:s-p1")
+	sessP2 := sessEl("p1:s-p2")
+	sessP3 := sessEl("p2:s-p3")
+	sessL1 := sessEl("loose::s-l1")
+	sessL2 := sessEl("loose::s-l2")
 
 	for name, el := range map[string]ui.Element{
 		"proj-p1": projP1, "proj-p2": projP2, "grp-g1": grpG1, "grp-g2": grpG2,
@@ -106,17 +110,17 @@ func TestSidebarSessionRenameAndMutationsKeepSiblingRowIdentity(t *testing.T) {
 		t.Fatalf("重命名后应原位呈现新标题，texts=%q", tester.Texts())
 	}
 	assertUnchanged("重命名单条会话", map[string]struct{ want, got ui.Element }{
-		"proj-p1": {projP1, a.SessionList.ProjEls["p1"]},
-		"proj-p2": {projP2, a.SessionList.ProjEls["p2"]},
-		"grp-g1":  {grpG1, a.SessionList.Groups.Els["g1"]},
-		"grp-g2":  {grpG2, a.SessionList.Groups.Els["g2"]},
-		"sess-g1": {sessG1, a.SessionList.SessEls["group:g1:s-g1"]},
-		"sess-g2": {sessG2, a.SessionList.SessEls["group:g1:s-g2"]},
-		"sess-p1": {sessP1, a.SessionList.SessEls["p1:s-p1"]},
-		"sess-p2": {sessP2, a.SessionList.SessEls["p1:s-p2"]},
-		"sess-p3": {sessP3, a.SessionList.SessEls["p2:s-p3"]},
-		"sess-l1": {sessL1, a.SessionList.SessEls["loose::s-l1"]},
-		"sess-l2": {sessL2, a.SessionList.SessEls["loose::s-l2"]},
+		"proj-p1": {projP1, projEl("p1")},
+		"proj-p2": {projP2, projEl("p2")},
+		"grp-g1":  {grpG1, grpEl("g1")},
+		"grp-g2":  {grpG2, grpEl("g2")},
+		"sess-g1": {sessG1, sessEl("group:g1:s-g1")},
+		"sess-g2": {sessG2, sessEl("group:g1:s-g2")},
+		"sess-p1": {sessP1, sessEl("p1:s-p1")},
+		"sess-p2": {sessP2, sessEl("p1:s-p2")},
+		"sess-p3": {sessP3, sessEl("p2:s-p3")},
+		"sess-l1": {sessL1, sessEl("loose::s-l1")},
+		"sess-l2": {sessL2, sessEl("loose::s-l2")},
 	})
 
 	// 2. 在 p1 新增一条会话并移除散聊 s-l2：其余相邻会话行与分区块均不被重建。
@@ -129,22 +133,22 @@ func TestSidebarSessionRenameAndMutationsKeepSiblingRowIdentity(t *testing.T) {
 	if !tester.HasText("新增兄弟会话") || tester.HasText("散聊会话二") {
 		t.Fatalf("增删会话后视图应同步更新，texts=%q", tester.Texts())
 	}
-	if !a.SessionList.SessEls["p1:s-p4"].Valid() {
+	if !sessEl("p1:s-p4").Valid() {
 		t.Fatal("新增会话 s-p4 应注册有效句柄")
 	}
-	if _, exists := a.SessionList.SessEls["loose::s-l2"]; exists {
+	if _, exists := sessHost.ViewState().SessionEl("loose::s-l2"); exists {
 		t.Fatal("已移除会话 s-l2 的句柄应在清理期摘除")
 	}
 	assertUnchanged("增删兄弟会话", map[string]struct{ want, got ui.Element }{
-		"proj-p1": {projP1, a.SessionList.ProjEls["p1"]},
-		"proj-p2": {projP2, a.SessionList.ProjEls["p2"]},
-		"grp-g1":  {grpG1, a.SessionList.Groups.Els["g1"]},
-		"sess-g1": {sessG1, a.SessionList.SessEls["group:g1:s-g1"]},
-		"sess-g2": {sessG2, a.SessionList.SessEls["group:g1:s-g2"]},
-		"sess-p1": {sessP1, a.SessionList.SessEls["p1:s-p1"]},
-		"sess-p2": {sessP2, a.SessionList.SessEls["p1:s-p2"]},
-		"sess-p3": {sessP3, a.SessionList.SessEls["p2:s-p3"]},
-		"sess-l1": {sessL1, a.SessionList.SessEls["loose::s-l1"]},
+		"proj-p1": {projP1, projEl("p1")},
+		"proj-p2": {projP2, projEl("p2")},
+		"grp-g1":  {grpG1, grpEl("g1")},
+		"sess-g1": {sessG1, sessEl("group:g1:s-g1")},
+		"sess-g2": {sessG2, sessEl("group:g1:s-g2")},
+		"sess-p1": {sessP1, sessEl("p1:s-p1")},
+		"sess-p2": {sessP2, sessEl("p1:s-p2")},
+		"sess-p3": {sessP3, sessEl("p2:s-p3")},
+		"sess-l1": {sessL1, sessEl("loose::s-l1")},
 	})
 
 	// 3. 动态重命名项目与逻辑分组，以及往返切换中英文：所有容器与会话行身份保持不变。
@@ -162,11 +166,12 @@ func TestSidebarSessionRenameAndMutationsKeepSiblingRowIdentity(t *testing.T) {
 	}
 
 	// 4. 无标题父会话折叠按钮：中文挂载后热切英文，滚入视口并悬停验证无标题兜底读屏标签随语言实时切换且父行实例不重建。
-	untitledParentEl := a.SessionList.SessEls["loose::s-untitled-parent"]
+	untitledParentEl := sessEl("loose::s-untitled-parent")
 	if !untitledParentEl.Valid() {
 		t.Fatal("无标题父会话应拥有有效活体句柄")
 	}
-	a.SidebarScroll.ScrollTo(0, a.SidebarScroll.MaxY())
+	mainScroll := h.ScrollState().Main()
+	mainScroll.ScrollTo(0, mainScroll.MaxY())
 	tester.Frame()
 	tester.Frame()
 	untitledBounds := untitledParentEl.Bounds()
@@ -187,14 +192,14 @@ func TestSidebarSessionRenameAndMutationsKeepSiblingRowIdentity(t *testing.T) {
 		t.Fatalf("切回中文后无标题父会话折叠按钮无障碍标签应更新为 %q，all=%+v", wantZhFold, tester.AccessAll())
 	}
 	assertUnchanged("项目/分组改名与中英切换", map[string]struct{ want, got ui.Element }{
-		"proj-p1":         {projP1, a.SessionList.ProjEls["p1"]},
-		"proj-p2":         {projP2, a.SessionList.ProjEls["p2"]},
-		"grp-g1":          {grpG1, a.SessionList.Groups.Els["g1"]},
-		"sess-g1":         {sessG1, a.SessionList.SessEls["group:g1:s-g1"]},
-		"sess-p1":         {sessP1, a.SessionList.SessEls["p1:s-p1"]},
-		"sess-p2":         {sessP2, a.SessionList.SessEls["p1:s-p2"]},
-		"sess-l1":         {sessL1, a.SessionList.SessEls["loose::s-l1"]},
-		"untitled-parent": {untitledParentEl, a.SessionList.SessEls["loose::s-untitled-parent"]},
+		"proj-p1":         {projP1, projEl("p1")},
+		"proj-p2":         {projP2, projEl("p2")},
+		"grp-g1":          {grpG1, grpEl("g1")},
+		"sess-g1":         {sessG1, sessEl("group:g1:s-g1")},
+		"sess-p1":         {sessP1, sessEl("p1:s-p1")},
+		"sess-p2":         {sessP2, sessEl("p1:s-p2")},
+		"sess-l1":         {sessL1, sessEl("loose::s-l1")},
+		"untitled-parent": {untitledParentEl, sessEl("loose::s-untitled-parent")},
 	})
 
 	assertCleanRailSignals(t, tester)
@@ -224,7 +229,7 @@ func TestSidebarStickyLifecycleAndProjectReorderOrder(t *testing.T) {
 
 	a := &state.App{
 		SidebarOpen: true,
-		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
 		Projects: []project.Project{
 			{ID: "p1", Name: "吸顶项目甲", Path: "/tmp/p1"},
 			{ID: "p2", Name: "吸顶项目乙", Path: "/tmp/p2"},
@@ -255,14 +260,14 @@ func TestSidebarStickyLifecycleAndProjectReorderOrder(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 
-	projP1Before := a.SessionList.ProjEls["p1"]
-	projP2Before := a.SessionList.ProjEls["p2"]
+	projP1Before, _ := h.Projects.ViewState().ProjectEl("p1")
+	projP2Before, _ := h.Projects.ViewState().ProjectEl("p2")
 	if !projP1Before.Valid() || !projP2Before.Valid() {
 		t.Fatal("项目容器应已挂载有效句柄")
 	}
 
 	// 向下滚动进入「项目」分区并触发 L1+L2 吸顶槽，再执行项目重排（末项 p2 移至首位）。
-	a.SidebarScroll.ScrollTo(0, 140)
+	h.ScrollState().Main().ScrollTo(0, 140)
 	tester.Frame()
 	tester.Frame()
 
@@ -270,7 +275,9 @@ func TestSidebarStickyLifecycleAndProjectReorderOrder(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 
-	if a.SessionList.ProjEls["p1"] != projP1Before || a.SessionList.ProjEls["p2"] != projP2Before {
+	projP1After, _ := h.Projects.ViewState().ProjectEl("p1")
+	projP2After, _ := h.Projects.ViewState().ProjectEl("p2")
+	if projP1After != projP1Before || projP2After != projP2Before {
 		t.Fatal("重排项目顺序后 ui.For 应复用既有项目容器句柄而非销毁重建")
 	}
 

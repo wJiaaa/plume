@@ -13,7 +13,7 @@ import (
 
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
@@ -38,8 +38,8 @@ func assertCleanReactive(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func testModelOptions() []modelpicker.Option {
-	return []modelpicker.Option{
+func testModelOptions() []kit.ModelPickerOption {
+	return []kit.ModelPickerOption{
 		{
 			ID:               "openai/gpt-5",
 			ModelID:          "gpt-5",

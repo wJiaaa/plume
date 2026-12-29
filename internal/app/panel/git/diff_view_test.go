@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
@@ -67,7 +68,7 @@ func TestGitDiffSelectionCommentTargetsLiveStateAndClearsHighlight(t *testing.T)
 		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
 	}
 	h.setTabState(3, st)
-	ref := statewf.PanelTabRef{ID: 3, Kind: string(state.PanelGit)}
+	ref := statewf.PanelTabRef{ID: 3, Kind: string(statewf.PanelGit)}
 
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
 	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
@@ -180,14 +181,14 @@ func TestGitDiffSplitThreshold720AndCleanRemount(t *testing.T) {
 	st.DiffCache[diffKey] = entry
 
 	wrap := true
-	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffSplit: true, DiffWrap: &wrap})}
+	a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{DiffSplit: true, DiffWrap: &wrap})}
 	h := &Host{
 		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
 			return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
 		},
 	}
 	h.setTabState(4, st)
-	ref := statewf.PanelTabRef{ID: 4, Kind: string(state.PanelGit)}
+	ref := statewf.PanelTabRef{ID: 4, Kind: string(statewf.PanelGit)}
 	widthSig := ui.NewSignal(float32(680))
 	palSig := ui.NewSignal(theme.Compute(true, theme.AccentBlue, 0.5))
 
@@ -298,14 +299,14 @@ func TestGitDualPaneSharedDiffDocIndependentLayoutScrollAndComments(t *testing.T
 	st.DiffCache[diffKey] = entry
 
 	wrap := true
-	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffSplit: true, DiffWrap: &wrap})}
+	a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{DiffSplit: true, DiffWrap: &wrap})}
 	h := &Host{
 		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
 			return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
 		},
 	}
 	h.setTabState(9, st)
-	ref := statewf.PanelTabRef{ID: 9, Kind: string(state.PanelGit)}
+	ref := statewf.PanelTabRef{ID: 9, Kind: string(statewf.PanelGit)}
 	palSig := ui.NewSignal(theme.Compute(true, theme.AccentBlue, 0.5))
 
 	ttWide := ui.NewTesterWith(func() {

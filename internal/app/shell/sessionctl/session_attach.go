@@ -12,6 +12,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 )
 
@@ -21,7 +22,7 @@ func (s *Controller) AddAttachmentsFromDialog() {
 }
 
 // AddAttachmentsFromDialogFor 弹系统文件选择框为指定窗格添加本地文件附件。
-func (s *Controller) AddAttachmentsFromDialogFor(cp *state.ChatPane) {
+func (s *Controller) AddAttachmentsFromDialogFor(cp *pane.ChatPane) {
 	a := s.App
 	if a.Host.OpenFileDialog == nil {
 		return
@@ -79,16 +80,16 @@ func (s *Controller) AttachFilePaths(paths []string) {
 }
 
 // AttachFilePathsFor 把拖拽或选中的本地路径加载为指定窗格待发附件，并在光标处同步插入内联芯片。
-func (s *Controller) AttachFilePathsFor(cp *state.ChatPane, paths []string) {
+func (s *Controller) AttachFilePathsFor(cp *pane.ChatPane, paths []string) {
 	s.attachFilePaths(cp, paths, true)
 }
 
-func (s *Controller) attachFilePaths(cp *state.ChatPane, paths []string, focus bool) {
+func (s *Controller) attachFilePaths(cp *pane.ChatPane, paths []string, focus bool) {
 	a := s.App
 	if cp == nil {
 		cp = a.ActivePane()
 	}
-	var added []state.PendingAttachment
+	var added []pane.PendingAttachment
 	var asyncImgFiles []struct{ id, path string }
 	for _, p := range s.limitAttachmentBatch(paths) {
 		if a.RT.HasDispatch() && deskmedia.ShouldAttachImageFileAsync(p) {
@@ -132,9 +133,9 @@ func (s *Controller) limitAttachmentBatch(paths []string) []string {
 	return paths[:kit.MaxAttachmentBatchCount]
 }
 
-func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state.DraftTarget, res deskmedia.AsyncImageResult) {
+func (s *Controller) finishAsyncImageAttachment(cp *pane.ChatPane, target state.DraftTarget, res deskmedia.AsyncImageResult) {
 	a := s.App
-	updateSlice := func(list []state.PendingAttachment) ([]state.PendingAttachment, bool) {
+	updateSlice := func(list []pane.PendingAttachment) ([]pane.PendingAttachment, bool) {
 		for i := range list {
 			if list[i].Id != res.AttachmentID || !list[i].Loading {
 				continue
@@ -152,7 +153,7 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state
 		return list, false
 	}
 	changed, notifyWindows := false, false
-	updatePane := func(editor *state.ChatPane) {
+	updatePane := func(editor *pane.ChatPane) {
 		if editor == nil || a.DraftTarget(editor.SessionID) != target {
 			return
 		}
@@ -197,7 +198,7 @@ func (s *Controller) TryPasteClipboardImage() bool {
 
 // TryPasteClipboardImageFor 尝试从系统剪贴板读取 Plume 图文消息、本地文件或图片并添加到指定窗格（在光标处落下内联芯片）。
 // 先检查 Plume 私有图文载荷，再检查文件列表，最后检查位图，避免图文混排丢字或 macOS 访达复制非图片文件时把文件图标 TIFF 误贴成图片。
-func (s *Controller) TryPasteClipboardImageFor(cp *state.ChatPane) bool {
+func (s *Controller) TryPasteClipboardImageFor(cp *pane.ChatPane) bool {
 	a := s.App
 	if cp == nil {
 		cp = a.ActivePane()
@@ -220,7 +221,7 @@ func (s *Controller) TryPasteClipboardImageFor(cp *state.ChatPane) bool {
 	}
 	if a.RT.HasDispatch() && len(raw) > deskmedia.AsyncImageThresholdBytes {
 		ph := deskmedia.PreparePendingImagePlaceholder(a, "", "")
-		chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, []state.PendingAttachment{ph}, "")
+		chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, []pane.PendingAttachment{ph}, "")
 		if cp != nil && (cp.IsChild() || cp.IsPopout()) {
 			deskwin.NotifyPopoutWindows(a)
 		}
@@ -235,14 +236,14 @@ func (s *Controller) TryPasteClipboardImageFor(cp *state.ChatPane) bool {
 		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		return true
 	}
-	chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, []state.PendingAttachment{att}, "")
+	chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, []pane.PendingAttachment{att}, "")
 	if cp != nil && (cp.IsChild() || cp.IsPopout()) {
 		deskwin.NotifyPopoutWindows(a)
 	}
 	return true
 }
 
-func (s *Controller) tryPasteClipboardMessageFor(cp *state.ChatPane) bool {
+func (s *Controller) tryPasteClipboardMessageFor(cp *pane.ChatPane) bool {
 	var c *ui.Context
 	if s.App != nil {
 		if cp != nil {

@@ -20,7 +20,9 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -191,7 +193,7 @@ func TestPopoutWindowOptionsUnifiedHeight(t *testing.T) {
 			a := &state.App{
 				CurrentID: "s-1",
 				RT:        &state.Runtime{},
-				Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+				Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 				Views:     map[string]*state.SessionView{"s-1": {Id: "s-1"}},
 				Host: state.HostBridgeState{
 					NewPopoutWindow: func(opts mygo.WindowOptions) state.PopoutWindow {
@@ -211,7 +213,7 @@ func TestPopoutWindowOptionsUnifiedHeight(t *testing.T) {
 					DetachPanelTab: func(tabID int, winID string) (statewf.PanelTabRef, bool) {
 						return statewf.PanelTabRef{
 							ID:    tabID,
-							Kind:  string(state.PanelFiles),
+							Kind:  string(statewf.PanelFiles),
 							Owner: statewf.PanelOwnerKey{WindowID: winID, SessionID: "s-1"},
 						}, true
 					},
@@ -256,13 +258,13 @@ func TestPopoutWindowChromeLayoutMatrix(t *testing.T) {
 
 			// 1. 独立会话窗口（默认 780 与最小 460）
 			var swBody ui.Element
-			sessPrefs := state.DefaultPreferences()
+			sessPrefs := prefs.DefaultPreferences()
 			sessPrefs.ReduceMotion = "on"
 			aSess := &state.App{
 				CurrentID: "s-pop",
 				RT:        &state.Runtime{},
-				Prefs:     state.NewPrefsStore(sessPrefs),
-				Views:     map[string]*state.SessionView{"s-pop": {Id: "s-pop", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}}},
+				Prefs:     prefs.NewStore(sessPrefs),
+				Views:     map[string]*state.SessionView{"s-pop": {Id: "s-pop", Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}}},
 			}
 			hSess := &Host{
 				WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},
@@ -320,13 +322,13 @@ func TestPopoutWindowChromeLayoutMatrix(t *testing.T) {
 			// 2. 独立面板窗口（普通长标题 & 内联多标签条，默认 720 与最小 360）
 			for _, inline := range []bool{false, true} {
 				var pwBody ui.Element
-				panPrefs := state.DefaultPreferences()
+				panPrefs := prefs.DefaultPreferences()
 				panPrefs.ReduceMotion = "on"
-				aPan := &state.App{CurrentID: "s-main", Prefs: state.NewPrefsStore(panPrefs)}
+				aPan := &state.App{CurrentID: "s-main", Prefs: prefs.NewStore(panPrefs)}
 				pw := &PanelPopoutWindow{
 					ID:       3,
 					WindowID: state.PanelWindowID(3),
-					TabRef:   statewf.PanelTabRef{ID: 3, Kind: string(state.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(3), SessionID: "s-main"}},
+					TabRef:   statewf.PanelTabRef{ID: 3, Kind: string(statewf.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(3), SessionID: "s-main"}},
 					Win:      &maxStatePopoutWin{},
 				}
 				hPan := &Host{
@@ -415,7 +417,7 @@ func TestPopoutWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
 				pw := &PanelPopoutWindow{
 					ID:       5,
 					WindowID: state.PanelWindowID(5),
-					TabRef:   statewf.PanelTabRef{ID: 5, Kind: string(state.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(5), SessionID: "s-max"}},
+					TabRef:   statewf.PanelTabRef{ID: 5, Kind: string(statewf.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(5), SessionID: "s-max"}},
 					Win:      fw,
 				}
 				sc := pw.EnsureScope(a)
@@ -434,7 +436,7 @@ func TestPopoutWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := &state.App{CurrentID: "s-max", Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+			a := &state.App{CurrentID: "s-max", Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 			fw := &maxStatePopoutWin{}
 			render, sc := tc.mount(a, fw)
 			tt := ui.NewTester(func() {
@@ -540,7 +542,7 @@ func TestDumpChrome2PopoutScreenshots(t *testing.T) {
 		aSess := &state.App{
 			CurrentID: "s-shot",
 			RT:        &state.Runtime{},
-			Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 			Views:     map[string]*state.SessionView{"s-shot": {Id: "s-shot"}},
 		}
 		hSess := &Host{
@@ -567,11 +569,11 @@ func TestDumpChrome2PopoutScreenshots(t *testing.T) {
 		ttSess.Close()
 
 		// 独立面板窗
-		aPan := &state.App{CurrentID: "s-shot", Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+		aPan := &state.App{CurrentID: "s-shot", Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 		pw := &PanelPopoutWindow{
 			ID:       4,
 			WindowID: state.PanelWindowID(4),
-			TabRef:   statewf.PanelTabRef{ID: 4, Kind: string(state.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(4), SessionID: "s-shot"}},
+			TabRef:   statewf.PanelTabRef{ID: 4, Kind: string(statewf.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(4), SessionID: "s-shot"}},
 			Win:      &maxStatePopoutWin{},
 		}
 		hPan := &Host{
@@ -702,11 +704,11 @@ func TestPopoutTitleStyleSpacingAndFullscreenSmooth(t *testing.T) {
 	macBar := popoutChromeProfiles[0].bar
 	title := "副窗口标题统一验证"
 
-	buildPair := func(reduced bool, bar ui.TitleBar) (sessTT, panTT *ui.Tester, sessPrefs, panPrefs state.Preferences) {
+	buildPair := func(reduced bool, bar ui.TitleBar) (sessTT, panTT *ui.Tester, sessPrefs, panPrefs prefs.Preferences) {
 		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		p.Reduced = reduced
-		sessPrefs = state.DefaultPreferences()
-		panPrefs = state.DefaultPreferences()
+		sessPrefs = prefs.DefaultPreferences()
+		panPrefs = prefs.DefaultPreferences()
 		if reduced {
 			sessPrefs.ReduceMotion = "on"
 			panPrefs.ReduceMotion = "on"
@@ -717,7 +719,7 @@ func TestPopoutTitleStyleSpacingAndFullscreenSmooth(t *testing.T) {
 		aSess := &state.App{
 			CurrentID: "s-style",
 			RT:        &state.Runtime{},
-			Prefs:     state.NewPrefsStore(sessPrefs),
+			Prefs:     prefs.NewStore(sessPrefs),
 			Views:     map[string]*state.SessionView{"s-style": {Id: "s-style"}},
 		}
 		hSess := &Host{
@@ -738,11 +740,11 @@ func TestPopoutTitleStyleSpacingAndFullscreenSmooth(t *testing.T) {
 		sessTT.Advance(time.Second)
 		sessTT.Frame()
 
-		aPan := &state.App{CurrentID: "s-style", Prefs: state.NewPrefsStore(panPrefs)}
+		aPan := &state.App{CurrentID: "s-style", Prefs: prefs.NewStore(panPrefs)}
 		pw := &PanelPopoutWindow{
 			ID:       8,
 			WindowID: state.PanelWindowID(8),
-			TabRef:   statewf.PanelTabRef{ID: 8, Kind: string(state.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(8), SessionID: "s-style"}},
+			TabRef:   statewf.PanelTabRef{ID: 8, Kind: string(statewf.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(8), SessionID: "s-style"}},
 			Win:      &maxStatePopoutWin{},
 		}
 		hPan := &Host{

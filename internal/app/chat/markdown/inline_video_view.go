@@ -12,8 +12,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
@@ -101,7 +102,7 @@ func (a *view) renderMarkdownInlineVideo(
 	}
 
 	// 先读取一次封面状态；已确认系统无法解码时立刻返回 false，让引擎直接退回普通文件链接。
-	initMeta := ui.Untrack(func() state.VideoThumbMeta {
+	initMeta := ui.Untrack(func() pane.VideoThumbMeta {
 		m, _ := a.host.VideoThumbState(resolved, inlineVideoThumbMaxSide)
 		return m
 	})
@@ -109,7 +110,7 @@ func (a *view) renderMarkdownInlineVideo(
 		return false
 	}
 
-	thumbMemo := ui.NewMemo(func() state.VideoThumbMeta {
+	thumbMemo := ui.NewMemo(func() pane.VideoThumbMeta {
 		_ = a.app.Composer.VideoThumbs.EnsureVersion().Get()
 		m, _ := a.host.VideoThumbState(resolved, inlineVideoThumbMaxSide)
 		return m
@@ -168,7 +169,7 @@ func (a *view) buildInlineVideoFallbackLink(rawURL, title, resolved string) {
 func (a *view) buildInlineVideoCanvas(
 	videoKey, paneID, resolved, title string,
 	mgr *InlineVideoManager,
-	thumbMemo *ui.Memo[state.VideoThumbMeta],
+	thumbMemo *ui.Memo[pane.VideoThumbMeta],
 	pal ui.Reader[theme.Palette],
 	readReduced func() bool,
 ) {
@@ -217,7 +218,7 @@ func (a *view) buildInlineVideoCanvas(
 			valid = origin.W > 4 && origin.H > 4
 		}
 		meta := ui.Untrack(thumbMemo.Get)
-		a.app.OpenVideoLightboxFor(paneID, state.VideoLightboxState{
+		a.app.OpenVideoLightboxFor(paneID, stateoverlay.VideoLightboxState{
 			Path:          resolved,
 			Title:         title,
 			StartPos:      mgr.ResumePosition(videoKey),
@@ -261,7 +262,7 @@ func (a *view) buildInlineVideoCanvas(
 func (a *view) buildInlineVideoPoster(
 	videoKey, paneID, resolved, title string,
 	mgr *InlineVideoManager,
-	thumbMemo *ui.Memo[state.VideoThumbMeta],
+	thumbMemo *ui.Memo[pane.VideoThumbMeta],
 	pal ui.Reader[theme.Palette],
 	openInPreview func(pos time.Duration),
 	openFullscreen func(),
@@ -348,7 +349,7 @@ func buildPosterPlayButton(key, title string, onClick func()) {
 	})
 }
 
-func buildPosterDurationBadges(key, videoKey string, mgr *InlineVideoManager, thumbMemo *ui.Memo[state.VideoThumbMeta]) {
+func buildPosterDurationBadges(key, videoKey string, mgr *InlineVideoManager, thumbMemo *ui.Memo[pane.VideoThumbMeta]) {
 	ui.Show(func() bool { return thumbMemo.Get().Duration > 0 }, func() {
 		ui.Box().Key(key+"-dur").Style(
 			s.Position(s.Absolute), s.Right(9), s.Bottom(9),

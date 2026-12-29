@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
@@ -70,7 +71,7 @@ func BuildTaskCard(spec CardSpec, host Host) {
 	)
 	isFallbackErr := func() bool {
 		sn := snapMemo.Get()
-		return (spec.IsError || sn.State == collabdata.TaskFailed) &&
+		return (spec.IsError || sn.State == delivery.TaskFailed) &&
 			strings.TrimSpace(sn.ID) == "" &&
 			!collabdata.IsNativeSubagentTool(spec.ToolName)
 	}
@@ -166,7 +167,7 @@ func buildTaskCardMainButton(
 				}).Style(s.FontSize(theme.FontCaption), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 					s.TextColor(func() s.Color {
 						cur := r.Get()
-						if snapMemo.Get().State == collabdata.TaskFailed {
+						if snapMemo.Get().State == delivery.TaskFailed {
 							return cur.Danger
 						}
 						return cur.Ink

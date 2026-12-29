@@ -10,7 +10,7 @@ import (
 
 	deskbridge "plume/internal/app/desktop/bridge"
 	introhost "plume/internal/app/desktop/onboarding/foxintro"
-	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/engines/backdrop/foxintro"
 )
@@ -30,7 +30,7 @@ func TestShellFoxIntroSyncCompletionAndZeroCacheWhenSkipped(t *testing.T) {
 		t.Fatalf("初始新目录不应已标记完成: fox=%v old=%v", h.app.Prefs.FoxIntroCompleted(), h.app.Prefs.OnboardingCompleted())
 	}
 	introhost.MarkCompletedSync(&h.app.App)
-	reloaded, err := state.LoadPreferences(h.app.DataDir)
+	reloaded, err := prefs.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatalf("重读偏好失败: %v", err)
 	}

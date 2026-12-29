@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -29,21 +30,21 @@ type panelBodyKey struct {
 	ReadOnly bool
 	TaskID   string
 	ChildID  string
-	State    collabdata.TaskState
+	State    delivery.TaskState
 }
 
 type panelHeaderSnap struct {
 	TaskID, ParentID, Agent, Title, Badge    string
 	MetaText, LiveAct, ColorName             string
 	Variant                                  mascot.Variant
-	State                                    collabdata.TaskState
+	State                                    delivery.TaskState
 	MascotSt                                 mascot.State
 	Waiting, Reconnecting, CanStop, Stopping bool
 }
 
 type detailRenderKey struct {
 	id                 string
-	state              collabdata.TaskState
+	state              delivery.TaskState
 	provider           string
 	promptLen          int
 	activityDigest     string
@@ -251,7 +252,7 @@ func (p *panelController) buildSingleAgentHeader() {
 	hdrKey, hdrHover := p.viewKey+"-hdr", ui.NewSignal(false)
 	runningMemo := ui.NewMemo(func() bool {
 		det, ok := p.stateMemo.Get().SelectedTask()
-		return ok && det.State == collabdata.TaskRunning
+		return ok && det.State == delivery.TaskRunning
 	})
 	tickSig := mountSecondTicker(runningMemo.Get)
 	snapMemo := ui.NewMemo(func() panelHeaderSnap {
@@ -323,7 +324,7 @@ func (p *panelController) buildHeaderSubline(snapMemo *ui.Memo[panelHeaderSnap])
 				s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 				s.TextColor(func() s.Color {
 					cur, sn := p.r.Get(), snapMemo.Get()
-					if sn.State == collabdata.TaskFailed {
+					if sn.State == delivery.TaskFailed {
 						return cur.Danger
 					}
 					if sn.Waiting {
@@ -365,7 +366,7 @@ func (p *panelController) computeHeaderSnap(snap collabdata.SubagentPanelSnapsho
 		badge = locales.SubagentsStateReconnecting()
 	}
 	liveAct := ""
-	if detail.State == collabdata.TaskRunning && !waiting && !reconnecting {
+	if detail.State == delivery.TaskRunning && !waiting && !reconnecting {
 		liveAct = cleanNativeActivityPreview(cmp.Or(strings.TrimSpace(liveMeta.CurrentActivity), strings.TrimSpace(detail.CurrentActivity)))
 	}
 	writing := detail.Writing || liveMeta.Writing

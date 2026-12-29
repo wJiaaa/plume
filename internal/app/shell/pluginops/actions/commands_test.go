@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -478,13 +479,13 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 		},
 	})
 
-	var launched []state.PanelTabKind
+	var launched []statewf.PanelTabKind
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
 		PluginUIMgr: func() *pluginui.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
-		LaunchPanelKind: func(kind state.PanelTabKind) {
+		LaunchPanelKind: func(kind statewf.PanelTabKind) {
 			launched = append(launched, kind)
 		},
 	})

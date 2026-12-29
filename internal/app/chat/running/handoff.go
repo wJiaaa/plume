@@ -9,9 +9,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/thinking"
 	"plume/internal/ui/tokens/motion"
@@ -223,7 +223,7 @@ func (h *HandoffState) Consume(turnKey int) (HandoffSnapshot, bool) {
 // BuildHandoffOverlay 在首段流式正文顶部原位渲染刚离场的运行指示行，并与正文共享同一帧循环完成
 // 「旧指示行 0–90ms 上浮淡尽 + 新正文 40–160ms 错峰显形 + 1100ms 阻尼弹簧上浮」的纯 GPU 过渡。
 func BuildHandoffOverlay(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	msgID int,
 	snap HandoffSnapshot,
 	hasVisibleReply func() bool,

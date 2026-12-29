@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -35,14 +36,14 @@ func TestMainChatPanelToggleKeepsBottomSteady(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	base := h.now().Add(-20 * time.Minute)
-	var msgs []*state.ChatMessage
+	var msgs []*statetranscript.ChatMessage
 	id := 1
 	for i := 1; i <= 10; i++ {
-		msgs = append(msgs, &state.ChatMessage{
+		msgs = append(msgs, &statetranscript.ChatMessage{
 			Id: id, Seq: id - 1, Mine: true, Text: fmt.Sprintf("第 %02d 轮提问", i), Done: true, CreatedAt: base.Add(time.Duration(id) * time.Second),
 		})
 		id++
-		msgs = append(msgs, &state.ChatMessage{
+		msgs = append(msgs, &statetranscript.ChatMessage{
 			Id: id, Seq: id - 1, Mine: false, Text: longWrapParagraph("主对话", i), Done: true, CreatedAt: base.Add(time.Duration(id) * time.Second),
 		})
 		id++

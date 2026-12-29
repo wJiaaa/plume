@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -72,7 +72,7 @@ func (a *view) buildProjectFoldersDialog() {
 						box, _ := form.TextField(form.TextFieldSpec{
 							InputKey:    "pedit-name-in",
 							Value:       nameSig,
-							Ref:         &a.app.Workspace.ProjectEditInput,
+							Ref:         &a.host.ViewState().projectEditInput,
 							Label:       func() string { return nameLabel },
 							Placeholder: func() string { return nameLabel },
 							Height:      30,
@@ -191,10 +191,10 @@ func (a *view) buildProjectFoldersDialog() {
 
 // buildProjectRemoveDialog 画移除项目确认框（仅从 Plume 列表移除，不删本地磁盘文件）。
 func (a *view) buildProjectRemoveDialog() {
-	ui.DynamicOn(func() *state.ProjectRemoveState {
+	ui.DynamicOn(func() *statenav.ProjectRemoveState {
 		_ = a.app.SidebarSignals().WatchProjects()
 		return a.app.Workspace.ProjectRemoveConfirm
-	}, func(st *state.ProjectRemoveState) {
+	}, func(st *statenav.ProjectRemoveState) {
 		if st == nil {
 			return
 		}
@@ -203,7 +203,7 @@ func (a *view) buildProjectRemoveDialog() {
 			a.app.Workspace.ProjectRemoveConfirm = nil
 			a.app.SidebarSignals().BumpProjects()
 		}
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey: "premove-backdrop", DialogKey: "premove-dialog",
 			Label: locales.ProjectRemoveDialogLabel, Width: 400, EstHeight: 176,
 			Title: func() string { return locales.ProjectRemoveDialogTitle(name) }, Detail: locales.ProjectRemoveDialogDetail,
@@ -225,10 +225,10 @@ func (a *view) buildProjectCreateDialog() {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
 
-	ui.DynamicOn(func() *state.ProjectCreateState {
+	ui.DynamicOn(func() *statenav.ProjectCreateState {
 		_ = a.app.SidebarSignals().WatchProjects()
 		return a.app.Workspace.ProjectCreate
-	}, func(st *state.ProjectCreateState) {
+	}, func(st *statenav.ProjectCreateState) {
 		if st == nil {
 			return
 		}
@@ -374,7 +374,7 @@ func (a *view) buildProjectCreateDialog() {
 	})
 }
 
-func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state.ProjectCreateState, index int, folder string, reducedFn func() bool) {
+func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *statenav.ProjectCreateState, index int, folder string, reducedFn func() bool) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	name := filepath.Base(folder)
 	rowHovered := ui.NewSignal(false)

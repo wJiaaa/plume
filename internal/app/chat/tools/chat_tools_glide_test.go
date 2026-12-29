@@ -13,6 +13,7 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
@@ -34,9 +35,9 @@ func assertCleanReactiveExt(t *testing.T, tt *ui.Tester) {
 func TestToolGroupAlreadyVisibleDoesNotFadeOnAppend(t *testing.T) {
 	a, v := &state.App{}, &state.SessionView{}
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
-	var members []state.ToolGroupMember
+	var members []statetranscript.ToolGroupMember
 	for i, name := range []string{"read", "read", "read", "read", "read", "read", "read", "read", "read", "grep", "ls", "ls", "ls", "bash"} {
-		members = append(members, state.ToolGroupMember{Call: &state.ToolCallEntry{Id: fmt.Sprint(i), Name: name, Done: true}})
+		members = append(members, statetranscript.ToolGroupMember{Call: &statetranscript.ToolCallEntry{Id: fmt.Sprint(i), Name: name, Done: true}})
 	}
 	membersSig := ui.NewSignalFunc(members, nil)
 	tt := ui.NewTester(func() {
@@ -57,7 +58,7 @@ func TestToolGroupAlreadyVisibleDoesNotFadeOnAppend(t *testing.T) {
 	if before == 0 || !tt.HasText("查看 9 个文件") {
 		t.Fatal("初始汇总未显示")
 	}
-	next := append(append([]state.ToolGroupMember(nil), members...), state.ToolGroupMember{Call: &state.ToolCallEntry{Id: "added", Name: "read"}})
+	next := append(append([]statetranscript.ToolGroupMember(nil), members...), statetranscript.ToolGroupMember{Call: &statetranscript.ToolCallEntry{Id: "added", Name: "read"}})
 	membersSig.Set(next)
 	tt.Frame()
 	for frame := 0; frame < 5; frame++ {

@@ -9,10 +9,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	scriptssettings "plume/internal/app/settings/dialog/scripts"
 	"plume/internal/app/settings/storage"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -30,7 +29,7 @@ const (
 )
 
 // settingsSectionOrder 返回设置页导航项的线性顺序索引，用于推导上下切换时的方向感知偏移。
-func settingsSectionOrder(sec state.SettingsSectionID) int {
+func settingsSectionOrder(sec statenav.SettingsSectionID) int {
 	idx := 0
 	for _, group := range SettingsNavGroups {
 		for _, item := range group.Items {
@@ -47,7 +46,7 @@ func settingsSectionOrder(sec state.SettingsSectionID) int {
 }
 
 // settingsSectionSwitchDir 比较前后两个设置页在左侧导航栏中的位置：下切返回 +1，上切返回 -1，同页返回 0。
-func settingsSectionSwitchDir(prev, next state.SettingsSectionID) int {
+func settingsSectionSwitchDir(prev, next statenav.SettingsSectionID) int {
 	if prev == next {
 		return 0
 	}
@@ -63,11 +62,11 @@ func settingsSectionSwitchDir(prev, next state.SettingsSectionID) int {
 }
 
 // settingsSectionSwitchDirFor 结合当前已加载的外部插件设置页顺序推导上下切换方向，消除多插件页同序号错判。
-func (a *view) settingsSectionSwitchDirFor(prev, next state.SettingsSectionID) int {
+func (a *view) settingsSectionSwitchDirFor(prev, next statenav.SettingsSectionID) int {
 	if prev == next {
 		return 0
 	}
-	orderOf := func(sec state.SettingsSectionID) int {
+	orderOf := func(sec statenav.SettingsSectionID) int {
 		if strings.HasPrefix(string(sec), externalSettingsSectionPrefix) {
 			pid := strings.TrimPrefix(string(sec), externalSettingsSectionPrefix)
 			for i, entry := range a.externalSettingsNavEntries("") {
@@ -92,7 +91,7 @@ func (a *view) settingsSectionSwitchDirFor(prev, next state.SettingsSectionID) i
 
 // isHTMLWebViewSettingsSection 判定目标设置页是否由外置隔离 HTML WebView（OpHole）承载。
 // 仅对真实 HTML 设置槽位抑制外层 LiveOpacity/LivePose 避免干扰 OpHole，原生与 TSX 设置页保留统一滑入转场。
-func (a *view) isHTMLWebViewSettingsSection(sec state.SettingsSectionID) bool {
+func (a *view) isHTMLWebViewSettingsSection(sec statenav.SettingsSectionID) bool {
 	pid, ok := strings.CutPrefix(string(sec), externalSettingsSectionPrefix)
 	if !ok || pid == "" {
 		return false
@@ -162,7 +161,7 @@ func useSettingsPrewarm(openReader, rawOpen func() bool, doneFlag *bool, onLateO
 }
 
 func (a *view) deactivateAllSettingsSections() {
-	a.app.Settings.SettingsGeneralActive = false
+	a.uiState().SettingsGeneralActive = false
 	a.host.closeAlwaysAllow()
 	a.deactivateDefaultModelsSettings()
 	a.deactivateCommandsSettings()
@@ -173,18 +172,23 @@ func (a *view) deactivateAllSettingsSections() {
 	a.deactivateScriptsSettings()
 	a.deactivateExtSettings()
 	a.deactivatePluginsSettings()
-	a.app.Settings.SetColorPickerKey("")
-	a.app.Settings.SetStorageDatePickerOpen(false)
+	if a.host != nil && a.host.Appearance != nil {
+		a.host.Appearance.CloseTransientOverlays()
+	}
+	if a.host != nil && a.host.Storage != nil {
+		a.host.Storage.CloseTransientOverlays()
+	}
 }
 
 func (a *view) activateGeneralSection(inBuild bool) {
-	if a.app.Settings.SettingsGeneralActive {
+	uiSt := a.uiState()
+	if uiSt.SettingsGeneralActive {
 		return
 	}
 	// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 或项目配置盘扫描。
-	a.app.Settings.SettingsGeneralActive = true
+	uiSt.SettingsGeneralActive = true
 	a.app.Settings.OpenAtLoginLoaded = false
-	a.app.Settings.ProjectLayers.Loaded = false
+	uiSt.ProjectLayers.Loaded = false
 	// 非构建期激活（切换分组或重新打开设置）时立即刷新并经 SetOpenAtLogin 对齐信号，
 	// 防止离开常规页后外部修改系统登录项导致 openAtLoginSig 滞留旧值。
 	if !inBuild && a.app.Host.SetOpenAtLogin != nil && a.host.IsOpenAtLogin != nil {
@@ -192,42 +196,55 @@ func (a *view) activateGeneralSection(inBuild bool) {
 	}
 }
 
-func (a *view) syncSectionLifecycle(open bool, sec state.SettingsSectionID, inBuild bool) {
-	if open && sec == state.SecGeneral {
+func (a *view) syncSectionLifecycle(open bool, sec statenav.SettingsSectionID, inBuild bool) {
+	if open && sec == statenav.SecGeneral {
 		a.activateGeneralSection(inBuild)
 	} else {
-		a.app.Settings.SettingsGeneralActive = false
+		a.uiState().SettingsGeneralActive = false
 		a.host.closeAlwaysAllow()
 	}
-	if !open || sec != state.SecDefaultModels {
+	if !open || sec != statenav.SecDefaultModels {
 		a.deactivateDefaultModelsSettings()
 	}
-	if !open || sec != state.SecCommands {
+	if !open || sec != statenav.SecCommands {
 		a.deactivateCommandsSettings()
 	}
-	if !open || sec != state.SecPersonalization {
+	if !open || sec != statenav.SecPersonalization {
 		a.deactivatePersonalizationSettings()
 	}
-	if !open || sec != state.SecMotion {
+	if !open || sec != statenav.SecMotion {
 		a.deactivateMotionSettings()
 	}
-	if !open || sec != state.SecReading {
+	if !open || sec != statenav.SecReading {
 		a.deactivateReadingSettings()
 	}
-	if !open || sec != state.SecStreaming {
+	if !open || sec != statenav.SecStreaming {
 		a.deactivateStreamingSettings()
 	}
-	if !open || sec != state.SecScripts {
+	if !open || sec != statenav.SecScripts {
 		a.deactivateScriptsSettings()
 	}
-	if !open || (sec != state.SecWebSearch && sec != state.SecMemory) {
+	if !open || (sec != statenav.SecWebSearch && sec != statenav.SecMemory) {
 		a.deactivateExtSettings()
 	}
 	if !open || !isPluginSettingsSection(sec) {
 		a.deactivatePluginsSettings()
 	}
-	if open && sec == state.SecStorage && !a.app.Settings.StorageLoaded && !a.app.Settings.StorageLoading {
-		storage.RefreshStorageInfo(a.app)
+	a.syncSectionOverlaysAndStorage(open, sec, inBuild)
+}
+
+func (a *view) syncSectionOverlaysAndStorage(open bool, sec statenav.SettingsSectionID, inBuild bool) {
+	if !inBuild && a.host != nil {
+		if (!open || sec != statenav.SecAppearance) && a.host.Appearance != nil {
+			a.host.Appearance.CloseTransientOverlays()
+		}
+		if (!open || sec != statenav.SecStorage) && a.host.Storage != nil {
+			a.host.Storage.CloseTransientOverlays()
+		}
+	}
+	storageSt := a.storageState()
+	if open && sec == statenav.SecStorage && !storageSt.StorageLoaded && !storageSt.StorageLoading {
+		storage.RefreshStorageInfo(a.app, a.host.storageHost())
 	}
 }
 
@@ -285,7 +302,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 		} else if nk.metrics.tight {
 			navWidth, padX = 168, theme.Space10
 		}
-		renderNavItem := func(id state.SettingsSectionID, label func() string, icon *ui.SVG) {
+		renderNavItem := func(id statenav.SettingsSectionID, label func() string, icon *ui.SVG) {
 			isSel := func() bool {
 				return a.app.Settings.WatchSection() == id
 			}
@@ -333,7 +350,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 					}
 					if a.app.Settings.SettingsSection != id {
 						a.switchSettingsSection(id)
-					} else if id == state.SecPlugins && a.pluginsState().InDetail() {
+					} else if id == statenav.SecPlugins && a.pluginsState().InDetail() {
 						a.closePluginDetail()
 					}
 				},
@@ -405,7 +422,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 								entry := rawEntry
 								pluginID := entry.PluginID
 								fallbackTitle := entry.Title
-								renderNavItem(state.SettingsSectionID(entry.SectionID), func() string {
+								renderNavItem(statenav.SettingsSectionID(entry.SectionID), func() string {
 									if cur, found := a.findExternalSettingsNavEntry(c.Locale(), pluginID); found && cur.Title != "" {
 										return cur.Title
 									}
@@ -436,29 +453,28 @@ func (a *view) hasSettingsChildOverlayMode(blockingOnly bool) bool {
 		return true
 	}
 	switch sec {
-	case state.SecGeneral:
+	case statenav.SecGeneral:
 		if a.host.alwaysAllowOpen() {
 			return true
 		}
-	case state.SecModels:
-		_ = a.app.Settings.SettingsModels.WatchOverlayRev()
-		if a.app.HasSettingsModelsOverlay() {
+	case statenav.SecModels:
+		if a.host.providersHost().WatchHasOverlay() {
 			return true
 		}
-	case state.SecCommands:
+	case statenav.SecCommands:
 		if a.commandsState().HasChildOverlay() {
 			return true
 		}
-	case state.SecPersonalization:
+	case statenav.SecPersonalization:
 		if a.personalizationState().HasChildOverlay() {
 			return true
 		}
-	case state.SecMotion:
+	case statenav.SecMotion:
 		if a.motionState().HasInternalOverlay() {
 			return true
 		}
-	case state.SecScripts:
-		if scriptssettings.WatchHasChildOverlay(&a.app.AgentRuntime.ScriptsSettings) {
+	case statenav.SecScripts:
+		if a.scriptsState().WatchHasChildOverlay() {
 			return true
 		}
 	default:
@@ -474,7 +490,7 @@ func (a *view) hasSettingsChildOverlayMode(blockingOnly bool) bool {
 	}
 	return win.WatchSessionDialog() ||
 		a.app.WatchProjectDialog() ||
-		a.app.Settings.WatchArchivedClearConfirm() ||
+		a.host.storageHost().WatchHasChildOverlay() ||
 		cf.WatchStorageConfirmOpen() ||
 		cf.WatchTerminalClose() != nil ||
 		cf.WatchTerminalRename() != nil ||
@@ -484,8 +500,7 @@ func (a *view) hasSettingsChildOverlayMode(blockingOnly bool) bool {
 		cf.WatchRevert() != nil ||
 		a.app.RetryConfirmationInWindow(cf.WatchRetry(), "") ||
 		win.Lightbox.WatchOpen() ||
-		a.app.Settings.WatchColorPickerKey() != "" ||
-		a.app.Settings.WatchStorageDatePickerOpen()
+		a.host.appearanceHost().WatchHasChildOverlay()
 }
 
 func archivedSessionsSignature(sessions []session.Summary, projects []project.Project, query, projectFilter string) uint64 {
@@ -519,9 +534,10 @@ func (a *view) archivedGroupKeyFor(sess session.Summary) string {
 }
 
 func (a *view) archivedSessionsCached(query, projectFilter string) (int, []session.Summary) {
+	st := a.storageState()
 	sig := archivedSessionsSignature(a.app.Sessions, a.app.Projects, query, projectFilter)
-	if a.app.Settings.ArchivedCacheValid && a.app.Settings.ArchivedCacheSig == sig && a.app.Settings.ArchivedCacheCount == len(a.app.Sessions) {
-		return a.app.Settings.ArchivedAllCount, a.app.Settings.ArchivedFiltered
+	if st.ArchivedCacheValid && st.ArchivedCacheSig == sig && st.ArchivedCacheCount == len(a.app.Sessions) {
+		return st.ArchivedAllCount, st.ArchivedFiltered
 	}
 	allArchived := make([]session.Summary, 0)
 	for _, sess := range a.app.Sessions {
@@ -540,11 +556,11 @@ func (a *view) archivedSessionsCached(query, projectFilter string) (int, []sessi
 		}
 		matched = append(matched, sess)
 	}
-	a.app.Settings.ArchivedCacheValid = true
-	a.app.Settings.ArchivedCacheSig = sig
-	a.app.Settings.ArchivedCacheCount = len(a.app.Sessions)
-	a.app.Settings.ArchivedAllCount, a.app.Settings.ArchivedFiltered = len(allArchived), matched
-	return a.app.Settings.ArchivedAllCount, a.app.Settings.ArchivedFiltered
+	st.ArchivedCacheValid = true
+	st.ArchivedCacheSig = sig
+	st.ArchivedCacheCount = len(a.app.Sessions)
+	st.ArchivedAllCount, st.ArchivedFiltered = len(allArchived), matched
+	return st.ArchivedAllCount, st.ArchivedFiltered
 }
 
 func (a *view) buildArchivedGroups(items []session.Summary) []archivedProjectGroup {

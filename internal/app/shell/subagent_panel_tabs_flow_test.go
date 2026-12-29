@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/subagent"
@@ -50,16 +52,16 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 	curSess := seedNamedSession(t, h, "今日AI新闻5000字介绍")
 	refreshHarnessSessions(t, h)
 	if h.app.Prefs.PanelSessions() == nil {
-		h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
+		h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{})
 	}
-	h.app.Prefs.SetPanelSession(curSess.ID, state.SavedPanelState{Width: 480})
+	h.app.Prefs.SetPanelSession(curSess.ID, prefs.SavedPanelState{Width: 480})
 	h.app.CommitActiveSession(curSess.ID)
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: curSess.ID})
 	h.app.ActivePane().SessionID = curSess.ID
 	now := time.Now()
 	attachTestSessionView(&h.app.App, curSess.ID, &state.SessionView{
 		Id: curSess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "开多个子智能体帮我检查下 最近的AI新闻", CreatedAt: now.Add(-1 * time.Minute), Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: "好，我按主题拆成 4 路子智能体并行去查，各自负责一个板块，查完会自动把结果汇总给我：", CreatedAt: now.Add(-10 * time.Second), Done: false},
 		},
@@ -87,7 +89,7 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 		}))
 		attachTestSessionView(&h.app.App, tk.ChildSessionID, &state.SessionView{
 			Id: tk.ChildSessionID,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Origin: "parent", Text: tk.Prompt, Done: true},
 				{Id: 2, Seq: 1, Mine: false, Text: "我来核查" + tk.Description + "，先并行搜索关键来源。", Done: false},
 			},

@@ -16,8 +16,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -77,7 +78,7 @@ func TestHomeFoxSendNoExtraModelCallsAndZeroLatencyDelta(t *testing.T) {
 	measureRun := func(foxEnabled bool) (calls int64, minDelay time.Duration) {
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/a")
-		h.app.Prefs.SetHomePixelFox(state.BoolPtr(foxEnabled))
+		h.app.Prefs.SetHomePixelFox(prefs.BoolPtr(foxEnabled))
 		h.settle()
 
 		var reqCount atomic.Int64
@@ -97,7 +98,7 @@ func TestHomeFoxSendNoExtraModelCallsAndZeroLatencyDelta(t *testing.T) {
 				}
 			}
 		}}
-		h.app.NewProviderModel = func(_ state.ComposerModel) agent.Model { return model }
+		h.app.NewProviderModel = func(_ pane.ComposerModel) agent.Model { return model }
 
 		pumpUntilReq := func(what string) time.Duration {
 			deadline := time.After(5 * time.Second)
@@ -153,7 +154,7 @@ func TestHomeFoxSendNoExtraModelCallsAndZeroLatencyDelta(t *testing.T) {
 			comp := h.app.ActivePane().EnsureComposer()
 			comp.Input = tc.text
 			if tc.attachImg {
-				comp.Attachments = []state.PendingAttachment{{
+				comp.Attachments = []pane.PendingAttachment{{
 					Id:        "img-1",
 					Name:      "demo.png",
 					IsImage:   true,
@@ -285,14 +286,15 @@ func TestHomePixelFoxSettingsSwitchPersistenceAndLegacyDefault(t *testing.T) {
 	}
 
 	toggleHomeFoxSwitch := func(h *harness) {
-		h.app.OpenSettings(state.SecAppearance)
+		h.app.OpenSettings(statenav.SecAppearance)
 		h.settle()
 		label := locales.In("zh-Hans").SettingsHomePixelFoxTitle()
 		b, ok := findSwitch(h, label)
 		if !ok {
 			t.Fatalf("外观设置页未找到开关 %q", label)
 		}
-		h.app.Settings.SettingsScroll.ScrollTo(0, h.app.Settings.SettingsScroll.Y()+b.Y-360)
+		scroll := h.app.settings.dialog.UIState().ScrollState()
+		scroll.ScrollTo(0, scroll.Y()+b.Y-360)
 		h.settle()
 		if b2, ok2 := findSwitch(h, label); ok2 {
 			b = b2
@@ -369,7 +371,7 @@ func TestHomeFoxFullWindow1240x760RetinaShots(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.app.Prefs.SetTheme(tc.theme)
-			h.app.Prefs.SetHomePixelFox(state.BoolPtr(true))
+			h.app.Prefs.SetHomePixelFox(prefs.BoolPtr(true))
 			h.replaceTester(func() *ui.Tester {
 				tt := ui.NewTesterWith(h.app.view, 1240, 760, ui.TesterOptions{
 					Dark: tc.dark,

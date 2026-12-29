@@ -8,6 +8,7 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 )
 
@@ -26,8 +27,8 @@ func TestSidebarDeleteDiscardsDirtyPopoutBeforeClosing(t *testing.T) {
 	OpenSessionWindow(a, h, sid)
 	sw := a.SessionWindows[sid]
 	sw.EnsurePane().Composer.Input = "副窗尚未提交的输入"
-	sw.Pane.Composer.Attachments = []state.PendingAttachment{{Id: "att-deleted", MediaPath: "deleted.png"}}
-	sw.Pane.Composer.Quotes = []state.DraftQuote{{Id: "q-deleted", Text: "待删引用"}}
+	sw.Pane.Composer.Attachments = []pane.PendingAttachment{{Id: "att-deleted", MediaPath: "deleted.png"}}
+	sw.Pane.Composer.Quotes = []pane.DraftQuote{{Id: "q-deleted", Text: "待删引用"}}
 	sw.InputDirty = true
 	a.Composer.Input = "主窗现有输入"
 	mainCompSig := a.Composer.ComposerSignals()
@@ -78,8 +79,8 @@ func TestSessionPopoutCloseAndArchiveKeepDirtyDraft(t *testing.T) {
 			OpenSessionWindow(a, h, sid)
 			sw := a.SessionWindows[sid]
 			sw.Pane.Composer.Input = "保留未发送输入"
-			sw.Pane.Composer.Attachments = []state.PendingAttachment{{Id: "att-keep", MediaPath: "keep.png"}}
-			sw.Pane.Composer.Quotes = []state.DraftQuote{{Id: "q-keep", Text: "保留引用"}}
+			sw.Pane.Composer.Attachments = []pane.PendingAttachment{{Id: "att-keep", MediaPath: "keep.png"}}
+			sw.Pane.Composer.Quotes = []pane.DraftQuote{{Id: "q-keep", Text: "保留引用"}}
 			sw.InputDirty = true
 			switch action {
 			case "close":

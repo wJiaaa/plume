@@ -39,11 +39,11 @@ func (a *view) openGitPanelFor(cwd string) {
 		}
 	} else if ids := a.host.sortedTabIDs(); len(ids) > 0 {
 		existing := a.host.tabs[ids[0]]
-		ref = statewf.PanelTabRef{ID: ids[0], Kind: string(state.PanelGit), Owner: existing.Owner}
+		ref = statewf.PanelTabRef{ID: ids[0], Kind: string(statewf.PanelGit), Owner: existing.Owner}
 	} else {
 		ref = statewf.PanelTabRef{
 			ID:    a.host.allocLocalTabID(),
-			Kind:  string(state.PanelGit),
+			Kind:  string(statewf.PanelGit),
 			Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.app.PanelSessionID()},
 		}
 	}

@@ -16,6 +16,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/tokens/theme"
@@ -49,7 +51,7 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 		}
 	}
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		RT:    state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { uiQueue <- fn }}),
 	}
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
@@ -82,8 +84,8 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 	// 1. Available 态：显示胶囊与非零预留宽；Hover 绝不自动弹浮层；点击才弹出精简浮层并展示增量节省；
 	// 点击「查看更新日志」进入主弹窗并关闭轻浮层。
 	fakeRel := &fakeRelease{version: "0.4.0", startedCh: make(chan struct{}, 2), finishCh: make(chan struct{}, 2)}
-	a.HostRuntime.Upd = state.UpdateState{
-		Status:       state.UpdateAvailable,
+	a.HostRuntime.Upd = stateupd.UpdateState{
+		Status:       stateupd.UpdateAvailable,
 		Version:      "0.4.0",
 		Release:      fakeRel,
 		IsDelta:      true,
@@ -172,7 +174,7 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 		}
 		return r
 	}
-	a.HostRuntime.Upd.Status = state.UpdateDownloading
+	a.HostRuntime.Upd.Status = stateupd.UpdateDownloading
 	a.HostRuntime.Upd.Downloaded = 2 * 1024 * 1024
 	a.HostRuntime.Upd.Total = 4 * 1024 * 1024
 	a.HostRuntime.Upd.SpeedBytesPerSec = 1_258_291
@@ -244,14 +246,14 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 	if IsHeaderUpdatePopoverOpen(a) {
 		t.Fatalf("Downloading 态点击「关闭」后应收起浮层")
 	}
-	if a.HostRuntime.Upd.Status != state.UpdateDownloading || a.HostRuntime.Upd.Downloaded != savedDownloaded {
+	if a.HostRuntime.Upd.Status != stateupd.UpdateDownloading || a.HostRuntime.Upd.Downloaded != savedDownloaded {
 		t.Fatalf("Downloading 态点击「关闭」不得中断下载：status=%v downloaded=%d", a.HostRuntime.Upd.Status, a.HostRuntime.Upd.Downloaded)
 	}
 	a.HostRuntime.Upd.HeaderPopoverOpen = true
 	a.BumpUpd()
 	tester.Frame()
 
-	a.HostRuntime.Upd.Status = state.UpdatePaused
+	a.HostRuntime.Upd.Status = stateupd.UpdatePaused
 	a.HostRuntime.Upd.Downloaded = 2 * 1024 * 1024
 	a.HostRuntime.Upd.Total = 4 * 1024 * 1024
 	a.BumpUpd()
@@ -272,19 +274,19 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 	if IsHeaderUpdatePopoverOpen(a) {
 		t.Fatalf("Paused 态点击「关闭」后应收起浮层")
 	}
-	if a.HostRuntime.Upd.Status != state.UpdatePaused || a.HostRuntime.Upd.Downloaded != 2*1024*1024 {
+	if a.HostRuntime.Upd.Status != stateupd.UpdatePaused || a.HostRuntime.Upd.Downloaded != 2*1024*1024 {
 		t.Fatalf("Paused 态点击「关闭」不得中断已暂停的下载：status=%v downloaded=%d", a.HostRuntime.Upd.Status, a.HostRuntime.Upd.Downloaded)
 	}
 	a.HostRuntime.Upd.HeaderPopoverOpen = true
 	a.BumpUpd()
 	tester.Frame()
 
-	a.HostRuntime.Upd.Status = state.UpdateReady
+	a.HostRuntime.Upd.Status = stateupd.UpdateReady
 	a.BumpUpd()
 	tester.Frame()
 	assertNaturalPill("Ready", "重启后更新", 68, 120)
 
-	a.HostRuntime.Upd.Status = state.UpdateError
+	a.HostRuntime.Upd.Status = stateupd.UpdateError
 	a.HostRuntime.Upd.ErrText = "网络超时"
 	a.BumpUpd()
 	tester.Frame()
@@ -415,7 +417,7 @@ func TestHeaderUpdatePillHoverMicroInteractionAndErrorRetryFlow(t *testing.T) {
 		}
 	}
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		RT: state.NewRuntime(state.RuntimeOptions{
 			Dispatch: func(fn func()) {
 				uiQueue <- fn
@@ -443,8 +445,8 @@ func TestHeaderUpdatePillHoverMicroInteractionAndErrorRetryFlow(t *testing.T) {
 	tester.Frame()
 
 	// 1. 后台静默检查失败（无已知新版本与 Release）时，顶栏胶囊必须保持 0px 彻底隐藏，绝不打扰。
-	a.HostRuntime.Upd = state.UpdateState{
-		Status:  state.UpdateError,
+	a.HostRuntime.Upd = stateupd.UpdateState{
+		Status:  stateupd.UpdateError,
 		ErrText: "dial tcp timeout",
 	}
 	a.BumpUpd()
@@ -457,8 +459,8 @@ func TestHeaderUpdatePillHoverMicroInteractionAndErrorRetryFlow(t *testing.T) {
 	}
 
 	// 2. Available 态：检验鼠标 Hover 进入与移出时的微交互零位移、零闪烁且背景色真实变化并还原。
-	a.HostRuntime.Upd = state.UpdateState{
-		Status:       state.UpdateAvailable,
+	a.HostRuntime.Upd = stateupd.UpdateState{
+		Status:       stateupd.UpdateAvailable,
 		Version:      "0.4.2",
 		Release:      fakeRel,
 		IsDelta:      true,
@@ -512,7 +514,7 @@ func TestHeaderUpdatePillHoverMicroInteractionAndErrorRetryFlow(t *testing.T) {
 	}
 
 	// 3. 已发现新版本后下载失败进入 UpdateError：顶栏胶囊与轻浮层保持可见、展示错误原因，且点击「重试」立刻拉起重新下载。
-	a.HostRuntime.Upd.Status = state.UpdateError
+	a.HostRuntime.Upd.Status = stateupd.UpdateError
 	a.HostRuntime.Upd.ErrText = "unexpected EOF while downloading patch"
 	a.HostRuntime.Upd.HeaderPopoverOpen = true
 	a.BumpUpd()
@@ -528,7 +530,7 @@ func TestHeaderUpdatePillHoverMicroInteractionAndErrorRetryFlow(t *testing.T) {
 		t.Fatalf("点击轻浮层重试按钮失败：%v", err)
 	}
 	tester.Frame()
-	if a.HostRuntime.Upd.Status != state.UpdateDownloading {
+	if a.HostRuntime.Upd.Status != stateupd.UpdateDownloading {
 		t.Fatalf("点击重试后应立即切回 UpdateDownloading，got=%v", a.HostRuntime.Upd.Status)
 	}
 	// 等待假下载协程启动后在主线程消费 UI 队列并取消，确保 -race 零竞态且 goroutine 干净退出。

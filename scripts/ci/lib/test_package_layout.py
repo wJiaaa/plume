@@ -54,16 +54,42 @@ class TestPackageLayoutGate(unittest.TestCase):
         self.assertNotIn("internal/plugin/builtin/ops", cpl.EXACT_RELAXED_FANOUT_DIRS)
         self.assertNotIn("internal/plugin/builtin", cpl.EXACT_RELAXED_FANOUT_DIRS)
         self.assertIn("internal/app/state/extensions/views", cpl.RETIRED_FORBIDDEN_DIRS)
+        self.assertIn("internal/app/state/diagnostics", cpl.RETIRED_FORBIDDEN_DIRS)
+        self.assertIn("internal/app/state/common", cpl.RETIRED_FORBIDDEN_DIRS)
+        self.assertIn("internal/app/state/shared", cpl.RETIRED_FORBIDDEN_DIRS)
+        self.assertIn("internal/app/state/misc", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertIn("internal/app/shell/builtin", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertIn("internal/app/pluginviews", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertIn("internal/plugin/builtin", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertIn("internal/plugin/builtin/ops", cpl.RETIRED_FORBIDDEN_DIRS)
+        self.assertIn("internal/app/state/interaction", cpl.FORBIDDEN_FLAT_GO_DIRS)
         self.assertEqual(cpl.MAX_PKG_PROD_FILES, 20)
+        self.assertFalse(
+            hasattr(cpl, "EXACT_RELAXED_PKG_FILES"),
+            "EXACT_RELAXED_PKG_FILES 特批表必须彻底物理删除，全仓统一执行 MAX_PKG_PROD_FILES = 20",
+        )
         self.assertEqual(
-            cpl.EXACT_RELAXED_PKG_FILES,
-            {
-                "internal/app/state": 30,
-            },
+            cpl.ALLOWED_STATE_ROOT_FILES,
+            frozenset({
+                "app.go",
+                "agent_runtime.go",
+                "agent_runtime_hubs.go",
+                "agent_runtime_ui.go",
+                "window_host.go",
+                "notifications.go",
+                "scopes.go",
+                "window_overlays.go",
+                "panes.go",
+                "split_stage.go",
+                "session.go",
+                "session_collections.go",
+                "session_drafts.go",
+                "session_models.go",
+                "workspace.go",
+                "navigation.go",
+                "settings_reactive.go",
+                "nativeui_host.go",
+            }),
         )
 
     def test_valid_seven_app_domains_pass(self):
@@ -94,6 +120,10 @@ class TestPackageLayoutGate(unittest.TestCase):
     def test_rejects_retired_dirs_and_files(self):
         for rel_dir, sample_go in (
             ("internal/app/state/extensions/views", "internal/app/state/extensions/views/ops/ssh/legacy.go"),
+            ("internal/app/state/diagnostics", "internal/app/state/diagnostics/legacy.go"),
+            ("internal/app/state/common", "internal/app/state/common/bucket.go"),
+            ("internal/app/state/shared", "internal/app/state/shared/bucket.go"),
+            ("internal/app/state/misc", "internal/app/state/misc/bucket.go"),
             ("internal/app/pluginviews", "internal/app/pluginviews/ops/image/view.go"),
             ("internal/plugin/builtin", "internal/plugin/builtin/documents/legacy.go"),
             ("internal/plugin/builtin/ops", "internal/plugin/builtin/ops/image/server.go"),
@@ -140,26 +170,25 @@ class TestPackageLayoutGate(unittest.TestCase):
                     self.assertTrue(errors, f"期望拒绝已退役旧文件回添: {rel_path}")
                     self.assertIn(rel_path, "\n".join(errors))
 
-    def test_exact_relaxed_pkg_files_and_default_20_cap(self):
-        """特批 1 包（internal/app/state）放宽至 30 且不递归，越界与其余任意包超 20 仍严格拦截。"""
-        with tempfile.TemporaryDirectory(prefix="plume-layout-relaxed-ok-") as root:
+    def test_uniform_20_pkg_files_cap_without_exceptions(self):
+        """全仓统一执行 MAX_PKG_PROD_FILES = 20（零特批包），internal/app/state 及任意包超 20 均严格拦截。"""
+        with tempfile.TemporaryDirectory(prefix="plume-layout-cap-ok-") as root:
             _build_minimal_valid_repo(root)
-            for idx in range(30):
-                _write_file(root, f"internal/app/state/f{idx}.go", "package state\n")
+            for name in sorted(cpl.ALLOWED_STATE_ROOT_FILES):
+                _write_file(root, f"internal/app/state/{name}", "package state\n")
             for idx in range(20):
                 _write_file(root, f"internal/app/chat/demo/f{idx}.go", "package demo\n")
             errors, stats = cpl.check_layout(root)
-            self.assertEqual(errors, [], f"期望特批 1 包 30 文件与普通包 20 文件通过，但报错: {errors}")
-            self.assertEqual(stats["max_default_pkg_files"], 20)
-            self.assertEqual(stats["max_pkg_files"], 30)
+            self.assertEqual(errors, [], f"期望 18 文件 state 根包与 20 文件普通包通过，但报错: {errors}")
+            self.assertEqual(stats["max_pkg_files"], 20)
 
         cases = (
-            ("internal/app/state", "state", 31, "30"),
-            ("internal/app/sidebar/demo", "demo", 21, "20"),
-            ("internal/app/state/sub", "sub", 21, "20"),
-            ("internal/app/chat/demo", "demo", 21, "20"),
+            ("internal/app/state", "state", 21),
+            ("internal/app/sidebar/demo", "demo", 21),
+            ("internal/app/state/sub", "sub", 21),
+            ("internal/app/chat/demo", "demo", 21),
         )
-        for rel_dir, pkg_name, count, limit_str in cases:
+        for rel_dir, pkg_name, count in cases:
             with self.subTest(rel_dir=rel_dir, count=count):
                 with tempfile.TemporaryDirectory(prefix="plume-layout-cap-fail-") as root:
                     _build_minimal_valid_repo(root)
@@ -169,7 +198,57 @@ class TestPackageLayoutGate(unittest.TestCase):
                     self.assertTrue(errors, f"期望 {rel_dir} 含 {count} 个生产文件时报错")
                     joined = "\n".join(errors)
                     self.assertIn(rel_dir, joined)
-                    self.assertIn(f"硬上限 {limit_str}", joined)
+                    self.assertIn("硬上限 20", joined)
+
+    def test_state_root_closed_file_allowlist(self):
+        """ALLOWED_STATE_ROOT_FILES 放行全集/删减子集/测试文件/生成文件，严格阻断未登记新生产文件。"""
+        with tempfile.TemporaryDirectory(prefix="plume-layout-state-subset-") as root:
+            _build_minimal_valid_repo(root)
+            # 删除已有文件自由通过（仅留子集）
+            for name in ("app.go", "scopes.go", "session.go"):
+                _write_file(root, f"internal/app/state/{name}", "package state\n")
+            _write_file(root, "internal/app/state/custom_extra_test.go", "package state\n")
+            _write_file(
+                root,
+                "internal/app/state/zz_generated.go",
+                "// Code generated by testgen. DO NOT EDIT.\n\npackage state\n",
+            )
+            errors, _ = cpl.check_layout(root)
+            self.assertEqual(errors, [], f"期望删减子集、测试文件与生成文件自由通过，但报错: {errors}")
+
+        with tempfile.TemporaryDirectory(prefix="plume-layout-state-extra-") as root:
+            _build_minimal_valid_repo(root)
+            _write_file(root, "internal/app/state/app.go", "package state\n")
+            _write_file(root, "internal/app/state/unregistered_state.go", "package state\n")
+            errors, _ = cpl.check_layout(root)
+            self.assertTrue(errors, "期望拦截 internal/app/state 下未登记的新生产 .go 文件")
+            joined = "\n".join(errors)
+            self.assertIn("ALLOWED_STATE_ROOT_FILES", joined)
+            self.assertIn("unregistered_state.go", joined)
+            self.assertIn("状态落位决策树", joined)
+
+    def test_interaction_container_forbids_flat_go_files(self):
+        """internal/app/state/interaction 仅作纯容器目录，允许子包 .go，禁止直接平铺任何 .go 文件。"""
+        with tempfile.TemporaryDirectory(prefix="plume-layout-interaction-ok-") as root:
+            _build_minimal_valid_repo(root)
+            _write_file(root, "internal/app/state/interaction/overlay/cmdk.go", "package overlay\n")
+            _write_file(root, "internal/app/state/interaction/diagnostics/jobs.go", "package diagnostics\n")
+            errors, _ = cpl.check_layout(root)
+            self.assertEqual(errors, [], f"期望 interaction 子包文件通过，但报错: {errors}")
+
+        for flat_file in (
+            "internal/app/state/interaction/flat.go",
+            "internal/app/state/interaction/flat_test.go",
+        ):
+            with self.subTest(flat_file=flat_file):
+                with tempfile.TemporaryDirectory(prefix="plume-layout-interaction-flat-") as root:
+                    _build_minimal_valid_repo(root)
+                    _write_file(root, flat_file, "package interaction\n")
+                    errors, _ = cpl.check_layout(root)
+                    self.assertTrue(errors, f"期望拦截 {flat_file} 平铺在纯容器目录")
+                    joined = "\n".join(errors)
+                    self.assertIn("internal/app/state/interaction/", joined)
+                    self.assertIn("禁止平铺 .go 文件", joined)
 
 
 def run_cli() -> int:

@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
@@ -337,7 +336,7 @@ func (c *Controller) buildPanelTabChip(
 			})
 		})
 		attachMiddleClose(sel)
-		if ref.Kind == string(state.PanelTerminal) && tabCtxMenu != nil {
+		if ref.Kind == string(statewf.PanelTerminal) && tabCtxMenu != nil {
 			overlay.BindRightClick(sel, func(pt ui.Point) {
 				tabCtxMenu.Open(pt, ui.Untrack(labelFn), tabID)
 			})

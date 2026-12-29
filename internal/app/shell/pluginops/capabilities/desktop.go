@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -49,8 +50,8 @@ type DesktopDeps struct {
 	CompactSession       func(sessionID, instructions string)
 	ReloadSessions       func()
 	OpenPlanPanel        func(sessionID, reqID, title, filePath, markdown string)
-	FormatModels         func([]state.ComposerModel) []map[string]any
-	ListImageModels      func() []state.ComposerModel
+	FormatModels         func([]pane.ComposerModel) []map[string]any
+	ListImageModels      func() []pane.ComposerModel
 	GetDefaultImageModel func() string
 	ResolveTurnModel     func(want string) (agent.Model, string)
 	RunTextCompletion    func(

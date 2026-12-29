@@ -4,7 +4,7 @@ package sidechat
 import (
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 )
 
 // PluginID 是侧边聊天原生协作模块的稳定标识。
@@ -15,7 +15,7 @@ type Host struct {
 	// KeyPrefix 为同屏多实例提供稳定组件键前缀，留空时默认 "sidechat-settings"。
 	KeyPrefix string
 	// Models 返回当前可用于侧边聊天的模型候选项（透传给 shared modelpicker）。
-	Models func() []modelpicker.Option
+	Models func() []kit.ModelPickerOption
 	// DefaultModel 读取宿主 Prefs 中持久化的侧聊默认模型 ID（空串表示跟随主会话）。
 	DefaultModel func() string
 	// SetDefaultModel 将侧聊默认模型 ID 写入宿主 Prefs 并落盘（空串表示跟随主会话）。

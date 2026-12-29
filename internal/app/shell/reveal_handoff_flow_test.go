@@ -3,12 +3,13 @@ package shell
 
 import (
 	"context"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 )
@@ -80,7 +81,7 @@ func runMountedReplyRevealHandoffE2E(t *testing.T, steered bool) {
 		chunk1:       chunk1,
 		chunkRest:    chunkRest,
 	}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return bm }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return bm }
 
 	h.sendByEnter("12 月 13 号呢")
 	h.applyUntil("首片文本到达并挂载前台流式回复", func() bool {
@@ -192,7 +193,7 @@ func drainUpdates(ch chan func()) {
 	}
 }
 
-func hasUserMessageText(msgs []*state.ChatMessage, text string) bool {
+func hasUserMessageText(msgs []*statetranscript.ChatMessage, text string) bool {
 	for _, m := range msgs {
 		if m != nil && m.Mine && m.Text == text {
 			return true

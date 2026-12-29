@@ -13,7 +13,8 @@ import (
 
 	chatcomposer "plume/internal/app/chat/composer"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -52,7 +53,7 @@ func TestComposerBusyDeliverySteerVsFollowUpAndCmdEnter(t *testing.T) {
 		release: make(chan struct{}),
 	}
 	t.Cleanup(func() { close(bm.release) })
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return bm
 	}
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
@@ -113,8 +114,8 @@ func TestComposerBuiltinPopupPreservesTrailingArgs(t *testing.T) {
 	h := newHarness(t)
 	h.app.Composer.Input = "/commands 多余的话"
 	h.app.Composer.Ac.Open = true
-	h.app.Composer.Ac.Trigger = state.ComposerTrigger{Kind: state.TriggerSlash, StartRune: 0, EndRune: len([]rune("/commands")), Query: "commands"}
-	chatcomposer.ApplyAutocompleteFromClick(&h.app.App, &h.app.chat.composer, state.AcItem{Id: "cmd-commands", Kind: state.AcKindManage, Title: "/commands"})
+	h.app.Composer.Ac.Trigger = pane.ComposerTrigger{Kind: pane.TriggerSlash, StartRune: 0, EndRune: len([]rune("/commands")), Query: "commands"}
+	chatcomposer.ApplyAutocompleteFromClick(&h.app.App, &h.app.chat.composer, pane.AcItem{Id: "cmd-commands", Kind: pane.AcKindManage, Title: "/commands"})
 	if h.app.Settings.SettingsOpen || h.app.Composer.Input != "/commands 多余的话" {
 		t.Fatalf("点击 /commands 应仅填词而不打开设置并保留输入：open=%v input=%q", h.app.Settings.SettingsOpen, h.app.Composer.Input)
 	}
@@ -233,7 +234,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	}
 	h.tester.Key(0, ui.KeyEnter)
 	h.tester.Frame()
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands {
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands {
 		t.Fatalf("补全为 /commands 后再按 Enter 应打开命令设置：open=%v sec=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
 	h.app.CloseSettings()

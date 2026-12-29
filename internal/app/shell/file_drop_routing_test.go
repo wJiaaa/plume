@@ -14,7 +14,8 @@ import (
 
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -92,7 +93,7 @@ func TestElementLevelFileDropRouting(t *testing.T) {
 	}
 
 	// 3. 设置模态弹窗打开时：元素级拖放被阻断，不落入聊天输入框。
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.settle()
 	_ = h.tester.DropFiles(lPt, rootFile)
 	h.settle()
@@ -118,7 +119,7 @@ func TestElementLevelFileDropRouting(t *testing.T) {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 		tab, ok := h.activePanelTab()
-		return h.app.panelCtrl.IsPanelOpen() && ok && tab.Kind == string(state.PanelFiles) && h.panelRect().W > 80
+		return h.app.panelCtrl.IsPanelOpen() && ok && tab.Kind == string(statewf.PanelFiles) && h.panelRect().W > 80
 	})
 	pr := h.panelRect()
 	filesBodyPt := ui.Point{X: pr.X + pr.W/2, Y: pr.Y + pr.H/2}
@@ -150,7 +151,7 @@ func TestElementLevelFileDropRouting(t *testing.T) {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 		tab, ok := h.activePanelTab()
-		return h.app.panelCtrl.IsPanelOpen() && ok && tab.Kind == string(state.PanelTerminal) && spawned != nil
+		return h.app.panelCtrl.IsPanelOpen() && ok && tab.Kind == string(statewf.PanelTerminal) && spawned != nil
 	})
 	pr = h.panelRect()
 	termBodyPt := ui.Point{X: pr.X + pr.W/2, Y: pr.Y + pr.H/2}

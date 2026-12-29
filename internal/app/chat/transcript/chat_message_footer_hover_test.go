@@ -15,6 +15,7 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
@@ -46,9 +47,9 @@ func TestReplyActionsHoverLastRound(t *testing.T) {
 
 		view := &state.SessionView{
 			Id: "sess-hover",
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "帮我建一个说明文件", Done: true},
-				{Id: 2, Seq: 1, Done: true, ToolCalls: []*state.ToolCallEntry{{
+				{Id: 2, Seq: 1, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{
 					Id: "tc-1", Name: "write", Input: writeIn, Result: "ok", Done: true,
 					DiffPath: outFile, DiffNew: afterSrc, DiffAdded: 1, Changes: changeRef,
 				}}},
@@ -235,7 +236,7 @@ func TestReplyFooterInlineMetaAndCleanCopyTooltip(t *testing.T) {
 	tt := ui.NewTester(func() {
 		if len(view.Messages) == 0 {
 			base := ui.Current().Now().Add(-7 * 24 * time.Hour)
-			view.Messages = []*state.ChatMessage{
+			view.Messages = []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "请总结这批日志", Done: true, CreatedAt: base.Add(-10 * time.Second)},
 				{
 					Id: 2, Seq: 1, Done: true,

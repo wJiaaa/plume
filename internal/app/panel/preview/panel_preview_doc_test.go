@@ -86,7 +86,7 @@ func TestOpenMemoryDocumentPreviewAndRenderDocGrid(t *testing.T) {
 	}
 
 	// 无头渲染整个预览面板，验证 docgrid 渲染出工作表名、单元格内容与只读内存文档标识。
-	ref := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
+	ref := statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
@@ -279,7 +279,7 @@ func TestSameMemoryDocIDAcrossSessionsAndDisposeTabDocState(t *testing.T) {
 		t.Fatal("Dispose(idA) 不应误删 tabB 的文档预览状态")
 	}
 
-	refB := statewf.PanelTabRef{ID: idB, Kind: string(state.PanelPreview), Owner: stB.Owner}
+	refB := statewf.PanelTabRef{ID: idB, Kind: string(statewf.PanelPreview), Owner: stB.Owner}
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
@@ -394,7 +394,7 @@ func TestPreviewEditorRevealScrollAndPDFBitmapKey(t *testing.T) {
 		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
 	}
 	h.setTabState(11, st)
-	ref := statewf.PanelTabRef{ID: 11, Kind: string(state.PanelPreview)}
+	ref := statewf.PanelTabRef{ID: 11, Kind: string(statewf.PanelPreview)}
 
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
 	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
@@ -543,7 +543,7 @@ func TestPreviewCodeContextMenuAndStyle(t *testing.T) {
 			a := &state.App{}
 			h := &Host{PlumeEditorTheme: buildTheme}
 			h.setTabState(19, st)
-			ref := statewf.PanelTabRef{ID: 19, Kind: string(state.PanelPreview)}
+			ref := statewf.PanelTabRef{ID: 19, Kind: string(statewf.PanelPreview)}
 
 			pal := theme.Compute(dark, theme.AccentBlue, 0.5)
 			tt := ui.NewTester(func() {
@@ -644,7 +644,7 @@ func TestPreviewDualPaneSharedBufferIndependentScrollSelectionWrapAndJump(t *tes
 		},
 	}
 	h.setTabState(25, st)
-	ref := statewf.PanelTabRef{ID: 25, Kind: string(state.PanelPreview)}
+	ref := statewf.PanelTabRef{ID: 25, Kind: string(statewf.PanelPreview)}
 	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
 
 	ttA := ui.NewTesterWith(func() {
@@ -773,7 +773,7 @@ func TestPreviewScrollReturnToTopPersistsZeroAcrossRemountAndSnapshot(t *testing
 	}
 	h.setTabState(26, st)
 	leaf := NewLeaf(a, h)
-	ref := statewf.PanelTabRef{ID: 26, Kind: string(state.PanelPreview)}
+	ref := statewf.PanelTabRef{ID: 26, Kind: string(statewf.PanelPreview)}
 	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
 	mountedSig := ui.NewSignal(true)
 

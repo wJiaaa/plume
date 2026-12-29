@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
@@ -56,7 +57,7 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 		RT:      rt,
 		DataDir: dir,
 		Views:   map[string]*state.SessionView{},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "anthropic/claude-sonnet-4", ProviderID: "anthropic", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"},
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		},
@@ -91,7 +92,7 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 			text, _ string,
 			_ []llm.Content,
 			_ bool,
-			_ state.ComposerModel,
+			_ pane.ComposerModel,
 			_ delivery.TurnCause,
 			_ ...llm.FileAttachment,
 		) bool {

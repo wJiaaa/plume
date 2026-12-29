@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/ui/atoms/display"
@@ -314,7 +315,7 @@ func (c *TaskCapsuleGroupCache) Reset() {
 func (c *TaskCapsuleGroupCache) Resolve(
 	prov TaskProjectionProvider,
 	sessionID string,
-	messages []*state.ChatMessage,
+	messages []*statetranscript.ChatMessage,
 ) ([]TaskCapsuleRoundGroup, []stateplugins.TranscriptStatusGroup) {
 	sid := strings.TrimSpace(sessionID)
 	if prov == nil || sid == "" {
@@ -357,7 +358,7 @@ func (c *TaskCapsuleGroupCache) Resolve(
 
 // taskRoundsFingerprint 以零分配 FNV-64a 计算消息流回合切分、时间锚点与工具调用 ID 指纹，
 // 仅在新增回合、回合时间戳就绪或工具调用 ID 变化时失效分组缓存。
-func taskRoundsFingerprint(messages []*state.ChatMessage) uint64 {
+func taskRoundsFingerprint(messages []*statetranscript.ChatMessage) uint64 {
 	h := uint64(14695981039346656037)
 	h = kit.FnvMixUint64(h, uint64(len(messages)))
 	for _, m := range messages {
@@ -380,7 +381,7 @@ func taskRoundsFingerprint(messages []*state.ChatMessage) uint64 {
 	return h
 }
 
-func msgRoundStartMs(m *state.ChatMessage) int64 {
+func msgRoundStartMs(m *statetranscript.ChatMessage) int64 {
 	if !m.CreatedAt.IsZero() {
 		return m.CreatedAt.UnixMilli()
 	}

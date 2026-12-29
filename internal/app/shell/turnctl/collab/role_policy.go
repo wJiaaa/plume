@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/agent/prompt"
@@ -205,7 +206,7 @@ func DeliveryToolsFromAllowlist(allow []string) []string {
 }
 
 // ModelHarnessID 返回外部引擎模型的归属引擎标识；原生直连模型返回空串。
-func ModelHarnessID(m state.ComposerModel) string {
+func ModelHarnessID(m pane.ComposerModel) string {
 	if !m.EngineMeta().IsExternalEngine() {
 		return ""
 	}
@@ -213,25 +214,25 @@ func ModelHarnessID(m state.ComposerModel) string {
 }
 
 // FindModelByIDOrModelID 须在 UI 主线程调用：按完整模型 ID 或 ModelID 查找可用模型。
-func (s *Service) FindModelByIDOrModelID(id string) (state.ComposerModel, bool) {
+func (s *Service) FindModelByIDOrModelID(id string) (pane.ComposerModel, bool) {
 	if s == nil || s.app == nil {
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
 	if id = strings.TrimSpace(id); id != "" {
 		if idx := s.app.ModelIndexByID(id); idx >= 0 {
 			return s.app.Models[idx], true
 		}
-		if idx := slices.IndexFunc(s.app.Models, func(m state.ComposerModel) bool { return m.ModelID == id }); idx >= 0 {
+		if idx := slices.IndexFunc(s.app.Models, func(m pane.ComposerModel) bool { return m.ModelID == id }); idx >= 0 {
 			return s.app.Models[idx], true
 		}
 	}
-	return state.ComposerModel{}, false
+	return pane.ComposerModel{}, false
 }
 
 // ResolveTopLevelSpawnModel 须在 UI 主线程调用：按显式指定 → 会话自身 → 项目覆写 → 全局默认 → 活动模型链解析顶层派生模型。
-func (s *Service) ResolveTopLevelSpawnModel(sessionID, pinnedID string) (state.ComposerModel, bool) {
+func (s *Service) ResolveTopLevelSpawnModel(sessionID, pinnedID string) (pane.ComposerModel, bool) {
 	if s == nil || s.app == nil {
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
 	if strings.TrimSpace(pinnedID) != "" {
 		return s.FindModelByIDOrModelID(pinnedID)
@@ -258,15 +259,15 @@ func (s *Service) ResolveTopLevelSpawnModel(sessionID, pinnedID string) (state.C
 func (s *Service) ResolveTurnModelOnUI(
 	pinnedID, sessionID, parentID, parentHarness string,
 	isTopLevelSpawn bool,
-) (state.ComposerModel, error) {
+) (pane.ComposerModel, error) {
 	if s == nil || s.app == nil {
-		return state.ComposerModel{}, errors.New("collab: no model configured to run subsession")
+		return pane.ComposerModel{}, errors.New("collab: no model configured to run subsession")
 	}
 	if id := strings.TrimSpace(pinnedID); id != "" {
 		if m, ok := s.FindModelByIDOrModelID(id); ok {
 			return m, nil
 		}
-		return state.ComposerModel{}, fmt.Errorf("collab: bound model/engine %q is unavailable; refusing silent fallback", id)
+		return pane.ComposerModel{}, fmt.Errorf("collab: bound model/engine %q is unavailable; refusing silent fallback", id)
 	}
 	if sum, ok := s.app.FindSession(sessionID); ok && !sum.IsChild() && sum.SessionKind() == session.SessionKindTop {
 		isTopLevelSpawn = true
@@ -275,7 +276,7 @@ func (s *Service) ResolveTurnModelOnUI(
 		if m, ok := s.ResolveTopLevelSpawnModel(sessionID, ""); ok {
 			return m, nil
 		}
-		return state.ComposerModel{}, errors.New("collab: no model configured to run subsession")
+		return pane.ComposerModel{}, errors.New("collab: no model configured to run subsession")
 	}
 	wantHarness := strings.TrimSpace(parentHarness)
 	parentModel := ""
@@ -284,16 +285,16 @@ func (s *Service) ResolveTurnModelOnUI(
 		parentModel = strings.TrimSpace(parent.Model)
 	}
 	if wantHarness != "" {
-		idx := slices.IndexFunc(s.app.Models, func(m state.ComposerModel) bool {
+		idx := slices.IndexFunc(s.app.Models, func(m pane.ComposerModel) bool {
 			return parentModel != "" && ModelHarnessID(m) == wantHarness && (m.Id == parentModel || m.ModelID == parentModel)
 		})
 		if idx < 0 {
-			idx = slices.IndexFunc(s.app.Models, func(m state.ComposerModel) bool { return ModelHarnessID(m) == wantHarness })
+			idx = slices.IndexFunc(s.app.Models, func(m pane.ComposerModel) bool { return ModelHarnessID(m) == wantHarness })
 		}
 		if idx >= 0 {
 			return s.app.Models[idx], nil
 		}
-		return state.ComposerModel{}, fmt.Errorf("collab: parent external engine %q is unavailable; refusing silent fallback", wantHarness)
+		return pane.ComposerModel{}, fmt.Errorf("collab: parent external engine %q is unavailable; refusing silent fallback", wantHarness)
 	}
 	for _, cand := range []string{sessionID, parentID} {
 		if m, ok := s.app.ModelForSession(cand); cand != "" && ok {
@@ -303,7 +304,7 @@ func (s *Service) ResolveTurnModelOnUI(
 	if m, ok := s.app.ActiveModel(); ok {
 		return m, nil
 	}
-	return state.ComposerModel{}, errors.New("collab: no model configured to run subsession")
+	return pane.ComposerModel{}, errors.New("collab: no model configured to run subsession")
 }
 
 func toolDescriptorOf(t agent.Tool) rolepolicy.ToolDescriptor {

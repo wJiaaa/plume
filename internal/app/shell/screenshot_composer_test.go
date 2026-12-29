@@ -26,7 +26,8 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/screenhost"
 	"plume/internal/app/shell/turnhost/sessionops"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
@@ -143,7 +144,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 
 	// 3. 打开设置弹窗：验证外部插件动态注册进「智能体与能力」分组并能渲染其原生设置页；停用后自动消失。
 	h.tester.Resize(1280, 760)
-	h.app.OpenSettings(state.SettingsSectionID("ext-settings:com.plumeai.screenshot"))
+	h.app.OpenSettings(statenav.SettingsSectionID("ext-settings:com.plumeai.screenshot"))
 	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("截屏") || !h.tester.HasText("启用屏幕截图") {
@@ -151,7 +152,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	}
 	enabled = false
 	extAdapter.InvalidateCatalogCache()
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	if h.tester.HasText("启用屏幕截图") {
@@ -506,12 +507,12 @@ func TestPluginScreenshotUnifiedMediaPipeline(t *testing.T) {
 		t.Fatalf("磁盘缩略图缓存应已写入 %q: err=%v", thumbDiskPath, err)
 	}
 
-	lbRaw, err := deskmedia.ReadLightboxImageBytes(&h.app.App, state.LightboxImage{Path: gotImg.Path})
+	lbRaw, err := deskmedia.ReadLightboxImageBytes(&h.app.App, stateoverlay.LightboxImage{Path: gotImg.Path})
 	if err != nil || !bytes.Equal(lbRaw, pngS1) {
 		t.Fatalf("灯箱原图字节读取异常: len=%d want=%d err=%v", len(lbRaw), len(pngS1), err)
 	}
 	h.applyUntil("灯箱原图位图源就绪", func() bool {
-		src, loading := deskmedia.ResolveLightboxSource(&h.app.App, state.LightboxImage{Path: gotImg.Path})
+		src, loading := deskmedia.ResolveLightboxSource(&h.app.App, stateoverlay.LightboxImage{Path: gotImg.Path})
 		return src != nil && !loading
 	})
 

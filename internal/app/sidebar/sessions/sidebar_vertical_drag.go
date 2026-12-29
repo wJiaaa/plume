@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 )
 
 // VerticalRowDragSpec 描述可拖拽项目行或逻辑分组行绑定共享原生指针垂直拖拽所需的动态回调契约。
@@ -26,7 +27,7 @@ type VerticalRowDragSpec struct {
 // BindVerticalRowDrag 在 MyGo 1.0 OnPointer 事件流上绑定侧栏项目或逻辑分组的垂直拖拽重排手势。
 // 每次按下实时读取 CanDrag/Index/Title 以兼容常驻 ui.For 复用，移动期仅更新 DragY 避免每像素广播，
 // 并在 PointerCancel 与组件卸载时立即清态防卡死。
-func BindVerticalRowDrag(a *state.App, btn ui.Element, drag *state.SidebarVerticalDragState, spec VerticalRowDragSpec) (consumeSuppressed func() bool) {
+func BindVerticalRowDrag(a *state.App, btn ui.Element, drag *statenav.SidebarVerticalDragState, spec VerticalRowDragSpec) (consumeSuppressed func() bool) {
 	if a == nil || btn == (ui.Element{}) || drag == nil {
 		return func() bool { return false }
 	}
@@ -37,7 +38,7 @@ func BindVerticalRowDrag(a *state.App, btn ui.Element, drag *state.SidebarVertic
 			return
 		}
 		wasStarted := drag.Started
-		*drag = state.SidebarVerticalDragState{DragY: drag.DragY}
+		*drag = statenav.SidebarVerticalDragState{DragY: drag.DragY}
 		if !notify || !wasStarted {
 			return
 		}
@@ -111,7 +112,7 @@ func BindVerticalRowDrag(a *state.App, btn ui.Element, drag *state.SidebarVertic
 			}
 			suppressClick = false
 			dragY := EnsureDragY(&drag.DragY, ev.Window.Y)
-			*drag = state.SidebarVerticalDragState{
+			*drag = statenav.SidebarVerticalDragState{
 				Active:   true,
 				ItemID:   spec.ItemID,
 				Title:    title,
@@ -138,7 +139,7 @@ func BindVerticalRowDrag(a *state.App, btn ui.Element, drag *state.SidebarVertic
 			drag.PointerY = ev.Window.Y
 			dragY := EnsureDragY(&drag.DragY, ev.Window.Y)
 			startedNow := false
-			if !drag.Started && float32(math.Abs(float64(drag.DeltaY))) >= state.SidebarDragThreshold {
+			if !drag.Started && float32(math.Abs(float64(drag.DeltaY))) >= statenav.SidebarDragThreshold {
 				drag.Started = true
 				startedNow = true
 			}
@@ -167,13 +168,13 @@ func BindVerticalRowDrag(a *state.App, btn ui.Element, drag *state.SidebarVertic
 			}
 			wasStarted := drag.Started
 			if !wasStarted {
-				*drag = state.SidebarVerticalDragState{DragY: drag.DragY}
+				*drag = statenav.SidebarVerticalDragState{DragY: drag.DragY}
 				return
 			}
 			// 因为拖拽途中列表可能发生外部增删，松手前必须实时重算当前源索引与目标索引，
 			// 避免信任按下期旧 From 导致误移动相邻项或越界。
 			from, to, ok := resolveDragRange(ev.Window.Y)
-			*drag = state.SidebarVerticalDragState{DragY: drag.DragY}
+			*drag = statenav.SidebarVerticalDragState{DragY: drag.DragY}
 			suppressClick = true
 			if ok && canDragNow() && from != to && spec.OnMove != nil {
 				spec.OnMove(from, to)

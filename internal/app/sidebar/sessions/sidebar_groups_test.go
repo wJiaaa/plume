@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -290,7 +291,7 @@ func TestMoveSessionToGroupAsyncGenerationAndRollback(t *testing.T) {
 func TestSessionGroupsDisabledPreservesDataAndHidesMenuEntry(t *testing.T) {
 	now := time.Now().UnixMilli()
 	a := &state.App{
-		Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:    prefs.NewStore(prefs.DefaultPreferences()),
 		Projects: []project.Project{{ID: "p1", Name: "Repo", Path: "/workspace/p1"}},
 		Sessions: []session.Summary{
 			{ID: "s-proj", Title: "项目会话", GroupID: "g1", ProjectID: "p1", CWD: "/workspace/p1", MessageCount: 1, UpdatedAt: now},

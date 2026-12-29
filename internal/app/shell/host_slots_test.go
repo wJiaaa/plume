@@ -10,9 +10,10 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -249,13 +250,13 @@ func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	// 为 s1 打开右侧面板状态，为 s2 预设关闭且无标签状态，验证分屏内切焦保存 s1 状态并按 PreserveSplitPanelOpenState 保持单面板展开且为 s2 补齐独立开始页。
 	h.setPanelOpen(true)
 	s1Tab, ok := h.activePanelTab()
-	if !ok || s1Tab.Kind != string(state.PanelStart) {
+	if !ok || s1Tab.Kind != string(statewf.PanelStart) {
 		t.Fatalf("s1 应已打开开始页标签，实际=%+v (ok=%v)", s1Tab, ok)
 	}
 	if h.app.Prefs.PanelSessions() == nil {
-		h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
+		h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{})
 	}
-	h.app.Prefs.SetPanelSession(s2.ID, state.SavedPanelState{Open: false})
+	h.app.Prefs.SetPanelSession(s2.ID, prefs.SavedPanelState{Open: false})
 
 	h.app.EnsurePanes()
 	h.app.Composer.Panes.OpenSecondary(s2.ID)
@@ -278,7 +279,7 @@ func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	if !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("双分屏内原地切焦应按 PreserveSplitPanelOpenState 保持右侧单面板展开不跳动")
 	}
-	if activeTab, ok := h.activePanelTab(); !ok || activeTab.Kind != string(state.PanelStart) || activeTab.ID == s1Tab.ID {
+	if activeTab, ok := h.activePanelTab(); !ok || activeTab.Kind != string(statewf.PanelStart) || activeTab.ID == s1Tab.ID {
 		t.Fatalf("切焦到无标签的 s2 后应补齐 s2 独立开始页标签，实际 %+v", activeTab)
 	}
 	slots.mu.Lock()

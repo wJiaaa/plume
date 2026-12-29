@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 )
 
@@ -61,7 +62,7 @@ func makeDockedEnvBand[K comparable](
 	}
 }
 
-func (a *view) buildDockedEnvironmentCardLive(cp *state.ChatPane, envState *envview.State, envRt *envview.RuntimeState) {
+func (a *view) buildDockedEnvironmentCardLive(cp *pane.ChatPane, envState *envview.State, envRt *envview.RuntimeState) {
 	c := ui.Current()
 	readSess := func() (string, *state.SessionView) {
 		if cp != nil {
@@ -247,7 +248,7 @@ func (a *view) readEnvHeadKey(sid, cwd string, envRt *envview.RuntimeState) envH
 		scriptsHidden:   prefs.IsHidden(envreg.SectionScripts),
 		scriptsRev:      a.app.ScriptsRev(),
 		runningRev:      a.app.RunningScriptsRev(),
-		repoScriptsRev:  a.app.RepoScriptsRev(),
+		repoScriptsRev:  a.host.RepoScriptsCache().Rev(),
 		busyScriptID:    busyScriptID,
 		runJobID:        runJobID,
 		runPort:         runPort,

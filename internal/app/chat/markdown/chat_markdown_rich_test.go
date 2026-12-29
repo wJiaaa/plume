@@ -13,6 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
@@ -42,7 +44,7 @@ func TestMathAndMermaidRenderAndFallbackSafely(t *testing.T) {
 
 	view := &state.SessionView{
 		Id: "sess-math",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: false, Text: md, Done: true},
 		},
 	}
@@ -91,7 +93,7 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 
 	view := &state.SessionView{
 		Id: "sess-ui",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 2, Seq: 5, Mine: false, Text: uiMD, Done: true},
 		},
 	}
@@ -178,14 +180,14 @@ func TestNativeUIBlockPreservesCapturedEpochAcrossPluginNotifications(t *testing
 	uiMD := "```ui\n<Card title=\"旧世代确认\"><Button send=\"继续执行\" primary=\"true\">执行</Button></Card>\n```"
 	view := &state.SessionView{
 		Id: sum.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 3, Seq: 1, Mine: false, Text: uiMD, Done: true},
 		},
 		NativeUI: state.SessionNativeUIStates{Loaded: true},
 	}
 	app := &state.App{
 		RT:        rt,
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		CurrentID: sum.ID,
 		Sessions:  []session.Summary{sum},
 		Views:     map[string]*state.SessionView{sum.ID: view},
@@ -249,7 +251,7 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 	var sentCount int
 	view := &state.SessionView{
 		Id: "sess-guard",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 10, Seq: 1, Mine: false, Text: badMD, Done: true},
 			{Id: 11, Seq: 2, Mine: false, Text: validMD, Done: true, Stopped: true},
 			{Id: 12, Seq: 3, Mine: true, Text: validMD, Done: true},
@@ -312,7 +314,7 @@ func TestNativeUIBlockUnrecoverableRendersFallbackAndReportsDiag(t *testing.T) {
 	var diags []string
 	view := &state.SessionView{
 		Id: "sess-fallback",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 20, Seq: 1, Mine: false, Text: unrecoverableMD, Done: true},
 		},
 	}
@@ -396,7 +398,7 @@ func TestNativeUIBlockSQLitePersistenceCap200AndReload(t *testing.T) {
 	// 验证打开会话视图后异步恢复状态到 BlockState。
 	view := &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 204, Mine: false, Text: "```ui\n<Card><Input name=\"env\" value=\"default\" /></Card>\n```", Done: true},
 		},
 	}
@@ -474,14 +476,14 @@ func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
 	}
 
 	// 2. 坏块在流式结束 Seq=-1 与落盘回填 Seq=9 两帧间使用稳定 msg:<id>:idx:<idx> 诊断键，杜绝双次不同键上报。
-	msg := &state.ChatMessage{
+	msg := &statetranscript.ChatMessage{
 		Id:   77,
 		Seq:  -1,
 		Mine: false,
 		Done: true,
 		Text: "```ui\n<Card><UnknownBadTag /></Card>\n```",
 	}
-	sv := &state.SessionView{Id: "s-diag", Messages: []*state.ChatMessage{msg}}
+	sv := &state.SessionView{Id: "s-diag", Messages: []*statetranscript.ChatMessage{msg}}
 	seenKeys := map[string]int{}
 	app := &state.App{
 		CurrentID: "s-diag",
@@ -515,7 +517,7 @@ func TestMermaidThemeAnimationQuantizesRebuildCount(t *testing.T) {
 	md := "```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```"
 	sv := &state.SessionView{
 		Id:       "sess-mermaid-quant",
-		Messages: []*state.ChatMessage{{Id: 88, Seq: 1, Mine: false, Text: md, Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 88, Seq: 1, Mine: false, Text: md, Done: true}},
 	}
 	app := &state.App{
 		CurrentID: "sess-mermaid-quant",

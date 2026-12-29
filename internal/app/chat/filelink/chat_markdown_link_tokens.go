@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace"
 )
 
@@ -35,7 +35,7 @@ var (
 
 	mdLinkMu          sync.RWMutex
 	mdLinkSeq         uint64
-	mdLocalByID       = map[string]state.WorkspaceFileRef{}
+	mdLocalByID       = map[string]pane.WorkspaceFileRef{}
 	mdLocalByKey      = map[string]string{}
 	mdCandidatesByID  = map[string]signedCandidatesEntry{}
 	mdCandidatesByKey = map[string]string{}
@@ -76,7 +76,7 @@ func EncodeFileLinkDest(absPath string, line int) string {
 }
 
 // encodeLocalFileLinkDest 供 CodeLink 编码行内代码本机文件签：工作区内用 file://，工作区外用进程内随机 Nonce 鉴权令牌。
-func EncodeLocalFileLinkDest(ref state.WorkspaceFileRef) string {
+func EncodeLocalFileLinkDest(ref pane.WorkspaceFileRef) string {
 	if !ref.External {
 		return EncodeFileLinkDest(ref.AbsPath, ref.Line)
 	}
@@ -99,14 +99,14 @@ func EncodeLocalFileLinkDest(ref state.WorkspaceFileRef) string {
 }
 
 // decodeLocalFileLinkDest 校验随机 Nonce 并还原仅由本进程 CodeLink 签发的工作区外只读文件签。
-func decodeLocalFileLinkDest(dest string) (state.WorkspaceFileRef, bool) {
+func decodeLocalFileLinkDest(dest string) (pane.WorkspaceFileRef, bool) {
 	if !strings.HasPrefix(dest, LocalLinkScheme) {
-		return state.WorkspaceFileRef{}, false
+		return pane.WorkspaceFileRef{}, false
 	}
 	rest := strings.TrimPrefix(dest, LocalLinkScheme)
 	nonce, id, ok := strings.Cut(rest, "/")
 	if !ok || nonce != markdownLinkSessionNonce() || id == "" {
-		return state.WorkspaceFileRef{}, false
+		return pane.WorkspaceFileRef{}, false
 	}
 	mdLinkMu.RLock()
 	ref, exists := mdLocalByID[id]

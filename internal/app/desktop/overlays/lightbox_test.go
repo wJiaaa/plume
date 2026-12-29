@@ -21,6 +21,8 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/prefs"
 )
 
 func assertReactiveClean(t *testing.T, tt *ui.Tester) {
@@ -99,7 +101,7 @@ func TestLightboxNaturalSizeAndSmoothCloseReleasesInputImmediately(t *testing.T)
 	tester.SetLocale("zh-Hans")
 
 	// 打开一张 327x247 小图，验证真像素渲染尺寸绝不暴拉到 800px 窗口高度，且左下显示 100%。
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "small.png", Data: encodeSolidPNGBase64(t, 327, 247)}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "small.png", Data: encodeSolidPNGBase64(t, 327, 247)}}, 0)
 	tester.Frame()
 	tester.Advance(250 * time.Millisecond)
 	tester.Frame()
@@ -150,7 +152,7 @@ func TestLightboxNaturalSizeAndSmoothCloseReleasesInputImmediately(t *testing.T)
 }
 
 func TestLightboxKeepsBatchedDomainAndBitmapVersions(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences()), DataDir: t.TempDir()}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences()), DataDir: t.TempDir()}
 	a.Prefs.SetReduceMotion("on")
 	a.Composer.MediaBitmaps.Init()
 	a.Composer.MediaBitmaps.Loading["ready.png"] = true
@@ -171,7 +173,7 @@ func TestLightboxKeepsBatchedDomainAndBitmapVersions(t *testing.T) {
 		newView(a, nil).buildImageLightbox()
 	}, 1000, 700)
 	t.Cleanup(tester.Close)
-	a.OpenImageLightbox([]state.LightboxImage{{Path: "ready.png", Title: "Loading image"}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Path: "ready.png", Title: "Loading image"}}, 0)
 	tester.Frame()
 	// 使用明确缓存中的另一张主图，蓝色色块由 327×247 变成 180×120。
 	raw, err = base64.StdEncoding.DecodeString(encodeSolidPNGBase64(t, 180, 120))
@@ -233,7 +235,7 @@ func TestLightboxClipboardFailureFallsBackToSaveAs(t *testing.T) {
 	a.Host.SaveFileDialog = func(mygo.SaveDialogOptions) (string, error) {
 		return saveDst, nil
 	}
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "shot.png", Path: att.MediaPath}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "shot.png", Path: att.MediaPath}}, 0)
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -291,7 +293,7 @@ func TestLightboxLoadsAndExportsAbsoluteLocalImageAndInlineDataImage(t *testing.
 	if src, loading := v.markdownImageSourceState(workDir, extPath); src == nil || loading {
 		t.Fatalf("工作区外安全本机绝对路径图片应在灯箱成功加载：src=%v loading=%v", src, loading)
 	}
-	gotRaw, err := v.readLightboxImageBytes(state.LightboxImage{Title: "outside.png", Path: extPath, Root: workDir})
+	gotRaw, err := v.readLightboxImageBytes(stateoverlay.LightboxImage{Title: "outside.png", Path: extPath, Root: workDir})
 	if err != nil || !bytes.Equal(gotRaw, pngBytes) {
 		t.Fatalf("安全绝对路径图片导出读取失败：err=%v len=%d", err, len(gotRaw))
 	}
@@ -309,7 +311,7 @@ func TestLightboxLoadsAndExportsAbsoluteLocalImageAndInlineDataImage(t *testing.
 		if src, _ := v.markdownImageSourceState(workDir, blocked); src != nil {
 			t.Fatalf("危险路径 %q 不应在灯箱加载", blocked)
 		}
-		if _, err := v.readLightboxImageBytes(state.LightboxImage{Title: "bad", Path: blocked, Root: workDir}); err == nil {
+		if _, err := v.readLightboxImageBytes(stateoverlay.LightboxImage{Title: "bad", Path: blocked, Root: workDir}); err == nil {
 			t.Fatalf("危险路径 %q 导出复验必须返回错误", blocked)
 		}
 	}
@@ -319,7 +321,7 @@ func TestLightboxLoadsAndExportsAbsoluteLocalImageAndInlineDataImage(t *testing.
 	if src, loading := v.inlineImageSourceState(b64PNG); src == nil || loading {
 		t.Fatalf("纯 Data PNG 应在灯箱同步解码成功：src=%v loading=%v", src, loading)
 	}
-	rawInline, err := v.readLightboxImageBytes(state.LightboxImage{Title: "inline.png", Data: b64PNG})
+	rawInline, err := v.readLightboxImageBytes(stateoverlay.LightboxImage{Title: "inline.png", Data: b64PNG})
 	if err != nil || !bytes.Equal(rawInline, pngBytes) {
 		t.Fatalf("纯 Data PNG 导出读取失败：err=%v len=%d", err, len(rawInline))
 	}
@@ -358,7 +360,7 @@ func TestLightboxHidesImageTitleAndKeepsTopRightToolbar(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 
 	const title = "剪贴板图片.png"
-	a.OpenImageLightbox([]state.LightboxImage{{Title: title, Path: att.MediaPath}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: title, Path: att.MediaPath}}, 0)
 	tester.Frame()
 
 	if slices.Contains(tester.Texts(), title) {
@@ -424,7 +426,7 @@ func TestLightboxShareImageUsesNativeShareAndHandlesFailure(t *testing.T) {
 	defer tester.Close()
 	tester.SetLocale("zh-Hans")
 
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "shot.png", Path: imgPath}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "shot.png", Path: imgPath}}, 0)
 	tester.Frame()
 
 	if canNativeSharePlatform() {
@@ -445,7 +447,7 @@ func TestLightboxShareImageUsesNativeShareAndHandlesFailure(t *testing.T) {
 		gotOpts = opts
 		return errors.New("picker unavailable")
 	}
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "inline", Data: encodeSolidPNGBase64(t, 8, 8)}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "inline", Data: encodeSolidPNGBase64(t, 8, 8)}}, 0)
 	tester.Frame()
 	if canNativeSharePlatform() {
 		if err := tester.Click("分享图片"); err != nil {
@@ -480,7 +482,7 @@ func TestLightboxRefreshesOnAsyncLocalMarkdownImageDecode(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Dispatch: func(fn func()) { updates <- fn }})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 
-	a := &state.App{RT: rt, DataDir: t.TempDir(), Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{RT: rt, DataDir: t.TempDir(), Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	a.Prefs.SetReduceMotion("on")
 
 	tester := ui.NewTester(func() {
@@ -490,7 +492,7 @@ func TestLightboxRefreshesOnAsyncLocalMarkdownImageDecode(t *testing.T) {
 	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")
 
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "async-local.png", Path: imgPath, Root: workDir}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "async-local.png", Path: imgPath, Root: workDir}}, 0)
 	tester.Frame()
 
 	deadline := time.After(3 * time.Second)

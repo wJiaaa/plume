@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -51,7 +52,7 @@ func sidebarGroupsSignature(sessions []session.Summary, groups []session.Group, 
 	return h
 }
 
-func sessionTreeRootIDs(nodes []state.SessionTreeNode) []string {
+func sessionTreeRootIDs(nodes []SessionTreeNode) []string {
 	if len(nodes) == 0 {
 		return nil
 	}
@@ -63,7 +64,7 @@ func sessionTreeRootIDs(nodes []state.SessionTreeNode) []string {
 }
 
 // sidebarGroups 返回带签名缓存的侧栏分组与父子会话树；会话/逻辑分组/项目/排序方式未变化时直接复用。
-func (a *view) sidebarGroups() *state.SidebarGroupsCache {
+func (a *view) sidebarGroups() *SidebarGroupsCache {
 	sessions := a.app.Sessions
 	groupsEnabled := a.app.IsSessionGroupsEnabled()
 	grps := a.app.SessionList.Groups.Items
@@ -87,7 +88,7 @@ func (a *view) sidebarGroups() *state.SidebarGroupsCache {
 			sig = kit.FnvMixString(sig, "run:"+item.ID)
 		}
 	}
-	c := &a.app.SessionList.GroupsCache
+	c := &a.host.ViewState().groupsCache
 	if c.Valid && c.Sig == sig && c.SessionCount == len(sessions) && c.GroupCount == len(grps) && c.ProjectCount == len(projs) {
 		return c
 	}
@@ -122,7 +123,7 @@ func (a *view) sidebarGroups() *state.SidebarGroupsCache {
 		loose = append(loose, item)
 	}
 	sort.SliceStable(pinned, func(i, j int) bool { return pinned[i].UpdatedAt > pinned[j].UpdatedAt })
-	groupTrees := make(map[string][]state.SessionTreeNode, len(byGroup))
+	groupTrees := make(map[string][]SessionTreeNode, len(byGroup))
 	groupRootIDs := make(map[string][]string, len(byGroup))
 	for gid := range byGroup {
 		list := byGroup[gid]
@@ -136,7 +137,7 @@ func (a *view) sidebarGroups() *state.SidebarGroupsCache {
 	for _, grp := range grps {
 		allGroupSessions = append(allGroupSessions, byGroup[grp.ID]...)
 	}
-	projectTrees := make(map[string][]state.SessionTreeNode, len(byProject))
+	projectTrees := make(map[string][]SessionTreeNode, len(byProject))
 	projectRootIDs := make(map[string][]string, len(byProject))
 	for pid := range byProject {
 		list := byProject[pid]
@@ -159,7 +160,7 @@ func (a *view) sidebarGroups() *state.SidebarGroupsCache {
 		allProjectSessions = append(allProjectSessions, byProject[proj.ID]...)
 	}
 
-	*c = state.SidebarGroupsCache{
+	*c = SidebarGroupsCache{
 		Valid: true, Sig: sig, SessionCount: len(sessions), GroupCount: len(grps), ProjectCount: len(projs),
 		Pinned: pinned, PinnedTree: pinnedTree, PinnedRootIDs: sessionTreeRootIDs(pinnedTree),
 		ByGroup: byGroup, GroupTrees: groupTrees, GroupRootIDs: groupRootIDs, AllGroupSessions: allGroupSessions,
@@ -232,7 +233,7 @@ func sortProjectSessions(list []session.Summary, mode string, proj *project.Proj
 
 // BuildSessionTree 把同组内的分叉/派生会话（ForkedFrom / SpawnedFrom）折叠到同组根会话下，统一缩进一层。
 // 若来源不在同组（被置顶、归档、移出项目或删除），子会话自动作为独立根会话显示。
-func BuildSessionTree(list []session.Summary) []state.SessionTreeNode {
+func BuildSessionTree(list []session.Summary) []SessionTreeNode {
 	if len(list) == 0 {
 		return nil
 	}
@@ -286,7 +287,7 @@ func BuildSessionTree(list []session.Summary) []state.SessionTreeNode {
 			childrenByRoot[r] = append(childrenByRoot[r], item)
 		}
 	}
-	out := make([]state.SessionTreeNode, 0, len(roots))
+	out := make([]SessionTreeNode, 0, len(roots))
 	for _, r := range roots {
 		children := childrenByRoot[r.ID]
 		if len(children) > 1 {
@@ -297,7 +298,7 @@ func BuildSessionTree(list []session.Summary) []state.SessionTreeNode {
 				return children[i].ID < children[j].ID
 			})
 		}
-		out = append(out, state.SessionTreeNode{Summary: r, Children: children})
+		out = append(out, SessionTreeNode{Summary: r, Children: children})
 	}
 	return out
 }
@@ -334,21 +335,22 @@ func hitDropRect(b ui.Rect, ptr ui.Point, extraBottom float32) bool {
 
 func resolveSessionCrossDrop(
 	a *state.App,
-	sd *state.SidebarSessionDragState,
+	st *ViewState,
+	sd *statenav.SidebarSessionDragState,
 	keyPrefix string,
 	ptr ui.Point,
 ) (nextTo int, hoverGroupID string, hoverUngroup string) {
 	nextTo = sd.From
 	// 1. 优先命中逻辑分组容器：同组内走组内排序，异组走跨区挪入高亮。
-	if a.IsSessionGroupsEnabled() && len(a.SessionList.Groups.Items) > 0 && len(a.SessionList.Groups.Els) > 0 {
+	if a.IsSessionGroupsEnabled() && len(a.SessionList.Groups.Items) > 0 && st != nil && len(st.groupEls) > 0 {
 		for _, grp := range a.SessionList.Groups.Items {
-			el, ok := a.SessionList.Groups.Els[grp.ID]
+			el, ok := st.groupEls[grp.ID]
 			if !ok || !el.Valid() || !hitDropRect(el.Bounds(), ptr, 0) {
 				continue
 			}
 			if sd.SourceKind == "group" && sd.ProjectID == grp.ID {
 				if len(sd.RootIDs) > 1 {
-					nextTo = ComputeDropTargetFromEls(sd.RootIDs, a.SessionList.SessEls, a.SessionList.SessRects, keyPrefix, sd.From, ptr.Y)
+					nextTo = ComputeDropTargetFromEls(sd.RootIDs, st.sessEls, st.sessRects, keyPrefix, sd.From, ptr.Y)
 				}
 				return nextTo, "", ""
 			}
@@ -357,27 +359,28 @@ func resolveSessionCrossDrop(
 	}
 	// 2. 未命中任何逻辑分组：分组内会话拖入下方「项目」或「聊天」区即触发移出分组提示。
 	if a.IsSessionGroupsEnabled() && sd.SourceKind == "group" {
-		if el := a.SessionList.Groups.ProjectsDropEl; el.Valid() && hitDropRect(el.Bounds(), ptr, 0) {
+		if st != nil && st.projectsDropEl.Valid() && hitDropRect(st.projectsDropEl.Bounds(), ptr, 0) {
 			return sd.From, "", "projects"
 		}
-		if el := a.SessionList.Groups.LooseDropEl; el.Valid() && hitDropRect(el.Bounds(), ptr, 48) {
+		if st != nil && st.looseDropEl.Valid() && hitDropRect(st.looseDropEl.Bounds(), ptr, 48) {
 			return sd.From, "", "loose"
 		}
 		return sd.From, "", ""
 	}
 	// 3. 项目内会话保持原有同项目上下拖拽重排。
-	if (sd.SourceKind == "" || sd.SourceKind == "project") && len(sd.RootIDs) > 1 {
-		nextTo = ComputeDropTargetFromEls(sd.RootIDs, a.SessionList.SessEls, a.SessionList.SessRects, keyPrefix, sd.From, ptr.Y)
+	if (sd.SourceKind == "" || sd.SourceKind == "project") && len(sd.RootIDs) > 1 && st != nil {
+		nextTo = ComputeDropTargetFromEls(sd.RootIDs, st.sessEls, st.sessRects, keyPrefix, sd.From, ptr.Y)
 	}
 	return nextTo, "", ""
 }
 
 // BindSessionRowDrag 在 MyGo 1.0 OnPointer 事件流上绑定会话行拖拽排序与跨区拖拽入组/移出，
 // 返回 consumeSuppressed 供行 OnClick 判断是否应抑制紧随真实拖拽松手后的单击（0px 原地点击绝不误抑）。
-func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (consumeSuppressed func() bool) {
+func BindSessionRowDrag(a *state.App, h *Host, el ui.Element, spec SessionRowDragSpec) (consumeSuppressed func() bool) {
 	if a == nil || el == (ui.Element{}) {
 		return func() bool { return false }
 	}
+	st := h.ViewState()
 	keyPrefix := sessionDragKeyPrefix(spec.SourceKind, spec.ProjectID)
 	regKey := keyPrefix + spec.SessionID
 	regEl := el
@@ -387,16 +390,13 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 		}
 	}
 	if spec.SessionID != "" {
-		if a.SessionList.SessEls == nil {
-			a.SessionList.SessEls = map[string]ui.Element{}
-		}
-		a.SessionList.SessEls[regKey] = regEl
+		st.SetSessionEl(regKey, regEl)
 	}
 	suppressClick := false
 	clearDrag := func(notify bool) {
 		if a.SessionList.SessDrag.Active && a.SessionList.SessDrag.SessionID == spec.SessionID {
 			dragY := a.SessionList.SessDrag.DragY
-			a.SessionList.SessDrag = state.SidebarSessionDragState{DragY: dragY}
+			a.SessionList.SessDrag = statenav.SidebarSessionDragState{DragY: dragY}
 			if notify {
 				a.SidebarSignals().BumpDrag()
 			}
@@ -412,10 +412,7 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 			suppressClick = false
 			if spec.Shell != nil {
 				if sh := spec.Shell(); sh != (ui.Element{}) && spec.SessionID != "" {
-					if a.SessionList.SessEls == nil {
-						a.SessionList.SessEls = map[string]ui.Element{}
-					}
-					a.SessionList.SessEls[regKey] = sh
+					st.SetSessionEl(regKey, sh)
 					regEl = sh
 				}
 			}
@@ -430,7 +427,7 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 				dragTitle = cur.Title
 			}
 			dragY := EnsureDragY(&sd.DragY, ev.Window.Y)
-			*sd = state.SidebarSessionDragState{
+			*sd = statenav.SidebarSessionDragState{
 				Active: true, Started: false, SourceKind: spec.SourceKind, ProjectID: spec.ProjectID,
 				SessionID: spec.SessionID, Title: dragTitle,
 				From: from, To: from, StartX: ev.Window.X, StartY: ev.Window.Y,
@@ -443,8 +440,8 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 			sd.DeltaX, sd.DeltaY = ev.Window.X-sd.StartX, ev.Window.Y-sd.StartY
 			sd.PointerX, sd.PointerY = ev.Window.X, ev.Window.Y
 			dragY := EnsureDragY(&sd.DragY, ev.Window.Y)
-			movedEnough := float32(math.Abs(float64(sd.DeltaY))) >= state.SidebarDragThreshold ||
-				float32(math.Abs(float64(sd.DeltaX))) >= state.SidebarDragThreshold
+			movedEnough := float32(math.Abs(float64(sd.DeltaY))) >= statenav.SidebarDragThreshold ||
+				float32(math.Abs(float64(sd.DeltaX))) >= statenav.SidebarDragThreshold
 			if !sd.Started && movedEnough {
 				sd.Started = true
 				dragY.Set(ev.Window.Y)
@@ -453,7 +450,7 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 			}
 			if sd.Started {
 				dragY.Set(ev.Window.Y)
-				nextTo, nextHoverGrp, nextHoverUngrp := resolveSessionCrossDrop(a, sd, keyPrefix, ev.Window)
+				nextTo, nextHoverGrp, nextHoverUngrp := resolveSessionCrossDrop(a, st, sd, keyPrefix, ev.Window)
 				hoverChanged := nextHoverGrp != sd.HoverGroupID || nextHoverUngrp != sd.HoverUngroup
 				toChanged := nextTo != sd.To
 				if hoverChanged || toChanged {
@@ -469,7 +466,7 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 			}
 			snap := *sd
 			dragY := sd.DragY
-			*sd = state.SidebarSessionDragState{DragY: dragY}
+			*sd = statenav.SidebarSessionDragState{DragY: dragY}
 			if snap.Started {
 				suppressClick = true
 				switch {
@@ -488,9 +485,7 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 		}
 	})
 	ui.OnCleanup(func() {
-		if a.SessionList.SessEls != nil && a.SessionList.SessEls[regKey] == regEl {
-			delete(a.SessionList.SessEls, regKey)
-		}
+		st.DeleteSessionElIf(regKey, regEl)
 		suppressClick = false
 		clearDrag(false)
 	})

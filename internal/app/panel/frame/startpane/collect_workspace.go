@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
@@ -27,7 +28,7 @@ func collectDocumentsSection(paths []string, cwd, scratchRoot string, cb Collect
 	}
 }
 
-func collectArtifactsSection(cwd, scratchRoot string, plug state.StartPanePluginSnapshot, artifactPaths []string, cb CollectCallbacks) SectionSnapshot {
+func collectArtifactsSection(cwd, scratchRoot string, plug workflow.StartPanePluginSnapshot, artifactPaths []string, cb CollectCallbacks) SectionSnapshot {
 	var items []SectionItem
 	for _, raw := range plug.PreviewArtifacts {
 		art := raw
@@ -49,7 +50,7 @@ func collectArtifactsSection(cwd, scratchRoot string, plug state.StartPanePlugin
 					return
 				}
 				if cb.LaunchKind != nil {
-					cb.LaunchKind(state.PanelTabKind("preview"))
+					cb.LaunchKind(workflow.PanelTabKind("preview"))
 				}
 			},
 		})
@@ -91,7 +92,7 @@ func collectArtifactsSection(cwd, scratchRoot string, plug state.StartPanePlugin
 	}
 }
 
-func collectLinksSection(shiftHeld func() bool, sid, cwd string, browserLinks []state.StartPaneLinkItem, msgLinks []string, cb CollectCallbacks) SectionSnapshot {
+func collectLinksSection(shiftHeld func() bool, sid, cwd string, browserLinks []workflow.StartPaneLinkItem, msgLinks []string, cb CollectCallbacks) SectionSnapshot {
 	seen := map[string]struct{}{}
 	seenTabs := map[string]struct{}{}
 	var items []SectionItem
@@ -104,7 +105,7 @@ func collectLinksSection(shiftHeld func() bool, sid, cwd string, browserLinks []
 			cb.OpenBrowserOmnibox(sid, cwd, target)
 		}
 	}
-	addLink := func(item state.StartPaneLinkItem) {
+	addLink := func(item workflow.StartPaneLinkItem) {
 		u := strings.TrimSpace(item.URL)
 		if u == "" {
 			return
@@ -154,7 +155,7 @@ func collectLinksSection(shiftHeld func() bool, sid, cwd string, browserLinks []
 		addLink(b)
 	}
 	for _, u := range msgLinks {
-		addLink(state.StartPaneLinkItem{URL: u})
+		addLink(workflow.StartPaneLinkItem{URL: u})
 	}
 	return SectionSnapshot{
 		ID:         SectionLinks,
@@ -292,11 +293,11 @@ func collectUploadsSection(cwd, scratchRoot string, images []llm.Content, files 
 	}
 }
 
-func collectSkillsUsedSection(skills []state.LocalSkill, skillNames []string, cb CollectCallbacks) SectionSnapshot {
+func collectSkillsUsedSection(skills []pane.LocalSkill, skillNames []string, cb CollectCallbacks) SectionSnapshot {
 	if len(skillNames) == 0 {
 		return SectionSnapshot{ID: SectionSkillsUsed}
 	}
-	metaByName := make(map[string]state.LocalSkill, len(skills))
+	metaByName := make(map[string]pane.LocalSkill, len(skills))
 	for _, skill := range skills {
 		key := strings.ToLower(strings.TrimSpace(skill.Name))
 		if key != "" {

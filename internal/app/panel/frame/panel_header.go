@@ -9,8 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/terminal"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
@@ -201,7 +201,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		h := uint64(14695981039346656037)
 		if layout := c.layouts[c.activeScope.SessionID]; layout != nil {
 			for _, ref := range layout.Tabs {
-				if ref.Valid() && supportsPanelTabMeta(state.PanelTabKind(ref.Kind)) {
+				if ref.Valid() && supportsPanelTabMeta(statewf.PanelTabKind(ref.Kind)) {
 					h = kit.FnvMixUint64(h, uint64(ref.ID))
 					h = kit.FnvMixString(h, ref.Kind)
 				}
@@ -226,7 +226,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		m := locales.In(ui.Untrack(locales.ActiveLocale))
 		if layout := c.layouts[c.activeScope.SessionID]; layout != nil {
 			for _, ref := range layout.Tabs {
-				if !ref.Valid() || !supportsPanelTabMeta(state.PanelTabKind(ref.Kind)) {
+				if !ref.Valid() || !supportsPanelTabMeta(statewf.PanelTabKind(ref.Kind)) {
 					continue
 				}
 				if meta, ok := c.panelTabMeta(ref, m); ok && meta.Watch != nil {
@@ -270,7 +270,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 			}
 			return panelHeaderSlotKey{}
 		}
-		if supportsPanelTabMeta(state.PanelTabKind(act.Kind)) {
+		if supportsPanelTabMeta(statewf.PanelTabKind(act.Kind)) {
 			if meta, ok := c.panelTabMeta(act, locales.In(locales.ActiveLocale())); ok && len(meta.InlineTabs) > 0 {
 				for _, inline := range meta.InlineTabs {
 					if inline.Active {
@@ -330,7 +330,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 			}
 			return false
 		}
-		return active.Kind != string(state.PanelStart)
+		return active.Kind != string(statewf.PanelStart)
 	})
 	showFullScreen := ui.NewMemo(func() bool {
 		_ = pSig.WatchFrame()
@@ -586,7 +586,7 @@ func (c *Controller) buildHeaderSlotsSnapshot(m locales.Messages) []panelHeaderS
 		if !ref.Valid() {
 			continue
 		}
-		if supportsPanelTabMeta(state.PanelTabKind(ref.Kind)) {
+		if supportsPanelTabMeta(statewf.PanelTabKind(ref.Kind)) {
 			if meta, ok := c.panelTabMeta(ref, m); ok && len(meta.InlineTabs) > 0 {
 				for _, inline := range meta.InlineTabs {
 					out = append(out, panelHeaderSlot{

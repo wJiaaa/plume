@@ -18,6 +18,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -137,7 +138,7 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 			view := &state.SessionView{
 				Id:     sess.ID,
 				Cancel: func() {},
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: 1, Seq: 0, Mine: true, Text: "快速修复样式异常问题", Done: true},
 					{Id: 2, Seq: 1, Text: "先确认具体位置再动手修改。", Done: false},
 				},

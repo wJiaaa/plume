@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/atoms/layout"
@@ -139,9 +140,9 @@ func (t *transcriptContentBottomTracker) trackSlack(el ui.Element) {
 	})
 }
 
-func lastRealTranscriptItemIndex(items []state.TranscriptItem) int {
+func lastRealTranscriptItemIndex(items []statetranscript.TranscriptItem) int {
 	for i := len(items) - 1; i >= 0; i-- {
-		if items[i].Kind != state.ItemSlack {
+		if items[i].Kind != statetranscript.ItemSlack {
 			return i
 		}
 	}
@@ -149,11 +150,11 @@ func lastRealTranscriptItemIndex(items []state.TranscriptItem) int {
 }
 
 func (t *transcriptContentBottomTracker) bind(
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	scrollSt *ui.ScrollState,
 	snapMemo *ui.Memo[transcriptSnap],
-	listItemsMemo *ui.Memo[[]state.TranscriptItem],
+	listItemsMemo *ui.Memo[[]statetranscript.TranscriptItem],
 	readBottomPad func() float32,
 ) func() float32 {
 	ui.AfterFrame(func() {
@@ -231,8 +232,8 @@ func (t *transcriptContentBottomTracker) bind(
 // 输入框浮动时补实底避免消息从圆角底缝漏出，且仅在真实内容掉出底边且未处锚点滑行期时开启底部渐隐。
 func buildTranscriptEdgeFades(
 	keyPrefix string,
-	vp *state.TranscriptViewport,
-	list *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	list *ui.ListElement[statetranscript.TranscriptItem, string],
 	scroll *ui.ScrollState,
 	readContentBelow func() float32,
 	floating bool,
@@ -287,7 +288,7 @@ func newTurnAnchorTracker() *turnAnchorTracker {
 
 // turnAnchorWaitingForGlide 判断当前帧是否仍在等待视口快速上推至目标区域；
 // 滑行进入顶部最后 85ms 缓停尾段、用户中断滚动或短会话未溢出时立即放行，消除停稳后干等感且绝不卡死在透明态。
-func turnAnchorWaitingForGlide(vp *state.TranscriptViewport, now, mountAt time.Time) bool {
+func turnAnchorWaitingForGlide(vp *statetranscript.TranscriptViewport, now, mountAt time.Time) bool {
 	if vp == nil || now.Sub(mountAt) >= turnAnchorBubbleMaxWait {
 		return false
 	}
@@ -321,7 +322,7 @@ func turnAnchorTailReveal(elapsed time.Duration) (alpha, y float32, done bool) {
 // 若无需平滑上推（如首轮、历史分窗或远距离直跳），返回 false 直接复用标准 ApplyUserBubbleArrive。
 func applyTurnAnchorBubbleArrive(
 	tracker *turnAnchorTracker,
-	vp *state.TranscriptViewport,
+	vp *statetranscript.TranscriptViewport,
 	row ui.Element,
 	msgID int,
 	sentAt time.Time,
@@ -381,7 +382,7 @@ func applyTurnAnchorBubbleArrive(
 // applyTurnAnchorTailReveal 在视口平滑上推期间隐藏末尾运行指示行，待视口滚到位且气泡弹出后接力柔和淡入。
 func applyTurnAnchorTailReveal(
 	tracker *turnAnchorTracker,
-	vp *state.TranscriptViewport,
+	vp *statetranscript.TranscriptViewport,
 	row ui.Element,
 	reduced bool,
 ) {
@@ -427,7 +428,7 @@ func applyTurnAnchorTailReveal(
 	ui.OnCleanup(loop.Stop)
 }
 
-func snapHasKind(items []state.TranscriptItem, kind state.TranscriptItemKind) bool {
+func snapHasKind(items []statetranscript.TranscriptItem, kind statetranscript.TranscriptItemKind) bool {
 	for i := len(items) - 1; i >= 0; i-- {
 		if items[i].Kind == kind {
 			return true
@@ -438,13 +439,13 @@ func snapHasKind(items []state.TranscriptItem, kind state.TranscriptItemKind) bo
 
 // visibleTranscriptListItems 在末段流式回复尚未完全显现时过滤 ItemDelivery，
 // 避免交付卡提前占位或与仍在追高的正文重叠穿模。
-func visibleTranscriptListItems(items []state.TranscriptItem, lastReplyRevealed bool) []state.TranscriptItem {
-	if lastReplyRevealed || !snapHasKind(items, state.ItemDelivery) {
+func visibleTranscriptListItems(items []statetranscript.TranscriptItem, lastReplyRevealed bool) []statetranscript.TranscriptItem {
+	if lastReplyRevealed || !snapHasKind(items, statetranscript.ItemDelivery) {
 		return items
 	}
-	out := make([]state.TranscriptItem, 0, len(items))
+	out := make([]statetranscript.TranscriptItem, 0, len(items))
 	for _, it := range items {
-		if it.Kind != state.ItemDelivery {
+		if it.Kind != statetranscript.ItemDelivery {
 			out = append(out, it)
 		}
 	}
@@ -453,19 +454,19 @@ func visibleTranscriptListItems(items []state.TranscriptItem, lastReplyRevealed 
 
 // shouldTrimSlackOnSettle 判断回合刚结算或交付卡刚出现时是否应清理已过期的末尾垫底 Slack，
 // 同时保留读者主动收起折叠块后的静置防突坠窗口。
-func shouldTrimSlackOnSettle(vp *state.TranscriptViewport, now time.Time, prev, sn transcriptSnap) bool {
+func shouldTrimSlackOnSettle(vp *statetranscript.TranscriptViewport, now time.Time, prev, sn transcriptSnap) bool {
 	if vp == nil || vp.Slack <= 0 || sn.holding || now.Before(vp.SlackHoldUntil) {
 		return false
 	}
 	settled := prev.tail.Running && !sn.tail.Running
-	deliveryAppeared := len(prev.items) > 0 && !snapHasKind(prev.items, state.ItemDelivery) && snapHasKind(sn.items, state.ItemDelivery)
+	deliveryAppeared := len(prev.items) > 0 && !snapHasKind(prev.items, statetranscript.ItemDelivery) && snapHasKind(sn.items, statetranscript.ItemDelivery)
 	return settled || deliveryAppeared
 }
 
 func watchTranscriptRevealSettle(
 	c *ui.Context,
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	scrollSt *ui.ScrollState,
 	revealed *ui.Signal[bool],
 	snapMemo *ui.Memo[transcriptSnap],
@@ -486,7 +487,7 @@ func watchTranscriptRevealSettle(
 			vp.Slack = 0
 			c.Post(bumpWindow)
 		}
-		if !blocked() && (scrollSt == nil || !scrollSt.Scrolling()) && listEl.AtEnd() && snapHasKind(sn.items, state.ItemDelivery) {
+		if !blocked() && (scrollSt == nil || !scrollSt.Scrolling()) && listEl.AtEnd() && snapHasKind(sn.items, statetranscript.ItemDelivery) {
 			c.Post(func() {
 				if listEl.Valid() && !blocked() && listEl.AtEnd() {
 					listEl.ScrollToEnd()

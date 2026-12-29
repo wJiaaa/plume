@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -334,7 +335,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 	})
 }
 
-func buildMainBarSegments(info state.ContextUsageInfo, cur theme.Palette) []display.BarSegment {
+func buildMainBarSegments(info statediag.ContextUsageInfo, cur theme.Palette) []display.BarSegment {
 	if len(info.Segments) > 0 {
 		segs := make([]display.BarSegment, 0, len(info.Segments))
 		for _, seg := range info.Segments {

@@ -9,7 +9,9 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -44,14 +46,14 @@ func TestSidebarAndTopToolbarTooltipPlacement(t *testing.T) {
 
 	for _, dark := range []bool{false, true} {
 		a := &state.App{SidebarOpen: true}
-		a.HostRuntime.Upd.Status = state.UpdateReady
+		a.HostRuntime.Upd.Status = stateupd.UpdateReady
 		a.HostRuntime.Upd.Version = "9.9.9"
 		h := &Host{
 			Sessions:           &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 			ToggleCmdK:         func() {},
 			ToggleSidebarClean: func() {},
 		}
-		p := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(dark, prefs.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		tester := ui.NewTester(func() {

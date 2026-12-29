@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -241,7 +242,7 @@ func inlineWellBorder(cur theme.Palette) s.Color {
 // styleRequestCard 按渲染位置统一配置请求卡外框与无障碍角色：
 // 消息流内联模式采用左对齐定宽静默净面卡片（无毛玻璃与重投影）并登记 InlineRequestHandle 供回跳与键盘聚焦；
 // 浮动模式沿用输入框上方浮卡容器（由 composerFrame 统一绘制外框）。
-func (a *view) styleRequestCard(card ui.Element, cp *state.ChatPane, maxWidth float32, label func() string) {
+func (a *view) styleRequestCard(card ui.Element, cp *pane.ChatPane, maxWidth float32, label func() string) {
 	if a.inlineMode {
 		pal := theme.Reader()
 		attrs := []s.Attr{

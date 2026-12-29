@@ -12,6 +12,9 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -42,8 +45,8 @@ func newTurnCtlHarness(t *testing.T) (*state.App, *session.Store, *sessionctl.Co
 	a := &state.App{
 		RT:               rt,
 		DataDir:          dir,
-		NewProviderModel: func(state.ComposerModel) agent.Model { return noopModel{} },
-		Prefs:            state.NewPrefsStore(state.DefaultPreferences()),
+		NewProviderModel: func(pane.ComposerModel) agent.Model { return noopModel{} },
+		Prefs:            prefs.NewStore(prefs.DefaultPreferences()),
 		Views:            map[string]*state.SessionView{},
 	}
 	a.PushHistory("")
@@ -54,7 +57,7 @@ func newTurnCtlHarness(t *testing.T) (*state.App, *session.Store, *sessionctl.Co
 	}
 	tc.TurnHost = &turnhost.Host{
 		TurnOps: turnhost.TurnOps{
-			CreateTurnModel: func(m state.ComposerModel) agent.Model { return noopModel{} },
+			CreateTurnModel: func(m pane.ComposerModel) agent.Model { return noopModel{} },
 		},
 	}
 	return a, st, sc, tc, updates
@@ -75,7 +78,7 @@ func waitUntilTurnCtl(t *testing.T, updates chan func(), desc string, cond func(
 
 func TestIndependentTitleModelNeverFallsBackOnMissing(t *testing.T) {
 	a, _, _, tc, _ := newTurnCtlHarness(t)
-	a.Models = []state.ComposerModel{
+	a.Models = []pane.ComposerModel{
 		{Id: "p/main", ProviderID: "p", ModelID: "main", Name: "Main"},
 		{Id: "p/fast", ProviderID: "p", ModelID: "fast", Name: "Fast"},
 	}
@@ -149,18 +152,18 @@ func TestFinishReplyStalledAlignsTruncatedTextAndClearsTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	truncated := "正常开头。\n好。执行。写。"
-	reply := &state.ChatMessage{
+	reply := &statetranscript.ChatMessage{
 		Id:       1,
 		Mine:     false,
 		Text:     "正常开头。\n好。执行。写。多出的未截断文本",
 		Thinking: "先检查文件",
-		ToolCalls: []*state.ToolCallEntry{
+		ToolCalls: []*statetranscript.ToolCallEntry{
 			{Id: "call-1", Name: "read"},
 		},
 	}
 	view := &state.SessionView{
 		Id:       s.ID,
-		Messages: []*state.ChatMessage{reply},
+		Messages: []*statetranscript.ChatMessage{reply},
 	}
 	a.Views[s.ID] = view
 

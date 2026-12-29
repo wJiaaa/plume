@@ -10,6 +10,7 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -188,7 +189,7 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 				BuildModelBrandIcon(BrandKiro, 16)
 				DrawPlumeBrandMark("plume-mark", 20, activeSig, hoverSig, false)
 				DrawModelBrandMark("openai-mark", "gpt-5.4", "GPT-5.4", 20, activeSig, hoverSig, false)
-				_, copiedSig = CopyIconButton(CopyButtonSpec{Key: "kit-copy", Text: func() string { return "hello" }})
+				_, copiedSig = CopyIconButton(action.CopySpec{Key: "kit-copy", Text: func() string { return "hello" }})
 			})
 			BuildPopoverSearchBar("pop-search", querySig, nil, func() string { return "Search..." }, nil)
 			BuildProviderFieldRow("Model", "Hint", func() {

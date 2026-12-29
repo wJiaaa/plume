@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
@@ -58,7 +59,7 @@ func TestGitChangesStatusRefreshPreservesFileRowIdentityAndUpdatesMeta(t *testin
 		},
 	}
 	h.setTabState(61, st)
-	ref := statewf.PanelTabRef{ID: 61, Kind: string(state.PanelGit)}
+	ref := statewf.PanelTabRef{ID: 61, Kind: string(statewf.PanelGit)}
 	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
 
 	tt := ui.NewTesterWith(func() {
@@ -178,7 +179,7 @@ func TestGitChangesTreeModePreservesRowIdentityOnStatusRefresh(t *testing.T) {
 	}
 
 	themeCalls := 0
-	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffTreeView: true})}
+	a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{DiffTreeView: true})}
 	h := &Host{
 		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
 			themeCalls++
@@ -186,7 +187,7 @@ func TestGitChangesTreeModePreservesRowIdentityOnStatusRefresh(t *testing.T) {
 		},
 	}
 	h.setTabState(62, st)
-	ref := statewf.PanelTabRef{ID: 62, Kind: string(state.PanelGit)}
+	ref := statewf.PanelTabRef{ID: 62, Kind: string(statewf.PanelGit)}
 	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
 
 	tt := ui.NewTesterWith(func() {
@@ -249,7 +250,7 @@ func TestGitSyncControlsPreserveIdentityAcrossStatusRefresh(t *testing.T) {
 	a := &state.App{}
 	h := &Host{}
 	h.setTabState(63, st)
-	ref := statewf.PanelTabRef{ID: 63, Kind: string(state.PanelGit)}
+	ref := statewf.PanelTabRef{ID: 63, Kind: string(statewf.PanelGit)}
 	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
 
 	tt := ui.NewTesterWith(func() {

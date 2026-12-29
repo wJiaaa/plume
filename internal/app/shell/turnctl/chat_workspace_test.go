@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -39,7 +40,7 @@ func TestTurnChatWorkspacePreparePersistAndEmptyCleanup(t *testing.T) {
 	}
 	a := &state.App{
 		DataDir:  dataDir,
-		Prefs:    state.NewPrefsStore(state.Preferences{ChatWorkspaceRoot: chatRoot}),
+		Prefs:    prefs.NewStore(prefs.Preferences{ChatWorkspaceRoot: chatRoot}),
 		Sessions: []session.Summary{s1},
 	}
 	scope1 := workspace.Scope{DataDir: dataDir}
@@ -117,7 +118,7 @@ func TestChatWorkspaceConditionalPersistAndWorktreeStaleReject(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = store.Close() })
-		a := &state.App{DataDir: dataDir, Prefs: state.NewPrefsStore(state.Preferences{ChatWorkspaceRoot: chatRoot})}
+		a := &state.App{DataDir: dataDir, Prefs: prefs.NewStore(prefs.Preferences{ChatWorkspaceRoot: chatRoot})}
 
 		// 1. 回合执行期间会话被移入项目：SetChatWorkspaceIfEmpty 条件拒绝，不覆盖项目归属与目录。
 		sMoved, err := store.CreateInProject(ctx, "", "")

@@ -7,8 +7,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -36,7 +37,7 @@ func (a *view) computeShortcutListSnap(m locales.Messages) *shortcutListSnap {
 	}
 	_, listPinned := a.resolveDualNavPinned(catalog)
 	st := &a.app.SessionList.Shortcuts
-	visibleList, overflowList := partitionShortcutListItems(listPinned, state.SidebarShortcutMaxVisible, false)
+	visibleList, overflowList := partitionShortcutListItems(listPinned, prefs.SidebarShortcutMaxVisible, false)
 	pinnedIDs := make([]string, 0, len(visibleList))
 	pinnedIndex := make(map[string]int, len(visibleList))
 	for i, item := range visibleList {
@@ -46,7 +47,7 @@ func (a *view) computeShortcutListSnap(m locales.Messages) *shortcutListSnap {
 	if st.Drag.Active {
 		if _, ok := pinnedIndex[st.Drag.ItemID]; !ok {
 			dragY := st.Drag.DragY
-			st.Drag = state.SidebarShortcutDragState{DragY: dragY}
+			st.Drag = statenav.SidebarShortcutDragState{DragY: dragY}
 		}
 	}
 	return &shortcutListSnap{
@@ -63,10 +64,8 @@ func (a *view) computeShortcutListSnap(m locales.Messages) *shortcutListSnap {
 func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 	c := ui.Current()
 	r := theme.Reader()
-	st := &a.app.SessionList.Shortcuts
-	if st.LeavingCollapses == nil {
-		st.LeavingCollapses = make(map[string]bool)
-	}
+	rs := a.host.ViewState()
+	leaving := rs.ensureLeavingCollapses()
 
 	snapMemo := ui.NewMemo(func() *shortcutListSnap {
 		_ = a.app.SidebarSignals().WatchShortcuts()
@@ -83,20 +82,20 @@ func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 			curReduced := a.app.ReduceMotion() || r.Peek().Reduced
 			for id := range prevPinned {
 				if _, stillPinned := sn.pinnedIndex[id]; !stillPinned && !curReduced {
-					st.LeavingCollapses[id] = true
+					leaving[id] = true
 				}
 			}
 		}
 		for id := range sn.pinnedIndex {
-			delete(st.LeavingCollapses, id)
+			delete(leaving, id)
 		}
-		st.OrderTrack = syncShortcutOrderTrack(st.OrderTrack, sn.pinnedIDs, sn.catalog, st.LeavingCollapses)
+		rs.orderTrack = syncShortcutOrderTrack(rs.orderTrack, sn.pinnedIDs, sn.catalog, leaving)
 		nextPinned := make(map[string]bool, len(sn.pinnedIndex))
 		for id := range sn.pinnedIndex {
 			nextPinned[id] = true
 		}
 		prevPinned = nextPinned
-		return append([]string(nil), st.OrderTrack...)
+		return append([]string(nil), rs.orderTrack...)
 	}
 
 	ui.Column().Key(keyPrefix+"sidebar-top-zone").Style(
@@ -107,20 +106,20 @@ func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 		// 固定在「新对话」正下方的 0px 稳定锚点：无论下方快捷项如何增删，右侧「自定义侧栏导航」浮层 Y 坐标纹丝不动。
 		ui.Box().Key(keyPrefix+"shortcuts-top-anchor").Style(
 			s.Width(s.Fill), s.Height(0), s.NoShrink(true),
-		).IgnoreInput(true).Ref(&st.TopAnchorHandle)
+		).IgnoreInput(true).Ref(&rs.topAnchorHandle)
 
 		ui.Column().Key(keyPrefix+"shortcuts-list").Style(
 			s.Width(s.Fill),
 			s.Dynamic(func() s.Attr {
 				sn := snapMemo.Get()
-				if len(sn.visibleList) > 0 || len(st.LeavingCollapses) > 0 || sn.wantMore {
+				if len(sn.visibleList) > 0 || len(leaving) > 0 || sn.wantMore {
 					return s.Padding(3, 0, 0, 0)
 				}
 				return s.Padding(0)
 			}),
 		).Children(func() {
 			ui.For(orderTrackFn, func(id string) string { return id }, func(id string) {
-				if id == state.SidebarTopNavHome {
+				if id == prefs.SidebarTopNavHome {
 					return
 				}
 				if item, ok := snapMemo.Peek().byID[id]; ok {
@@ -145,7 +144,7 @@ func isShortcutDraggable(sn *shortcutListSnap, id string) bool {
 func (a *view) buildAnimatedShortcutRowSlot(
 	r ui.Reader[theme.Palette], keyPrefix string, item sidebarShortcutItem, snapMemo *ui.Memo[*shortcutListSnap],
 ) {
-	st := &a.app.SessionList.Shortcuts
+	leavingCollapses := a.host.ViewState().ensureLeavingCollapses()
 	isPinnedFn := func() bool { return isShortcutPinned(snapMemo.Get(), item.ID) }
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
 	rowP := theme.AnimateToOrJump(func() float32 {
@@ -156,9 +155,9 @@ func (a *view) buildAnimatedShortcutRowSlot(
 	}, shortcutRowMotionAnim, reducedFn)
 	ui.Watch(func() bool { return !isPinnedFn() && clamp01(rowP.Get()) > 0.02 }, func(leaving, _ bool) {
 		if leaving {
-			st.LeavingCollapses[item.ID] = true
+			leavingCollapses[item.ID] = true
 		} else {
-			delete(st.LeavingCollapses, item.ID)
+			delete(leavingCollapses, item.ID)
 		}
 	})
 	buildAnimatedShortcutRigidSlot(
@@ -231,14 +230,10 @@ func (a *view) buildSidebarShortcutRow(
 		}),
 	)
 	shell.OnHover(func(in bool) { hoveredSig.Set(in) })
-	if st.ItemEls == nil {
-		st.ItemEls = map[string]ui.Element{}
-	}
-	st.ItemEls[itemID] = shell
+	rs := a.host.ViewState()
+	rs.setItemEl(itemID, shell)
 	ui.OnCleanup(func() {
-		if st.ItemEls != nil && st.ItemEls[itemID] == shell {
-			delete(st.ItemEls, itemID)
-		}
+		rs.deleteItemElIf(itemID, shell)
 	})
 	shell.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
 		if prog := chargeSig.Peek(); prog > 0.01 {
@@ -319,7 +314,7 @@ func (a *view) buildSidebarShortcutRow(
 		mainBtn.OnPress(func(down bool) { pressedSig.Set(down) })
 
 		consumeGesture = a.bindNavItemGesture(mainBtn, navGestureSpec{
-			Slot: state.SidebarNavSlotShortcutList, ItemID: itemID, Title: initItem.Title,
+			Slot: prefs.SidebarNavSlotShortcutList, ItemID: itemID, Title: initItem.Title,
 			CanDrag:      func() bool { return isShortcutDraggable(snapMemo.Peek(), itemID) },
 			Index:        func() int { return snapMemo.Peek().pinnedIndex[itemID] },
 			IDs:          func() []string { return snapMemo.Peek().pinnedIDs },
@@ -345,7 +340,7 @@ func partitionShortcutListItems(items []sidebarShortcutItem, maxVisible int, edi
 		return nil, nil
 	}
 	if maxVisible <= 0 {
-		maxVisible = state.SidebarShortcutMaxVisible
+		maxVisible = prefs.SidebarShortcutMaxVisible
 	}
 	if editMode || len(items) <= maxVisible {
 		return items, nil

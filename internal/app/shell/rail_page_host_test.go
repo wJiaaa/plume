@@ -13,8 +13,9 @@ import (
 
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -157,7 +158,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
 	termTab, ok := h.activePanelTab()
-	if !h.app.panelCtrl.IsPanelOpen() || !ok || termTab.Kind != string(state.PanelTerminal) || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, termTab.ID) {
+	if !h.app.panelCtrl.IsPanelOpen() || !ok || termTab.Kind != string(statewf.PanelTerminal) || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, termTab.ID) {
 		t.Fatalf("前置应打开终端面板: open=%v tab=%+v", h.app.panelCtrl.IsPanelOpen(), termTab)
 	}
 
@@ -365,7 +366,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 }
 
 func TestCloseCompactSidebarDrawerOutsideWindowDoesNotPanic(t *testing.T) {
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
 	a.SidebarOpen = true
 	a.closeCompactSidebarDrawer()

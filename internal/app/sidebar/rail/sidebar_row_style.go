@@ -573,8 +573,9 @@ func (a *view) buildProjectSortAction(keyPrefix string) {
 			a.app.SidebarSignals().BumpMenus()
 		},
 	})
-	if prev := a.app.SessionList.ProjectSortBtnHandle; prev != sortBtn {
-		a.app.SessionList.ProjectSortBtnHandle = sortBtn
+	sessState := a.sessionsState()
+	if prev := sessState.ProjectSortBtnHandle(); prev != sortBtn {
+		sessState.SetProjectSortBtnHandle(sortBtn)
 		if a.app.SessionList.ProjectSortMenuOpen {
 			ui.Current().Post(a.app.SidebarSignals().BumpMenus)
 		}

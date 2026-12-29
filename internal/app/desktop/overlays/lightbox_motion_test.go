@@ -15,6 +15,7 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 )
 
 func lightboxColorBounds(img *image.RGBA, match func(color.RGBA) bool) (ui.Rect, int) {
@@ -94,7 +95,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	tester.Frame()
 
 	// 1. 无起点矩形打开：应温和放大淡入而非首帧直接满尺寸弹出。
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "hero.png", Path: mediaPath}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "hero.png", Path: mediaPath}}, 0)
 	tester.Frame()
 	tester.Frame()
 	tester.Advance(20 * time.Millisecond)
@@ -142,7 +143,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 
 	// 2. 带画廊舞台 OriginRect 打开：应从源矩形飞行放大到居中尺寸，并在关闭时飞回源矩形。
 	origin := ui.Rect{X: 60, Y: 90, W: 220, H: 140}
-	a.OpenImageLightbox([]state.LightboxImage{{
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{
 		Title:        "hero.png",
 		Path:         mediaPath,
 		OriginRect:   origin,
@@ -184,7 +185,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	}
 
 	// 2.5 放大态（2×）直接按 Esc 关闭：单段 260ms 收口（不再串行 220ms 回正），300ms 内彻底清屏。
-	a.OpenImageLightbox([]state.LightboxImage{{
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{
 		Title:        "hero.png",
 		Path:         mediaPath,
 		OriginRect:   origin,
@@ -213,7 +214,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 
 	// 3. ReduceMotion=on 时单帧瞬切到终态并单帧关闭。
 	a.Prefs.SetReduceMotion("on")
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "hero.png", Path: mediaPath, OriginRect: origin, OriginRadius: 10}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "hero.png", Path: mediaPath, OriginRect: origin, OriginRadius: 10}}, 0)
 	tester.Frame()
 	instantBox, _ := lightboxColorBounds(tester.Image(), isGreenTint)
 	if diff := instantBox.W - restBox.W; diff < -2 || diff > 2 {
@@ -274,7 +275,7 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	tester.Frame()
 
 	// 1. 打开三图灯箱并落定，红图居中。
-	a.OpenImageLightbox([]state.LightboxImage{
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{
 		{Title: "red.png", Path: redPath},
 		{Title: "green.png", Path: greenPath},
 		{Title: "blue.png", Path: bluePath},
@@ -476,7 +477,7 @@ func TestLightboxSlideAsymmetricImagesNoOverlapOrGhosting(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	a.OpenImageLightbox([]state.LightboxImage{
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{
 		{Title: "narrow.png", Path: narrowPath},
 		{Title: "wide.png", Path: widePath},
 	}, 0)

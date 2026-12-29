@@ -11,6 +11,8 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -25,7 +27,7 @@ type titleRefreshTarget struct {
 	modelID   string
 	pricing   *llm.ModelPricing
 	useEngine bool
-	mainModel state.ComposerModel
+	mainModel pane.ComposerModel
 }
 
 // ScheduleTitleRefreshForView 在本轮正常结束且队列为空时按门槛调度后台过期标题检测。
@@ -95,7 +97,7 @@ func (t *Controller) ScheduleTitleRefreshForView(view *state.SessionView) {
 	t.startTitleRefreshAsync(view, sid, expectedTitle, snippet, ordinal, completedTurns, nowMs, target, notify)
 }
 
-func (t *Controller) resolveTitleRefreshTarget(mainModel state.ComposerModel) (titleRefreshTarget, bool) {
+func (t *Controller) resolveTitleRefreshTarget(mainModel pane.ComposerModel) (titleRefreshTarget, bool) {
 	a := t.App
 	if prefID := strings.TrimSpace(a.Prefs.TitleModel()); prefID != "" {
 		idx := a.ModelIndexByID(prefID)
@@ -280,7 +282,7 @@ func (t *Controller) commitTitleOfferOnUI(
 	}
 }
 
-func collectTitleRefreshSamples(msgs []*state.ChatMessage) ([]workflow.TitleTurnSample, int) {
+func collectTitleRefreshSamples(msgs []*statetranscript.ChatMessage) ([]workflow.TitleTurnSample, int) {
 	samples := make([]workflow.TitleTurnSample, 0, len(msgs))
 	completedTurns := 0
 	for _, msg := range msgs {

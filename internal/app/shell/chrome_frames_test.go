@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -772,14 +772,14 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			open(s2.ID)()
 			loaded(s2.ID)
 
-			setUpd := func(u state.UpdateState) func() {
+			setUpd := func(u stateupd.UpdateState) func() {
 				return func() {
 					h.app.HostRuntime.Upd = u
 					h.app.BumpUpd()
 					h.tester.Frame()
 				}
 			}
-			avail := state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+			avail := stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
 			maxi := func(v bool) func() {
 				return func() {
 					panelframe.SetPanelMaximized(&h.app.panels.frame, v)
@@ -816,11 +816,11 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			market := r.click("插件市场")
 
 			runUpdatePillLifecycle := func(page string) {
-				setUpd(state.UpdateState{})()
+				setUpd(stateupd.UpdateState{})()
 				h.settle()
 				r.run("pill", page+" 更新出现", 18, setUpd(avail), nil)
 				dl := avail
-				dl.Status, dl.Total, dl.Downloaded = state.UpdateDownloading, 100<<20, 1<<20
+				dl.Status, dl.Total, dl.Downloaded = stateupd.UpdateDownloading, 100<<20, 1<<20
 				r.run("pill", page+" 更新变下载中", 18, setUpd(dl), nil)
 				if basePill, ok := findUpdatePillBounds(h.tester); !ok {
 					t.Errorf("[%s] %s 下载中找不到更新胶囊", prof.name, page)
@@ -836,9 +836,9 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 					}
 				}
 				rd := avail
-				rd.Status = state.UpdateReady
+				rd.Status = stateupd.UpdateReady
 				r.run("pill", page+" 更新变重启", 18, setUpd(rd), nil)
-				r.run("pill", page+" 更新消失", 18, setUpd(state.UpdateState{}), nil)
+				r.run("pill", page+" 更新消失", 18, setUpd(stateupd.UpdateState{}), nil)
 				setUpd(avail)()
 				h.settle()
 			}
@@ -1003,7 +1003,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 		t.Run(prof.name+"/tsx-rail", func(t *testing.T) {
 			th, chatID, pageKey, rt := setupChromeTSXRailHarness(t, prof, "off")
 			tr := &frameRig{t: t, h: th, prof: prof, m: m, winW: 1240}
-			th.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+			th.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
 			th.app.BumpUpd()
 			th.settle()
 
@@ -1090,7 +1090,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 		t.Run(prof.name+"/tsx-page-header", func(t *testing.T) {
 			hh, chatID, alphaKey, betaKey, _, _, _, _ := setupChromeTSXPageHeaderHarness(t, prof, "off")
 			hr := &frameRig{t: t, h: hh, prof: prof, m: m, winW: 1240}
-			hh.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+			hh.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
 			hh.app.BumpUpd()
 			hh.settle()
 

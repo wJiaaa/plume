@@ -22,6 +22,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
@@ -167,7 +168,7 @@ func (b *Bridge) CmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 		out = append(out,
 			stateplugins.PluginCmdKEntry{
 				ID: "sidechat-toggle", Group: panelGroup, Title: m.SideChatCmdToggleTitle(), Subtitle: m.SideChatCmdToggleDesc(), Icon: icons.MessagesSquare,
-				Run: func() { panelframe.TogglePanelKindShortcut(b.deps.FrameHost, state.PanelSideChat) },
+				Run: func() { panelframe.TogglePanelKindShortcut(b.deps.FrameHost, statewf.PanelSideChat) },
 			},
 			stateplugins.PluginCmdKEntry{
 				ID: "sidechat-new-tab", Group: actGroup, Title: m.SideChatCmdNewTabTitle(), Subtitle: m.SideChatCmdNewTabDesc(), Icon: icons.MessagesSquare,
@@ -263,7 +264,7 @@ func (b *Bridge) AskInSideChatFromSelection(sessionID, rawText, fromLabel string
 	}
 	var targetTabID int
 	if fc.IsPanelOpen() {
-		if cur, ok := fc.ActiveTab(); ok && cur.Kind == string(state.PanelSideChat) {
+		if cur, ok := fc.ActiveTab(); ok && cur.Kind == string(statewf.PanelSideChat) {
 			targetTabID = cur.ID
 		}
 	}

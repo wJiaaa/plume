@@ -10,7 +10,7 @@ import (
 
 	setdialog "plume/internal/app/settings/dialog"
 	appearancehost "plume/internal/app/shell/hosts/appearance"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
@@ -77,7 +77,7 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	}
 
 	// 3. 打开设置弹窗后切深色：验证弹窗卡片外框（shell）与内部卡片（card）同步迅速变暗，无滞后撕裂，且 240ms 内精准落定。
-	h.app.OpenSettings(state.SecAppearance)
+	h.app.OpenSettings(statenav.SecAppearance)
 	h.notifyAll()
 	h.settle()
 	presetRect, ok := h.tester.Find("配色预设")

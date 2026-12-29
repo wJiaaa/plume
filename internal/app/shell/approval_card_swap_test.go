@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -70,7 +71,7 @@ func setupSwapSession(t *testing.T, withMessages bool) (*harness, session.Summar
 	}
 	v := &state.SessionView{Id: sess.ID}
 	if withMessages {
-		v.Messages = []*state.ChatMessage{
+		v.Messages = []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请帮我看下换卡动效", Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: "好的，我先执行一条检查命令。", Done: true},
 		}
@@ -503,7 +504,7 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 		h.app.ReplaceSessionList(append(h.app.Sessions, s2))
 		attachTestSessionView(&h.app.App, s2.ID, &state.SessionView{
 			Id: s2.ID,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 11, Seq: 0, Mine: true, Text: "第二个会话", Done: true},
 				{Id: 12, Seq: 1, Mine: false, Text: "切会话后应立即切换请求卡", Done: true},
 			},

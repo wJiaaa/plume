@@ -16,7 +16,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -58,7 +61,7 @@ func isToolVideoMedia(path, mime string) bool {
 }
 
 // BuildToolMediaStripForGroup 按工具组内调用 ID 精确匹配关联消息的 ToolImages，并渲染缩略图与 MCP 文档预览卡。
-func BuildToolMediaStripForGroup(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember) {
+func BuildToolMediaStripForGroup(a *state.App, h *Host, view *state.SessionView, cp *pane.ChatPane, sid, groupKey string, members []statetranscript.ToolGroupMember) {
 	BuildToolMediaStripForGroupExcluding(a, h, view, cp, sid, groupKey, members, nil)
 }
 
@@ -73,7 +76,7 @@ func inlineDataFingerprint(data string) string {
 
 // ToolMediaStripSignature 为工具组关联媒体与文档生成 O(1) 轻量稳定签名，供外层 ui.DynamicOn 精确去重，
 // 防止无关浮层或滚动事件导致正在按下的缩略图按钮被销毁重建。
-func ToolMediaStripSignature(view *state.SessionView, members, handled []state.ToolGroupMember) string {
+func ToolMediaStripSignature(view *state.SessionView, members, handled []statetranscript.ToolGroupMember) string {
 	msgImages := collectGroupMessageImages(view, members, handled)
 	images, videos, docs := collectToolMediaItems(members, msgImages)
 	if len(images) == 0 && len(videos) == 0 && len(docs) == 0 {
@@ -101,12 +104,19 @@ func ToolMediaStripSignature(view *state.SessionView, members, handled []state.T
 }
 
 // BuildToolMediaStripForGroupExcluding 按工具组匹配关联消息的 ToolImages，并排除已由插件卡片自绘的图片路径。
-func BuildToolMediaStripForGroupExcluding(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members, handled []state.ToolGroupMember) {
+func BuildToolMediaStripForGroupExcluding(
+	a *state.App,
+	h *Host,
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	sid, groupKey string,
+	members, handled []statetranscript.ToolGroupMember,
+) {
 	msgImages := collectGroupMessageImages(view, members, handled)
 	BuildToolMediaStrip(a, h, cp, sid, groupKey, members, msgImages)
 }
 
-func collectGroupMessageImages(view *state.SessionView, members, handled []state.ToolGroupMember) []llm.Content {
+func collectGroupMessageImages(view *state.SessionView, members, handled []statetranscript.ToolGroupMember) []llm.Content {
 	if view == nil || len(members) == 0 {
 		return nil
 	}
@@ -144,7 +154,7 @@ func collectGroupMessageImages(view *state.SessionView, members, handled []state
 	return msgImages
 }
 
-func collectHandledPluginImagePaths(members []state.ToolGroupMember) map[string]bool {
+func collectHandledPluginImagePaths(members []statetranscript.ToolGroupMember) map[string]bool {
 	if len(members) == 0 {
 		return nil
 	}
@@ -186,7 +196,7 @@ func collectHandledPluginImagePaths(members []state.ToolGroupMember) map[string]
 }
 
 // BuildToolMediaStrip 在工具组下方渲染工具结果图片/视频缩略图与 MCP 嵌入文档预览卡；无媒体/文档时零开销返回。
-func BuildToolMediaStrip(a *state.App, h *Host, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, msgImages []llm.Content) {
+func BuildToolMediaStrip(a *state.App, h *Host, cp *pane.ChatPane, sid, groupKey string, members []statetranscript.ToolGroupMember, msgImages []llm.Content) {
 	if a == nil {
 		return
 	}
@@ -209,7 +219,7 @@ func BuildToolMediaStrip(a *state.App, h *Host, cp *state.ChatPane, sid, groupKe
 	})
 }
 
-func collectToolMediaItems(members []state.ToolGroupMember, msgImages []llm.Content) ([]toolMediaImage, []toolMediaVideo, []mcpDocumentItem) {
+func collectToolMediaItems(members []statetranscript.ToolGroupMember, msgImages []llm.Content) ([]toolMediaImage, []toolMediaVideo, []mcpDocumentItem) {
 	seenImg := map[string]bool{}
 	seenVid := map[string]bool{}
 	var images []toolMediaImage
@@ -278,9 +288,9 @@ func collectToolMediaItems(members []state.ToolGroupMember, msgImages []llm.Cont
 
 func buildToolMediaThumbRow(a *state.App, h *Host, paneID, keyPrefix string, images []toolMediaImage, videos []toolMediaVideo) {
 	pal := theme.Reader()
-	lbImages := make([]state.LightboxImage, len(images))
+	lbImages := make([]stateoverlay.LightboxImage, len(images))
 	for i, img := range images {
-		lbImages[i] = state.LightboxImage{Title: img.Title, Path: img.Path, Data: img.Data, FromBubble: true}
+		lbImages[i] = stateoverlay.LightboxImage{Title: img.Title, Path: img.Path, Data: img.Data, FromBubble: true}
 	}
 	ui.Row().Key(keyPrefix+"-imgs").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 		for idx, item := range images {
@@ -304,7 +314,7 @@ func buildToolMediaThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 				},
 				OnClick: func() {
 					if img.Path != "" || img.Data != "" {
-						copied := append([]state.LightboxImage(nil), lbImages...)
+						copied := append([]stateoverlay.LightboxImage(nil), lbImages...)
 						if imgIdx >= 0 && imgIdx < len(copied) && tileEl.Valid() {
 							copied[imgIdx].OriginRect = tileEl.Bounds()
 							copied[imgIdx].OriginRadius = pal.Peek().RBtn
@@ -339,9 +349,9 @@ func buildToolMediaThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 
 func buildToolVideoThumbTile(a *state.App, h *Host, paneID, keyPrefix string, idx int, vid toolMediaVideo, _ ui.Reader[theme.Palette]) {
 	var tileEl ui.Element
-	metaMemo := ui.NewMemo(func() state.VideoThumbMeta {
+	metaMemo := ui.NewMemo(func() pane.VideoThumbMeta {
 		if h.VideoThumbState == nil {
-			return state.VideoThumbMeta{}
+			return pane.VideoThumbMeta{}
 		}
 		_ = a.Composer.VideoThumbs.EnsureVersion().Get()
 		m, _ := h.VideoThumbState(vid.Path, state.MediaThumbCardMax)
@@ -366,7 +376,7 @@ func buildToolVideoThumbTile(a *state.App, h *Host, paneID, keyPrefix string, id
 				valid = origin.W > 4 && origin.H > 4
 			}
 			meta := ui.Untrack(metaMemo.Get)
-			a.OpenVideoLightboxFor(paneID, state.VideoLightboxState{
+			a.OpenVideoLightboxFor(paneID, stateoverlay.VideoLightboxState{
 				Path:          vid.Path,
 				Title:         vid.Title,
 				OriginRect:    origin,
@@ -422,7 +432,7 @@ func resolveToolMediaImageSource(a *state.App, h *Host, img toolMediaImage) ui.I
 	}
 	return nil
 }
-func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyPrefix string, docs []mcpDocumentItem) {
+func buildToolDocumentCards(a *state.App, h *Host, cp *pane.ChatPane, sid, keyPrefix string, docs []mcpDocumentItem) {
 	pal := theme.Reader()
 	curP, popoutPane := pal.Peek(), a.WindowPopoutPane()
 	if popoutPane == nil && cp != nil && cp.IsPopout() {

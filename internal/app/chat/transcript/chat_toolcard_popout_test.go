@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
@@ -72,8 +73,8 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 	sv := &state.SessionView{Id: "sess-1"}
 	cp := pane.NewChatPane("primary", pane.ModeFull)
 	cp.SessionID = "sess-1"
-	members := []state.ToolGroupMember{{
-		Call: &state.ToolCallEntry{Id: "call-1", Name: "web_preview", Done: true},
+	members := []statetranscript.ToolGroupMember{{
+		Call: &statetranscript.ToolCallEntry{Id: "call-1", Name: "web_preview", Done: true},
 	}}
 
 	// 1. 主窗渲染：Popout=false, WindowID="main", NewWebView 转发主窗工厂。

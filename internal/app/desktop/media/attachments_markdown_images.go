@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 )
 
 const maxMarkdownHTMLImageDepth = 6
@@ -19,11 +20,11 @@ var markdownImageHTMLContainers = map[string]struct{}{
 }
 
 // CollectMarkdownLocalImages 从 Markdown 文本中按文档顺序采集全部非超链接包裹的本机图片（安全去重）。
-func CollectMarkdownLocalImages(a *state.App, baseDir, mdText string) []state.LightboxImage {
+func CollectMarkdownLocalImages(a *state.App, baseDir, mdText string) []stateoverlay.LightboxImage {
 	if strings.TrimSpace(mdText) == "" {
 		return nil
 	}
-	var out []state.LightboxImage
+	var out []stateoverlay.LightboxImage
 	seen := map[string]bool{}
 	collectMarkdownImagesInto(a, baseDir, mdText, 0, seen, &out)
 	return out
@@ -54,7 +55,7 @@ func OpenMarkdownLocalImageLightbox(a *state.App, paneID, baseDir, mdText, click
 		if title == "" {
 			title = filepath.Base(resolvedClicked)
 		}
-		images = []state.LightboxImage{{Title: title, Path: resolvedClicked, Root: baseDir}}
+		images = []stateoverlay.LightboxImage{{Title: title, Path: resolvedClicked, Root: baseDir}}
 		startIdx = 0
 	}
 	a.OpenImageLightboxFor(paneID, images, startIdx)
@@ -81,7 +82,7 @@ func (a *view) openMarkdownImageLightbox(sessionID, paneID, cwd string, msgID in
 	OpenMarkdownLocalImageLightbox(a.app, paneID, cwd, mdText, clickedDest, clickedAlt)
 }
 
-func collectMarkdownImagesInto(a *state.App, baseDir, mdText string, depth int, seen map[string]bool, out *[]state.LightboxImage) {
+func collectMarkdownImagesInto(a *state.App, baseDir, mdText string, depth int, seen map[string]bool, out *[]stateoverlay.LightboxImage) {
 	if depth > maxMarkdownHTMLImageDepth || strings.TrimSpace(mdText) == "" {
 		return
 	}
@@ -102,7 +103,7 @@ func collectMarkdownImagesInto(a *state.App, baseDir, mdText string, depth int, 
 	}
 }
 
-func collectInlineImages(a *state.App, baseDir string, in []parser.Inline, start, end int, seen map[string]bool, out *[]state.LightboxImage) {
+func collectInlineImages(a *state.App, baseDir string, in []parser.Inline, start, end int, seen map[string]bool, out *[]stateoverlay.LightboxImage) {
 	for k := start; k < end; {
 		n := in[k]
 		next := n.Next
@@ -125,7 +126,7 @@ func collectInlineImages(a *state.App, baseDir string, in []parser.Inline, start
 					if title == "" {
 						title = filepath.Base(clean)
 					}
-					*out = append(*out, state.LightboxImage{Title: title, Path: clean, Root: baseDir})
+					*out = append(*out, stateoverlay.LightboxImage{Title: title, Path: clean, Root: baseDir})
 				}
 			}
 		default:

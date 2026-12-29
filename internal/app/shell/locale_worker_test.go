@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/infra/locales"
 )
 
@@ -45,7 +45,7 @@ func TestBackgroundLocaleReadDoesNotRemountWindow(t *testing.T) {
 // 断言零数据竞态、零整窗重载且浮层状态与本地化文案稳定保持。
 func TestConcurrentBackgroundTasksDuringLocaleSwitchNeverRemountsWindow(t *testing.T) {
 	h := newT4Harness(t)
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.settle()
 
 	stop := make(chan struct{})

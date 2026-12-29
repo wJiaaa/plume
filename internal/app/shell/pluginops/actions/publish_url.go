@@ -14,7 +14,7 @@ import (
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 )
 
 // Publish 接收带真实实例代际标签的 ui.publish 视图事件：
@@ -293,7 +293,7 @@ func (h *Host) OpenPluginEntry(pluginID string) bool {
 		h.deps.App.LeavePluginRailPage()
 		h.deps.App.SyncStageNav()
 		h.deps.App.SidebarSignals().BumpShortcuts()
-		h.deps.LaunchPanelKind(state.PanelTabKind(target))
+		h.deps.LaunchPanelKind(statewf.PanelTabKind(target))
 		return true
 	default:
 		return false
@@ -311,7 +311,7 @@ func (h *Host) OpenPluginSlot(pluginID, slotID string) {
 			OpenRailPage: h.OpenRailPage,
 			OpenPanelKind: func(kind string) {
 				if h.deps.LaunchPanelKind != nil {
-					h.deps.LaunchPanelKind(state.PanelTabKind(kind))
+					h.deps.LaunchPanelKind(statewf.PanelTabKind(kind))
 				}
 			},
 			OpenSession: func(sid string) {

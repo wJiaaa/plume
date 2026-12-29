@@ -7,8 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -304,7 +304,7 @@ func (a *view) buildThemeSourceCards(darkMemo *ui.Memo[bool], skinMemo *ui.Memo[
 
 								type cardRepaintKey struct {
 									dark   bool
-									colors state.AppearanceColorsSnap
+									colors prefs.AppearanceColorsSnap
 									skin   skinBannerKey
 								}
 								firstSync := true

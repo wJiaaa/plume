@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -38,11 +39,11 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 		Id:     sess.ID,
 		Cancel: func() {},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "将 Qwen4 添加到我们的 Plume 模型配置中去", Done: true},
 			{
 				Id: 2, Seq: 1, Text: "", Done: false,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-1", Name: "bash", Pending: true, Input: json.RawMessage(`{"command":"orca skills get computer-use"}`)},
 				},
 			},

@@ -84,14 +84,14 @@ func TestPanelPreviewAudioPausesOnClosePanelAndSwitchTab(t *testing.T) {
 	a := &state.App{CurrentID: "sess-audio-pause"}
 	ctrl := NewController(a, &Host{})
 	leaf := &testAudioPreviewLeaf{players: map[int]*audio.Player{}}
-	ctrl.RegisterLeaf(state.PanelPreview, leaf)
+	ctrl.RegisterLeaf(statewf.PanelPreview, leaf)
 
-	prevRef, ok := ctrl.Open(OpenRequest{Kind: state.PanelPreview, Key: "preview:" + wavPath, OpenPanel: true})
+	prevRef, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelPreview, Key: "preview:" + wavPath, OpenPanel: true})
 	if !ok {
 		t.Fatal("打开预览标签失败")
 	}
 	leaf.players[prevRef.ID] = ap
-	filesRef, ok := ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
+	filesRef, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
 	if !ok {
 		t.Fatal("打开文件标签失败")
 	}

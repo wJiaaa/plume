@@ -18,6 +18,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -43,7 +45,7 @@ func saveToolVisualPNG(t *testing.T, name string, tester *ui.Tester) {
 func TestCollectGroupBrandBadgesSkipsNonWebToolResultURLs(t *testing.T) {
 	readIn, _ := json.Marshal(map[string]any{"path": "main.go"})
 	bashIn, _ := json.Marshal(map[string]any{"command": "ls -1"})
-	calls := []*state.ToolCallEntry{
+	calls := []*statetranscript.ToolCallEntry{
 		{Id: "tc-read", Name: "read", Input: readIn, Result: "package main\nimport \"github.com/egoist/mygo/ui\"\n", Done: true},
 		{Id: "tc-bash", Name: "bash", Input: bashIn, Result: "main.go\ngo.mod\n", Done: true},
 	}
@@ -56,7 +58,7 @@ func TestCollectGroupBrandBadgesSkipsNonWebToolResultURLs(t *testing.T) {
 
 	// 联网工具仍应正确提取正文中的网站品牌。
 	webIn, _ := json.Marshal(map[string]any{"query": "mygo github"})
-	webBadges := CollectGroupBrandBadges([]*state.ToolCallEntry{{
+	webBadges := CollectGroupBrandBadges([]*statetranscript.ToolCallEntry{{
 		Id: "tc-web", Name: "web_search", Input: webIn, Result: "https://github.com/egoist/mygo", Done: true,
 	}}, 4)
 	foundGH := false
@@ -73,7 +75,7 @@ func TestCollectGroupBrandBadgesSkipsNonWebToolResultURLs(t *testing.T) {
 func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("off")
-	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
+	a.Composer.Panes.Primary = pane.NewChatPane("primary", pane.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-tools-card"
 
 	lsIn, _ := json.Marshal(map[string]any{"path": "."})
@@ -95,11 +97,11 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 		"description": "验证错误输出卡片",
 	})
 
-	tcLS := &state.ToolCallEntry{Id: "tc-ls", Name: "ls", Input: lsIn, Result: strings.TrimSpace(dirBuf.String()), Done: true}
-	tcBash := &state.ToolCallEntry{Id: "tc-bash", Name: "bash", Input: bashIn, Result: "[0, 1, 1, 2, 3, 5, 8, 13, 21, 34]\n12586269025", Done: true}
-	tcFail := &state.ToolCallEntry{Id: "tc-fail", Name: "bash", Input: failIn, Result: "cat: /nonexistent/file.txt: No such file or directory\nexit status 1", Done: true, IsError: true}
+	tcLS := &statetranscript.ToolCallEntry{Id: "tc-ls", Name: "ls", Input: lsIn, Result: strings.TrimSpace(dirBuf.String()), Done: true}
+	tcBash := &statetranscript.ToolCallEntry{Id: "tc-bash", Name: "bash", Input: bashIn, Result: "[0, 1, 1, 2, 3, 5, 8, 13, 21, 34]\n12586269025", Done: true}
+	tcFail := &statetranscript.ToolCallEntry{Id: "tc-fail", Name: "bash", Input: failIn, Result: "cat: /nonexistent/file.txt: No such file or directory\nexit status 1", Done: true, IsError: true}
 
-	members := []state.ToolGroupMember{{Call: tcLS}, {Call: tcBash}, {Call: tcFail}}
+	members := []statetranscript.ToolGroupMember{{Call: tcLS}, {Call: tcBash}, {Call: tcFail}}
 	sv := &state.SessionView{Id: "s-tools-card"}
 	sv.SetGroupOpen("grp-demo", true)
 	tcBash.Expanded = true
@@ -210,26 +212,26 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("off")
-	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
+	a.Composer.Panes.Primary = pane.NewChatPane("primary", pane.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-long-grp"
 
-	members := make([]state.ToolGroupMember, 0, 24)
+	members := make([]statetranscript.ToolGroupMember, 0, 24)
 	for i := 1; i <= 24; i++ {
 		if i%3 == 0 {
 			in, _ := json.Marshal(map[string]any{
 				"command":     fmt.Sprintf("echo step-%02d && pwd", i),
 				"description": fmt.Sprintf("检查配置步骤 %02d", i),
 			})
-			members = append(members, state.ToolGroupMember{
-				Call: &state.ToolCallEntry{
+			members = append(members, statetranscript.ToolGroupMember{
+				Call: &statetranscript.ToolCallEntry{
 					Id: fmt.Sprintf("tc-long-%02d", i), Name: "bash", Input: in,
 					Result: fmt.Sprintf("step-%02d\n/Users/demo/project", i), Done: true, IsError: i == 9,
 				},
 			})
 		} else {
 			in, _ := json.Marshal(map[string]any{"path": fmt.Sprintf("internal/pkg/module_%02d.go", i)})
-			members = append(members, state.ToolGroupMember{
-				Call: &state.ToolCallEntry{
+			members = append(members, statetranscript.ToolGroupMember{
+				Call: &statetranscript.ToolCallEntry{
 					Id: fmt.Sprintf("tc-long-%02d", i), Name: "read", Input: in,
 					Result: "1: package pkg\n2: func Init() {}\n", Done: true,
 				},
@@ -366,7 +368,7 @@ func absInt(v int) int {
 func TestToolGroupSummaryPillVerticalAlignment2x(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("on")
-	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
+	a.Composer.Panes.Primary = pane.NewChatPane("primary", pane.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-align-2x"
 
 	skillIn, _ := json.Marshal(map[string]any{"name": "check"})
@@ -377,14 +379,14 @@ func TestToolGroupSummaryPillVerticalAlignment2x(t *testing.T) {
 	grepIn, _ := json.Marshal(map[string]any{"pattern": "plume"})
 	editIn, _ := json.Marshal(map[string]any{"path": "README.md"})
 
-	members := []state.ToolGroupMember{
-		{Call: &state.ToolCallEntry{Id: "c1", Name: "skill", Input: skillIn, Result: "ok", Done: true}},
-		{Call: &state.ToolCallEntry{Id: "c2", Name: "bash", Input: gitIn, Result: "clean", Done: true}},
-		{Call: &state.ToolCallEntry{Id: "c3", Name: "bash", Input: pyIn, Result: "1", Done: true}},
-		{Call: &state.ToolCallEntry{Id: "c4", Name: "read", Input: readIn1, Result: "readme", Done: true}},
-		{Call: &state.ToolCallEntry{Id: "c5", Name: "read", Input: readIn2, Result: "make", Done: true}},
-		{Call: &state.ToolCallEntry{Id: "c6", Name: "grep", Input: grepIn, Result: "hit", Done: true}},
-		{Call: &state.ToolCallEntry{Id: "c7", Name: "edit", Input: editIn, Result: "ok", Done: true, DiffAdded: 2, DiffRemoved: 2}},
+	members := []statetranscript.ToolGroupMember{
+		{Call: &statetranscript.ToolCallEntry{Id: "c1", Name: "skill", Input: skillIn, Result: "ok", Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "c2", Name: "bash", Input: gitIn, Result: "clean", Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "c3", Name: "bash", Input: pyIn, Result: "1", Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "c4", Name: "read", Input: readIn1, Result: "readme", Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "c5", Name: "read", Input: readIn2, Result: "make", Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "c6", Name: "grep", Input: grepIn, Result: "hit", Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "c7", Name: "edit", Input: editIn, Result: "ok", Done: true, DiffAdded: 2, DiffRemoved: 2}},
 	}
 	sv := &state.SessionView{Id: "s-align-2x"}
 	v := newView(a, nil)

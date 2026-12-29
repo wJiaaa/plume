@@ -16,6 +16,7 @@ import (
 	setstorage "plume/internal/app/settings/storage"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
@@ -57,7 +58,7 @@ func TestWorkspacePanelSnapshotIsolatesDraftPopouts(t *testing.T) {
 		h.app.ActivePane().SessionID = sid
 		h.app.CommitActiveSession(sid)
 		h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
-		ref, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
+		ref, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
 		if !ok {
 			t.Fatalf("无法为会话 %q 打开文件面板", sid)
 		}
@@ -161,7 +162,7 @@ func TestDeleteAllArchivedCleansPopoutPanelsAndCancelsRunning(t *testing.T) {
 func TestAppCloseDrainsWritersAndCancelsViews(t *testing.T) {
 	dataDir := t.TempDir()
 	projDir := t.TempDir()
-	a := newApp(dataDir, nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	a := newApp(dataDir, nil, stateprefs.DefaultPreferences(), func(fn func()) { fn() })
 
 	var viewCanceled, updCanceled atomic.Bool
 	attachTestSessionView(&a.App, "running", &state.SessionView{Id: "running", Cancel: func() { viewCanceled.Store(true) }})

@@ -15,6 +15,7 @@ import (
 	panelsubagents "plume/internal/app/panel/subagents"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
@@ -30,7 +31,7 @@ func (c *Controller) Detach(tabID int, targetWindowID string) (statewf.PanelTabR
 		return statewf.PanelTabRef{}, false
 	}
 	ref := layout.Tabs[idx]
-	if ref.Kind == string(state.PanelStart) {
+	if ref.Kind == string(statewf.PanelStart) {
 		return statewf.PanelTabRef{}, false
 	}
 
@@ -63,7 +64,7 @@ func (c *Controller) Detach(tabID int, targetWindowID string) (statewf.PanelTabR
 	}
 	title = meta.Title
 	icon = meta.Icon
-	kind := state.PanelTabKind(detachedRef.Kind)
+	kind := statewf.PanelTabKind(detachedRef.Kind)
 	var mountSeq uint64
 	if c.tracksPanelMountSeq(kind) {
 		mountSeq = c.nextMountSeqValue()
@@ -146,7 +147,7 @@ func (c *Controller) Dock(tabID int, targetScope statewf.PanelOwnerKey) (statewf
 	if dt.Icon != nil {
 		meta.Icon = dt.Icon
 	}
-	kind := state.PanelTabKind(dockedRef.Kind)
+	kind := statewf.PanelTabKind(dockedRef.Kind)
 	var mountSeq uint64
 	if c.tracksPanelMountSeq(kind) {
 		mountSeq = c.nextMountSeqValue()
@@ -183,11 +184,11 @@ func (c *Controller) Dock(tabID int, targetScope statewf.PanelOwnerKey) (statewf
 
 	if destSID == c.activeScope.SessionID {
 		c.header.RevealActiveTab = true
-		if hadPrev && prevActive.ID != dockedRef.ID && prevActive.Kind != string(state.PanelStart) {
+		if hadPrev && prevActive.ID != dockedRef.ID && prevActive.Kind != string(statewf.PanelStart) {
 			c.setTabVisible(prevActive, false)
 		}
 		c.setTabVisible(dockedRef, true)
-		if kind == state.PanelTerminal {
+		if kind == statewf.PanelTerminal {
 			c.focusTerminalByID(dockedRef.ID)
 		}
 	} else {
@@ -219,7 +220,7 @@ func (c *Controller) needsCatalogReconcile() bool {
 			continue
 		}
 		for _, ref := range layout.Tabs {
-			kind := state.PanelTabKind(ref.Kind)
+			kind := statewf.PanelTabKind(ref.Kind)
 			if (c.isContractPluginKind(kind) && !c.hasPluginPanelKind(ref.Kind)) || c.isNativeToggleableKindDisabled(kind) {
 				return true
 			}
@@ -235,7 +236,7 @@ func (c *Controller) needsCatalogReconcile() bool {
 		if dt == nil {
 			continue
 		}
-		kind := state.PanelTabKind(dt.Ref.Kind)
+		kind := statewf.PanelTabKind(dt.Ref.Kind)
 		if (c.isContractPluginKind(kind) && !c.hasPluginPanelKind(dt.Ref.Kind)) || c.isNativeToggleableKindDisabled(kind) {
 			return true
 		}
@@ -275,7 +276,7 @@ func (c *Controller) reconcileCatalog(notify bool) bool {
 		removedAny := false
 		removedActive := false
 		for _, ref := range layout.Tabs {
-			kind := state.PanelTabKind(ref.Kind)
+			kind := statewf.PanelTabKind(ref.Kind)
 			if !c.isNativeToggleableKindDisabled(kind) && (isBuiltinPanelKind(kind) || c.leafForKind(kind) != nil || c.hasPluginPanelKind(ref.Kind)) {
 				kept = append(kept, ref)
 				continue
@@ -321,7 +322,7 @@ func (c *Controller) reconcileCatalog(notify bool) bool {
 		if dt == nil {
 			continue
 		}
-		kind := state.PanelTabKind(dt.Ref.Kind)
+		kind := statewf.PanelTabKind(dt.Ref.Kind)
 		if !c.isNativeToggleableKindDisabled(kind) && (isBuiltinPanelKind(kind) || c.leafForKind(kind) != nil || c.hasPluginPanelKind(dt.Ref.Kind)) {
 			continue
 		}
@@ -384,7 +385,7 @@ func (c *Controller) rehydrateScopeDeferred(sid string, layout *scopeLayout, m l
 	deferredActive := strings.TrimSpace(layout.DeferredActiveKey)
 
 	prevActive, hadPrev := c.activeTabInLayout(layout)
-	var remaining []state.SavedPanelTab
+	var remaining []prefs.SavedPanelTab
 	rehydrated := false
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}
 	if sid == c.activeScope.SessionID {
@@ -499,7 +500,7 @@ func (c *Controller) BindPopoutWebViewFactory(
 		dt.NewWebView = newWV
 		if newWV != nil {
 			c.notifyMountSeq(tabID, dt.Ref.Kind, dt.Ref.Owner.WindowID, true, dt.MountSeq)
-			if state.PanelTabKind(dt.Ref.Kind) != state.PanelPreview {
+			if statewf.PanelTabKind(dt.Ref.Kind) != statewf.PanelPreview {
 				c.resetPopoutLeafState(dt.Ref.Kind, tabID, dt.Ref.Owner.WindowID)
 			}
 		}
@@ -513,42 +514,42 @@ func (c *Controller) resetPopoutLeafState(kindStr string, tabID int, windowID st
 	if c == nil || c.host == nil {
 		return
 	}
-	switch state.PanelTabKind(kindStr) {
-	case state.PanelPreview:
+	switch statewf.PanelTabKind(kindStr) {
+	case statewf.PanelPreview:
 		if c.host.Preview != nil {
 			preview.ResetPopoutState(c.host.Preview, tabID, nil)
 		}
-	case state.PanelBrowser:
+	case statewf.PanelBrowser:
 		if c.host.Browser != nil {
 			panelbrowser.ResetPopoutState(c.host.Browser, tabID, windowID)
 		}
-	case state.PanelSideChat:
+	case statewf.PanelSideChat:
 		if c.host.SideChat != nil {
 			panelsidechat.ResetPopoutState(c.host.SideChat, tabID, windowID)
 		}
-	case state.PanelSubagents:
+	case statewf.PanelSubagents:
 		if c.host.Subagents != nil {
 			panelsubagents.ResetPopoutState(c.host.Subagents, tabID, windowID)
 		}
-	case state.PanelWebPreview:
+	case statewf.PanelWebPreview:
 		if c.host.WebPreview != nil {
 			panelwebpreview.ResetPopoutState(c.host.WebPreview, tabID, windowID)
 		}
 	}
 }
 
-func (c *Controller) tracksPanelMountSeq(kind state.PanelTabKind) bool {
-	return c.isContractPluginKind(kind) || kind == state.PanelBrowser || kind == state.PanelWebPreview
+func (c *Controller) tracksPanelMountSeq(kind statewf.PanelTabKind) bool {
+	return c.isContractPluginKind(kind) || kind == statewf.PanelBrowser || kind == statewf.PanelWebPreview
 }
 
-func (c *Controller) isNativeToggleableKindDisabled(kind state.PanelTabKind) bool {
+func (c *Controller) isNativeToggleableKindDisabled(kind statewf.PanelTabKind) bool {
 	if c == nil || c.app == nil {
 		return false
 	}
 	switch kind {
-	case state.PanelBrowser:
+	case statewf.PanelBrowser:
 		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelbrowser.PluginID, true) })
-	case state.PanelWebPreview:
+	case statewf.PanelWebPreview:
 		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelwebpreview.PluginID, true) })
 	default:
 		return false

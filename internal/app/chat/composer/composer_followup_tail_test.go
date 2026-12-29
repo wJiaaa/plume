@@ -6,13 +6,15 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 )
 
 func TestComposerFollowupSuppressedByChoicesCard(t *testing.T) {
 	app := &state.App{
 		CurrentID: "sess-tail",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		Sessions:  []session.Summary{{ID: "sess-tail"}},
 	}
 	v := newView(app, nil)
@@ -23,7 +25,7 @@ func TestComposerFollowupSuppressedByChoicesCard(t *testing.T) {
 	// 1. 纯文本带 :followup 正常提取幽灵建议。
 	plainView := &state.SessionView{
 		Id: "sess-tail",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: false, Done: true, Text: "分析完成。\n:followup[导出完整报告]"},
 		},
 	}
@@ -41,7 +43,7 @@ func TestComposerFollowupSuppressedByChoicesCard(t *testing.T) {
 	}, "\n")
 	bothView := &state.SessionView{
 		Id: "sess-tail",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 2, Seq: 2, Mine: false, Done: true, Text: bothText},
 		},
 	}
@@ -52,7 +54,7 @@ func TestComposerFollowupSuppressedByChoicesCard(t *testing.T) {
 	// 3. 落盘携带 InteractionCard 时同样压制 :followup。
 	cardView := &state.SessionView{
 		Id: "sess-tail",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{
 				Id:   3,
 				Seq:  3,

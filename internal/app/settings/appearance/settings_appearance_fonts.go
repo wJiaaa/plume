@@ -9,8 +9,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
@@ -50,7 +50,7 @@ func localMonoFontStack(family string) string {
 
 // ensureMonoFontsProbed 仅触发一次后台系统字体探测，绝不在渲染帧主线程同步调用 ui.FontFamilies()。
 func (a *view) ensureMonoFontsProbed() {
-	st := &a.app.Settings.AppearanceFonts
+	st := a.fontsState()
 	if st.ProbeStarted {
 		return
 	}
@@ -88,18 +88,19 @@ func (a *view) ensureMonoFontsProbed() {
 		}
 		sort.Strings(extras)
 		update(func() {
-			a.app.Settings.AppearanceFonts.AllFamilies = all
-			a.app.Settings.AppearanceFonts.ExtraMono = extras
-			a.app.Settings.AppearanceFonts.SetProbed(true)
+			st.AllFamilies = all
+			st.ExtraMono = extras
+			st.SetProbed(true)
 		})
 	}()
 }
 
 func (a *view) codeFontAvailable(opt codeFontOption) bool {
-	if opt.family == "" || !a.app.Settings.AppearanceFonts.Probed {
+	st := a.fontsState()
+	if opt.family == "" || !st.Probed {
 		return true
 	}
-	return a.app.Settings.AppearanceFonts.AllFamilies[strings.ToLower(opt.family)]
+	return st.AllFamilies[strings.ToLower(opt.family)]
 }
 
 func (a *view) matchCodeFontOption(stack string) (codeFontOption, bool) {
@@ -112,7 +113,7 @@ func (a *view) matchCodeFontOption(stack string) (codeFontOption, bool) {
 			return opt, true
 		}
 	}
-	for _, fam := range a.app.Settings.AppearanceFonts.ExtraMono {
+	for _, fam := range a.fontsState().ExtraMono {
 		st := localMonoFontStack(fam)
 		if collapseSpaces(st) == norm {
 			return codeFontOption{label: fam, family: fam, stack: st}, true
@@ -122,20 +123,21 @@ func (a *view) matchCodeFontOption(stack string) (codeFontOption, bool) {
 }
 
 func (a *view) codeFontMenuOptions(curOpt codeFontOption, matched bool) []codeFontOption {
-	out := make([]codeFontOption, 0, len(builtinCodeFontOptions)+len(a.app.Settings.AppearanceFonts.ExtraMono))
+	extraMono := a.fontsState().ExtraMono
+	out := make([]codeFontOption, 0, len(builtinCodeFontOptions)+len(extraMono))
 	for _, opt := range builtinCodeFontOptions {
 		if a.codeFontAvailable(opt) || (matched && opt.stack == curOpt.stack) {
 			out = append(out, opt)
 		}
 	}
-	for _, fam := range a.app.Settings.AppearanceFonts.ExtraMono {
+	for _, fam := range extraMono {
 		out = append(out, codeFontOption{label: fam, family: fam, stack: localMonoFontStack(fam)})
 	}
 	return out
 }
 
 func (a *view) buildUIFontRow(darkMemo *ui.Memo[bool]) {
-	st := &a.app.Settings.AppearanceFonts
+	st := a.fontsState()
 	readSaved := func() string { return a.app.Prefs.UiFontStackFor(darkMemo.Peek()) }
 	if !st.UiFontEditing {
 		st.UiFontDraft = ui.Untrack(readSaved)
@@ -143,7 +145,7 @@ func (a *view) buildUIFontRow(darkMemo *ui.Memo[bool]) {
 	draftSig := ui.NewSignal(st.UiFontDraft)
 	type uiFontSyncKey struct {
 		dark  bool
-		prefs state.AppearanceModeSnap
+		prefs stateprefs.AppearanceModeSnap
 	}
 	firstSync := true
 	ui.Watch(func() uiFontSyncKey {
@@ -175,7 +177,7 @@ func (a *view) buildUIFontRow(darkMemo *ui.Memo[bool]) {
 				OnChange: func(v string) {
 					st.UiFontDraft = v
 					st.UiFontEditing = true
-					sanitized := state.SanitizeFontStack(v)
+					sanitized := stateprefs.SanitizeFontStack(v)
 					if darkMemo.Peek() {
 						a.app.Prefs.SetDarkUIFont(sanitized)
 					} else {
@@ -200,7 +202,7 @@ func (a *view) buildUIFontRow(darkMemo *ui.Memo[bool]) {
 
 func (a *view) buildCodeFontRows() {
 	a.ensureMonoFontsProbed()
-	st := &a.app.Settings.AppearanceFonts
+	st := a.fontsState()
 
 	optionLabel := func(opt codeFontOption) string {
 		name := opt.label
@@ -305,7 +307,7 @@ func (a *view) buildCodeFontRows() {
 						st.CodeFontDraft = v
 						st.CodeFontEditing = true
 						st.SetCodeCustomOpen(true)
-						a.app.Prefs.SetCodeFont(state.SanitizeFontStack(v))
+						a.app.Prefs.SetCodeFont(stateprefs.SanitizeFontStack(v))
 						a.savePreferences()
 					},
 				})

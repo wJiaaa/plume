@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/llm"
@@ -17,7 +18,7 @@ import (
 
 // CollectCallbacks 定义由 panel/frame 注入的全部只读定位与打开回调（零跨垂直域反向依赖）。
 type CollectCallbacks struct {
-	LaunchKind           func(kind state.PanelTabKind)
+	LaunchKind           func(kind statewf.PanelTabKind)
 	OpenTasksPanel       func(locateJobID string)
 	OpenGitPanel         func()
 	OpenFilePreview      func(path string)
@@ -39,10 +40,10 @@ type CollectCallbacks struct {
 // CollectAllSections 汇总当前会话全部 11 类动态分区快照，严格按 SectionCatalog 确定性顺序产出。
 func CollectAllSections(
 	a *state.App,
-	sp *state.StartPaneState,
+	sp *statewf.StartPaneState,
 	cache *HarvestCache,
 	sid, cwd string,
-	plug state.StartPanePluginSnapshot,
+	plug statewf.StartPanePluginSnapshot,
 	cb CollectCallbacks,
 ) []SectionSnapshot {
 	if a == nil {
@@ -80,7 +81,7 @@ func CollectAllSections(
 	return mergePluginStartPaneItems(a, sections, sid, cwd, scratchRoot, cb)
 }
 
-func collectSubagentsSection(sessions []session.Summary, loading func(string) bool, sid string, tasks []state.StartPaneSubagentItem, cb CollectCallbacks) SectionSnapshot {
+func collectSubagentsSection(sessions []session.Summary, loading func(string) bool, sid string, tasks []statewf.StartPaneSubagentItem, cb CollectCallbacks) SectionSnapshot {
 	seen := map[string]struct{}{}
 	var items []SectionItem
 	running := false
@@ -117,7 +118,7 @@ func collectSubagentsSection(sessions []session.Summary, loading func(string) bo
 					return
 				}
 				if cb.LaunchKind != nil {
-					cb.LaunchKind(state.PanelSubagents)
+					cb.LaunchKind(statewf.PanelSubagents)
 				}
 			},
 		})
@@ -147,7 +148,7 @@ func collectSubagentsSection(sessions []session.Summary, loading func(string) bo
 				Running:    isRun,
 				OnClick: func() {
 					if cb.LaunchKind != nil {
-						cb.LaunchKind(state.PanelSubagents)
+						cb.LaunchKind(statewf.PanelSubagents)
 					}
 				},
 			})
@@ -160,7 +161,7 @@ func collectSubagentsSection(sessions []session.Summary, loading func(string) bo
 		Running:    running,
 		OnViewAll: func() {
 			if cb.LaunchKind != nil {
-				cb.LaunchKind(state.PanelSubagents)
+				cb.LaunchKind(statewf.PanelSubagents)
 			}
 		},
 	}
@@ -198,7 +199,7 @@ func collectSideQuestionsSection(sessions []session.Summary, loading func(string
 					return
 				}
 				if cb.LaunchKind != nil {
-					cb.LaunchKind(state.PanelSideChat)
+					cb.LaunchKind(statewf.PanelSideChat)
 				}
 			},
 		})
@@ -210,7 +211,7 @@ func collectSideQuestionsSection(sessions []session.Summary, loading func(string
 		Running:    running,
 		OnViewAll: func() {
 			if cb.LaunchKind != nil {
-				cb.LaunchKind(state.PanelSideChat)
+				cb.LaunchKind(statewf.PanelSideChat)
 			}
 		},
 	}

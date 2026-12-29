@@ -19,7 +19,10 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	deskbridge "plume/internal/app/desktop/bridge"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -74,7 +77,7 @@ func TestI18nCatalogDefaultChineseAndEnglish(t *testing.T) {
 }
 
 func TestDesktopMenusLocalized(t *testing.T) {
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
 	b := deskbridge.NewDesktopBridge(nil, &a.App, &a.desktop.bridge)
 	noop := func() {}
@@ -130,7 +133,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 		h.tester.SetLocale(tag)
 	}
 
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
 	h.settle()
 
@@ -187,7 +190,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	}
 
 	// 切到外观页确认所有静态切片重构项也实时为英文。
-	h.app.OpenSettings(state.SecAppearance)
+	h.app.OpenSettings(statenav.SecAppearance)
 	h.notifyAll()
 	h.settle()
 	for _, want := range []string{"Light theme", "Code appearance", "Typography & code", "Plume Default", "Reset"} {
@@ -197,7 +200,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	}
 
 	// 切回常规页点击 System，回到默认中文。
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("System"); err != nil {
@@ -302,15 +305,15 @@ func TestMainUIEnglishRender(t *testing.T) {
 	h.notifyAll()
 
 	// 3. 右侧面板（项目文件 / Git）在项目会话下应渲染英文界面与非仓库提示。
-	panelframe.TogglePanelKindShortcut(&h.app.panels.frame, state.PanelFiles)
+	panelframe.TogglePanelKindShortcut(&h.app.panels.frame, statewf.PanelFiles)
 	h.settle()
-	if cur, ok := h.activePanelTab(); !ok || cur.Kind != string(state.PanelFiles) {
+	if cur, ok := h.activePanelTab(); !ok || cur.Kind != string(statewf.PanelFiles) {
 		t.Fatalf("项目会话应可打开项目文件面板，实际=%+v (ok=%v)", cur, ok)
 	}
-	panelframe.TogglePanelKindShortcut(&h.app.panels.frame, state.PanelGit)
+	panelframe.TogglePanelKindShortcut(&h.app.panels.frame, statewf.PanelGit)
 	h.applyUntil("wait git panel non-repo status", func() bool {
 		cur, ok := h.activePanelTab()
-		if !ok || cur.Kind != string(state.PanelGit) {
+		if !ok || cur.Kind != string(statewf.PanelGit) {
 			return false
 		}
 		h.tester.Frame()
@@ -323,7 +326,7 @@ func TestMainUIEnglishRender(t *testing.T) {
 
 	// 4. 工具组汇总、相对时间与对话时间格式化。
 	en := locales.In("en")
-	calls := []*state.ToolCallEntry{
+	calls := []*statetranscript.ToolCallEntry{
 		{Id: "1", Name: "read", Input: json.RawMessage(`{"path":"a.go"}`), Done: true},
 		{Id: "2", Name: "read", Input: json.RawMessage(`{"path":"b.go"}`), Done: true},
 		{Id: "3", Name: "bash", Input: json.RawMessage(`{"command":"go test"}`), Done: true, IsError: true},

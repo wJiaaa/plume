@@ -10,7 +10,6 @@ import (
 
 	setcatalog "plume/internal/app/settings/catalog"
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -24,7 +23,7 @@ import (
 )
 
 func (a *view) buildModelEditorDialog() {
-	ui.DynamicOn(a.app.Settings.SettingsModels.WatchModelModal, func(d *state.ModelEditorModalState) {
+	ui.DynamicOn(a.modelsState().WatchModelModal, func(d *setproviders.ModelEditorModalState) {
 		if d == nil {
 			return
 		}
@@ -32,13 +31,14 @@ func (a *view) buildModelEditorDialog() {
 	})
 }
 
-func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState) {
+func (a *view) buildModelEditorDialogBody(d *setproviders.ModelEditorModalState) {
+	st := a.modelsState()
 	closeModal := func() {
-		a.app.Settings.SettingsModels.SetModelModal(nil)
+		st.SetModelModal(nil)
 	}
 	ms := newModelEditorSignals(d)
 	firstSync := true
-	ui.Watch(a.app.Settings.SettingsModels.WatchPageRev, func(_, _ uint64) {
+	ui.Watch(st.WatchPageRev, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return
@@ -102,7 +102,7 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState) {
 			}
 		}
 		next = llm.ApplyImageModelDefaults(next)
-		errMsg := setproviders.SaveProviderModel(a.app, a.host.Providers, d.ProviderID, next, d.OrigModelID)
+		errMsg := setproviders.SaveProviderModel(a.app, a.providersHost(), d.ProviderID, next, d.OrigModelID)
 		if errMsg != "" {
 			d.ErrText = errMsg
 			ms.errText.Set(errMsg)
@@ -220,7 +220,7 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState) {
 	})
 }
 
-func buildModelEditorIdentity(d *state.ModelEditorModalState, ms *modelEditorSignals, submit func()) {
+func buildModelEditorIdentity(d *setproviders.ModelEditorModalState, ms *modelEditorSignals, submit func()) {
 	form.Field(form.FieldSpec{Key: "medit-id-f", Label: locales.ModelEditorModelId(), Hint: locales.ModelEditorModelIdHint(), Required: true}, func() {
 		_, in := form.TextField(form.TextFieldSpec{
 			BoxKey:      "medit-id-box",
@@ -270,7 +270,7 @@ func buildModelEditorIdentity(d *state.ModelEditorModalState, ms *modelEditorSig
 	})
 }
 
-func buildModelEditorLimits(d *state.ModelEditorModalState, ms *modelEditorSignals, valMemo *ui.Memo[modelEditorValidation]) {
+func buildModelEditorLimits(d *setproviders.ModelEditorModalState, ms *modelEditorSignals, valMemo *ui.Memo[modelEditorValidation]) {
 	r := theme.Reader()
 	ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		limitField := func(key string, labelFn func() string, sig *ui.Signal[string], okFn func() bool, dst *string, ref *ui.Element) {
@@ -309,7 +309,7 @@ func buildModelEditorLimits(d *state.ModelEditorModalState, ms *modelEditorSigna
 	})
 }
 
-func buildModelEditorPrices(d *state.ModelEditorModalState, ms *modelEditorSignals, valMemo *ui.Memo[modelEditorValidation]) {
+func buildModelEditorPrices(d *setproviders.ModelEditorModalState, ms *modelEditorSignals, valMemo *ui.Memo[modelEditorValidation]) {
 	r := theme.Reader()
 	labelFns := [4]func() string{
 		locales.ModelEditorInputPrice,

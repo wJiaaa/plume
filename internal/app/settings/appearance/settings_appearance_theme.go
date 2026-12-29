@@ -8,8 +8,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
@@ -50,7 +50,7 @@ func (a *view) buildModeColorSection(darkMemo *ui.Memo[bool], skinMemo *ui.Memo[
 	r := theme.Reader()
 	type colorSyncKey struct {
 		dark   bool
-		colors state.AppearanceColorsSnap
+		colors stateprefs.AppearanceColorsSnap
 		skin   skinBannerKey
 	}
 	colorSyncMemo := ui.NewMemo(func() colorSyncKey {
@@ -58,7 +58,7 @@ func (a *view) buildModeColorSection(darkMemo *ui.Memo[bool], skinMemo *ui.Memo[
 	})
 	type contrastSyncKey struct {
 		dark  bool
-		prefs state.AppearanceModeSnap
+		prefs stateprefs.AppearanceModeSnap
 	}
 	contrastSyncMemo := ui.NewMemo(func() contrastSyncKey {
 		return contrastSyncKey{dark: darkMemo.Get(), prefs: a.app.Prefs.AppearanceModeSnap()}
@@ -245,15 +245,7 @@ func (a *view) setModeColor(darkMode bool, slot int, hex string) {
 }
 
 func (a *view) colorPickerAnchorFor(key string) *ui.Element {
-	if a.app.Settings.ColorPickerAnchors == nil {
-		a.app.Settings.ColorPickerAnchors = map[string]*ui.Element{}
-	}
-	h := a.app.Settings.ColorPickerAnchors[key]
-	if h == nil {
-		h = &ui.Element{}
-		a.app.Settings.ColorPickerAnchors[key] = h
-	}
-	return h
+	return a.uiState().ColorPickerAnchorFor(key)
 }
 
 func buildColorFieldWithPicker[S comparable](
@@ -265,6 +257,7 @@ func buildColorFieldWithPicker[S comparable](
 	readOnly bool,
 	onChange func(string),
 ) {
+	uiSt := a.uiState()
 	anchor := a.colorPickerAnchorFor(key)
 	hexSig := kit.WatchDerivedSignal(func() string {
 		_ = watchSrc.Get()
@@ -277,10 +270,10 @@ func buildColorFieldWithPicker[S comparable](
 		ReadOnly: readOnly,
 		OnChange: onChange,
 		OnPickClick: func() {
-			if a.app.Settings.PeekColorPickerKey() == key {
-				a.app.Settings.SetColorPickerKey("")
+			if uiSt.PeekColorPickerKey() == key {
+				uiSt.SetColorPickerKey("")
 			} else {
-				a.app.Settings.SetColorPickerKey(key)
+				uiSt.SetColorPickerKey(key)
 			}
 		},
 	})
@@ -288,12 +281,13 @@ func buildColorFieldWithPicker[S comparable](
 	if readOnly {
 		return
 	}
-	overlay.PopoverHost(func() bool { return a.app.Settings.WatchColorPickerKey() == key }, func() {
+	overlay.PopoverHost(func() bool { return uiSt.WatchColorPickerKey() == key }, func() {
 		a.renderColorPickerPopover(*anchor, key, labelFn, hexSig, onChange)
 	})
 }
 
 func (a *view) renderColorPickerPopover(anchor ui.Element, key string, labelFn func() string, hexSig *ui.Signal[string], onChange func(string)) {
+	uiSt := a.uiState()
 	parseColor := func(raw string) s.Color {
 		return theme.ParseHexOr(raw, theme.AccentBlue)
 	}
@@ -318,8 +312,8 @@ func (a *view) renderColorPickerPopover(anchor ui.Element, key string, labelFn f
 		Role:      ui.RoleDialog,
 		Label:     labelFn,
 		OnClose: func() {
-			if a.app.Settings.PeekColorPickerKey() == key {
-				a.app.Settings.SetColorPickerKey("")
+			if uiSt.PeekColorPickerKey() == key {
+				uiSt.SetColorPickerKey("")
 			}
 		},
 		Body: func(ui.Element) {

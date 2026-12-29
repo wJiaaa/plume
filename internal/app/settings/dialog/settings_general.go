@@ -9,8 +9,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -36,7 +36,7 @@ func (a *view) buildGeneralPage() {
 	table.SectionBlock(locales.SettingsGeneralBehaviorGroup, nil, func() {
 		a.buildBoolSettingRowIcon(icons.Sparkles, "set-autotitle", locales.SettingsAutoTitleTitle, locales.SettingsAutoTitleDetail,
 			a.app.Prefs.AutoTitleEnabled, func(on bool) {
-				a.app.Prefs.SetAutoTitle(state.BoolPtr(on))
+				a.app.Prefs.SetAutoTitle(prefs.BoolPtr(on))
 				a.app.SavePreferences()
 			},
 		)
@@ -105,16 +105,16 @@ func (a *view) buildGeneralPage() {
 	table.SectionBlock(locales.SettingsGeneralDesktopGroup, nil, func() {
 		a.buildBoolSettingRowIcon(icons.Bell, "set-notify", locales.SettingsNotificationsTitle, locales.SettingsNotificationsDetail,
 			a.app.Prefs.NotificationsEnabled, func(on bool) {
-				a.app.Prefs.SetSystemNotifications(state.BoolPtr(on))
+				a.app.Prefs.SetSystemNotifications(prefs.BoolPtr(on))
 				a.app.SavePreferences()
 			},
 		)
 		a.buildBoolSettingRowIcon(icons.Sun, "set-keepawake", locales.SettingsKeepAwakeTitle, locales.SettingsKeepAwakeDetail,
 			a.app.Prefs.KeepAwakeEnabled, func(on bool) {
 				if !on {
-					a.app.Prefs.SetKeepAwakePolicy(state.KeepAwakePolicyOff)
-				} else if cur := ui.Untrack(a.app.Prefs.KeepAwakePolicy); cur == "" || cur == state.KeepAwakePolicyOff {
-					a.app.Prefs.SetKeepAwakePolicy(state.KeepAwakePolicySystem)
+					a.app.Prefs.SetKeepAwakePolicy(prefs.KeepAwakePolicyOff)
+				} else if cur := ui.Untrack(a.app.Prefs.KeepAwakePolicy); cur == "" || cur == prefs.KeepAwakePolicyOff {
+					a.app.Prefs.SetKeepAwakePolicy(prefs.KeepAwakePolicySystem)
 				}
 				a.app.SavePreferences()
 				a.app.SyncKeepAwake()
@@ -171,8 +171,8 @@ func (a *view) buildKeepAwakePolicyRow() {
 			Options: func() []form.SelectOption {
 				displayOn := ui.Untrack(a.app.Prefs.KeepAwakeDisplayEnabled)
 				return []form.SelectOption{
-					{Key: "system", Title: locales.SettingsKeepAwakeSystem(), Selected: !displayOn, OnClick: func() { applyPolicy(state.KeepAwakePolicySystem) }},
-					{Key: "display", Title: locales.SettingsKeepAwakeDisplay(), Selected: displayOn, OnClick: func() { applyPolicy(state.KeepAwakePolicyDisplay) }},
+					{Key: "system", Title: locales.SettingsKeepAwakeSystem(), Selected: !displayOn, OnClick: func() { applyPolicy(prefs.KeepAwakePolicySystem) }},
+					{Key: "display", Title: locales.SettingsKeepAwakeDisplay(), Selected: displayOn, OnClick: func() { applyPolicy(prefs.KeepAwakePolicyDisplay) }},
 				}
 			},
 		}).Label(locales.SettingsKeepAwakePolicyTitle)

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/molecules/diffstream"
@@ -126,12 +127,12 @@ func TestGitChangesTreeViewUsesTabCacheAndDisposesCleanly(t *testing.T) {
 		},
 	}
 	st.EnsureMaps()
-	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffTreeView: true})}
+	a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{DiffTreeView: true})}
 	h := &Host{
 		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{Background: bg} },
 	}
 	h.setTabState(27, st)
-	ref := statewf.PanelTabRef{ID: 27, Kind: string(state.PanelGit)}
+	ref := statewf.PanelTabRef{ID: 27, Kind: string(statewf.PanelGit)}
 	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
 
 	tt := ui.NewTesterWith(func() {
@@ -329,7 +330,7 @@ func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 		},
 	}
 	h.setTabState(51, st)
-	ref := statewf.PanelTabRef{ID: 51, Kind: string(state.PanelGit)}
+	ref := statewf.PanelTabRef{ID: 51, Kind: string(statewf.PanelGit)}
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
 	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
 	palSig := ui.NewSignal(lightPal)

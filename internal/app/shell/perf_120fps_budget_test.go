@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/ui/engines/markdown"
 )
@@ -160,7 +160,7 @@ func TestPerfDragResizePreservesReadingAnchorAndSmoothWrap(t *testing.T) {
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, paperPath)
 	h.waitUntil("加载 165KB Markdown", func() bool {
 		tab, ok := h.app.panelCtrl.ActiveTab()
-		if !ok || tab.Kind != string(state.PanelPreview) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) {
 			return false
 		}
 		h.tester.Frame()

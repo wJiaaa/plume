@@ -62,14 +62,14 @@ func TestTaskSnapshotRecordRoundtripLiveMetaAndPredicates(t *testing.T) {
 	}
 
 	failed := cloned
-	failed.State = TaskFailed
+	failed.State = delivery.TaskFailed
 	failed.Resumable = true
 	if !failed.IsIncomplete() || !failed.ShowWayBack() || !failed.HasReportOutput() {
 		t.Fatalf("失败可续跑任务判定异常：%+v", failed)
 	}
 
 	done := failed
-	done.State = TaskDone
+	done.State = delivery.TaskDone
 	done.StopReason = delivery.TaskStopDone
 	if done.IsIncomplete() || done.ShowWayBack() {
 		t.Fatalf("正常完成任务不应触发未完成或续跑按钮：%+v", done)
@@ -82,10 +82,10 @@ func TestChildSessionSummaryFromTaskLocalAndProviderNative(t *testing.T) {
 			ID:              " sa-local ",
 			ParentSessionID: "p1",
 			ChildSessionID:  "c1",
-			Origin:          TaskOriginLocal,
+			Origin:          delivery.TaskOriginLocal,
 			Agent:           "@Coder",
 			Description:     "Implement feature",
-			State:           TaskRunning,
+			State:           delivery.TaskRunning,
 			Error:           "minor",
 		},
 	})
@@ -103,9 +103,9 @@ func TestChildSessionSummaryFromTaskLocalAndProviderNative(t *testing.T) {
 		TaskRecord: delivery.TaskRecord{
 			ID:              "sa-native",
 			ParentSessionID: "p1",
-			Origin:          TaskOriginProviderNative,
+			Origin:          delivery.TaskOriginProviderNative,
 			Provider:        "claude-code",
-			State:           TaskRunning,
+			State:           delivery.TaskRunning,
 			Yielded:         json.RawMessage(`{"summary":"Found 1 bug"}`),
 		},
 	})
@@ -161,9 +161,9 @@ func TestSubagentPanelSelectedTaskAndDeliveryParsing(t *testing.T) {
 	snap := SubagentPanelSnapshot{
 		ParentSessionID: "p1",
 		Tasks: []TaskSnapshot{
-			{TaskRecord: delivery.TaskRecord{ID: "t1", State: TaskDone}},
-			{TaskRecord: delivery.TaskRecord{ID: "t2", State: TaskRunning}},
-			{TaskRecord: delivery.TaskRecord{ID: "t3", State: TaskDone}},
+			{TaskRecord: delivery.TaskRecord{ID: "t1", State: delivery.TaskDone}},
+			{TaskRecord: delivery.TaskRecord{ID: "t2", State: delivery.TaskRunning}},
+			{TaskRecord: delivery.TaskRecord{ID: "t3", State: delivery.TaskDone}},
 		},
 	}
 	if sel, ok := snap.SelectedTask(); !ok || sel.ID != "t2" {

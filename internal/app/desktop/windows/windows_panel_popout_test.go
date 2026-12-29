@@ -18,6 +18,9 @@ import (
 
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -167,7 +170,7 @@ func TestPanelPopoutViewMountsOverlaysAndShortcuts(t *testing.T) {
 		WindowID: state.PanelWindowID(7),
 		TabRef: statewf.PanelTabRef{
 			ID:    11,
-			Kind:  string(state.PanelFiles),
+			Kind:  string(statewf.PanelFiles),
 			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(7), SessionID: "sess-pop"},
 		},
 		Win: &stubPanelPopoutWin{focused: true},
@@ -215,14 +218,14 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 	}
 
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
+		Prefs: prefs.NewStore(prefs.Preferences{ReduceMotion: "on"}),
 	}
 	pw := &PanelPopoutWindow{
 		ID:       7,
 		WindowID: state.PanelWindowID(7),
 		TabRef: statewf.PanelTabRef{
 			ID:    11,
-			Kind:  string(state.PanelPreview),
+			Kind:  string(statewf.PanelPreview),
 			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(7), SessionID: "s1"},
 			Key:   filepath.Join(docDir, "README.md"),
 		},
@@ -283,7 +286,7 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-pop",
 		Views: map[string]*state.SessionView{
-			"s-pop": {Id: "s-pop", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}},
+			"s-pop": {Id: "s-pop", Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}},
 		},
 	}
 	h := &Host{
@@ -373,7 +376,7 @@ func TestSessionPopoutReopenLateOnClosedDoesNotKillNewWindowScope(t *testing.T) 
 		t.Fatal("重开同会话独立窗应分配全新的 SessionPopoutWindow 与 WindowScope")
 	}
 	sw2.Scope.CmdK.SetOpen(true)
-	sw2.Scope.OpenImageLightbox(winID, []state.LightboxImage{{Title: "new.png", Path: "new.png"}}, 0)
+	sw2.Scope.OpenImageLightbox(winID, []stateoverlay.LightboxImage{{Title: "new.png", Path: "new.png"}}, 0)
 
 	// 回放旧窗 sw1 晚到的 OnClosed PostUI 回调：绝不得误杀或清空新窗 sw2 的 WindowScope。
 	if len(queued) == 0 {
@@ -394,7 +397,7 @@ func TestSessionPopoutReopenLateOnClosedDoesNotKillNewWindowScope(t *testing.T) 
 }
 
 func TestPopoutCaptionDimmingTracksWindowModalSources(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{ReduceMotion: "on"})}
+	a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{ReduceMotion: "on"})}
 	zh := locales.In("zh-Hans")
 	cropRect := func(tt *ui.Tester, rect ui.Rect) []byte {
 		t.Helper()
@@ -442,7 +445,7 @@ func TestPopoutCaptionDimmingTracksWindowModalSources(t *testing.T) {
 		t.Fatal("主窗设置打开不应压暗独立会话弹出窗标题栏按钮")
 	}
 	swCtx.Post(func() {
-		swScope.OpenImageLightbox(swScope.WindowID, []state.LightboxImage{{Title: "x.png", Path: "x.png"}}, 0)
+		swScope.OpenImageLightbox(swScope.WindowID, []stateoverlay.LightboxImage{{Title: "x.png", Path: "x.png"}}, 0)
 	})
 	swTester.Frame()
 	if bytes.Equal(swBase, cropRect(swTester, swMinRect)) {
@@ -470,7 +473,7 @@ func TestPopoutCaptionDimmingTracksWindowModalSources(t *testing.T) {
 		WindowID: state.PanelWindowID(9),
 		TabRef: statewf.PanelTabRef{
 			ID:    9,
-			Kind:  string(state.PanelGit),
+			Kind:  string(statewf.PanelGit),
 			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(9), SessionID: "sess-dim"},
 		},
 	}
@@ -497,7 +500,7 @@ func TestPopoutCaptionDimmingTracksWindowModalSources(t *testing.T) {
 	pwMinRect := findBtnRect(pwTester, zh.WindowMinimizeLabel())
 	pwBase := cropRect(pwTester, pwMinRect)
 	pwCtx.Post(func() {
-		pwScope.OpenImageLightbox(pwScope.WindowID, []state.LightboxImage{{Title: "p.png", Path: "p.png"}}, 0)
+		pwScope.OpenImageLightbox(pwScope.WindowID, []stateoverlay.LightboxImage{{Title: "p.png", Path: "p.png"}}, 0)
 	})
 	pwTester.Frame()
 	if bytes.Equal(pwBase, cropRect(pwTester, pwMinRect)) {

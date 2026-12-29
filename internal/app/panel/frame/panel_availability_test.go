@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -117,7 +118,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	projDir := t.TempDir()
 	a := &state.App{
 		DataDir:  t.TempDir(),
-		Prefs:    state.NewPrefsStore(state.Preferences{PanelWidth: 420}),
+		Prefs:    prefs.NewStore(prefs.Preferences{PanelWidth: 420}),
 		Projects: []project.Project{{ID: "p1", Name: "Demo", Path: projDir}},
 		Sessions: []session.Summary{
 			{ID: "s-noproj", Title: "散聊"},
@@ -130,11 +131,11 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		PopoutPanelTab:  func(int) {},
 	}
 	ctrl := NewController(a, h)
-	if _, ok := ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true}); !ok {
+	if _, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true}); !ok {
 		t.Fatal("打开草稿开始页失败")
 	}
 
-	p := theme.Compute(true, state.AccentPresets[0].Color, 1.0)
+	p := theme.Compute(true, prefs.AccentPresets[0].Color, 1.0)
 	localeReady := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
@@ -174,9 +175,9 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	// 快捷键/直接启动不可用面板不得打开残缺标签。
-	for _, blocked := range []state.PanelTabKind{state.PanelGit, state.PanelFiles, state.PanelTasks, state.PanelTabKind("side-chat"), state.PanelTabKind("subagents")} {
+	for _, blocked := range []statewf.PanelTabKind{statewf.PanelGit, statewf.PanelFiles, statewf.PanelTasks, statewf.PanelTabKind("side-chat"), statewf.PanelTabKind("subagents")} {
 		TogglePanelKindShortcut(h, blocked)
-		if cur, ok := ctrl.ActiveTab(); !ok || cur.Kind != string(state.PanelStart) {
+		if cur, ok := ctrl.ActiveTab(); !ok || cur.Kind != string(statewf.PanelStart) {
 			t.Fatalf("无项目新对话不应通过快捷键打开不可用面板 %q，当前=%+v ok=%v", blocked, cur, ok)
 		}
 	}
@@ -205,7 +206,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	a.CommitActiveSession("s-noproj")
 	a.SyncStageNav()
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-noproj"})
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
 	a.PanelSignals().BumpFrame()
 	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
@@ -224,7 +225,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	a.CommitActiveSession("s-proj")
 	a.SyncStageNav()
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-proj"})
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
 	a.PanelSignals().BumpFrame()
 	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
@@ -237,7 +238,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		t.Fatalf("换肤工坊已移出侧边面板，开始页不应显示「换肤工坊」，texts=%q", tester.Texts())
 	}
 
-	LaunchPanelKind(h, state.PanelTabKind(extPanelKind))
+	LaunchPanelKind(h, statewf.PanelTabKind(extPanelKind))
 	extTab, ok := ctrl.ActiveTab()
 	if !ok || extTab.Kind != extPanelKind {
 		t.Fatalf("期望打开 %s 顶层标签，实际=%+v ok=%v", extPanelKind, extTab, ok)

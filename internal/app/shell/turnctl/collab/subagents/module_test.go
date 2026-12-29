@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/rolepolicy"
@@ -43,7 +44,7 @@ func newTestCollabEnv(t *testing.T, onStartTurn func(sid, prompt string, isConti
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		},
 		ModelIdx: 0,
@@ -59,7 +60,7 @@ func newTestCollabEnv(t *testing.T, onStartTurn func(sid, prompt string, isConti
 		Runtime: rt,
 		Store:   store,
 		DataDir: dataDir,
-		StartTurn: func(v *state.SessionView, text, _ string, _ []llm.Content, isContinue bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(v *state.SessionView, text, _ string, _ []llm.Content, isContinue bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			if onStartTurn != nil {
 				return onStartTurn(v.Id, text, isContinue)
 			}

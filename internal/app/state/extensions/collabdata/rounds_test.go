@@ -19,7 +19,7 @@ func TestProjectRoundGroupsDelegatesThreeTierMatchingAndStats(t *testing.T) {
 			TaskRecord: delivery.TaskRecord{
 				ID:         "sa-call",
 				ToolCallID: "tc-2",
-				State:      TaskDone,
+				State:      delivery.TaskDone,
 				CreatedAt:  base.Add(5 * time.Second).UnixMilli(),
 				StartedAt:  base.Add(5 * time.Second).UnixMilli(),
 				FinishedAt: base.Add(20 * time.Second).UnixMilli(),
@@ -28,7 +28,7 @@ func TestProjectRoundGroupsDelegatesThreeTierMatchingAndStats(t *testing.T) {
 		{
 			TaskRecord: delivery.TaskRecord{
 				ID:         "sa-time",
-				State:      TaskDone,
+				State:      delivery.TaskDone,
 				CreatedAt:  base.Add(3 * time.Second).UnixMilli(),
 				StartedAt:  base.Add(3 * time.Second).UnixMilli(),
 				FinishedAt: base.Add(13 * time.Second).UnixMilli(),
@@ -37,7 +37,7 @@ func TestProjectRoundGroupsDelegatesThreeTierMatchingAndStats(t *testing.T) {
 		{
 			TaskRecord: delivery.TaskRecord{
 				ID:        "sa-orphan-active",
-				State:     TaskRunning,
+				State:     delivery.TaskRunning,
 				StartedAt: base.Add(60 * time.Second).UnixMilli(),
 			},
 			WaitingApproval: true,
@@ -45,11 +45,11 @@ func TestProjectRoundGroupsDelegatesThreeTierMatchingAndStats(t *testing.T) {
 		{
 			TaskRecord: delivery.TaskRecord{
 				ID:    "sa-orphan-done",
-				State: TaskStopped,
+				State: delivery.TaskStopped,
 			},
 		},
 	}
-	rounds := []RoundWindow{
+	rounds := []delivery.TaskRoundWindow{
 		{RoundIdx: 0, ToolCallIDs: []string{"tc-0"}, StartMs: base.UnixMilli(), EndMs: base.Add(30 * time.Second).UnixMilli()},
 		{RoundIdx: 1, ToolCallIDs: []string{"tc-2"}, StartMs: base.Add(30 * time.Second).UnixMilli()},
 	}
@@ -112,10 +112,10 @@ func TestFormatElapsedAndAutoOpenTrackerLifecycle(t *testing.T) {
 
 	tr := NewAutoOpenTracker()
 	// 首次观测基线有历史已完成任务，不自动打开。
-	tr.ObserveBaseline("p1", []TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "t-old", State: TaskDone}}})
+	tr.ObserveBaseline("p1", []TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "t-old", State: delivery.TaskDone}}})
 	if open, id := tr.Evaluate("p1", []TaskSnapshot{
-		{TaskRecord: delivery.TaskRecord{ID: "t-old", State: TaskDone}},
-		{TaskRecord: delivery.TaskRecord{ID: "t-new", State: TaskRunning}},
+		{TaskRecord: delivery.TaskRecord{ID: "t-old", State: delivery.TaskDone}},
+		{TaskRecord: delivery.TaskRecord{ID: "t-new", State: delivery.TaskRunning}},
 	}); !open || id != "t-new" {
 		t.Fatalf("活跃任务 0→1 应自动展开并聚焦 t-new：open=%v id=%q", open, id)
 	}
@@ -126,17 +126,17 @@ func TestFormatElapsedAndAutoOpenTrackerLifecycle(t *testing.T) {
 		t.Fatal("应标记手动关闭状态")
 	}
 	if open, _ := tr.Evaluate("p1", []TaskSnapshot{
-		{TaskRecord: delivery.TaskRecord{ID: "t-new", State: TaskRunning}},
-		{TaskRecord: delivery.TaskRecord{ID: "t-new2", State: TaskQueued}},
+		{TaskRecord: delivery.TaskRecord{ID: "t-new", State: delivery.TaskRunning}},
+		{TaskRecord: delivery.TaskRecord{ID: "t-new2", State: delivery.TaskQueued}},
 	}); open {
 		t.Fatal("手动关闭保护期内不应抢开")
 	}
 
 	// 整会话活跃归零后复位手动关闭保护，新一波 0→1 恢复自动展开。
-	if open, _ := tr.Evaluate("p1", []TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "t-new", State: TaskDone}}}); open || tr.IsManualClosed("p1") {
+	if open, _ := tr.Evaluate("p1", []TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "t-new", State: delivery.TaskDone}}}); open || tr.IsManualClosed("p1") {
 		t.Fatal("活跃归零后应清除手动关闭保护")
 	}
-	if open, id := tr.Evaluate("p1", []TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "t-next", State: TaskRunning}}}); !open || id != "t-next" {
+	if open, id := tr.Evaluate("p1", []TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "t-next", State: delivery.TaskRunning}}}); !open || id != "t-next" {
 		t.Fatalf("新一波 0→1 应再次自动展开并聚焦 t-next：open=%v id=%q", open, id)
 	}
 

@@ -4,6 +4,7 @@ package collabbridge
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -14,10 +15,15 @@ import (
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/rolepolicy"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
 
@@ -44,9 +50,9 @@ func newBridgeTestState(t *testing.T, store *session.Store) (*state.App, *state.
 	a := &state.App{
 		RT:      rt,
 		DataDir: dataDir,
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 		Views:   map[string]*state.SessionView{},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		},
 		ModelIdx: 0,
@@ -119,7 +125,7 @@ func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
 }
 
 func TestSideChatPanelOpenReuseAndRebind(t *testing.T) {
-	kindStr := string(state.PanelSideChat)
+	kindStr := string(statewf.PanelSideChat)
 	if !IsBareSideChatTabKey(kindStr, "") || !IsBareSideChatTabKey(kindStr, kindStr) || !IsBareSideChatTabKey(kindStr, kindStr+":42") {
 		t.Fatal("空键、裸 kind 及纯数字后缀应判定为 bare 侧聊标签键")
 	}
@@ -136,7 +142,7 @@ func TestSideChatPanelOpenReuseAndRebind(t *testing.T) {
 
 	// 先开一个空的侧聊裸标签，验证 OpenSideChatTab 原地复用并重绑稳定会话键。
 	bareRef, ok := fc.Open(panelframe.OpenRequest{
-		Kind: state.PanelSideChat, Scope: scope, Key: kindStr + ":1", Multiple: true, OpenPanel: true,
+		Kind: statewf.PanelSideChat, Scope: scope, Key: kindStr + ":1", Multiple: true, OpenPanel: true,
 	})
 	if !ok || bareRef.ID <= 0 {
 		t.Fatal("创建初始空侧聊标签失败")
@@ -246,4 +252,58 @@ func TestAttachRuntimeWiresKernelRoleResolverAndRestoresOnDetach(t *testing.T) {
 	if rt.Agent.RoleResolver() != nil {
 		t.Fatal("detach must restore previous nil RoleResolver on agent.Kernel")
 	}
+}
+
+func TestDeriveChildLiveMeta(t *testing.T) {
+	t.Run("empty_session_id_returns_zero", func(t *testing.T) {
+		got := deriveChildLiveMeta("  ", []*state.PendingApproval{{Req: agent.ApprovalRequest{SessionID: "c1"}}}, nil)
+		if got != (collabdata.ChildLiveMeta{}) {
+			t.Fatalf("expected zero meta, got %+v", got)
+		}
+	})
+
+	t.Run("approval_reconnecting_active_tool_and_writing", func(t *testing.T) {
+		approvals := []*state.PendingApproval{
+			nil,
+			{Req: agent.ApprovalRequest{SessionID: "other"}},
+			{Req: agent.ApprovalRequest{SessionID: "child-1"}},
+		}
+		msgs := []*statetranscript.ChatMessage{
+			{Mine: true, Text: "start"},
+			{
+				Mine:  false,
+				Retry: &llm.RetryNotice{Attempt: 2},
+				ToolCalls: []*statetranscript.ToolCallEntry{
+					{Name: "read_file", Done: true, Summary: "done read"},
+					{Name: "bash", Done: false, Input: json.RawMessage(`{"description":"running tests"}`), Summary: "fallback"},
+				},
+			},
+		}
+		got := deriveChildLiveMeta("child-1", approvals, msgs)
+		if !got.WaitingApproval || !got.Reconnecting || got.CurrentActivity != "running tests" || !got.Writing {
+			t.Fatalf("unexpected meta: %+v", got)
+		}
+		if msgs[1].ToolCalls[1].ParsedArgs.Valid {
+			t.Fatal("deriveChildLiveMeta 不得改写输入 ToolCallEntry.ParsedArgs 缓存")
+		}
+	})
+
+	t.Run("assistant_text_only_marks_writing_without_active_tool", func(t *testing.T) {
+		msgs := []*statetranscript.ChatMessage{{Mine: false, Text: "streaming reply"}}
+		got := deriveChildLiveMeta("child-2", nil, msgs)
+		if got.WaitingApproval || got.Reconnecting || got.CurrentActivity != "" || !got.Writing {
+			t.Fatalf("unexpected meta: %+v", got)
+		}
+	})
+
+	t.Run("last_user_message_without_active_tool_not_writing", func(t *testing.T) {
+		msgs := []*statetranscript.ChatMessage{
+			{Mine: false, Text: "done", ToolCalls: []*statetranscript.ToolCallEntry{{Name: "bash", Done: true}}},
+			{Mine: true, Text: "follow up"},
+		}
+		got := deriveChildLiveMeta("child-3", nil, msgs)
+		if got.Writing || got.CurrentActivity != "" || got.WaitingApproval || got.Reconnecting {
+			t.Fatalf("unexpected meta: %+v", got)
+		}
+	})
 }

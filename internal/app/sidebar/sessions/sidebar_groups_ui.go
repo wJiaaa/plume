@@ -7,8 +7,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
@@ -27,28 +27,20 @@ type GroupStickyHooks struct {
 }
 
 func (a *view) groupShownCount(groupID string) int {
-	if a.app.SessionList.ShownByProject == nil {
-		return sidebarGroupSessionPage
-	}
-	if n := a.app.SessionList.ShownByProject[state.GroupKeyPrefix+groupID]; n > sidebarGroupSessionPage {
-		return n
-	}
-	return sidebarGroupSessionPage
+	return a.host.ViewState().groupShownCount(groupID, sidebarGroupSessionPage)
 }
 
 func (a *view) expandGroupSessions(groupID string) {
-	if a.app.SessionList.ShownByProject == nil {
-		a.app.SessionList.ShownByProject = map[string]int{}
-	}
-	a.app.SessionList.ShownByProject[state.GroupKeyPrefix+groupID] = a.groupShownCount(groupID) + sidebarGroupSessionPage
+	a.host.ViewState().setGroupShownCount(groupID, a.groupShownCount(groupID)+sidebarGroupSessionPage)
 	a.app.SidebarSignals().BumpGroups()
 }
 
 func (a *view) collapseGroupSessions(groupID string) {
-	if a.app.SessionList.ShownByProject == nil {
+	st := a.host.ViewState()
+	if st.shownByGroup == nil {
 		return
 	}
-	a.app.SessionList.ShownByProject[state.GroupKeyPrefix+groupID] = sidebarGroupSessionPage
+	st.setGroupShownCount(groupID, sidebarGroupSessionPage)
 	a.app.SidebarSignals().BumpGroups()
 }
 
@@ -81,7 +73,7 @@ func (a *view) bindGroupRowDrag(
 			return ids
 		},
 		Els: func() map[string]ui.Element {
-			return a.app.SessionList.Groups.Els
+			return a.host.ViewState().groupEls
 		},
 		OnRightClick: onRightClick,
 		OnMove:       a.moveGroup,
@@ -96,7 +88,7 @@ func (a *view) buildSidebarGroupBlock(
 	r := theme.Reader()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
-	secKey := state.GroupKeyPrefix + groupID
+	secKey := statenav.GroupKeyPrefix + groupID
 	open := func() bool {
 		_ = a.app.SidebarSignals().WatchGroups()
 		return !a.isSectionCollapsed(secKey)
@@ -137,13 +129,14 @@ func (a *view) buildSidebarGroupBlock(
 		}),
 	)
 	// 无论分组数量多少，挂载期始终登记活体容器句柄，供跨区拖拽会话入组与重排做实时 Bounds 命中判定。
-	if a.app.SessionList.Groups.Els == nil {
-		a.app.SessionList.Groups.Els = map[string]ui.Element{}
+	st := a.host.ViewState()
+	if st.groupEls == nil {
+		st.groupEls = map[string]ui.Element{}
 	}
-	a.app.SessionList.Groups.Els[groupID] = wrap
+	st.groupEls[groupID] = wrap
 	ui.OnCleanup(func() {
-		if a.app.SessionList.Groups.Els != nil && a.app.SessionList.Groups.Els[groupID] == wrap {
-			delete(a.app.SessionList.Groups.Els, groupID)
+		if st.groupEls != nil && st.groupEls[groupID] == wrap {
+			delete(st.groupEls, groupID)
 		}
 		if sticky.Unregister != nil {
 			sticky.Unregister(groupID, wrap)
@@ -396,7 +389,7 @@ func (a *view) buildGroupHeaderShell(
 							a.app.SidebarSignals().BumpMenus()
 							return
 						}
-						a.app.SessionList.Groups.MenuAnchor = moreBtn
+						a.host.ViewState().groupMenuAnchor = moreBtn
 						a.openGroupMenuAtAnchor(gid)
 					},
 					openMenuFromEl,
@@ -412,14 +405,14 @@ func (a *view) buildGroupHeaderShell(
 					}
 				})
 				ui.Effect(func() {
-					if menuOpen() && a.app.SessionList.Groups.Menu != nil && !a.app.SessionList.Groups.Menu.FromPoint && a.app.SessionList.Groups.MenuAnchor != moreBtn {
-						a.app.SessionList.Groups.MenuAnchor = moreBtn
+					if menuOpen() && a.app.SessionList.Groups.Menu != nil && !a.app.SessionList.Groups.Menu.FromPoint && a.host.ViewState().groupMenuAnchor != moreBtn {
+						a.host.ViewState().groupMenuAnchor = moreBtn
 						c.Post(a.app.SidebarSignals().BumpMenus)
 					}
 				})
 				ui.OnCleanup(func() {
-					if a.app.SessionList.Groups.MenuAnchor == moreBtn {
-						a.app.SessionList.Groups.MenuAnchor = ui.Element{}
+					if a.host.ViewState().groupMenuAnchor == moreBtn {
+						a.host.ViewState().groupMenuAnchor = ui.Element{}
 					}
 				})
 			})

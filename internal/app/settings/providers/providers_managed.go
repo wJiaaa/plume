@@ -30,21 +30,22 @@ func (a *view) managedProviderBusy(id string) bool {
 	if id == "" {
 		return false
 	}
-	return a.app.Settings.SettingsModels.ManagedBusy[id]
+	return a.modelsState().ManagedBusy[id]
 }
 
 func (a *view) setManagedProviderBusy(id string, busy bool) {
 	if id == "" {
 		return
 	}
+	st := a.modelsState()
 	if busy {
-		if a.app.Settings.SettingsModels.ManagedBusy == nil {
-			a.app.Settings.SettingsModels.ManagedBusy = map[string]bool{}
+		if st.ManagedBusy == nil {
+			st.ManagedBusy = map[string]bool{}
 		}
-		a.app.Settings.SettingsModels.ManagedBusy[id] = true
+		st.ManagedBusy[id] = true
 		return
 	}
-	delete(a.app.Settings.SettingsModels.ManagedBusy, id)
+	delete(st.ManagedBusy, id)
 }
 
 func (a *view) attachManagedTokenSource(cfg *llm.ProviderConfig, managedBy string) {
@@ -81,8 +82,9 @@ func (a *view) updateManagedProvider(id string, mutate func(*llm.ProviderConfig)
 	}
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
-		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Settings.SettingsModels.BumpPageRev()
+		st := a.modelsState()
+		st.SaveError = err.Error()
+		st.BumpPageRev()
 		return
 	}
 	a.persistManagedProvider(clean, nil)
@@ -168,8 +170,9 @@ func (a *view) deleteManagedProviderModels(providerID string, modelIDs []string)
 	cand.Models = kept
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
-		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Settings.SettingsModels.BumpPageRev()
+		st := a.modelsState()
+		st.SaveError = err.Error()
+		st.BumpPageRev()
 		return
 	}
 	_ = a.persistManagedProvider(clean, nil)
@@ -181,24 +184,25 @@ func (a *view) persistManagedProvider(clean llm.ProviderConfig, onSuccess func()
 		return providers.ErrSourceNotFound
 	}
 	id := clean.ID
+	st := a.modelsState()
 	a.setManagedProviderBusy(id, true)
-	a.app.Settings.SettingsModels.SaveError = ""
-	a.app.Settings.SettingsModels.BumpPageRev()
+	st.SaveError = ""
+	st.BumpPageRev()
 
 	applyResult := func(err error) {
 		a.setManagedProviderBusy(id, false)
 		if err != nil {
-			a.app.Settings.SettingsModels.SaveError = err.Error()
-			a.app.Settings.SettingsModels.BumpPageRev()
+			st.SaveError = err.Error()
+			st.BumpPageRev()
 			return
 		}
-		a.app.Settings.SettingsModels.SaveError = ""
+		st.SaveError = ""
 		a.syncPluginProvidersFromRegistry()
 		if onSuccess != nil {
 			onSuccess()
 		}
 		a.notifyPopoutWindows()
-		a.app.Settings.SettingsModels.BumpPageRev()
+		st.BumpPageRev()
 	}
 
 	var update func(func())
@@ -226,20 +230,21 @@ func (a *view) deleteManagedProvider(id string) {
 	if reg == nil {
 		return
 	}
+	st := a.modelsState()
 	a.setManagedProviderBusy(id, true)
-	a.app.Settings.SettingsModels.SaveError = ""
-	a.app.Settings.SettingsModels.BumpPageRev()
+	st.SaveError = ""
+	st.BumpPageRev()
 
 	applyResult := func(err error) {
 		a.setManagedProviderBusy(id, false)
 		if err != nil {
-			a.app.Settings.SettingsModels.SaveError = err.Error()
-			a.app.Settings.SettingsModels.BumpPageRev()
+			st.SaveError = err.Error()
+			st.BumpPageRev()
 			return
 		}
 		a.clearProviderTestResult(id)
 		a.syncPluginProvidersFromRegistry()
-		if a.app.Settings.SettingsModels.SelectedID == id {
+		if st.SelectedID == id {
 			next := ""
 			if all := a.allDisplayProviders(); len(all) > 0 {
 				next = all[0].ID
@@ -247,7 +252,7 @@ func (a *view) deleteManagedProvider(id string) {
 			a.selectSettingsProvider(next)
 		}
 		a.notifyPopoutWindows()
-		a.app.Settings.SettingsModels.BumpPageRev()
+		st.BumpPageRev()
 	}
 
 	var update func(func())

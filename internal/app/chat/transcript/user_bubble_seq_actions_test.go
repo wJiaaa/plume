@@ -11,12 +11,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestUserBubbleActionsAppearAfterSeqBackfill(t *testing.T) {
-	msg := &state.ChatMessage{
+	msg := &statetranscript.ChatMessage{
 		Id:   1,
 		Mine: true,
 		Text: "你好呀",
@@ -25,7 +26,7 @@ func TestUserBubbleActionsAppearAfterSeqBackfill(t *testing.T) {
 	}
 	sv := &state.SessionView{
 		Id:       "sess-seq-backfill",
-		Messages: []*state.ChatMessage{msg},
+		Messages: []*statetranscript.ChatMessage{msg},
 	}
 	a := &state.App{
 		DataDir:   t.TempDir(),

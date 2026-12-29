@@ -31,7 +31,7 @@ func (a *view) setDefaultModelIDChecked(fullID string) error {
 	a.app.SavePreferences()
 	a.app.SyncSessionModelAndEffortOnSwitch()
 	a.app.BumpModelCatalogRev()
-	a.app.Settings.SettingsModels.BumpPageRev()
+	a.modelsState().BumpPageRev()
 	return nil
 }
 
@@ -68,7 +68,7 @@ func (a *view) buildProviderTestButton(
 		if run != nil {
 			target = run.target
 		}
-		tickSig := a.app.Settings.SettingsModels.EnsureTestElapsedTick()
+		tickSig := a.modelsState().EnsureTestElapsedTick()
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:   key,
 			Label: locales.ProviderTesting,

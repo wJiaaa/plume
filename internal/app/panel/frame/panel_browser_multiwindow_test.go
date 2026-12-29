@@ -12,7 +12,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 )
 
-const testBrowserPanelKind = state.PanelBrowser
+const testBrowserPanelKind = statewf.PanelBrowser
 
 func newMultiBrowserPanelTestCtrl() (*Controller, *int) {
 	focusedPopoutID := 0
@@ -40,7 +40,7 @@ func TestBrowserLaunchFromStartCreatesNewInstanceWhileShortcutTogglesExisting(t 
 	}
 
 	ctrl.openNewStartTab()
-	if cur, ok := ctrl.ActiveTab(); !ok || cur.Kind != string(state.PanelStart) {
+	if cur, ok := ctrl.ActiveTab(); !ok || cur.Kind != string(statewf.PanelStart) {
 		t.Fatalf("应切入开始页，实际 ok=%v tab=%+v", ok, cur)
 	}
 	ctrl.launchPanelKind(testBrowserPanelKind)

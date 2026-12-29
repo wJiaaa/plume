@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -27,9 +28,9 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			a.Prefs.SetReduceMotion("off")
 
 			now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.Local)
-			user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "写一段关于灯塔的开头。", CreatedAt: now}
-			reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-reasoner", CreatedAt: now, StartedAt: now}
-			sv := &state.SessionView{Id: "sess-stream-" + string(eff), Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+			user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "写一段关于灯塔的开头。", CreatedAt: now}
+			reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-reasoner", CreatedAt: now, StartedAt: now}
+			sv := &state.SessionView{Id: "sess-stream-" + string(eff), Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 			a.CurrentID = sv.Id
 			a.Views = map[string]*state.SessionView{sv.Id: sv}
 
@@ -116,9 +117,9 @@ func TestTranscriptNarrationSettlesCleanlyWhenToolStartsWhileMessageNotDone(t *t
 			a.Prefs.SetReduceMotion("off")
 
 			now := time.Date(2026, 12, 14, 19, 50, 0, 0, time.Local)
-			user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "重新给我写个", CreatedAt: now}
-			reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "qwen4", CreatedAt: now, StartedAt: now}
-			sv := &state.SessionView{Id: "sess-tool-settle-" + string(eff), Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+			user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "重新给我写个", CreatedAt: now}
+			reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "qwen4", CreatedAt: now, StartedAt: now}
+			sv := &state.SessionView{Id: "sess-tool-settle-" + string(eff), Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 			a.CurrentID = sv.Id
 			a.Views = map[string]*state.SessionView{sv.Id: sv}
 
@@ -148,7 +149,7 @@ func TestTranscriptNarrationSettlesCleanlyWhenToolStartsWhileMessageNotDone(t *t
 			tt.Frame()
 
 			// 2. 模型发起工具调用写文件，但整个消息 m.Done 依然为 false。
-			reply.ToolCalls = []*state.ToolCallEntry{{
+			reply.ToolCalls = []*statetranscript.ToolCallEntry{{
 				Id:        "tc-write-1",
 				Name:      "write_file",
 				Status:    "running",
@@ -221,9 +222,9 @@ func TestTranscriptHighSpeedStreamFollowsBottomAndPreservesVisualEffect(t *testi
 	a.Prefs.SetReduceMotion("off")
 
 	now := time.Date(2026, 12, 14, 20, 15, 0, 0, time.Local)
-	user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "给我写个悬疑温情小说吧", CreatedAt: now}
-	reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "qwen4", CreatedAt: now, StartedAt: now}
-	sv := &state.SessionView{Id: "sess-highspeed-scroll", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+	user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "给我写个悬疑温情小说吧", CreatedAt: now}
+	reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "qwen4", CreatedAt: now, StartedAt: now}
+	sv := &state.SessionView{Id: "sess-highspeed-scroll", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 	a.CurrentID = sv.Id
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 

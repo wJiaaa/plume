@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/tokens/theme"
 )
@@ -60,7 +61,7 @@ func MarkCompletedSync(app *state.App) {
 }
 
 // Prewarm 在打开数据库前提前准备开场着色器资源，缩短首次启动等待。
-func Prewarm(prefs state.Preferences) {
+func Prewarm(prefs stateprefs.Preferences) {
 	force, skip, hidden := FoxIntroEnvFlags()
 	PrewarmFoxIntro(FoxIntroLaunchInput{
 		FoxIntroCompleted:   prefs.FoxIntroCompleted,

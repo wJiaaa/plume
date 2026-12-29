@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
@@ -23,7 +24,7 @@ import (
 
 // BuildInlineEditChips 为用户气泡原地富文本编辑器构造当前消息的附件、@session: 与 $skill 内联芯片清单，
 // 直接复用主输入框的芯片样式与 RawToken 契约，避免编辑态回退为裸占位符或原始 UUID。
-func BuildInlineEditChips(a *state.App, msg *state.ChatMessage, text string, msgs locales.Messages) []richinput.InlineChip {
+func BuildInlineEditChips(a *state.App, msg *statetranscript.ChatMessage, text string, msgs locales.Messages) []richinput.InlineChip {
 	if msg == nil {
 		return nil
 	}
@@ -117,19 +118,19 @@ func makeInlineSkillChip(name string) richinput.InlineChip {
 	}
 }
 
-func (a *view) lookupDraftSkill(ac *state.ComposerAutocompleteState, name string) (state.LocalSkill, bool) {
+func (a *view) lookupDraftSkill(ac *pane.ComposerAutocompleteState, name string) (pane.LocalSkill, bool) {
 	if ac == nil || strings.TrimSpace(name) == "" {
-		return state.LocalSkill{}, false
+		return pane.LocalSkill{}, false
 	}
 	for _, sk := range ac.Skills {
 		if strings.EqualFold(sk.Name, name) {
 			return sk, true
 		}
 	}
-	return state.LocalSkill{}, false
+	return pane.LocalSkill{}, false
 }
 
-func (a *view) collectDraftSkillRefs(draft *pane.ComposerDraftState, ac *state.ComposerAutocompleteState) []state.LocalSkill {
+func (a *view) collectDraftSkillRefs(draft *pane.ComposerDraftState, ac *pane.ComposerAutocompleteState) []pane.LocalSkill {
 	if draft == nil || ac == nil || len(ac.Skills) == 0 {
 		return nil
 	}
@@ -139,7 +140,7 @@ func (a *view) collectDraftSkillRefs(draft *pane.ComposerDraftState, ac *state.C
 	if !hasInput && !hasPending && len(present) == 0 {
 		return nil
 	}
-	var out []state.LocalSkill
+	var out []pane.LocalSkill
 	var seen map[string]bool
 	addName := func(raw string) {
 		sk, ok := a.lookupDraftSkill(ac, raw)
@@ -181,7 +182,7 @@ func (a *view) collectDraftSkillRefs(draft *pane.ComposerDraftState, ac *state.C
 	return out
 }
 
-func (a *view) buildInlineSkillChipsFor(draft *pane.ComposerDraftState, ac *state.ComposerAutocompleteState) []richinput.InlineChip {
+func (a *view) buildInlineSkillChipsFor(draft *pane.ComposerDraftState, ac *pane.ComposerAutocompleteState) []richinput.InlineChip {
 	refs := a.collectDraftSkillRefs(draft, ac)
 	if len(refs) == 0 {
 		return nil
@@ -193,7 +194,7 @@ func (a *view) buildInlineSkillChipsFor(draft *pane.ComposerDraftState, ac *stat
 	return chips
 }
 
-func (a *view) skillChipsSignatureFor(draft *pane.ComposerDraftState, ac *state.ComposerAutocompleteState) uint64 {
+func (a *view) skillChipsSignatureFor(draft *pane.ComposerDraftState, ac *pane.ComposerAutocompleteState) uint64 {
 	refs := a.collectDraftSkillRefs(draft, ac)
 	if len(refs) == 0 {
 		return 0
@@ -368,7 +369,7 @@ func (a *view) composerTokensVersionFor(pc paneComposer, m locales.Messages) int
 	ps := a.app.PluginsSignals()
 	_, _ = ps.WatchRules(), ps.WatchCatalog()
 	h := uint64(pc.ac.ExtCacheGen)<<20 ^ uint64(len(pc.ac.Commands))<<10 ^ uint64(len(pc.ac.Skills))
-	h ^= a.mcpPromptsSignature(state.TriggerSlash)
+	h ^= a.mcpPromptsSignature(pane.TriggerSlash)
 	for _, e := range a.slashCommandEntriesFor(pc.sid(), m, pc.ac.Commands) {
 		h = kit.FnvMixString(h, e.Name)
 	}

@@ -10,6 +10,7 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/session"
 )
 
@@ -155,7 +156,7 @@ func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 	h.settle()
 
 	// 1. 仅打开设置页：SlotPanel 遮挡、SlotSettings 保持可见；Cmd+K 可顶掉设置页，Cmd+B 被暗幕阻塞。
-	h.app.OpenSettings(state.SecPlugins)
+	h.app.OpenSettings(statenav.SecPlugins)
 	h.settle()
 	m := h.app.mainModalState()
 	if !m.Settings || m.SettingsChild || !m.HasBackdrop() || !m.CanLeaveSettings() || m.OccludesSettingsWebView() {
@@ -170,8 +171,8 @@ func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 	}
 
 	// 2. 设置页叠加模型子弹窗：SlotSettings 与 SlotPanel 均遮挡，且 Cmd+K 不可顶掉设置页。
-	h.app.OpenSettings(state.SecModels)
-	h.app.Settings.SettingsModels.OpenFetchModal("custom", []string{"m1"})
+	h.app.OpenSettings(statenav.SecModels)
+	h.app.settings.providers.ModelsState().OpenFetchModal("custom", []string{"m1"})
 	h.settle()
 	m = h.app.mainModalState()
 	if !m.Settings || !m.SettingsChild || m.CanLeaveSettings() || !m.OccludesSettingsWebView() {
@@ -184,7 +185,7 @@ func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 	if h.app.MainWindow().CmdK.IsOpen() || !h.app.Settings.SettingsOpen {
 		t.Fatal("设置页有二级子弹窗时 Cmd+K 不得顶掉设置页")
 	}
-	h.app.Settings.SettingsModels.SetFetchModal(nil)
+	h.app.settings.providers.ModelsState().SetFetchModal(nil)
 
 	// 3. 设置页叠加更新重启确认框：同样阻断设置页 WebView 与 Cmd+K 切出。
 	h.app.HostRuntime.Upd.RelaunchConfirmOpen = true

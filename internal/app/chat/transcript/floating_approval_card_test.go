@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -608,11 +609,11 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	sv := makeMultiRoundView("sess-tool-remount", 16, false)
 	const sentinel = "SCROLL-REMOUNT-SENTINEL 滚回底端不应二次缓滑"
 	sv.Messages[len(sv.Messages)-1].Text = sentinel
-	sv.Messages = append(sv.Messages, &state.ChatMessage{
+	sv.Messages = append(sv.Messages, &statetranscript.ChatMessage{
 		Id:   999,
 		Mine: false,
 		Done: false,
-		ToolCalls: []*state.ToolCallEntry{{
+		ToolCalls: []*statetranscript.ToolCallEntry{{
 			Id:   "call-ask-live",
 			Name: "ask_user",
 			Done: false,
@@ -715,16 +716,16 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	assertScrollBackStable("preexisting_live_group")
 
 	// 4. 在底端实时追加一个全新活跃工具组并待其首次入场落地后，再次滚顶并滑回底端，同样不得重播展开动画。
-	sv.Messages = append(sv.Messages, &state.ChatMessage{
+	sv.Messages = append(sv.Messages, &statetranscript.ChatMessage{
 		Id:   1000,
 		Mine: false,
 		Done: true,
 		Text: "继续下一轮工具调用",
-	}, &state.ChatMessage{
+	}, &statetranscript.ChatMessage{
 		Id:   1001,
 		Mine: false,
 		Done: false,
-		ToolCalls: []*state.ToolCallEntry{{
+		ToolCalls: []*statetranscript.ToolCallEntry{{
 			Id:   "call-bash-live-2",
 			Name: "bash",
 			Done: false,

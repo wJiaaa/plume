@@ -12,6 +12,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
@@ -33,7 +34,7 @@ func buildListRow(app *state.App, sessions *sidebarsess.Host, spec pluginsurface
 	if hasCard {
 		ui.OnCleanup(sidebarsess.RegisterRowCard(app, sessions, spec.Key, spec.Card))
 	}
-	drag := listRowDrag{app: app, spec: spec.Drag}
+	drag := listRowDrag{app: app, sessions: sessions, spec: spec.Drag}
 	selected := func() bool { return spec.Selected != nil && spec.Selected() }
 	var shell ui.Element
 	build := func() {
@@ -49,16 +50,16 @@ func buildListRow(app *state.App, sessions *sidebarsess.Host, spec pluginsurface
 			switch {
 			case !hasCard:
 			case !in:
-				sidebarsess.LeaveSidebarHoverCard(app, sessions, state.HoverCardRow, spec.Key)
+				sidebarsess.LeaveSidebarHoverCard(app, sessions, statenav.HoverCardRow, spec.Key)
 			case !sidebarsess.IsSidebarDragging(app):
-				sidebarsess.TrackSidebarHoverCard(app, sessions, state.HoverCardRow, spec.Key, shell.Bounds())
+				sidebarsess.TrackSidebarHoverCard(app, sessions, statenav.HoverCardRow, spec.Key, shell.Bounds())
 			}
 		})
 		if hasCard {
 			shell.OnPointerMove(func(x, y float32) {
 				if !sidebarsess.IsSidebarDragging(app) {
 					b := shell.Bounds()
-					sidebarsess.MoveSidebarHoverCard(app, sessions, state.HoverCardRow, spec.Key, b, ui.Point{X: b.X + x, Y: b.Y + y})
+					sidebarsess.MoveSidebarHoverCard(app, sessions, statenav.HoverCardRow, spec.Key, b, ui.Point{X: b.X + x, Y: b.Y + y})
 				}
 			})
 		}
@@ -95,7 +96,7 @@ func buildListRowBody(
 	reserve := float32(22*acts + 2*max(acts-1, 0) + 4 + 8)
 	pressCard := func(hasPt bool, pt ui.Point) {
 		if hasCard {
-			sidebarsess.PressSidebarHoverCard(app, sessions, state.HoverCardRow, spec.Key, hasPt, pt)
+			sidebarsess.PressSidebarHoverCard(app, sessions, statenav.HoverCardRow, spec.Key, hasPt, pt)
 		}
 	}
 	openAt := func(pt ui.Point) {
@@ -227,16 +228,17 @@ func listRowToggle(key string, now bool, on, off rowToggle, title func() string,
 
 // listRowDrag 把插件行接到会话行的拖拽状态机上：分组键加 row: 前缀，免得和项目 ID 撞在一起。
 type listRowDrag struct {
-	app  *state.App
-	spec *pluginsurface.ListRowDrag
+	app      *state.App
+	sessions *sidebarsess.Host
+	spec     *pluginsurface.ListRowDrag
 }
 
 func (d listRowDrag) group() string { return "row:" + d.spec.Group }
 
 // active 返回正在进行的拖拽是不是这一组的。
-func (d listRowDrag) active() (state.SidebarSessionDragState, bool) {
+func (d listRowDrag) active() (statenav.SidebarSessionDragState, bool) {
 	if d.spec == nil {
-		return state.SidebarSessionDragState{}, false
+		return statenav.SidebarSessionDragState{}, false
 	}
 	_ = d.app.SidebarSignals().WatchDrag()
 	sd := d.app.SessionList.SessDrag
@@ -268,7 +270,7 @@ func (d listRowDrag) dropAt(before bool) func() bool {
 // bind 在主按钮上绑定拖拽，返回松手后用来吞掉那一下单击的判断。
 func (d listRowDrag) bind(el ui.Element, shell func() ui.Element, title string) func() bool {
 	spec := d.spec
-	return sidebarsess.BindSessionRowDrag(d.app, el, sidebarsess.SessionRowDragSpec{
+	return sidebarsess.BindSessionRowDrag(d.app, d.sessions, el, sidebarsess.SessionRowDragSpec{
 		ProjectID: d.group(), SessionID: spec.ID, Title: title, Shell: shell,
 		Live: func() (int, []string) {
 			ids := spec.IDs()

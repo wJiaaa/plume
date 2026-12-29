@@ -14,6 +14,8 @@ import (
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
@@ -53,7 +55,7 @@ func BuildStaticMarkdown(a *state.App, key, text string) {
 }
 
 // isChildFirstUserMsg 判断 m 是否为子会话自定义任务简报钩子应当接管的主 Agent 派发消息（首条或 origin=="parent"）。
-func isChildFirstUserMsg(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
+func isChildFirstUserMsg(view *state.SessionView, cp *pane.ChatPane, m *statetranscript.ChatMessage) bool {
 	if cp == nil || cp.Child.RenderFirstUserMsg == nil || m == nil || view == nil || !m.Mine {
 		return false
 	}
@@ -69,7 +71,7 @@ func isChildFirstUserMsg(view *state.SessionView, cp *pane.ChatPane, m *state.Ch
 }
 
 // paneUserText 返回用户消息在这个窗格里给人看的正文：宿主给了 UserText 时按它改写，改写成空串时照原文。
-func paneUserText(cp *pane.ChatPane, m *state.ChatMessage) string {
+func paneUserText(cp *pane.ChatPane, m *statetranscript.ChatMessage) string {
 	text := m.SpokenText()
 	if cp != nil && cp.Child.UserText != nil {
 		if shown := cp.Child.UserText(text); strings.TrimSpace(shown) != "" {
@@ -92,7 +94,7 @@ func isLastAssistantMsg(view *state.SessionView, msgID int) bool {
 	return false
 }
 
-func isChildSuppressedReply(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
+func isChildSuppressedReply(view *state.SessionView, cp *pane.ChatPane, m *statetranscript.ChatMessage) bool {
 	if cp == nil || cp.Child.FilterReplyText == nil || m == nil {
 		return false
 	}
@@ -117,7 +119,7 @@ func (a *view) resolveBubbleSessionFor(msgs locales.Messages) kit.SessionRefReso
 func (a *view) buildUserBubbleFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	m *state.ChatMessage,
+	m *statetranscript.ChatMessage,
 	readLastUser, readRunning func() bool,
 	freshMount bool,
 	arriveTracker *anim.UserBubbleArriveTracker,
@@ -192,13 +194,13 @@ func (a *view) buildUserBubbleFor(
 			bubble := kit.ResolveSentBubbleWithSessions(m.Text, display, m.Images, m.FileRefs, messages, func(sid string) (string, bool) {
 				return resolveBubbleSession(sid, messages)
 			})
-			lbImages := make([]state.LightboxImage, 0, len(m.Images))
+			lbImages := make([]stateoverlay.LightboxImage, 0, len(m.Images))
 			for _, image := range m.Images {
 				name := image.Name
 				if name == "" {
 					name = messages.ChatImageAttachmentFallback()
 				}
-				lbImages = append(lbImages, state.LightboxImage{Title: name, Path: image.Path, FromBubble: true})
+				lbImages = append(lbImages, stateoverlay.LightboxImage{Title: name, Path: image.Path, FromBubble: true})
 			}
 			// 将悬停命中收敛在紧贴气泡与操作条的内层列上，避免左侧空白区触发时间戳闪现，同时保持气泡移向操作条不断开。
 			contentHovered := ui.NewSignal(false)
@@ -240,9 +242,9 @@ func (a *view) buildUserBubbleFor(
 
 func (a *view) buildUserBubbleImagesFor(
 	cp *pane.ChatPane,
-	m *state.ChatMessage,
+	m *statetranscript.ChatMessage,
 	sentFiles []kit.SentAttachment,
-	lbImages []state.LightboxImage,
+	lbImages []stateoverlay.LightboxImage,
 	readMsgs func() locales.Messages,
 	pal ui.Reader[theme.Palette],
 	attCtxMenu *overlay.PointMenuController[userBubbleAttMenuPayload],
@@ -260,7 +262,7 @@ func (a *view) buildUserBubbleImagesFor(
 			}
 			var tileEl ui.Element
 			previewImg := func() {
-				copied := append([]state.LightboxImage(nil), lbImages...)
+				copied := append([]stateoverlay.LightboxImage(nil), lbImages...)
 				if imgIdx >= 0 && imgIdx < len(copied) && tileEl.Valid() {
 					copied[imgIdx].OriginRect = tileEl.Bounds()
 					copied[imgIdx].OriginRadius = pal.Peek().RBtn
@@ -331,9 +333,9 @@ func (a *view) buildUserBubbleImagesFor(
 func (a *view) buildUserBubbleBodyFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	m *state.ChatMessage,
+	m *statetranscript.ChatMessage,
 	bubble kit.SentBubble,
-	lbImages []state.LightboxImage,
+	lbImages []stateoverlay.LightboxImage,
 	cwd string,
 	readColW func() float32,
 	readMsgs func() locales.Messages,
@@ -478,7 +480,13 @@ func (a *view) buildUserBubbleBodyFor(
 
 // buildInlineMessageEditorFor 在用户气泡原地展开富文本编辑框（保留附件、@session:、$skill 芯片与词元高亮），
 // 提交时按显式窗格调用 SubmitInlineEdit。
-func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
+func (a *view) buildInlineMessageEditorFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	m *statetranscript.ChatMessage,
+	pal ui.Reader[theme.Palette],
+	readMsgs func() locales.Messages,
+) {
 	sid := paneSessionID(cp, view)
 	fontSize := ui.Untrack(a.app.Prefs.FontSizeValue)
 	if fontSize <= 0 {

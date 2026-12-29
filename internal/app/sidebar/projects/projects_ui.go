@@ -10,7 +10,9 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
@@ -154,7 +156,7 @@ func (a *view) setGlobalProjectSortMode(mode string) {
 func (a *view) setAllProjectsCollapsed(collapsed bool) {
 	changed := false
 	for _, proj := range a.app.Projects {
-		secKey := state.ProjectKeyPrefix + proj.ID
+		secKey := statenav.ProjectKeyPrefix + proj.ID
 		cur := sidebarsess.IsSectionCollapsed(a.app, secKey)
 		if cur != collapsed {
 			sidebarsess.ToggleSectionCollapsed(a.app, secKey)
@@ -242,7 +244,7 @@ func (a *view) createProject(name string, folders []string) *project.Project {
 // openProjectCreateDialog 打开「创建项目」对话框（对齐旧 Plume ProjectList.tsx 的 setCreating(true)）。
 func (a *view) openProjectCreateDialog() {
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.Workspace.ProjectCreate = &state.ProjectCreateState{}
+	a.app.Workspace.ProjectCreate = &statenav.ProjectCreateState{}
 	sb := a.app.SidebarSignals()
 	sb.BumpProjects()
 	sb.BumpMenus()
@@ -305,7 +307,7 @@ func (a *view) selectWorkspaceProjectFromPickerFor(win *state.WindowScope, proje
 	}
 }
 
-func (a *view) openProjectPickerFor(cp *state.ChatPane) {
+func (a *view) openProjectPickerFor(cp *pane.ChatPane) {
 	win := a.app.WindowForPane(cp)
 	win.CloseTransientPopovers()
 	a.app.Workspace.ProjectPickerOpen = true
@@ -331,13 +333,13 @@ func (a *view) closeProjectPickerFor(win *state.WindowScope) {
 	a.app.Workspace.BumpProjectPicker()
 }
 
-func (a *view) openBranchMenuFor(cp *state.ChatPane, cwd string) {
+func (a *view) openBranchMenuFor(cp *pane.ChatPane, cwd string) {
 	win := a.app.WindowForPane(cp)
 	win.CloseTransientPopovers()
 	a.app.Workspace.BranchMenuOpen = true
 	a.app.Workspace.BranchMenuWindowID = win.WindowID
 	a.app.Workspace.BranchMenuQuery = ""
-	kit.EnsureScroll(&a.app.Workspace.BranchMenuScroll).ScrollTo(0, 0)
+	a.host.ViewState().BranchMenuScroll().ScrollTo(0, 0)
 	win.SetAnchorPane(cp)
 	a.loadBranchesFor(cwd)
 	a.app.Workspace.BumpBranchMenu()
@@ -350,7 +352,7 @@ func (a *view) closeBranchMenuFor(win *state.WindowScope) {
 	a.app.Workspace.BranchMenuOpen = false
 	a.app.Workspace.BranchMenuWindowID = ""
 	a.app.Workspace.BranchMenuQuery = ""
-	a.app.Workspace.BranchSearchHandle = ui.Element{}
+	a.host.ViewState().branchSearchHandle = ui.Element{}
 	if win == nil {
 		win = a.app.CurrentWindow()
 	}
@@ -360,12 +362,12 @@ func (a *view) closeBranchMenuFor(win *state.WindowScope) {
 
 func (a *view) openProjectMenuAtAnchor(projectID string) {
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.Workspace.ProjectMenu = &state.ProjectMenuState{ProjectID: projectID}
+	a.app.Workspace.ProjectMenu = &statenav.ProjectMenuState{ProjectID: projectID}
 	a.app.SidebarSignals().BumpMenus()
 }
 
 func (a *view) openProjectMenuAtPoint(projectID string, pt ui.Point) {
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.Workspace.ProjectMenu = &state.ProjectMenuState{ProjectID: projectID, FromPoint: true, Point: pt}
+	a.app.Workspace.ProjectMenu = &statenav.ProjectMenuState{ProjectID: projectID, FromPoint: true, Point: pt}
 	a.app.SidebarSignals().BumpMenus()
 }

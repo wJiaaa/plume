@@ -13,6 +13,7 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -30,8 +31,8 @@ func TestSentAttachmentsVideoTileOpensVideoLightbox(t *testing.T) {
 	a := &state.App{CurrentID: "sess-vid-tile"}
 	h := &Host{
 		Markdown: &chatmd.Host{
-			VideoThumbState: func(string, int) (state.VideoThumbMeta, bool) {
-				return state.VideoThumbMeta{Bitmap: bmp, Width: 1280, Height: 720, Duration: 14 * time.Second}, false
+			VideoThumbState: func(string, int) (pane.VideoThumbMeta, bool) {
+				return pane.VideoThumbMeta{Bitmap: bmp, Width: 1280, Height: 720, Duration: 14 * time.Second}, false
 			},
 		},
 	}

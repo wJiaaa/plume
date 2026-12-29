@@ -17,6 +17,7 @@ import (
 	panelplan "plume/internal/app/panel/plan"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -354,17 +355,17 @@ func submitPlanHandoffModelSync(a *state.App, sid, modelID, effort, harnessID st
 	rt.Spawn(task)
 }
 
-func composerModelHarnessID(m state.ComposerModel) string {
+func composerModelHarnessID(m pane.ComposerModel) string {
 	if !m.EngineMeta().IsExternalEngine() {
 		return ""
 	}
 	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
 }
 
-func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (state.ComposerModel, bool) {
+func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (pane.ComposerModel, bool) {
 	wantModel, wantHarness = strings.TrimSpace(wantModel), strings.TrimSpace(wantHarness)
 	if a == nil || len(a.Models) == 0 {
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
 	if wantHarness != "" {
 		for _, mdl := range a.Models {
@@ -379,10 +380,10 @@ func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (state.Com
 				}
 			}
 		}
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
 	if wantModel == "" {
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
 	if idx := a.ModelIndexByID(wantModel); idx >= 0 {
 		return a.Models[idx], true
@@ -392,7 +393,7 @@ func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (state.Com
 			return mdl, true
 		}
 	}
-	return state.ComposerModel{}, false
+	return pane.ComposerModel{}, false
 }
 
 // pushEngineWarningToast 将外部引擎告警规范为单行截断并带去重 ID 的非阻断提示；后台子会话静默记录不弹全局 Toast。

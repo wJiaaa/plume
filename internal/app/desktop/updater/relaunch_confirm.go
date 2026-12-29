@@ -7,7 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -34,7 +34,7 @@ func (a *view) isRelaunchConfirmOpen() bool {
 }
 
 func (a *view) requestRelaunchConfirm() {
-	if a.app.HostRuntime.Upd.Phase == state.UpdatePhaseInstalling {
+	if a.app.HostRuntime.Upd.Phase == stateupd.UpdatePhaseInstalling {
 		return
 	}
 	a.app.HostRuntime.Upd.HeaderPopoverOpen = false
@@ -53,12 +53,12 @@ func (a *view) closeRelaunchConfirm() {
 
 func (a *view) confirmRelaunchForUpdate() {
 	a.app.HostRuntime.Upd.RelaunchConfirmOpen = false
-	if deltaRel, ok := a.app.HostRuntime.Upd.Release.(state.DeltaUpdateRelease); ok {
-		if a.app.HostRuntime.Upd.Phase == state.UpdatePhaseInstalling {
+	if deltaRel, ok := a.app.HostRuntime.Upd.Release.(stateupd.DeltaUpdateRelease); ok {
+		if a.app.HostRuntime.Upd.Phase == stateupd.UpdatePhaseInstalling {
 			a.app.BumpUpd()
 			return
 		}
-		a.app.HostRuntime.Upd.Phase = state.UpdatePhaseInstalling
+		a.app.HostRuntime.Upd.Phase = stateupd.UpdatePhaseInstalling
 		a.app.HostRuntime.Upd.ErrText = ""
 		a.app.BumpUpd()
 		rt := a.app.RT
@@ -69,8 +69,8 @@ func (a *view) confirmRelaunchForUpdate() {
 				rt.PostUI(func() {
 					m := a.currentMessages()
 					friendly := FormatFriendlyUpdateError(m, err)
-					a.app.HostRuntime.Upd.Status = state.UpdateError
-					a.app.HostRuntime.Upd.Phase = state.UpdatePhaseNone
+					a.app.HostRuntime.Upd.Status = stateupd.UpdateError
+					a.app.HostRuntime.Upd.Phase = stateupd.UpdatePhaseNone
 					a.app.HostRuntime.Upd.ErrText = friendly
 					a.app.PushToast(ui.Toast{Title: m.UpdaterInstallFailedToast(friendly), Type: "error"})
 					a.app.BumpUpd()

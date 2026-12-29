@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -44,7 +45,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	h.app.SetSidebarOpen(true)
 	h.app.Prefs.SetSidebarWidth(220)
 	h.app.Prefs.SetReduceMotion("off")
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	envPrefs := h.app.Prefs.EnvironmentCardPrefs()
 	envPrefs.Open = true
 	h.app.SetEnvironmentCardPrefs(envPrefs)
@@ -104,7 +105,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	// 初始：打开右侧面板（宽 ~520px，导致 stageW < 1000，计划卡停靠在底部输入框上方）。
 	h.app.Prefs.SetPanelWidth(520)
 	_, _ = h.app.panelCtrl.Open(panelframe.OpenRequest{
-		Kind:      state.PanelFiles,
+		Kind:      statewf.PanelFiles,
 		Scope:     statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: seeded.ID},
 		Title:     "Files",
 		OpenPanel: true,

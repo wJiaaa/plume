@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -42,7 +43,7 @@ func askPayloadHasPreview(ap *workflow.AskUserInput) bool {
 
 // buildAskUserCardFor 渲染 ask_user 单题或多题步进问答卡：
 // 单题单选点击选项或按字母/数字键直接提交（省去多余底栏）；多选/多题/文本/数值保留轻量底栏。
-func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, readSrc func() string) {
+func (a *view) buildAskUserCardFor(cp *pane.ChatPane, pa *state.PendingApproval, readExtra func() int, readSrc func() string) {
 	ap := pa.AskPayload
 	if ap == nil || len(ap.Questions) == 0 {
 		return
@@ -194,7 +195,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 }
 
 func (a *view) buildAskChoiceKindBody(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	stepIdx int,
 	stepSt *askStepState,
@@ -252,7 +253,7 @@ func (a *view) buildAskChoiceKindBody(
 }
 
 func (a *view) buildAskTextKindBody(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	stepIdx int,
 	stepSt *askStepState,
@@ -308,7 +309,7 @@ func (a *view) buildAskTextKindBody(
 }
 
 func (a *view) buildAskNumberKindBody(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	stepIdx int,
 	stepSt *askStepState,
@@ -348,7 +349,7 @@ func (a *view) buildAskNumberKindBody(
 }
 
 func (a *view) buildAskOptionRow(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	stepIdx, optIdx int,
 	o workflow.AskOption,
@@ -433,7 +434,7 @@ func (a *view) buildAskOptionRow(
 }
 
 func (a *view) buildAskCustomRow(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	stepIdx int,
 	stepSt *askStepState,
@@ -535,7 +536,7 @@ func (a *view) buildAskCustomRow(
 }
 
 func (a *view) buildAskFooter(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	pa *state.PendingApproval,
 	stepIdx int,

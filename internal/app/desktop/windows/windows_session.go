@@ -12,6 +12,8 @@ import (
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
@@ -127,7 +129,7 @@ func (a *view) openSessionWindow(sessionID string) {
 	}
 	sw := &state.SessionPopoutWindow{
 		SessionID: sessionID,
-		Viewport:  state.TranscriptViewport{QnavHovered: -1},
+		Viewport:  statetranscript.TranscriptViewport{QnavHovered: -1},
 	}
 	cp := sw.EnsurePane()
 	swScope := sw.EnsureScope(a.app)
@@ -368,7 +370,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	})
 }
 
-func (a *view) registerPopoutFindShortcuts(swScope *state.WindowScope, cp *state.ChatPane) {
+func (a *view) registerPopoutFindShortcuts(swScope *state.WindowScope, cp *pane.ChatPane) {
 	ui.Show(func() bool {
 		return !a.app.WatchPopoutModalOpen(swScope.WindowID)
 	}, func() {

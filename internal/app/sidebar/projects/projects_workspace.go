@@ -10,6 +10,7 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
@@ -122,7 +123,7 @@ func (a *view) removeProject(projectID string) {
 
 func (a *view) newChatInProject(projectID string) {
 	if projectID != "" {
-		secKey := state.ProjectKeyPrefix + projectID
+		secKey := statenav.ProjectKeyPrefix + projectID
 		if sidebarsess.IsSectionCollapsed(a.app, secKey) {
 			sidebarsess.ToggleSectionCollapsed(a.app, secKey)
 		}
@@ -282,7 +283,7 @@ func (a *view) archiveProjectSessionsSilent(projectID string) int {
 	}
 	count := len(targets)
 	if count > 0 && a.app.Prefs.CollapseProjectOnArchive() {
-		secKey := state.ProjectKeyPrefix + projectID
+		secKey := statenav.ProjectKeyPrefix + projectID
 		if !sidebarsess.IsSectionCollapsed(a.app, secKey) {
 			sidebarsess.ToggleSectionCollapsed(a.app, secKey)
 		}

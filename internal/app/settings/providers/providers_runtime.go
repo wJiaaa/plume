@@ -6,7 +6,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/ops"
@@ -47,7 +47,7 @@ func (a *view) rebuildModels() {
 	seen := make(map[string]struct{})
 	hostCaps := pluginapi.DefaultHarnessCapabilities()
 	hostTools := pluginapi.AllNativeToolGroups()
-	appendAll := func(items []state.ComposerModel) {
+	appendAll := func(items []pane.ComposerModel) {
 		for _, m := range items {
 			if m.Id == "" {
 				continue
@@ -81,7 +81,7 @@ func (a *view) rebuildModels() {
 		}
 	}
 	a.app.BumpModelCatalogRev()
-	a.app.Settings.SettingsModels.BumpPageRev()
+	a.modelsState().BumpPageRev()
 	for _, cp := range a.app.DraftPanes() {
 		if cp != nil {
 			cp.EnsureComposer().ComposerSignals().BumpDraft()
@@ -92,7 +92,7 @@ func (a *view) rebuildModels() {
 
 // createTurnModel 根据当前模型所属供应商与协议构造对应的直连真 API agent.Model 客户端。
 // 非直连模型（如外部 own_models CLI 引擎）直接返回 nil，绝不误建 HTTP 客户端。
-func (a *view) createTurnModel(model state.ComposerModel) agent.Model {
+func (a *view) createTurnModel(model pane.ComposerModel) agent.Model {
 	if !model.EngineMeta().CanDirectAPI() {
 		return nil
 	}
@@ -174,19 +174,21 @@ func (a *view) updateProvider(id string, mutate func(*llm.ProviderConfig)) {
 	mutate(&cand)
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
-		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Settings.SettingsModels.BumpPageRev()
+		st := a.modelsState()
+		st.SaveError = err.Error()
+		st.BumpPageRev()
 		return
 	}
 	providers := append([]llm.ProviderConfig(nil), a.app.Providers...)
 	providers[idx] = clean
 	if err := a.persistProviders(providers); err != nil {
-		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Settings.SettingsModels.BumpPageRev()
+		st := a.modelsState()
+		st.SaveError = err.Error()
+		st.BumpPageRev()
 		return
 	}
 	a.app.Providers = providers
-	a.app.Settings.SettingsModels.SaveError = ""
+	a.modelsState().SaveError = ""
 	if clean.BaseURL != prev.BaseURL || clean.API != prev.API || clean.APIKey != prev.APIKey {
 		a.clearProviderTestResult(id)
 	}
@@ -202,8 +204,9 @@ func (a *view) deleteProvider(id string) {
 	providers := append([]llm.ProviderConfig(nil), a.app.Providers[:idx]...)
 	providers = append(providers, a.app.Providers[idx+1:]...)
 	if err := a.persistProviders(providers); err != nil {
-		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Settings.SettingsModels.BumpPageRev()
+		st := a.modelsState()
+		st.SaveError = err.Error()
+		st.BumpPageRev()
 		return
 	}
 	a.app.Providers = providers
@@ -299,6 +302,7 @@ func (a *view) deleteProviderModels(providerID string, modelIDs []string) {
 			return
 		}
 	}
-	a.app.Settings.SettingsModels.SaveError = err.Error()
-	a.app.Settings.SettingsModels.BumpPageRev()
+	st := a.modelsState()
+	st.SaveError = err.Error()
+	st.BumpPageRev()
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/storage/sqlitedb"
@@ -71,7 +72,7 @@ func TestProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: created.ID,
-			Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 			Projects: []project.Project{
 				{ID: "p1", Name: "P1", Path: dir1},
 				{ID: "p2", Name: "P2", Path: dir2},
@@ -194,7 +195,7 @@ func TestProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: s1.ID,
-			Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 			Projects: []project.Project{
 				{ID: "p1", Name: "P1", Path: dir1},
 				{ID: "p2", Name: "P2", Path: dir2},
@@ -253,7 +254,7 @@ func TestProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 		a := &state.App{
 			RT:        rtReject,
 			CurrentID: created.ID,
-			Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 			Projects: []project.Project{
 				{ID: "p1", Name: "P1", Path: dir1},
 				{ID: "p2", Name: "P2", Path: dir2},
@@ -310,7 +311,7 @@ func TestProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 
 		a := &state.App{
 			RT:    rt,
-			Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 			Projects: []project.Project{
 				{ID: "p1", Name: "P1", Path: dir1},
 				{ID: "p2", Name: "P2", Path: dir2},
@@ -351,7 +352,7 @@ func TestMoveAfterFailedOptimisticMove(t *testing.T) {
 			ch := make(chan func(), 64)
 			rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Store: store, Dispatch: func(f func()) { ch <- f }})
 			defer rt.Close(time.Second, nil, nil)
-			a := &state.App{RT: rt, Prefs: state.NewPrefsStore(state.DefaultPreferences()), Projects: []project.Project{{ID: "p1", Path: initial}, {ID: "reject_this_move", Path: failed}}, Sessions: []session.Summary{s}}
+			a := &state.App{RT: rt, Prefs: prefs.NewStore(prefs.DefaultPreferences()), Projects: []project.Project{{ID: "p1", Path: initial}, {ID: "reject_this_move", Path: failed}}, Sessions: []session.Summary{s}}
 			host := &Host{}
 			MoveSessionToProject(a, host, s.ID, "reject_this_move")
 			rt.FlushDB()

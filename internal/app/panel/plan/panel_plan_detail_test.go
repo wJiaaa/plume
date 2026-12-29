@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
@@ -493,8 +494,8 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 		todoIn, _ := json.Marshal(map[string]any{"todos": []corewf.TodoItem{{ID: "s2", Content: "实现并发限流器与竞态测试", Status: corewf.TodoInProgress}}})
 		aExec.Views = map[string]*state.SessionView{
 			sidExec: {
-				Messages: []*state.ChatMessage{{
-					ToolCalls: []*state.ToolCallEntry{
+				Messages: []*statetranscript.ChatMessage{{
+					ToolCalls: []*statetranscript.ToolCallEntry{
 						{Id: "tw", Name: "todo_write", Input: todoIn, Done: true},
 						{Id: "t1", Name: "edit", Done: true, DurationMs: 520, DiffPath: "internal/api/limiter/bucket.go", Input: json.RawMessage(`{"path":"internal/api/limiter/bucket.go","lines":"42-68"}`), Result: "applied 1 hunk cleanly"},
 						{Id: "t2", Name: "bash", Done: true, IsError: true, DurationMs: 2100, Input: json.RawMessage(`{"command":"go test -race ./internal/api/limiter/..."}`), Result: "FAIL TestTokenBucketBurst: expected 429 on 65th request, got 200"},
@@ -717,9 +718,9 @@ func TestPlanExecFallbackLastStepDurationAndDedupSubsteps(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			sid: {
 				Id: sid,
-				Messages: []*state.ChatMessage{{
+				Messages: []*statetranscript.ChatMessage{{
 					Id: 1,
-					ToolCalls: []*state.ToolCallEntry{
+					ToolCalls: []*statetranscript.ToolCallEntry{
 						{Id: "tw1", Name: "todo_write", Done: true, Details: d1, FinishedAt: t0},
 						{Id: "tw2", Name: "todo_write", Done: true, Details: d2, FinishedAt: t0.Add(3600 * time.Millisecond)},
 					},

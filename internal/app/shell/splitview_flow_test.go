@@ -19,6 +19,8 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -213,25 +215,25 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	// 对非焦点可见左屏 s1 触发完成收尾：不应记入未读通知或弹完成 Toast。
 	h.app.PendingToasts = nil
 	s1View := h.app.Views[s1.ID]
-	s1Reply := &state.ChatMessage{Id: 9001, Mine: false, Text: "左屏后台答完"}
+	s1Reply := &statetranscript.ChatMessage{Id: 9001, Mine: false, Text: "左屏后台答完"}
 	s1View.Messages = append(s1View.Messages, s1Reply)
 	h.app.turns.FinishReply(s1View, s1Reply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
-	if h.app.SessionActivity(s1.ID) != state.ActivityNone || deskoverlays.UnreadNotificationCount(&h.app.App, &h.app.desktop.overlays) != 0 || len(h.app.PendingToasts) != 0 {
+	if h.app.SessionActivity(s1.ID) != statenav.ActivityNone || deskoverlays.UnreadNotificationCount(&h.app.App, &h.app.desktop.overlays) != 0 || len(h.app.PendingToasts) != 0 {
 		t.Fatalf("可见非焦点分屏完成时应抑制未读通知与 Toast: act=%v unread=%d toasts=%+v",
 			h.app.SessionActivity(s1.ID), deskoverlays.UnreadNotificationCount(&h.app.App, &h.app.desktop.overlays), h.app.PendingToasts)
 	}
 	// 对不可见后台会话 s3 触发完成收尾：应正常记入未读并弹完成 Toast。
 	s3View := &state.SessionView{Id: s3.ID}
 	attachTestSessionView(&h.app.App, s3.ID, s3View)
-	s3Reply := &state.ChatMessage{Id: 9002, Mine: false, Text: "后台答完"}
+	s3Reply := &statetranscript.ChatMessage{Id: 9002, Mine: false, Text: "后台答完"}
 	s3View.Messages = append(s3View.Messages, s3Reply)
 	h.app.turns.FinishReply(s3View, s3Reply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
-	if h.app.SessionActivity(s3.ID) != state.ActivityDone || deskoverlays.UnreadNotificationCount(&h.app.App, &h.app.desktop.overlays) != 1 || len(h.app.PendingToasts) == 0 {
+	if h.app.SessionActivity(s3.ID) != statenav.ActivityDone || deskoverlays.UnreadNotificationCount(&h.app.App, &h.app.desktop.overlays) != 1 || len(h.app.PendingToasts) == 0 {
 		t.Fatalf("不可见后台会话完成时应正常推送未读与 Toast: act=%v unread=%d toasts=%+v",
 			h.app.SessionActivity(s3.ID), deskoverlays.UnreadNotificationCount(&h.app.App, &h.app.desktop.overlays), h.app.PendingToasts)
 	}
 	h.app.PendingToasts = nil
-	sidebarsess.SetSessionActivity(&h.app.App, s3.ID, state.ActivityNone)
+	sidebarsess.SetSessionActivity(&h.app.App, s3.ID, statenav.ActivityNone)
 	h.settle()
 
 	// 记录左屏（当前非焦点，带 45% Shell 纯色压淡蒙层）用户气泡背景像素，用于切焦后对比蒙层撤除效果。
@@ -382,7 +384,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	// 窗口缩到 720×900（< 760px）尝试通过菜单开启分屏：拒开并弹警告 Toast。
 	h.tester.Resize(720, 900)
 	h.settle()
-	h.app.SessionList.Menu = &state.SessionMenuState{
+	h.app.SessionList.Menu = &statenav.SessionMenuState{
 		SessionID:     s1.ID,
 		FromPoint:     true,
 		Point:         ui.Point{X: 140, Y: 160},
@@ -411,14 +413,14 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	}
 	activeBeforeDisable := h.app.CurrentID
 
-	h.app.OpenSettings(state.SecPlugins)
+	h.app.OpenSettings(statenav.SecPlugins)
 	h.notifyAll()
 	h.settle()
 	if h.tester.HasText(m.SplitPluginName()) {
 		t.Fatalf("设置 › 插件页不应再列出已内建的 %q，画面=%q", m.SplitPluginName(), h.tester.Texts())
 	}
 
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	h.tester.Scroll(ui.Point{X: 600, Y: 400}, 0, 360)
@@ -684,7 +686,7 @@ func TestSmokeSplitSharedRightPanelFollowsFocusedPane(t *testing.T) {
 	if h.app.CurrentID != s1.ID || !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatalf("切焦至未开面板的 s1 时右侧面板应保持展开不闪关: cur=%q open=%v", h.app.CurrentID, h.app.panelCtrl.IsPanelOpen())
 	}
-	if curTab, ok := h.activePanelTab(); !ok || curTab.Kind != string(state.PanelStart) || !h.tester.HasText(m.PanelStartTab()) {
+	if curTab, ok := h.activePanelTab(); !ok || curTab.Kind != string(statewf.PanelStart) || !h.tester.HasText(m.PanelStartTab()) {
 		t.Fatalf("切焦至无标签的 s1 时右侧面板应展示「开始」页: active=%+v texts=%q", curTab, h.tester.Texts())
 	}
 	if h.tester.HasText("右屏独立终端") {

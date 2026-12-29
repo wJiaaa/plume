@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
@@ -76,9 +77,9 @@ func TestBuildRetryRowForLiveUpdatesAndStopsTimer(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	palSig := ui.NewSignal(p)
 
-	msg := &state.ChatMessage{
+	msg := &statetranscript.ChatMessage{
 		Id: 42,
-		Retries: []*state.RetryEntry{{
+		Retries: []*statetranscript.RetryEntry{{
 			Outcome:  "waiting",
 			Attempt:  1,
 			MaxTries: 3,

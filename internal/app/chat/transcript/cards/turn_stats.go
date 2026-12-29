@@ -10,8 +10,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/compaction"
 	"plume/internal/core/llm"
@@ -24,7 +24,7 @@ const fallbackCharsPerToken = 3.5
 
 // ComputeTurnStats 汇总一轮助手消息的耗时、请求数、Token 分布、缓存命中与按模型定价估算的费用。
 // 当本轮既无有效耗时也无真实用量数据时返回 nil。
-func ComputeTurnStats(turnMsgs []*state.ChatMessage, providerSets ...[]llm.ProviderConfig) *state.TurnFooterStats {
+func ComputeTurnStats(turnMsgs []*statetranscript.ChatMessage, providerSets ...[]llm.ProviderConfig) *statetranscript.TurnFooterStats {
 	if len(turnMsgs) == 0 {
 		return nil
 	}
@@ -104,7 +104,7 @@ func ComputeTurnStats(turnMsgs []*state.ChatMessage, providerSets ...[]llm.Provi
 	if total <= 0 && totalTokens <= 0 {
 		return nil
 	}
-	return &state.TurnFooterStats{
+	return &statetranscript.TurnFooterStats{
 		TotalDuration:    total,
 		ModelDuration:    modelSum,
 		DecodeDuration:   decodeSum,
@@ -228,7 +228,7 @@ func FormatCompactTokens(n int) string {
 }
 
 // TurnCacheHitPercent 按与用量统计一致的口径计算本轮缓存命中百分比（无缓存命中时返回 false）。
-func TurnCacheHitPercent(stats *state.TurnFooterStats) (float64, bool) {
+func TurnCacheHitPercent(stats *statetranscript.TurnFooterStats) (float64, bool) {
 	if stats == nil || stats.CacheReadTokens <= 0 {
 		return 0, false
 	}
@@ -240,7 +240,7 @@ func TurnCacheHitPercent(stats *state.TurnFooterStats) (float64, bool) {
 }
 
 // TurnDecodeSpeedTPS 计算本轮纯出字吞吐速率（tok/s）；无有效出字或时长时返回 false。
-func TurnDecodeSpeedTPS(stats *state.TurnFooterStats) (float64, bool) {
+func TurnDecodeSpeedTPS(stats *statetranscript.TurnFooterStats) (float64, bool) {
 	if stats == nil || stats.OutputTokens <= 0 {
 		return 0, false
 	}
@@ -255,7 +255,7 @@ func TurnDecodeSpeedTPS(stats *state.TurnFooterStats) (float64, bool) {
 }
 
 // FormatApproxCostUSD 格式化本轮估算美元费用（如 ≈$0.22）；未定价或零费率时返回空串。
-func FormatApproxCostUSD(stats *state.TurnFooterStats) string {
+func FormatApproxCostUSD(stats *statetranscript.TurnFooterStats) string {
 	if stats == nil || !stats.HasCost || math.IsNaN(stats.CostUSD) || math.IsInf(stats.CostUSD, 0) || stats.CostUSD <= 0 {
 		return ""
 	}
@@ -269,7 +269,7 @@ func FormatApproxCostUSD(stats *state.TurnFooterStats) string {
 }
 
 // HasTurnMetaSummary 判断给定统计是否包含至少一项可展示的内联指标（纯非本地化结构判断）。
-func HasTurnMetaSummary(stats *state.TurnFooterStats) bool {
+func HasTurnMetaSummary(stats *statetranscript.TurnFooterStats) bool {
 	if stats == nil {
 		return false
 	}
@@ -286,7 +286,7 @@ func HasTurnMetaSummary(stats *state.TurnFooterStats) bool {
 }
 
 // FormatTurnMetaSummaryFor 按「总 Token · 缓存命中 · 吐字速率 · 估算费用」顺序生成回复底栏单行摘要。
-func FormatTurnMetaSummaryFor(m locales.Messages, stats *state.TurnFooterStats) string {
+func FormatTurnMetaSummaryFor(m locales.Messages, stats *statetranscript.TurnFooterStats) string {
 	if stats == nil {
 		return ""
 	}
@@ -309,7 +309,7 @@ func FormatTurnMetaSummaryFor(m locales.Messages, stats *state.TurnFooterStats) 
 }
 
 // FormatTurnMetaTooltipFor 生成悬停统计文字时展示的多行明细（墙钟/模型耗时、请求数、纯出字与 Token 拆分）。
-func FormatTurnMetaTooltipFor(m locales.Messages, stats *state.TurnFooterStats) string {
+func FormatTurnMetaTooltipFor(m locales.Messages, stats *statetranscript.TurnFooterStats) string {
 	if stats == nil {
 		return ""
 	}
@@ -350,7 +350,7 @@ func FormatTurnMetaTooltipFor(m locales.Messages, stats *state.TurnFooterStats) 
 func BuildTurnMetaInline(
 	key string,
 	createdAt time.Time,
-	stats *state.TurnFooterStats,
+	stats *statetranscript.TurnFooterStats,
 	readMsgs func() locales.Messages,
 	pal ui.Reader[theme.Palette],
 ) {

@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -320,7 +321,7 @@ func TestDeleteRechecksWorkspaceOwnership(t *testing.T) {
 				}
 			}
 			// 侧栏尚未看到分叉，是否共享必须查库。
-			a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{ChatWorkspaceRoot: root}), RT: rt, DataDir: dataDir, Sessions: []session.Summary{sum}, SessionList: NewSessionListState()}
+			a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{ChatWorkspaceRoot: root}), RT: rt, DataDir: dataDir, Sessions: []session.Summary{sum}, SessionList: NewSessionListState()}
 			a.PushHistory("")
 			newView(a, &Host{}).deleteSession(sum.ID, confirmed)
 			if _, err := os.Stat(filepath.Join(sum.CWD, "demo")); err != nil {

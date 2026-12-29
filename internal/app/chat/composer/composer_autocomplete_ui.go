@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/chat/composer/mentions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -28,7 +29,7 @@ func effectiveAutocompleteInput(plain string, cursor int, preedit string) (strin
 		return plain, cursor
 	}
 	eff := preedit
-	if isASCIIPinyinWithApostrophe(preedit) && ParseComposerTrigger(plain, cursor).Kind == state.TriggerSlash {
+	if isASCIIPinyinWithApostrophe(preedit) && ParseComposerTrigger(plain, cursor).Kind == pane.TriggerSlash {
 		eff = strings.ReplaceAll(preedit, "'", "")
 	}
 	runes, pr := []rune(plain), []rune(eff)
@@ -81,13 +82,13 @@ func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Mod
 	return true
 }
 
-func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.ComposerTrigger, item state.AcItem) {
+func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig pane.ComposerTrigger, item pane.AcItem) {
 	pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
 	plain := pc.draft.ComposerField.PlainText()
 	n := utf8.RuneCountInString(plain)
 	start, end := min(max(trig.StartRune, 0), n), min(max(trig.EndRune, min(max(trig.StartRune, 0), n)), n)
 	compSig := pc.cp.EnsureComposer().ComposerSignals()
-	if item.Kind == state.AcKindSession && item.SessionID != "" {
+	if item.Kind == pane.AcKindSession && item.SessionID != "" {
 		runes := []rune(plain)
 		needSpace := end >= len(runes) || !unicode.IsSpace(runes[end])
 		title := cmp.Or(strings.TrimSpace(item.Title), item.SessionID)
@@ -98,7 +99,7 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 		compSig.BumpAutocomplete()
 		return
 	}
-	if item.Kind == state.AcKindSkill && item.SkillPath != "" && strings.HasPrefix(item.Insert, "$") {
+	if item.Kind == pane.AcKindSkill && item.SkillPath != "" && strings.HasPrefix(item.Insert, "$") {
 		skillName := strings.TrimPrefix(item.Insert, "$")
 		runes := []rune(plain)
 		needSpace := end >= len(runes) || !unicode.IsSpace(runes[end])
@@ -110,23 +111,23 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 		return
 	}
 	insert := item.Insert
-	if insert == "" && item.Kind == state.AcKindClear {
+	if insert == "" && item.Kind == pane.AcKindClear {
 		insert = "/clear"
-	} else if insert == "" && item.Kind == state.AcKindManage {
+	} else if insert == "" && item.Kind == pane.AcKindManage {
 		insert = "/commands"
 	}
 	rep := completionInsertReplacement(plain, end, insert)
 	cur := start + utf8.RuneCountInString(rep)
 	pc.draft.ComposerField.ReplacePlainRange(start, end, rep, cur, &pc.draft.Input)
 	a.syncDraftCrossWindow(pc)
-	if nextTrig := ParseComposerTrigger(pc.draft.ComposerField.PlainText(), cur); nextTrig.Kind != state.TriggerNone {
+	if nextTrig := ParseComposerTrigger(pc.draft.ComposerField.PlainText(), cur); nextTrig.Kind != pane.TriggerNone {
 		pc.ac.Dismissed = nextTrig
 	}
 	compSig.BumpDraft()
 	compSig.BumpAutocomplete()
 }
 
-func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTrigger) {
+func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig pane.ComposerTrigger) {
 	pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
 	n := utf8.RuneCountInString(pc.draft.ComposerField.PlainText())
 	start := min(max(trig.StartRune, 0), n)
@@ -137,21 +138,21 @@ func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTr
 	compSig.BumpAutocomplete()
 }
 
-func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item state.AcItem) {
+func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item pane.AcItem) {
 	ac, trig := pc.ac, pc.ac.Trigger
 	ac.Open, ac.Items, ac.SlashWasActive = false, nil, false
 	a.clearPaneAnchor(pc.cp)
 	pc.cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
-	if item.Kind == state.AcKindPickFile {
+	if item.Kind == pane.AcKindPickFile {
 		a.clearTriggerForPickFileFor(pc, trig)
 		a.openAttachmentsDialogFor(pc)
 		return
 	}
-	if trig.Kind == state.TriggerSlash && key != ui.KeyTab && (item.Kind == state.AcKindClear || item.Kind == state.AcKindManage || item.Kind == state.AcKindCommand) {
+	if trig.Kind == pane.TriggerSlash && key != ui.KeyTab && (item.Kind == pane.AcKindClear || item.Kind == pane.AcKindManage || item.Kind == pane.AcKindCommand) {
 		cmdName := item.CommandName
-		if cmdName == "" && item.Kind == state.AcKindClear {
+		if cmdName == "" && item.Kind == pane.AcKindClear {
 			cmdName = "clear"
-		} else if cmdName == "" && item.Kind == state.AcKindManage {
+		} else if cmdName == "" && item.Kind == pane.AcKindManage {
 			cmdName = "commands"
 		}
 		entries := a.slashCommandEntriesFor(pc.sid(), locales.In(i18n.Locale()), ac.Commands)
@@ -165,12 +166,12 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 	a.applyAutocompleteInsertRichFor(pc, trig, item)
 }
 
-func (a *view) applyAutocompleteFromClickFor(pc paneComposer, item state.AcItem) {
+func (a *view) applyAutocompleteFromClickFor(pc paneComposer, item pane.AcItem) {
 	ac, trig := pc.ac, pc.ac.Trigger
 	ac.Open, ac.Items, ac.SlashWasActive = false, nil, false
 	a.clearPaneAnchor(pc.cp)
 	pc.draft.PendingFocus = true
-	if item.Kind == state.AcKindPickFile {
+	if item.Kind == pane.AcKindPickFile {
 		a.clearTriggerForPickFileFor(pc, trig)
 		a.openAttachmentsDialogFor(pc)
 	} else {
@@ -187,7 +188,7 @@ func (a *view) applyAutocompleteFromClickFor(pc paneComposer, item state.AcItem)
 	}
 }
 
-func (a *view) dismissAcFor(win *state.WindowScope, ps *state.PaneScope, ac *state.ComposerAutocompleteState) {
+func (a *view) dismissAcFor(win *state.WindowScope, ps *state.PaneScope, ac *pane.ComposerAutocompleteState) {
 	ac.Dismissed, ac.Open, ac.SlashWasActive = ac.Trigger, false, false
 	if win != nil && (ps == nil || win.AnchorPaneID == ps.PaneID) {
 		win.ClearAnchorPane()
@@ -226,7 +227,7 @@ func (a *view) resolveAcAnchorEl(pc paneComposer) ui.Element {
 	return a.app.Composer.ComposerHandle
 }
 
-func (a *view) bindAcCardEscapeFor(win *state.WindowScope, ps *state.PaneScope, pc paneComposer, ac *state.ComposerAutocompleteState) func(ui.Element) {
+func (a *view) bindAcCardEscapeFor(win *state.WindowScope, ps *state.PaneScope, pc paneComposer, ac *pane.ComposerAutocompleteState) func(ui.Element) {
 	return func(card ui.Element) {
 		ui.Show(func() bool { return !(pc.inputEl != nil && pc.inputEl.Valid() && pc.inputEl.Focused()) }, func() {
 			card.OverlayShortcut(0, ui.KeyEscape, func() { a.dismissAcFor(win, ps, ac) })
@@ -255,25 +256,25 @@ func (a *view) buildComposerAutocompletePopoverFor(win *state.WindowScope, ps *s
 		if pc.cp != nil && pc.cp.ID != "" {
 			paneID = pc.cp.ID
 		}
-		if pc.ac.Trigger.Kind == state.TriggerSlash {
+		if pc.ac.Trigger.Kind == pane.TriggerSlash {
 			return paneID + ":slash"
 		}
-		if pc.ac.Trigger.Kind == state.TriggerDollar {
+		if pc.ac.Trigger.Kind == pane.TriggerDollar {
 			return paneID + ":dollar"
 		}
 		return paneID + ":at"
 	}, func(kindKey string) {
-		kind := state.TriggerAt
+		kind := pane.TriggerAt
 		if strings.HasSuffix(kindKey, ":slash") {
-			kind = state.TriggerSlash
+			kind = pane.TriggerSlash
 		} else if strings.HasSuffix(kindKey, ":dollar") {
-			kind = state.TriggerDollar
+			kind = pane.TriggerDollar
 		}
 		a.buildAutocompleteMenuPopoverFor(win, ps, kind)
 	})
 }
 
-func syncAcPointerGate(gate *overlay.PointerHoverGate, ac *state.ComposerAutocompleteState, lastTrig *state.ComposerTrigger, trigInit *bool) {
+func syncAcPointerGate(gate *overlay.PointerHoverGate, ac *pane.ComposerAutocompleteState, lastTrig *pane.ComposerTrigger, trigInit *bool) {
 	if !*trigInit || *lastTrig != ac.Trigger {
 		*trigInit, *lastTrig = true, ac.Trigger
 		gate.LockKeyboard()
@@ -281,11 +282,11 @@ func syncAcPointerGate(gate *overlay.PointerHoverGate, ac *state.ComposerAutocom
 	gate.SyncExternalActive(ac.Active)
 }
 
-func acMenuMeta(m locales.Messages, ac *state.ComposerAutocompleteState, kind state.ComposerTriggerKind) (label, empty string) {
-	if kind == state.TriggerSlash {
+func acMenuMeta(m locales.Messages, ac *pane.ComposerAutocompleteState, kind pane.ComposerTriggerKind) (label, empty string) {
+	if kind == pane.TriggerSlash {
 		return m.AcGroupCommands(), m.AcEmptyCommands()
 	}
-	if kind == state.TriggerDollar {
+	if kind == pane.TriggerDollar {
 		return m.AcGroupSkills(), m.AcEmptySkills()
 	}
 	if ac != nil && ac.FileCacheLoading {
@@ -294,25 +295,25 @@ func acMenuMeta(m locales.Messages, ac *state.ComposerAutocompleteState, kind st
 	return m.AcHeaderRefs(), m.AcEmptyRefs()
 }
 
-func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, ac *state.ComposerAutocompleteState, kind state.ComposerTriggerKind) []overlay.CommandMenuItem {
-	if kind == state.TriggerSlash {
+func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, ac *pane.ComposerAutocompleteState, kind pane.ComposerTriggerKind) []overlay.CommandMenuItem {
+	if kind == pane.TriggerSlash {
 		return ac.SlashCommandMenuItems(func(id string) string { return pc.scoped("ac-item-" + id) })
 	}
 	out := make([]overlay.CommandMenuItem, len(ac.Items))
 	for i, it := range ac.Items {
 		prefix, name := "", it.Title
-		if kind == state.TriggerDollar && strings.HasPrefix(it.Title, "$") {
+		if kind == pane.TriggerDollar && strings.HasPrefix(it.Title, "$") {
 			prefix, name = "$", strings.TrimPrefix(it.Title, "$")
-		} else if kind == state.TriggerAt && strings.HasPrefix(it.Title, "@") {
+		} else if kind == pane.TriggerAt && strings.HasPrefix(it.Title, "@") {
 			prefix, name = "@", strings.TrimPrefix(it.Title, "@")
 		}
 		var iconColFn func() s.Color
 		switch {
-		case kind == state.TriggerDollar || it.Kind == state.AcKindSkill:
+		case kind == pane.TriggerDollar || it.Kind == pane.AcKindSkill:
 			iconColFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Violet })
-		case it.Kind == state.AcKindDir:
+		case it.Kind == pane.AcKindDir:
 			iconColFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return theme.FolderIconColor(cur.DarkMix) })
-		case it.Kind == state.AcKindFile:
+		case it.Kind == pane.AcKindFile:
 			if ext := strings.ToLower(filepath.Ext(it.Title)); ext != "" {
 				extCopy := ext
 				iconColFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return theme.FileExtColor(extCopy, cur) })
@@ -336,10 +337,10 @@ func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, a
 
 // buildAutocompleteMenuPopoverFor 为指定窗口与窗格作用域常驻挂载极简 CommandMenu（Popover + NativeScroll 零重建），
 // 统一服务 `/`、`@`、`$` 三类补全；Hover 与 ↑/↓ 仅原地更新 activeSig，彻底杜绝滚轮弹顶与闪烁。
-func (a *view) buildAutocompleteMenuPopoverFor(win *state.WindowScope, ps *state.PaneScope, kind state.ComposerTriggerKind) {
+func (a *view) buildAutocompleteMenuPopoverFor(win *state.WindowScope, ps *state.PaneScope, kind pane.ComposerTriggerKind) {
 	c, r, pc := ui.Current(), theme.Reader(), a.resolveAcPopoverPaneFor(win, ps)
 	ac, pointerGate, trigInit := pc.ac, overlay.NewPointerHoverGate(), false
-	var lastTrig state.ComposerTrigger
+	var lastTrig pane.ComposerTrigger
 	syncAcPointerGate(pointerGate, ac, &lastTrig, &trigInit)
 
 	_, initEmpty := acMenuMeta(locales.In(ui.Untrack(c.Locale)), ac, kind)

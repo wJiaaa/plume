@@ -19,6 +19,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -80,8 +81,8 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 	}
 	fx := &slideTestFixture{pr: pr, ops: ops}
 	fx.app = &state.App{SidebarOpen: true, Sessions: sessions}
-	fx.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts, testSidebarShortcutScheduled})
-	fx.app.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions})
+	fx.app.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts, testSidebarShortcutScheduled})
+	fx.app.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions})
 	fx.host = &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: PluginSlotsHost{
@@ -103,7 +104,7 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 
 func newPermanentSidebarTester(t *testing.T, a *state.App, h *Host, reduced bool, sidebarW float32) *ui.Tester {
 	t.Helper()
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = reduced
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -198,10 +199,11 @@ func TestSidebarBodySlideDirectionAndStaticChrome(t *testing.T) {
 	firstSess := mustFind(t, tester, "常规聊天会话 1")
 	tester.Wheel(ui.Point{X: firstSess.X + firstSess.W/2, Y: firstSess.Y + firstSess.H/2}, 0, 120, false, 0)
 	stepFrame(tester, 300*time.Millisecond)
-	if fx.app.SidebarScroll == nil || fx.app.SidebarScroll.Y() <= 0 {
+	mainScroll := fx.host.ScrollState().PeekMain()
+	if mainScroll == nil || mainScroll.Y() <= 0 {
 		var sy float32
-		if fx.app.SidebarScroll != nil {
-			sy = fx.app.SidebarScroll.Y()
+		if mainScroll != nil {
+			sy = mainScroll.Y()
 		}
 		t.Fatalf("默认主体内 NativeScroll 应可正常滚动，scrollY=%v", sy)
 	}
@@ -416,7 +418,7 @@ func TestSidebarBodySlideReducedMotionInstantCut(t *testing.T) {
 func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 	const sidebarW = float32(248)
 	fx := newSlideTestFixture(t, 1)
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	permTester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)

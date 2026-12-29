@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
@@ -122,7 +123,7 @@ func TestLargeMarkdownPreviewVirtualizesAndSurvives60Resizes(t *testing.T) {
 		RT:        rt,
 		DataDir:   dir,
 		CurrentID: "sess-ui11-md",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 520}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 520}),
 		Sessions:  []session.Summary{{ID: "sess-ui11-md", Title: "UI-11 大文档"}},
 	}
 	h := &Host{
@@ -134,7 +135,7 @@ func TestLargeMarkdownPreviewVirtualizesAndSurvives60Resizes(t *testing.T) {
 	ctrl := NewController(a, h)
 	preview.OpenFilePreview(a, h.Preview, mdPath)
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	panelWSig := ui.NewSignal(float32(520))
@@ -205,9 +206,9 @@ func TestLargeSoftWrapCodePreviewReflowsLiveDuring60Resizes(t *testing.T) {
 		RT:        rt,
 		DataDir:   dir,
 		CurrentID: "sess-ui11-code",
-		Prefs: state.NewPrefsStore(state.Preferences{
+		Prefs: prefs.NewStore(prefs.Preferences{
 			PanelWidth: 500,
-			PanelSessions: map[string]state.SavedPanelState{
+			PanelSessions: map[string]prefs.SavedPanelState{
 				"sess-ui11-code": {Open: true, Width: 500},
 			},
 		}),
@@ -221,7 +222,7 @@ func TestLargeSoftWrapCodePreviewReflowsLiveDuring60Resizes(t *testing.T) {
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-ui11-code"})
 	preview.OpenFilePreview(a, h.Preview, codePath)
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	panelWSig := ui.NewSignal(float32(500))
@@ -333,16 +334,16 @@ func TestPanelTopRowLiveZeroRebuildDuring60Resizes(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-ui11-live",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 460}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 460}),
 		Sessions:  []session.Summary{{ID: "sess-ui11-live", Title: "实时改宽零重建"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
 	ctrl := NewController(a, h)
-	ref1, _ := ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
+	ref1, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
 	ctrl.Select(ref1.ID)
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	panelWSig := ui.NewSignal(float32(460))
@@ -384,18 +385,18 @@ func TestActiveLastPanelTabFullyRevealedInsideNarrowHeader(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-ui04-tabs",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 340}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 340}),
 		Sessions:  []session.Summary{{ID: "sess-ui04-tabs", Title: "UI-04 顶栏标签"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
 	ctrl := NewController(a, h)
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob1, OpenPanel: true})
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob2, OpenPanel: true})
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelTasks, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob1, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob2, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelTasks, OpenPanel: true})
 	ctrl.HeaderState().RevealActiveTab = true
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {

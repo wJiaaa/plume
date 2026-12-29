@@ -18,6 +18,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -48,7 +50,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	outDir := strings.TrimSpace(os.Getenv("PLUME_ARC_VISUAL_DIR"))
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetShowThinking(true)
 	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
@@ -71,12 +73,12 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	v := h.app.Views[s.ID]
 	asst := v.Messages[1]
 	// 还原真实 Agent 多工具连续调用：web_search + web_fetch + read(.sql) 必须聚合为单颗彩色官方图标胶囊。
-	step1 := &state.ChatMessage{
+	step1 := &statetranscript.ChatMessage{
 		Id:                 901,
 		Seq:                1,
 		Thinking:           "先估算表行数 40,213,880，按每批 5,000 行约 8,043 批；每批 120ms 加 50ms 停顿约 23 分钟。",
 		ThinkingDurationMs: 2400,
-		ToolCalls: []*state.ToolCallEntry{
+		ToolCalls: []*statetranscript.ToolCallEntry{
 			{
 				Id:     "tc-web-1",
 				Name:   "web_search",
@@ -102,7 +104,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 		Done: true,
 	}
 	asst.Seq = 2
-	v.Messages = []*state.ChatMessage{v.Messages[0], step1, asst}
+	v.Messages = []*statetranscript.ChatMessage{v.Messages[0], step1, asst}
 	v.TranscriptCacheValid = false
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.TodoOpen[v.UiKey()] = true
@@ -277,7 +279,7 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 	outDir := strings.TrimSpace(os.Getenv("PLUME_ARC_VISUAL_DIR"))
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetShowThinking(true)
 	h.app.Prefs.SetTodoPosition("transcript")
 	h.tester.Resize(1160, 820)
@@ -307,17 +309,17 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 	})
 	v := h.app.Views[s.ID]
 	skillIn, _ := json.Marshal(map[string]any{"name": "ai-news-brief"})
-	stepTool := &state.ChatMessage{
+	stepTool := &statetranscript.ChatMessage{
 		Id:        1001,
 		Seq:       1,
 		ModelID:   "gpt-6.2-sol",
 		StartedAt: h.now().Add(-12 * time.Second),
-		ToolCalls: []*state.ToolCallEntry{
+		ToolCalls: []*statetranscript.ToolCallEntry{
 			{Id: "tc-skill-1", Name: "web_search", Input: skillIn, Result: "https://github.com/openai\nhttps://www.postgresql.org", Done: true},
 		},
 		Done: true,
 	}
-	stepLive := &state.ChatMessage{
+	stepLive := &statetranscript.ChatMessage{
 		Id:        1002,
 		Seq:       2,
 		ModelID:   "gpt-6.2-sol",
@@ -373,17 +375,17 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 	stepTool.ModelID = "claude-opus-5-5"
 	stepTool.Thinking = "先检索最近一周 AI 行业重要发布与来源链接。"
 	stepTool.ThinkingDurationMs = 4000
-	replyMsg := &state.ChatMessage{
+	replyMsg := &statetranscript.ChatMessage{
 		Id:      1003,
 		Seq:     2,
 		ModelID: "claude-opus-5-5",
 		Text:    "我先搜近一周的 AI 新闻，重点关注大模型发布、行业动态和重要技术突破，并核对报道日期和来源。",
-		ToolCalls: []*state.ToolCallEntry{
+		ToolCalls: []*statetranscript.ToolCallEntry{
 			{Id: "tc-todo-1", Name: "todo_write", Details: todoDet, Done: true},
 		},
 		Done: true,
 	}
-	v.Messages = []*state.ChatMessage{v.Messages[0], stepTool, replyMsg}
+	v.Messages = []*statetranscript.ChatMessage{v.Messages[0], stepTool, replyMsg}
 	v.Queue = []session.QueueItem{
 		{ID: "q-1", Text: "你要在真实的测试机上进行细致的测试哈。我希望这些问题你都可以解决。", Preview: "你要在真实的测试机上进行细致的测试哈。我希望这些问题你都可以解决。"},
 		{ID: "q-2", Text: "测试123", Preview: "测试123"},

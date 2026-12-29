@@ -170,7 +170,7 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(prompt *panelClosePromp
 		}
 	}
 
-	kit.ConfirmDialog(kit.ConfirmDialogSpec{
+	kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "ext-panel-close-backdrop",
 		DialogKey:    "ext-panel-close-dialog",
 		Label:        titleFn,

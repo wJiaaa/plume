@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"plume/internal/app/state"
+
+	"plume/internal/app/state/kit/pane"
 )
 
 const (
@@ -33,7 +34,7 @@ var workspaceIndexSkipDirs = map[string]bool{
 }
 
 type WorkspacePathSnapshot struct {
-	ByBase   map[string][]state.WorkspacePathMatch
+	ByBase   map[string][]pane.WorkspacePathMatch
 	SafeDirs map[string]struct{}
 	Blocked  map[string]struct{}
 	Complete bool
@@ -52,7 +53,7 @@ type WorkspaceIndexEntry struct {
 }
 
 type workspaceQueryEntry struct {
-	matches  []state.WorkspacePathMatch
+	matches  []pane.WorkspacePathMatch
 	at       time.Time
 	ready    bool
 	indexing bool
@@ -186,12 +187,12 @@ func (a *view) invalidateWorkspaceIndexes() {
 	MarkdownWorkspaceIndexes.Invalidate(onRefresh)
 }
 
-func (s *WorkspaceIndexStore) Locate(cwd, written string, ctx *ui.Context) ([]state.WorkspacePathMatch, bool) {
+func (s *WorkspaceIndexStore) Locate(cwd, written string, ctx *ui.Context) ([]pane.WorkspacePathMatch, bool) {
 	if strings.HasPrefix(written, `\\`) || strings.HasPrefix(written, "//") {
 		return nil, true
 	}
 	if filepath.IsAbs(written) {
-		return s.locatePath("\x00"+filepath.Clean(written), ctx, func() []state.WorkspacePathMatch {
+		return s.locatePath("\x00"+filepath.Clean(written), ctx, func() []pane.WorkspacePathMatch {
 			return statWorkspacePath(filepath.Clean(written), "")
 		})
 	}
@@ -230,7 +231,7 @@ func (s *WorkspaceIndexStore) Locate(cwd, written string, ctx *ui.Context) ([]st
 		}
 		// 截断的总索引不能据部分结果判断唯一性，改为只找当前后缀。
 		s.Mu.Unlock()
-		return s.locatePath(root+"\x00"+query, ctx, func() []state.WorkspacePathMatch {
+		return s.locatePath(root+"\x00"+query, ctx, func() []pane.WorkspacePathMatch {
 			return LocateWorkspaceQuery(root, query)
 		})
 	}
@@ -411,7 +412,7 @@ func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *Workspace
 	}()
 }
 
-func (s *WorkspaceIndexStore) locatePath(key string, ctx *ui.Context, find func() []state.WorkspacePathMatch) ([]state.WorkspacePathMatch, bool) {
+func (s *WorkspaceIndexStore) locatePath(key string, ctx *ui.Context, find func() []pane.WorkspacePathMatch) ([]pane.WorkspacePathMatch, bool) {
 	now := time.Now()
 	s.Mu.Lock()
 	if s.Queries == nil {
@@ -430,7 +431,7 @@ func (s *WorkspaceIndexStore) locatePath(key string, ctx *ui.Context, find func(
 				s.startQueryLocked(entry, find)
 			}
 		}
-		matches := append([]state.WorkspacePathMatch(nil), entry.matches...)
+		matches := append([]pane.WorkspacePathMatch(nil), entry.matches...)
 		s.Mu.Unlock()
 		return matches, true
 	}
@@ -442,14 +443,14 @@ func (s *WorkspaceIndexStore) locatePath(key string, ctx *ui.Context, find func(
 	return nil, false
 }
 
-func (s *WorkspaceIndexStore) startQueryLocked(entry *workspaceQueryEntry, find func() []state.WorkspacePathMatch) {
+func (s *WorkspaceIndexStore) startQueryLocked(entry *workspaceQueryEntry, find func() []pane.WorkspacePathMatch) {
 	if entry.indexing {
 		return
 	}
 	entry.indexing = true
 	go func() {
 		for {
-			matches := func() []state.WorkspacePathMatch {
+			matches := func() []pane.WorkspacePathMatch {
 				s.AcquireScanSlot()
 				defer s.ReleaseScanSlot()
 				return find()

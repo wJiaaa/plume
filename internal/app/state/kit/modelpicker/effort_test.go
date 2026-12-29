@@ -8,11 +8,12 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestModelPickerIntegratedEffortTriggerSliderAndKeyboardStep(t *testing.T) {
-	opts := []Option{
+	opts := []kit.ModelPickerOption{
 		{ID: "anthropic/claude-opus", ModelID: "claude-opus-4-7", Name: "Claude Opus 4.7", Provider: "Anthropic", Window: "1M"},
 		{ID: "openai/gpt-4o", ModelID: "gpt-4o", Name: "GPT-4o", Provider: "OpenAI", Window: "128K"},
 	}
@@ -48,7 +49,7 @@ func TestModelPickerIntegratedEffortTriggerSliderAndKeyboardStep(t *testing.T) {
 			BuildCompactTrigger(st, TriggerSpec{
 				Key:        "mp-eff-trig",
 				SelectedID: selectedModel.Get,
-				Options:    func() []Option { return opts },
+				Options:    func() []kit.ModelPickerOption { return opts },
 				Effort:     effortSpec,
 				Width:      220,
 			})
@@ -56,7 +57,7 @@ func TestModelPickerIntegratedEffortTriggerSliderAndKeyboardStep(t *testing.T) {
 		BuildPopover(st, Spec{
 			Key:        "mp-eff-pop",
 			SelectedID: selectedModel.Get,
-			Options:    func() []Option { return opts },
+			Options:    func() []kit.ModelPickerOption { return opts },
 			Effort:     effortSpec,
 			Reduced:    true,
 			OnSelect: func(modelID string) {
@@ -119,7 +120,7 @@ func TestModelPickerIntegratedEffortTriggerSliderAndKeyboardStep(t *testing.T) {
 }
 
 func TestBuildTriggerHugsShortLabelAndCapsAtMaxWidth(t *testing.T) {
-	opts := []Option{
+	opts := []kit.ModelPickerOption{
 		{ID: "openai/short", ModelID: "gpt-6.2-sol", Name: "gpt-6.2-sol", Provider: "OpenAI"},
 		{ID: "custom/long", ModelID: "deepseek-v4.1-flash", Name: "deepseek-v4.1-flash · routing group · extra-long-endpoint", Provider: "Custom"},
 	}
@@ -145,7 +146,7 @@ func TestBuildTriggerHugsShortLabelAndCapsAtMaxWidth(t *testing.T) {
 			trig := BuildTrigger(st, TriggerSpec{
 				Key:        "mp-hug-trig",
 				SelectedID: selectedModel.Get,
-				Options:    func() []Option { return opts },
+				Options:    func() []kit.ModelPickerOption { return opts },
 				Effort:     effortSpec,
 				Width:      280,
 			})

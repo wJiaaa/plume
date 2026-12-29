@@ -7,6 +7,7 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -165,7 +166,7 @@ func TestHoverCardStatsCacheCapacityLimit(t *testing.T) {
 	for i := range 300 {
 		id := fmt.Sprintf("sess-%03d", i)
 		sessions = append(sessions, session.Summary{ID: id, UpdatedAt: int64(1000 + i)})
-		a.Views[id] = &state.SessionView{Id: id, Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hi"}}}
+		a.Views[id] = &state.SessionView{Id: id, Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "hi"}}}
 	}
 	a.ReplaceSessionList(sessions)
 	a.SessionList.HoverCard.ShownID = "sess-000"

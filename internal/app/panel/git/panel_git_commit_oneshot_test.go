@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -68,7 +69,7 @@ func initDirtyGitRepoForOneshot(t *testing.T) string {
 	return dir
 }
 
-func newGitOneshotHarness(t *testing.T, models []state.ComposerModel, host *Host) (*view, *session.Store, string, *TabState) {
+func newGitOneshotHarness(t *testing.T, models []pane.ComposerModel, host *Host) (*view, *session.Store, string, *TabState) {
 	t.Helper()
 	ctx := context.Background()
 	repo := initDirtyGitRepoForOneshot(t)
@@ -111,18 +112,18 @@ func TestGitCommitMessageThreeTierChainAndSpend(t *testing.T) {
 
 	t.Run("tier1_direct_model_preferred", func(t *testing.T) {
 		var directCalls, oneshotCalls atomic.Int32
-		models := []state.ComposerModel{
+		models := []pane.ComposerModel{
 			{Id: "codex/gpt-5.4", AgentID: "codex", ModelID: "gpt-5.4", EngineCaps: pluginapi.EngineCapabilities{OneshotText: true}},
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"},
 		}
 		v, store, sid, st := newGitOneshotHarness(t, models, &Host{
-			CreateTurnModel: func(m state.ComposerModel) agent.Model {
+			CreateTurnModel: func(m pane.ComposerModel) agent.Model {
 				if m.Id == "openai/gpt-5" {
 					return &stubGitDirectModel{text: "feat(main): add main entrypoint", calls: &directCalls}
 				}
 				return nil
 			},
-			RunOneshotText: func(_ context.Context, _ state.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
+			RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
 				oneshotCalls.Add(1)
 				return "should-not-run", pluginapi.EngineTurnUsage{}, nil
 			},
@@ -142,7 +143,7 @@ func TestGitCommitMessageThreeTierChainAndSpend(t *testing.T) {
 
 	t.Run("tier2_external_oneshot_commits_and_records_real_usage", func(t *testing.T) {
 		var oneshotCalls atomic.Int32
-		models := []state.ComposerModel{
+		models := []pane.ComposerModel{
 			{
 				Id:         "codex/gpt-5.4",
 				AgentID:    "codex",
@@ -153,7 +154,7 @@ func TestGitCommitMessageThreeTierChainAndSpend(t *testing.T) {
 		}
 		var gotSID string
 		v, store, sid, st := newGitOneshotHarness(t, models, &Host{
-			RunOneshotText: func(_ context.Context, m state.ComposerModel, sessionID, cwd, sys, user string) (string, pluginapi.EngineTurnUsage, error) {
+			RunOneshotText: func(_ context.Context, m pane.ComposerModel, sessionID, cwd, sys, user string) (string, pluginapi.EngineTurnUsage, error) {
 				oneshotCalls.Add(1)
 				gotSID = sessionID
 				if m.AgentID != "codex" || sessionID == "" || cwd == "" || !strings.Contains(sys, "Conventional Commits") || !strings.Contains(user, "main.go") {
@@ -188,7 +189,7 @@ func TestGitCommitMessageThreeTierChainAndSpend(t *testing.T) {
 
 	t.Run("tier3_unsupported_external_engine_refuses_generation_but_allows_manual_commit", func(t *testing.T) {
 		var oneshotCalls atomic.Int32
-		models := []state.ComposerModel{
+		models := []pane.ComposerModel{
 			{
 				Id:         "legacy/m1",
 				AgentID:    "legacy-agent",
@@ -197,7 +198,7 @@ func TestGitCommitMessageThreeTierChainAndSpend(t *testing.T) {
 			},
 		}
 		v, _, _, st := newGitOneshotHarness(t, models, &Host{
-			RunOneshotText: func(_ context.Context, _ state.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
+			RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
 				oneshotCalls.Add(1)
 				return "bad", pluginapi.EngineTurnUsage{}, nil
 			},
@@ -225,7 +226,7 @@ func TestGitCommitMessageThreeTierChainAndSpend(t *testing.T) {
 
 func TestGitCommitDialogTier3DisablesGenerateUIAndShowsReason(t *testing.T) {
 	var oneshotCalls atomic.Int32
-	models := []state.ComposerModel{
+	models := []pane.ComposerModel{
 		{
 			Id:         "nooneshot/m1",
 			AgentID:    "nooneshot-engine",
@@ -234,7 +235,7 @@ func TestGitCommitDialogTier3DisablesGenerateUIAndShowsReason(t *testing.T) {
 		},
 	}
 	v, _, _, st := newGitOneshotHarness(t, models, &Host{
-		RunOneshotText: func(_ context.Context, _ state.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
+		RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
 			oneshotCalls.Add(1)
 			return "bad", pluginapi.EngineTurnUsage{}, nil
 		},

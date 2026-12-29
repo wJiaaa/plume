@@ -19,13 +19,14 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
 
-func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state.SessionView, *state.ChatMessage, *state.TranscriptViewport, *ui.Tester) {
+func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state.SessionView, *statetranscript.ChatMessage, *statetranscript.TranscriptViewport, *ui.Tester) {
 	t.Helper()
 	sv := makeMultiRoundView(id, 8, false)
 	now := time.Unix(1_700_000_000, 0)
@@ -34,8 +35,8 @@ func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state
 			msg.Text = fmt.Sprintf("HISTORY-ANCHOR-%02d 请详细分析架构并给出分步方案。", i)
 		}
 	}
-	user := &state.ChatMessage{Id: 801, Seq: 801, Mine: true, Done: true, CreatedAt: now, Text: "请持续流式输出长篇分析报告。"}
-	reply := &state.ChatMessage{
+	user := &statetranscript.ChatMessage{Id: 801, Seq: 801, Mine: true, Done: true, CreatedAt: now, Text: "请持续流式输出长篇分析报告。"}
+	reply := &statetranscript.ChatMessage{
 		Id: 802, Seq: 802, Mine: false, Done: false, CreatedAt: now, StartedAt: now, ModelID: "model-a",
 		Text: "## 流式分析报告\n\n第一段初始化正文，确保回复行立即挂载并开始平滑长高。\n",
 	}
@@ -75,7 +76,7 @@ func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state
 	return a, sv, reply, vp, tt
 }
 
-func appendStreamChunk(a *state.App, reply *state.ChatMessage, seq int) {
+func appendStreamChunk(a *state.App, reply *statetranscript.ChatMessage, seq int) {
 	reply.Text += fmt.Sprintf("\n%d. 流式增量输出行：持续拉高对话流内容，用于验证滚动稳定性与零反拉体验（chunk-%03d）。", seq, seq)
 	reply.SyncStream(true)
 	a.SessionSignal(a.CurrentID).BumpMessages()
@@ -346,8 +347,8 @@ func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 			msg.Text = fmt.Sprintf("HISTORY-ANCHOR-%02d 请对比流式输出位置与输入框边界。", i)
 		}
 	}
-	user := &state.ChatMessage{Id: 901, Seq: 901, Mine: true, Done: true, CreatedAt: now, Text: "流式锚点提问：请持续输出多段正文与表格。"}
-	reply := &state.ChatMessage{
+	user := &statetranscript.ChatMessage{Id: 901, Seq: 901, Mine: true, Done: true, CreatedAt: now, Text: "流式锚点提问：请持续输出多段正文与表格。"}
+	reply := &statetranscript.ChatMessage{
 		Id: 902, Seq: 902, Mine: false, Done: false, CreatedAt: now, StartedAt: now, FirstWordAt: now, ModelID: "model-a",
 		Text: "流式首段：验证新字在单运动源下完整清晰地平滑上移。\n",
 	}

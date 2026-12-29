@@ -4,6 +4,7 @@ package modelmenu
 import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/atoms/layout/viewport"
 )
 
@@ -15,18 +16,18 @@ const (
 )
 
 // ensureModelMenuCache 校验并在主窗激活窗格的模型目录变化时重建派生元数据。
-func (a *view) ensureModelMenuCache() *state.ModelMenuCache {
+func (a *view) ensureModelMenuCache() *pane.ModelMenuCache {
 	return a.ensureModelMenuCacheFor(a.app.ActivePaneScope())
 }
 
 // ensureModelMenuCacheFor 校验并在模型目录变化时重建指定窗格的派生元数据，由索引持有品牌与搜索词。
 // 除全局 ModelCatalogRev 修订号外还核对切片首址、长度与首尾 id，确保单测直接改写 a.Models 时也会自动失效重建。
-func (a *view) ensureModelMenuCacheFor(ps *state.PaneScope) *state.ModelMenuCache {
+func (a *view) ensureModelMenuCacheFor(ps *state.PaneScope) *pane.ModelMenuCache {
 	if ps == nil {
 		ps = a.app.ActivePaneScope()
 	}
 	models := a.app.Models
-	var ptr *state.ComposerModel
+	var ptr *pane.ComposerModel
 	var firstID, lastID string
 	n := len(models)
 	if n > 0 {
@@ -48,7 +49,7 @@ func (a *view) ensureModelMenuCacheFor(ps *state.PaneScope) *state.ModelMenuCach
 	c.FirstID = firstID
 	c.LastID = lastID
 
-	groups := make([]state.ModelGroup, 0, 8)
+	groups := make([]pane.ModelGroup, 0, 8)
 	byProvider := make(map[string]int, 8)
 	seenName := make(map[string]string, n)
 	clashes := make(map[string]bool)
@@ -57,10 +58,10 @@ func (a *view) ensureModelMenuCacheFor(ps *state.PaneScope) *state.ModelMenuCach
 	hasOther := false
 	indexMap := make(map[string]int, n)
 
-	c.Search = make([]state.ModelSearchEntry, n)
+	c.Search = make([]pane.ModelSearchEntry, n)
 	for i, m := range models {
 		brand := kit.BrandOfModel(m.ModelID, m.Name)
-		c.Search[i] = state.ModelSearchEntry{
+		c.Search[i] = pane.ModelSearchEntry{
 			Brand:       brand,
 			LowerName:   kit.TrackModelName(seenName, clashes, m.Name, m.Provider),
 			NormName:    kit.NormalizeModelSearch(m.Name),
@@ -72,7 +73,7 @@ func (a *view) ensureModelMenuCacheFor(ps *state.PaneScope) *state.ModelMenuCach
 			groups[gi].Models = append(groups[gi].Models, i)
 		} else {
 			byProvider[m.Provider] = len(groups)
-			groups = append(groups, state.ModelGroup{
+			groups = append(groups, pane.ModelGroup{
 				Provider:     m.Provider,
 				NormProvider: kit.NormalizeModelSearch(m.Provider),
 				Models:       []int{i},
@@ -92,9 +93,9 @@ func (a *view) ensureModelMenuCacheFor(ps *state.PaneScope) *state.ModelMenuCach
 		houses = append(houses, kit.BrandOther)
 	}
 
-	byHouse := make(map[kit.ModelBrand][]state.ModelGroup, len(houses))
+	byHouse := make(map[kit.ModelBrand][]pane.ModelGroup, len(houses))
 	for _, h := range houses {
-		var filtered []state.ModelGroup
+		var filtered []pane.ModelGroup
 		for _, g := range groups {
 			var matched []int
 			for _, idx := range g.Models {
@@ -103,7 +104,7 @@ func (a *view) ensureModelMenuCacheFor(ps *state.PaneScope) *state.ModelMenuCach
 				}
 			}
 			if len(matched) > 0 {
-				filtered = append(filtered, state.ModelGroup{
+				filtered = append(filtered, pane.ModelGroup{
 					Provider:     g.Provider,
 					NormProvider: g.NormProvider,
 					Models:       matched,

@@ -13,6 +13,7 @@ import (
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -53,7 +54,7 @@ func effectiveApprovalAllowAlways(pa *state.PendingApproval) bool {
 }
 
 func (a *view) buildApprovalCard(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	pa *state.PendingApproval,
 	readSrc func() string,
 	readExtra func() int,
@@ -121,7 +122,7 @@ func (a *view) buildApprovalCard(
 }
 
 func (a *view) buildApprovalCardHeader(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	pa *state.PendingApproval,
 	readSrc func() string,
 	readExtra func() int,
@@ -177,7 +178,7 @@ func (a *view) buildApprovalCardHeader(
 }
 
 func (a *view) buildApprovalCardBody(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	pa *state.PendingApproval,
 	sid string,
 	pal ui.Reader[theme.Palette],
@@ -267,7 +268,7 @@ func (a *view) buildApprovalCardBody(
 	a.buildApprovalCardActions(cp, pa, pal, isNarrow, showKeys, allowAlways, feedbackOpen, feedbackFocusTarget, splitMenuOpen, allowOnceBtn, decide)
 }
 
-func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.PendingApproval, pal ui.Reader[theme.Palette]) {
+func (a *view) buildApprovalCardDetailContent(cp *pane.ChatPane, pa *state.PendingApproval, pal ui.Reader[theme.Palette]) {
 	c, req := ui.Current(), pa.Req
 	if pa.DiffDoc != nil {
 		ds := newInlineDiffState(pa.DiffDoc)
@@ -396,7 +397,7 @@ func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.Pend
 //  2. 受保护红线卡（BypassNonExempt / MustAskHuman / IsEscalation）禁止卡片未获焦时单按 Enter 直接放行，
 //     首次 Enter 仅将焦点移入「允许一次」按钮，冷却后二次 Enter 才确认放行。
 func (a *view) registerApprovalCardShortcuts(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	pa *state.PendingApproval,
 	sid string,
 	card ui.Element,

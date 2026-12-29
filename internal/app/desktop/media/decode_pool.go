@@ -15,6 +15,7 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 )
 
@@ -112,7 +113,7 @@ func MediaInlineThumbBitmapState(a *state.App, relOrAbsPath, dataB64, mediaType 
 
 func resolveInlineSVGState(a *state.App, key, path, dataB64 string) (ui.ImageSource, bool) {
 	if a.Composer.MarkdownImages.Entries == nil {
-		a.Composer.MarkdownImages.Entries = map[string]*state.MarkdownImageEntry{}
+		a.Composer.MarkdownImages.Entries = map[string]*pane.MarkdownImageEntry{}
 	}
 	entry := a.Composer.MarkdownImages.Entries[key]
 	if entry != nil && (entry.Source != nil || entry.Failed) {
@@ -122,7 +123,7 @@ func resolveInlineSVGState(a *state.App, key, path, dataB64 string) (ui.ImageSou
 		return nil, true
 	}
 	if entry == nil {
-		entry = &state.MarkdownImageEntry{}
+		entry = &pane.MarkdownImageEntry{}
 		a.Composer.MarkdownImages.Entries[key] = entry
 	}
 	mediaDir := llm.MediaRoot(a.DataDir)

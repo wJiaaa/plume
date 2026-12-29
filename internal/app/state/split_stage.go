@@ -1,7 +1,29 @@
-// split_stage.go 维护主舞台双会话分屏控制器状态联动（主线程独占零锁）。
+// split_stage.go 维护主舞台双会话分屏控制器状态联动、列宽缓存（ChatSplitState）及 App 级布局导航读写入口（主线程独占零锁）。
 package state
 
-import "plume/internal/app/state/kit/pane"
+import (
+	"github.com/egoist/mygo/ui"
+
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
+)
+
+// ChatSplitState 跟踪分栏开合动画的列宽缓存以及当前帧对话列净宽。
+type ChatSplitState struct {
+	ColumnSig [6]float32
+	// StageW/StageH 是当前帧对话主区的实际布局宽高（扣除侧栏、顶栏、堆叠面板与停靠区后的净尺寸），
+	// 让消息流、欢迎页与输入框首帧即拿到准确尺寸，不必滞后一帧读 Bounds()。
+	StageW float32
+	StageH float32
+	// LiveStageH 返回当前帧响应式的对话舞台净高（由 BuildMainStageLayout 绑定并配合 LiveStageHGen 清理），
+	// 供欢迎页在拖面板、调窗高、拖窗角与并排↔堆叠切换首帧即读到精确高度。
+	LiveStageH    func() float32
+	LiveStageHGen uint64
+	// Share 记录当前内存态分屏左屏占比（仅用于同帧布局签名检测，不持久化落盘）。
+	Share float32
+	// LastStageW 记录最近一次分屏舞台布局测得的净宽，供跨子域在窄屏退化时判定双屏是否实际可见。
+	LastStageW float32
+}
 
 // SplitDraftSnapshot 记录单/双屏形态切换前的可见窗格与对应会话绑定，供切换后按目标窗格精准迁回草稿。
 type SplitDraftSnapshot struct {
@@ -157,7 +179,7 @@ func (a *App) CaptureSplitDraftSnapshot(discardSessionID string) SplitDraftSnaps
 	if mgr.Secondary != nil {
 		snap.PrevSecondaryID = mgr.Secondary.SessionID
 	}
-	for _, cp := range []*ChatPane{mgr.Primary, mgr.Secondary} {
+	for _, cp := range []*pane.ChatPane{mgr.Primary, mgr.Secondary} {
 		if cp == nil || (discardSessionID != "" && cp.SessionID == discardSessionID) {
 			continue
 		}
@@ -325,4 +347,167 @@ func (a *App) otherSplitPaneSession(focusedID string) string {
 		return a.Composer.Panes.Secondary.SessionID
 	}
 	return ""
+}
+
+// CaptureStageNavSnapshot 采集当前主舞台路由、双分屏拓扑、导航历史、草稿世代与面板摘要的纯标量快照（非追踪读）。
+func (a *App) CaptureStageNavSnapshot() statenav.StageNavSnapshot {
+	if a == nil {
+		return statenav.StageNavSnapshot{}
+	}
+	mainWin := a.MainWindow()
+	splitEnabled := ui.Untrack(a.Prefs.IsSplitViewEnabled)
+	splitActive := splitEnabled && a.SplitStage != nil && a.SplitStage.Active()
+	var splitShare float32
+	if a.SplitStage != nil {
+		splitShare = a.SplitStage.Share()
+	} else {
+		splitShare = a.ChatSplit.Share
+	}
+	primarySID, secondarySID, activePaneID := a.CurrentID, "", ""
+	if p := a.Composer.Panes.Primary; p != nil {
+		if splitActive {
+			primarySID = p.SessionID
+		}
+		activePaneID = p.ID
+	}
+	if splitActive {
+		if sec := a.Composer.Panes.Secondary; sec != nil {
+			secondarySID = sec.SessionID
+		}
+	}
+	if act := a.Composer.Panes.Active(); act != nil {
+		activePaneID = act.ID
+	}
+	scopeKey := ""
+	if sc := a.PanelScope(); sc != nil {
+		scopeKey = sc.Key
+	}
+	snap := statenav.StageNavSnapshot{
+		InExtensions:      a.AgentRuntime.SidebarNav.IsExtensions(),
+		RailPageID:        mainWin.ActivePluginRailPage,
+		RailPanelScopeKey: scopeKey,
+		CurrentID:         a.CurrentID,
+		PrimarySID:        primarySID,
+		SecondarySID:      secondarySID,
+		ActivePaneID:      activePaneID,
+		SplitEnabled:      splitEnabled,
+		SplitActive:       splitActive,
+		SplitShare:        splitShare,
+		HistoryIdx:        a.historyIdx,
+		HistoryLen:        len(a.history),
+		HasDraft:          a.draft != nil,
+	}
+	if mainWin.Layout != nil {
+		snap = mainWin.Layout.ApplyCachedMeta(snap)
+	}
+	return snap
+}
+
+// LayoutSignals 惰性返回主窗口布局域细粒度信号集合。
+func (a *App) LayoutSignals() *statenav.WindowLayoutSignals {
+	if a == nil {
+		return nil
+	}
+	mainWin := a.MainWindow()
+	if mainWin.Layout == nil {
+		mainWin.Layout = statenav.NewWindowLayoutSignals(a.CaptureStageNavSnapshot(), a.SidebarOpen)
+	}
+	return mainWin.Layout
+}
+
+// WatchStageNav 响应式订阅主舞台纯标量导航快照。
+func (a *App) WatchStageNav() statenav.StageNavSnapshot {
+	if l := a.LayoutSignals(); l != nil {
+		return l.StageNav.Get()
+	}
+	return statenav.StageNavSnapshot{}
+}
+
+// SyncStageNav 重新采集当前状态并差量推送 StageNav 快照信号。
+func (a *App) SyncStageNav() bool {
+	if a == nil {
+		return false
+	}
+	return a.LayoutSignals().CommitStageNav(a.CaptureStageNavSnapshot())
+}
+
+// SetStageNavPanelSummaryQuiet 静默写入 StageNav 记忆的面板摘要而不触发信号，供三阶段提交在阶段 1 使用。
+func (a *App) SetStageNavPanelSummaryQuiet(sessionID string, open, maximized bool) {
+	if a == nil {
+		return
+	}
+	a.LayoutSignals().SetPanelSummaryQuiet(sessionID, open, maximized)
+}
+
+// SyncStageNavPanelSummary 更新 StageNav 中的面板归属会话、开合态与最大化摘要。
+func (a *App) SyncStageNavPanelSummary(sessionID string, open, maximized bool) bool {
+	if a == nil {
+		return false
+	}
+	return a.LayoutSignals().SyncPanelSummary(sessionID, open, maximized)
+}
+
+// WatchSidebarOpen 响应式订阅主窗口侧栏展开态。
+func (a *App) WatchSidebarOpen() bool {
+	if l := a.LayoutSignals(); l != nil {
+		return l.SidebarOpen.Get()
+	}
+	return false
+}
+
+// SetSidebarOpen 在主线程更新主窗口侧栏展开态并差量同步原生信号。
+func (a *App) SetSidebarOpen(open bool) {
+	if a == nil {
+		return
+	}
+	a.SidebarOpen = open
+	if mainWin := a.MainWindow(); mainWin != nil && mainWin.Layout != nil {
+		mainWin.Layout.SetSidebarOpen(open)
+	}
+}
+
+// WatchSidebarWidthRev 响应式订阅侧栏宽度变更修订号。
+func (a *App) WatchSidebarWidthRev() uint64 {
+	if l := a.LayoutSignals(); l != nil {
+		return l.SidebarWidthRev.Get()
+	}
+	return 0
+}
+
+// BumpSidebarWidth 递增侧栏宽度变更修订号。
+func (a *App) BumpSidebarWidth() {
+	if a == nil {
+		return
+	}
+	if mainWin := a.MainWindow(); mainWin != nil && mainWin.Layout != nil {
+		mainWin.Layout.BumpSidebarWidth()
+	}
+}
+
+// WatchPanelGeomRev 响应式订阅右侧面板几何修订号。
+func (a *App) WatchPanelGeomRev() uint64 {
+	if l := a.LayoutSignals(); l != nil {
+		return l.PanelGeomRev.Get()
+	}
+	return 0
+}
+
+// BumpPanelGeom 递增右侧面板几何修订号。
+func (a *App) BumpPanelGeom() {
+	if a == nil {
+		return
+	}
+	if mainWin := a.MainWindow(); mainWin != nil && mainWin.Layout != nil {
+		mainWin.Layout.BumpPanelGeom()
+	}
+}
+
+// BumpNavEpoch 递增主舞台导航世代号并同步 StageNav。
+func (a *App) BumpNavEpoch() {
+	if a == nil {
+		return
+	}
+	l := a.LayoutSignals()
+	l.NextNavEpoch()
+	l.CommitStageNav(a.CaptureStageNavSnapshot())
 }

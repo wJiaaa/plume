@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -17,7 +18,7 @@ import (
 func TestSidebarEnglishCustomizerActionsAndLocaleSwitch(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutScheduled, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutScheduled, testSidebarShortcutHosts})
 	h := &Host{PluginSlotsHost: fx.pluginSlotsHost()}
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
@@ -158,12 +159,12 @@ func TestSidebarEnglishOverflowMenusAndCompactDrawer(t *testing.T) {
 		a := &state.App{SidebarOpen: true}
 		h := &Host{PluginSlotsHost: fx.pluginSlotsHost()}
 		a.Prefs.SetSidebarTopNav([]string{
-			state.SidebarTopNavHome,
+			prefs.SidebarTopNavHome,
 			testSidebarShortcutScheduled,
 			testSidebarShortcutHosts,
 			testSidebarShortcutGallery,
 			testSidebarShortcutPullRequests,
-			state.SidebarShortcutExtensions,
+			prefs.SidebarShortcutExtensions,
 		})
 		a.Prefs.SetSidebarShortcuts([]string{"notes", "metrics", "deploy", "docs", "kb"})
 		width := float32(920)

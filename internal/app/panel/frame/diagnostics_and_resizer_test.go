@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -100,10 +101,10 @@ func TestFramePanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-A",
-		Prefs: state.NewPrefsStore(state.Preferences{
-			PanelSessions: map[string]state.SavedPanelState{
-				"sess-A": {Open: true, Width: 360, Tabs: []state.SavedPanelTab{{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)}}},
-				"sess-B": {Open: true, Width: 400, Tabs: []state.SavedPanelTab{{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)}}},
+		Prefs: prefs.NewStore(prefs.Preferences{
+			PanelSessions: map[string]prefs.SavedPanelState{
+				"sess-A": {Open: true, Width: 360, Tabs: []prefs.SavedPanelTab{{Kind: string(statewf.PanelFiles), Key: string(statewf.PanelFiles)}}},
+				"sess-B": {Open: true, Width: 400, Tabs: []prefs.SavedPanelTab{{Kind: string(statewf.PanelFiles), Key: string(statewf.PanelFiles)}}},
 			},
 		}),
 	}
@@ -180,9 +181,9 @@ func TestFramePanelResizerClearsChatScrollbarThumb(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-resizer-clear",
-		Prefs: state.NewPrefsStore(state.Preferences{
-			PanelSessions: map[string]state.SavedPanelState{
-				"sess-resizer-clear": {Open: true, Width: 394, Tabs: []state.SavedPanelTab{{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)}}},
+		Prefs: prefs.NewStore(prefs.Preferences{
+			PanelSessions: map[string]prefs.SavedPanelState{
+				"sess-resizer-clear": {Open: true, Width: 394, Tabs: []prefs.SavedPanelTab{{Kind: string(statewf.PanelFiles), Key: string(statewf.PanelFiles)}}},
 			},
 		}),
 	}

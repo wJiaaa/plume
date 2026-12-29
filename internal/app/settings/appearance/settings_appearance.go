@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/appearance"
@@ -267,21 +267,21 @@ func (a *view) buildMotionSection() {
 					s.TextColor(s.Palette.TextMuted),
 				)
 				appearanceOutlineButton("appearance-open-motion", locales.SettingsAppearanceMotionEntryAction, func() {
-					a.app.OpenSettings(state.SecMotion)
+					a.app.OpenSettings(statenav.SecMotion)
 				})
 			})
 		})
 		table.SettingRow(icons.Sparkles, locales.SettingsHomePixelFoxTitle, locales.SettingsHomePixelFoxDetail, func() {
 			foxSig := kit.WatchDerivedSignal(a.app.Prefs.HomePixelFoxEnabled)
 			form.Switch("set-home-pixel-fox", locales.SettingsHomePixelFoxTitle, foxSig, func(on bool) {
-				a.app.Prefs.SetHomePixelFox(state.BoolPtr(on))
+				a.app.Prefs.SetHomePixelFox(prefs.BoolPtr(on))
 				a.savePreferences()
 			})
 		})
 		table.SettingRow(icons.Hand, locales.SettingsPointerCursorTitle, locales.SettingsPointerCursorDetail, func() {
 			ptrSig := kit.WatchDerivedSignal(a.app.Prefs.UsePointerCursorEnabled)
 			form.Switch("set-pointer-cursor", locales.SettingsPointerCursorTitle, ptrSig, func(on bool) {
-				a.app.Prefs.SetUsePointerCursor(state.BoolPtr(on))
+				a.app.Prefs.SetUsePointerCursor(prefs.BoolPtr(on))
 				a.savePreferences()
 			})
 		})
@@ -294,7 +294,7 @@ func (a *view) buildMotionSection() {
 }
 
 func (a *view) resetAllAppearanceDefaults() {
-	a.app.Settings.SetColorPickerKey("")
+	a.uiState().SetColorPickerKey("")
 	a.app.Prefs.SetTheme(string(mygo.ThemeSystem))
 	a.app.Prefs.SetLightAccentColor("")
 	a.app.Prefs.SetDarkAccentColor("")
@@ -304,8 +304,9 @@ func (a *view) resetAllAppearanceDefaults() {
 	a.app.Prefs.SetDarkForeground("")
 	a.app.Prefs.SetLightUIFont("")
 	a.app.Prefs.SetDarkUIFont("")
-	a.app.Settings.AppearanceFonts.UiFontEditing = false
-	a.app.Settings.AppearanceFonts.UiFontDraft = ""
+	fonts := a.fontsState()
+	fonts.UiFontEditing = false
+	fonts.UiFontDraft = ""
 	a.app.Prefs.SetLightContrast(nil)
 	a.app.Prefs.SetDarkContrast(nil)
 	a.app.Prefs.SetUsePointerCursor(nil)
@@ -328,7 +329,7 @@ func (a *view) resetAllAppearanceDefaults() {
 	if a.app.WindowVibrancySupported() && a.app.Host.SetVibrancy != nil {
 		a.app.Host.SetVibrancy(true)
 	}
-	a.app.Prefs.SetFontSmoothing(state.BoolPtr(false))
+	a.app.Prefs.SetFontSmoothing(prefs.BoolPtr(false))
 	if a.app.Host.SetFontSmoothing != nil {
 		a.app.Host.SetFontSmoothing(false)
 	}

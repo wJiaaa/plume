@@ -12,7 +12,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -76,7 +75,7 @@ func (a *view) ensureProjectLayersLoaded() {
 	targets := a.deduplicatedProjectTargets()
 	snap := a.app.GlobalProjectSnapshot()
 	sig := projectLayersSignature(targets, snap)
-	st := &a.app.Settings.ProjectLayers
+	st := &a.uiState().ProjectLayers
 
 	if len(targets) == 0 {
 		st.Loaded = true
@@ -96,12 +95,12 @@ func (a *view) ensureProjectLayersLoaded() {
 	st.Sig = sig
 	st.Loading = true
 	update := a.app.RT.DispatchFn()
-	loadFound := func() []state.ProjectLayerCard {
-		found := make([]state.ProjectLayerCard, 0, len(targets))
+	loadFound := func() []ProjectLayerCard {
+		found := make([]ProjectLayerCard, 0, len(targets))
 		for _, target := range targets {
 			cfg := project.LoadProjectConfigWithGlobal(target.path, snap)
 			if cfg.Found {
-				found = append(found, state.ProjectLayerCard{
+				found = append(found, ProjectLayerCard{
 					Name: target.name,
 					Cfg:  cfg,
 				})
@@ -109,13 +108,13 @@ func (a *view) ensureProjectLayersLoaded() {
 		}
 		return found
 	}
-	applyFound := func(found []state.ProjectLayerCard) {
-		if a.app.Settings.ProjectLayers.Gen != gen {
+	applyFound := func(found []ProjectLayerCard) {
+		if st.Gen != gen {
 			return
 		}
-		a.app.Settings.ProjectLayers.Items = found
-		a.app.Settings.ProjectLayers.Loaded = true
-		a.app.Settings.ProjectLayers.Loading = false
+		st.Items = found
+		st.Loaded = true
+		st.Loading = false
 	}
 	if update == nil {
 		applyFound(loadFound())
@@ -134,7 +133,7 @@ func (a *view) ensureProjectLayersLoaded() {
 		}
 		update(func() {
 			applyFound(found)
-			a.app.Settings.ProjectLayers.BumpRev()
+			st.BumpRev()
 		})
 	})
 }
@@ -149,10 +148,11 @@ type projectLayersKey struct {
 func (a *view) buildProjectLayerCardsSection() {
 	c := ui.Current()
 	r := theme.Reader()
+	st := &a.uiState().ProjectLayers
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	ui.DynamicOn(func() projectLayersKey {
-		_ = a.app.Settings.ProjectLayers.WatchRev()
+		_ = st.WatchRev()
 		_ = a.app.Prefs.ResolvedPermissionMode()
 		_ = a.app.Prefs.ResolvedThinkingEffort()
 		_ = a.app.Prefs.Model()
@@ -160,14 +160,13 @@ func (a *view) buildProjectLayerCardsSection() {
 		_ = a.app.Prefs.ResolvedRetryPolicy()
 		_ = a.app.Settings.WatchSection()
 		a.ensureProjectLayersLoaded()
-		st := &a.app.Settings.ProjectLayers
 		return projectLayersKey{loaded: st.Loaded, sig: st.Sig, gen: st.Gen, count: len(st.Items)}
 	}, func(k projectLayersKey) {
 		if k.count == 0 {
 			return
 		}
 		ui.Column().Key("set-project-layers").Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-			for idx, item := range a.app.Settings.ProjectLayers.Items {
+			for idx, item := range st.Items {
 				card := item
 				cfg := card.Cfg
 				ui.Column().Key(fmt.Sprintf("set-proj-layer-%d", idx)).Style(

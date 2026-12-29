@@ -43,8 +43,8 @@ func TestSidebarNoRebuildOnTimeTickOrUpdatedAt(t *testing.T) {
 
 	tester := newPermanentSidebarTester(t, a, h, true, 260)
 
-	projEl := a.SessionList.ProjEls["p1"]
-	sessEl := a.SessionList.SessEls["p1:s1"]
+	projEl, _ := projHost.ViewState().ProjectEl("p1")
+	sessEl, _ := projHost.Sessions.ViewState().SessionEl("p1:s1")
 	if !projEl.Valid() || !sessEl.Valid() {
 		t.Fatalf("首帧挂载后应注册有效的 ProjEls 与 SessEls：proj=%v sess=%v", projEl.Valid(), sessEl.Valid())
 	}
@@ -63,10 +63,10 @@ func TestSidebarNoRebuildOnTimeTickOrUpdatedAt(t *testing.T) {
 	if a.SessionList.TimeTickSig == nil || a.SessionList.TimeTickSig.Peek() == 0 {
 		t.Fatalf("推进 30 秒后 TimeTickSig 应递增")
 	}
-	if a.SessionList.ProjEls["p1"] != projEl || !projEl.Valid() {
+	if gotProj, _ := projHost.ViewState().ProjectEl("p1"); gotProj != projEl || !projEl.Valid() {
 		t.Fatalf("30 秒时间刷新不应销毁重建项目分组节点")
 	}
-	if a.SessionList.SessEls["p1:s1"] != sessEl || !sessEl.Valid() {
+	if gotSess, _ := projHost.Sessions.ViewState().SessionEl("p1:s1"); gotSess != sessEl || !sessEl.Valid() {
 		t.Fatalf("30 秒时间刷新不应销毁重建会话行节点")
 	}
 	if _, ok := tester.Find("归档会话「项目会话一」"); !ok {
@@ -84,10 +84,10 @@ func TestSidebarNoRebuildOnTimeTickOrUpdatedAt(t *testing.T) {
 	})
 	a.SidebarSignals().BumpSessions()
 	tester.Frame()
-	if a.SessionList.ProjEls["p1"] != projEl || !projEl.Valid() {
+	if gotProj, _ := projHost.ViewState().ProjectEl("p1"); gotProj != projEl || !projEl.Valid() {
 		t.Fatalf("仅更新 UpdatedAt（不改排序）不应销毁重建项目分组节点")
 	}
-	if a.SessionList.SessEls["p1:s1"] != sessEl || !sessEl.Valid() {
+	if gotSess, _ := projHost.Sessions.ViewState().SessionEl("p1:s1"); gotSess != sessEl || !sessEl.Valid() {
 		t.Fatalf("仅更新 UpdatedAt（不改排序）不应销毁重建会话行节点")
 	}
 	if _, ok := tester.Find("5 分钟"); ok {
@@ -130,8 +130,8 @@ func TestSidebarNoRebuildOnTitleUpdateAndPlaysReveal(t *testing.T) {
 	// 关闭 Reduced 以便实测两段式模糊聚焦动效全流程。
 	tester := newPermanentSidebarTester(t, a, h, false, 260)
 
-	projEl := a.SessionList.ProjEls["p1"]
-	sessEl := a.SessionList.SessEls["p1:s1"]
+	projEl, _ := projHost.ViewState().ProjectEl("p1")
+	sessEl, _ := projHost.Sessions.ViewState().SessionEl("p1:s1")
 	if !projEl.Valid() || !sessEl.Valid() {
 		t.Fatalf("首帧挂载后应注册有效的 ProjEls 与 SessEls：proj=%v sess=%v", projEl.Valid(), sessEl.Valid())
 	}
@@ -146,10 +146,10 @@ func TestSidebarNoRebuildOnTitleUpdateAndPlaysReveal(t *testing.T) {
 	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 
-	if a.SessionList.ProjEls["p1"] != projEl || !projEl.Valid() {
+	if gotProj, _ := projHost.ViewState().ProjectEl("p1"); gotProj != projEl || !projEl.Valid() {
 		t.Fatal("修改会话标题不应销毁重建项目分组节点")
 	}
-	if a.SessionList.SessEls["p1:s1"] != sessEl || !sessEl.Valid() {
+	if gotSess, _ := projHost.Sessions.ViewState().SessionEl("p1:s1"); gotSess != sessEl || !sessEl.Valid() {
 		t.Fatal("修改会话标题不应销毁重建会话行节点")
 	}
 	if !tester.Animating() {
@@ -215,7 +215,7 @@ func TestSidebarLargeListTimeTickAndSingleUpdateAvoidRedundantTreeEval(t *testin
 		v := newView(aTree, hTree)
 		groupsMemo := v.newSidebarGroupsMemo()
 		ui.Column().Style(s.Width(260), s.Height(600)).Children(func() {
-			v.buildLiveSessionTree("sess-", "loose", "", func() []state.SessionTreeNode {
+			v.buildLiveSessionTree("sess-", "loose", "", func() []sidebarsess.SessionTreeNode {
 				nodesFnCalls.Add(1)
 				return groupsMemo.Get().cache.LooseTree
 			}, true, time.Time{})

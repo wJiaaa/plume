@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
@@ -47,7 +48,7 @@ type planVP struct {
 	maxCardH, stageW float32
 }
 type planCardState struct {
-	cp                *state.ChatPane
+	cp                *pane.ChatPane
 	pa                *state.PendingApproval
 	rev               *statewf.PlanReviewState
 	reqID, subject    string
@@ -81,7 +82,7 @@ func (st *planCardState) notify(a *view) {
 
 // buildPlanApprovalCardFor 画计划确认卡。by 是提计划的拍档名：非空时标题写「X提出了一个计划」，
 // 并且不放「在新会话里执行」「接受并开启自动模式」——拍档在群里干活，档位跟着拍档自己的设置走。
-func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, withMotion bool, by string) {
+func (a *view) buildPlanApprovalCardFor(cp *pane.ChatPane, pa *state.PendingApproval, readExtra func() int, withMotion bool, by string) {
 	if pa.PlanPayload == nil {
 		return
 	}
@@ -497,7 +498,7 @@ func (a *view) buildPlanActions(st *planCardState) {
 func (a *view) buildPlanHandoffSplit(st *planCardState, m locales.Messages, planBtn planActionBtnFunc) {
 	handoffLabel, tip := m.PlanHandoffButton(), m.PlanHandoffModelDetail()
 	models := a.app.Models
-	var chosen *state.ComposerModel
+	var chosen *pane.ComposerModel
 	for i := range models {
 		if st.rev.HandoffModel != "" && (models[i].Id == st.rev.HandoffModel || models[i].ModelID == st.rev.HandoffModel) {
 			chosen, handoffLabel = &models[i], m.PlanHandoffWithModel(models[i].Name)

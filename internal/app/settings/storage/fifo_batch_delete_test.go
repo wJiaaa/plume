@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 )
 
@@ -70,7 +71,7 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 		gcCount, reloadCount := 0, 0
 		a := &state.App{
 			DataDir: t.TempDir(),
-			Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 			RT:      rt,
 			Views: map[string]*state.SessionView{
 				root.ID:  {Id: root.ID, Cancel: func() { record("cancel:" + root.ID) }},
@@ -93,6 +94,7 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 			t.Fatal("barrier submit failed")
 		}
 
+		st := host.State()
 		v := newView(a, host)
 		futureCutoff := time.Now().Add(time.Hour).UnixMilli()
 		v.purgeSessionsOlderThan(7, futureCutoff)
@@ -113,7 +115,7 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 		mu.Unlock()
 
 		close(barrier)
-		drainStorageUntil(t, dispatchCh, func() bool { return !a.Settings.StoragePurgeBusy && reloadCount > 0 })
+		drainStorageUntil(t, dispatchCh, func() bool { return !st.StoragePurgeBusy && reloadCount > 0 })
 
 		mu.Lock()
 		gotOrder := slices.Clone(order)
@@ -163,13 +165,9 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 		gcCount, reloadCount := 0, 0
 		a := &state.App{
 			DataDir:  t.TempDir(),
-			Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs:    prefs.NewStore(prefs.DefaultPreferences()),
 			RT:       rt,
 			Sessions: []session.Summary{arch},
-			Settings: state.SettingsUIState{
-				ArchivedSelectMode: true,
-				ArchivedSelected:   map[string]bool{arch.ID: true},
-			},
 			Views: map[string]*state.SessionView{
 				arch.ID: {Id: arch.ID, Cancel: func() { record("cancel:" + arch.ID) }},
 			},
@@ -180,6 +178,9 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 			GarbageCollectMediaAsync:  func() { gcCount++ },
 			ReloadSessions:            func() { reloadCount++ },
 		}
+		st := host.State()
+		st.ArchivedSelectMode = true
+		st.ArchivedSelected = map[string]bool{arch.ID: true}
 
 		barrier := make(chan struct{})
 		if !rt.Data.DBWriter.Submit(func() {
@@ -190,7 +191,7 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 		}
 
 		DeleteAllArchivedSessions(a, host)
-		if !a.Settings.ArchivedClearBusy {
+		if !st.ArchivedClearBusy {
 			t.Fatal("清空已归档受理后应置位 ArchivedClearBusy")
 		}
 		if len(cleaned) != 0 {
@@ -198,7 +199,7 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 		}
 
 		close(barrier)
-		drainStorageUntil(t, dispatchCh, func() bool { return !a.Settings.ArchivedClearBusy && reloadCount > 0 })
+		drainStorageUntil(t, dispatchCh, func() bool { return !st.ArchivedClearBusy && reloadCount > 0 })
 
 		mu.Lock()
 		gotOrder := slices.Clone(order)
@@ -210,8 +211,8 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 		if !slices.Contains(cleaned, arch.ID) || !slices.Contains(scratched, arch.ID) || gcCount != 1 || reloadCount != 1 {
 			t.Fatalf("deleteAllArchivedSessions 收尾不完整：cleaned=%v scratched=%v gc=%d reload=%d", cleaned, scratched, gcCount, reloadCount)
 		}
-		if a.Settings.ArchivedSelectMode || len(a.Settings.ArchivedSelected) != 0 {
-			t.Fatalf("deleteAllArchivedSessions 成功后应清空选择态：mode=%v sel=%v", a.Settings.ArchivedSelectMode, a.Settings.ArchivedSelected)
+		if st.ArchivedSelectMode || len(st.ArchivedSelected) != 0 {
+			t.Fatalf("deleteAllArchivedSessions 成功后应清空选择态：mode=%v sel=%v", st.ArchivedSelectMode, st.ArchivedSelected)
 		}
 	})
 
@@ -253,13 +254,9 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 		gcCount, reloadCount := 0, 0
 		a := &state.App{
 			DataDir:  t.TempDir(),
-			Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs:    prefs.NewStore(prefs.DefaultPreferences()),
 			RT:       rt,
 			Sessions: []session.Summary{arch1, child1},
-			Settings: state.SettingsUIState{
-				ArchivedSelectMode: true,
-				ArchivedSelected:   map[string]bool{arch1.ID: true},
-			},
 			Views: map[string]*state.SessionView{
 				arch1.ID:  {Id: arch1.ID, Cancel: func() { record("cancel:" + arch1.ID) }},
 				child1.ID: {Id: child1.ID, Cancel: func() { record("cancel:" + child1.ID) }},
@@ -271,6 +268,9 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 			GarbageCollectMediaAsync:  func() { gcCount++ },
 			ReloadSessions:            func() { reloadCount++ },
 		}
+		st := host.State()
+		st.ArchivedSelectMode = true
+		st.ArchivedSelected = map[string]bool{arch1.ID: true}
 
 		barrier := make(chan struct{})
 		if !rt.Data.DBWriter.Submit(func() {
@@ -282,15 +282,15 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 
 		v := newView(a, host)
 		v.confirmBatchDeleteArchivedSessions([]string{arch1.ID})
-		if !a.Settings.ArchivedClearBusy {
+		if !st.ArchivedClearBusy {
 			t.Fatal("批量删除已归档受理后应置位 ArchivedClearBusy")
 		}
-		if len(cleaned) != 0 || len(a.Settings.ArchivedSelected) == 0 {
-			t.Fatalf("删库完成前不得提前清 UI 或勾选态：cleaned=%v selected=%v", cleaned, a.Settings.ArchivedSelected)
+		if len(cleaned) != 0 || len(st.ArchivedSelected) == 0 {
+			t.Fatalf("删库完成前不得提前清 UI 或勾选态：cleaned=%v selected=%v", cleaned, st.ArchivedSelected)
 		}
 
 		close(barrier)
-		drainStorageUntil(t, dispatchCh, func() bool { return !a.Settings.ArchivedClearBusy && reloadCount > 0 })
+		drainStorageUntil(t, dispatchCh, func() bool { return !st.ArchivedClearBusy && reloadCount > 0 })
 
 		mu.Lock()
 		gotOrder := slices.Clone(order)
@@ -306,8 +306,8 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 			gcCount != 1 || reloadCount != 1 {
 			t.Fatalf("confirmBatchDeleteArchivedSessions 收尾不完整：cleaned=%v scratched=%v gc=%d reload=%d", cleaned, scratched, gcCount, reloadCount)
 		}
-		if a.Settings.ArchivedSelectMode || len(a.Settings.ArchivedSelected) != 0 {
-			t.Fatalf("无错完成后应清空批量选择态：mode=%v sel=%v", a.Settings.ArchivedSelectMode, a.Settings.ArchivedSelected)
+		if st.ArchivedSelectMode || len(st.ArchivedSelected) != 0 {
+			t.Fatalf("无错完成后应清空批量选择态：mode=%v sel=%v", st.ArchivedSelectMode, st.ArchivedSelected)
 		}
 	})
 }
@@ -338,45 +338,44 @@ func TestStorageThreeBatchDeletePathsDBWriterRejectionResetsBusyFlags(t *testing
 	cleanupCalls := 0
 	a := &state.App{
 		DataDir:  t.TempDir(),
-		Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:    prefs.NewStore(prefs.DefaultPreferences()),
 		RT:       rt,
 		Sessions: []session.Summary{created},
-		Settings: state.SettingsUIState{
-			ArchivedSelectMode: true,
-			ArchivedSelected:   map[string]bool{created.ID: true},
-		},
 	}
 	host := &Host{
 		CleanupDeletedSessions: func([]string) { cleanupCalls++ },
 	}
+	st := host.State()
+	st.ArchivedSelectMode = true
+	st.ArchivedSelected = map[string]bool{created.ID: true}
 	v := newView(a, host)
 
 	// 1. 按天数清理（StoragePurgeBusy）。
 	futureCutoff := time.Now().Add(time.Hour).UnixMilli()
 	v.purgeSessionsOlderThan(7, futureCutoff)
-	drainStorageUntil(t, dispatchCh, func() bool { return !a.Settings.StoragePurgeBusy })
+	drainStorageUntil(t, dispatchCh, func() bool { return !st.StoragePurgeBusy })
 
 	// 2. 按日期区间清理（StorageRangeBusy）。
 	v.purgeSessionsInDateRange(1, futureCutoff)
-	drainStorageUntil(t, dispatchCh, func() bool { return !a.Settings.StorageRangeBusy })
+	drainStorageUntil(t, dispatchCh, func() bool { return !st.StorageRangeBusy })
 
 	// 3. 清空全部已归档（ArchivedClearBusy）。
 	v.deleteAllArchivedSessions()
-	if a.Settings.ArchivedClearBusy {
+	if st.ArchivedClearBusy {
 		t.Fatal("deleteAllArchivedSessions 遇拒收必须立即复位 ArchivedClearBusy")
 	}
 
 	// 4. 批量删除勾选已归档（ArchivedClearBusy）。
 	v.confirmBatchDeleteArchivedSessions([]string{created.ID})
-	if a.Settings.ArchivedClearBusy {
+	if st.ArchivedClearBusy {
 		t.Fatal("confirmBatchDeleteArchivedSessions 遇拒收必须立即复位 ArchivedClearBusy")
 	}
 
 	if cleanupCalls != 0 {
 		t.Fatalf("拒收路径不得提前调用 CleanupDeletedSessions：got=%d", cleanupCalls)
 	}
-	if !a.Settings.ArchivedSelectMode || !a.Settings.ArchivedSelected[created.ID] {
-		t.Fatalf("拒收路径不得提前清空归档勾选态：mode=%v sel=%v", a.Settings.ArchivedSelectMode, a.Settings.ArchivedSelected)
+	if !st.ArchivedSelectMode || !st.ArchivedSelected[created.ID] {
+		t.Fatalf("拒收路径不得提前清空归档勾选态：mode=%v sel=%v", st.ArchivedSelectMode, st.ArchivedSelected)
 	}
 	if len(a.PendingToasts) != 4 {
 		t.Fatalf("4 次拒收调用均应推送错误 Toast，实际 %d 条：%+v", len(a.PendingToasts), a.PendingToasts)

@@ -26,16 +26,17 @@ func TestSessionMenuPopoverHostInPlaceProjectsSwitchAndSortMenu(t *testing.T) {
 			{ID: "proj-a", Name: "工程甲"},
 		},
 	}
+	h := &Host{}
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(32), s.Gap(16), s.Align(s.Start)).Children(func() {
-			ui.ButtonBase().Key("sess-anchor").Style(s.Width(28), s.Height(28)).Label("会话更多").Ref(&a.SessionMenuAnchorHandle)
-			ui.ButtonBase().Key("sort-anchor").Style(s.Width(28), s.Height(28)).Label("项目排序").Ref(&a.SessionList.ProjectSortBtnHandle)
+			ui.ButtonBase().Key("sess-anchor").Style(s.Width(28), s.Height(28)).Label("会话更多").Ref(h.ViewState().SessionMenuAnchorHandleRef())
+			ui.ButtonBase().Key("sort-anchor").Style(s.Width(28), s.Height(28)).Label("项目排序").Ref(h.ViewState().ProjectSortBtnHandleRef())
 		})
-		BuildSessionMenu(a, nil)
-		BuildProjectSortMenu(a, nil)
+		BuildSessionMenu(a, h)
+		BuildProjectSortMenu(a, h)
 	}, 640, 480)
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")

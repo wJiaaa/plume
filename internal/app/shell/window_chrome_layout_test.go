@@ -30,7 +30,9 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -388,12 +390,12 @@ func setupChromeHarness(t *testing.T, prof chromeTestProfile) (h *harness, chat1
 func applyChromeUpdateState(h *harness, mode string) {
 	switch mode {
 	case "none":
-		h.app.HostRuntime.Upd = state.UpdateState{}
+		h.app.HostRuntime.Upd = stateupd.UpdateState{}
 	case "available":
-		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.4.2"}
 	case "downloading":
-		h.app.HostRuntime.Upd = state.UpdateState{
-			Status:     state.UpdateDownloading,
+		h.app.HostRuntime.Upd = stateupd.UpdateState{
+			Status:     stateupd.UpdateDownloading,
 			Version:    "0.4.2",
 			Total:      100 * 1024 * 1024,
 			Downloaded: 65 * 1024 * 1024,
@@ -562,7 +564,7 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 				h.app.platformOS = prof.goos
 				h.app.Prefs.SetReduceMotion("on")
 				h.app.Prefs.SetPanelWidth(10)
-				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
+				h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{})
 				h.tester.SetLocale("zh-Hans")
 				h.tester.SetTitleBar(prof.bar)
 				h.settle()
@@ -572,7 +574,7 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 					s1 := seedTestSession(t, h, "最窄面板顶栏验证", []llm.Message{
 						{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: time.Now().UnixMilli() - 1000},
 					})
-					h.app.Prefs.SetPanelSession(s1.ID, state.SavedPanelState{Width: 10})
+					h.app.Prefs.SetPanelSession(s1.ID, prefs.SavedPanelState{Width: 10})
 					h.app.sessions.OpenSession(s1.ID)
 					h.applyUntil("加载会话完成", func() bool {
 						v := h.app.Views[s1.ID]
@@ -584,7 +586,7 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 					const groupName = "最窄面板群"
 					groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "narrow-project-dir"))
 					scopeKey := state.PanelScopeKey(chromeGroupPageSurface, groupID)
-					h.app.Prefs.SetPanelSession(scopeKey, state.SavedPanelState{Width: 10})
+					h.app.Prefs.SetPanelSession(scopeKey, prefs.SavedPanelState{Width: 10})
 					h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
 					h.applyUntil("群出现在侧栏", func() bool {
 						h.tester.Frame()
@@ -736,7 +738,7 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 		return ok
 	})
 	// 进入群聊后再写入 PanelSessions，避免 c.layouts[scopeKey].Width 缓存锁定导致后续切换 600 宽不生效。
-	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: 420}})
+	h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{scopeKey: {Width: 420}})
 
 	measure := func(label string) (switcherW, tabListW float32) {
 		h.notifyWithLayout()
@@ -824,7 +826,7 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 
 	// 宽度足够同时容纳切换器自然宽与当前标签时（收起侧栏、面板 600 宽），切换器应保持自然宽且当前标签完整。
 	h.app.SetSidebarOpen(false)
-	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: 600}})
+	h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{scopeKey: {Width: 600}})
 	h.notifySidebarWithLayout()
 	h.settle()
 	if gotWideW, _, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, 0, prof.rightZone); math.Abs(float64(gotWideW-600)) > 0.5 {
@@ -865,7 +867,7 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 	m := locales.In("zh-Hans")
 	for _, prof := range mainChromeProfiles {
 		h, s1, _, groupName := setupChromeHarness(t, prof)
-		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.4.2"}
 		h.app.BumpUpd()
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
@@ -1292,7 +1294,7 @@ func TestDumpChrome4Screenshots(t *testing.T) {
 	for _, prof := range targets {
 		// 1. 侧栏有分组、面板开着三个标签（+ Windows 760 最窄窗口）。
 		h, s1, _, _ := setupChromeHarness(t, prof)
-		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.4.2"}
 		h.app.BumpUpd()
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
@@ -1316,7 +1318,7 @@ func TestDumpChrome4Screenshots(t *testing.T) {
 
 		// 2. 插件独立页（tsx-rail）、面板开着三个标签。
 		th, _, pageKey, _ := setupChromeTSXRailHarness(t, prof, "on")
-		th.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		th.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.4.2"}
 		th.app.BumpUpd()
 		th.tester.Resize(1240, 760)
 		th.tester.SetDark(false)
@@ -1468,7 +1470,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			}
 			steps = append(steps, 760)
 			for _, w := range steps {
-				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: w}})
+				h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{scopeKey: {Width: w}})
 				h.notifyWithLayout()
 				h.settle()
 				sCur, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
@@ -1511,7 +1513,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			// 再从 760 拖回 minDragW，验证反向收缩也连续单调无反转。
 			var backSW, backTL []float32
 			for i := len(steps) - 1; i >= 0; i-- {
-				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: steps[i]}})
+				h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{scopeKey: {Width: steps[i]}})
 				h.notifyWithLayout()
 				h.settle()
 				sCur, _ := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
@@ -1846,7 +1848,7 @@ func TestDumpChrome4Fix1Screenshots(t *testing.T) {
 	}
 	for _, prof := range targets {
 		h, _, _, _ := setupGroupWithLongProjectAnd3Tabs(t, prof, "on")
-		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.4.2"}
 		h.app.BumpUpd()
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
@@ -1879,7 +1881,7 @@ func TestDumpChrome4Fix1Screenshots(t *testing.T) {
 
 	// 补拍 Mac 当前标签为短名标签（1 短 + 2 长，当前选中 a.go）的 1240 浅色截图，对照切换器宽度不变且短标签完整。
 	hs, tabs, _, _, _ := setupGroupWithShortAndLongTabs(t, mainChromeProfiles[0], "on")
-	hs.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+	hs.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.4.2"}
 	hs.app.BumpUpd()
 	if len(tabs) > 0 {
 		panelframe.SelectPanelTab(&hs.app.panels.frame, tabs[0].ID)
@@ -2096,9 +2098,9 @@ func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
 			const groupName = "最小滚动群"
 			groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "plume-short"))
 			if h.app.Prefs.PanelSessions() == nil {
-				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
+				h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{})
 			}
-			h.app.Prefs.SetPanelSession(state.PanelScopeKey(chromeGroupPageSurface, groupID), state.SavedPanelState{Width: 700})
+			h.app.Prefs.SetPanelSession(state.PanelScopeKey(chromeGroupPageSurface, groupID), prefs.SavedPanelState{Width: 700})
 			h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
 			h.applyUntil("群出现在侧栏", func() bool {
 				h.tester.Frame()
@@ -2262,7 +2264,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			refWidths := make([]float32, 3)
 			for i, name := range names {
 				panelframe.SelectPanelTab(&h.app.panels.frame, tabs[i].ID)
-				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: 760}})
+				h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{scopeKey: {Width: 760}})
 				h.notifySidebarWithLayout()
 				h.settle()
 				tab, ok := h.tester.AccessByRole(ui.RoleTab, name)
@@ -2295,7 +2297,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 				for i, name := range names {
 					panelframe.SelectPanelTab(&h.app.panels.frame, tabs[i].ID)
 					if wc.width > 0 {
-						h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: wc.width}})
+						h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{scopeKey: {Width: wc.width}})
 					} else {
 						h.app.Prefs.SetPanelSessions(nil)
 					}
@@ -2340,7 +2342,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			steps = append(steps, minNoSideW)
 			var shrinkWs []float32
 			for _, w := range steps {
-				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: w}})
+				h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{scopeKey: {Width: w}})
 				h.notifyWithLayout()
 				h.settle()
 				tab, ok := h.tester.AccessByRole(ui.RoleTab, names[2])
@@ -2361,7 +2363,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			}
 			var growWs []float32
 			for i := len(steps) - 1; i >= 0; i-- {
-				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: steps[i]}})
+				h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{scopeKey: {Width: steps[i]}})
 				h.notifyWithLayout()
 				h.settle()
 				tab, ok := h.tester.AccessByRole(ui.RoleTab, names[2])
@@ -2443,7 +2445,7 @@ func TestDumpChrome4Fix2Screenshots(t *testing.T) {
 	}
 	for _, prof := range targets {
 		h, _, _, _ := setupGroupWithLongProjectAnd3Tabs(t, prof, "on")
-		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.4.2"}
 		h.app.BumpUpd()
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
@@ -2465,7 +2467,7 @@ func TestDumpChrome4Fix2Screenshots(t *testing.T) {
 	// Windows 1240 宽插件独立页（tsx-rail）开着面板和 3 个长名标签。
 	winProf := mainChromeProfiles[2]
 	th, _, pageKey, _ := setupChromeTSXRailHarness(t, winProf, "on")
-	th.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+	th.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.4.2"}
 	th.tester.Resize(1240, 760)
 	th.tester.SetDark(false)
 	th.app.actions.OpenRailPage(pageKey)

@@ -14,7 +14,7 @@ import (
 	collabbridge "plume/internal/app/shell/hosts/collab"
 	"plume/internal/app/shell/pluginui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -51,7 +51,7 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	proj := project.Project{ID: "proj-del-async", Name: "DeleteAsyncRepo", Path: repo}
 	h.app.Projects = []project.Project{proj}
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &captureReplyModel{} }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return &captureReplyModel{} }
 	h.app.worktreeCoord.SetPickForProject(proj.ID, true)
 	h.app.SidebarSignals().BumpProjects()
 	h.app.Workspace.BumpWorkspace()

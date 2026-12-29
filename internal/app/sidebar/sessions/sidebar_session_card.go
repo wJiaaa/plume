@@ -9,8 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -42,7 +41,7 @@ type sessionCardContentKey struct {
 	costStr    string
 }
 
-func ensureHoverCardSignals(hc *state.SidebarHoverCardState) (*ui.Signal[float32], *ui.Signal[bool]) {
+func ensureHoverCardSignals(hc *statenav.SidebarHoverCardState) (*ui.Signal[float32], *ui.Signal[bool]) {
 	if hc.MeasuredHSig == nil {
 		hc.MeasuredHSig = ui.NewSignal(hc.MeasuredH)
 	}
@@ -92,10 +91,10 @@ func (a *view) hasHoverCardBlocker(c *ui.Context) bool {
 // clearShownHoverCardOnly 仅卸载当前展示中的旧卡片，严禁触碰 Hover* 意图层或清零 ShownRect/MeasuredHSig/反转 LeavingSig。
 func (a *view) clearShownHoverCardOnly() {
 	hc := &a.app.SessionList.HoverCard
-	if hc.ShownKind == state.HoverCardNone && hc.ShownID == "" && !hc.Leaving {
+	if hc.ShownKind == statenav.HoverCardNone && hc.ShownID == "" && !hc.Leaving {
 		return
 	}
-	hc.ShownKind = state.HoverCardNone
+	hc.ShownKind = statenav.HoverCardNone
 	hc.ShownID = ""
 	hc.Leaving = false
 	hc.LeaveSince = time.Time{}
@@ -103,7 +102,7 @@ func (a *view) clearShownHoverCardOnly() {
 }
 
 func (a *view) showHoverCardNow(
-	kind state.SidebarHoverCardKind,
+	kind statenav.SidebarHoverCardKind,
 	id string,
 	rect ui.Rect,
 	leavingSig *ui.Signal[bool],
@@ -133,7 +132,7 @@ func (a *view) finishHoverCardLeave(expectedLeaveGen uint64) {
 // 若卡片已处于 Leaving=true 淡出态，则严格保持 Leaving=true 不反转、不重置坐标，仅在缺少卸载定时时兜底补挂。
 func (a *view) beginHoverCardLeave(c *ui.Context, now time.Time, leavingSig *ui.Signal[bool], dur time.Duration) {
 	hc := &a.app.SessionList.HoverCard
-	if hc.ShownKind == state.HoverCardNone {
+	if hc.ShownKind == statenav.HoverCardNone {
 		return
 	}
 	if hc.Leaving {
@@ -167,15 +166,15 @@ func (a *view) beginHoverCardLeave(c *ui.Context, now time.Time, leavingSig *ui.
 	}
 }
 
-func clearClickSuppression(hc *state.SidebarHoverCardState) {
-	hc.ClickSuppressedKind = state.HoverCardNone
+func clearClickSuppression(hc *statenav.SidebarHoverCardState) {
+	hc.ClickSuppressedKind = statenav.HoverCardNone
 	hc.ClickSuppressedID = ""
 	hc.ClickSuppressedAt = time.Time{}
 	hc.ClickPressPoint = ui.Point{}
 	hc.HasClickPressPoint = false
 }
 
-func (a *view) trackSidebarHoverCard(kind state.SidebarHoverCardKind, id string, rect ui.Rect) {
+func (a *view) trackSidebarHoverCard(kind statenav.SidebarHoverCardKind, id string, rect ui.Rect) {
 	if id == "" || rect.W <= 0 || rect.H <= 0 {
 		return
 	}
@@ -227,7 +226,7 @@ func (a *view) trackSidebarHoverCard(kind state.SidebarHoverCardKind, id string,
 		hc.HoverSince = now
 
 		delay := hoverCardOpenDelay
-		if hc.ShownKind != state.HoverCardNone {
+		if hc.ShownKind != statenav.HoverCardNone {
 			delay = hoverCardRelayDelay
 		}
 		if c != nil {
@@ -251,10 +250,10 @@ func (a *view) trackSidebarHoverCard(kind state.SidebarHoverCardKind, id string,
 	hc.HoverRect = rect
 }
 
-func (a *view) leaveSidebarHoverCard(kind state.SidebarHoverCardKind, id string) {
+func (a *view) leaveSidebarHoverCard(kind statenav.SidebarHoverCardKind, id string) {
 	hc := &a.app.SessionList.HoverCard
 	if hc.PointerKind == kind && hc.PointerID == id {
-		hc.PointerKind = state.HoverCardNone
+		hc.PointerKind = statenav.HoverCardNone
 		hc.PointerID = ""
 		hc.PointerRect = ui.Rect{}
 	}
@@ -264,7 +263,7 @@ func (a *view) leaveSidebarHoverCard(kind state.SidebarHoverCardKind, id string)
 	if hc.HoverKind == kind && hc.HoverID == id {
 		a.host.cancelHoverOpen()
 		hc.HoverGen++
-		hc.HoverKind = state.HoverCardNone
+		hc.HoverKind = statenav.HoverCardNone
 		hc.HoverID = ""
 		hc.HoverRect = ui.Rect{}
 		hc.HoverSince = time.Time{}
@@ -279,7 +278,7 @@ func (a *view) leaveSidebarHoverCard(kind state.SidebarHoverCardKind, id string)
 	a.beginHoverCardLeave(c, now, leavingSig, HoverCardLeaveDuration)
 }
 
-func (a *view) pressSidebarHoverCard(kind state.SidebarHoverCardKind, id string, hasPt bool, pt ui.Point) {
+func (a *view) pressSidebarHoverCard(kind statenav.SidebarHoverCardKind, id string, hasPt bool, pt ui.Point) {
 	c := ui.Current()
 	now := hoverCardNow(c)
 	hc := &a.app.SessionList.HoverCard
@@ -287,7 +286,7 @@ func (a *view) pressSidebarHoverCard(kind state.SidebarHoverCardKind, id string,
 
 	a.host.cancelHoverOpen()
 	hc.HoverGen++
-	hc.HoverKind = state.HoverCardNone
+	hc.HoverKind = statenav.HoverCardNone
 	hc.HoverID = ""
 	hc.HoverRect = ui.Rect{}
 	hc.HoverSince = time.Time{}
@@ -305,12 +304,12 @@ func (a *view) pressSidebarHoverCard(kind state.SidebarHoverCardKind, id string,
 		hc.HasClickPressPoint = false
 	}
 
-	if hc.ShownKind != state.HoverCardNone {
+	if hc.ShownKind != statenav.HoverCardNone {
 		a.beginHoverCardLeave(c, now, leavingSig, hoverCardPressLeaveDuration)
 	}
 }
 
-func (a *view) moveSidebarHoverCard(kind state.SidebarHoverCardKind, id string, rect ui.Rect, pt ui.Point) {
+func (a *view) moveSidebarHoverCard(kind statenav.SidebarHoverCardKind, id string, rect ui.Rect, pt ui.Point) {
 	if id == "" || a.isSidebarDragging() {
 		return
 	}
@@ -352,8 +351,9 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 		a.app.SessionList.HoverCard.CancelLoad()
 	})
 
-	sbScroll := kit.EnsureScroll(&a.app.SidebarScroll)
-	drScroll := kit.EnsureScroll(&a.app.SidebarDrawerScroll)
+	scroll := a.host.ScrollState()
+	sbScroll := scroll.Main()
+	drScroll := scroll.Drawer()
 	type scrollPos struct{ mainY, drawerY float32 }
 	firstScroll := true
 	ui.Watch(func() scrollPos {
@@ -369,7 +369,7 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 		if cur == prev {
 			return
 		}
-		if hc.ShownKind != state.HoverCardNone || hc.HoverKind != state.HoverCardNone {
+		if hc.ShownKind != statenav.HoverCardNone || hc.HoverKind != statenav.HoverCardNone {
 			a.host.cancelHoverTimers()
 			a.app.DismissSidebarHoverCard()
 		}
@@ -394,47 +394,47 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 			return
 		}
 		hc := &a.app.SessionList.HoverCard
-		if hc.ShownKind != state.HoverCardNone || hc.HoverKind != state.HoverCardNone {
+		if hc.ShownKind != statenav.HoverCardNone || hc.HoverKind != statenav.HoverCardNone {
 			a.host.cancelHoverTimers()
 			a.app.DismissSidebarHoverCard()
 		}
 	})
 
-	ui.DynamicOn(func() state.SidebarHoverCardKind {
+	ui.DynamicOn(func() statenav.SidebarHoverCardKind {
 		if blockedMemo.Get() {
-			return state.HoverCardNone
+			return statenav.HoverCardNone
 		}
 		kind := sb.WatchHoverKind()
 		shownID := sb.WatchHoverID()
-		if kind == state.HoverCardNone || shownID == "" {
-			return state.HoverCardNone
+		if kind == statenav.HoverCardNone || shownID == "" {
+			return statenav.HoverCardNone
 		}
 		switch kind {
-		case state.HoverCardSession:
+		case statenav.HoverCardSession:
 			_ = sb.WatchSessions()
 			if summary, ok := a.app.FindSession(shownID); !ok || summary.Archived {
-				return state.HoverCardNone
+				return statenav.HoverCardNone
 			}
-		case state.HoverCardProject:
+		case statenav.HoverCardProject:
 			_ = sb.WatchProjects()
 			if proj, _ := a.app.FindProject(shownID); proj == nil {
-				return state.HoverCardNone
+				return statenav.HoverCardNone
 			}
-		case state.HoverCardRow:
+		case statenav.HoverCardRow:
 			if a.host.rowCard(shownID) == nil {
-				return state.HoverCardNone
+				return statenav.HoverCardNone
 			}
 		default:
-			return state.HoverCardNone
+			return statenav.HoverCardNone
 		}
 		return kind
-	}, func(kind state.SidebarHoverCardKind) {
+	}, func(kind statenav.SidebarHoverCardKind) {
 		switch kind {
-		case state.HoverCardSession:
+		case statenav.HoverCardSession:
 			a.buildSessionHoverCard(measuredH, leavingSig, topInset, r)
-		case state.HoverCardProject:
+		case statenav.HoverCardProject:
 			a.buildProjectHoverCard(measuredH, leavingSig, topInset, r)
-		case state.HoverCardRow:
+		case statenav.HoverCardRow:
 			a.buildRowHoverCard(measuredH, leavingSig, topInset, r)
 		}
 	})

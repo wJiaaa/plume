@@ -19,6 +19,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
@@ -223,7 +224,7 @@ func TestPanelBrowserContextSendBuiltinMultiSessionSplitPopoutAndHistory(t *test
 		return &fakePopoutWindow{opts: opts}
 	}
 	capModel := &capturePanelContextModel{}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return capModel }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return capModel }
 
 	drv := newE2EFakeWebDriver(t)
 	urlA1 := "https://alpha.example.com/overview"
@@ -247,14 +248,14 @@ func TestPanelBrowserContextSendBuiltinMultiSessionSplitPopoutAndHistory(t *test
 	h.app.sessions.OpenSession(sessB.ID)
 	waitSessionLoaded(t, h, sessB.ID)
 
-	browserKind := state.PanelBrowser
+	browserKind := statewf.PanelBrowser
 
 	// 1. 会话甲打开文件面板 + 浏览器面板和两张网页（选中第二张，含凭据与敏感 query/fragment）。
 	scopeA := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sessA.ID}
 	h.app.sessions.OpenSession(sessA.ID)
 	waitSessionLoaded(t, h, sessA.ID)
 	h.app.panelCtrl.ActivateScope(scopeA)
-	filesRefA, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: state.PanelFiles, Scope: scopeA, OpenPanel: true})
+	filesRefA, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: statewf.PanelFiles, Scope: scopeA, OpenPanel: true})
 	if !ok {
 		t.Fatal("会话甲打开文件面板失败")
 	}
@@ -432,7 +433,7 @@ func TestPanelBrowserContextSendBuiltinMultiSessionSplitPopoutAndHistory(t *test
 func TestPanelBrowserContextSendDraftAdoptAndSwitchedAway(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	capModel := &capturePanelContextModel{}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return capModel }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return capModel }
 
 	drv := newE2EFakeWebDriver(t)
 	draftURL := "https://draft.example.com/spec?api_key=draftsecret&v=1"
@@ -442,7 +443,7 @@ func TestPanelBrowserContextSendDraftAdoptAndSwitchedAway(t *testing.T) {
 
 	_, svc := attachWebSurfacesRuntime(t, h, drv)
 	mgr := svc.BrowserManager()
-	browserKind := state.PanelBrowser
+	browserKind := statewf.PanelBrowser
 
 	// 1. 草稿态（sid == ""）预开浏览器面板与网页标签，首轮发送时直接带入草稿网页并自动转正。
 	draftScope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: ""}
@@ -548,7 +549,7 @@ func TestPanelBrowserContextSendExternalEngine(t *testing.T) {
 	_, svc := attachWebSurfacesRuntime(t, h, drv)
 	mgr := svc.BrowserManager()
 
-	extModel := state.ComposerModel{
+	extModel := pane.ComposerModel{
 		Id:              "ext-panel/m1",
 		ProviderID:      "ext-panel",
 		ModelID:         "m1",
@@ -561,7 +562,7 @@ func TestPanelBrowserContextSendExternalEngine(t *testing.T) {
 		EngineModelMode: pluginapi.EngineModelModeOwnModels,
 		EngineCaps:      pluginapi.EngineCapabilities{MCPBridge: true},
 	}
-	h.app.Models = append([]state.ComposerModel{extModel}, h.app.Models...)
+	h.app.Models = append([]pane.ComposerModel{extModel}, h.app.Models...)
 	h.app.ModelIdx = 0
 
 	sessX, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{
@@ -577,7 +578,7 @@ func TestPanelBrowserContextSendExternalEngine(t *testing.T) {
 
 	scopeX := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sessX.ID}
 	h.app.panelCtrl.ActivateScope(scopeX)
-	browserKind := state.PanelBrowser
+	browserKind := statewf.PanelBrowser
 	if _, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: browserKind, Scope: scopeX, OpenPanel: true}); !ok {
 		t.Fatal("外部引擎会话打开浏览器面板失败")
 	}

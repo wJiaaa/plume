@@ -19,6 +19,8 @@ import (
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
@@ -139,10 +141,10 @@ func scanSimpleBubbleInlineTokens(seg string, docOffset int, cur theme.Palette) 
 
 type userBubbleTokenSpec struct {
 	cp             *pane.ChatPane
-	msg            *state.ChatMessage
+	msg            *statetranscript.ChatMessage
 	spoken         string
 	files          []kit.SentAttachment
-	lbImages       []state.LightboxImage
+	lbImages       []stateoverlay.LightboxImage
 	cwd            string
 	sid            string
 	bodySize       float32

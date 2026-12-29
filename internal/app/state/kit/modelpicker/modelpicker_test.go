@@ -14,11 +14,12 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
-func samplePickerOptions() []Option {
-	return []Option{
+func samplePickerOptions() []kit.ModelPickerOption {
+	return []kit.ModelPickerOption{
 		{ID: "magpie/claude-haiku-5-5", ModelID: "claude-haiku-5-5", Name: "claude-haiku-5-5", Provider: "Magpie", Window: "400K"},
 		{ID: "magpie/claude-opus-5-5", ModelID: "claude-opus-5-5", Name: "claude-opus-5-5", Provider: "Magpie", Window: "400K"},
 		{ID: "magpie/claude-sonnet-5-5", ModelID: "claude-sonnet-5-5", Name: "claude-sonnet-5-5", Provider: "Magpie", Window: "400K"},
@@ -58,7 +59,7 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 				Key:                "test-model-trigger",
 				Label:              func() string { return "记忆整理模型" },
 				SelectedID:         selectedSig.Get,
-				Options:            func() []Option { return opts },
+				Options:            func() []kit.ModelPickerOption { return opts },
 				FollowDefaultLabel: func() string { return "跟随默认模型" },
 				Width:              220,
 			})
@@ -67,7 +68,7 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 			Key:                "test-model-popover",
 			Label:              func() string { return "记忆整理模型" },
 			SelectedID:         selectedSig.Get,
-			Options:            func() []Option { return opts },
+			Options:            func() []kit.ModelPickerOption { return opts },
 			FollowDefaultLabel: func() string { return "跟随默认模型" },
 			Reduced:            true,
 			OnSelect: func(modelID string) {
@@ -180,7 +181,7 @@ func TestModelPickerKeyboardNavEscapeAndCollapse(t *testing.T) {
 				Key:                "kb-model-trigger",
 				Label:              func() string { return "默认模型" },
 				SelectedID:         selectedSig.Get,
-				Options:            func() []Option { return opts },
+				Options:            func() []kit.ModelPickerOption { return opts },
 				FollowDefaultLabel: func() string { return "跟随默认模型" },
 				Width:              220,
 			})
@@ -189,7 +190,7 @@ func TestModelPickerKeyboardNavEscapeAndCollapse(t *testing.T) {
 			Key:                "kb-model-popover",
 			Label:              func() string { return "默认模型" },
 			SelectedID:         selectedSig.Get,
-			Options:            func() []Option { return opts },
+			Options:            func() []kit.ModelPickerOption { return opts },
 			FollowDefaultLabel: func() string { return "跟随默认模型" },
 			Reduced:            true,
 			OnSelect: func(modelID string) {
@@ -260,7 +261,7 @@ func TestModelPickerKeyboardNavEscapeAndCollapse(t *testing.T) {
 }
 
 func TestModelPickerCompactAndDynamicOptionsWithOrphan(t *testing.T) {
-	compactOpts := []Option{
+	compactOpts := []kit.ModelPickerOption{
 		{ID: "openai/gpt-5-mini", ModelID: "gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI", Window: "128K"},
 		{ID: "anthropic/claude-haiku", ModelID: "claude-haiku", Name: "Claude Haiku", Provider: "Anthropic", Window: "200K"},
 	}
@@ -329,13 +330,13 @@ func TestModelPickerReactiveHeightAndThemeZeroRebuild(t *testing.T) {
 	darkSig := ui.NewSignal(false)
 	followLabelSig := ui.NewSignal("跟随默认")
 	selectedSig := ui.NewSignal("")
-	opts := make([]Option, 0, 12)
+	opts := make([]kit.ModelPickerOption, 0, 12)
 	for i := range 12 {
 		provider := "OpenAI"
 		if i >= 6 {
 			provider = "Anthropic"
 		}
-		opts = append(opts, Option{
+		opts = append(opts, kit.ModelPickerOption{
 			ID:       fmt.Sprintf("%s/m-%02d", provider, i),
 			ModelID:  fmt.Sprintf("m-%02d", i),
 			Name:     fmt.Sprintf("Model %02d", i),
@@ -357,14 +358,14 @@ func TestModelPickerReactiveHeightAndThemeZeroRebuild(t *testing.T) {
 			BuildTrigger(st, TriggerSpec{
 				Key:                "picker-reactive-trig",
 				SelectedID:         selectedSig.Get,
-				Options:            func() []Option { return opts },
+				Options:            func() []kit.ModelPickerOption { return opts },
 				FollowDefaultLabel: followLabelSig.Get,
 			})
 		})
 		BuildPopover(st, Spec{
 			Key:                "picker-reactive-pop",
 			SelectedID:         selectedSig.Get,
-			Options:            func() []Option { return opts },
+			Options:            func() []kit.ModelPickerOption { return opts },
 			FollowDefaultLabel: followLabelSig.Get,
 			OnSelect:           func(id string) { selectedSig.Set(id) },
 		})

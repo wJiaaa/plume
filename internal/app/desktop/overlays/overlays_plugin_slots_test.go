@@ -9,6 +9,8 @@ import (
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -39,7 +41,7 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	stub := &stubOverlaySlots{}
 	a := &state.App{
 		CurrentID: "sess-active",
-		Prefs:     state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
+		Prefs:     prefs.NewStore(prefs.Preferences{ReduceMotion: "on"}),
 	}
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{
@@ -101,10 +103,10 @@ func TestNotificationSuppressesSplitVisibleSessions(t *testing.T) {
 			{ID: "s-bg", Title: "后台会话", MessageCount: 1},
 		},
 		SessionList: state.SessionListState{
-			Activity: map[string]state.SessionActivity{
-				"s-left":  state.ActivityDone,
-				"s-right": state.ActivityFailed,
-				"s-bg":    state.ActivityDone,
+			Activity: map[string]statenav.SessionActivity{
+				"s-left":  statenav.ActivityDone,
+				"s-right": statenav.ActivityFailed,
+				"s-bg":    statenav.ActivityDone,
 			},
 		},
 	}
@@ -185,7 +187,7 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 	openSig := ui.NewSignal(true)
 	a := &state.App{
 		CurrentID: "sess-1",
-		Prefs: state.NewPrefsStore(state.Preferences{
+		Prefs: prefs.NewStore(prefs.Preferences{
 			EnvironmentCard: &envview.Prefs{Open: true},
 		}),
 		Sessions: []session.Summary{
@@ -303,8 +305,8 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 			{ID: "sub-orphan", Title: "孤儿子会话", Owner: "plume.subagents", MessageCount: 1},
 		},
 		SessionList: state.SessionListState{
-			Activity: map[string]state.SessionActivity{
-				"sub-orphan": state.ActivityFailed,
+			Activity: map[string]statenav.SessionActivity{
+				"sub-orphan": statenav.ActivityFailed,
 			},
 		},
 	}

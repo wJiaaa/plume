@@ -20,7 +20,9 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -129,7 +131,7 @@ func (r *stubWorktreeRunner) RunWorktreeInit(_ context.Context, req corescripts.
 // 6. RunWorktreeInitForSession 同步驱动 SetupBar 并在结束后清空。
 func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
@@ -205,8 +207,8 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 		h.settle()
 	}
 	h.applyUntil("异步加载仓库可导入脚本缓存", func() bool {
-		return len(h.app.AgentRuntime.RepoScriptsCache.Scripts) == 1 &&
-			h.app.AgentRuntime.RepoScriptsCache.Scripts[0].Name == "Repo Lint"
+		scripts := h.app.desktop.overlays.RepoScriptsCache().Scripts
+		return len(scripts) == 1 && scripts[0].Name == "Repo Lint"
 	})
 	if stubExec.runFromUI != 2 {
 		t.Fatalf("加载 .plume/scripts.json 绝不允许自动执行脚本，runFromUI=%d", stubExec.runFromUI)
@@ -245,7 +247,7 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 // 3. Elicitation 跨会话隔离：在其他会话显示轻量跳转提示，点击「前往处理」切回源会话并展示表单卡。
 func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
@@ -411,7 +413,7 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 // 3. 自定义 /命令展开走 discoverManagedSkills 尊重技能禁用态。
 func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
@@ -508,7 +510,7 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	}
 	h.app.MainWindow().EnvRuntime.ScriptsMenuOpen = false
 
-	h.app.OpenSettings(state.SecWebSearch)
+	h.app.OpenSettings(statenav.SecWebSearch)
 	if setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
 		t.Fatalf("无子弹窗时 HasSettingsChildOverlay 应返回 false")
 	}
@@ -584,7 +586,7 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 // 4. 欢迎页（CurrentID == ""）遇后台会话 s1 的 MCP Elicitation 时显示跳转轻提示而非串显敏感表单，点击「前往处理」切回 s1 后才展示表单。
 func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
@@ -626,7 +628,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
 	termTab, ok := h.activePanelTab()
-	if !h.app.panelCtrl.IsPanelOpen() || !ok || termTab.Kind != string(state.PanelTerminal) || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, termTab.ID) {
+	if !h.app.panelCtrl.IsPanelOpen() || !ok || termTab.Kind != string(statewf.PanelTerminal) || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, termTab.ID) {
 		t.Fatalf("前置应打开活跃终端标签: open=%v tab=%+v", h.app.panelCtrl.IsPanelOpen(), termTab)
 	}
 	if h.tester.HasText(m.PanelTerminalSearchPlaceholder()) || h.tester.HasText(m.PanelTerminalSearchClose()) {

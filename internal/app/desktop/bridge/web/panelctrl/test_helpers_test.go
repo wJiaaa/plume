@@ -214,7 +214,7 @@ func (f *fakePanelController) TabByID(tabID int) (statewf.PanelTabRef, bool) {
 	return ref, ok
 }
 
-func (f *fakePanelController) MainTabIDsByKind(kind state.PanelTabKind) []int {
+func (f *fakePanelController) MainTabIDsByKind(kind statewf.PanelTabKind) []int {
 	var out []int
 	for _, id := range f.order {
 		if ref, ok := f.tabs[id]; ok && ref.Kind == string(kind) && !f.popouts[id] {
@@ -224,7 +224,7 @@ func (f *fakePanelController) MainTabIDsByKind(kind state.PanelTabKind) []int {
 	return out
 }
 
-func (f *fakePanelController) VisibleTabIDsByKind(kind state.PanelTabKind) []int {
+func (f *fakePanelController) VisibleTabIDsByKind(kind statewf.PanelTabKind) []int {
 	var out []int
 	for _, id := range f.order {
 		if ref, ok := f.tabs[id]; ok && ref.Kind == string(kind) {

@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
@@ -34,10 +36,10 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	h := &Host{
 		SessionPopoutHost: SessionPopoutHost{},
 		SessionTurnHost: SessionTurnHost{
-			ModelForSession: func(string) (state.ComposerModel, bool) {
-				return state.ComposerModel{Id: "m1"}, true
+			ModelForSession: func(string) (pane.ComposerModel, bool) {
+				return pane.ComposerModel{Id: "m1"}, true
 			},
-			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 				sent = append(sent, rawText)
 				return true
 			},
@@ -110,8 +112,8 @@ func TestExtraSessionVisibilityCheckMainThreadOwnership(t *testing.T) {
 
 func TestSubmitSessionWindowComposerCarriesAttachmentsAndQuotes(t *testing.T) {
 	var gotText string
-	var gotAtts []state.PendingAttachment
-	var gotQuotes []state.DraftQuote
+	var gotAtts []pane.PendingAttachment
+	var gotQuotes []pane.DraftQuote
 
 	a := &state.App{
 		RT: &state.Runtime{Agent: &agent.Kernel{}},
@@ -121,15 +123,15 @@ func TestSubmitSessionWindowComposerCarriesAttachmentsAndQuotes(t *testing.T) {
 	}
 	sw := &state.SessionPopoutWindow{SessionID: "s-att"}
 	cp := sw.EnsurePane()
-	cp.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "shot.png", IsImage: true}}
-	cp.Composer.Quotes = []state.DraftQuote{{Id: "q-1", Text: "参考内容", From: "assistant"}}
+	cp.Composer.Attachments = []pane.PendingAttachment{{Id: "att-1", Name: "shot.png", IsImage: true}}
+	cp.Composer.Quotes = []pane.DraftQuote{{Id: "q-1", Text: "参考内容", From: "assistant"}}
 
 	h := &Host{
 		SessionTurnHost: SessionTurnHost{
-			ModelForSession: func(string) (state.ComposerModel, bool) {
-				return state.ComposerModel{Id: "m1"}, true
+			ModelForSession: func(string) (pane.ComposerModel, bool) {
+				return pane.ComposerModel{Id: "m1"}, true
 			},
-			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, atts []state.PendingAttachment, qs []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, atts []pane.PendingAttachment, qs []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 				gotText = rawText
 				gotAtts = atts
 				gotQuotes = qs
@@ -159,13 +161,13 @@ func TestSubmitSessionWindowComposerAsyncAbortsOnAttachmentOrQuoteChange(t *test
 	sw := &state.SessionPopoutWindow{SessionID: "s-async"}
 	cp := sw.EnsurePane()
 	cp.Composer.Input = "/cmd"
-	cp.Composer.Attachments = []state.PendingAttachment{{Id: "a1", Name: "first.png", IsImage: true}}
-	cp.Composer.Quotes = []state.DraftQuote{{Id: "q1", Text: "quote 1", From: "assistant"}}
+	cp.Composer.Attachments = []pane.PendingAttachment{{Id: "a1", Name: "first.png", IsImage: true}}
+	cp.Composer.Quotes = []pane.DraftQuote{{Id: "q1", Text: "quote 1", From: "assistant"}}
 
 	h := &Host{
 		SessionTurnHost: SessionTurnHost{
-			ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
-			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+			ModelForSession: func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true },
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 				sent = append(sent, rawText)
 				return true
 			},
@@ -178,7 +180,7 @@ func TestSubmitSessionWindowComposerAsyncAbortsOnAttachmentOrQuoteChange(t *test
 
 	// 仅修改附件（正文不变）：异步展开回调到达时不得清空新附件或发送旧内容。
 	SubmitSessionWindowComposer(a, h, sw, "/cmd", false, nil)
-	cp.Composer.Attachments = []state.PendingAttachment{{Id: "a2", Name: "second.png", IsImage: true}}
+	cp.Composer.Attachments = []pane.PendingAttachment{{Id: "a2", Name: "second.png", IsImage: true}}
 	pendingDone("expanded", "", "")
 	if sw.Expanding || len(sent) != 0 || len(cp.Composer.Attachments) != 1 || cp.Composer.Attachments[0].Id != "a2" {
 		t.Fatalf("独立窗异步展开期间附件被改后应中止发送并保留新附件：expanding=%v sent=%v atts=%+v", sw.Expanding, sent, cp.Composer.Attachments)
@@ -186,22 +188,22 @@ func TestSubmitSessionWindowComposerAsyncAbortsOnAttachmentOrQuoteChange(t *test
 
 	// 仅修改引用（正文不变）：同样应中止发送并保留新引用。
 	SubmitSessionWindowComposer(a, h, sw, "/cmd", false, nil)
-	cp.Composer.Quotes = []state.DraftQuote{{Id: "q2", Text: "quote 2", From: "user"}}
+	cp.Composer.Quotes = []pane.DraftQuote{{Id: "q2", Text: "quote 2", From: "user"}}
 	pendingDone("expanded", "", "")
 	if sw.Expanding || len(sent) != 0 || len(cp.Composer.Quotes) != 1 || cp.Composer.Quotes[0].Id != "q2" {
 		t.Fatalf("独立窗异步展开期间引用被改后应中止发送并保留新引用：expanding=%v sent=%v quotes=%+v", sw.Expanding, sent, cp.Composer.Quotes)
 	}
 
 	SubmitSessionWindowComposer(a, h, sw, "/cmd", false, nil)
-	h.ModelForSession = func(string) (state.ComposerModel, bool) { return state.ComposerModel{}, false }
+	h.ModelForSession = func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{}, false }
 	pendingDone("expanded", "", "")
 	if sw.Expanding || len(sent) != 0 || cp.Composer.Input != "/cmd" || len(cp.Composer.Attachments) != 1 || len(cp.Composer.Quotes) != 1 {
 		t.Fatal("独立窗异步展开期间模型失效，应保留原始命令、附件和引用")
 	}
 
 	// 发送端拒启（如文件撤销锁定中）：独立窗必须保留原始命令、附件与引用不清空。
-	h.ModelForSession = func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true }
-	h.SendMessageToViewWithDelivery = func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+	h.ModelForSession = func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true }
+	h.SendMessageToViewWithDelivery = func(_ *state.SessionView, _ bool, _ string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 		return false
 	}
 	SubmitSessionWindowComposer(a, h, sw, "/cmd", false, nil)
@@ -220,25 +222,25 @@ func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *
 		SessionWindows: map[string]*state.SessionPopoutWindow{},
 	}
 	a.Composer.Input = "hello"
-	a.Composer.Attachments = []state.PendingAttachment{{Id: "att-old", Name: "old.png", IsImage: true}}
-	a.Composer.Quotes = []state.DraftQuote{{Id: "q-old", Text: "old quote", From: "assistant"}}
+	a.Composer.Attachments = []pane.PendingAttachment{{Id: "att-old", Name: "old.png", IsImage: true}}
+	a.Composer.Quotes = []pane.DraftQuote{{Id: "q-old", Text: "old quote", From: "assistant"}}
 	a.SavePaneDraft(a.ActivePane())
 
 	sw := &state.SessionPopoutWindow{SessionID: "s-shared"}
 	cp := sw.EnsurePane()
 	cp.Composer.Input = "hello"
-	cp.Composer.Attachments = []state.PendingAttachment{{Id: "att-old", Name: "old.png", IsImage: true}}
-	cp.Composer.Quotes = []state.DraftQuote{{Id: "q-old", Text: "old quote", From: "assistant"}}
+	cp.Composer.Attachments = []pane.PendingAttachment{{Id: "att-old", Name: "old.png", IsImage: true}}
+	cp.Composer.Quotes = []pane.DraftQuote{{Id: "q-old", Text: "old quote", From: "assistant"}}
 	a.SessionWindows["s-shared"] = sw
 
 	// 1. 独立窗发送后清空输入：即使主窗正展示同一会话，也不得将主窗旧附件/引用回写到草稿，并应同步清空主窗媒体。
 	h := &Host{
 		SessionTurnHost: SessionTurnHost{
-			ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
+			ModelForSession: func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true },
 			ExpandComposerForSessionAsync: func(_ string, raw string, _ func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
 				return raw, "", "", false
 			},
-			SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []state.PendingAttachment, []state.DraftQuote, commands.Delivery, bool) bool {
+			SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []pane.PendingAttachment, []pane.DraftQuote, commands.Delivery, bool) bool {
 				return true
 			},
 		},
@@ -253,14 +255,14 @@ func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *
 
 	// 2. 反向同步：主窗同数量替换附件与引用（len 均为 1）且正文不变时，必须准确同步到独立窗。
 	a.Composer.Input = "same text"
-	a.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "a.png", IsImage: true}}
-	a.Composer.Quotes = []state.DraftQuote{{Id: "q-1", Text: "quote A", From: "user"}}
+	a.Composer.Attachments = []pane.PendingAttachment{{Id: "att-1", Name: "a.png", IsImage: true}}
+	a.Composer.Quotes = []pane.DraftQuote{{Id: "q-1", Text: "quote A", From: "user"}}
 	cp.Composer.Input = "same text"
-	cp.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "a.png", IsImage: true}}
-	cp.Composer.Quotes = []state.DraftQuote{{Id: "q-1", Text: "quote A", From: "user"}}
+	cp.Composer.Attachments = []pane.PendingAttachment{{Id: "att-1", Name: "a.png", IsImage: true}}
+	cp.Composer.Quotes = []pane.DraftQuote{{Id: "q-1", Text: "quote A", From: "user"}}
 
-	a.Composer.Attachments = []state.PendingAttachment{{Id: "att-2", Name: "b.png", IsImage: true}}
-	a.Composer.Quotes = []state.DraftQuote{{Id: "q-2", Text: "quote B", From: "assistant"}}
+	a.Composer.Attachments = []pane.PendingAttachment{{Id: "att-2", Name: "b.png", IsImage: true}}
+	a.Composer.Quotes = []pane.DraftQuote{{Id: "q-2", Text: "quote B", From: "assistant"}}
 	PushDraftToSessionWindow(a, "s-shared", "same text")
 	if len(cp.Composer.Attachments) != 1 || cp.Composer.Attachments[0].Id != "att-2" {
 		t.Fatalf("同数量替换附件后独立窗未同步更新：got=%+v", cp.Composer.Attachments)
@@ -285,12 +287,12 @@ func TestClearSessionWindowInputNotifiesComposerAndClearsStalePendingDraft(t *te
 	var pendingDone func(string, commands.Delivery, string)
 	h := &Host{
 		SessionTurnHost: SessionTurnHost{
-			ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
+			ModelForSession: func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true },
 			ExpandComposerForSessionAsync: func(_ string, _ string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
 				pendingDone = onDone
 				return "", "", "", true
 			},
-			SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []state.PendingAttachment, []state.DraftQuote, commands.Delivery, bool) bool {
+			SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []pane.PendingAttachment, []pane.DraftQuote, commands.Delivery, bool) bool {
 				return true
 			},
 		},
@@ -332,8 +334,8 @@ func TestClearSessionWindowInputNotifiesComposerAndClearsStalePendingDraft(t *te
 }
 
 func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
-	q1 := state.DraftQuote{Id: "q-1", Text: "quote A", From: "user"}
-	q2 := state.DraftQuote{Id: "q-2", Text: "quote B", From: "assistant"}
+	q1 := pane.DraftQuote{Id: "q-1", Text: "quote A", From: "user"}
+	q2 := pane.DraftQuote{Id: "q-2", Text: "quote B", From: "assistant"}
 
 	a := &state.App{
 		CurrentID:      "s-sync",
@@ -349,7 +351,7 @@ func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
 	a.Composer.Input = "same"
 	a.Composer.Quotes = nil
 	cp.Composer.Input = "same"
-	cp.Composer.Quotes = []state.DraftQuote{}
+	cp.Composer.Quotes = []pane.DraftQuote{}
 	cp.Composer.QuoteChips.Version = 3
 	PushDraftToSessionWindow(a, "s-sync", "same")
 	if cp.Composer.QuoteChips.Version != 3 {
@@ -357,17 +359,17 @@ func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
 	}
 
 	// 2. 多元素顺序互换与仅 From 变更：必须触发主窗 -> 独立窗同步。
-	a.Composer.Quotes = []state.DraftQuote{q1, q2}
-	cp.Composer.Quotes = []state.DraftQuote{q2, q1}
+	a.Composer.Quotes = []pane.DraftQuote{q1, q2}
+	cp.Composer.Quotes = []pane.DraftQuote{q2, q1}
 	PushDraftToSessionWindow(a, "s-sync", "same")
-	if !state.DraftQuotesEqual(cp.Composer.Quotes, []state.DraftQuote{q1, q2}) {
+	if !state.DraftQuotesEqual(cp.Composer.Quotes, []pane.DraftQuote{q1, q2}) {
 		t.Fatalf("Quotes 顺序互换后独立窗未同步更新：got=%+v", cp.Composer.Quotes)
 	}
 	if cp.Composer.QuoteChips.Version != 4 {
 		t.Fatalf("Quotes 顺序变更应递增 QuoteChips.Version，实际=%d", cp.Composer.QuoteChips.Version)
 	}
 
-	a.Composer.Quotes = []state.DraftQuote{q1, {Id: q2.Id, Text: q2.Text, From: "user"}}
+	a.Composer.Quotes = []pane.DraftQuote{q1, {Id: q2.Id, Text: q2.Text, From: "user"}}
 	PushDraftToSessionWindow(a, "s-sync", "same")
 	if cp.Composer.Quotes[1].From != "user" || cp.Composer.QuoteChips.Version != 5 {
 		t.Fatalf("仅 From 变更时未同步到独立窗：quotes=%+v ver=%d", cp.Composer.Quotes, cp.Composer.QuoteChips.Version)
@@ -382,7 +384,7 @@ func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
 	}
 
 	// 4. 反向同步（独立窗 -> 主窗）：仅 Text 变更时必须准确回写主窗。
-	cp.Composer.Quotes = []state.DraftQuote{{Id: q1.Id, Text: "edited in popout", From: q1.From}, cp.Composer.Quotes[1]}
+	cp.Composer.Quotes = []pane.DraftQuote{{Id: q1.Id, Text: "edited in popout", From: q1.From}, cp.Composer.Quotes[1]}
 	v := newView(a, nil)
 	v.syncSessionWindowDraft(sw)
 	if len(a.Composer.Quotes) != 2 || a.Composer.Quotes[0].Text != "edited in popout" {
@@ -394,8 +396,8 @@ func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
 	var pendingDone func(string, commands.Delivery, string)
 	h := &Host{
 		SessionTurnHost: SessionTurnHost{
-			ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
-			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+			ModelForSession: func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true },
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 				sent = append(sent, rawText)
 				return true
 			},
@@ -407,9 +409,9 @@ func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
 	}
 
 	cp.Composer.Input = "/cmd"
-	cp.Composer.Quotes = []state.DraftQuote{q1, q2}
+	cp.Composer.Quotes = []pane.DraftQuote{q1, q2}
 	SubmitSessionWindowComposer(a, h, sw, "/cmd", false, nil)
-	cp.Composer.Quotes = []state.DraftQuote{q2, q1}
+	cp.Composer.Quotes = []pane.DraftQuote{q2, q1}
 	pendingDone("expanded-reordered", "", "")
 	if len(sent) != 0 || cp.Composer.Quotes[0].Id != q2.Id {
 		t.Fatalf("异步展开期间引用顺序变化应中止发送并保留新顺序：sent=%v quotes=%+v", sent, cp.Composer.Quotes)
@@ -447,7 +449,7 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 		Sessions: []session.Summary{
 			{ID: "s-pop", Title: "独立窗会话", MessageCount: 1},
 		},
-		Prefs: state.NewPrefsStore(state.Preferences{
+		Prefs: prefs.NewStore(prefs.Preferences{
 			LightAccentColor: "#1F9D6B",
 			DarkAccentColor:  "#3ECF8E",
 			LightUIFont:      "SF Pro Text",
@@ -526,12 +528,12 @@ func TestPopoutComposerSettlesPendingQuestionAndIgnoresSpecialPrefixes(t *testin
 	var sent []string
 	h := &Host{
 		SessionTurnHost: SessionTurnHost{
-			ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
+			ModelForSession: func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true },
 			TryAnswerPendingQuestionFromChat: func(sid, text string) bool {
 				answered = append(answered, sid+":"+text)
 				return true
 			},
-			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 				sent = append(sent, rawText)
 				return true
 			},
@@ -567,10 +569,10 @@ func TestPopoutComposerSettlesPendingQuestionAndIgnoresSpecialPrefixes(t *testin
 		cp.Composer.Attachments = nil
 		cp.Composer.Quotes = nil
 		if tc.attach {
-			cp.Composer.Attachments = []state.PendingAttachment{{Name: "a.png"}}
+			cp.Composer.Attachments = []pane.PendingAttachment{{Name: "a.png"}}
 		}
 		if tc.quote {
-			cp.Composer.Quotes = []state.DraftQuote{{Id: "q1", Text: "quoted"}}
+			cp.Composer.Quotes = []pane.DraftQuote{{Id: "q1", Text: "quoted"}}
 		}
 		beforeAns := len(answered)
 		beforeSent := len(sent)

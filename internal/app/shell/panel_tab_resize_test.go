@@ -23,6 +23,8 @@ import (
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
@@ -197,7 +199,7 @@ func dragPanelResizerByStep(t *testing.T, h *harness, m locales.Messages, ctx, n
 	if sc == nil {
 		t.Fatalf("%s: 缺少 PanelScope", ctx)
 	}
-	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
+	h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{sc.Key: {Width: startW}})
 	h.syncLayoutSignals()
 	h.settle()
 
@@ -399,7 +401,7 @@ func checkActiveTabPinnedWhileResizing(t *testing.T, profiles ...chromeTestProfi
 
 					// 拖窗口边（1240 -> 1000 -> 1240），每帧 7px 和 1px（取 1px 验证慢拖，避免 Windows 上下堆叠切换帧误报宽度单帧差）。
 					if sc := h.app.PanelScope(); sc != nil {
-						h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
+						h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{sc.Key: {Width: startW}})
 					}
 					h.tester.Resize(1240, 760)
 					h.syncLayoutSignals()
@@ -449,7 +451,7 @@ func checkActiveTabPinnedWhileResizing(t *testing.T, profiles ...chromeTestProfi
 
 					// 拖侧栏（向右拖宽侧栏让面板变窄，再拖回），每帧 7px 和 1px。
 					if sc := h.app.PanelScope(); sc != nil {
-						h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
+						h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{sc.Key: {Width: startW}})
 					}
 					h.tester.Resize(1240, 760)
 					h.syncLayoutSignals()
@@ -595,7 +597,7 @@ func setupMacAudibleInlineTab(t *testing.T, dark bool) (*harness, []string, *int
 		return stateplugins.PanelTabMeta{Title: titles[activeIdx], InlineTabs: inlines}, true
 	}
 
-	if _, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: state.PanelTabKind(inlineKind), OpenPanel: true}); !ok {
+	if _, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: statewf.PanelTabKind(inlineKind), OpenPanel: true}); !ok {
 		t.Fatal("打开测试内联标签失败")
 	}
 	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
@@ -741,7 +743,7 @@ func TestDumpChrome4Fix3Screenshots(t *testing.T) {
 		defW, minW, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, kit.SidebarDefaultWidth, winProf.rightZone)
 		startW := max(defW, minW+100)
 		if sc := h.app.PanelScope(); sc != nil {
-			h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
+			h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{sc.Key: {Width: startW}})
 		}
 		h.syncLayoutSignals()
 		h.settle()

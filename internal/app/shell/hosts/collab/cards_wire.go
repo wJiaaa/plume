@@ -18,7 +18,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 )
@@ -49,7 +49,7 @@ func (b *Bridge) BuildSideChatCardHost() sidechatcards.Host {
 			}
 			return b.sideChat.ListDispatchPeers(b.lifeCtx(), parentID, childID)
 		},
-		Models: func() []modelpicker.Option {
+		Models: func() []kit.ModelPickerOption {
 			_ = app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(app.Models)
 		},
@@ -243,7 +243,7 @@ func (b *Bridge) BuildSpawnCardHost() spawncards.Host {
 			})
 		},
 		OpenSession: func(sessionID string) error { return b.OpenSession(sessionID, false) },
-		Models: func() []modelpicker.Option {
+		Models: func() []kit.ModelPickerOption {
 			_ = app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(app.Models)
 		},

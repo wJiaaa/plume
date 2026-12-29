@@ -11,8 +11,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -92,7 +94,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	}
 
 	// 2. 打开「设置 › 插件」，确认全部 15 个内置插件（含纯契约插件）均渲染呈现且无崩溃。
-	h.app.OpenSettings(state.SecPlugins)
+	h.app.OpenSettings(statenav.SecPlugins)
 	h.notifyAll()
 	h.settle()
 	for _, id := range wantAllPlugins {
@@ -103,7 +105,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	}
 
 	// 2b. 切到「设置 › 智能体」独立页，确认纯契约 plume.subagents 原生设置表单渲染呈现且包含角色与自定义编辑器分组。
-	h.app.OpenSettings(state.SecAgents)
+	h.app.OpenSettings(statenav.SecAgents)
 	h.notifyAll()
 	h.applyUntil("plume.subagents 原生设置页渲染就绪", func() bool {
 		h.tester.Frame()
@@ -200,8 +202,8 @@ func TestCollabSlashCommandsBtwEndToEnd(t *testing.T) {
 	waitSessionLoaded(t, h, s1.ID)
 
 	hasSlashItem := func(query, wantTitle string) bool {
-		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, m, state.ComposerTrigger{
-			Kind:  state.TriggerSlash,
+		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, m, pane.ComposerTrigger{
+			Kind:  pane.TriggerSlash,
 			Query: query,
 		}, time.Now())
 		for _, it := range items {
@@ -229,7 +231,7 @@ func TestCollabSlashCommandsBtwEndToEnd(t *testing.T) {
 	h.app.turns.SubmitComposer(draft, false, func(next string) { draft = next })
 	h.applyUntil("执行 /btw 打开原生 side-chat 右侧面板并创建子会话", func() bool {
 		tab, ok := h.activePanelTab()
-		if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelSideChat) {
+		if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(statewf.PanelSideChat) {
 			return false
 		}
 		children, err := h.store.ListChildren(context.Background(), s1.ID)
@@ -254,8 +256,8 @@ func TestCollabSessionGatedSlashCommandsHiddenAndBlockedOnBlankChat(t *testing.T
 	m := locales.In("zh-Hans")
 
 	hasSlashItem := func(query, wantTitle string) bool {
-		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, m, state.ComposerTrigger{
-			Kind:  state.TriggerSlash,
+		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, m, pane.ComposerTrigger{
+			Kind:  pane.TriggerSlash,
 			Query: query,
 		}, time.Now())
 		for _, it := range items {
@@ -377,7 +379,7 @@ func TestCollabDynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	// 3. 通过全局快捷键 ⌥⌘U 打开子智能体面板，再按 ⌥⌘S 打开侧边聊天面板，与 split-view 明暗双主题同屏共存不崩溃。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyU)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelSubagents) {
+	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(statewf.PanelSubagents) {
 		t.Fatalf("按 ⌥⌘U 应打开原生 subagents 面板，open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 	if !h.app.Composer.Panes.IsSplit() {
@@ -386,7 +388,7 @@ func TestCollabDynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelSideChat) {
+	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(statewf.PanelSideChat) {
 		t.Fatalf("按 ⌥⌘S 应打开原生 side-chat 面板，open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 	if !h.app.Composer.Panes.IsSplit() {

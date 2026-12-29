@@ -18,6 +18,8 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -38,7 +40,7 @@ func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T)
 
 	sw := &state.SessionPopoutWindow{
 		SessionID: "sess-popout",
-		Viewport:  state.TranscriptViewport{QnavHovered: -1},
+		Viewport:  statetranscript.TranscriptViewport{QnavHovered: -1},
 	}
 	cp := sw.EnsurePane()
 	h.app.SessionWindows = map[string]*state.SessionPopoutWindow{"sess-popout": sw}
@@ -138,7 +140,7 @@ func TestLightboxOpenThenToggleReduceMotionSnapsNextActions(t *testing.T) {
 	isBlue := func(px color.RGBA) bool { return int(px.B) > int(px.R)+80 && int(px.B) > int(px.G)+60 }
 
 	// 1. 在非减弱动效下打开两图灯箱，等待异步位图解码并预热两张图后回到第 0 张（红图）稳定态。
-	h.app.OpenImageLightbox([]state.LightboxImage{
+	h.app.OpenImageLightbox([]stateoverlay.LightboxImage{
 		{Title: "red.png", Path: redPath},
 		{Title: "blue.png", Path: bluePath},
 	}, 0)

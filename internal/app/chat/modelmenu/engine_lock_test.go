@@ -7,6 +7,9 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -14,7 +17,7 @@ import (
 func newEngineLockTestApp() *state.App {
 	lockedCaps := pluginapi.EngineCapabilities{SessionLock: true}
 	a := &state.App{
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "magpie/claude-sonnet", ProviderID: "magpie", Provider: "Magpie", ModelID: "claude-sonnet", Name: "Claude Sonnet"},
 			{Id: "magpie/gpt-5", ProviderID: "magpie", Provider: "Magpie", ModelID: "gpt-5", Name: "GPT-5"},
 			{Id: "eng-com-plumeai-acp-antigravity/gemini-4", ProviderID: "eng-com-plumeai-acp-antigravity", Provider: "Antigravity (ACP)", ModelID: "gemini-4", Name: "Gemini 4", ManagedBy: "com.plumeai.acp", PluginID: "com.plumeai.acp", AgentID: "antigravity", EngineCaps: lockedCaps},
@@ -22,7 +25,7 @@ func newEngineLockTestApp() *state.App {
 			{Id: "eng-com-plumeai-codex-codex/gpt-5-codex", ProviderID: "eng-com-plumeai-codex-codex", Provider: "Codex CLI", ModelID: "gpt-5-codex", Name: "GPT-5 Codex", ManagedBy: "com.plumeai.codex", PluginID: "com.plumeai.codex", AgentID: "codex", EngineCaps: lockedCaps},
 			{Id: "eng-com-plumeai-codex-codex/gpt-5-codex-mini", ProviderID: "eng-com-plumeai-codex-codex", Provider: "Codex CLI", ModelID: "gpt-5-codex-mini", Name: "GPT-5 Codex Mini", ManagedBy: "com.plumeai.codex", PluginID: "com.plumeai.codex", AgentID: "codex", EngineCaps: lockedCaps},
 		},
-		Prefs: state.NewPrefsStore(state.Preferences{Model: "magpie/claude-sonnet"}),
+		Prefs: prefs.NewStore(prefs.Preferences{Model: "magpie/claude-sonnet"}),
 	}
 	a.EnsurePanes()
 	return a
@@ -74,7 +77,7 @@ func TestStartedPluginEngineSessionLocksToSameEngineOnly(t *testing.T) {
 	}
 
 	// 3. ConfirmModelSwitchAndResend 也必须拦截跨引擎切换。
-	a.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{
+	a.MainWindow().Confirms.SetModelSwitch(&stateoverlay.ModelSwitchConfirmState{
 		SessionID: "s-agy",
 		ModelID:   a.Models[4].Id,
 		ModelIdx:  4,
@@ -172,7 +175,7 @@ func TestStartedSessionWithUninstalledEngineDoesNotDeadlock(t *testing.T) {
 
 func TestExternalEngineWithoutSessionLockRemainsUnlocked(t *testing.T) {
 	a := newEngineLockTestApp()
-	a.Models = append(a.Models, state.ComposerModel{
+	a.Models = append(a.Models, pane.ComposerModel{
 		Id:         "eng-stateless/fast",
 		ProviderID: "eng-stateless",
 		Provider:   "Stateless Engine",
@@ -206,7 +209,7 @@ func TestExternalEngineWithoutSessionLockRemainsUnlocked(t *testing.T) {
 func TestStartedPluginEngineSeparatesDistinctAgentsUnderSamePlugin(t *testing.T) {
 	lockedCaps := pluginapi.EngineCapabilities{SessionLock: true}
 	a := newEngineLockTestApp()
-	a.Models = append(a.Models, state.ComposerModel{
+	a.Models = append(a.Models, pane.ComposerModel{
 		Id:         "eng-com-plumeai-acp-claude/sonnet",
 		ProviderID: "eng-com-plumeai-acp-claude",
 		Provider:   "Claude (ACP)",

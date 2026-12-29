@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
@@ -31,7 +32,7 @@ func TestSamePaneMultiMessageOptionsAndTableScrollIsolated(t *testing.T) {
 
 	sv := &state.SessionView{
 		Id: "sess-iso",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 10, Seq: 1, Mine: false, Text: uiMD, Done: true},
 			{Id: 20, Seq: 2, Mine: false, Text: tblMD, Done: true},
 			{Id: 30, Seq: 3, Mine: false, Text: tblMD, Done: true},
@@ -93,7 +94,7 @@ func TestSamePaneMultiMessageOptionsAndTableScrollIsolated(t *testing.T) {
 	if err := tt.Focus("备注输入框"); err != nil {
 		t.Fatalf("聚焦旧消息 ui 块输入框失败：%v", err)
 	}
-	sv.Messages = append(sv.Messages, &state.ChatMessage{Id: 40, Seq: -1, Mine: false, Text: "流式", Done: false})
+	sv.Messages = append(sv.Messages, &statetranscript.ChatMessage{Id: 40, Seq: -1, Mine: false, Text: "流式", Done: false})
 	for range 5 {
 		sv.Messages[len(sv.Messages)-1].Text += " token"
 		app.ViewSignal(sv.Id, sv).BumpMessages()

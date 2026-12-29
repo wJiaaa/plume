@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -21,7 +20,7 @@ import (
 )
 
 func (a *view) buildFetchModelsDialog() {
-	ui.DynamicOn(a.app.Settings.SettingsModels.WatchFetchModal, func(d *state.FetchModelsModalState) {
+	ui.DynamicOn(a.modelsState().WatchFetchModal, func(d *setproviders.FetchModelsModalState) {
 		if d == nil {
 			return
 		}
@@ -33,9 +32,10 @@ func (a *view) buildFetchModelsDialog() {
 	})
 }
 
-func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseURL string) {
+func (a *view) buildFetchModelsDialogBody(d *setproviders.FetchModelsModalState, baseURL string) {
+	st := a.modelsState()
 	closeModal := func() {
-		a.app.Settings.SettingsModels.SetFetchModal(nil)
+		st.SetFetchModal(nil)
 	}
 	searchSig := ui.NewSignal(d.Search)
 	listRev := ui.NewSignal(uint64(0))
@@ -156,7 +156,7 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 						}
 						ui.DynamicOn(func() fetchListKey {
 							_ = listRev.Get()
-							_ = a.app.Settings.SettingsModels.WatchPageRev()
+							_ = st.WatchPageRev()
 							return fetchListKey{
 								query:   searchSig.Get(),
 								rowsSig: fetchSyncRowsSignature(computeRows(), d.Unchecked),
@@ -214,14 +214,14 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 				}
 				ui.DynamicOn(func() fetchFooterKey {
 					_ = listRev.Get()
-					_ = a.app.Settings.SettingsModels.WatchPageRev()
+					_ = st.WatchPageRev()
 					toAdd, toRemove := FetchChangeOf(computeRows(), d.Unchecked)
 					return fetchFooterKey{toAdd: len(toAdd), toRemove: len(toRemove)}
 				}, func(fk fetchFooterKey) {
 					edits := fk.toAdd + fk.toRemove
 					apply := func() {
 						toAdd, toRemove := FetchChangeOf(computeRows(), d.Unchecked)
-						setproviders.ApplyFetchedModels(a.app, a.host.Providers, d.ProviderID, toAdd, toRemove)
+						setproviders.ApplyFetchedModels(a.app, a.providersHost(), d.ProviderID, toAdd, toRemove)
 						closeModal()
 					}
 

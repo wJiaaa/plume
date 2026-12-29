@@ -20,6 +20,7 @@ import (
 	webprev "plume/internal/app/desktop/bridge/web/preview"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
@@ -194,7 +195,7 @@ func drainTestUpdates(h *harness) {
 	}
 }
 
-func pluginReactiveSnapshot(ps *state.PluginsReactiveSignals) [10]uint64 {
+func pluginReactiveSnapshot(ps *stateext.PluginsReactiveSignals) [10]uint64 {
 	return [10]uint64{
 		ps.CatalogRev.Peek(), ps.UIMountRev.Peek(), ps.RulesRev.Peek(), ps.StewardRev.Peek(),
 		ps.EngineModelsRev.Peek(), ps.ExtHubRev.Peek(), ps.NotifsRev.Peek(),
@@ -328,7 +329,7 @@ func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 
 	lease := h.app.nativeWeb.PanelCtrl().BrowserLease()
-	browserKind := string(state.PanelBrowser)
+	browserKind := string(statewf.PanelBrowser)
 
 	target, err := webpage.ResolveTarget("https://example.com/popout", webpage.PolicyOptions{})
 	if err != nil {

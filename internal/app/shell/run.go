@@ -30,6 +30,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands/market"
 	"plume/internal/core/session"
@@ -91,7 +92,7 @@ func Run() {
 	}()
 	// 因为早期配置、数据库与插件初始化阶段也可能发生致命崩溃，所以先在 App.Run 之前启用崩溃日志。
 	rebindCrashOutput()
-	prefs, prefsErr := state.LoadPreferences(dataDir)
+	prefs, prefsErr := stateprefs.LoadPreferences(dataDir)
 	// 必须在 mygo 初始化 CoreText 引擎之前写入应用域 AppleFontSmoothing，重启后的新偏好才能在首帧生效。
 	platform.ApplyMacFontSmoothing(prefs.FontSmoothingEnabled())
 	mygo.Theme.SetSource(mygo.ThemeSource(prefs.Theme))

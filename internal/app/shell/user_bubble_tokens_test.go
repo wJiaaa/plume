@@ -21,6 +21,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -31,10 +32,10 @@ func TestUserBubbleTokensSkillChipInlineEditAndMarkdownCoexistence(t *testing.T)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "处理完成。"}
 	}
 
@@ -52,7 +53,7 @@ func TestUserBubbleTokensSkillChipInlineEditAndMarkdownCoexistence(t *testing.T)
 		t.Fatal(err)
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, wsDir)
-	h.app.Composer.Ac.Skills = []state.LocalSkill{{
+	h.app.Composer.Ac.Skills = []pane.LocalSkill{{
 		Name:        "demo-skill",
 		Description: "演示技能",
 		Path:        skillPath,
@@ -196,7 +197,7 @@ func TestUserBubbleTokensSkillChipInlineEditAndMarkdownCoexistence(t *testing.T)
 	childPane.Composer.Ac.ExtCacheKey = h.app.Composer.Ac.ExtCacheKey
 	childPane.Composer.Ac.ExtCacheAt = h.app.Composer.Ac.ExtCacheAt
 	childHost := h.app.chat.composer
-	childHost.SendMessageToViewWithDelivery = func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+	childHost.SendMessageToViewWithDelivery = func(_ *state.SessionView, _ bool, rawText string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 		capturedChildText = rawText
 		return true
 	}

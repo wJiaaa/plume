@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -25,11 +26,11 @@ func TestResumeIncompleteTodosLocaleRoundTrip(t *testing.T) {
 	}
 	sv := &state.SessionView{
 		Id: "sess-footer-locale",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{
 				Id:   1,
 				Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-1", Name: "todo_write", Done: true, Details: det},
 				},
 			},
@@ -70,11 +71,11 @@ func TestReopenedLegacyTodoHidesDuplicateNoticeAndKeepsRealStopReason(t *testing
 	}
 	sv := &state.SessionView{
 		Id: "sess-reopened-todo",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "继续", Done: true},
 			{
 				Id: 2, Seq: 1, Mine: false, Text: "等待确认", Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-todo-reopen", Name: "todo_write", Done: true, Details: det},
 				},
 			},
@@ -83,9 +84,9 @@ func TestReopenedLegacyTodoHidesDuplicateNoticeAndKeepsRealStopReason(t *testing
 	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
 	a.AgentRuntime.Workflow.EnsureInit()
 
-	hasTail := func(list []state.TranscriptItem) bool {
+	hasTail := func(list []statetranscript.TranscriptItem) bool {
 		for _, it := range list {
-			if it.Kind == state.ItemTail || it.HasTail {
+			if it.Kind == statetranscript.ItemTail || it.HasTail {
 				return true
 			}
 		}

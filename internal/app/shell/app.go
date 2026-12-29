@@ -58,6 +58,10 @@ import (
 	"plume/internal/app/sidebar/rail/sessioncards"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	stateupd "plume/internal/app/state/interaction/update"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/tools"
@@ -158,9 +162,9 @@ type app struct {
 }
 
 // newApp 构造停在新对话上的主应用，并一次性建齐并发安全 Runtime、各业务控制器与插件宿主句柄。
-func newApp(dataDir string, store *session.Store, pref state.Preferences, update func(fn func())) *app {
-	pref.SidebarWidth = state.NormalizeSidebarWidth(pref.SidebarWidth)
-	pref.PanelWidth = state.NormalizePanelWidth(pref.PanelWidth)
+func newApp(dataDir string, store *session.Store, pref prefs.Preferences, update func(fn func())) *app {
+	pref.SidebarWidth = prefs.NormalizeSidebarWidth(pref.SidebarWidth)
+	pref.PanelWidth = prefs.NormalizePanelWidth(pref.PanelWidth)
 
 	var a *app
 	rt := state.NewRuntime(state.RuntimeOptions{
@@ -183,7 +187,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	a = &app{App: state.App{
 		RT:          rt,
 		DataDir:     dataDir,
-		Prefs:       state.NewPrefsStore(pref),
+		Prefs:       prefs.NewStore(pref),
 		Views:       map[string]*state.SessionView{},
 		SidebarOpen: true,
 		SessionList: sidebarsess.NewSessionListState(),
@@ -205,15 +209,14 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			WriteClipboardImage: mygo.Clipboard.WriteImage,
 		},
 		HostRuntime: state.HostRuntimeState{
-			Upd: state.UpdateState{Channel: pref.ResolvedUpdateChannel()},
+			Upd: stateupd.UpdateState{Channel: pref.ResolvedUpdateChannel()},
 		},
 		Workspace: state.WorkspaceUIState{
 			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{},
 		},
 		SessionWindows: map[string]*state.SessionPopoutWindow{},
 		Settings: state.SettingsUIState{
-			SettingsSection:  state.SecGeneral,
-			ArchivedSelected: map[string]bool{},
+			SettingsSection: statenav.SecGeneral,
 		},
 		PluginSurfaces: pluginsurface.NewState(nil),
 	}}
@@ -231,7 +234,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	a.Composer.InitDefaults()
 	a.EnsurePanes()
 	if primaryPS := a.MainWindow().EnsurePane(a.PrimaryPane()); primaryPS != nil {
-		primaryPS.ModelMenu.SetPick(state.RailPickAll)
+		primaryPS.ModelMenu.SetPick(pane.RailPickAll)
 	}
 	a.EnsureSplitStage()
 	a.AgentRuntime.Workflow.EnsureInit()

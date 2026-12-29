@@ -4,17 +4,17 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"strings"
 	"testing"
 	"time"
 
-	"plume/internal/app/state"
 	"plume/internal/infra/locales"
 )
 
 func TestToolCallAppendPartialInputAndLightArgsAvoidContentUnmarshal(t *testing.T) {
 	// 1. 验证 5000 次流式 chunk 追加精准统计 StreamedPath 与 StreamedLines，无 O(N^2) 字符串反复分配。
-	tc := &state.ToolCallEntry{Id: "tc-stream-1", Name: "write", Pending: true, StartedAt: time.Now()}
+	tc := &statetranscript.ToolCallEntry{Id: "tc-stream-1", Name: "write", Pending: true, StartedAt: time.Now()}
 	prefix := `{"path":"/tmp/report/five_million_words.md","content":"`
 	tc.AppendPartialInput(prefix)
 	if tc.StreamedPath != "/tmp/report/five_million_words.md" {
@@ -43,7 +43,7 @@ func TestToolCallAppendPartialInputAndLightArgsAvoidContentUnmarshal(t *testing.
 
 	// 2. 模拟 24 个各 25KB 正文的 write 调用在同一工具组中高频重绘（对齐实测 24*25KB CPU 诊断现场）。
 	bigBody := strings.Repeat("报告章节数据行\n", 1400) // ~30 KB
-	calls := make([]*state.ToolCallEntry, 24)
+	calls := make([]*statetranscript.ToolCallEntry, 24)
 	for i := range calls {
 		raw, err := json.Marshal(map[string]any{
 			"path":    fmt.Sprintf("/tmp/report/chapter_%02d.md", i+1),
@@ -52,7 +52,7 @@ func TestToolCallAppendPartialInputAndLightArgsAvoidContentUnmarshal(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		entry := &state.ToolCallEntry{Id: fmt.Sprintf("w-%d", i), Name: "write", Done: true}
+		entry := &statetranscript.ToolCallEntry{Id: fmt.Sprintf("w-%d", i), Name: "write", Done: true}
 		entry.SetFinalInput(raw)
 		calls[i] = entry
 	}

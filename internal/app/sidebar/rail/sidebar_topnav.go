@@ -9,8 +9,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -43,7 +44,7 @@ func (a *view) computeTopNavSnap(m locales.Messages, availW float32, font ui.Fon
 	st := &a.app.SessionList.Shortcuts
 	items, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
 	displayActiveID := a.activeTopNavID()
-	visible, overflow := partitionTopNavItemsWithMeasure(items, availW, state.SidebarTopNavMaxVisible, font, measureLabel)
+	visible, overflow := partitionTopNavItemsWithMeasure(items, availW, prefs.SidebarTopNavMaxVisible, font, measureLabel)
 	visibleIDs := make([]string, 0, len(visible))
 	visibleIdx := make(map[string]int, len(visible))
 	for i, it := range visible {
@@ -53,7 +54,7 @@ func (a *view) computeTopNavSnap(m locales.Messages, availW float32, font ui.Fon
 	if st.TopNavDrag.Active {
 		if _, ok := visibleIdx[st.TopNavDrag.ItemID]; !ok {
 			dragY := st.TopNavDrag.DragY
-			st.TopNavDrag = state.SidebarShortcutDragState{DragY: dragY}
+			st.TopNavDrag = statenav.SidebarShortcutDragState{DragY: dragY}
 		}
 	}
 	return &topNavSnap{
@@ -74,7 +75,6 @@ func (a *view) buildSidebarTopNavOnly(keyPrefix string, availW func() float32) {
 // buildSidebarTopNavBar 渲染常驻顶部横向 Pill 胶囊导航栏：恒定槽位零挤走、直接按住拖排、右键/长按呼出统一自定义浮层。
 func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix string, availW func() float32) {
 	c := ui.Current()
-	st := &a.app.SessionList.Shortcuts
 
 	// 因为顶栏导航标签集合与字体在常规会话切换/插件刷新期间极少变化，
 	// 在 UI 线程局部缓存整形宽度（有界 64 项、零锁）可避免每次快捷导航或插件目录刷新重复触发 CoreText 整形。
@@ -120,7 +120,7 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 	bar := ui.Row().Key(keyPrefix+"sidebar-topnav-bar").Style(
 		s.Width(s.Fill), s.Height(topNavItemHeight+8), s.NoShrink(true), s.Padding(4, 0), s.Align(s.Center),
 		s.Gap(topNavItemGap),
-	).Ref(&st.TopNavAnchorHandle)
+	).Ref(&a.host.ViewState().topNavAnchorHandle)
 
 	bar.Children(func() {
 		ui.DynamicOn(func() string { return snapMemo.Get().visibleSig }, func(_ string) {
@@ -213,14 +213,10 @@ func (a *view) buildTopNavCapsuleItem(
 		}),
 	)
 	slot.OnHover(func(in bool) { hoveredSig.Set(in) })
-	if st.TopNavEls == nil {
-		st.TopNavEls = map[string]ui.Element{}
-	}
-	st.TopNavEls[itemID] = slot
+	rs := a.host.ViewState()
+	rs.setTopNavEl(itemID, slot)
 	ui.OnCleanup(func() {
-		if st.TopNavEls != nil && st.TopNavEls[itemID] == slot {
-			delete(st.TopNavEls, itemID)
-		}
+		rs.deleteTopNavElIf(itemID, slot)
 	})
 	slot.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
 		if prog := chargeSig.Peek(); prog > 0.01 {
@@ -292,14 +288,14 @@ func (a *view) buildTopNavCapsuleItem(
 		})
 
 		consumeGesture = a.bindNavItemGesture(btn, navGestureSpec{
-			Slot: state.SidebarNavSlotTopBar, ItemID: itemID, Title: initItem.Title, Horizontal: true,
+			Slot: prefs.SidebarNavSlotTopBar, ItemID: itemID, Title: initItem.Title, Horizontal: true,
 			CanDrag: func() bool { return snapMemo.Peek().canDragAny && !initItem.Locked },
 			Index:   func() int { return idx },
 			IDs:     func() []string { return snapMemo.Peek().visibleIDs },
 			Host:    func() ui.Element { return slot },
 			Charge:  chargeSig,
 			ClampDropTo: func(ids []string, to int) int {
-				if to == 0 && len(ids) > 0 && ids[0] == state.SidebarTopNavHome {
+				if to == 0 && len(ids) > 0 && ids[0] == prefs.SidebarTopNavHome {
 					return 1
 				}
 				return to
@@ -368,7 +364,7 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 			}
 			return s.Of(s.Background(bg), s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
 		}),
-	).Ref(&st.TopMoreHandle)
+	).Ref(&a.host.ViewState().topMoreHandle)
 
 	shell.Children(func() {
 		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{

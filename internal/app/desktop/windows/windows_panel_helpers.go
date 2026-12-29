@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/desktop/bridge"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -207,7 +208,7 @@ func (a *view) attachPanelPopoutFocus(pw *PanelPopoutWindow, win state.PopoutWin
 			a.app.SetPopoutWindowFocused(pw, true)
 			rt.PostUI(func() {
 				if !pw.Closing && !pw.Docking &&
-					pw.TabRef.Kind == string(state.PanelPreview) &&
+					pw.TabRef.Kind == string(statewf.PanelPreview) &&
 					host.RefreshPreviewTab != nil {
 					host.RefreshPreviewTab(pw.TabRef.ID)
 				}

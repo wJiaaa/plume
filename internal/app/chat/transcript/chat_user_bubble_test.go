@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -18,11 +19,11 @@ func TestUserBubbleReusesChipsUntilLocaleChanges(t *testing.T) {
 	app := newWiringTestApp()
 	pane := app.Composer.Panes.Primary
 	pane.SessionID = "bubble"
-	message := &state.ChatMessage{
+	message := &statetranscript.ChatMessage{
 		Id: 1, Mine: true, Text: "【图片 1】与【Image 1】",
 		Images: []llm.Content{{Type: "image", Name: "shot.png"}},
 	}
-	session := &state.SessionView{Id: pane.SessionID, Messages: []*state.ChatMessage{message}}
+	session := &state.SessionView{Id: pane.SessionID, Messages: []*statetranscript.ChatMessage{message}}
 	app.Views[session.Id] = session
 	chips := map[ui.Element]map[int]string{}
 	tester := ui.NewTester(func() {
@@ -56,11 +57,11 @@ func TestUserBubbleHoverHitExcludesLeftBlankArea(t *testing.T) {
 	app.Prefs.SetReduceMotion("on")
 	cp := app.Composer.Panes.Primary
 	cp.SessionID = "bubble-hover"
-	msg := &state.ChatMessage{
+	msg := &statetranscript.ChatMessage{
 		Id: 7, Seq: 1, Mine: true, Text: "短消息", Done: true,
 		CreatedAt: time.Date(2026, 12, 18, 10, 6, 0, 0, time.Local),
 	}
-	sv := &state.SessionView{Id: cp.SessionID, Messages: []*state.ChatMessage{msg}}
+	sv := &state.SessionView{Id: cp.SessionID, Messages: []*statetranscript.ChatMessage{msg}}
 	app.Views[sv.Id] = sv
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
@@ -135,12 +136,12 @@ func TestUserBubbleInlineChipsFollowZeroRebuildThemeSwitch(t *testing.T) {
 	app.Prefs.SetReduceMotion("on")
 	cp := app.Composer.Panes.Primary
 	cp.SessionID = "bubble-theme"
-	msg := &state.ChatMessage{
+	msg := &statetranscript.ChatMessage{
 		Id: 9, Seq: 1, Mine: true, Done: true,
 		Text:   "【图片 1】这个指示器的点赞和拉踩删掉吧",
 		Images: []llm.Content{{Type: "image", Name: "shot.png"}},
 	}
-	sv := &state.SessionView{Id: cp.SessionID, Messages: []*state.ChatMessage{msg}}
+	sv := &state.SessionView{Id: cp.SessionID, Messages: []*statetranscript.ChatMessage{msg}}
 	app.Views[sv.Id] = sv
 
 	lightPal := theme.Compute(false, theme.AccentBlue, 0)

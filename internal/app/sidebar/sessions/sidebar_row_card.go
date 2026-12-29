@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
@@ -38,7 +39,7 @@ func RegisterRowCard(a *state.App, h *Host, key string, card func() pluginsurfac
 		}
 		delete(h.rowCards, key)
 		hc := &a.SessionList.HoverCard
-		if (hc.ShownKind == state.HoverCardRow && hc.ShownID == key) || (hc.HoverKind == state.HoverCardRow && hc.HoverID == key) {
+		if (hc.ShownKind == statenav.HoverCardRow && hc.ShownID == key) || (hc.HoverKind == statenav.HoverCardRow && hc.HoverID == key) {
 			h.cancelHoverTimers()
 			a.DismissSidebarHoverCard()
 		}

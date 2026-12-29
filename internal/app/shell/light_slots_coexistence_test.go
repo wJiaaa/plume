@@ -20,8 +20,8 @@ import (
 	"plume/internal/app/chat/composer/mentions"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -159,7 +159,7 @@ func TestSessionMarkCoexistenceOrderOverflowAndRemount(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	h.app.Sessions = append(h.app.Sessions, sess)
-	h.app.SessionList.Activity[sess.ID] = state.ActivityDone
+	h.app.SessionList.Activity[sess.ID] = statenav.ActivityDone
 	h.app.SidebarSignals().BumpSessions()
 
 	// 注入 2 个针对同一会话的 row: 外部 session_mark（验证单行额外槽位溢出裁剪为 1 个）+ 1 个非 row: 侧栏角标。

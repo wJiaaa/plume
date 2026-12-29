@@ -7,8 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -17,7 +16,7 @@ func scrollToOpenAtLoginSwitch(t *testing.T, h *settingsHarness) ui.AccessInfo {
 	t.Helper()
 	label := locales.In("zh-Hans").SettingsLaunchAtLoginTitle()
 	for y := float32(0); y <= 2400; y += 200 {
-		kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, y)
+		h.app.dialogHost.UIState().ScrollState().ScrollTo(0, y)
 		h.tester.Frame()
 		if info, ok := h.tester.AccessByRole(ui.RoleSwitch, label); ok && info.Bounds.H > 0 {
 			return info
@@ -71,7 +70,7 @@ func TestSettingsGeneralOpenAtLoginExternalDesyncResyncsWithTray(t *testing.T) {
 	}
 
 	// 1. 首次进入常规页（OS=true）：仅查询 1 次 OS，开关为开启态，滚动不重复查询。
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.settle()
 	sw := scrollToOpenAtLoginSwitch(t, h)
 	if !sw.Checked {
@@ -82,12 +81,12 @@ func TestSettingsGeneralOpenAtLoginExternalDesyncResyncsWithTray(t *testing.T) {
 	}
 
 	// 2. 切离常规页（到外观页），外部在系统设置中关闭开机自启。
-	h.app.OpenSettings(state.SecAppearance)
+	h.app.OpenSettings(statenav.SecAppearance)
 	h.settle()
 	osLoginOn = false
 
 	// 3. 重新进入常规页：仅再查询 1 次 OS，开关与 openAtLoginSig 必须同步回落为 false。
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.settle()
 	sw = scrollToOpenAtLoginSwitch(t, h)
 	if sw.Checked {
@@ -113,7 +112,7 @@ func TestSettingsGeneralOpenAtLoginExternalDesyncResyncsWithTray(t *testing.T) {
 	h.app.CloseSettings()
 	h.settle()
 	osLoginOn = false
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.settle()
 	sw = scrollToOpenAtLoginSwitch(t, h)
 	if sw.Checked || readCalls != 3 {

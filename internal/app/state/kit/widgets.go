@@ -17,24 +17,16 @@ import (
 	"plume/internal/ui/molecules/form"
 )
 
-type (
-	CopyButtonSpec  = action.CopySpec
-	SearchInputSpec = form.SearchBoxSpec
-)
-
 // CopyIconButton 渲染带复制成功短暂打勾反馈的图标按钮（自动填充默认本地化标签），返回元素与反馈态信号。
-func CopyIconButton(spec CopyButtonSpec) (ui.Element, *ui.Signal[bool]) {
+func CopyIconButton(spec action.CopySpec) (ui.Element, *ui.Signal[bool]) {
 	if spec.Label == nil {
 		spec.Label = locales.CommonCopy
 	}
 	return action.CopyButton(spec)
 }
 
-// CopyPillSpec 透传带文字标签的固定宽度复制按钮参数。
-type CopyPillSpec = action.CopyPillSpec
-
 // CopyPillButton 渲染固定宽度、零抖动的图标+文字复制按钮（自动填充默认本地化文案），返回元素与反馈态信号。
-func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
+func CopyPillButton(spec action.CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 	if spec.CopyText == nil {
 		spec.CopyText = locales.CommonCopy
 	}
@@ -45,7 +37,7 @@ func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 }
 
 // SearchInputBox 渲染带清除按钮的搜索输入框（自动填充默认响应式清除标签）。
-func SearchInputBox(spec SearchInputSpec) ui.Element {
+func SearchInputBox(spec form.SearchBoxSpec) ui.Element {
 	if spec.ClearLabel == nil {
 		spec.ClearLabel = locales.CommonClearSearch
 	}

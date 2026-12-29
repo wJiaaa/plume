@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 )
 
@@ -479,36 +480,36 @@ func TestSessionIndexAndHiddenSubsessionsCache(t *testing.T) {
 }
 
 func TestTranscriptItemEqual(t *testing.T) {
-	msgA := &ChatMessage{Id: 1}
-	msgB := &ChatMessage{Id: 2}
-	callA := &ToolCallEntry{Id: "tc-1"}
-	base := TranscriptItem{
-		Kind:         ItemToolGroup,
+	msgA := &transcript.ChatMessage{Id: 1}
+	msgB := &transcript.ChatMessage{Id: 2}
+	callA := &transcript.ToolCallEntry{Id: "tc-1"}
+	base := transcript.TranscriptItem{
+		Kind:         transcript.ItemToolGroup,
 		Key:          "grp-1",
 		TopGap:       8,
 		Turn:         2,
 		Msg:          msgA,
 		GroupKey:     "g-1",
-		GroupMembers: []ToolGroupMember{{Call: callA, ThinkingMsg: msgA, ThinkingLive: true}},
-		TurnMessages: []*ChatMessage{msgA},
+		GroupMembers: []transcript.ToolGroupMember{{Call: callA, ThinkingMsg: msgA, ThinkingLive: true}},
+		TurnMessages: []*transcript.ChatMessage{msgA},
 		FromModel:    "a",
 		ToModel:      "b",
 	}
 	same := base
-	same.GroupMembers = []ToolGroupMember{{Call: callA, ThinkingMsg: msgA, ThinkingLive: true}}
-	same.TurnMessages = []*ChatMessage{msgA}
+	same.GroupMembers = []transcript.ToolGroupMember{{Call: callA, ThinkingMsg: msgA, ThinkingLive: true}}
+	same.TurnMessages = []*transcript.ChatMessage{msgA}
 	if !base.Equal(same) {
 		t.Fatal("内容一致的 TranscriptItem 应判为相等")
 	}
 
 	diffSlice := same
-	diffSlice.TurnMessages = []*ChatMessage{msgB}
+	diffSlice.TurnMessages = []*transcript.ChatMessage{msgB}
 	if base.Equal(diffSlice) {
 		t.Fatal("TurnMessages 变化时应判为不等")
 	}
 
 	diffMember := same
-	diffMember.GroupMembers = []ToolGroupMember{{Call: callA, ThinkingMsg: msgA, ThinkingLive: false}}
+	diffMember.GroupMembers = []transcript.ToolGroupMember{{Call: callA, ThinkingMsg: msgA, ThinkingLive: false}}
 	if base.Equal(diffMember) {
 		t.Fatal("GroupMembers 变化时应判为不等")
 	}
@@ -521,7 +522,7 @@ func TestTranscriptItemEqual(t *testing.T) {
 }
 
 func TestTranscriptItemEqualCompactionSnapshots(t *testing.T) {
-	left := TranscriptItem{Kind: ItemCompaction, Key: "cmp-a"}
+	left := transcript.TranscriptItem{Kind: transcript.ItemCompaction, Key: "cmp-a"}
 	right := left
 	if !left.Equal(right) {
 		t.Fatal("两侧压缩快照都为空时应相等")

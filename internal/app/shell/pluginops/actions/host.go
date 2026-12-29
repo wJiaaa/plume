@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -45,11 +46,11 @@ type Deps struct {
 	OpenExternal func(string) error
 
 	// 面板与文件预览受控操作（由组合根绑定 panel/frame、panel/preview 与 capabilities）。
-	LaunchPanelKind        func(kind state.PanelTabKind)
+	LaunchPanelKind        func(kind statewf.PanelTabKind)
 	ClosePanelTab          func(tabID int)
 	ForceClosePanelTab     func(tabID int)
 	TabByID                func(tabID int) (statewf.PanelTabRef, bool)
-	MainTabIDsByKind       func(kind state.PanelTabKind) []int
+	MainTabIDsByKind       func(kind statewf.PanelTabKind) []int
 	ResolveFilePreviewPath func(sessionID, rawPath string) (string, error)
 	OpenFilePreview        func(absPath string, line int)
 
@@ -65,7 +66,7 @@ type Deps struct {
 
 	// 会话导航、草稿回填与消息投递（由组合根绑定 sessionctl 与 turnctl）。
 	SendToSession      func(sessionID, text string, deliver commands.Delivery) (string, error)
-	SendToView         func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool) bool
+	SendToView         func(v *state.SessionView, allowCreate bool, raw string, atts []pane.PendingAttachment, qs []pane.DraftQuote, deliver commands.Delivery, later bool) bool
 	ApplyComposerDraft func(target state.DraftTarget, text string, appendMode bool, attachPaths []string)
 	OpenSession        func(sessionID string)
 

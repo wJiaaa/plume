@@ -10,7 +10,9 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
@@ -18,7 +20,7 @@ import (
 
 // 插件侧栏行与会话行同款：画名称与相对时间，左键走 OnClick，右键走 OnMenu。
 func TestListRowDrawsSessionStyleRowAndRoutesClicks(t *testing.T) {
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	a := &state.App{}
 	clicks, menus := 0, 0
@@ -100,7 +102,7 @@ func TestListRowHoverButtonsPinAndArchive(t *testing.T) {
 func TestListRowHoverCardShowsPluginContent(t *testing.T) {
 	a := &state.App{SessionList: sidebarsess.NewSessionListState()}
 	h := &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	mounted := ui.NewSignal(true)
 	tester := ui.NewTester(func() {
@@ -130,7 +132,7 @@ func TestListRowHoverCardShowsPluginContent(t *testing.T) {
 	}
 	tester.Advance(500 * time.Millisecond)
 	tester.Frame()
-	if hc := a.SessionList.HoverCard; hc.ShownKind != state.HoverCardRow || hc.ShownID != "row-g" {
+	if hc := a.SessionList.HoverCard; hc.ShownKind != statenav.HoverCardRow || hc.ShownID != "row-g" {
 		t.Fatalf("应弹出这一行的卡片：kind=%v id=%q", hc.ShownKind, hc.ShownID)
 	}
 	if !tester.HasText("plume、docs") || !tester.HasText("你：明天开会") {
@@ -149,6 +151,7 @@ func TestListRowHoverCardShowsPluginContent(t *testing.T) {
 // 吞掉松手那一下单击，拖拽状态清零。
 func TestListRowDragReordersWithinGroupFrameByFrame(t *testing.T) {
 	a := &state.App{SessionList: sidebarsess.NewSessionListState()}
+	sessHost := &sidebarsess.Host{}
 	ids := ui.NewSignalFunc([]string{"fox", "cat", "bear"}, slices.Equal[[]string])
 	names := map[string]string{"fox": "小狐", "cat": "小猫", "bear": "小熊"}
 	var reorders [][]string
@@ -156,7 +159,7 @@ func TestListRowDragReordersWithinGroupFrameByFrame(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(240)).Children(func() {
 			ui.For(ids.Get, func(id string) string { return id }, func(id string) {
-				ListRow(a, &sidebarsess.Host{})(pluginsurface.ListRowSpec{
+				ListRow(a, sessHost)(pluginsurface.ListRowSpec{
 					Key:     "row-" + id,
 					Title:   func() string { return names[id] },
 					OnClick: func() { clicks++ },
@@ -227,7 +230,7 @@ func TestListRowDragReordersWithinGroupFrameByFrame(t *testing.T) {
 }
 
 func TestListRowStatusTooltipFollowsLiveLocale(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	a.Prefs.SetReduceMotion("on")
 	rootBuilds := 0
 	tt := ui.NewTester(func() {

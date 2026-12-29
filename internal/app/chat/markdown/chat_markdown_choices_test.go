@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
@@ -38,7 +39,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 
 	view := &state.SessionView{
 		Id: "sess-choice",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 10, Seq: 1, Mine: false, Text: choiceMD, Done: true},
 		},
 	}
@@ -144,7 +145,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 
 	// 4. 仅输入与选项 send 相同的纯文本但不带结构化 OutcomeReply，必须视为普通回复静默取代卡片（严禁文本偶合仿冒选中）。
 	view.Queue = nil
-	view.Messages = append(view.Messages, &state.ChatMessage{
+	view.Messages = append(view.Messages, &statetranscript.ChatMessage{
 		Id:   11,
 		Seq:  2,
 		Mine: true,
@@ -174,7 +175,7 @@ func TestChoiceCardPersistedInteractionCardAndStructuredOutcome(t *testing.T) {
 	}
 	view := &state.SessionView{
 		Id: "sess-card",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 30, Seq: 9, Mine: false, Text: choiceMD, InteractionCard: persisted, Done: true},
 		},
 	}
@@ -213,7 +214,7 @@ func TestChoiceCardPersistedInteractionCardAndStructuredOutcome(t *testing.T) {
 	}
 
 	// 错误 CardID 的 OutcomeReply 不应命中当前卡片，而是静默取代。
-	view.Messages = append(view.Messages, &state.ChatMessage{
+	view.Messages = append(view.Messages, &statetranscript.ChatMessage{
 		Id:           31,
 		Seq:          10,
 		Mine:         true,
@@ -238,7 +239,7 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 
 	view := &state.SessionView{
 		Id: "sess-steward-choice",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 20, Seq: 1, Mine: false, Text: choiceMD, Done: true},
 		},
 	}

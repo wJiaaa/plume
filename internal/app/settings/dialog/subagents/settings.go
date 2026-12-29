@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/infra/locales"
@@ -372,7 +373,7 @@ func (st *settingsViewState) buildAgentRowControls(
 				Key:      "subagents-model-" + name,
 				Scope:    st.pickerScope,
 				Selected: func() string { return ctrlMemo.Get().selectedModel },
-				Models: func() []modelpicker.Option {
+				Models: func() []kit.ModelPickerOption {
 					_ = st.revSig.Get()
 					return st.models
 				},

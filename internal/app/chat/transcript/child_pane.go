@@ -15,6 +15,8 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
@@ -90,7 +92,7 @@ func BuildSentAttachments(a *state.App, h *Host, key, sessionID string, paths []
 	v := newView(a, h)
 	pal := theme.Reader()
 	readMsgs := localeMsgsReader()
-	m := &state.ChatMessage{}
+	m := &statetranscript.ChatMessage{}
 	var refs []llm.FileAttachment
 	for _, path := range paths {
 		name := filepath.Base(path)
@@ -102,9 +104,9 @@ func BuildSentAttachments(a *state.App, h *Host, key, sessionID string, paths []
 		refs = append(refs, llm.FileAttachment{Name: name, Label: name, Path: path, Kind: string(kind)})
 	}
 	sent := kit.ResolveSentAttachments(m.Images, refs, "", ui.Untrack(readMsgs))
-	lbImages := make([]state.LightboxImage, 0, len(m.Images))
+	lbImages := make([]stateoverlay.LightboxImage, 0, len(m.Images))
 	for _, img := range m.Images {
-		lbImages = append(lbImages, state.LightboxImage{Title: img.Name, Path: img.Path, FromBubble: true})
+		lbImages = append(lbImages, stateoverlay.LightboxImage{Title: img.Name, Path: img.Path, FromBubble: true})
 	}
 	ui.Column().Key(key).Style(s.Align(s.End), s.MaxWidth(s.Percent(100))).Children(func() {
 		v.buildUserBubbleImagesFor(nil, m, sent, lbImages, readMsgs, pal, nil)
@@ -164,7 +166,7 @@ func BuildSessionTurnTools(a *state.App, h *Host, key, sessionID string, from, t
 		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			ui.For(keys, func(gk string) string { return gk }, func(gk string) {
 				chattools.BuildToolGroupForLive(a, toolsHost, view, nil, gk,
-					func() []state.ToolGroupMember { return snap.Get().groups[gk].Members },
+					func() []statetranscript.ToolGroupMember { return snap.Get().groups[gk].Members },
 					func() bool { return snap.Get().groups[gk].TailLive },
 				)
 			})
@@ -226,7 +228,7 @@ func turnToolGroups(view *state.SessionView, running bool, from, to int64) turnT
 	}
 	running = running && hi == len(view.Messages)
 	for _, it := range BuildTranscriptItems(view.Messages[lo:hi], running, false) {
-		if it.Kind == state.ItemToolGroup {
+		if it.Kind == statetranscript.ItemToolGroup {
 			out.keys = append(out.keys, it.GroupKey)
 			out.groups[it.GroupKey] = liveToolGroup{Members: it.GroupMembers, TailLive: it.SessionActive}
 		}
@@ -237,7 +239,7 @@ func turnToolGroups(view *state.SessionView, running bool, from, to int64) turnT
 // turnSpan 返回一轮在消息列表里的范围 [lo, hi)，不含开头那条用户消息。from 为 0 时取最后一条用户消息之后的全部；
 // 否则取开始时间落在 [from, to] 里的第一条用户消息，到窗后的下一条用户消息为止：窗内的插话仍算这一轮。
 // 窗内没有用户消息（比如这次回复没来得及把输入发出去）时 ok 为 false，不能拿后面别的轮次充数。
-func turnSpan(msgs []*state.ChatMessage, from, to int64) (lo, hi int, ok bool) {
+func turnSpan(msgs []*statetranscript.ChatMessage, from, to int64) (lo, hi int, ok bool) {
 	if from <= 0 {
 		for i := len(msgs) - 1; i >= 0; i-- {
 			if m := msgs[i]; m != nil && m.Mine {

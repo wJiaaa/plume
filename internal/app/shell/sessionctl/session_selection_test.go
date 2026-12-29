@@ -9,6 +9,7 @@ import (
 	"plume/internal/app/chat/modelmenu"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -28,7 +29,7 @@ func TestFastModelAndThinkingSwitchPersistsFinalSelectionInOrder(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Store: store})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 
-	a := &state.App{Models: []state.ComposerModel{{Id: "magpie/company/a"}, {Id: "magpie/company/b"}}}
+	a := &state.App{Models: []pane.ComposerModel{{Id: "magpie/company/a"}, {Id: "magpie/company/b"}}}
 	a.EnsurePanes()
 	host := &modelmenu.Host{SaveSelection: sessionctl.New(a).SaveSelection}
 	a.RT = rt
@@ -69,7 +70,7 @@ func TestChooseModelSyncsPersistedHarnessID(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Store: store})
 	defer rt.Close(time.Second, nil, nil)
 
-	a := &state.App{Models: []state.ComposerModel{
+	a := &state.App{Models: []pane.ComposerModel{
 		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		{Id: "eng-codex/gpt-5.4", AgentID: "eng-codex", PluginID: "com.plumeai.codex", ProviderID: "eng-codex", ModelID: "gpt-5.4", Name: "Codex 5.4"},
 	}}
@@ -121,7 +122,7 @@ func TestFailedSelectionRestoresLastCommitAndKeepsOtherFields(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT: rt, CurrentID: original.ID, Sessions: []session.Summary{original},
-		Models: []state.ComposerModel{{Id: "p/a"}, {Id: "p/b"}},
+		Models: []pane.ComposerModel{{Id: "p/a"}, {Id: "p/b"}},
 	}
 	host := &modelmenu.Host{SaveSelection: sessionctl.New(a).SaveSelection}
 	modelmenu.ChooseModel(a, host, 1)

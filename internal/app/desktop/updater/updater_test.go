@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 )
 
 type fakeRelease struct {
@@ -59,8 +60,8 @@ func TestPauseAndResumePendingUpdatePreservesProgressWithoutError(t *testing.T) 
 		startedCh: make(chan struct{}, 1),
 		finishCh:  make(chan struct{}, 1),
 	}
-	app.HostRuntime.Upd = state.UpdateState{
-		Status:  state.UpdateAvailable,
+	app.HostRuntime.Upd = stateupd.UpdateState{
+		Status:  stateupd.UpdateAvailable,
 		Version: rel.version,
 		Notes:   rel.notes,
 		Release: rel,
@@ -87,7 +88,7 @@ func TestPauseAndResumePendingUpdatePreservesProgressWithoutError(t *testing.T) 
 		hasInd := HasUpdateIndicator(app)
 		cancelCleared := app.HostRuntime.Upd.Cancel == nil
 		mu.Unlock()
-		if st == state.UpdatePaused && cancelCleared {
+		if st == stateupd.UpdatePaused && cancelCleared {
 			if errTxt != "" || dl != 50 || tot != 100 || !hasInd {
 				t.Fatalf("暂停态不符合预期：status=%v err=%q progress=%d/%d indicator=%v", st, errTxt, dl, tot, hasInd)
 			}
@@ -117,7 +118,7 @@ func TestPauseAndResumePendingUpdatePreservesProgressWithoutError(t *testing.T) 
 		mu.Lock()
 		st, dl, tot := app.HostRuntime.Upd.Status, app.HostRuntime.Upd.Downloaded, app.HostRuntime.Upd.Total
 		mu.Unlock()
-		if st == state.UpdateReady && dl == 100 && tot == 100 {
+		if st == stateupd.UpdateReady && dl == 100 && tot == 100 {
 			break
 		}
 		select {
@@ -200,7 +201,7 @@ func TestPauseThenImmediateResumeDoesNotClobberActiveDownload(t *testing.T) {
 			return nil
 		},
 	}
-	app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "2.0.0", Release: rel}
+	app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "2.0.0", Release: rel}
 
 	InstallPendingUpdate(app)
 	select {
@@ -241,7 +242,7 @@ func TestPauseThenImmediateResumeDoesNotClobberActiveDownload(t *testing.T) {
 	mu.Lock()
 	st, hasCancel := app.HostRuntime.Upd.Status, app.HostRuntime.Upd.Cancel != nil
 	mu.Unlock()
-	if st != state.UpdateDownloading || !hasCancel {
+	if st != stateupd.UpdateDownloading || !hasCancel {
 		t.Fatalf("旧下载协程退出不得破坏活跃 G2：status=%v hasCancel=%v", st, hasCancel)
 	}
 
@@ -252,7 +253,7 @@ func TestPauseThenImmediateResumeDoesNotClobberActiveDownload(t *testing.T) {
 		mu.Lock()
 		cur := app.HostRuntime.Upd.Status
 		mu.Unlock()
-		if cur == state.UpdateReady {
+		if cur == stateupd.UpdateReady {
 			break
 		}
 		select {

@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
 	"plume/internal/core/session"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
@@ -29,15 +28,15 @@ type sidebarGroupsSnap struct {
 	sCnt  int
 	gCnt  int
 	pCnt  int
-	cache *state.SidebarGroupsCache
+	cache *sidebarsess.SidebarGroupsCache
 }
 
 type sessionTreeSnap struct {
-	nodes []state.SessionTreeNode
-	byID  map[string]state.SessionTreeNode
+	nodes []sidebarsess.SessionTreeNode
+	byID  map[string]sidebarsess.SessionTreeNode
 }
 
-func (a *view) watchSidebarGroups() *state.SidebarGroupsCache {
+func (a *view) watchSidebarGroups() *sidebarsess.SidebarGroupsCache {
 	sb := a.app.SidebarSignals()
 	_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
 	_ = a.app.WatchStageNav()
@@ -45,7 +44,7 @@ func (a *view) watchSidebarGroups() *state.SidebarGroupsCache {
 	if sec := a.app.Composer.Panes.Secondary; sec != nil {
 		_ = sec.EnsureComposer().ComposerSignals().WatchDraftRev()
 	}
-	return sidebarsess.SidebarGroups(a.app, a.host.Sessions)
+	return sidebarsess.SidebarGroups(a.app, a.host.sessionsHost())
 }
 
 // newSidebarGroupsMemo 在侧栏根作用域收口分组树订阅与缓存签名快照，
@@ -63,7 +62,7 @@ func (a *view) newSidebarGroupsMemo() *ui.Memo[sidebarGroupsSnap] {
 	})
 }
 
-func sessionTreeIDs(nodes []state.SessionTreeNode) []string {
+func sessionTreeIDs(nodes []sidebarsess.SessionTreeNode) []string {
 	if len(nodes) == 0 {
 		return nil
 	}
@@ -78,7 +77,7 @@ func sessionTreeIDs(nodes []state.SessionTreeNode) []string {
 // 重命名、增删或重排单条会话时，其余保留行的节点实例与内部信号状态保持不变。
 func (a *view) buildLiveSessionTree(
 	keyPrefix, sourceKind, containerID string,
-	nodesFn func() []state.SessionTreeNode,
+	nodesFn func() []sidebarsess.SessionTreeNode,
 	draggable bool,
 	now time.Time,
 ) {
@@ -88,9 +87,9 @@ func (a *view) buildLiveSessionTree(
 	// 防止每行 childIDsMemo 与尾标回调各自触发 O(N) 线性扫描或重复求值。
 	treeSnapMemo := ui.NewMemoFunc(func() sessionTreeSnap {
 		nodes := nodesFn()
-		var byID map[string]state.SessionTreeNode
+		var byID map[string]sidebarsess.SessionTreeNode
 		if len(nodes) > 0 {
-			byID = make(map[string]state.SessionTreeNode, len(nodes))
+			byID = make(map[string]sidebarsess.SessionTreeNode, len(nodes))
 			for _, n := range nodes {
 				byID[n.Summary.ID] = n
 			}
@@ -125,11 +124,11 @@ func (a *view) buildLiveSessionTree(
 				ui.Show(dropAt(true), func() { sessionDropLine(keyPrefix+"drop-before-"+sid, r) })
 			}
 
-			initNode := ui.Untrack(func() state.SessionTreeNode {
+			initNode := ui.Untrack(func() sidebarsess.SessionTreeNode {
 				if n, ok := treeSnapMemo.Get().byID[sid]; ok {
 					return n
 				}
-				return state.SessionTreeNode{Summary: session.Summary{ID: sid}}
+				return sidebarsess.SessionTreeNode{Summary: session.Summary{ID: sid}}
 			})
 			childrenFn := func() []session.Summary {
 				n, ok := treeSnapMemo.Get().byID[sid]

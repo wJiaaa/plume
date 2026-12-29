@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/appearance"
 	pluginruntime "plume/internal/plugin/runtime"
 )
@@ -184,7 +185,7 @@ func TestResolvedDarkTargetFixedAndSystemTheme(t *testing.T) {
 	if ResolvedDarkTarget(nil) {
 		t.Fatal("nil App 应返回 false")
 	}
-	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{Theme: string(mygo.ThemeDark)})}
+	a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{Theme: string(mygo.ThemeDark)})}
 	if !ResolvedDarkTarget(a) {
 		t.Fatal("ThemeDark 应直接返回 true")
 	}
@@ -296,7 +297,7 @@ func TestSetWindowVibrancyAndFontSmoothingPreference(t *testing.T) {
 	SetWindowVibrancy(nil, true)
 	SetFontSmoothingPreference(nil, false, "restart")
 
-	a := &state.App{DataDir: t.TempDir(), Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{DataDir: t.TempDir(), Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	var vibrancyCalls []bool
 	var fontCalls []bool
 	a.Host.SetVibrancy = func(on bool) { vibrancyCalls = append(vibrancyCalls, on) }

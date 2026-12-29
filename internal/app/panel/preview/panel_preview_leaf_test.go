@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
@@ -50,23 +51,23 @@ func TestPreviewLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	leaf := NewLeaf(a, h)
 
 	// 1. 缺文件、空路径、非法 ref 与不支持版本均报错且绝不创建坏标签。
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 0, Kind: string(state.PanelPreview)}, 1, nil); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 0, Kind: string(statewf.PanelPreview)}, 1, nil); err == nil {
 		t.Fatal("tabID=0 应返回错误")
 	}
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelGit)}, 1, nil); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelGit)}, 1, nil); err == nil {
 		t.Fatal("不支持的 kind 应返回错误")
 	}
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelPreview)}, 2, nil); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelPreview)}, 2, nil); err == nil {
 		t.Fatal("不支持的版本号 2 应返回错误")
 	}
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelPreview)}, -1, nil); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelPreview)}, -1, nil); err == nil {
 		t.Fatal("负数版本号 -1 应返回错误")
 	}
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelPreview)}, 1, json.RawMessage(`{}`)); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelPreview)}, 1, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("缺少 filePath 应返回错误")
 	}
 	missingBlob, _ := json.Marshal(previewRestoreBlobV1{FilePath: filepath.Join(ws, "missing.go")})
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelPreview)}, 1, missingBlob); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelPreview)}, 1, missingBlob); err == nil {
 		t.Fatal("磁盘文件不存在应返回错误")
 	}
 	if len(h.tabs) != 0 {
@@ -76,7 +77,7 @@ func TestPreviewLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	// 2. 缺省 wrap 为 true，显式 wrap:false 与 showSource/scrollY 必须完整保留并完成加载。
 	refDefault := statewf.PanelTabRef{
 		ID:    10,
-		Kind:  string(state.PanelPreview),
+		Kind:  string(statewf.PanelPreview),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s1"},
 	}
 	blobDefault, _ := json.Marshal(previewRestoreBlobV1{FilePath: codePath})
@@ -95,7 +96,7 @@ func TestPreviewLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	wrapFalse := false
 	refExplicit := statewf.PanelTabRef{
 		ID:    11,
-		Kind:  string(state.PanelPreview),
+		Kind:  string(statewf.PanelPreview),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s1"},
 	}
 	blobExplicit, _ := json.Marshal(previewRestoreBlobV1{
@@ -229,7 +230,7 @@ func TestPreviewLeafReviewLifecycleAndDeliverySync(t *testing.T) {
 
 	ref := statewf.PanelTabRef{
 		ID:    30,
-		Kind:  string(state.PanelReview),
+		Kind:  string(statewf.PanelReview),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-rev"},
 	}
 	blob, _ := json.Marshal(reviewRestoreBlobV1{
@@ -318,9 +319,9 @@ func TestPreviewLeafReviewLifecycleAndDeliverySync(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"s-async": {
 				Id: "s-async",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: 1, Seq: 0, Mine: true, Text: "edit a.go", Done: true},
-					{Id: 2, Seq: 1, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "tc-1", Name: "write", Done: true, Changes: fcRef}}},
+					{Id: 2, Seq: 1, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "tc-1", Name: "write", Done: true, Changes: fcRef}}},
 				},
 			},
 		},
@@ -333,7 +334,7 @@ func TestPreviewLeafReviewLifecycleAndDeliverySync(t *testing.T) {
 	leafAsync := NewLeaf(aAsync, hAsync)
 	refAsync := statewf.PanelTabRef{
 		ID:    31,
-		Kind:  string(state.PanelReview),
+		Kind:  string(statewf.PanelReview),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-async"},
 	}
 	blobAsync, _ := json.Marshal(reviewRestoreBlobV1{Dir: ws, Title: "异步恢复", TurnKey: "s-async:delivery-t1-999"})
@@ -389,7 +390,7 @@ func TestPreviewFileTreePopoverSearchHeaderAndEscape(t *testing.T) {
 	}
 	ref := statewf.PanelTabRef{
 		ID:    40,
-		Kind:  string(state.PanelPreview),
+		Kind:  string(statewf.PanelPreview),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s1"},
 	}
 	st := &TabState{
@@ -459,8 +460,8 @@ func TestPreviewHostExportedHelpers(t *testing.T) {
 	h.setReviewState(4, &ReviewTabState{Title: "审核 1"})
 
 	m := locales.In("zh-Hans")
-	ref1 := statewf.PanelTabRef{ID: 1, Kind: string(state.PanelPreview)}
-	ref4 := statewf.PanelTabRef{ID: 4, Kind: string(state.PanelReview)}
+	ref1 := statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelPreview)}
+	ref4 := statewf.PanelTabRef{ID: 4, Kind: string(statewf.PanelReview)}
 	if got := TabLabel(h, ref1, m); got != "a.go" {
 		t.Fatalf("TabLabel preview = %q, want a.go", got)
 	}
@@ -554,7 +555,7 @@ func TestPreviewMarkdownScrollRestoreAndKeepContentReload(t *testing.T) {
 
 	ref := statewf.PanelTabRef{
 		ID:    55,
-		Kind:  string(state.PanelPreview),
+		Kind:  string(statewf.PanelPreview),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-md"},
 	}
 	const restoredY float32 = 120
@@ -647,7 +648,7 @@ func TestPreviewMarkdownUnmountedSnapshotPreservesScrollTargetAndLiveReload(t *t
 
 	ref := statewf.PanelTabRef{
 		ID:    56,
-		Kind:  string(state.PanelPreview),
+		Kind:  string(statewf.PanelPreview),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-md-unmounted"},
 	}
 	const restoredY float32 = 120

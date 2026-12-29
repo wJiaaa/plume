@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -69,11 +70,11 @@ func TestMarkdownInlineVideoActivateHandoffAndCleanup(t *testing.T) {
 	var handedAuto bool
 
 	h := &Host{
-		VideoThumbState: func(absPath string, _ int) (state.VideoThumbMeta, bool) {
+		VideoThumbState: func(absPath string, _ int) (pane.VideoThumbMeta, bool) {
 			if filepath.Base(absPath) == "broken.mkv" {
-				return state.VideoThumbMeta{Failed: true}, false
+				return pane.VideoThumbMeta{Failed: true}, false
 			}
-			return state.VideoThumbMeta{
+			return pane.VideoThumbMeta{
 				Bitmap:   posterBmp,
 				Width:    1280,
 				Height:   720,

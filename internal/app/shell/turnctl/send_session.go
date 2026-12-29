@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -99,7 +100,7 @@ func (t *Controller) SendToSession(sessionID, text string, deliver commands.Deli
 // 非外部引擎分支通过 Runtime.CallUI 切回主线程构造模型与计费快照，外部引擎直接走 Runner。
 func (t *Controller) RunOneshotText(
 	ctx context.Context,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	sessionID, cwd, systemPrompt, userPrompt string,
 ) (string, pluginapi.EngineTurnUsage, error) {
 	if t == nil || t.App == nil {

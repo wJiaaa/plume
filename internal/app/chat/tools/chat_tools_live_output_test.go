@@ -11,17 +11,19 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestRunningBashLiveOutputCappedHeight(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("off")
-	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
+	a.Composer.Panes.Primary = pane.NewChatPane("primary", pane.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-live-out"
 
 	bashIn, _ := json.Marshal(map[string]any{"command": "pnpm test 2>&1 | tail -20", "description": "跑仓库测试"})
-	tc := &state.ToolCallEntry{Id: "tc-live", Name: "bash", Input: bashIn, StartedAt: time.Now()}
+	tc := &statetranscript.ToolCallEntry{Id: "tc-live", Name: "bash", Input: bashIn, StartedAt: time.Now()}
 	// 300 行输出远超限高：验证输出区被 MaxHeight 约束，不随内容无限撑高卡片。
 	var buf strings.Builder
 	buf.WriteString("HEAD-first-line\n")
@@ -31,7 +33,7 @@ func TestRunningBashLiveOutputCappedHeight(t *testing.T) {
 	buf.WriteString("TAIL-last-line\n")
 	tc.LiveOutput = buf.String()
 	tc.Expanded = true
-	members := []state.ToolGroupMember{{Call: tc}}
+	members := []statetranscript.ToolGroupMember{{Call: tc}}
 	sv := &state.SessionView{Id: "s-live-out"}
 
 	v := newView(a, nil)

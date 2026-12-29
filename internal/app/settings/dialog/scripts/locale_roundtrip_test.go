@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	statediag "plume/internal/app/state/diagnostics"
+	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -19,7 +19,7 @@ func TestScriptsLocaleRoundTrip(t *testing.T) {
 	zh := locales.In("zh-Hans")
 	en := locales.In("en")
 
-	st := &statediag.ScriptsSettingsState{}
+	st := &ScriptsSettingsState{}
 	bar := &statediag.SetupStatusBar{
 		Active:     true,
 		SessionID:  "s-locale",

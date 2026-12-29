@@ -14,6 +14,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
@@ -56,7 +57,7 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool, 
 	return h
 }
 
-func transcriptMessageSig(h uint64, m *state.ChatMessage) uint64 {
+func transcriptMessageSig(h uint64, m *statetranscript.ChatMessage) uint64 {
 	if m == nil {
 		return kit.FnvMixUint64(h, 0)
 	}
@@ -178,28 +179,31 @@ func transcriptAppBuildFlags(a *state.App, v *state.SessionView, isChild bool) t
 }
 
 // SessionTranscriptItemsCachedForApp 结合会话后台阻塞任务状态、子窗格标记与插件启用态返回按签名缓存的对话流条目列表。
-func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, running, showThinking, isChild bool) []state.TranscriptItem {
+func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, running, showThinking, isChild bool) []statetranscript.TranscriptItem {
 	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, transcriptAppBuildFlags(a, v, isChild))
 }
 
-func stripTranscriptItems(items []state.TranscriptItem, running bool) ([]state.TranscriptItem, map[string]state.TranscriptToolGroupMeta, state.TranscriptTailMeta) {
+func stripTranscriptItems(
+	items []statetranscript.TranscriptItem,
+	running bool,
+) ([]statetranscript.TranscriptItem, map[string]statetranscript.TranscriptToolGroupMeta, statetranscript.TranscriptTailMeta) {
 	groupCount := 0
 	for i := range items {
-		if items[i].Kind == state.ItemToolGroup {
+		if items[i].Kind == statetranscript.ItemToolGroup {
 			groupCount++
 		}
 	}
-	groups := make(map[string]state.TranscriptToolGroupMeta, groupCount)
-	stripped := make([]state.TranscriptItem, len(items))
-	tail := state.TranscriptTailMeta{Running: running}
+	groups := make(map[string]statetranscript.TranscriptToolGroupMeta, groupCount)
+	stripped := make([]statetranscript.TranscriptItem, len(items))
+	tail := statetranscript.TranscriptTailMeta{Running: running}
 	for i, it := range items {
 		row := it
-		if it.Kind == state.ItemToolGroup {
-			groups[it.GroupKey] = state.TranscriptToolGroupMeta{Members: it.GroupMembers, TailLive: it.SessionActive}
+		if it.Kind == statetranscript.ItemToolGroup {
+			groups[it.GroupKey] = statetranscript.TranscriptToolGroupMeta{Members: it.GroupMembers, TailLive: it.SessionActive}
 			row.GroupMembers = nil
 		}
-		if it.Kind == state.ItemTail || it.HasTail {
-			tail = state.TranscriptTailMeta{TurnMsgs: it.TurnMessages, LastReply: it.LastReplyMsg, Running: it.SessionActive}
+		if it.Kind == statetranscript.ItemTail || it.HasTail {
+			tail = statetranscript.TranscriptTailMeta{TurnMsgs: it.TurnMessages, LastReply: it.LastReplyMsg, Running: it.SessionActive}
 			row.TurnMessages = nil
 			row.LastReplyMsg = nil
 		}
@@ -219,9 +223,9 @@ func stripTranscriptItems(items []state.TranscriptItem, running bool) ([]state.T
 func sessionTranscriptItemsWindowedForApp(
 	a *state.App,
 	v *state.SessionView,
-	vp *state.TranscriptViewport,
+	vp *statetranscript.TranscriptViewport,
 	running, showThinking, isChild bool,
-) (items []state.TranscriptItem, startRound, endRound, totalRounds int, roundWeights []int) {
+) (items []statetranscript.TranscriptItem, startRound, endRound, totalRounds int, roundWeights []int) {
 	if v == nil {
 		return nil, 0, 0, 0, nil
 	}
@@ -256,7 +260,7 @@ func sessionTranscriptItemsWindowedForApp(
 	return items[:len(items):len(items)], startRound, endRound, totalRounds, roundWeights
 }
 
-func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThinking bool, f transcriptAppFlags) []state.TranscriptItem {
+func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThinking bool, f transcriptAppFlags) []statetranscript.TranscriptItem {
 	sig := transcriptItemsSignature(v, running, showThinking, f)
 	if v.TranscriptCacheValid && v.TranscriptCacheSig == sig && v.TranscriptCacheCount == len(v.Messages) {
 		return v.TranscriptCacheItems[:len(v.TranscriptCacheItems):len(v.TranscriptCacheItems)]
@@ -277,7 +281,7 @@ type replyItemOpts struct {
 }
 
 // appendReplyTranscriptItems 把单条助手正文消息追加为 1 行（短/流式回复）或多个块级虚拟化行（长已完成回复）。
-func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessage, opts replyItemOpts) []state.TranscriptItem {
+func appendReplyTranscriptItems(items []statetranscript.TranscriptItem, m *statetranscript.ChatMessage, opts replyItemOpts) []statetranscript.TranscriptItem {
 	src := m.Text
 	if opts.StripFollowup && len(m.ToolCalls) == 0 {
 		src = workflow.ResolveReplyTail(src).DisplayText
@@ -291,15 +295,15 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 			if idx == 0 {
 				rowGap = opts.TopGap
 			}
-			items = append(items, state.TranscriptItem{
-				Kind: state.ItemReply, Key: fmt.Sprintf("reply-%d-c%d", m.Id, idx), TopGap: rowGap,
+			items = append(items, statetranscript.TranscriptItem{
+				Kind: statetranscript.ItemReply, Key: fmt.Sprintf("reply-%d-c%d", m.Id, idx), TopGap: rowGap,
 				Turn: opts.Turn, Msg: m, ReplyDoc: doc, ReplyChunkIdx: idx, IsTurnTail: isLast && opts.IsTurnTail,
 			})
 		}
 		return items
 	}
-	return append(items, state.TranscriptItem{
-		Kind: state.ItemReply, Key: fmt.Sprintf("reply-%d", m.Id), TopGap: opts.TopGap,
+	return append(items, statetranscript.TranscriptItem{
+		Kind: statetranscript.ItemReply, Key: fmt.Sprintf("reply-%d", m.Id), TopGap: opts.TopGap,
 		Turn: opts.Turn, Msg: m, ReplyChunkIdx: -1, IsTurnTail: opts.IsTurnTail,
 	})
 }
@@ -308,7 +312,7 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 func (a *view) buildReplyChunkSegmentFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	m *state.ChatMessage,
+	m *statetranscript.ChatMessage,
 	doc *markdown.PreparedDocument,
 	chunkIdx int,
 ) {
@@ -324,7 +328,7 @@ func (a *view) buildReplyChunkSegmentFor(
 }
 
 // planRoundFooter 判断单回合统一操作页脚（ItemFooter）的归属回复消息（Align Run.closes）。
-func planRoundFooter(roundAssts []*state.ChatMessage, running, isLastRound bool) *state.ChatMessage {
+func planRoundFooter(roundAssts []*statetranscript.ChatMessage, running, isLastRound bool) *statetranscript.ChatMessage {
 	if running && isLastRound {
 		return nil
 	}
@@ -339,10 +343,10 @@ func planRoundFooter(roundAssts []*state.ChatMessage, running, isLastRound bool)
 	return nil
 }
 
-func replySettled(m *state.ChatMessage) bool {
+func replySettled(m *statetranscript.ChatMessage) bool {
 	return m.Done && (len(m.ToolCalls) == 0 || m.Stopped || m.Failed != "")
 }
-func hasVisibleRetryRows(m *state.ChatMessage) bool {
+func hasVisibleRetryRows(m *statetranscript.ChatMessage) bool {
 	if m == nil || (m.Retry == nil && len(m.Retries) == 0) {
 		return false
 	}
@@ -357,7 +361,7 @@ func hasVisibleRetryRows(m *state.ChatMessage) bool {
 	return false
 }
 
-func hasTurnFileChanges(turnMsgs []*state.ChatMessage) bool {
+func hasTurnFileChanges(turnMsgs []*statetranscript.ChatMessage) bool {
 	for _, m := range turnMsgs {
 		if m.FileChanges != nil && len(m.FileChanges.IDs) > 0 {
 			return true
@@ -371,7 +375,7 @@ func hasTurnFileChanges(turnMsgs []*state.ChatMessage) bool {
 	return false
 }
 
-func (a *view) canUseNativeUIFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
+func (a *view) canUseNativeUIFor(view *state.SessionView, cp *pane.ChatPane, m *statetranscript.ChatMessage) bool {
 	if m == nil || m.Mine || !a.app.NativeUIEnabled() || (cp != nil && cp.IsChild()) {
 		return false
 	}
@@ -383,12 +387,12 @@ func (a *view) canUseNativeUIFor(view *state.SessionView, cp *pane.ChatPane, m *
 	return true
 }
 
-func (a *view) shouldHideFollowupFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
+func (a *view) shouldHideFollowupFor(view *state.SessionView, cp *pane.ChatPane, m *statetranscript.ChatMessage) bool {
 	return a.canUseNativeUIFor(view, cp, m) && len(m.ToolCalls) == 0
 }
 
 // formatMessageForCopy 生成消息复制文本：用户气泡返回干净 SpokenText；顶层助手回复在插件启用时转换 ```ui 块并剥离无工具回复的 :followup[…]。
-func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) string {
+func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, m *statetranscript.ChatMessage) string {
 	if m == nil {
 		return ""
 	}
@@ -407,7 +411,7 @@ func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, 
 }
 
 // roundSettledForDelivery 判断回合末尾是否已真正结算，含紧跟已结算回答之后的静默 todo_write 补勾步。
-func roundSettledForDelivery(roundMsgs []*state.ChatMessage) (*state.ChatMessage, bool) {
+func roundSettledForDelivery(roundMsgs []*statetranscript.ChatMessage) (*statetranscript.ChatMessage, bool) {
 	if len(roundMsgs) == 0 {
 		return nil, false
 	}
@@ -426,7 +430,7 @@ func roundSettledForDelivery(roundMsgs []*state.ChatMessage) (*state.ChatMessage
 	return nil, false
 }
 
-func isSilentCompletedTodoTick(m *state.ChatMessage) bool {
+func isSilentCompletedTodoTick(m *statetranscript.ChatMessage) bool {
 	if m == nil || m.Mine || !m.Done || m.Stopped || m.Failed != "" || strings.TrimSpace(m.Text) != "" || len(m.ToolCalls) == 0 {
 		return false
 	}
@@ -439,10 +443,10 @@ func isSilentCompletedTodoTick(m *state.ChatMessage) bool {
 }
 
 type (
-	liveToolGroup  = state.TranscriptToolGroupMeta
-	liveTailState  = state.TranscriptTailMeta
+	liveToolGroup  = statetranscript.TranscriptToolGroupMeta
+	liveTailState  = statetranscript.TranscriptTailMeta
 	transcriptSnap struct {
-		items, listItems                  []state.TranscriptItem
+		items, listItems                  []statetranscript.TranscriptItem
 		groups                            map[string]liveToolGroup
 		taskGroups                        map[string][]TaskCapsuleItem
 		tail                              liveTailState
@@ -450,7 +454,7 @@ type (
 		roundWeights                      []int
 		hasLater, holding                 bool
 		slack                             float32
-		anchoredItems                     []state.TranscriptItem
+		anchoredItems                     []statetranscript.TranscriptItem
 		turnAnchorIdx                     int
 		turnAnchorMsgID                   int
 		turnMinH                          float32
@@ -460,12 +464,12 @@ type (
 // filterChildSuppressedTranscriptItems 剔除被子会话 FilterReplyText 去重清空的已完成回复（含多块拆分的全部 ItemReply）
 // 及对应独立 ItemFooter，防止空行外层 TopGap/ChunkTopGap 在工具胶囊与回报卡片之间撑出空白；
 // 同时保全被剔除行上原本内嵌的 HasTail 尾槽，且绝不原地修改缓存切片。
-func filterChildSuppressedTranscriptItems(view *state.SessionView, cp *pane.ChatPane, items []state.TranscriptItem) []state.TranscriptItem {
+func filterChildSuppressedTranscriptItems(view *state.SessionView, cp *pane.ChatPane, items []statetranscript.TranscriptItem) []statetranscript.TranscriptItem {
 	if cp == nil || cp.Child.FilterReplyText == nil || len(items) == 0 {
 		return items
 	}
 	suppressedByID := make(map[int]bool, 2)
-	isSuppressed := func(m *state.ChatMessage) bool {
+	isSuppressed := func(m *statetranscript.ChatMessage) bool {
 		if m == nil || !m.Done || m.Peer != nil || m.Delivery != nil {
 			return false
 		}
@@ -479,7 +483,7 @@ func filterChildSuppressedTranscriptItems(view *state.SessionView, cp *pane.Chat
 	dropAny := false
 	for i := range items {
 		it := items[i]
-		if (it.Kind == state.ItemReply || it.Kind == state.ItemFooter) && isSuppressed(it.Msg) {
+		if (it.Kind == statetranscript.ItemReply || it.Kind == statetranscript.ItemFooter) && isSuppressed(it.Msg) {
 			dropAny = true
 			break
 		}
@@ -487,11 +491,11 @@ func filterChildSuppressedTranscriptItems(view *state.SessionView, cp *pane.Chat
 	if !dropAny {
 		return items
 	}
-	out := make([]state.TranscriptItem, 0, len(items))
-	var detachedTail *state.TranscriptItem
+	out := make([]statetranscript.TranscriptItem, 0, len(items))
+	var detachedTail *statetranscript.TranscriptItem
 	for i := range items {
 		it := items[i]
-		if (it.Kind == state.ItemReply || it.Kind == state.ItemFooter) && isSuppressed(it.Msg) {
+		if (it.Kind == statetranscript.ItemReply || it.Kind == statetranscript.ItemFooter) && isSuppressed(it.Msg) {
 			if it.HasTail {
 				if tail, ok := detachEmbeddedTail(&it); ok {
 					detachedTail = &tail
@@ -513,7 +517,7 @@ func filterChildSuppressedTranscriptItems(view *state.SessionView, cp *pane.Chat
 func (a *view) computeTranscriptSnap(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	vp *state.TranscriptViewport,
+	vp *statetranscript.TranscriptViewport,
 	scrollSt *ui.ScrollState,
 	sid, sessionKey string,
 	isChild bool,
@@ -524,11 +528,11 @@ func (a *view) computeTranscriptSnap(
 }
 
 func resolveSnapStrippedAndGroups(
-	vp *state.TranscriptViewport,
-	items []state.TranscriptItem,
+	vp *statetranscript.TranscriptViewport,
+	items []statetranscript.TranscriptItem,
 	baseLen int,
 	baseUnmodified, running bool,
-) ([]state.TranscriptItem, map[string]liveToolGroup, liveTailState) {
+) ([]statetranscript.TranscriptItem, map[string]liveToolGroup, liveTailState) {
 	if !baseUnmodified || vp == nil || len(vp.WindowCacheStripped) != baseLen {
 		return stripTranscriptItems(items, running)
 	}
@@ -538,7 +542,7 @@ func resolveSnapStrippedAndGroups(
 	if len(items) == baseLen {
 		return baseStripped, vp.WindowCacheGroups, tail
 	}
-	stripped := make([]state.TranscriptItem, len(items))
+	stripped := make([]statetranscript.TranscriptItem, len(items))
 	copy(stripped, baseStripped)
 	stripped[len(items)-1] = items[len(items)-1]
 	return stripped, vp.WindowCacheGroups, tail
@@ -547,7 +551,7 @@ func resolveSnapStrippedAndGroups(
 func (a *view) computeTranscriptSnapWithCache(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	vp *state.TranscriptViewport,
+	vp *statetranscript.TranscriptViewport,
 	scrollSt *ui.ScrollState,
 	sid, sessionKey string,
 	isChild bool,
@@ -568,7 +572,7 @@ func (a *view) computeTranscriptSnapWithCache(
 	var taskGroups map[string][]TaskCapsuleItem
 	hasConvCards := !isChild && a.host.HasConversationCards != nil && a.host.HasConversationCards(sid)
 	if !hasLater && (hasConvCards || (isChild && cp.Child.RenderTurnFooter != nil)) {
-		items = spliceTranscriptBeforeTail(items, state.TranscriptItem{Kind: state.ItemConversationCard, Key: "plugin-conv-cards-" + sessionKey, RoundIdx: -1})
+		items = spliceTranscriptBeforeTail(items, statetranscript.TranscriptItem{Kind: statetranscript.ItemConversationCard, Key: "plugin-conv-cards-" + sessionKey, RoundIdx: -1})
 		baseUnmodified = false
 	}
 	if !isChild && a.host.TaskProjection != nil {
@@ -582,11 +586,11 @@ func (a *view) computeTranscriptSnapWithCache(
 	keepTodo := !hasLater && !isChild && (cards.ShouldEmbedPlanInTranscript(a.app, view, sid) ||
 		a.app.AgentRuntime.Workflow.IsTranscriptPlanAlive(sessionKey))
 	if keepTodo {
-		items = cards.SpliceUnifiedPlanInContext(items, state.TranscriptItem{Kind: state.ItemTodoCard, Key: "unified-plan-" + sessionKey, RoundIdx: -1})
+		items = cards.SpliceUnifiedPlanInContext(items, statetranscript.TranscriptItem{Kind: statetranscript.ItemTodoCard, Key: "unified-plan-" + sessionKey, RoundIdx: -1})
 		baseUnmodified = false
 	}
 	if !hasLater && cp != nil && cp.WatchInlineRequestHost() && chattools.HasInlineRequestOrExitingFor(a.app, cp) {
-		items = append(items, state.TranscriptItem{Kind: state.ItemInlineRequest, Key: "inline-request-" + sessionKey, TopGap: 8, RoundIdx: -1})
+		items = append(items, statetranscript.TranscriptItem{Kind: statetranscript.ItemInlineRequest, Key: "inline-request-" + sessionKey, TopGap: 8, RoundIdx: -1})
 		baseUnmodified = false
 	}
 	holding := now.Before(vp.HoldUntil)
@@ -602,21 +606,21 @@ func (a *view) computeTranscriptSnapWithCache(
 	}
 	slackIdx := len(items)
 	if vp.Slack > 0.5 {
-		items = append(items, state.TranscriptItem{Kind: state.ItemSlack, Key: "transcript-slack", RoundIdx: -1})
+		items = append(items, statetranscript.TranscriptItem{Kind: statetranscript.ItemSlack, Key: "transcript-slack", RoundIdx: -1})
 	}
 	// 剥离全部非身份易变元数据改由 snapMemo 响应式读取，保证 ui.List/ui.For 在流式与跨步全周期 0 销毁 0 重建；
 	// 常规未拼接帧直接复用 WindowCache 中的基础剥离切片与工具组映射，消除 Meta 刷新时的整表拷贝。
 	stripped, groups, tail := resolveSnapStrippedAndGroups(vp, items, baseLen, baseUnmodified, view.Cancel != nil)
 	listItems := stripped
-	var anchoredItems []state.TranscriptItem
+	var anchoredItems []statetranscript.TranscriptItem
 	turnAnchorMsgID := 0
 	if turnRes.anchorIdx > 0 && turnRes.anchorIdx < slackIdx {
 		turnAnchorMsgID = vp.TurnAnchor.MsgID
 		anchoredItems = stripped[turnRes.anchorIdx:slackIdx:slackIdx]
-		listItems = make([]state.TranscriptItem, 0, turnRes.anchorIdx+1+(len(stripped)-slackIdx))
+		listItems = make([]statetranscript.TranscriptItem, 0, turnRes.anchorIdx+1+(len(stripped)-slackIdx))
 		listItems = append(listItems, stripped[:turnRes.anchorIdx]...)
-		listItems = append(listItems, state.TranscriptItem{
-			Kind:     state.ItemAnchoredTurn,
+		listItems = append(listItems, statetranscript.TranscriptItem{
+			Kind:     statetranscript.ItemAnchoredTurn,
 			Key:      fmt.Sprintf("turn-anchor-%d", turnAnchorMsgID),
 			RoundIdx: items[turnRes.anchorIdx].RoundIdx,
 		})

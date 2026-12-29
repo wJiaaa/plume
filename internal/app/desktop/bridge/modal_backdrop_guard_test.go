@@ -9,17 +9,21 @@ import (
 	deskbridge "plume/internal/app/desktop/bridge"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	statenav "plume/internal/app/state/interaction/navigation"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/prefs"
 )
 
 func TestClosedSettingsDoesNotLockMainModalBackdrop(t *testing.T) {
 	a := &state.App{}
+	childOverlayOpen := false
 	h := &deskbridge.Host{
 		HasSettingsChildOverlay: func() bool {
-			return a.Settings.SettingsModels.FetchModal != nil
+			return childOverlayOpen
 		},
 	}
 	a.Settings.SetOpen(false)
-	a.Settings.SettingsModels.OpenFetchModal("custom", []string{"m1"})
+	childOverlayOpen = true
 	if deskbridge.HasModalBackdropOpen(a, h) {
 		t.Fatal("设置页已关闭时，遗留的模型设置子弹窗不应锁死主窗口 hasModalBackdropOpen")
 	}
@@ -28,7 +32,7 @@ func TestClosedSettingsDoesNotLockMainModalBackdrop(t *testing.T) {
 		t.Fatal("设置页打开且有子模态时 hasModalBackdropOpen 应为 true")
 	}
 	a.Settings.SetOpen(false)
-	a.MainWindow().Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{TabID: 7})
+	a.MainWindow().Confirms.SetTerminalClose(&stateoverlay.TerminalCloseConfirmState{TabID: 7})
 	if !deskbridge.HasModalBackdropOpen(a, h) {
 		t.Fatal("运行中终端关闭确认框打开时 hasModalBackdropOpen 应为 true")
 	}
@@ -215,7 +219,7 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 	}
 
 	// 验证 WatchMainModalState 直接订阅全部模态信号并保持响应式洁净。
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	var last deskbridge.MainModalState
 	var c *ui.Context
 	tt := ui.NewTester(func() {
@@ -265,8 +269,8 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 }
 
 func TestWatchMainModalStateTracksSettingsOverlaysAndModalSplit(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
-	a.Settings.SetSection(state.SecWorktree)
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
+	a.Settings.SetSection(statenav.SecWorktree)
 	a.Settings.SetOpen(true)
 
 	childSig := ui.NewSignal(false)
@@ -338,7 +342,7 @@ func TestWatchMainModalStateTracksSettingsOverlaysAndModalSplit(t *testing.T) {
 }
 
 func TestWatchMainModalStateLightboxToAnnotateHandoffAndEnvCardConfirm(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	annotateOpen := ui.NewSignal(false)
 	h := &deskbridge.Host{
 		HasAnnotateModalOpen: annotateOpen.Get,
@@ -360,7 +364,7 @@ func TestWatchMainModalStateLightboxToAnnotateHandoffAndEnvCardConfirm(t *testin
 	}
 
 	// 1. 打开灯箱 -> 切入标注弹窗 -> 关闭灯箱：交接期间 ExclusiveBlocking 必须持续保持 true。
-	a.MainWindow().Lightbox.SetActive(&state.ImageLightboxState{})
+	a.MainWindow().Lightbox.SetActive(&stateoverlay.ImageLightboxState{})
 	tt.Frame()
 	if !got.ExclusiveBlocking || !got.HasBackdrop() {
 		t.Fatalf("打开图片灯箱后 ExclusiveBlocking 应为 true：got=%+v", got)

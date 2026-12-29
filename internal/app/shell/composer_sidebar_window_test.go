@@ -27,6 +27,12 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	stateupd "plume/internal/app/state/interaction/update"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -37,16 +43,16 @@ import (
 
 func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 	// 1. 纯触发解析边界（含 email 不误触发）。
-	if got := chatcomposer.ParseComposerTrigger("hello@example.com", -1); got.Kind != state.TriggerNone {
+	if got := chatcomposer.ParseComposerTrigger("hello@example.com", -1); got.Kind != pane.TriggerNone {
 		t.Fatalf("邮箱不应触发 @ 补全：got=%+v", got)
 	}
-	if got := chatcomposer.ParseComposerTrigger("查看 @main", -1); got.Kind != state.TriggerAt || got.Query != "main" {
+	if got := chatcomposer.ParseComposerTrigger("查看 @main", -1); got.Kind != pane.TriggerAt || got.Query != "main" {
 		t.Fatalf("词首 @ 应触发文件补全：got=%+v", got)
 	}
-	if got := chatcomposer.ParseComposerTrigger("  /cl", -1); got.Kind != state.TriggerSlash || got.Query != "cl" {
+	if got := chatcomposer.ParseComposerTrigger("  /cl", -1); got.Kind != pane.TriggerSlash || got.Query != "cl" {
 		t.Fatalf("行首 / 应触发命令补全：got=%+v", got)
 	}
-	if got := chatcomposer.ParseComposerTrigger("用 $my", -1); got.Kind != state.TriggerDollar || got.Query != "my" {
+	if got := chatcomposer.ParseComposerTrigger("用 $my", -1); got.Kind != pane.TriggerDollar || got.Query != "my" {
 		t.Fatalf("词首 $ 应触发技能补全：got=%+v", got)
 	}
 
@@ -215,7 +221,7 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 	if len(tree) != 2 {
 		t.Fatalf("同组 3 条会话（1 条分叉）应聚为 2 个根节点，实际 %d", len(tree))
 	}
-	var parentNode state.SessionTreeNode
+	var parentNode sidebarsess.SessionTreeNode
 	for _, n := range tree {
 		if n.Summary.ID == s1.ID {
 			parentNode = n
@@ -305,7 +311,7 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, sampleFile)
 	h.settle()
-	if tabs := h.panelTabs(); !h.app.panelCtrl.IsPanelOpen() || len(tabs) != 1 || tabs[0].Kind != string(state.PanelPreview) {
+	if tabs := h.panelTabs(); !h.app.panelCtrl.IsPanelOpen() || len(tabs) != 1 || tabs[0].Kind != string(statewf.PanelPreview) {
 		t.Fatalf("会话 A 应打开文件预览标签：open=%v tabs=%d", h.app.panelCtrl.IsPanelOpen(), len(tabs))
 	}
 
@@ -318,15 +324,15 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 
 	h.app.sessions.OpenSession(sA.ID)
 	h.settle()
-	if tabs := h.panelTabs(); !h.app.panelCtrl.IsPanelOpen() || len(tabs) != 1 || tabs[0].Kind != string(state.PanelPreview) {
+	if tabs := h.panelTabs(); !h.app.panelCtrl.IsPanelOpen() || len(tabs) != 1 || tabs[0].Kind != string(statewf.PanelPreview) {
 		t.Fatalf("切回会话 A 应恢复文件预览面板：open=%v tabs=%d", h.app.panelCtrl.IsPanelOpen(), len(tabs))
 	}
 
 	// 2. 模拟重启：新建 app 实例载入 preferences.json，切到 sA 自动恢复文件预览标签页。
-	var reloadedPrefs state.Preferences
+	var reloadedPrefs prefs.Preferences
 	var reloadErr error
 	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
-		reloadedPrefs, reloadErr = state.LoadPreferences(h.app.DataDir)
+		reloadedPrefs, reloadErr = prefs.LoadPreferences(h.app.DataDir)
 		if reloadErr != nil {
 			return false
 		}
@@ -346,7 +352,7 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 	app2.ReplaceSessionList(h.app.Sessions)
 	app2.sessions.OpenSession(sA.ID)
 	snap2 := app2.panelCtrl.LayoutSnapshot(sA.ID)
-	if !app2.panelCtrl.IsPanelOpen() || len(snap2.Tabs) != 1 || snap2.Tabs[0].Kind != string(state.PanelPreview) {
+	if !app2.panelCtrl.IsPanelOpen() || len(snap2.Tabs) != 1 || snap2.Tabs[0].Kind != string(statewf.PanelPreview) {
 		t.Fatalf("重启后切回会话 A 应恢复文件预览面板：open=%v tabs=%d", app2.panelCtrl.IsPanelOpen(), len(snap2.Tabs))
 	}
 	h.applyUntil("重启后加载会话和预览", func() bool {
@@ -487,13 +493,13 @@ func (r fakeRelease) Install(_ context.Context, progress func(downloaded, total 
 
 type fakeAppUpdater struct {
 	enabled    bool
-	release    state.UpdateRelease
+	release    stateupd.UpdateRelease
 	err        error
 	relaunched bool
 }
 
 func (u *fakeAppUpdater) Enabled() bool { return u.enabled }
-func (u *fakeAppUpdater) Check(_ context.Context) (state.UpdateRelease, error) {
+func (u *fakeAppUpdater) Check(_ context.Context) (stateupd.UpdateRelease, error) {
 	return u.release, u.err
 }
 func (u *fakeAppUpdater) Relaunch() { u.relaunched = true }
@@ -511,7 +517,7 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 
 	// 1. 触发检查更新 -> 发现新版本 -> 活动栏出现更新提示圆点 -> 下载安装 -> 就绪重启。
 	deskupdater.OpenAboutAndCheckUpdates(&h.app.App)
-	h.applyUntil("检查更新完成", func() bool { return h.app.HostRuntime.Upd.Status == state.UpdateAvailable })
+	h.applyUntil("检查更新完成", func() bool { return h.app.HostRuntime.Upd.Status == stateupd.UpdateAvailable })
 	h.settle()
 	if !deskupdater.HasUpdateIndicator(&h.app.App) {
 		t.Fatal("发现新版本后活动栏应显示更新圆点")
@@ -522,7 +528,7 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 	if err := h.tester.Click("下载并安装"); err != nil {
 		t.Fatal(err)
 	}
-	h.applyUntil("下载安装完成", func() bool { return h.app.HostRuntime.Upd.Status == state.UpdateReady })
+	h.applyUntil("下载安装完成", func() bool { return h.app.HostRuntime.Upd.Status == stateupd.UpdateReady })
 	h.settle()
 	if err := h.tester.Click("重启后更新"); err != nil {
 		t.Fatal(err)
@@ -540,7 +546,7 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 	}
 
 	// 2. 常规设置页滚动到底部切换「开机时启动」，联动刷新托盘菜单。
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	h.tester.Scroll(ui.Point{X: 600, Y: 400}, 0, 1400)
@@ -584,7 +590,7 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	}
 
 	// 进入常规设置页：仅查询一次系统开机启动状态。
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	if readCalls != 1 {
@@ -616,11 +622,11 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	}
 
 	// 离开常规页后（如切到外观页或关闭设置），外部修改了系统登录项，再次进入常规页应重新同步一次。
-	h.app.OpenSettings(state.SecAppearance)
+	h.app.OpenSettings(statenav.SecAppearance)
 	h.notifyAll()
 	h.settle()
 	loginOn = false
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	if readCalls != 2 {
@@ -657,7 +663,7 @@ func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 	}
 
 	// 工具参数缓存与转录项缓存（含 append itemSlack 不写脏缓存）。
-	tc := &state.ToolCallEntry{
+	tc := &statetranscript.ToolCallEntry{
 		Id:    "tc-1",
 		Name:  "bash",
 		Input: json.RawMessage(`{"command":"git status"}`),
@@ -673,9 +679,9 @@ func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 
 	view := &state.SessionView{
 		Id: "v1",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Mine: true, Text: "hello", CreatedAt: time.Now()},
-			{Id: 2, Mine: false, Text: "world", Done: true, ToolCalls: []*state.ToolCallEntry{tc}, CreatedAt: time.Now()},
+			{Id: 2, Mine: false, Text: "world", Done: true, ToolCalls: []*statetranscript.ToolCallEntry{tc}, CreatedAt: time.Now()},
 		},
 	}
 	items1 := chattranscript.SessionTranscriptItemsCached(view, false, false)
@@ -683,11 +689,11 @@ func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 	if len(items1) == 0 || &items1[0] != &items2[0] {
 		t.Fatalf("转录项未命中缓存：len=%d", len(items1))
 	}
-	withSlack := append(items1, state.TranscriptItem{Kind: state.ItemSlack, Key: "slack"})
+	withSlack := append(items1, statetranscript.TranscriptItem{Kind: statetranscript.ItemSlack, Key: "slack"})
 	if len(withSlack) != len(items2)+1 || len(view.TranscriptCacheItems) != len(items2) {
 		t.Fatalf("向返回值 append 不应污染缓存切片")
 	}
-	view.Messages = append(view.Messages, &state.ChatMessage{Id: 3, Mine: true, Text: "next", CreatedAt: time.Now()})
+	view.Messages = append(view.Messages, &statetranscript.ChatMessage{Id: 3, Mine: true, Text: "next", CreatedAt: time.Now()})
 	items3 := chattranscript.SessionTranscriptItemsCached(view, false, false)
 	if len(items3) <= len(items2) {
 		t.Fatalf("追加消息后转录项缓存应失效重建：old=%d new=%d", len(items2), len(items3))
@@ -696,7 +702,7 @@ func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 
 func TestMediaBitmapAsyncLoadAndLRUEviction(t *testing.T) {
 	// 1. LRU 容量上限淘汰最旧项并保留热点项。
-	var cache state.MediaBitmapCache
+	var cache pane.MediaBitmapCache
 	b1 := &ui.Bitmap{}
 	b2 := &ui.Bitmap{}
 	b3 := &ui.Bitmap{}
@@ -789,7 +795,7 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 			UpdatedAt:    now - int64(i)*1000,
 		}))
 	}
-	h.app.OpenSettings(state.SecArchived)
+	h.app.OpenSettings(statenav.SecArchived)
 	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("未归属项目") {
@@ -804,14 +810,14 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	}
 	h.tester.Scroll(ui.Point{X: 600, Y: 420}, 0, 240)
 	h.settle()
-	h.app.Settings.SetArchivedQuery("归档会话 79")
+	h.app.settings.storage.State().SetArchivedQuery("归档会话 79")
 	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("归档会话 79") {
 		t.Fatalf("归档搜索过滤应命中第 79 条，画面上是 %q", h.tester.Texts())
 	}
 	h.app.CloseSettings()
-	h.app.Settings.SetArchivedQuery("")
+	h.app.settings.storage.State().SetArchivedQuery("")
 	h.notifyAll()
 
 	// 2. 项目文件树虚拟化：展开目录与滚动正常。
@@ -822,7 +828,7 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files)
 	h.applyUntil("等待文件树根目录加载", func() bool {
-		if _, ok := h.findPanelTab(state.PanelFiles); !ok {
+		if _, ok := h.findPanelTab(statewf.PanelFiles); !ok {
 			return false
 		}
 		h.tester.Frame()
@@ -879,7 +885,7 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	// 4. 独立会话窗口虚拟化：30 条消息可正常渲染。
 	view := &state.SessionView{Id: "pop-1"}
 	for i := 0; i < 30; i++ {
-		view.Messages = append(view.Messages, &state.ChatMessage{
+		view.Messages = append(view.Messages, &statetranscript.ChatMessage{
 			Id:        i + 1,
 			Mine:      i%2 == 0,
 			Text:      fmt.Sprintf("弹窗消息 %02d", i),

@@ -13,7 +13,7 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -111,7 +111,7 @@ func TestSidebarTwoLevelStickyProjectsSectionCollapseAndExpand(t *testing.T) {
 		t.Fatalf("双层吸顶态点击收起「项目」失败：%v", err)
 	}
 	h.settle()
-	if !sidebarsess.IsSectionCollapsed(&h.app.App, state.SectionKeyProjects) {
+	if !sidebarsess.IsSectionCollapsed(&h.app.App, statenav.SectionKeyProjects) {
 		t.Fatal("点击吸顶「项目」后分区应处于折叠态")
 	}
 	if _, ok := h.tester.Find("项目 AlphaProj"); ok {
@@ -166,7 +166,7 @@ func TestSidebarTwoLevelStickyMultiProjectsMixedCollapseAndPush(t *testing.T) {
 		seedNamedSession(t, h, fmt.Sprintf("自由聊天多项目垫底会话 %02d", i))
 	}
 	// 预先将 ProjB 置为折叠态，验证多项目混合折叠。
-	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+projB.ID)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, statenav.ProjectKeyPrefix+projB.ID)
 	refreshHarnessSessions(t, h)
 	outerTop := h.tester.Image().RGBAAt(40, 20)
 
@@ -188,7 +188,7 @@ func TestSidebarTwoLevelStickyMultiProjectsMixedCollapseAndPush(t *testing.T) {
 		t.Fatalf("点击吸顶 ProjA 折叠失败：%v", err)
 	}
 	h.settle()
-	if !sidebarsess.IsSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+projA.ID) {
+	if !sidebarsess.IsSectionCollapsed(&h.app.App, statenav.ProjectKeyPrefix+projA.ID) {
 		t.Fatal("ProjA 应已折叠")
 	}
 	secAfterFoldA, ok := h.tester.Find("项目")
@@ -361,7 +361,7 @@ func TestSidebarTwoLevelStickyPinnedAndChatCollapseAndShortList(t *testing.T) {
 		t.Fatalf("点击吸顶「置顶」收起失败：%v", err)
 	}
 	h.settle()
-	if !sidebarsess.IsSectionCollapsed(&h.app.App, state.SectionKeyPinned) {
+	if !sidebarsess.IsSectionCollapsed(&h.app.App, statenav.SectionKeyPinned) {
 		t.Fatal("「已置顶」应已收起")
 	}
 
@@ -375,23 +375,23 @@ func TestSidebarTwoLevelStickyPinnedAndChatCollapseAndShortList(t *testing.T) {
 		t.Fatalf("点击吸顶「聊天」收起失败：%v", err)
 	}
 	h.settle()
-	if !sidebarsess.IsSectionCollapsed(&h.app.App, state.SectionKeyRecent) {
+	if !sidebarsess.IsSectionCollapsed(&h.app.App, statenav.SectionKeyRecent) {
 		t.Fatal("点击吸顶「聊天」后应处于折叠态")
 	}
 	if err := h.tester.Click("项目"); err != nil {
 		t.Fatalf("收起「项目」失败：%v", err)
 	}
 	h.settle()
-	if h.app.SidebarScroll.MaxY() > 1 {
-		t.Fatalf("全部大分区收起后列表应短于视口（MaxY<=1），实际 MaxY=%.1f", h.app.SidebarScroll.MaxY())
+	if h.app.sidebar.rail.ScrollState().Main().MaxY() > 1 {
+		t.Fatalf("全部大分区收起后列表应短于视口（MaxY<=1），实际 MaxY=%.1f", h.app.sidebar.rail.ScrollState().Main().MaxY())
 	}
 	// 再次展开「聊天」恢复正常列表。
 	if err := h.tester.Click("聊天"); err != nil {
 		t.Fatalf("重新展开「聊天」失败：%v", err)
 	}
 	h.settle()
-	if h.app.SidebarScroll.MaxY() <= 20 {
-		t.Fatalf("重新展开「聊天」后应恢复可滚列表，实际 MaxY=%.1f", h.app.SidebarScroll.MaxY())
+	if h.app.sidebar.rail.ScrollState().Main().MaxY() <= 20 {
+		t.Fatalf("重新展开「聊天」后应恢复可滚列表，实际 MaxY=%.1f", h.app.sidebar.rail.ScrollState().Main().MaxY())
 	}
 }
 
@@ -430,7 +430,7 @@ func TestSidebarTwoLevelStickyActionsAnchorsAndViewportModes(t *testing.T) {
 	if !h.app.SessionList.ProjectSortMenuOpen {
 		t.Fatal("点击吸顶排序按钮应打开项目排序菜单")
 	}
-	anchorB := h.app.SessionList.ProjectSortBtnHandle.Bounds()
+	anchorB := h.app.sidebar.sessions.ViewState().ProjectSortBtnHandle().Bounds()
 	if anchorB.H <= 0 || anchorB.Y < secProj.Y-4 || anchorB.Y > secProj.Y+secProj.H {
 		t.Fatalf("排序菜单锚点偏移出吸顶行：anchor=%+v secProj=%+v", anchorB, secProj)
 	}
@@ -538,15 +538,15 @@ func TestSidebarTopSectionMarginFixedNoUpwardScroll(t *testing.T) {
 		assertLockedY(fmt.Sprintf("起滚 dy=%.0f 稳态「分组」不得上移", dy), secSettled.Y, secTop0.Y)
 		assertLockedY(fmt.Sprintf("起滚 dy=%.0f 稳态首个逻辑分组不得上移", dy), grpSettled.Y, grpTop0.Y)
 	}
-	if h.app.SidebarScroll.Y() <= 20 {
-		t.Fatalf("下方会话列表应正常滚动，实际 Scroll.Y=%.1f", h.app.SidebarScroll.Y())
+	if h.app.sidebar.rail.ScrollState().Main().Y() <= 20 {
+		t.Fatalf("下方会话列表应正常滚动，实际 Scroll.Y=%.1f", h.app.sidebar.rail.ScrollState().Main().Y())
 	}
 
 	// 2. 滚回顶部后，再做一次单步快滚（12px），验证不会出现同步 Sync 读取旧 Bounds 导致的单帧上窜。
 	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, -240)
 	h.settle()
-	if h.app.SidebarScroll.Y() > 0.5 {
-		t.Fatalf("滚回顶部后 Scroll.Y 应归零，实际 %.1f", h.app.SidebarScroll.Y())
+	if h.app.sidebar.rail.ScrollState().Main().Y() > 0.5 {
+		t.Fatalf("滚回顶部后 Scroll.Y 应归零，实际 %.1f", h.app.sidebar.rail.ScrollState().Main().Y())
 	}
 	secBack, ok1 := h.tester.Find("分组")
 	grpBack, ok2 := h.tester.Find("分组 AlphaGrp")
@@ -640,8 +640,8 @@ func TestSidebarStickyZeroLagFirstFrameOnFastScroll(t *testing.T) {
 		h.tester.Advance(16 * time.Millisecond)
 		assertTopHeadersExactPixels(fmt.Sprintf("快滚鼠标滚轮滑行第 %d 帧", step+1))
 	}
-	if h.app.SidebarScroll.Y() < 40 {
-		t.Fatalf("鼠标滚轮滑行后应已明显下滚，实际 Scroll.Y=%.1f", h.app.SidebarScroll.Y())
+	if h.app.sidebar.rail.ScrollState().Main().Y() < 40 {
+		t.Fatalf("鼠标滚轮滑行后应已明显下滚，实际 Scroll.Y=%.1f", h.app.sidebar.rail.ScrollState().Main().Y())
 	}
 
 	// 2. 从滚过状态快速滚轮回顶：逐帧检查，顶部标题同样零跳位、零残影。
@@ -651,8 +651,8 @@ func TestSidebarStickyZeroLagFirstFrameOnFastScroll(t *testing.T) {
 		h.tester.Advance(16 * time.Millisecond)
 		assertTopHeadersExactPixels(fmt.Sprintf("快速回顶滚轮第 %d 帧", step+1))
 	}
-	if h.app.SidebarScroll.Y() > 0.5 {
-		t.Fatalf("快速回顶后 Scroll.Y 应归零，实际 %.1f", h.app.SidebarScroll.Y())
+	if h.app.sidebar.rail.ScrollState().Main().Y() > 0.5 {
+		t.Fatalf("快速回顶后 Scroll.Y 应归零，实际 %.1f", h.app.sidebar.rail.ScrollState().Main().Y())
 	}
 
 	// 3. 平滑滚轮鼠标（如 Logi Options+/Mos/LinearMouse：Precise=true 且 Phase=ScrollNoPhase）：
@@ -663,8 +663,8 @@ func TestSidebarStickyZeroLagFirstFrameOnFastScroll(t *testing.T) {
 	assertTopHeadersExactPixels("平滑滚轮鼠标连滚 dy=36 第 1 帧")
 	h.tester.Wheel(ui.Point{X: 120, Y: 300}, 0, -90, true, 0)
 	assertTopHeadersExactPixels("平滑滚轮鼠标快速回顶第 1 帧")
-	if h.app.SidebarScroll.Y() > 0.5 {
-		t.Fatalf("平滑滚轮鼠标回顶后 Scroll.Y 应归零，实际 %.1f", h.app.SidebarScroll.Y())
+	if h.app.sidebar.rail.ScrollState().Main().Y() > 0.5 {
+		t.Fatalf("平滑滚轮鼠标回顶后 Scroll.Y 应归零，实际 %.1f", h.app.sidebar.rail.ScrollState().Main().Y())
 	}
 
 	// 4. 触控板单帧大步长起滚（dy=28）：不额外补 Frame()，第 1 帧像素必须立刻稳在原地。

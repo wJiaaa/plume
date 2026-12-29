@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/shell/sessionctl"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/llm"
@@ -156,7 +157,7 @@ func TestFinishReplyNotifiesSidebarDomainAndClearsRunningWithBgJob(t *testing.T)
 	tc := New(a, sessionctl.New(a))
 
 	beforeSidebarVer := a.SidebarSignals().PeekSessions()
-	reply := &state.ChatMessage{Id: 1, Mine: false}
+	reply := &statetranscript.ChatMessage{Id: 1, Mine: false}
 	tc.FinishReply(a.Views["s-bg"], reply, agent.TurnResult{
 		Reply: llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopDone},
 		Stop:  session.TurnStop{Reason: session.StopReasonDone},

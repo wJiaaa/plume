@@ -17,6 +17,9 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -40,7 +43,7 @@ func TestContextPopoverNoFileExpansion(t *testing.T) {
 	view := &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请分析项目规范", Done: true, CreatedAt: time.Now()},
 			{
 				Id: 2, Seq: 1, Mine: false, Text: "已阅读项目规范。", Done: true,
@@ -109,7 +112,7 @@ func TestContextPopoverRendersRecordedKernelManifest(t *testing.T) {
 	view := &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "检查清单", Done: true, CreatedAt: time.Now()},
 			{
 				Id: 2, Seq: 1, Mine: false, Text: "已完成。", Done: true,
@@ -149,7 +152,7 @@ func TestContextPopoverRendersRecordedKernelManifest(t *testing.T) {
 func TestPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.OpenSettings(state.SecPersonalization)
+	h.app.OpenSettings(statenav.SecPersonalization)
 	h.notifyAll()
 	h.tester.Frame()
 
@@ -233,11 +236,12 @@ func TestGeneralProjectLayerCards(t *testing.T) {
 	}
 	h.app.Projects = []project.Project{{ID: "proj-1", Name: "DemoRepo", Path: projDir}}
 	h.app.Prefs.SetSelectedProjectID("proj-1")
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("等待项目配置层加载完成", func() bool {
-		return h.app.Settings.ProjectLayers.Loaded && len(h.app.Settings.ProjectLayers.Items) == 1
+		layers := &h.app.settings.dialog.UIState().ProjectLayers
+		return layers.Loaded && len(layers.Items) == 1
 	})
 	h.tester.Frame()
 
@@ -259,7 +263,7 @@ func TestTranscriptDividersRecallAndQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	recallTC := &state.ToolCallEntry{
+	recallTC := &statetranscript.ToolCallEntry{
 		Id:    "rc-1",
 		Name:  "recall",
 		Input: json.RawMessage(`{"query":"JWT 密钥"}`),
@@ -270,7 +274,7 @@ func TestTranscriptDividersRecallAndQueue(t *testing.T) {
 	if lbl.Verb != m.ToolVerbRecall() || lbl.Subject != "JWT 密钥" {
 		t.Fatalf("recall 工具标签应显示本地化动词与 query，got=%+v", lbl)
 	}
-	headline := chattools.ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{recallTC}, 0, false)
+	headline := chattools.ToolGroupHeadlineWithThoughtsFor(m, []*statetranscript.ToolCallEntry{recallTC}, 0, false)
 	if headline != m.ToolGroupRecall(1) {
 		t.Fatalf("recall 分组标题应使用 ToolGroupRecall，got=%q want=%q", headline, m.ToolGroupRecall(1))
 	}
@@ -279,12 +283,12 @@ func TestTranscriptDividersRecallAndQueue(t *testing.T) {
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
 		Cancel:        func() {}, // 模拟运行态以展示「插进这一轮」按钮
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "第一问", Done: true, CreatedAt: now},
 			{
 				Id: 2, Seq: 1, Mine: false, ModelID: "m1", Text: "先查一下工具", Done: true,
 				CreatedAt: now, FinishedAt: now,
-				ToolCalls: []*state.ToolCallEntry{recallTC},
+				ToolCalls: []*statetranscript.ToolCallEntry{recallTC},
 			},
 			// 模拟 Seq=2 为隐藏 tool_result，Seq=3 为下一条模型切换后的回复。
 			{Id: 3, Seq: 3, Mine: false, ModelID: "m2", Text: "换模型后继续总结", Done: true, CreatedAt: now, FinishedAt: now},
@@ -302,13 +306,13 @@ func TestTranscriptDividersRecallAndQueue(t *testing.T) {
 	items := chattranscript.BuildTranscriptItemsForView(view, false, false)
 	cmpIdx, mswIdx, reply2Idx := -1, -1, -1
 	for idx, it := range items {
-		if it.Kind == state.ItemCompaction && it.Compaction != nil && it.Compaction.ID == "cmp-mid" {
+		if it.Kind == statetranscript.ItemCompaction && it.Compaction != nil && it.Compaction.ID == "cmp-mid" {
 			cmpIdx = idx
 		}
-		if it.Kind == state.ItemModelSwitch && it.FromModel == "m1" && it.ToModel == "m2" {
+		if it.Kind == statetranscript.ItemModelSwitch && it.FromModel == "m1" && it.ToModel == "m2" {
 			mswIdx = idx
 		}
-		if it.Kind == state.ItemReply && it.Msg != nil && it.Msg.Id == 3 {
+		if it.Kind == statetranscript.ItemReply && it.Msg != nil && it.Msg.Id == 3 {
 			reply2Idx = idx
 		}
 	}
@@ -349,7 +353,7 @@ func TestPopoutWindowContextAndDividersParity(t *testing.T) {
 	view := &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "独立窗问题", Done: true, CreatedAt: now},
 			{Id: 2, Seq: 1, Mine: false, ModelID: "m1", Text: "模型一回答", Done: true, CreatedAt: now, FinishedAt: now, Usage: &llm.Usage{Input: 8000, Output: 2000, Total: 10000}},
 			{Id: 3, Seq: 2, Mine: false, ModelID: "m2", Text: "模型二回答", Done: true, CreatedAt: now, FinishedAt: now},
@@ -364,7 +368,7 @@ func TestPopoutWindowContextAndDividersParity(t *testing.T) {
 		},
 	}
 	attachTestSessionView(&h.app.App, s.ID, view)
-	h.app.Models = []state.ComposerModel{
+	h.app.Models = []pane.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "M1", ContextTokens: 32_000},
 	}
 
@@ -424,7 +428,7 @@ func TestInFlightSeqNegativeKeepsCompactionAboveNewMessages(t *testing.T) {
 	view := &state.SessionView{
 		Id:            "s-inflight",
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "第1轮问题", Done: true, CreatedAt: now},
 			{Id: 2, Seq: 1, Mine: false, Text: "第1轮回答", Done: true, CreatedAt: now, FinishedAt: now},
 			// 第 2 轮在途新消息（Seq == -1，尚未落盘回填序号）
@@ -439,20 +443,20 @@ func TestInFlightSeqNegativeKeepsCompactionAboveNewMessages(t *testing.T) {
 	items := chattranscript.BuildTranscriptItemsForView(view, true, false)
 	cmpIdx, user2Idx, reply2Idx := -1, -1, -1
 	for i, it := range items {
-		if it.Kind == state.ItemCompaction && it.Compaction != nil && it.Compaction.ID == "cmp-seq2" {
+		if it.Kind == statetranscript.ItemCompaction && it.Compaction != nil && it.Compaction.ID == "cmp-seq2" {
 			cmpIdx = i
 		}
-		if it.Kind == state.ItemUser && it.Msg != nil && it.Msg.Id == 3 {
+		if it.Kind == statetranscript.ItemUser && it.Msg != nil && it.Msg.Id == 3 {
 			user2Idx = i
 		}
-		if it.Kind == state.ItemReply && it.Msg != nil && it.Msg.Id == 4 {
+		if it.Kind == statetranscript.ItemReply && it.Msg != nil && it.Msg.Id == 4 {
 			reply2Idx = i
 		}
 	}
 	if cmpIdx < 0 || user2Idx < 0 || reply2Idx < 0 || !(cmpIdx < user2Idx && user2Idx < reply2Idx) {
 		t.Fatalf("流式在途(Seq=-1)期间，历史压缩行(AfterSeq=2)必须留在新问题上方不掉底：cmp=%d user2=%d reply2=%d", cmpIdx, user2Idx, reply2Idx)
 	}
-	if !items[len(items)-1].HasTail || items[len(items)-1].Kind != state.ItemReply {
+	if !items[len(items)-1].HasTail || items[len(items)-1].Kind != statetranscript.ItemReply {
 		t.Fatalf("末尾在途回复必须保持嵌入式 HasTail 以便平滑跟随，last=%+v", items[len(items)-1])
 	}
 }
@@ -471,7 +475,7 @@ func TestPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testing.T) {
 	view := &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "第一轮", Done: true, CreatedAt: now},
 			{Id: 2, Seq: 1, Mine: false, Text: "被停下的回复", Done: true, Stopped: true, CreatedAt: now},
 			{Id: 3, Seq: 2, Mine: true, Text: "第二轮普通新问题", Done: true, CreatedAt: now},
@@ -490,7 +494,7 @@ func TestPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testing.T) {
 	}
 
 	// 2. 末条助手回复失败（Failed != "" 且 LastStop == nil）：独立窗应展示失败文案与继续入口。
-	view.Messages = append(view.Messages, &state.ChatMessage{
+	view.Messages = append(view.Messages, &statetranscript.ChatMessage{
 		Id: 4, Seq: 3, Mine: false, Text: "", Done: true, Failed: "upstream 503", CreatedAt: now,
 	})
 	h.notifyAll()
@@ -529,7 +533,7 @@ func TestContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	view := &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请分析上下文分布", Done: true, CreatedAt: now},
 			{
 				Id: 2, Seq: 1, Mine: false, Text: "已完成分析。", Done: true,
@@ -558,7 +562,7 @@ func TestContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
-	h.app.Models = []state.ComposerModel{
+	h.app.Models = []pane.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
 	h.app.ModelIdx = 0
