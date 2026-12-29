@@ -136,7 +136,10 @@ func TestEngineSessionResetOnTruncateAndAtomicConsume(t *testing.T) {
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 		ctx := context.Background()
-		sum, err := st.Create(ctx)
+		sum, err := st.CreateWithOptions(ctx, session.CreateOptions{
+			Model:     engModel.Id,
+			HarnessID: engModel.AgentID,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -683,7 +686,10 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 		wireReset(a, tc)
 		ctx := context.Background()
-		sum, err := st.Create(ctx)
+		sum, err := st.CreateWithOptions(ctx, session.CreateOptions{
+			Model:     engModel.Id,
+			HarnessID: engModel.AgentID,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

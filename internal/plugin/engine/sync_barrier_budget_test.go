@@ -286,6 +286,72 @@ func TestSessionSyncBarrierFourActions(t *testing.T) {
 		}
 	})
 
+	t.Run("on_session_truncated_with_registry_clears_only_involved_or_bound_plugins", func(t *testing.T) {
+		st := openTestStore(t)
+		baseRunner := newTestRunner()
+		reg := extproviders.NewAgentRegistry(extproviders.AgentRegistryConfig{})
+		_, _ = reg.SyncPlugin("plug.a", extproviders.EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "coder-a", DisplayName: "Coder A"}})
+		_, _ = reg.SyncPlugin("plug.b", extproviders.EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "coder-b", DisplayName: "Coder B"}})
+		_, _ = reg.SyncPlugin("plug.c", extproviders.EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "coder-c", DisplayName: "Coder C"}})
+		aidA := extproviders.AgentID("plug.a", "coder-a")
+		aidB := extproviders.AgentID("plug.b", "coder-b")
+		aidC := extproviders.AgentID("plug.c", "coder-c")
+		baseRunner.resolveMap[aidA] = [2]string{"plug.a", "coder-a"}
+		baseRunner.resolveMap[aidB] = [2]string{"plug.b", "coder-b"}
+		baseRunner.resolveMap[aidC] = [2]string{"plug.c", "coder-c"}
+
+		regRunner := &runnerWithRegistry{testRunner: baseRunner, reg: reg}
+		barrier := NewSessionSyncBarrier(SyncBarrierDeps{
+			StoreFn:  func() *session.Store { return st },
+			RunnerFn: func() Runner { return regRunner },
+			Resets:   &ResetTracker{},
+		})
+
+		// 1. 纯直连会话即使注册了 3 个外部引擎插件，也必须 0 清库。
+		sDirect, _ := st.Create(ctx)
+		_, _ = st.AppendRecord(ctx, sDirect.ID, session.Record{Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}}})
+		_, _ = st.AppendRecord(ctx, sDirect.ID, session.Record{Message: llm.Message{Role: llm.RoleAssistant, Provider: "anthropic", Content: []llm.Content{{Type: "text", Text: "hello"}}}})
+		barrier.OnSessionTruncated(ctx, sDirect.ID)
+		if len(baseRunner.clearedByPlugin) != 0 || len(baseRunner.clearedAll) != 0 {
+			t.Fatalf("direct-only session with active registry must clear 0 plugins, got byPlugin=%v all=%v", baseRunner.clearedByPlugin, baseRunner.clearedAll)
+		}
+
+		// 2. 仅使用过 plug.b 的会话截断后，只能清 plug.b，绝不得误伤 plug.a 与 plug.c。
+		sOnlyB, _ := st.Create(ctx)
+		_, _ = st.AppendRecord(ctx, sOnlyB.ID, session.Record{Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "u"}}}})
+		_, _ = st.AppendRecord(ctx, sOnlyB.ID, session.Record{FromPlugin: aidB, Message: llm.Message{Role: llm.RoleAssistant, Provider: aidB, Content: []llm.Content{{Type: "text", Text: "b"}}}})
+		barrier.OnSessionTruncated(ctx, sOnlyB.ID)
+		if !slices.Equal(baseRunner.clearedByPlugin, []string{"plug.b:" + sOnlyB.ID}) {
+			t.Fatalf("expected only plug.b cleared, got %v", baseRunner.clearedByPlugin)
+		}
+
+		// 3. 历史外部回合被全部裁空且已切回直连模型，但曾绑定过 coder-a（EngineBinding）：仅定向清 plug.a 并标 PendingReset。
+		baseRunner.clearedByPlugin = nil
+		sBoundA, _ := st.Create(ctx)
+		if _, err := st.ConfirmEngineBinding(ctx, sBoundA.ID, "coder-a", "1", 0); err != nil {
+			t.Fatal(err)
+		}
+		barrier.OnSessionTruncated(ctx, sBoundA.ID)
+		if !slices.Equal(baseRunner.clearedByPlugin, []string{"plug.a:" + sBoundA.ID}) {
+			t.Fatalf("expected only previously bound plug.a cleared, got %v", baseRunner.clearedByPlugin)
+		}
+		ctxAfter, err := st.Context(ctx, sBoundA.ID)
+		if err != nil || ctxAfter.EngineBinding == nil || !ctxAfter.EngineBinding.PendingReset {
+			t.Fatalf("expected PendingReset=true on bound session after truncate, got %+v err=%v", ctxAfter.EngineBinding, err)
+		}
+
+		// 4. 0 保留记录但当前会话模型仍指向 plug.c：仅定向清 plug.c，不动 plug.a / plug.b。
+		baseRunner.clearedByPlugin = nil
+		sSummaryC, _ := st.Create(ctx)
+		if _, err := st.SetModelAndThinking(ctx, sSummaryC.ID, aidC+"/m-c", ""); err != nil {
+			t.Fatal(err)
+		}
+		barrier.OnSessionTruncated(ctx, sSummaryC.ID)
+		if !slices.Equal(baseRunner.clearedByPlugin, []string{"plug.c:" + sSummaryC.ID}) {
+			t.Fatalf("expected only summary-selected plug.c cleared, got %v", baseRunner.clearedByPlugin)
+		}
+	})
+
 	t.Run("on_session_forked_native_vs_briefing", func(t *testing.T) {
 		st := openTestStore(t)
 		runner := newTestRunner()
