@@ -16,7 +16,10 @@ import (
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnhost"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
 )
 
 var _ statewf.SessionActions = (*sessionctl.Controller)(nil)
@@ -118,4 +121,33 @@ func envTruthyShell(raw string) bool {
 	default:
 		return false
 	}
+}
+
+func (a *app) mergedSlashCommands(sessionID string, m locales.Messages) []commands.Entry {
+	out := a.nativeWeb.SlashCommands()
+	out = append(out, a.nativeCollab.SlashCommands(sessionID, m)...)
+	if a.actions != nil && a.actions.Commands() != nil {
+		out = append(out, a.actions.Commands().SlashCommands(sessionID, m)...)
+	}
+	return out
+}
+
+func (a *app) hasMergedSlashCommand(name string) bool {
+	if a.nativeWeb.HasSlashCommand(name) || a.nativeCollab.HasSlashCommand(name) {
+		return true
+	}
+	return a.actions != nil && a.actions.Commands() != nil && a.actions.Commands().HasSlashCommand(name)
+}
+
+func (a *app) executeMergedSlashCommand(sessionID, name, args string) stateplugins.CommandExecOutcome {
+	if out := a.nativeWeb.ExecuteSlashCommand(sessionID, name, args); out != stateplugins.CommandExecNotFound {
+		return out
+	}
+	if out := a.nativeCollab.ExecuteSlashCommand(sessionID, name, args); out != stateplugins.CommandExecNotFound {
+		return out
+	}
+	if a.actions != nil && a.actions.Commands() != nil {
+		return a.actions.Commands().ExecuteSlashCommand(sessionID, name, args)
+	}
+	return stateplugins.CommandExecNotFound
 }
