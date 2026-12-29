@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -254,9 +253,8 @@ func (o *OpenAIChat) streamOnce(
 		return failed(llm.ClassifyTransportError(err))
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-		return failed(llm.ClassifyHTTPFailure(resp.StatusCode, resp.Status, resp.Header, string(body)))
+	if err := llm.ValidateSSEHTTPResponse(resp); err != nil {
+		return failed(err)
 	}
 
 	finishReason := ""
@@ -277,7 +275,11 @@ func (o *OpenAIChat) streamOnce(
 			if errType, errMsg, isErr := extractChatStreamError(data, event, false); isErr {
 				return llm.ClassifyStreamEventError(errType, errMsg)
 			}
-			return nil
+			return llm.Failure{
+				Kind:    llm.FailureUpstream,
+				Summary: locales.LlmBadStreamEvent(event),
+				Detail:  err.Error(),
+			}
 		}
 		if errType, errMsg, isErr := extractChatStreamError(data, event, len(chunk.Choices) > 0); isErr {
 			return llm.ClassifyStreamEventError(errType, errMsg)

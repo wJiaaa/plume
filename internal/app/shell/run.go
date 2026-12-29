@@ -229,6 +229,7 @@ func Run() {
 				Type:  "error",
 			})
 		}
+		a.warnAlwaysAllowLoadFailure()
 		// 窗口就绪后立即拉取一次 Steward 状态，防止窗口创建前发生的代管切换丢失。
 		a.steward.SyncBannerFromRuntime()
 		a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID})
@@ -294,6 +295,20 @@ func Run() {
 }
 
 const startupPrewarmWorkspaceLimit = 4
+
+// warnAlwaysAllowLoadFailure 在主窗就绪后检查本机永久授权文件加载结果，失败时记录日志并弹出告警。
+func (a *app) warnAlwaysAllowLoadFailure() {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.AlwaysAllow == nil {
+		return
+	}
+	if loadErr := a.RT.Data.AlwaysAllow.LoadErr(); loadErr != nil {
+		log.Printf("plume: load always_allow.json failed: %v", loadErr)
+		a.PushToast(ui.Toast{
+			Title: locales.AlwaysAllowLoadFailedToast(loadErr.Error()),
+			Type:  "warning",
+		})
+	}
+}
 
 // collectStartupWorkspaceCWDs 按最近活跃顶层会话优先、已登记项目补齐的顺序提取去重后的启动预热工作区目录。
 func collectStartupWorkspaceCWDs(projects []project.Project, sessions []session.Summary, limit int) []string {

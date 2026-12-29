@@ -262,3 +262,151 @@ func TestHarnessEndingCheckpointConsumesLateBackgroundNoticeInSameTurn(t *testin
 		t.Fatalf("消费后通知槽应为空")
 	}
 }
+
+func TestHarnessPreservesStepNoteWhenStepBoundaryConsumesReminder(t *testing.T) {
+	runScenario := func(
+		t *testing.T,
+		guidance string,
+		toolRun func(ag *agent.Kernel, sessionID string),
+		reqMut func(*agent.TurnRequest),
+	) string {
+		t.Helper()
+		store, err := session.Open(context.Background(), filepath.Join(t.TempDir(), "sessions.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer func() { _ = store.Close() }()
+		sum, err := store.Create(context.Background())
+		if err != nil {
+			t.Fatalf("create session: %v", err)
+		}
+
+		reg := agent.NewRegistry()
+		var ag *agent.Kernel
+		reg.RegisterTool(hookTool{
+			name: "step_probe",
+			run: func(context.Context, *agent.ToolContext, json.RawMessage) agent.ToolOutput {
+				if toolRun != nil {
+					toolRun(ag, sum.ID)
+				}
+				return agent.ToolOutput{Content: "probe done"}
+			},
+		})
+		reg.RegisterHook(agent.Hook{
+			Name: "step-note-injector",
+			AfterStepEnd: func(_ context.Context, in agent.StepEndInput) (agent.StepEndResult, error) {
+				if in.HadToolCalls && in.Step == 0 {
+					return agent.StepEndResult{
+						Action:   agent.StepEndContinue,
+						Guidance: guidance,
+					}, nil
+				}
+				return agent.StepEndResult{}, nil
+			},
+		})
+		ag = agent.NewKernel(store, reg)
+
+		mdl := &scriptModel{
+			fn: func(step int, _ []llm.Message) llm.Message {
+				if step == 0 {
+					return llm.Message{
+						Role:       llm.RoleAssistant,
+						StopReason: llm.StopToolUse,
+						Content: []llm.Content{{
+							Type:  "tool_use",
+							ID:    "call-probe",
+							Name:  "step_probe",
+							Input: json.RawMessage(`{}`),
+						}},
+					}
+				}
+				return llm.Message{
+					Role:       llm.RoleAssistant,
+					StopReason: llm.StopDone,
+					Content:    []llm.Content{{Type: "text", Text: "final"}},
+				}
+			},
+		}
+
+		req := agent.TurnRequest{
+			SessionID: sum.ID,
+			Text:      "trigger tool step",
+			MaxSteps:  4,
+		}
+		if reqMut != nil {
+			reqMut(&req)
+		}
+		res, err := NewDefaultHarness(ag).RunTurn(context.Background(), mdl, req, agent.TurnCallbacks{})
+		if err != nil {
+			t.Fatalf("RunTurn failed: %v", err)
+		}
+		if res.Steps != 2 || len(mdl.seenHist) != 2 {
+			t.Fatalf("expected 2 steps and 2 model calls, got steps=%d calls=%d", res.Steps, len(mdl.seenHist))
+		}
+		var step1Buf strings.Builder
+		for _, m := range mdl.seenHist[1] {
+			step1Buf.WriteString(m.Text())
+			step1Buf.WriteByte('\n')
+		}
+		return step1Buf.String()
+	}
+
+	t.Run("background_notice_and_after_step_end", func(t *testing.T) {
+		got := runScenario(
+			t,
+			"AFTER_STEP_END_REMINDER_BG",
+			func(ag *agent.Kernel, sessionID string) {
+				ag.DeliveryBus().PushBackgroundNotice(delivery.SystemNotice{
+					SessionID: sessionID,
+					SourceID:  "job-boundary",
+					Kind:      "bg_job",
+					Payload:   `<background_job id="job-boundary" command="go test" status="exited">PASS</background_job>`,
+				})
+			},
+			nil,
+		)
+		if !strings.Contains(got, `id="job-boundary"`) {
+			t.Fatalf("step 1 messages missing consumed background notice: %s", got)
+		}
+		if !strings.Contains(got, "AFTER_STEP_END_REMINDER_BG") {
+			t.Fatalf("step 1 messages dropped stepNote after consuming background notice: %s", got)
+		}
+	})
+
+	t.Run("steered_input_and_after_step_end", func(t *testing.T) {
+		consumed := false
+		got := runScenario(
+			t,
+			"AFTER_STEP_END_REMINDER_STEER",
+			nil,
+			func(req *agent.TurnRequest) {
+				req.ConsumeSteered = func() (session.QueueItem, func(), bool) {
+					if consumed {
+						return session.QueueItem{}, nil, false
+					}
+					consumed = true
+					return session.QueueItem{
+						ID:   "steer-boundary",
+						Text: "USER_STEERED_BOUNDARY_NOTE",
+					}, nil, true
+				}
+			},
+		)
+		if !strings.Contains(got, "USER_STEERED_BOUNDARY_NOTE") {
+			t.Fatalf("step 1 messages missing steered user message: %s", got)
+		}
+		if !strings.Contains(got, delivery.SteerNoteText) {
+			t.Fatalf("step 1 messages missing steering wrapper note: %s", got)
+		}
+		if !strings.Contains(got, "AFTER_STEP_END_REMINDER_STEER") {
+			t.Fatalf("step 1 messages dropped stepNote after consuming steered message: %s", got)
+		}
+	})
+
+	t.Run("no_boundary_still_delivers_step_note", func(t *testing.T) {
+		got := runScenario(t, "STANDALONE_STEP_NOTE", nil, nil)
+		if !strings.Contains(got, "STANDALONE_STEP_NOTE") {
+			t.Fatalf("step 1 messages missing standalone stepNote when no boundary consumed: %s", got)
+		}
+	})
+}

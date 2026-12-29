@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -275,9 +276,31 @@ func (s *PreviewStore) DrainDirtyStates(sessionID string) []PreviewStateChangeSu
 		return len(changes) > 0
 	})
 	if len(changes) > 0 {
-		_ = s.persistSession(sid)
+		if err := s.persistSession(sid); err != nil {
+			log.Printf("plume: preview persist drained state (session=%q) failed: %v", sid, err)
+			// 因为状态落盘失败不应阻断发消息主链路，所以继续返回已抽出的变更并仅对未推进版本的快照回滚脏标记，
+			// 使磁盘与内存脏态保持一致并在下轮重试；并发推进到更高 StateVersion 的快照保留其新状态不被误回滚。
+			s.rollbackDrainedDirtyStates(changes)
+		}
 	}
 	return changes
+}
+
+func (s *PreviewStore) rollbackDrainedDirtyStates(changes []PreviewStateChangeSummary) {
+	s.mutate(func(next *previewStoreState) bool {
+		rolledBack := false
+		for _, ch := range changes {
+			snap := next.byID[ch.SnapshotID]
+			if snap == nil || snap.StateVersion != ch.Version || snap.DirtyForModel {
+				continue
+			}
+			cp := clonePreviewSnapshot(snap)
+			cp.DirtyForModel = true
+			next.byID[ch.SnapshotID] = cp
+			rolledBack = true
+		}
+		return rolledBack
+	})
 }
 
 // DeleteSession 级联清理指定会话的全部快照内存索引与磁盘文件。

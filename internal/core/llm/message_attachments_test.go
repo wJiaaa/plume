@@ -20,7 +20,7 @@ func (f attRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { r
 func attFakeResponse(status int, body string) *http.Response {
 	return &http.Response{
 		StatusCode: status,
-		Header:     make(http.Header),
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body:       io.NopCloser(strings.NewReader(body)),
 	}
 }

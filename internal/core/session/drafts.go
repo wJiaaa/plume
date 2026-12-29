@@ -40,15 +40,24 @@ type pendingDraftPiece struct {
 }
 
 type sessionDraft struct {
-	head         DraftHead
-	headWritten  bool
-	nextN        int
-	lastSnap     []draftBlock
-	pending      []pendingDraftPiece
-	pendingRunes int
-	updatedAt    int64
-	timer        *time.Timer
-	retryCount   int
+	head           DraftHead
+	headWritten    bool
+	nextN          int
+	lastSnap       []draftBlock
+	pending        []pendingDraftPiece
+	pendingRunes   int
+	updatedAt      int64
+	timer          *time.Timer
+	retryCount     int
+	retryAfter     time.Time
+	flushExhausted bool
+}
+
+func (d *sessionDraft) stopTimerLocked() {
+	if d.timer != nil {
+		d.timer.Stop()
+		d.timer = nil
+	}
 }
 
 func (m *draftManager) ensureEntryLocked(sessionID string, head DraftHead) *sessionDraft {
@@ -100,14 +109,12 @@ func (d *sessionDraft) appendPendingPieceLocked(idx int, typ, text string, reset
 	d.pendingRunes += utf8.RuneCountInString(text)
 }
 
-func (d *sessionDraft) applySnapshotLocked(cur []draftBlock) bool {
+func (d *sessionDraft) applySnapshotLocked(cur []draftBlock) {
 	prev := d.lastSnap
-	hasNew := false
 	for i, c := range cur {
 		if i >= len(prev) {
 			if c.Text != "" {
 				d.appendPendingPieceLocked(i, c.Type, c.Text, false)
-				hasNew = true
 			}
 			continue
 		}
@@ -115,7 +122,6 @@ func (d *sessionDraft) applySnapshotLocked(cur []draftBlock) bool {
 		pText := p.text()
 		if p.Type != c.Type {
 			d.appendPendingPieceLocked(i, c.Type, c.Text, true)
-			hasNew = true
 			continue
 		}
 		if c.Text == pText {
@@ -123,23 +129,19 @@ func (d *sessionDraft) applySnapshotLocked(cur []draftBlock) bool {
 		}
 		if len(c.Text) > len(pText) && matchesPrefixWithTailCheck(pText, c.Text) {
 			d.appendPendingPieceLocked(i, c.Type, c.Text[len(pText):], false)
-			hasNew = true
 		} else {
 			d.appendPendingPieceLocked(i, c.Type, c.Text, true)
-			hasNew = true
 		}
 	}
 	// 当块数量缩减（如重试清屏或块被移除）时，显式清空尾部旧块，防止崩溃恢复残留幽灵块。
 	for i := len(cur); i < len(prev); i++ {
 		d.appendPendingPieceLocked(i, prev[i].Type, "", true)
-		hasNew = true
 	}
 	if len(cur) == 0 {
 		d.lastSnap = d.lastSnap[:0]
 	} else {
 		d.lastSnap = append(d.lastSnap[:0], cur...)
 	}
-	return hasNew
 }
 
 func (d *sessionDraft) takePendingLocked() []DraftPiece {
@@ -181,10 +183,7 @@ func newDraftManager() *draftManager {
 func (m *draftManager) dropMem(sessionID string) {
 	m.mu.Lock()
 	if d, ok := m.entries[sessionID]; ok {
-		if d.timer != nil {
-			d.timer.Stop()
-			d.timer = nil
-		}
+		d.stopTimerLocked()
 		delete(m.entries, sessionID)
 	}
 	m.mu.Unlock()
@@ -198,10 +197,7 @@ func (m *draftManager) stopTimers(clearEntries bool) {
 	m.mu.Lock()
 	m.closed = true
 	for id, d := range m.entries {
-		if d.timer != nil {
-			d.timer.Stop()
-			d.timer = nil
-		}
+		d.stopTimerLocked()
 		if clearEntries {
 			delete(m.entries, id)
 		}
@@ -228,9 +224,7 @@ func (s *Store) UpdateDraft(ctx context.Context, sessionID string, head DraftHea
 	}
 	d := s.drafts.ensureEntryLocked(sessionID, head)
 	d.updatedAt = now
-	if d.applySnapshotLocked(filtered) {
-		d.retryCount = 0
-	}
+	d.applySnapshotLocked(filtered)
 
 	return s.scheduleOrFlushDraftLocked(ctx, sessionID, d)
 }
@@ -273,29 +267,40 @@ func (s *Store) AppendDraftDelta(ctx context.Context, sessionID string, head Dra
 	d.lastSnap[idx].buf = append(d.lastSnap[idx].buf, delta...)
 	d.updatedAt = now
 	d.appendPendingPieceLocked(idx, blockType, delta, false)
-	d.retryCount = 0
 
 	return s.scheduleOrFlushDraftLocked(ctx, sessionID, d)
 }
 
+func (s *Store) armDraftTimerLocked(sessionID string, d *sessionDraft, delay time.Duration, kind string) {
+	sid := sessionID
+	d.timer = time.AfterFunc(delay, func() {
+		if err := s.FlushDraft(context.Background(), sid); err != nil {
+			log.Printf("plume: session flush draft %s (session=%q) failed: %v", kind, sid, err)
+		}
+	})
+}
+
 // scheduleOrFlushDraftLocked 须在持有 s.drafts.mu 时调用，并负责在返回前释放 s.drafts.mu。
 func (s *Store) scheduleOrFlushDraftLocked(ctx context.Context, sessionID string, d *sessionDraft) error {
-	needFlushNow := !d.headWritten || d.pendingRunes >= DraftBatchChars
-	if needFlushNow {
-		if d.timer != nil {
-			d.timer.Stop()
-			d.timer = nil
+	if d.flushExhausted {
+		// 因为重试耗尽已熔断，所以保留内存待刷片段、跳过自动落盘，待显式 FlushDraft 或终结时清理。
+		s.drafts.mu.Unlock()
+		return nil
+	}
+	if now := time.Now(); !d.retryAfter.IsZero() && now.Before(d.retryAfter) {
+		if d.timer == nil {
+			s.armDraftTimerLocked(sessionID, d, d.retryAfter.Sub(now), "retry")
 		}
+		s.drafts.mu.Unlock()
+		return nil
+	}
+	if !d.headWritten || d.pendingRunes >= DraftBatchChars {
+		d.stopTimerLocked()
 		s.drafts.mu.Unlock()
 		return s.FlushDraft(ctx, sessionID)
 	}
 	if len(d.pending) > 0 && d.timer == nil {
-		sid := sessionID
-		d.timer = time.AfterFunc(DraftFlushInterval, func() {
-			if err := s.FlushDraft(context.Background(), sid); err != nil {
-				log.Printf("plume: session flush draft timer (session=%q) failed: %v", sid, err)
-			}
-		})
+		s.armDraftTimerLocked(sessionID, d, DraftFlushInterval, "timer")
 	}
 	s.drafts.mu.Unlock()
 	return nil
@@ -386,10 +391,7 @@ func (s *Store) flushDraftLocked(ctx context.Context, rw *sqlitedb.DB, sessionID
 		s.drafts.mu.Unlock()
 		return nil
 	}
-	if d.timer != nil {
-		d.timer.Stop()
-		d.timer = nil
-	}
+	d.stopTimerLocked()
 	if d.headWritten && len(d.pending) == 0 {
 		s.drafts.mu.Unlock()
 		return nil
@@ -446,6 +448,8 @@ func (s *Store) flushDraftLocked(ctx context.Context, rw *sqlitedb.DB, sessionID
 	if cur, exists := s.drafts.entries[sessionID]; exists && cur == d {
 		d.headWritten = true
 		d.retryCount = 0
+		d.retryAfter = time.Time{}
+		d.flushExhausted = false
 		if len(inflight) > 0 {
 			d.nextN = chunkN + 1
 		}
@@ -455,11 +459,13 @@ func (s *Store) flushDraftLocked(ctx context.Context, rw *sqlitedb.DB, sessionID
 }
 
 func (s *Store) restorePending(sessionID string, target *sessionDraft, inflight []DraftPiece) {
-	if len(inflight) == 0 {
+	s.drafts.mu.Lock()
+	defer s.drafts.mu.Unlock()
+	cur, ok := s.drafts.entries[sessionID]
+	if !ok || cur != target || (len(inflight) == 0 && cur.headWritten) {
 		return
 	}
-	s.drafts.mu.Lock()
-	if cur, ok := s.drafts.entries[sessionID]; ok && cur == target {
+	if len(inflight) > 0 {
 		existing := cur.takePendingLocked()
 		merged := mergeDraftPieces(inflight, existing)
 		cur.pending = make([]pendingDraftPiece, len(merged))
@@ -472,21 +478,24 @@ func (s *Store) restorePending(sessionID string, target *sessionDraft, inflight 
 			}
 		}
 		cur.pendingRunes = pendingDraftRuneCount(cur.pending)
-		cur.retryCount++
-		// 因为持久磁盘故障（如磁盘满/只读）下反复 80ms 刷盘会造成写锁风暴，超过重试上限后停止自动重排，
-		// 保留内存 pending 供后续显式 UpdateDraft / FlushDraft 恢复。
-		if !s.drafts.closed && cur.timer == nil && cur.retryCount <= DraftMaxFlushRetries {
-			sid := sessionID
-			delay := draftRetryDelay(cur.retryCount)
-			cur.timer = time.AfterFunc(delay, func() {
-				// 后台退避重试次数受 DraftMaxFlushRetries 上限约束，记录诊断日志而不引发无界刷屏。
-				if err := s.FlushDraft(context.Background(), sid); err != nil {
-					log.Printf("plume: session flush draft retry (session=%q) failed: %v", sid, err)
-				}
-			})
-		}
 	}
-	s.drafts.mu.Unlock()
+	cur.stopTimerLocked()
+	cur.retryCount++
+	// 因为持久磁盘故障下反复刷盘会造成写锁风暴，超过重试上限后进入熔断态停止自动重排，
+	// 保留内存 pending 待后续显式 FlushDraft 成功恢复或 DropDraft 清理。
+	if cur.retryCount > DraftMaxFlushRetries {
+		if !cur.flushExhausted {
+			cur.flushExhausted = true
+			cur.retryAfter = time.Time{}
+			log.Printf("plume: session draft flush exhausted (session=%q, retries=%d)", sessionID, cur.retryCount)
+		}
+		return
+	}
+	if !s.drafts.closed {
+		delay := draftRetryDelay(cur.retryCount)
+		cur.retryAfter = time.Now().Add(delay)
+		s.armDraftTimerLocked(sessionID, cur, delay, "retry")
+	}
 }
 
 func draftRetryDelay(attempt int) time.Duration {

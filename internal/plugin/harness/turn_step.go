@@ -413,7 +413,12 @@ func (r *turnRunner) executeToolPhase(ctx context.Context, st *stepState, calls 
 		stepNote = joinStepNote(stepNote, note)
 	}
 	r.syncLivePerm()
-	if !canContinue || !r.h.consumeStepBoundary(ctx, r.req, r.perm, r.cb, false, r.repWatch, nil, r.wfTrack, &r.pendingSteering, &r.nextSyntheticNote) {
+	// 因为步间插话/后台通知可能伴随本步提醒（如 AfterStepEnd 引导），所以消费成功时合并保留而非丢弃 stepNote。
+	if canContinue && r.h.consumeStepBoundary(ctx, r.req, r.perm, r.cb, false, r.repWatch, nil, r.wfTrack, &r.pendingSteering, &r.nextSyntheticNote) {
+		if stepNote != "" {
+			r.nextSyntheticNote = joinStepNote(r.nextSyntheticNote, stepNote)
+		}
+	} else {
 		r.nextSyntheticNote = stepNote
 	}
 	return stepOutcome{action: stepContinue}

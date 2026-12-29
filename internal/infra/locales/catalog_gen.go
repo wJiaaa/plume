@@ -39319,6 +39319,22 @@ func (msgs Messages) BuiltinPluginsInitFailedToast(reason string) string {
 	return Catalog.Format(msgs.locale, "builtinPluginsInitFailedToast", map[string]any{"reason": reason})
 }
 
+// AlwaysAllowLoadFailedToast says "永久授权文件加载失败（若文件损坏已自动备份留证）：{reason}"
+// in the language the app shows.
+//
+// Startup warning toast when always_allow.json fails to load.
+func AlwaysAllowLoadFailedToast(reason string) string {
+	return Catalog.Say("alwaysAllowLoadFailedToast", map[string]any{"reason": reason})
+}
+
+// AlwaysAllowLoadFailedToast says "永久授权文件加载失败（若文件损坏已自动备份留证）：{reason}"
+// in the language of msgs.
+//
+// Startup warning toast when always_allow.json fails to load.
+func (msgs Messages) AlwaysAllowLoadFailedToast(reason string) string {
+	return Catalog.Format(msgs.locale, "alwaysAllowLoadFailedToast", map[string]any{"reason": reason})
+}
+
 // BackdropDropHint says "松开即可设为首页背景"
 // in the language the app shows.
 func BackdropDropHint() string {

@@ -3374,6 +3374,15 @@
       }
     }
   },
+  "alwaysAllowLoadFailedToast": "Failed to load saved \"Always allow\" approvals (corrupt files are backed up automatically): {reason}",
+  "@alwaysAllowLoadFailedToast": {
+    "description": "Startup warning toast when always_allow.json fails to load.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "backdropDropHint": "Drop to set as home background",
   "backdropDropUnsupportedToast": "Only PNG, JPG, GIF, or WebP images are supported",
   "browserSettingsChromeProfileTitle": "Chrome profile",

@@ -56,13 +56,14 @@ func sameGrant(a, b AlwaysAllowGrant) bool {
 // 项目级 .plume/config.json 严禁写入或覆盖本存储。
 // 写路径按 writeMu 串行化且“先原子落盘成功再提交内存并锁外回调”，避免写盘失败污染内存或阻塞并发读。
 type AlwaysAllowStore struct {
-	dataDir  string
-	store    *jsonstore.Store[[]AlwaysAllowGrant]
-	writeMu  sync.Mutex
-	mu       sync.RWMutex
-	grants   []AlwaysAllowGrant
-	loadErr  error
-	onChange func()
+	dataDir     string
+	store       *jsonstore.Store[[]AlwaysAllowGrant]
+	writeMu     sync.Mutex
+	mu          sync.RWMutex
+	grants      []AlwaysAllowGrant
+	loadErr     error
+	loadBlocked bool
+	onChange    func()
 }
 
 // NewAlwaysAllowStore 创建并加载本机永久授权存储；文件不存在时初始化为空列表，损坏文件由 jsonstore 自动隔离留证。
@@ -113,6 +114,13 @@ func (s *AlwaysAllowStore) load() error {
 	}
 	res, err := s.store.LoadWithStatus()
 	if err != nil {
+		if !errors.Is(err, jsonstore.ErrCorruptData) {
+			// 因为非损坏 I/O 错误（如权限拒绝）下磁盘原文件可能仍含有效授权，
+			// 所以阻断后续写盘，严禁用空内存列表覆盖原文件。
+			s.mu.Lock()
+			s.loadBlocked = true
+			s.mu.Unlock()
+		}
 		return err
 	}
 	loaded := res.Value
@@ -184,6 +192,12 @@ func (s *AlwaysAllowStore) Grant(g AlwaysAllowGrant) error {
 	}
 	s.writeMu.Lock()
 	s.mu.RLock()
+	if s.loadBlocked {
+		err := s.loadErr
+		s.mu.RUnlock()
+		s.writeMu.Unlock()
+		return err
+	}
 	for _, item := range s.grants {
 		if sameGrant(item, norm) {
 			s.mu.RUnlock()
@@ -223,6 +237,12 @@ func (s *AlwaysAllowStore) Revoke(g AlwaysAllowGrant) error {
 	}
 	s.writeMu.Lock()
 	s.mu.RLock()
+	if s.loadBlocked {
+		err := s.loadErr
+		s.mu.RUnlock()
+		s.writeMu.Unlock()
+		return err
+	}
 	idx := -1
 	for i, item := range s.grants {
 		if sameGrant(item, norm) {
@@ -263,6 +283,12 @@ func (s *AlwaysAllowStore) Clear() error {
 	}
 	s.writeMu.Lock()
 	s.mu.RLock()
+	if s.loadBlocked {
+		err := s.loadErr
+		s.mu.RUnlock()
+		s.writeMu.Unlock()
+		return err
+	}
 	if len(s.grants) == 0 {
 		s.mu.RUnlock()
 		s.writeMu.Unlock()

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -277,9 +276,8 @@ func (a *Anthropic) streamOnce(
 		return failed(llm.ClassifyTransportError(err))
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(response.Body, 8192))
-		return failed(llm.ClassifyHTTPFailure(response.StatusCode, response.Status, response.Header, string(body)))
+	if err := llm.ValidateSSEHTTPResponse(response); err != nil {
+		return failed(err)
 	}
 
 	stopReason := ""

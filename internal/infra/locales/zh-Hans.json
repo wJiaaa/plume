@@ -8378,6 +8378,15 @@
       }
     }
   },
+  "alwaysAllowLoadFailedToast": "永久授权文件加载失败（若文件损坏已自动备份留证）：{reason}",
+  "@alwaysAllowLoadFailedToast": {
+    "description": "Startup warning toast when always_allow.json fails to load.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "backdropDropHint": "松开即可设为首页背景",
   "backdropDropUnsupportedToast": "仅支持 PNG、JPG、GIF 或 WebP 图片文件",
   "browserSettingsChromeProfileTitle": "Chrome 配置目录",

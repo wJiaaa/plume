@@ -1,4 +1,4 @@
-// openai_responses_stream.go 实现 OpenAI Responses SSE 流式响应的 HTTP 校验、按事件类型累积状态机与终态收口。
+// openai_responses_stream.go 实现 OpenAI Responses SSE 流式客户端准备、按事件类型累积状态机与终态收口。
 package openai
 
 import (
@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -72,27 +70,6 @@ func prepareResponsesHTTPClient(baseClient *http.Client, optsRoute, cfgRoute str
 		return &cloned
 	}
 	return client
-}
-
-func validateResponsesHTTPResponse(resp *http.Response) error {
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-		return llm.ClassifyHTTPFailure(resp.StatusCode, resp.Status, resp.Header, string(body))
-	}
-	ct := strings.TrimSpace(resp.Header.Get("content-type"))
-	if ct == "" {
-		return nil
-	}
-	mediaType, _, parseErr := mime.ParseMediaType(ct)
-	if parseErr != nil || !strings.EqualFold(mediaType, "text/event-stream") {
-		return llm.Failure{
-			Kind:       llm.FailureUpstream,
-			Summary:    locales.LlmServiceError(),
-			Detail:     fmt.Sprintf("unexpected responses content-type: %s", ct),
-			StatusCode: resp.StatusCode,
-		}
-	}
-	return nil
 }
 
 func (s *responsesStreamState) recordUnsupported(kind string) {

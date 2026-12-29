@@ -117,7 +117,7 @@ func (o *OpenAIResponses) streamOnce(
 		return st.failed(ctx, sentParams, llm.ClassifyTransportError(err))
 	}
 	defer resp.Body.Close()
-	if err := validateResponsesHTTPResponse(resp); err != nil {
+	if err := llm.ValidateSSEHTTPResponse(resp); err != nil {
 		return st.failed(ctx, sentParams, err)
 	}
 	streamErr := llm.ReadEventsWithTimeout(ctx, resp.Body, opts.IdleTimeout, st.handleEvent)
