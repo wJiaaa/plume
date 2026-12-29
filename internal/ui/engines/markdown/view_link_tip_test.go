@@ -320,3 +320,86 @@ func TestWrappedLinkTooltipAfterScroll(t *testing.T) {
 	}
 	assertCleanTester(t, tt)
 }
+
+func TestLinkIconTooltipDismissesOnLeaveEscapeAndUnmount(t *testing.T) {
+	const tipText = "docs/guide/spec.md\narchive/v1/guide/spec.md"
+	mounted := ui.NewSignal(true)
+	var iconRect ui.Rect
+	o := &Options{
+		LinkIcon: func(dest string, size float32) (InlineObject, bool) {
+			return InlineObject{
+				Width: 18, Height: 12, Depth: 2,
+				Draw: func(_ *ui.Painter, r ui.Rect) { iconRect = r },
+			}, true
+		},
+		FileLink: func(dest, label string) (FileLink, bool) {
+			return FileLink{
+				Label:   "spec.md",
+				Tooltip: tipText,
+				Choices: []FileLinkChoice{
+					{Label: "a/spec.md", Path: "a/spec.md"},
+					{Label: "b/spec.md", Path: "b/spec.md"},
+				},
+			}, true
+		},
+	}
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(60, 20)).Children(func() {
+			ui.Show(mounted.Get, func() {
+				View("[docs/guide/spec.md](docs/guide/spec.md)", o)
+			})
+		})
+	}, 420, 260)
+	defer tt.Close()
+
+	tt.Frame()
+	link, ok := tt.AccessByRole(ui.RoleLink, "spec.md")
+	if !ok {
+		t.Fatal("未找到重名文件链接 spec.md")
+	}
+	if iconRect.W <= 0 || iconRect.H <= 0 {
+		t.Fatalf("未绘制文件图标对象，link=%+v icon=%+v", link.Bounds, iconRect)
+	}
+
+	// 1. 悬停图标后提示应出现在链接下方，移出指针必须立即消失。
+	hoverForTooltip(tt, iconRect)
+	tip, ok := tt.Find(tipText)
+	if !ok {
+		t.Fatalf("悬停文件图标后未显示多候选路径提示，texts=%q", tt.Texts())
+	}
+	if tip.Y < link.Bounds.Y+link.Bounds.H {
+		t.Fatalf("文件图标提示应位于链接下方：link=%+v tip=%+v", link.Bounds, tip)
+	}
+	tt.MoveTo(ui.Point{X: 4, Y: 4})
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if _, still := tt.Find(tipText); still {
+		t.Fatal("移出文件图标后路径提示未关闭（疑似 TooltipBase 嵌套 AttachTo 泄漏图层）")
+	}
+
+	// 2. 再次悬停图标后按 Esc 必须关闭提示。
+	hoverForTooltip(tt, iconRect)
+	if _, ok := tt.Find(tipText); !ok {
+		t.Fatal("再次悬停文件图标未重新弹出提示")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if _, still := tt.Find(tipText); still {
+		t.Fatal("按 Esc 后文件图标提示未关闭")
+	}
+
+	// 3. 移开重置后再悬停并卸载整棵视图（模拟滚动回收或切换会话），提示必须同步销毁。
+	tt.MoveTo(ui.Point{X: 4, Y: 4})
+	tt.Frame()
+	hoverForTooltip(tt, iconRect)
+	if _, ok := tt.Find(tipText); !ok {
+		t.Fatal("卸载前悬停文件图标未弹出提示")
+	}
+	mounted.Set(false)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if _, still := tt.Find(tipText); still {
+		t.Fatal("视图卸载后文件图标提示仍滞留屏幕")
+	}
+	assertCleanTester(t, tt)
+}

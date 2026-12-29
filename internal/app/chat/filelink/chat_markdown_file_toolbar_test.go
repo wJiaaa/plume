@@ -216,6 +216,35 @@ func TestFileActionsTopEdgeTooltipAndButtonTipClearance(t *testing.T) {
 	if btnTip.Bounds.Y < btn.Bounds.Y+btn.Bounds.H {
 		t.Errorf("操作条在下方时按钮提示应位于按钮下方：button=%+v btnTip=%+v", btn.Bounds, btnTip.Bounds)
 	}
+	// 按 Esc 关闭焦点按钮提示，确认提示层已卸载而非滞留为孤儿图层。
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if _, still := tt.AccessByRole(ui.RoleTooltip, ""); still {
+		t.Fatal("按 Esc 后下方操作条按钮提示未关闭")
+	}
+	// 指针悬停相邻下方按钮后移开，按钮提示同样应在下方展开并在离开后干净关闭。
+	secondBtn, ok := tt.AccessNamed("显示文件")
+	if !ok {
+		t.Fatal("未找到下方操作条第二个按钮")
+	}
+	tt.MoveTo(ui.Point{X: secondBtn.Bounds.X + secondBtn.Bounds.W/2, Y: secondBtn.Bounds.Y + secondBtn.Bounds.H/2})
+	for range 8 {
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	hoverTip, ok := tt.AccessByRole(ui.RoleTooltip, "")
+	if !ok {
+		t.Fatalf("悬停下方操作条按钮后未显示按钮提示，当前文本=%q", tt.Texts())
+	}
+	if hoverTip.Bounds.Y < secondBtn.Bounds.Y+secondBtn.Bounds.H {
+		t.Errorf("悬停下方操作条按钮时提示应位于按钮下方：button=%+v tip=%+v", secondBtn.Bounds, hoverTip.Bounds)
+	}
+	tt.MoveTo(ui.Point{X: 380, Y: 160})
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if _, still := tt.AccessByRole(ui.RoleTooltip, ""); still {
+		t.Fatal("指针移开下方操作条按钮后提示未关闭")
+	}
 	assertCleanReactive(t, tt)
 }
 
