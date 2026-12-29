@@ -63,11 +63,13 @@ func (r *AgentRegistry) recordPluginError(pid string, startGen uint64, err error
 	r.mu.Unlock()
 }
 
-func (r *AgentRegistry) recordAgentError(pid, engineID string, err error) {
+func (r *AgentRegistry) recordAgentError(pid, engineID string, startGen uint64, err error) {
 	msg := strings.TrimSpace(err.Error())
 	r.mu.Lock()
-	if cur := r.plugins[pid]; cur != nil && hasEngineDecl(cur.decls, engineID) {
-		r.statusByAgent[AgentID(pid, engineID)] = agentRuntimeStatus{status: AgentStatusError, lastErr: msg}
+	if cur := r.plugins[pid]; cur != nil && cur.gen == startGen {
+		if _, ok := findEngineDecl(cur.decls, engineID); ok {
+			r.statusByAgent[AgentID(pid, engineID)] = agentRuntimeStatus{status: AgentStatusError, lastErr: msg}
+		}
 	}
 	r.mu.Unlock()
 }
@@ -188,13 +190,13 @@ func buildAgentModel(pid string, decl pluginapi.EngineDecl, pm llm.ProviderModel
 	}
 }
 
-func hasEngineDecl(decls []pluginapi.EngineDecl, engineID string) bool {
+func findEngineDecl(decls []pluginapi.EngineDecl, engineID string) (pluginapi.EngineDecl, bool) {
 	for _, d := range decls {
 		if d.ID == engineID {
-			return true
+			return d, true
 		}
 	}
-	return false
+	return pluginapi.EngineDecl{}, false
 }
 
 func flattenCacheEntryToResponse(entry engineCatalogCacheEntry) pluginapi.EngineModelsResponse {

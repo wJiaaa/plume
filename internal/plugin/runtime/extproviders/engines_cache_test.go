@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -462,4 +463,129 @@ func TestHasPendingModelLoadAgentsByPluginAndDiskMissShortCircuit(t *testing.T) 
 	if reRead {
 		t.Fatal("repeated SlashCommands on same-gen disk miss must not re-read disk cache file")
 	}
+}
+
+func TestRefreshAgentStaleGenerationDoesNotOverwriteReloadedState(t *testing.T) {
+	const pid = "com.vendor.reloadable"
+	const eid = "coder"
+	aid := AgentID(pid, eid)
+	decl := []pluginapi.EngineDecl{{
+		ID:           eid,
+		DisplayName:  "Coder",
+		Capabilities: pluginapi.EngineCapabilities{CWDCommands: true},
+	}}
+
+	t.Run("stale_success_discarded_after_reload", func(t *testing.T) {
+		dataDir := t.TempDir()
+		inv := newFakeEngineInvoker()
+		startedOld := make(chan struct{})
+		releaseOld := make(chan struct{})
+		var blockedFirst atomic.Bool
+
+		inv.listFn = func(_ context.Context, _ string, req pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, error) {
+			if req.Force && blockedFirst.CompareAndSwap(false, true) {
+				close(startedOld)
+				<-releaseOld
+				return pluginapi.EngineModelsResponse{
+					Models:   []pluginapi.EngineModel{{EngineID: eid, ModelID: "stale-model", Name: "Stale"}},
+					Commands: []pluginapi.EngineSlashCommand{{EngineID: eid, Name: "stale-cmd"}},
+				}, nil
+			}
+			return pluginapi.EngineModelsResponse{
+				Models:   []pluginapi.EngineModel{{EngineID: eid, ModelID: "fresh-model", Name: "Fresh"}},
+				Commands: []pluginapi.EngineSlashCommand{{EngineID: eid, Name: "fresh-cmd"}},
+			}, nil
+		}
+
+		ar := NewAgentRegistry(AgentRegistryConfig{Invoker: inv, DataDir: dataDir})
+		if _, err := ar.SyncPlugin(pid, EnginePluginMeta{Version: "1.0.0", ManifestSHA256: "sha-v1"}, decl); err != nil {
+			t.Fatal(err)
+		}
+
+		refreshDone := make(chan []AgentModel, 1)
+		go func() {
+			ms, err := ar.RefreshAgent(context.Background(), aid, "/repo")
+			if err != nil {
+				t.Errorf("RefreshAgent returned unexpected err: %v", err)
+			}
+			refreshDone <- ms
+		}()
+		<-startedOld
+
+		// 热重载推进代际并强刷新代际目录与按目录命令缓存。
+		v2Meta := EnginePluginMeta{Version: "2.0.0", ManifestSHA256: "sha-v2"}
+		if _, err := ar.SyncPlugin(pid, v2Meta, decl); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ar.RefreshAgent(context.Background(), aid, "/repo"); err != nil || len(got) != 1 || got[0].Model.ModelID != "fresh-model" {
+			t.Fatalf("expected fresh-model after reload refresh, got=%+v err=%v", got, err)
+		}
+
+		close(releaseOld)
+		returned := <-refreshDone
+		if len(returned) != 1 || returned[0].Model.ModelID != "fresh-model" {
+			t.Fatalf("stale RefreshAgent must return latest snapshot instead of stale models, got %+v", returned)
+		}
+		if cur := ar.CachedModelsForAgent(aid); len(cur) != 1 || cur[0].Model.ModelID != "fresh-model" {
+			t.Fatalf("stale RefreshAgent must not overwrite reloaded models, got %+v", cur)
+		}
+		if cmds := ar.SlashCommands(aid, "/repo"); len(cmds) != 1 || cmds[0].Name != "fresh-cmd" {
+			t.Fatalf("stale RefreshAgent must not poison CWD commands, got %+v", cmds)
+		}
+
+		// 磁盘缓存也不得被旧代际响应污染。
+		arReloaded := NewAgentRegistry(AgentRegistryConfig{DataDir: dataDir})
+		if _, err := arReloaded.SyncPlugin(pid, v2Meta, decl); err != nil {
+			t.Fatal(err)
+		}
+		if diskModels := arReloaded.CachedModelsForAgent(aid); len(diskModels) != 1 || diskModels[0].Model.ModelID != "fresh-model" {
+			t.Fatalf("stale RefreshAgent must not overwrite disk cache, got %+v", diskModels)
+		}
+	})
+
+	t.Run("stale_error_does_not_poison_reloaded_ready_status", func(t *testing.T) {
+		inv := newFakeEngineInvoker()
+		startedOld := make(chan struct{})
+		releaseOld := make(chan struct{})
+		var blockedFirst atomic.Bool
+
+		inv.listFn = func(_ context.Context, _ string, req pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, error) {
+			if req.Force && blockedFirst.CompareAndSwap(false, true) {
+				close(startedOld)
+				<-releaseOld
+				return pluginapi.EngineModelsResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "old instance died")
+			}
+			return pluginapi.EngineModelsResponse{
+				Models: []pluginapi.EngineModel{{EngineID: eid, ModelID: "fresh-model", Name: "Fresh"}},
+			}, nil
+		}
+
+		ar := NewAgentRegistry(AgentRegistryConfig{Invoker: inv})
+		if _, err := ar.SyncPlugin(pid, EnginePluginMeta{Version: "1.0.0", ManifestSHA256: "sha-v1"}, decl); err != nil {
+			t.Fatal(err)
+		}
+
+		errDone := make(chan error, 1)
+		go func() {
+			_, err := ar.RefreshAgent(context.Background(), aid, "")
+			errDone <- err
+		}()
+		<-startedOld
+
+		if _, err := ar.SyncPlugin(pid, EnginePluginMeta{Version: "2.0.0", ManifestSHA256: "sha-v2"}, decl); err != nil {
+			t.Fatal(err)
+		}
+		if got := ar.ModelsForAgent(aid); len(got) != 1 || got[0].Model.ModelID != "fresh-model" {
+			t.Fatalf("expected fresh-model after reload, got %+v", got)
+		}
+
+		close(releaseOld)
+		if err := <-errDone; err == nil {
+			t.Fatal("expected error returned to stale caller")
+		}
+		info, ok := ar.FindAgent(aid)
+		if !ok || info.Status != AgentStatusReady || info.LastError != "" {
+			t.Fatalf("stale RefreshAgent error must not overwrite reloaded ready status, got ok=%v info=%+v", ok, info)
+		}
+	})
 }
