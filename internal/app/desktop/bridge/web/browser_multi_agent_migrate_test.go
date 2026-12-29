@@ -13,6 +13,8 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -34,7 +36,7 @@ func newSpyMultiPage(sid, u, title string) *spyMultiPage {
 	return p
 }
 
-func (p *spyMultiPage) Load(_ context.Context, target ResolvedTarget) error {
+func (p *spyMultiPage) Load(_ context.Context, target webpage.ResolvedTarget) error {
 	p.url, p.title = target.URL, target.DisplayLabel
 	return nil
 }
@@ -70,15 +72,15 @@ type spyMultiDriver struct {
 	mu      sync.Mutex
 	pages   map[string]*spyMultiPage
 	created []*spyMultiPage
-	factory func(tabID string, target ResolvedTarget) *spyMultiPage
+	factory func(tabID string, target webpage.ResolvedTarget) *spyMultiPage
 }
 
 func newSpyMultiDriver() *spyMultiDriver {
 	return &spyMultiDriver{pages: map[string]*spyMultiPage{}}
 }
 
-func (d *spyMultiDriver) NewPreviewPage(context.Context, PageCreateRequest) (PageHandle, error) {
-	return nil, ErrDriverUnavailable
+func (d *spyMultiDriver) NewPreviewPage(context.Context, webprev.PageCreateRequest) (webprev.PageHandle, error) {
+	return nil, webpage.ErrDriverUnavailable
 }
 func (d *spyMultiDriver) NewBrowserPage(_ context.Context, req BrowserPageCreateRequest) (BrowserPageHandle, error) {
 	d.mu.Lock()
@@ -113,13 +115,13 @@ func TestMultiAgentPoolSharingParallelAndChildLifecycle(t *testing.T) {
 		}
 	})
 
-	t1, err := mgr.PrepareOpenTabForActor(Lease{}, "child-a", "", AgentActor{ID: "child-a", Label: "调研员 A"}, ResolvedTarget{URL: "https://docs.example.com/a", DisplayLabel: "Docs A"}, false, true)
+	t1, err := mgr.PrepareOpenTabForActor(webpage.Lease{}, "child-a", "", AgentActor{ID: "child-a", Label: "调研员 A"}, webpage.ResolvedTarget{URL: "https://docs.example.com/a", DisplayLabel: "Docs A"}, false, true)
 	if err != nil {
 		t.Fatalf("child-a open failed: %v", err)
 	}
 	mgr.SetTabAgentLock("child-a", t1.Info.ID, AgentActor{ID: "child-a", Label: "调研员 A"}, "点击文档", 1, 2)
 
-	t2, err := mgr.PrepareOpenTabForActor(Lease{}, "child-b", "", AgentActor{ID: "child-b", Label: "测试员 B"}, ResolvedTarget{URL: "https://app.example.com/b", DisplayLabel: "App B"}, false, true)
+	t2, err := mgr.PrepareOpenTabForActor(webpage.Lease{}, "child-b", "", AgentActor{ID: "child-b", Label: "测试员 B"}, webpage.ResolvedTarget{URL: "https://app.example.com/b", DisplayLabel: "App B"}, false, true)
 	if err != nil {
 		t.Fatalf("child-b open failed: %v", err)
 	}
@@ -158,11 +160,11 @@ func TestMultiAgentSameTabSerialGateCancelAndIncrementalQuickProbe(t *testing.T)
 	drv := newSpyMultiDriver()
 	mgr := NewBrowserManager(nil, drv, nil)
 
-	tab, err := mgr.PrepareOpenTabForActor(Lease{}, "sess-collab", "", AgentActor{ID: "agent-1"}, ResolvedTarget{URL: "https://collab.example.com", DisplayLabel: "Collab"}, false, true)
+	tab, err := mgr.PrepareOpenTabForActor(webpage.Lease{}, "sess-collab", "", AgentActor{ID: "agent-1"}, webpage.ResolvedTarget{URL: "https://collab.example.com", DisplayLabel: "Collab"}, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tabSame, err := mgr.PrepareOpenTabForActor(Lease{}, "sess-collab", "", AgentActor{ID: "agent-2"}, ResolvedTarget{URL: "https://collab.example.com", DisplayLabel: "Collab"}, false, true)
+	tabSame, err := mgr.PrepareOpenTabForActor(webpage.Lease{}, "sess-collab", "", AgentActor{ID: "agent-2"}, webpage.ResolvedTarget{URL: "https://collab.example.com", DisplayLabel: "Collab"}, false, true)
 	if err != nil || tabSame.Info.ID != tab.Info.ID {
 		t.Fatalf("同 URL 协作应复用同一标签页：tab=%s tabSame=%s err=%v", tab.Info.ID, tabSame.Info.ID, err)
 	}
@@ -218,7 +220,7 @@ func TestMultiAgentSameTabSerialGateCancelAndIncrementalQuickProbe(t *testing.T)
 	// 12 页 Per-Tab 增量推送去重 + QuickProbePage 轻探针校验
 	var tabIDs []string
 	for i := range 12 {
-		info, _, oErr := mgr.OpenTab(context.Background(), "sess-perf", ResolvedTarget{
+		info, _, oErr := mgr.OpenTab(context.Background(), "sess-perf", webpage.ResolvedTarget{
 			URL: fmt.Sprintf("https://perf.example.com/p%d", i), DisplayLabel: fmt.Sprintf("P%d", i),
 		}, true, false)
 		if oErr != nil {
@@ -256,8 +258,8 @@ func TestMigrateSessionDefaultViewportAndRedirectLoopBreaker(t *testing.T) {
 	mgr := NewBrowserManager(nil, drv, NewBrowserSettingsStore(""))
 
 	// 1. 用户开页与 Agent 复用/新建默认均遵循自适应 responsive 视口，仅显式请求时切 desktop 1280×800。
-	userTab, _, err := mgr.OpenTab(context.Background(), "", ResolvedTarget{
-		Kind: TargetHTTP, URL: "https://github.com/", DisplayLabel: "GitHub",
+	userTab, _, err := mgr.OpenTab(context.Background(), "", webpage.ResolvedTarget{
+		Kind: webpage.TargetHTTP, URL: "https://github.com/", DisplayLabel: "GitHub",
 	}, true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -288,8 +290,8 @@ func TestMigrateSessionDefaultViewportAndRedirectLoopBreaker(t *testing.T) {
 		t.Fatal("站点审批白名单迁移结果不符预期")
 	}
 
-	reused, err := mgr.PrepareOpenTab("sess-new-1", ResolvedTarget{
-		Kind: TargetHTTP, URL: "https://github.com/", DisplayLabel: "GitHub",
+	reused, err := mgr.PrepareOpenTab("sess-new-1", webpage.ResolvedTarget{
+		Kind: webpage.TargetHTTP, URL: "https://github.com/", DisplayLabel: "GitHub",
 	}, false, true)
 	if err != nil {
 		t.Fatal(err)
@@ -305,15 +307,15 @@ func TestMigrateSessionDefaultViewportAndRedirectLoopBreaker(t *testing.T) {
 	if desktopTab.Viewport.Preset != ViewportDesktop || desktopTab.Viewport.Width != 1280 || desktopTab.Viewport.Height != 800 {
 		t.Fatalf("显式切桌面视口应为 desktop 1280×800，实际 %+v", desktopTab.Viewport)
 	}
-	reusedDesktop, err := mgr.PrepareOpenTab("sess-new-1", ResolvedTarget{
-		Kind: TargetHTTP, URL: "https://github.com/", DisplayLabel: "GitHub",
+	reusedDesktop, err := mgr.PrepareOpenTab("sess-new-1", webpage.ResolvedTarget{
+		Kind: webpage.TargetHTTP, URL: "https://github.com/", DisplayLabel: "GitHub",
 	}, false, true)
 	if err != nil || reusedDesktop.Info.Viewport.Preset != ViewportDesktop {
 		t.Fatalf("显式设置 desktop 后复用应保持 desktop，实际 %+v err=%v", reusedDesktop.Info.Viewport, err)
 	}
 
 	// 2. 重定向死循环熔断与加载失败记录
-	bp := newBrowserPage(nil, nil, PageBinding{SessionID: "sess-loop", ResourceID: "tab-loop"}, nil, "https://example.com/start", "Start", PolicyOptions{}, false)
+	bp := newBrowserPage(nil, nil, webpage.PageBinding{SessionID: "sess-loop", ResourceID: "tab-loop"}, nil, "https://example.com/start", "Start", webpage.PolicyOptions{}, false)
 	base := time.Now()
 	for i := range browserdata.RedirectLoopThreshold - 1 {
 		allow, tripped, _ := bp.evaluateWillNavigate("https://example.com/404", false, base.Add(time.Duration(i)*100*time.Millisecond))

@@ -4,7 +4,7 @@ package shell
 import (
 	"image/color"
 	"math"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"slices"
 	"testing"
 	"time"

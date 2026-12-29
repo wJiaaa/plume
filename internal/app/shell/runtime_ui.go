@@ -18,14 +18,12 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
 	setdialog "plume/internal/app/settings/dialog"
-	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/screenhost"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	"plume/internal/app/sidebar/rail/sessioncards"
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 	"plume/internal/infra/redact"
@@ -154,18 +152,28 @@ func (a *app) onMainWindowFocused() {
 	a.PluginsSignals().BumpUIMount()
 }
 
+func (a *app) hasPluginOrCollabModalOpen() bool {
+	if a == nil {
+		return false
+	}
+	if a.extUI != nil && a.extUI.HasNativeModalOpen() {
+		return true
+	}
+	return a.nativeCollab.HasModalOpen()
+}
+
 func (a *app) onPanelTabMountSeq(tabID int, kind, windowID string, popout bool, mountSeq uint64) {
 	if a == nil {
 		return
 	}
-	if a.webPanelCtrl != nil && (kind == string(state.PanelBrowser) || kind == string(state.PanelWebPreview)) {
+	if pc := a.nativeWeb.PanelCtrl(); pc != nil && (kind == string(state.PanelBrowser) || kind == string(state.PanelWebPreview)) {
 		_, _, _, newWV := a.panelCtrl.ResolveWebViewTarget(tabID, nil)
 		isBrowser := kind == string(state.PanelBrowser)
 		surfID := kind
 		if isBrowser {
-			surfID = a.webPanelCtrl.BrowserSurfaceID(tabID)
+			surfID = pc.BrowserSurfaceID(tabID)
 		}
-		a.webPanelCtrl.SyncSurfaceMount(surfID, tabID, mountSeq, windowID, popout, newWV, isBrowser)
+		pc.SyncSurfaceMount(surfID, tabID, mountSeq, windowID, popout, newWV, isBrowser)
 		return
 	}
 	if a.extUI == nil {
@@ -333,41 +341,9 @@ func (a *app) mountMainViewWatchers() {
 			firstSyncApprovals = false
 			return
 		}
-		a.syncSessionCardApprovals()
+		a.sessionCards.SyncApprovals()
 	})
-	a.mountNativeCollabWatchers()
-}
-
-func (a *app) sessionCardsEnabled() bool {
-	if a == nil || a.sessionCards == nil {
-		return false
-	}
-	return ui.Untrack(func() bool {
-		return a.Prefs.PluginEnabled(setsessioncards.PluginID, true)
-	})
-}
-
-func (a *app) enableSessionCards() {
-	if a == nil || a.sessionCards == nil || !a.sessionCardsEnabled() {
-		return
-	}
-	now := time.Now()
-	for sid, v := range a.Views {
-		sid = strings.TrimSpace(sid)
-		if sid == "" || v == nil || v.Disposed || v.Cancel == nil {
-			continue
-		}
-		if cur := ui.Untrack(func() sessioncards.Decoration {
-			return a.sessionCards.DecorationFor(sid, false, false)
-		}); cur.Status == sessioncards.Running || cur.Status == sessioncards.WaitingApproval {
-			continue
-		}
-		a.sessionCards.OnTurnStarted(sid, activeTurnStartForView(v, now))
-		if sum, ok := a.FindSession(sid); ok && sum.Archived {
-			a.sessionCards.OnArchived(sid, true)
-		}
-	}
-	a.syncSessionCardApprovals()
+	a.nativeCollab.MountWatchers()
 }
 
 func activeTurnStartForView(v *state.SessionView, fallback time.Time) time.Time {
@@ -382,116 +358,19 @@ func activeTurnStartForView(v *state.SessionView, fallback time.Time) time.Time 
 	return fallback
 }
 
-func (a *app) disableSessionCards() {
-	if a == nil {
-		return
-	}
-	a.sessionCardWaiting = nil
-	if a.sessionCards != nil {
-		a.sessionCards.OnDisabled()
-	}
-}
-
-func (a *app) recordSessionCardTurnStarted(sessionID string, start time.Time) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" || !a.sessionCardsEnabled() {
-		return
-	}
-	delete(a.sessionCardWaiting, sid)
-	a.sessionCards.OnTurnStarted(sid, start)
-}
-
-func (a *app) recordSessionCardTurnFinished(sessionID string, completed bool, at time.Time) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	delete(a.sessionCardWaiting, sid)
-	if !a.sessionCardsEnabled() {
-		return
-	}
-	a.sessionCards.OnTurnFinished(sid, completed, at)
-	// 因为正在查看的会话完成时应立即可见已读语义，所以同步调用 OnViewed 转为 DoneViewed。
-	if completed && deskwin.IsSessionVisible(&a.App, sid) {
-		a.sessionCards.OnViewed(sid)
-	}
-}
-
-func (a *app) recordSessionCardViewed(sessionID string) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" || !a.sessionCardsEnabled() {
-		return
-	}
-	a.sessionCards.OnViewed(sid)
-}
-
-func (a *app) recordSessionCardArchived(sessionID string, archived bool) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" || a.sessionCards == nil {
-		return
-	}
-	a.sessionCards.OnArchived(sid, archived)
-}
-
-func (a *app) recordSessionCardRemoved(sessionID string) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	delete(a.sessionCardWaiting, sid)
-	if a.sessionCards != nil {
-		a.sessionCards.OnRemoved(sid)
-	}
-}
-
-func (a *app) syncSessionCardApprovals() {
-	if a == nil || a.sessionCards == nil {
-		return
-	}
-	if !a.sessionCardsEnabled() {
-		a.sessionCardWaiting = nil
-		return
-	}
-	now := time.Now()
-	curWaiting := make(map[string]struct{}, len(a.AgentRuntime.Approvals))
-	for _, pa := range a.AgentRuntime.Approvals {
-		if pa == nil || pa.Answering {
-			continue
-		}
-		if sid := strings.TrimSpace(pa.Req.SessionID); sid != "" {
-			curWaiting[sid] = struct{}{}
-		}
-	}
-	for sid := range a.sessionCardWaiting {
-		if _, still := curWaiting[sid]; !still {
-			a.sessionCards.OnApprovalChanged(sid, false, now)
-		}
-	}
-	for sid := range curWaiting {
-		if _, had := a.sessionCardWaiting[sid]; !had {
-			a.sessionCards.OnApprovalChanged(sid, true, now)
-		}
-	}
-	if len(curWaiting) == 0 {
-		a.sessionCardWaiting = nil
-		return
-	}
-	a.sessionCardWaiting = curWaiting
-}
-
 func (a *app) publishLifecycle(ev pluginapi.HookEvent) {
 	if a == nil {
 		return
 	}
 	switch ev.Name {
 	case pluginapi.EventSessionOpened, pluginapi.EventSessionFocusChanged:
-		a.recordSessionCardViewed(ev.SessionID)
+		a.sessionCards.RecordViewed(ev.SessionID)
 	case pluginapi.EventSessionDeleted:
-		a.recordSessionCardRemoved(ev.SessionID)
+		a.sessionCards.RecordRemoved(ev.SessionID)
 	case pluginapi.EventSessionArchived:
 		if p, err := pluginapi.DecodeSessionArchivedPayload(ev); err == nil {
-			a.recordSessionCardArchived(ev.SessionID, p.Archived)
-			a.syncNativeCollabSessionArchived(ev.SessionID, p.Archived)
+			a.sessionCards.RecordArchived(ev.SessionID, p.Archived)
+			a.nativeCollab.SyncSessionArchived(ev.SessionID, p.Archived)
 		}
 	}
 	if rt := a.pluginRT.Load(); rt != nil {
@@ -504,8 +383,8 @@ func (a *app) publishSessionDeleted(sessionID, owner, cwd string) {
 		return
 	}
 	sid := strings.TrimSpace(sessionID)
-	a.recordSessionCardRemoved(sid)
-	a.syncNativeCollabSessionDeleted(sid)
+	a.sessionCards.RecordRemoved(sid)
+	a.nativeCollab.SyncSessionDeleted(sid)
 	if a.pluginUIMgr != nil && sid != "" {
 		if raw, err := json.Marshal(map[string]string{"sessionId": sid}); err == nil {
 			a.pluginUIMgr.DispatchHostEventToSessionSlot(pluginapi.UISlotToolCard, sid, pluginui.EventHostSessionDeleted, raw)
@@ -542,10 +421,10 @@ func (a *app) publishTurnStarted(sessionID, parentID, _ string) {
 		return
 	}
 	now := time.Now()
-	a.recordSessionCardTurnStarted(sid, now)
-	a.onWebTurnStarted(sid)
+	a.sessionCards.RecordTurnStarted(sid, now)
+	a.nativeWeb.OnTurnStarted(sid)
 	tid := strings.TrimSpace(a.activeTurnID(sid))
-	a.syncNativeCollabTurnStarted(sid, tid)
+	a.nativeCollab.SyncTurnStarted(sid, tid)
 	if hub := a.liveHub(); hub != nil {
 		hub.RecordStepStart(sid, tid, 0)
 	}
@@ -575,8 +454,8 @@ func (a *app) publishTurnFinished(sessionID, outcome string) {
 		hub.FinishSession(sid)
 	}
 	normOutcome := capabilities.NormalizeHookOutcome(outcome)
-	a.recordSessionCardTurnFinished(sid, normOutcome == pluginapi.OutcomeCompleted, time.Now())
-	a.onWebTurnFinished(sid)
+	a.sessionCards.RecordTurnFinished(sid, normOutcome == pluginapi.OutcomeCompleted, time.Now())
+	a.nativeWeb.OnTurnFinished(sid)
 	errMsg := ""
 	if normOutcome == pluginapi.OutcomeFailed {
 		errMsg = a.lastSessionFailureMessage(sid)
@@ -589,7 +468,7 @@ func (a *app) publishTurnFinished(sessionID, outcome string) {
 			payload = raw
 		}
 	}
-	a.syncNativeCollabTurnFinished(sid, tid, normOutcome, stopReason, errMsg)
+	a.nativeCollab.SyncTurnFinished(sid, tid, normOutcome, stopReason, errMsg)
 	a.publishLifecycle(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		SessionID: sid,

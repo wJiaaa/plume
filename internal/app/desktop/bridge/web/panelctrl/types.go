@@ -32,9 +32,11 @@ type PanelController interface {
 
 // Deps 汇总构造 panelctrl.Controller 所需的原生宿主服务与最小壳层回调（零互斥锁、零双轨字段）。
 type Deps struct {
-	Service      *deskweb.Service
-	PanelCtrl    PanelController
-	SessionStore *session.Store
+	Service               *deskweb.Service
+	EnsureService         func() *deskweb.Service
+	OnSearchEngineChanged func()
+	PanelCtrl             PanelController
+	SessionStore          *session.Store
 
 	LifeCtx            func() context.Context
 	Spawn              func(fn func())

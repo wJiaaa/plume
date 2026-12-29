@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"testing"
 )
 
@@ -17,7 +18,7 @@ func TestBrowserMultiSurfaceSameURLAndIsolation(t *testing.T) {
 	svc := NewService(ServiceOptions{DataDir: dataDir, PageDriver: drv})
 	defer svc.Close()
 
-	lease := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	const (
@@ -30,7 +31,7 @@ func TestBrowserMultiSurfaceSameURLAndIsolation(t *testing.T) {
 	mgr.BindSurfaceWindowKey(sid, surf2, "browser:win-2", false, false)
 
 	// 1. 两个独立窗口同时打开完全相同的 URL：必须各自创建独立标签与独立句柄，互不复用也不覆盖。
-	sameTarget, err := ResolveTarget("https://docs.example.com/shared", PolicyOptions{DataDir: dataDir})
+	sameTarget, err := webpage.ResolveTarget("https://docs.example.com/shared", webpage.PolicyOptions{DataDir: dataDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestBrowserMultiSurfaceSameURLAndIsolation(t *testing.T) {
 
 	// 2. 窗内再打开第二个标签：同窗按 URL 去重，且 ListTabsForSurface/TryResolveHandleForSurface 严格隔离，
 	//    而 Agent 使用的 ListTabs 仍能看见整个会话全部窗口的标签。
-	extraTarget, _ := ResolveTarget("https://news.example.com/feed", PolicyOptions{DataDir: dataDir})
+	extraTarget, _ := webpage.ResolveTarget("https://news.example.com/feed", webpage.PolicyOptions{DataDir: dataDir})
 	t1b, _, err := mgr.OpenTabWithLease(ctx, lease, sid, surf1, extraTarget, true, false)
 	if err != nil {
 		t.Fatalf("win1 open second tab: %v", err)
@@ -124,7 +125,7 @@ func TestBrowserMoveTabToSurfaceDetachesOldHandleAndPreservesSiblings(t *testing
 	svc := NewService(ServiceOptions{DataDir: dataDir, PageDriver: drv})
 	defer svc.Close()
 
-	lease := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	const (
@@ -135,8 +136,8 @@ func TestBrowserMoveTabToSurfaceDetachesOldHandleAndPreservesSiblings(t *testing
 	mgr := svc.BrowserManager()
 	mgr.BindSurfaceWindowKey(sid, surf1, "browser:src", true, false)
 
-	u1, _ := ResolveTarget("https://alpha.example.com", PolicyOptions{DataDir: dataDir})
-	u2, _ := ResolveTarget("https://beta.example.com", PolicyOptions{DataDir: dataDir})
+	u1, _ := webpage.ResolveTarget("https://alpha.example.com", webpage.PolicyOptions{DataDir: dataDir})
+	u2, _ := webpage.ResolveTarget("https://beta.example.com", webpage.PolicyOptions{DataDir: dataDir})
 	tabA, hA, err := mgr.OpenTabWithLease(ctx, lease, sid, surf1, u1, true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -184,12 +185,12 @@ func TestBrowserVisiblePopoutSurfaceProtectedFromLRUEviction(t *testing.T) {
 	svc := NewService(ServiceOptions{DataDir: dataDir, PageDriver: drv})
 	defer svc.Close()
 
-	lease := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 	mgr := svc.BrowserManager()
 
 	const popSurf = "ext:plume.browser:browser-panel:99"
-	tPop, _ := ResolveTarget("https://pinned.example.com", PolicyOptions{DataDir: dataDir})
+	tPop, _ := webpage.ResolveTarget("https://pinned.example.com", webpage.PolicyOptions{DataDir: dataDir})
 	_, hPop, err := mgr.OpenTabWithLease(ctx, lease, "sess-pop", popSurf, tPop, true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +199,7 @@ func TestBrowserVisiblePopoutSurfaceProtectedFromLRUEviction(t *testing.T) {
 	mgr.SetSurfaceVisible("sess-pop", popSurf, true)
 	for i := range MaxWarmSessions + 1 {
 		otherSID := "sess-other-" + string(rune('a'+i))
-		tgt, _ := ResolveTarget("https://other.example.com/"+otherSID, PolicyOptions{DataDir: dataDir})
+		tgt, _ := webpage.ResolveTarget("https://other.example.com/"+otherSID, webpage.PolicyOptions{DataDir: dataDir})
 		if _, _, err := mgr.OpenTabWithLease(ctx, lease, otherSID, "ext:plume.browser:browser-panel:1", tgt, true, false); err != nil {
 			t.Fatal(err)
 		}
@@ -209,7 +210,7 @@ func TestBrowserVisiblePopoutSurfaceProtectedFromLRUEviction(t *testing.T) {
 
 	// 弹出窗关闭后取消可见保护，再开新会话时允许正常按 LRU 淘汰。
 	mgr.SetSurfaceVisible("sess-pop", popSurf, false)
-	extra, _ := ResolveTarget("https://other.example.com/evict-trigger", PolicyOptions{DataDir: dataDir})
+	extra, _ := webpage.ResolveTarget("https://other.example.com/evict-trigger", webpage.PolicyOptions{DataDir: dataDir})
 	if _, _, err := mgr.OpenTabWithLease(ctx, lease, "sess-trigger", "ext:plume.browser:browser-panel:1", extra, true, false); err != nil {
 		t.Fatal(err)
 	}
@@ -224,13 +225,13 @@ func TestBrowserTabsPersistWindowKeyAndRehydrateMultiWindow(t *testing.T) {
 
 	// 1. 两个窗口保存相同 URL 到 tabs.json，重启后必须保留各自 WindowKey 并可分别绑定回不同新 surfaceID。
 	svc1 := NewService(ServiceOptions{DataDir: dataDir, PageDriver: newFakePageDriver()})
-	lease1 := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease1 := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
 	svc1.RegisterLease(lease1)
 	mgr1 := svc1.BrowserManager()
 	mgr1.BindSurfaceWindowKey("s-persist", "ext:plume.browser:browser-panel:1", "win-key-A", true, false)
 	mgr1.BindSurfaceWindowKey("s-persist", "ext:plume.browser:browser-panel:2", "win-key-B", false, false)
 
-	shared, _ := ResolveTarget("https://same.example.com/dashboard", PolicyOptions{DataDir: dataDir})
+	shared, _ := webpage.ResolveTarget("https://same.example.com/dashboard", webpage.PolicyOptions{DataDir: dataDir})
 	if _, _, err := mgr1.OpenTabWithLease(ctx, lease1, "s-persist", "ext:plume.browser:browser-panel:1", shared, true, false); err != nil {
 		t.Fatal(err)
 	}

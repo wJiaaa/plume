@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/sessionctl"
@@ -17,6 +18,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery/rolepolicy"
 	wt "plume/internal/core/workspace/gitutil/worktree"
+	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -93,6 +95,19 @@ func New(deps Deps) *Host {
 			if h.deps.OnOfferDismiss != nil {
 				h.deps.OnOfferDismiss(owner, sessionID, offerID)
 			}
+		},
+		// 因为 turnctl/collab 不依赖 mygo/ui，所以由组合门面在主线程将超限事件渲染为 Toast。
+		OnAutoWakeLimitHit: func(sessionID, title string, limit int, onJump func()) {
+			if h.app == nil {
+				return
+			}
+			h.app.PushToast(ui.Toast{
+				ID:       "collab-autowake-limit-" + sessionID,
+				Type:     "warning",
+				Action:   locales.AppToastJump(),
+				Title:    locales.CollabChainQuotaHitToast(title, limit),
+				OnAction: onJump,
+			})
 		},
 		IsSideChatOwner: func(owner string) bool {
 			return strings.EqualFold(strings.TrimSpace(owner), sideChatModuleID)

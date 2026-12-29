@@ -1,5 +1,5 @@
-// task_projection.go 定义对话流消费的窄只读任务投影接口、三层确定性轮次归属与分组缓存，
-// 核心入口为 TaskProjectionProvider、GroupTaskCapsulesByRound 与 TaskCapsuleGroupCache。
+// task_projection.go 定义对话流消费的窄只读任务投影接口、基于 TaskLedger 的 TaskProjection 适配器、
+// 三层确定性轮次归属与分组缓存，核心入口为 TaskProjectionProvider、NewTaskProjection、GroupTaskCapsulesByRound 与 TaskCapsuleGroupCache。
 package transcript
 
 import (
@@ -11,8 +11,10 @@ import (
 
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/ui/atoms/display"
 )
 
@@ -77,6 +79,78 @@ type TaskProjectionProvider interface {
 	Version(parentID string) uint64
 	ListTasks(parentID string) []TaskCapsuleItem
 	Subscribe(fn func(parentID string)) func()
+}
+
+// TaskProjection 将宿主 TaskLedger 以只读契约投影给对话流任务状态胶囊。
+type TaskProjection struct {
+	rt *state.Runtime
+}
+
+var _ TaskProjectionProvider = (*TaskProjection)(nil)
+
+// NewTaskProjection 构造基于宿主 TaskLedger 的只读任务投影适配器。
+func NewTaskProjection(rt *state.Runtime) *TaskProjection {
+	return &TaskProjection{rt: rt}
+}
+
+func (p *TaskProjection) ledger() *delivery.TaskLedger {
+	if p == nil || p.rt == nil || p.rt.Collab == nil {
+		return nil
+	}
+	return p.rt.Collab.Tasks()
+}
+
+// Version 返回指定父会话在任务账本中的单调递增版本号。
+func (p *TaskProjection) Version(parentID string) uint64 {
+	return p.ledger().ParentVersion(parentID)
+}
+
+// ListTasks 返回指定父会话应渲染在对话流胶囊中的只读子智能体任务快照列表。
+func (p *TaskProjection) ListTasks(parentID string) []TaskCapsuleItem {
+	records := p.ledger().ListForParent(parentID)
+	if len(records) == 0 {
+		return nil
+	}
+	out := make([]TaskCapsuleItem, 0, len(records))
+	for _, rec := range records {
+		if !collabdata.IsSubagentTaskRecord(rec) {
+			continue
+		}
+		origin := ""
+		if rec.IsProviderNative() {
+			origin = TaskCapsuleOriginProviderNative
+		}
+		agentName := strings.TrimSpace(rec.Agent)
+		if strings.HasPrefix(strings.ToLower(agentName), "eng-") {
+			prov := strings.TrimSpace(rec.Provider)
+			if prov != "" && !strings.HasPrefix(strings.ToLower(prov), "eng-") {
+				agentName = prov
+			} else if idx := strings.LastIndex(agentName, "-"); idx > 0 && idx+1 < len(agentName) {
+				agentName = agentName[idx+1:]
+			} else {
+				agentName = "subagent"
+			}
+		}
+		out = append(out, TaskCapsuleItem{
+			ID: rec.ID, ParentID: rec.ParentSessionID, ChildSessionID: rec.ChildSessionID,
+			ToolCallID: rec.ToolCallID, Origin: origin, Provider: rec.Provider,
+			Agent: agentName, Description: rec.Description,
+			State: TaskCapsuleState(rec.State), Error: rec.Error,
+			CurrentActivity: rec.CurrentActivity, ToolCallCount: rec.ToolCallCount,
+			CanStop:   !rec.IsProviderNative() && rec.State.IsActive(),
+			CreatedAt: rec.CreatedAt, StartedAt: rec.StartedAt,
+			UpdatedAt: rec.UpdatedAt, FinishedAt: rec.FinishedAt,
+		})
+	}
+	return out
+}
+
+// Subscribe 订阅任务账本变更并返回幂等取消函数。
+func (p *TaskProjection) Subscribe(fn func(parentID string)) func() {
+	if l := p.ledger(); l != nil {
+		return l.Subscribe(fn)
+	}
+	return func() {}
 }
 
 // TaskRoundWindow 描述单个对话回合的索引、工具调用集合与毫秒时间窗（直接复用 TranscriptRoundRef 避免零值拷贝）。

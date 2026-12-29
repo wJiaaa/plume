@@ -255,7 +255,7 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 	}
 
 	// 1c. 经原生 subagents 角色存储保存自定义子智能体角色，验证 mention 聚合器立即返回新角色。
-	if _, err := h.app.collabSubagents.Roles().SaveUserRole(subagent.RoleDraft{
+	if _, err := h.app.nativeCollab.SubagentsModule().Roles().SaveUserRole(subagent.RoleDraft{
 		Name:        "custom-avatar-agent",
 		Description: "校验自定义角色保存与提及发现",
 		Prompt:      "be helpful",
@@ -263,7 +263,7 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 	}); err != nil {
 		t.Fatalf("保存自定义子智能体失败：%v", err)
 	}
-	h.app.mentionAgg.Invalidate()
+	h.app.nativeCollab.InvalidateMentions()
 	_ = pluginRT
 	var foundCustom bool
 	h.applyUntil("查询新建自定义子智能体角色提及", func() bool {

@@ -21,6 +21,7 @@ import (
 
 	chatcomposer "plume/internal/app/chat/composer"
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
@@ -106,15 +107,15 @@ func TestBrowserOmniboxUsesCurrentStartPageSearchEngine(t *testing.T) {
 	sid := seedNamedSession(t, h, "起始页搜索").ID
 	h.app.sessions.OpenSession(sid)
 	waitSessionLoaded(t, h, sid)
-	h.app.webPanelCtrl.OpenBrowserPanel(sid)
+	h.app.nativeWeb.PanelCtrl().OpenBrowserPanel(sid)
 	h.settle()
-	deps := h.app.buildBrowserStartPageHost()
+	deps := h.app.nativeWeb.BuildBrowserStartPageHost()
 	if err := deps.AddSearchEngine("Example", "https://example.com/?q=%s"); err != nil {
 		t.Fatal(err)
 	}
 	search := func(want string) {
 		t.Helper()
-		if _, err := h.app.webPanelCtrl.OpenURL(context.Background(), sid, "", "plume test", "", false); err != nil {
+		if _, err := h.app.nativeWeb.PanelCtrl().OpenURL(context.Background(), sid, "", "plume test", "", false); err != nil {
 			t.Fatal(err)
 		}
 		tabs := svc.BrowserManager().ListTabs(sid)
@@ -189,21 +190,21 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 	mgr := svc.BrowserManager()
 
 	// 在浏览器中创建 3 张风格各异的标签页：清洗域名页 + 双 Agent 各自独立操控的页面。
-	t1, err := mgr.PrepareOpenTab(curSess.ID, deskweb.ResolvedTarget{
+	t1, err := mgr.PrepareOpenTab(curSess.ID, webpage.ResolvedTarget{
 		URL:          "https://www.bing.com/search?q=plume",
 		DisplayLabel: "https://www.bing.com/search?q=plume",
 	}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t2, err := mgr.PrepareOpenTab(curSess.ID, deskweb.ResolvedTarget{
+	t2, err := mgr.PrepareOpenTab(curSess.ID, webpage.ResolvedTarget{
 		URL:          "https://docs.github.com/en/get-started",
 		DisplayLabel: "GitHub Docs",
 	}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t3, err := mgr.PrepareOpenTab(curSess.ID, deskweb.ResolvedTarget{
+	t3, err := mgr.PrepareOpenTab(curSess.ID, webpage.ResolvedTarget{
 		URL:          "http://127.0.0.1:5192/site/",
 		DisplayLabel: "Satin · UI 组件库",
 	}, true, false)
@@ -329,7 +330,7 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 		{"https://webkit.org/blog/", "WebKit Blog"},
 		{"https://lucide.dev/icons/", "Lucide Icons"},
 	} {
-		created, err := mgr.PrepareOpenTab(curSess.ID, deskweb.ResolvedTarget{
+		created, err := mgr.PrepareOpenTab(curSess.ID, webpage.ResolvedTarget{
 			URL: spec.u, DisplayLabel: spec.title,
 		}, true, false)
 		if err != nil {
@@ -453,7 +454,7 @@ func TestBrowserDraftAdoptContextSnapshotAndPoliteReveal(t *testing.T) {
 	mgr := svc.BrowserManager()
 
 	// 1. 欢迎页草稿会话（sid==""）预开网页标签，过继到真实会话后应原样保留且被发轮上下文快照采集。
-	draftTab, err := mgr.PrepareOpenTab("", deskweb.ResolvedTarget{
+	draftTab, err := mgr.PrepareOpenTab("", webpage.ResolvedTarget{
 		URL: "https://example.com/draft", DisplayLabel: "Draft Docs",
 	}, true, false)
 	if err != nil {
@@ -461,7 +462,7 @@ func TestBrowserDraftAdoptContextSnapshotAndPoliteReveal(t *testing.T) {
 	}
 	sess := seedNamedSession(t, h, "草稿过继与礼貌揭示")
 	refreshHarnessSessions(t, h)
-	h.app.webPanelCtrl.AdoptDraft(sess.ID)
+	h.app.nativeWeb.PanelCtrl().AdoptDraft(sess.ID)
 	h.app.CommitActiveSession(sess.ID)
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sess.ID}
 	h.app.panelCtrl.ActivateScope(scope)
@@ -470,7 +471,7 @@ func TestBrowserDraftAdoptContextSnapshotAndPoliteReveal(t *testing.T) {
 	if !ok || adopted.URL != "https://example.com/draft" {
 		t.Fatalf("草稿浏览器标签过继后应保留原 TabID 与 URL：ok=%v info=%+v", ok, adopted)
 	}
-	snaps := h.app.webPanelCtrl.SnapshotBrowserPanelContext(sess.ID)
+	snaps := h.app.nativeWeb.PanelCtrl().SnapshotBrowserPanelContext(sess.ID)
 	if len(snaps) != 1 || snaps[0].TabID != draftTab.Info.ID || snaps[0].URL != "https://example.com/draft" {
 		t.Fatalf("发轮上下文快照应采集过继后的浏览器标签：got=%+v", snaps)
 	}
@@ -482,7 +483,7 @@ func TestBrowserDraftAdoptContextSnapshotAndPoliteReveal(t *testing.T) {
 	if !ok {
 		t.Fatal("打开项目文件面板失败")
 	}
-	h.app.webPanelCtrl.RevealBrowserPanelPolite(sess.ID)
+	h.app.nativeWeb.PanelCtrl().RevealBrowserPanelPolite(sess.ID)
 	h.settle()
 	browserKind := state.PanelBrowser
 	if act, ok := h.app.panelCtrl.ActiveTab(); !ok || act.ID != filesRef.ID {
@@ -496,14 +497,14 @@ func TestBrowserDraftAdoptContextSnapshotAndPoliteReveal(t *testing.T) {
 	// 3. 用户主动关闭浏览器面板标签后记录抑制态：本轮内再次礼貌揭示不得强弹；新回合开始后解除抑制。
 	h.app.panelCtrl.Close(browserIDs[0], true)
 	h.settle()
-	h.app.webPanelCtrl.RevealBrowserPanelPolite(sess.ID)
+	h.app.nativeWeb.PanelCtrl().RevealBrowserPanelPolite(sess.ID)
 	h.settle()
 	if got := h.app.panelCtrl.MainTabIDsByKind(browserKind); len(got) != 0 {
 		t.Fatalf("用户主动关闭浏览器标签后本轮内礼貌揭示不得强弹：got=%v", got)
 	}
-	h.app.webPanelCtrl.OnTurnStarted(sess.ID)
+	h.app.nativeWeb.PanelCtrl().OnTurnStarted(sess.ID)
 	drainTestUpdates(h)
-	h.app.webPanelCtrl.RevealBrowserPanelPolite(sess.ID)
+	h.app.nativeWeb.PanelCtrl().RevealBrowserPanelPolite(sess.ID)
 	h.settle()
 	if got := h.app.panelCtrl.MainTabIDsByKind(browserKind); len(got) != 1 {
 		t.Fatalf("新回合开始解除抑制后礼貌揭示应可重新挂载浏览器标签：got=%v", got)

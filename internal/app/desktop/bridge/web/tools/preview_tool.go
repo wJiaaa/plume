@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	"plume/internal/app/state/kit/tweakbar"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
@@ -38,7 +38,7 @@ type previewTool struct{ tk *Toolkit }
 func (t *previewTool) ReadOnly() bool { return false }
 
 func (t *previewTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolPreview, Kind: prompt.ToolKindCreate, Plugin: deskweb.PreviewPluginID, Builtin: true}
+	return prompt.ToolMeta{Name: ToolPreview, Kind: prompt.ToolKindCreate, Plugin: webprev.PreviewPluginID, Builtin: true}
 }
 
 func (t *previewTool) Definition() llm.ToolDefinition {
@@ -96,21 +96,21 @@ func (t *previewTool) Execute(ctx context.Context, tc *agent.ToolContext, input 
 	return t.tk.buildPreviewPublishOutput(snap)
 }
 
-func buildPreviewCreateRequest(sessionID, cwd string, tc *agent.ToolContext, in previewToolInput) (deskweb.PreviewCreateRequest, error) {
+func buildPreviewCreateRequest(sessionID, cwd string, tc *agent.ToolContext, in previewToolInput) (webprev.PreviewCreateRequest, error) {
 	id := strings.TrimSpace(in.ID)
 	if id != "" {
-		if err := deskweb.ValidateSnapshotID(id); err != nil {
-			return deskweb.PreviewCreateRequest{}, err
+		if err := webprev.ValidateSnapshotID(id); err != nil {
+			return webprev.PreviewCreateRequest{}, err
 		}
 	}
 	if in.Height < 0 {
-		return deskweb.PreviewCreateRequest{}, fmt.Errorf("preview: height must be non-negative")
+		return webprev.PreviewCreateRequest{}, fmt.Errorf("preview: height must be non-negative")
 	}
 	var extraRoots []string
 	if tc != nil {
 		extraRoots = tc.Scope.ExtraRoots
 	}
-	return deskweb.PreviewCreateRequest{
+	return webprev.PreviewCreateRequest{
 		ID:         id,
 		SessionID:  strings.TrimSpace(sessionID),
 		Title:      strings.TrimSpace(in.Title),
@@ -127,8 +127,8 @@ func buildPreviewCreateRequest(sessionID, cwd string, tc *agent.ToolContext, in 
 
 func (t *Toolkit) buildPreviewCheckOutput(
 	tc *agent.ToolContext,
-	snap deskweb.PreviewSnapshot,
-	checkRes *deskweb.PreviewCheckResult,
+	snap webprev.PreviewSnapshot,
+	checkRes *webprev.PreviewCheckResult,
 ) agent.ToolOutput {
 	height := max(snap.Height, defaultPreviewHeight)
 	var exceptions, consoleErrs []string
@@ -201,7 +201,7 @@ func (t *Toolkit) buildPreviewCheckOutput(
 	}
 }
 
-func (t *Toolkit) buildPreviewPublishOutput(snap deskweb.PreviewSnapshot) agent.ToolOutput {
+func (t *Toolkit) buildPreviewPublishOutput(snap webprev.PreviewSnapshot) agent.ToolOutput {
 	if !snap.Published {
 		msg := "preview publish blocked: snapshot has not passed check=true with zero errors"
 		return agent.ToolOutput{Content: msg, IsError: true, Summary: msg}

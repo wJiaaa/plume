@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 )
 
 type failingCompLoadHandle struct {
@@ -22,7 +23,7 @@ type failingCompLoadHandle struct {
 	loadErr error
 }
 
-func (h *failingCompLoadHandle) Load(ctx context.Context, target ResolvedTarget) error {
+func (h *failingCompLoadHandle) Load(ctx context.Context, target webpage.ResolvedTarget) error {
 	if h.loadErr != nil {
 		return h.loadErr
 	}
@@ -102,8 +103,8 @@ func TestEnsureTabHandlePropagatesCompensationLoadError(t *testing.T) {
 	}
 
 	mgr := NewBrowserManager(nil, drv, NewBrowserSettingsStore(""))
-	targetA := ResolvedTarget{URL: "https://example.com/a", DisplayLabel: "A"}
-	targetB := ResolvedTarget{URL: "https://example.com/b", DisplayLabel: "B"}
+	targetA := webpage.ResolvedTarget{URL: "https://example.com/a", DisplayLabel: "A"}
+	targetB := webpage.ResolvedTarget{URL: "https://example.com/b", DisplayLabel: "B"}
 
 	prep, err := mgr.PrepareOpenTab("s1", targetA, true, false)
 	if err != nil {

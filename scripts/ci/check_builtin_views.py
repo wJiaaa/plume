@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Plume 零内置契约插件 / 零内置原生视图永久防回流机械门禁（终态守卫）：
-1. 永久拦截已物理退役的内置契约插件与内置原生视图目录/文件（含 internal/app/pluginviews/、internal/plugin/builtin/ops/、wire_builtin_views.go、builtin_contract.go 等）；
+1. 永久拦截已物理退役的内置契约插件与内置原生视图目录/文件（含 internal/app/pluginviews/、internal/plugin/builtin/、internal/plugin/builtin/ops/、wire_builtin_views.go、builtin_contract.go 等）；
 2. 拦截全仓非测试生产 Go 代码中任何对退役符号的回流引用（NativeView*、RegisterBuiltinContractPlugin*、BuiltinContractSpec、NativeHost 等）；
 3. 静态守卫：拦截全仓任何非 *_test.go 生产文件（除 internal/plugin/host/inproc.go 与 internal/plugin/runtime/test_inproc.go 定义本身外）调用或引用进程内测试夹具入口（RegisterTestInProcessPlugin / TestInProcessPluginSpec / RegisterInProcessPlugin / InProcessPluginSpec），并禁止上述两个定义文件引入 testing 包；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
@@ -27,8 +27,9 @@ SKIP_DIRS: frozenset[str] = frozenset({
 
 # 已物理退役并永久禁止回流的文件与目录（相对仓库根）。
 RETIRED_PATHS: tuple[str, ...] = (
-    # Wave 7 终态物理退役：0 内置原生视图域、0 内置契约插件目录与相关装配/测试残余。
+    # Wave 7 终态物理退役：0 内置原生视图域、0 内置契约插件目录与相关装配/测试残余（documents 已迁至 L0 infra/doctext/documents）。
     "internal/app/pluginviews",
+    "internal/plugin/builtin",
     "internal/plugin/builtin/ops",
     "internal/app/shell/wire_builtin_views.go",
     "internal/app/shell/pluginops/actions/native_deps.go",
@@ -449,6 +450,7 @@ def run_self_test() -> int:
     for case_name, rel_path, is_dir in (
         ("retired_pluginviews_dir", "internal/app/pluginviews", True),
         ("retired_pluginviews_file", "internal/app/pluginviews/ops/image/view.go", False),
+        ("retired_plugin_builtin_dir", "internal/plugin/builtin", True),
         ("retired_builtin_ops_dir", "internal/plugin/builtin/ops", True),
         ("retired_builtin_ops_file", "internal/plugin/builtin/ops/image/server.go", False),
         ("retired_wire_builtin_views", "internal/app/shell/wire_builtin_views.go", False),

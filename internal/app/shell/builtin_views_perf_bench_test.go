@@ -2333,7 +2333,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		activeSurfaces, _, _ := t11Mgr.ActiveCounts()
 		totalWeb, _, _ := h.app.pluginUIMgr.ActiveCounts()
 		webBindings := totalWeb + activeSurfaces
-		if webSvc := h.app.webSvc.Load(); webSvc != nil {
+		if webSvc := h.app.nativeWeb.Service(); webSvc != nil {
 			ps := webSvc.PoolStats()
 			webBindings += ps.ActiveChatCards + ps.ActivePanels
 			if bm := webSvc.BrowserManager(); bm != nil {

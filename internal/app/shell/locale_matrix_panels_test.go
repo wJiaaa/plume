@@ -6,7 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"testing"
 	"time"
 

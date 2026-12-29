@@ -16,7 +16,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	"plume/internal/app/state"
 	"plume/internal/core/session"
@@ -112,7 +112,7 @@ func saveScreenshotViaWebtools(homeDir string, wctx ExternalWebContext, savePath
 	switch {
 	case err == nil:
 		return saved, nil
-	case errors.Is(err, deskweb.ErrPathTraversal), errors.Is(err, deskweb.ErrSensitivePath), errors.Is(err, os.ErrPermission):
+	case errors.Is(err, webpage.ErrPathTraversal), errors.Is(err, webpage.ErrSensitivePath), errors.Is(err, os.ErrPermission):
 		return "", webhost.ErrWebPermissionDenied
 	case errors.Is(err, webtools.ErrScreenshotWorkspaceRequired):
 		return "", webhost.ErrWebInvalidArgument

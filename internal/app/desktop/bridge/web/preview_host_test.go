@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 )
 
 func TestPreviewPoolHardCapsChat4AndPanel6(t *testing.T) {
@@ -23,14 +25,14 @@ func TestPreviewPoolHardCapsChat4AndPanel6(t *testing.T) {
 	})
 	defer svc.Close()
 
-	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	// 连续激活 6 个对话流卡片 -> 活跃卡片硬上限严格 <= 4，最久未用 2 个被拍静帧并销毁。
 	chatIDs := make([]string, 6)
-	chatHandles := make([]PageHandle, 6)
+	chatHandles := make([]webprev.PageHandle, 6)
 	for i := range 6 {
-		snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, PreviewCreateRequest{
+		snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, webprev.PreviewCreateRequest{
 			SessionID: "s-chat",
 			Title:     "Card",
 			Files:     map[string]string{"index.html": "<h1>card</h1>"},
@@ -46,7 +48,7 @@ func TestPreviewPoolHardCapsChat4AndPanel6(t *testing.T) {
 		chatHandles[i] = h
 	}
 	stats := svc.PoolStats()
-	if stats.ActiveChatCards != MaxActiveChatCardWebViews || stats.MaxChatCards != 4 {
+	if stats.ActiveChatCards != webprev.MaxActiveChatCardWebViews || stats.MaxChatCards != 4 {
 		t.Fatalf("unexpected chat pool stats: %+v", stats)
 	}
 	for i := range 2 {
@@ -65,9 +67,9 @@ func TestPreviewPoolHardCapsChat4AndPanel6(t *testing.T) {
 
 	// 连续移入 8 个预览到右侧面板 -> 活跃面板硬上限严格 <= 6，最久未用 2 个被拍静帧并销毁。
 	panelIDs := make([]string, 8)
-	panelHandles := make([]PageHandle, 8)
+	panelHandles := make([]webprev.PageHandle, 8)
 	for i := range 8 {
-		snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, PreviewCreateRequest{
+		snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, webprev.PreviewCreateRequest{
 			SessionID: "s-panel",
 			Title:     "Panel",
 			Files:     map[string]string{"index.html": "<h1>panel</h1>"},
@@ -83,7 +85,7 @@ func TestPreviewPoolHardCapsChat4AndPanel6(t *testing.T) {
 		panelHandles[i] = h
 	}
 	stats = svc.PoolStats()
-	if stats.ActivePanels != MaxActivePanelWebViews || stats.MaxPanels != 6 {
+	if stats.ActivePanels != webprev.MaxActivePanelWebViews || stats.MaxPanels != 6 {
 		t.Fatalf("unexpected panel pool stats: %+v", stats)
 	}
 	for i := range 2 {
@@ -122,16 +124,16 @@ func TestRevokeLeasePrecisionIsolation(t *testing.T) {
 	BindActiveService(svc)
 	defer BindActiveService(nil)
 
-	leaseA1 := Lease{PluginID: "plugin.alpha", InstanceGen: 1}
-	leaseA2 := Lease{PluginID: "plugin.alpha", InstanceGen: 2}
-	leaseB1 := Lease{PluginID: "plugin.beta", InstanceGen: 1}
+	leaseA1 := webpage.Lease{PluginID: "plugin.alpha", InstanceGen: 1}
+	leaseA2 := webpage.Lease{PluginID: "plugin.alpha", InstanceGen: 2}
+	leaseB1 := webpage.Lease{PluginID: "plugin.beta", InstanceGen: 1}
 	svc.RegisterLease(leaseA1)
 	svc.RegisterLease(leaseA2)
 	svc.RegisterLease(leaseB1)
 
 	// 分别为 3 个租约创建预览句柄、浏览器标签与 plume-local 令牌。
-	mkPreview := func(l Lease, tag string) (PreviewSnapshot, PageHandle) {
-		snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), l, PreviewCreateRequest{
+	mkPreview := func(l webpage.Lease, tag string) (webprev.PreviewSnapshot, webprev.PageHandle) {
+		snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), l, webprev.PreviewCreateRequest{
 			SessionID: "s-iso",
 			Title:     tag,
 			Files:     map[string]string{"index.html": "<h1>" + tag + "</h1>"},
@@ -149,8 +151,8 @@ func TestRevokeLeasePrecisionIsolation(t *testing.T) {
 	snapA2, prevA2 := mkPreview(leaseA2, "a2")
 	snapB1, prevB1 := mkPreview(leaseB1, "b1")
 
-	mkTab := func(l Lease, rawURL string) (TabInfo, *fakeBrowserPageHandle) {
-		target, err := ResolveTarget(rawURL, PolicyOptions{})
+	mkTab := func(l webpage.Lease, rawURL string) (TabInfo, *fakeBrowserPageHandle) {
+		target, err := webpage.ResolveTarget(rawURL, webpage.PolicyOptions{})
 		if err != nil {
 			t.Fatalf("resolve %s: %v", rawURL, err)
 		}
@@ -164,10 +166,10 @@ func TestRevokeLeasePrecisionIsolation(t *testing.T) {
 	tabA2, brA2 := mkTab(leaseA2, "https://a2.example.com")
 	tabB1, brB1 := mkTab(leaseB1, "https://b1.example.com")
 
-	regTok := func(l Lease, surf, tabID, path string) (*mygo.Page, string) {
+	regTok := func(l webpage.Lease, surf, tabID, path string) (*mygo.Page, string) {
 		seq := svc.EnsureSurfaceMountSeq(l, surf, true)
 		pg := &mygo.Page{}
-		_, u := svc.RegisterLocalHTML(PageBinding{Lease: l, SessionID: "s-iso", ResourceID: tabID, SurfaceID: surf, MountSeq: seq}, path, pg, PolicyOptions{CWD: cwd})
+		_, u := svc.RegisterLocalHTML(webpage.PageBinding{Lease: l, SessionID: "s-iso", ResourceID: tabID, SurfaceID: surf, MountSeq: seq}, path, pg, webpage.PolicyOptions{CWD: cwd})
 		return pg, u
 	}
 	pgA1, locA1 := regTok(leaseA1, "lsurf-a1", tabA1.ID, htmlA1)
@@ -198,9 +200,9 @@ func TestRevokeLeasePrecisionIsolation(t *testing.T) {
 		}
 	}
 	pHandler, lHandler := PreviewHTTPHandler(), LocalHTMLHandler()
-	checkHTTP(pHandler, SnapshotURL(snapA1.ID), prevA1.Page(), http.StatusForbidden)
-	checkHTTP(pHandler, SnapshotURL(snapA2.ID), prevA2.Page(), http.StatusOK)
-	checkHTTP(pHandler, SnapshotURL(snapB1.ID), prevB1.Page(), http.StatusOK)
+	checkHTTP(pHandler, webprev.SnapshotURL(snapA1.ID), prevA1.Page(), http.StatusForbidden)
+	checkHTTP(pHandler, webprev.SnapshotURL(snapA2.ID), prevA2.Page(), http.StatusOK)
+	checkHTTP(pHandler, webprev.SnapshotURL(snapB1.ID), prevB1.Page(), http.StatusOK)
 	checkHTTP(lHandler, locA1, pgA1, http.StatusForbidden)
 	checkHTTP(lHandler, locA2, pgA2, http.StatusOK)
 	checkHTTP(lHandler, locB1, pgB1, http.StatusOK)
@@ -219,7 +221,7 @@ func TestRevokeLeasePrecisionIsolation(t *testing.T) {
 	if svc.RegisterLease(leaseA2) {
 		t.Fatal("已撤销的历史运行代际 A2 不得复活")
 	}
-	leaseA3 := Lease{PluginID: "plugin.alpha", InstanceGen: 3}
+	leaseA3 := webpage.Lease{PluginID: "plugin.alpha", InstanceGen: 3}
 	if svc.IsLeaseRevoked(leaseA3) {
 		t.Fatal("全新代际 A3 在只读查询下不应被判撤销")
 	}
@@ -251,32 +253,21 @@ func TestRevokeLeasePrecisionIsolation(t *testing.T) {
 	}
 }
 
-type failAfterBindPreviewDriver struct {
-	*fakePageDriver
-	boundPage *mygo.Page
-}
-
-func (d *failAfterBindPreviewDriver) NewPreviewPage(_ context.Context, req PageCreateRequest) (PageHandle, error) {
-	if req.OnBeforeLoad != nil {
-		_ = req.OnBeforeLoad(d.boundPage)
-	}
-	return nil, errors.New("simulated LoadURL failure")
-}
-
-func TestPreviewCrossLeaseReuseIsolationAndBindRollback(t *testing.T) {
+func TestPreviewCrossLeaseReuseIsolation(t *testing.T) {
 	// H7: gen2 激活与 gen1 相同 snapID 时必须替换而非复用 gen1 句柄，撤销 gen1 绝不得摧毁 gen2 活跃页面。
+	// M9（OnBeforeLoad 建页失败回滚 boundPages）已迁至 preview/preview_host_test.go 包内验证。
 	drv := newFakePageDriver()
 	svc := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: drv})
 	defer svc.Close()
 
-	lease1 := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
-	lease2 := Lease{PluginID: PreviewPluginID, InstanceGen: 2}
+	lease1 := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
+	lease2 := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 2}
 	svc.RegisterLease(lease1)
 	svc.RegisterLease(lease2)
 	svc.SyncSurfaceMountSeq(lease1, "ext:plume.preview:card", true, 1, "win-main", false, nil)
 	svc.SyncSurfaceMountSeq(lease2, "ext:plume.preview:card", true, 2, "win-main", false, nil)
 
-	snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease1, PreviewCreateRequest{
+	snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease1, webprev.PreviewCreateRequest{
 		ID: "snap-cross-gen", SessionID: "s1", Title: "Cross Gen", HTML: "<div>hi</div>",
 	})
 	if err != nil {
@@ -294,35 +285,15 @@ func TestPreviewCrossLeaseReuseIsolationAndBindRollback(t *testing.T) {
 	if h2.IsDestroyed() {
 		t.Fatal("revoking lease1 must not destroy lease2 active preview handle")
 	}
-
-	// M9: NewPreviewPage 在 OnBeforeLoad 登记页面后若加载失败，必须回滚解绑，严禁泄漏 boundPages。
-	failPg := &mygo.Page{}
-	failDrv := &failAfterBindPreviewDriver{fakePageDriver: newFakePageDriver(), boundPage: failPg}
-	svcFail := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: failDrv})
-	defer svcFail.Close()
-	svcFail.RegisterLease(lease1)
-	svcFail.SyncSurfaceMountSeq(lease1, "ext:plume.preview:card", true, 1, "win-main", false, nil)
-	snap2, _, err := svcFail.PreviewHost().CreateOrUpdate(context.Background(), lease1, PreviewCreateRequest{
-		ID: "snap-fail-load", SessionID: "s1", Title: "Fail Load", HTML: "<div>fail</div>",
-	})
-	if err != nil {
-		t.Fatalf("CreateOrUpdate fail svc: %v", err)
-	}
-	if _, err := svcFail.PreviewHost().ActivateInChat(context.Background(), lease1, "s1", "ext:plume.preview:card", snap2.ID); err == nil {
-		t.Fatal("expected simulated LoadURL failure")
-	}
-	if _, leaked := svcFail.PreviewHost().loadState().boundPages[failPg]; leaked {
-		t.Fatal("failed NewPreviewPage must roll back OnBeforeLoad BindPage")
-	}
 }
 
 func TestPreviewStorePersistenceRoundTripAndPNGStitch(t *testing.T) {
 	dataDir := t.TempDir()
-	store := NewPreviewStore(dataDir)
-	snap, err := store.Upsert(PreviewSnapshot{
+	store := webprev.NewPreviewStore(dataDir)
+	snap, err := store.Upsert(webprev.PreviewSnapshot{
 		SessionID:  "session-xyz",
 		Title:      "Interactive Chart",
-		SourceKind: SourceFiles,
+		SourceKind: webprev.SourceFiles,
 		Files:      map[string]string{"index.html": "<div>chart</div>", "app.js": "console.log(1)"},
 		State:      []byte(`{"selected":"Q1"}`),
 		Published:  true,
@@ -330,12 +301,12 @@ func TestPreviewStorePersistenceRoundTripAndPNGStitch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Upsert failed: %v", err)
 	}
-	if _, err := store.UpdateTweak(snap.ID, TweakSchema{
-		Groups: []TweakGroup{{
+	if _, err := store.UpdateTweak(snap.ID, webprev.TweakSchema{
+		Groups: []webprev.TweakGroup{{
 			ID:    "g1",
 			Title: "Params",
-			Controls: []TweakControl{{
-				Key: "speed", Label: "Speed", Type: TweakNumber, Value: 1.5, Min: 0.5, Max: 3.0, Step: 0.5,
+			Controls: []webprev.TweakControl{{
+				Key: "speed", Label: "Speed", Type: webprev.TweakNumber, Value: 1.5, Min: 0.5, Max: 3.0, Step: 0.5,
 			}},
 		}},
 	}); err != nil {
@@ -346,12 +317,12 @@ func TestPreviewStorePersistenceRoundTripAndPNGStitch(t *testing.T) {
 	}
 
 	// 验证磁盘路径与历史 plugins-data/plume.preview/sessions/<sid>.json 完全一致。
-	diskPath := filepath.Join(dataDir, "plugins-data", PreviewPluginID, "sessions", "session-xyz.json")
+	diskPath := filepath.Join(dataDir, "plugins-data", webprev.PreviewPluginID, "sessions", "session-xyz.json")
 	if _, err := os.Stat(diskPath); err != nil {
 		t.Fatalf("expected persisted session json at %s: %v", diskPath, err)
 	}
 
-	reloaded := NewPreviewStore(dataDir)
+	reloaded := webprev.NewPreviewStore(dataDir)
 	got, ok := reloaded.Get(snap.ID)
 	if !ok {
 		t.Fatalf("snapshot %s not loaded after restart", snap.ID)
@@ -370,7 +341,7 @@ func TestPreviewStorePersistenceRoundTripAndPNGStitch(t *testing.T) {
 	// 验证 PNG 全页纵向拼接与 32767px 硬上限。
 	s1 := makeTestPNG(10, 8, color.RGBA{R: 255, A: 255})
 	s2 := makeTestPNG(10, 8, color.RGBA{G: 255, A: 255})
-	stitched, err := StitchFullPagePNG(10, 14, []ScrollSlice{
+	stitched, err := webprev.StitchFullPagePNG(10, 14, []webprev.ScrollSlice{
 		{OffsetY: 0, PNG: s1},
 		{OffsetY: 6, PNG: s2},
 	})
@@ -388,7 +359,7 @@ func TestPreviewLiveHandleCaptureGateBusyReentry(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var firstCaptured bool
-	drv.onPreviewCreate = func(h *fakePreviewPageHandle, _ PageCreateRequest) {
+	drv.onPreviewCreate = func(h *fakePreviewPageHandle, _ webprev.PageCreateRequest) {
 		h.evalFn = func(code string) (any, error) {
 			if code == "window.__plumeMeasure ? window.__plumeMeasure() : ''" {
 				return `{"width":10,"height":10,"viewportHeight":10}`, nil
@@ -407,10 +378,10 @@ func TestPreviewLiveHandleCaptureGateBusyReentry(t *testing.T) {
 
 	svc := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: drv})
 	defer svc.Close()
-	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
-	snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, PreviewCreateRequest{
+	snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, webprev.PreviewCreateRequest{
 		SessionID: "s-cap", Title: "Cap", HTML: "<h1>cap</h1>",
 	})
 	if err != nil {
@@ -428,7 +399,7 @@ func TestPreviewLiveHandleCaptureGateBusyReentry(t *testing.T) {
 	<-started
 
 	// 对同一活句柄并发重入 CaptureFullPagePNG 必须共享实例级 CaptureGate 并返回 ErrCaptureBusy。
-	if _, err := svc.PreviewHost().CaptureFullPagePNG(context.Background(), lease, snap.ID); !errors.Is(err, ErrCaptureBusy) {
+	if _, err := svc.PreviewHost().CaptureFullPagePNG(context.Background(), lease, snap.ID); !errors.Is(err, webpage.ErrCaptureBusy) {
 		t.Fatalf("concurrent live preview capture got %v, want ErrCaptureBusy", err)
 	}
 
@@ -457,15 +428,15 @@ func TestPreviewCheckPreservesConcurrentBridgeStateAndTweak(t *testing.T) {
 	BindActiveService(svc)
 	defer BindActiveService(nil)
 
-	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	var sendStatus int
-	drv.onPreviewCreate = func(h *fakePreviewPageHandle, req PageCreateRequest) {
+	drv.onPreviewCreate = func(h *fakePreviewPageHandle, req webprev.PageCreateRequest) {
 		h.evalFn = func(code string) (any, error) {
 			if code == "window.__plumeMeasure ? window.__plumeMeasure() : ''" {
 				postBridge := func(body string) int {
-					r := httptest.NewRequest(http.MethodPost, PreviewScheme+"://"+req.Binding.ResourceID+"/__plume_bridge", bytes.NewBufferString(body))
+					r := httptest.NewRequest(http.MethodPost, webprev.PreviewScheme+"://"+req.Binding.ResourceID+"/__plume_bridge", bytes.NewBufferString(body))
 					r = r.WithContext(WithCallerPage(r.Context(), h.Page()))
 					rec := httptest.NewRecorder()
 					PreviewHTTPHandler().ServeHTTP(rec, r)
@@ -485,7 +456,7 @@ func TestPreviewCheckPreservesConcurrentBridgeStateAndTweak(t *testing.T) {
 		}
 	}
 
-	saved, res, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, PreviewCreateRequest{
+	saved, res, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, webprev.PreviewCreateRequest{
 		SessionID: "s-check", Title: "CheckMerge", HTML: "<h1>check</h1>", Check: true,
 	})
 	if err != nil || res == nil || !res.OK() {
@@ -510,9 +481,9 @@ func TestPreviewHostPanelAndTweakDirtyState(t *testing.T) {
 	svc := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: drv})
 	defer svc.Close()
 
-	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
-	saved, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, PreviewCreateRequest{
+	saved, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, webprev.PreviewCreateRequest{
 		SessionID: "s-panel", ID: "snap-p1", Title: "Panel Card", HTML: "<h1>ok</h1>",
 	})
 	if err != nil {

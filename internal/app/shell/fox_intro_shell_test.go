@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo"
 
 	deskbridge "plume/internal/app/desktop/bridge"
-	deskonboarding "plume/internal/app/desktop/onboarding"
+	introhost "plume/internal/app/desktop/onboarding/foxintro"
 	"plume/internal/app/state"
 	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/engines/backdrop/foxintro"
@@ -29,7 +29,7 @@ func TestShellFoxIntroSyncCompletionAndZeroCacheWhenSkipped(t *testing.T) {
 	if h.app.Prefs.FoxIntroCompleted() || h.app.Prefs.OnboardingCompleted() {
 		t.Fatalf("初始新目录不应已标记完成: fox=%v old=%v", h.app.Prefs.FoxIntroCompleted(), h.app.Prefs.OnboardingCompleted())
 	}
-	h.app.markFoxIntroCompletedSync()
+	introhost.MarkCompletedSync(&h.app.App)
 	reloaded, err := state.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatalf("重读偏好失败: %v", err)
@@ -39,7 +39,7 @@ func TestShellFoxIntroSyncCompletionAndZeroCacheWhenSkipped(t *testing.T) {
 	}
 
 	// 二次启动决策不再播也不弹旧开始页。
-	dec := deskonboarding.DecideFoxIntroLaunch(deskonboarding.FoxIntroLaunchInput{
+	dec := introhost.DecideFoxIntroLaunch(introhost.FoxIntroLaunchInput{
 		FoxIntroCompleted:   reloaded.FoxIntroCompleted,
 		OnboardingCompleted: reloaded.OnboardingCompleted,
 		GPUAccelerated:      true,
@@ -126,7 +126,7 @@ func TestShellFoxIntroDeepLinkAndOTAMarkerPreserveUnplayedState(t *testing.T) {
 	if !buf.HasPending() {
 		t.Fatal("合法深链入队后 HasPending 应为 true")
 	}
-	dec := deskonboarding.DecideFoxIntroLaunch(deskonboarding.FoxIntroLaunchInput{
+	dec := introhost.DecideFoxIntroLaunch(introhost.FoxIntroLaunchInput{
 		FoxIntroCompleted: false,
 		HasDeepLink:       buf.HasPending(),
 		GPUAccelerated:    true,
@@ -137,11 +137,11 @@ func TestShellFoxIntroDeepLinkAndOTAMarkerPreserveUnplayedState(t *testing.T) {
 }
 
 func TestShellFoxIntroReduceMotionBlocksReplayAndStartup(t *testing.T) {
-	origRead := readSystemReduceMotion
-	defer func() { readSystemReduceMotion = origRead }()
+	origRead := introhost.ReadSystemReduceMotion
+	defer func() { introhost.ReadSystemReduceMotion = origRead }()
 
 	t.Run("pref_on_blocks_replay_without_overlay", func(t *testing.T) {
-		readSystemReduceMotion = func() bool { return false }
+		introhost.ReadSystemReduceMotion = func() bool { return false }
 		h := newHarness(t)
 		h.app.Prefs.SetReduceMotion("on")
 		h.app.OpenSettings("")
@@ -164,18 +164,18 @@ func TestShellFoxIntroReduceMotionBlocksReplayAndStartup(t *testing.T) {
 	})
 
 	t.Run("system_reduce_motion_blocks_replay_and_startup", func(t *testing.T) {
-		readSystemReduceMotion = func() bool { return true }
+		introhost.ReadSystemReduceMotion = func() bool { return true }
 		h := newHarness(t)
 		h.app.Prefs.SetReduceMotion("system")
 		h.app.OpenSettings("")
 		h.tester.Frame()
 
-		if !h.app.isReduceMotionActive() {
-			t.Fatal("跟随系统且系统已减弱时 isReduceMotionActive 必须返回 true")
+		if !introhost.IsReduceMotionActive(&h.app.App) {
+			t.Fatal("跟随系统且系统已减弱时 IsReduceMotionActive 必须返回 true")
 		}
-		dec := deskonboarding.DecideFoxIntroLaunch(deskonboarding.FoxIntroLaunchInput{
+		dec := introhost.DecideFoxIntroLaunch(introhost.FoxIntroLaunchInput{
 			FoxIntroCompleted: false,
-			ReduceMotion:      h.app.isReduceMotionActive(),
+			ReduceMotion:      introhost.IsReduceMotionActive(&h.app.App),
 			GPUAccelerated:    true,
 		})
 		if dec.ShouldPlay || dec.Reason != "reduce_motion" {
@@ -194,10 +194,10 @@ func TestShellFoxIntroReduceMotionBlocksReplayAndStartup(t *testing.T) {
 	})
 
 	t.Run("pref_off_overrides_system_reduce_motion", func(t *testing.T) {
-		readSystemReduceMotion = func() bool { return true }
+		introhost.ReadSystemReduceMotion = func() bool { return true }
 		h := newHarness(t)
 		h.app.Prefs.SetReduceMotion("off")
-		if h.app.isReduceMotionActive() {
+		if introhost.IsReduceMotionActive(&h.app.App) {
 			t.Fatal("应用内明确设为关时不应受系统减弱动效阻断")
 		}
 	})
@@ -210,10 +210,10 @@ func BenchmarkFoxIntroSkipPathOverhead(b *testing.B) {
 	now := time.Now()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		forceShow, skipEnv, e2eHidden := deskonboarding.FoxIntroEnvFlags()
+		forceShow, skipEnv, e2eHidden := introhost.FoxIntroEnvFlags()
 		otaRelaunch := ota.ConsumeRelaunchMarker(workDir, now)
-		hasDeepLink := deskonboarding.HasDeepLinkArg(args)
-		_ = deskonboarding.DecideFoxIntroLaunch(deskonboarding.FoxIntroLaunchInput{
+		hasDeepLink := introhost.HasDeepLinkArg(args)
+		_ = introhost.DecideFoxIntroLaunch(introhost.FoxIntroLaunchInput{
 			FoxIntroCompleted:   true,
 			OnboardingCompleted: true,
 			ForceShowEnv:        forceShow,

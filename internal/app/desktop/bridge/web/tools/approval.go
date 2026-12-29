@@ -10,6 +10,7 @@ import (
 	"time"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent"
 )
@@ -67,7 +68,7 @@ func (t *Toolkit) isTargetApproved(sessionID string, target classifiedTarget) bo
 		return false
 	}
 	state := t.loadState()
-	if target.resolved.Kind == deskweb.TargetHTTP {
+	if target.resolved.Kind == webpage.TargetHTTP {
 		if scope := t.approvalScope(sessionID); scope != "" {
 			if state.scopeOrigins[scope][target.origin] {
 				return true
@@ -119,7 +120,7 @@ func (t *Toolkit) markTargetApproved(sessionID string, target classifiedTarget, 
 	scope := t.approvalScope(sessionID)
 	t.mutate(func(next *toolkitState) bool {
 		st := next.ensureSession(key)
-		if target.resolved.Kind == deskweb.TargetHTTP {
+		if target.resolved.Kind == webpage.TargetHTTP {
 			st.approvedOrigins[target.origin] = true
 			if scope != "" {
 				if next.scopeOrigins[scope] == nil {
@@ -133,7 +134,7 @@ func (t *Toolkit) markTargetApproved(sessionID string, target classifiedTarget, 
 		return true
 	})
 	if svc := t.Service(); svc != nil && svc.BrowserManager() != nil {
-		if target.resolved.Kind == deskweb.TargetLocalHTML {
+		if target.resolved.Kind == webpage.TargetLocalHTML {
 			svc.BrowserManager().ApproveFile(sessionID, target.resolved.LocalPath)
 		} else {
 			svc.BrowserManager().ApproveOrigin(sessionID, target.origin)
@@ -152,7 +153,7 @@ func (t *Toolkit) approveNavigationTarget(
 	target classifiedTarget,
 	extraReason string,
 ) (bool, agent.ToolOutput) {
-	if target.resolved.Kind == deskweb.TargetHTTP {
+	if target.resolved.Kind == webpage.TargetHTTP {
 		allowed, navReason := deskweb.CheckAgentNavigation(currentURL, target.resolved.URL, func(origin string) bool {
 			return t.isOriginApprovedForNav(poolSID, origin)
 		})
@@ -188,7 +189,7 @@ func (t *Toolkit) requestTargetApproval(
 		return false, agent.ToolOutput{Content: msg, IsError: true, Status: "denied"}
 	}
 	kind := "navigation"
-	if target.resolved.Kind == deskweb.TargetLocalHTML {
+	if target.resolved.Kind == webpage.TargetLocalHTML {
 		kind = "local_file"
 	}
 	reason := strings.TrimSpace(hostDenyReason)
@@ -252,10 +253,10 @@ func (t *Toolkit) ResolvePanelApproval(sessionID, approvalID string, approved, a
 		return
 	}
 	if ap.Kind == "local_file" {
-		if target, err := classifyTarget(rawOrigin, deskweb.PolicyOptions{
+		if target, err := classifyTarget(rawOrigin, webpage.PolicyOptions{
 			CWD:     t.resolveCWD(nil, poolSID),
 			DataDir: t.opts.DataDir,
-		}); err == nil && target.resolved.Kind == deskweb.TargetLocalHTML {
+		}); err == nil && target.resolved.Kind == webpage.TargetLocalHTML {
 			t.markTargetApproved(poolSID, target, true)
 			t.clearShortCircuit(poolSID)
 		}
@@ -266,7 +267,7 @@ func (t *Toolkit) ResolvePanelApproval(sessionID, approvalID string, approved, a
 		return
 	}
 	t.markTargetApproved(poolSID, classifiedTarget{
-		resolved: deskweb.ResolvedTarget{Kind: deskweb.TargetHTTP, URL: canonical},
+		resolved: webpage.ResolvedTarget{Kind: webpage.TargetHTTP, URL: canonical},
 		origin:   canonical,
 		host:     host,
 	}, true)

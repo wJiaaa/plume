@@ -8,7 +8,7 @@
 4. internal/ 顶层仅允许 5 大域目录 {infra, core, plugin, ui, app}，internal/app/ 顶层仅允许精确 7 个已登记应用域目录（ALLOWED_APP_DOMAINS），且 internal/ 与 internal/app/ 根目录禁止平铺 .go 文件；
 5. internal/ 与 pkg/ 下默认代码目录直接子目录扇出宽度严格 ≤ 7（internal/app 由封闭集合 ALLOWED_APP_DOMAINS 精确受控，不纳入 EXACT_RELAXED_FANOUT_DIRS）；仅对 EXACT_RELAXED_FANOUT_DIRS 精确匹配（非递归）的可扩展容器目录放宽直接子目录扇出宽度，其下级子目录与其余目录仍受默认上限约束；
 6. 全仓任意 Go 包手写生产 .go 文件数默认严格 ≤ 20（仅 EXACT_RELAXED_PKG_FILES 精确匹配特批包放宽至对应上限，自动排除 // Code generated ... DO NOT EDIT.）；
-7. 已永久退役的旧目录 internal/app/shell/builtin、internal/app/state/extensions/views、internal/app/pluginviews 与 internal/plugin/builtin/ops（及其下任何 Go 文件）严禁回添。
+7. 已永久退役的旧目录 internal/app/shell/builtin、internal/app/state/extensions/views、internal/app/pluginviews、internal/plugin/builtin 与 internal/plugin/builtin/ops（及其下任何 Go 文件）严禁回添。
 """
 
 import os
@@ -53,9 +53,13 @@ RETIRED_FORBIDDEN_DIRS = {
         "内置原生视图应用域 internal/app/pluginviews 已物理退役（0 内置原生视图），"
         "禁止回添该目录或其下任何 Go 文件；外部插件视图统一走 TSX/HTML 契约槽位"
     ),
+    "internal/plugin/builtin": (
+        "internal/plugin/builtin 已整体物理退役（documents 已迁至 internal/infra/doctext/documents），"
+        "禁止回添该目录或其下任何 Go 文件；新功能插件统一走外置市场纯契约轨道"
+    ),
     "internal/plugin/builtin/ops": (
         "内置契约插件目录 internal/plugin/builtin/ops 已物理退役（0 内置契约插件），"
-        "禁止回添该目录或其下任何 Go 文件；新功能插件统一走外置市场（仅保留 documents 纯文档解析库）"
+        "禁止回添该目录或其下任何 Go 文件；新功能插件统一走外置市场"
     ),
 }
 RETIRED_FORBIDDEN_FILES = {

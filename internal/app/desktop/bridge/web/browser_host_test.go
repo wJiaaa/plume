@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -62,7 +63,7 @@ func TestBrowserNavigationGuardPrivateCloudMetadataAndOpenURL(t *testing.T) {
 
 	// 外链协议白名单与 RouteOpenURL 分流。
 	for _, blocked := range []string{"javascript:alert(1)", "smb://host/share", `\\host\share\a.html`, "data:text/html,hi"} {
-		if _, _, err := ValidateOpenURLScheme(blocked); err == nil {
+		if _, _, err := webpage.ValidateOpenURLScheme(blocked); err == nil {
 			t.Fatalf("ValidateOpenURLScheme(%q) should fail", blocked)
 		}
 	}
@@ -78,7 +79,7 @@ func TestBrowserNavigationGuardPrivateCloudMetadataAndOpenURL(t *testing.T) {
 		},
 	})
 	defer svc.Close()
-	lease := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	// 默认内置浏览器打开 http/https；forceExternal 交系统外部打开。
@@ -101,8 +102,8 @@ func TestBrowserManagerTabLimitDedupLRUAndSingleflight(t *testing.T) {
 	mgr := NewBrowserManager(nil, drv, NewBrowserSettingsStore(""))
 
 	// 1. 同页规范 URL 去重。
-	t1, _ := ResolveTarget("https://example.com/", PolicyOptions{})
-	t2, _ := ResolveTarget("https://example.com:443", PolicyOptions{})
+	t1, _ := webpage.ResolveTarget("https://example.com/", webpage.PolicyOptions{})
+	t2, _ := webpage.ResolveTarget("https://example.com:443", webpage.PolicyOptions{})
 	info1, _, err := mgr.OpenTab(context.Background(), "s-dedup", t1, true, false)
 	if err != nil {
 		t.Fatalf("OpenTab 1 failed: %v", err)
@@ -117,12 +118,12 @@ func TestBrowserManagerTabLimitDedupLRUAndSingleflight(t *testing.T) {
 
 	// 2. 每会话 20 页硬上限。
 	for i := range MaxTabsPerSession {
-		tgt, _ := ResolveTarget(fmt.Sprintf("https://site-%d.example.com", i), PolicyOptions{})
+		tgt, _ := webpage.ResolveTarget(fmt.Sprintf("https://site-%d.example.com", i), webpage.PolicyOptions{})
 		if _, _, err := mgr.OpenTab(context.Background(), "s-limit", tgt, true, false); err != nil {
 			t.Fatalf("OpenTab %d failed: %v", i, err)
 		}
 	}
-	extra, _ := ResolveTarget("https://overflow.example.com", PolicyOptions{})
+	extra, _ := webpage.ResolveTarget("https://overflow.example.com", webpage.PolicyOptions{})
 	if _, _, err := mgr.OpenTab(context.Background(), "s-limit", extra, true, false); !errors.Is(err, ErrTabLimitReached) {
 		t.Fatalf("21st tab got %v, want ErrTabLimitReached", err)
 	}
@@ -131,7 +132,7 @@ func TestBrowserManagerTabLimitDedupLRUAndSingleflight(t *testing.T) {
 	mgrLRU := NewBrowserManager(nil, newFakePageDriver(), NewBrowserSettingsStore(""))
 	for i := 1; i <= 5; i++ {
 		sid := fmt.Sprintf("sess-%d", i)
-		tgt, _ := ResolveTarget(fmt.Sprintf("https://s%d.example.com", i), PolicyOptions{})
+		tgt, _ := webpage.ResolveTarget(fmt.Sprintf("https://s%d.example.com", i), webpage.PolicyOptions{})
 		if _, _, err := mgrLRU.OpenTab(context.Background(), sid, tgt, true, i == 1); err != nil {
 			t.Fatalf("OpenTab %s failed: %v", sid, err)
 		}
@@ -152,7 +153,7 @@ func TestBrowserManagerTabLimitDedupLRUAndSingleflight(t *testing.T) {
 	proceed := make(chan struct{})
 	sfDrv := newFakePageDriver()
 	sfMgr := NewBrowserManager(nil, sfDrv, NewBrowserSettingsStore(""))
-	tgt, _ := ResolveTarget("https://singleflight.example.com", PolicyOptions{})
+	tgt, _ := webpage.ResolveTarget("https://singleflight.example.com", webpage.PolicyOptions{})
 	tabInfo, _, err := sfMgr.OpenTab(context.Background(), "s-sf", tgt, true, false)
 	if err != nil {
 		t.Fatalf("OpenTab sf failed: %v", err)
@@ -305,7 +306,7 @@ func TestBrowserAgentModeOrderingAndSizedPopupGuard(t *testing.T) {
 	drv := newFakePageDriver()
 	mgr := NewBrowserManager(nil, drv, NewBrowserSettingsStore(""))
 
-	tgtAgent, _ := ResolveTarget("https://agent-first.example.com", PolicyOptions{})
+	tgtAgent, _ := webpage.ResolveTarget("https://agent-first.example.com", webpage.PolicyOptions{})
 	if _, _, err := mgr.OpenTab(context.Background(), "s-ord", tgtAgent, true, true); err != nil {
 		t.Fatalf("OpenTab fromAgent failed: %v", err)
 	}
@@ -313,7 +314,7 @@ func TestBrowserAgentModeOrderingAndSizedPopupGuard(t *testing.T) {
 		t.Fatalf("expected FromAgent=true on new agent page request, got %+v", drv.browserReqs)
 	}
 
-	tgtUser, _ := ResolveTarget("https://user-tab.example.com", PolicyOptions{})
+	tgtUser, _ := webpage.ResolveTarget("https://user-tab.example.com", webpage.PolicyOptions{})
 	_, rawH, err := mgr.OpenTab(context.Background(), "s-reuse", tgtUser, true, false)
 	if err != nil {
 		t.Fatalf("OpenTab user failed: %v", err)
@@ -323,7 +324,7 @@ func TestBrowserAgentModeOrderingAndSizedPopupGuard(t *testing.T) {
 	fh.events = nil
 	fh.lockMu.Unlock()
 
-	tgtReuse, _ := ResolveTarget("https://user-tab.example.com", PolicyOptions{})
+	tgtReuse, _ := webpage.ResolveTarget("https://user-tab.example.com", webpage.PolicyOptions{})
 	if _, _, err := mgr.OpenTab(context.Background(), "s-reuse", tgtReuse, false, true); err != nil {
 		t.Fatalf("OpenTab reuse by agent failed: %v", err)
 	}
@@ -339,8 +340,8 @@ func TestBrowserAgentModeOrderingAndSizedPopupGuard(t *testing.T) {
 	defer svc.Close()
 	bp := newBrowserPage(
 		svc.ownedDriver, svc,
-		PageBinding{Lease: Lease{PluginID: BrowserPluginID, InstanceGen: 1}, SessionID: "s-guard", ResourceID: "tab-g", SurfaceID: "surf-g", MountSeq: 1},
-		nil, "https://app.example.com/start", "Start", PolicyOptions{}, true,
+		webpage.PageBinding{Lease: webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}, SessionID: "s-guard", ResourceID: "tab-g", SurfaceID: "surf-g", MountSeq: 1},
+		nil, "https://app.example.com/start", "Start", webpage.PolicyOptions{}, true,
 	)
 
 	for _, blockedURL := range []string{
@@ -430,9 +431,9 @@ func TestBrowserUserNavigateNonBlockingAndChromeSyncRecovery(t *testing.T) {
 	svc := NewService(ServiceOptions{DataDir: cleanDir, PageDriver: drv, ChromeCookieReader: reader})
 	defer svc.Close()
 
-	lease := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
-	tgt, err := ResolveTarget("https://unapproved.example.com/page", PolicyOptions{DataDir: cleanDir})
+	tgt, err := webpage.ResolveTarget("https://unapproved.example.com/page", webpage.PolicyOptions{DataDir: cleanDir})
 	if err != nil {
 		t.Fatalf("ResolveTarget: %v", err)
 	}

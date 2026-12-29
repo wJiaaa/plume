@@ -65,7 +65,7 @@ ALLOWED_HOST_NONSTD = frozenset({
 
 ALLOWED_SQLITE_PKGS = frozenset({
     "plume/internal/infra/storage/sqlitedb",
-    "plume/internal/plugin/builtin/documents",
+    "plume/internal/infra/doctext/documents",
 })
 
 ALLOWED_E2E_DIRECT = frozenset({
@@ -154,6 +154,9 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/infra/assets": set(),
     "plume/internal/infra/doctext": set(),
+    "plume/internal/infra/doctext/documents": {
+        "plume/internal/infra/doctext",
+    },
     "plume/internal/infra/locales": set(),
     "plume/internal/infra/netguard": set(),
     "plume/internal/infra/platform": {
@@ -423,7 +426,6 @@ TIER_B_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
     "core/commands": frozenset({"infra", "core/workspace"}),
     "core/agent": frozenset({"infra", "core/llm", "core/session", "core/workspace", "core/commands"}),
     "core/appearance": frozenset({"infra"}),
-    "plugin/builtin": frozenset({"infra"}) | CORE_DOMAINS,
     "plugin/engine": frozenset({
         "pkg:pluginapi",
         "core/agent",
@@ -460,7 +462,6 @@ TIER_B_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
         "app/sidebar",
         "pkg:pluginapi",
         "pkg:uischema",
-        "plugin/builtin",
         "plugin/engine",
         "plugin/harness",
         "plugin/runtime",
@@ -476,7 +477,6 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/plugin/cli", "plume/internal/plugin/host/trust"),
     ("plume/internal/plugin/runtime", "plume/internal/ui/engines/pluginsurface"),
     ("plume/internal/app/desktop/bridge", "plume/internal/plugin/runtime"),
-    ("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"),
 })
 
 # 三个 pluginops/* 叶子的最小跨域目标域集合（严格收窄于根包 app/shell，禁止继承五大垂直业务域全量导入权）。
@@ -514,7 +514,7 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
     "pluginops/capabilities": frozenset(),
     "pluginops/actions": frozenset({
         "plume/internal/app/desktop/media",
-        "plume/internal/app/desktop/bridge/web",
+        "plume/internal/app/desktop/bridge/web/page",
     }),
     "pluginops/collab": frozenset({
         "plume/internal/plugin/engine",
@@ -627,10 +627,12 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "windows": frozenset({"bridge", "overlays"}),
         "overlays": frozenset({"annotate", "media", "overlays/*"}),
         "annotate": frozenset({"media"}),
-        "bridge/web": frozenset({"bridge/web/chromesync"}),
+        "bridge/web": frozenset({"bridge/web/chromesync", "bridge/web/page", "bridge/web/preview"}),
+        "bridge/web/page": frozenset(),
+        "bridge/web/preview": frozenset({"bridge/web/page"}),
         "bridge/web/chromesync": frozenset(),
-        "bridge/web/panelctrl": frozenset({"bridge/web"}),
-        "bridge/web/tools": frozenset({"bridge/web"}),
+        "bridge/web/panelctrl": frozenset({"bridge/web", "bridge/web/page", "bridge/web/preview"}),
+        "bridge/web/tools": frozenset({"bridge/web", "bridge/web/page", "bridge/web/preview"}),
     },
     "app/panel": {
         "frame": frozenset({"browser", "files", "git", "plan", "preview", "sidechat", "subagents", "terminal", "webpreview", "frame/*"}),
@@ -647,7 +649,9 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
     },
     "app/shell": {
         "": frozenset({
-            "appearancehost",
+            "hosts/appearance",
+            "hosts/collab",
+            "hosts/web",
             "pluginops/actions",
             "pluginops/capabilities",
             "pluginops/collab",
@@ -662,6 +666,26 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "turnctl/collab/subagents",
             "turnhost",
             "turnhost/sessionops",
+        }),
+        "hosts/appearance": frozenset(),
+        "hosts/collab": frozenset({
+            "pluginops/actions",
+            "pluginops/capabilities",
+            "pluginops/collab",
+            "sessionctl",
+            "turnctl",
+            "turnctl/collab",
+            "turnctl/collab/sessions",
+            "turnctl/collab/sidechat",
+            "turnctl/collab/spawnsession",
+            "turnctl/collab/subagents",
+            "turnhost",
+        }),
+        "hosts/web": frozenset({
+            "pluginops/capabilities",
+            "sessionctl",
+            "turnctl",
+            "turnhost",
         }),
         "pluginops/capabilities": frozenset({"turnhost", "turnhost/sessionops"}),
         "pluginops/actions": frozenset({"pluginui", "turnhost", "turnhost/sessionops"}),
@@ -789,7 +813,7 @@ def classify_package(pkg: str) -> tuple[str, str, str] | None:
             return ("B", f"app/{dom}", pkg[len(base):])
     if pkg == "plume/internal/app/shell":
         return ("B", "app/shell", "")
-    if pkg == PLUGINOPS_PREFIX:
+    if pkg == PLUGINOPS_PREFIX or pkg == "plume/internal/app/shell/hosts":
         return None
     if pkg.startswith(PLUGINOPS_PREFIX + "/"):
         rel = pkg[len("plume/internal/app/shell/"):]
@@ -854,7 +878,7 @@ def check_pluginops_union_invariants(
     actual_union: dict[str, set[str]],
     require_wired: bool = False,
 ) -> tuple[list[str], set[str]]:
-    """复用三平台生产包并集校验 pluginops 仅含五个叶子包、容器无 Go 文件、且 17 条新增边均实际使用。"""
+    """复用三平台生产包并集校验 pluginops 仅含三个叶子包、容器无 Go 文件、且 12 条规定边均实际使用。"""
     errs: list[str] = []
     failed_pkgs: set[str] = set()
     pluginops_seen = {
@@ -867,7 +891,7 @@ def check_pluginops_union_invariants(
     extra_leaves = sorted(p for p in pluginops_seen if p != PLUGINOPS_PREFIX and p not in PLUGINOPS_LEAF_PKGS)
     for extra in extra_leaves:
         failed_pkgs.add(extra)
-        errs.append(f"pluginops 下仅允许五个规定叶子包，发现未登记包: {extra}")
+        errs.append(f"pluginops 下仅允许三个规定叶子包，发现未登记包: {extra}")
 
     root_imports_pluginops = any(
         d.startswith(PLUGINOPS_PREFIX + "/") for d in actual_union.get("plume/internal/app/shell", set())
@@ -1048,6 +1072,13 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
 
     if is_zero_gui_package(imp_path) and is_forbidden_ui_import(dep):
         errs.append(f"领域/基础包 {imp_path} 禁止依赖 UI/动效库: {dep}")
+    if imp_path == "plume/internal/app/shell/turnctl/collab" or imp_path.startswith(
+        "plume/internal/app/shell/turnctl/collab/"
+    ):
+        if is_forbidden_ui_import(dep):
+            errs.append(f"协作核心包 {imp_path} 禁止依赖 UI/动效库（请经回调交由上层展示）: {dep}")
+        if dep == "plume/internal/app/chat" or dep.startswith("plume/internal/app/chat/"):
+            errs.append(f"协作核心包 {imp_path} 禁止反向依赖垂直业务域 chat（投影适配请归还消费方）: {dep}")
     if (
         imp_path == "plume/internal/plugin/runtime/rules"
         and not is_project_import(dep)

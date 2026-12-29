@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	"plume/internal/app/state"
 )
 
@@ -86,21 +88,21 @@ func (c *Controller) Service() *deskweb.Service {
 }
 
 // BrowserLease 返回当前原生浏览器模块有效租约。
-func (c *Controller) BrowserLease() deskweb.Lease {
+func (c *Controller) BrowserLease() webpage.Lease {
 	gen := uint64(1)
 	if c != nil {
 		gen = max(uint64(1), c.browserGen.Load())
 	}
-	return deskweb.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: gen}
+	return webpage.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: gen}
 }
 
 // PreviewLease 返回当前原生交互网页预览模块有效租约。
-func (c *Controller) PreviewLease() deskweb.Lease {
+func (c *Controller) PreviewLease() webpage.Lease {
 	gen := uint64(1)
 	if c != nil {
 		gen = max(uint64(1), c.previewGen.Load())
 	}
-	return deskweb.Lease{PluginID: deskweb.PreviewPluginID, InstanceGen: gen}
+	return webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: gen}
 }
 
 // BrowserEnabled 报告原生内置浏览器模块当前是否处于启用态。
@@ -125,7 +127,7 @@ func (c *Controller) SetBrowserEnabled(enabled bool) {
 	}
 	nextGen := c.browserGen.Add(1)
 	if svc != nil {
-		svc.RegisterLease(deskweb.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: nextGen})
+		svc.RegisterLease(webpage.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: nextGen})
 	}
 	c.NotifyLocal()
 }
@@ -145,7 +147,7 @@ func (c *Controller) SetPreviewEnabled(enabled bool) {
 	}
 	nextGen := c.previewGen.Add(1)
 	if svc != nil {
-		svc.RegisterLease(deskweb.Lease{PluginID: deskweb.PreviewPluginID, InstanceGen: nextGen})
+		svc.RegisterLease(webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: nextGen})
 	}
 	c.NotifyPreview()
 }

@@ -1135,7 +1135,7 @@ func TestSubtasksThousandPartialRefresh120FPS(t *testing.T) {
 	h.settle()
 
 	// 1. 局部刷新验证：对最新回合连续写入 20 次流式增量，断言 20 个历史回合分组 0 变化（历史回合 0 重建），仅最新回合更新。
-	proj := h.app.collab.TaskProjection()
+	proj := chattranscript.NewTaskProjection(h.app.RT)
 	var cache chattranscript.TaskCapsuleGroupCache
 	beforeGroups, _ := cache.Resolve(proj, sess.ID, msgs)
 	if len(beforeGroups) != histRounds+1 {

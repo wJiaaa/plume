@@ -53,10 +53,10 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	h.app.SessionList.Activity["sc-done-1"] = state.ActivityDone
 
 	// 驱动原生主线程 Tracker：待审批、运行中、后台已完成三态。
-	h.app.recordSessionCardTurnStarted("sc-wait-1", waitStart)
-	h.app.recordSessionCardTurnStarted("sc-run-1", now.Add(-45*time.Second))
-	h.app.recordSessionCardTurnStarted("sc-done-1", doneStart)
-	h.app.recordSessionCardTurnFinished("sc-done-1", true, doneEnd)
+	h.app.sessionCards.RecordTurnStarted("sc-wait-1", waitStart)
+	h.app.sessionCards.RecordTurnStarted("sc-run-1", now.Add(-45*time.Second))
+	h.app.sessionCards.RecordTurnStarted("sc-done-1", doneStart)
+	h.app.sessionCards.RecordTurnFinished("sc-done-1", true, doneEnd)
 
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "sc-wait-1", ToolName: "bash"}},
@@ -185,8 +185,8 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	h.app.BumpApprovals()
 	h.tester.Frame()
 
-	h.app.recordSessionCardTurnStarted(sBg.ID, now.Add(-72*time.Second))
-	h.app.recordSessionCardTurnFinished(sBg.ID, true, now)
+	h.app.sessionCards.RecordTurnStarted(sBg.ID, now.Add(-72*time.Second))
+	h.app.sessionCards.RecordTurnFinished(sBg.ID, true, now)
 	if dec := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true); dec.Status != sessioncards.Done || dec.PillText != "01:12" {
 		t.Fatalf("后台会话完成应进入 Done 并带耗时胶囊 01:12，实际=%+v", dec)
 	}
@@ -231,8 +231,8 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	}
 
 	// 4. 归档隐藏且取消归档无缝恢复；永久删除不可恢复。
-	h.app.recordSessionCardTurnStarted(sArch.ID, now.Add(-80*time.Second))
-	h.app.recordSessionCardTurnFinished(sArch.ID, true, now)
+	h.app.sessionCards.RecordTurnStarted(sArch.ID, now.Add(-80*time.Second))
+	h.app.sessionCards.RecordTurnFinished(sArch.ID, true, now)
 	rawArch, _ := json.Marshal(pluginapi.SessionArchivedPayload{Archived: true})
 	h.app.publishLifecycle(pluginapi.HookEvent{
 		Name:      pluginapi.EventSessionArchived,
@@ -251,8 +251,8 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	if dec := h.app.sidebar.rail.SessionCardDecoration(sArch.ID, true, true); dec != (sessioncards.Decoration{Status: sessioncards.Done, PillText: "01:20"}) {
 		t.Fatalf("取消归档后应无缝恢复原完成卡片与耗时 01:20，实际=%+v", dec)
 	}
-	h.app.recordSessionCardTurnStarted(sDel.ID, now.Add(-10*time.Second))
-	h.app.recordSessionCardTurnFinished(sDel.ID, true, now)
+	h.app.sessionCards.RecordTurnStarted(sDel.ID, now.Add(-10*time.Second))
+	h.app.sessionCards.RecordTurnFinished(sDel.ID, true, now)
 	h.app.publishSessionDeleted(sDel.ID, "", "")
 	h.app.publishLifecycle(pluginapi.HookEvent{
 		Name:      pluginapi.EventSessionArchived,

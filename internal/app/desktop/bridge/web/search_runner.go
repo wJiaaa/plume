@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent/runtime/websearch"
 )
@@ -293,7 +294,7 @@ func (r *SearchRunner) RenderPage(ctx context.Context, targetURL string) (websea
 	})
 }
 
-func (r *SearchRunner) resolveFactory() WebViewFactory {
+func (r *SearchRunner) resolveFactory() webpage.WebViewFactory {
 	if r == nil || r.svc == nil {
 		return nil
 	}
@@ -383,7 +384,7 @@ func (r *SearchRunner) createSlot() (*searchSlot, error) {
 	RegisterProtocols()
 	factory := r.resolveFactory()
 	if factory == nil {
-		return nil, ErrDriverUnavailable
+		return nil, webpage.ErrDriverUnavailable
 	}
 	var sess *mygo.Session
 	if r.svc != nil && r.svc.driver != nil {
@@ -401,7 +402,7 @@ func (r *SearchRunner) createSlot() (*searchSlot, error) {
 		},
 	})
 	if err != nil || wv == nil {
-		return nil, ErrDriverUnavailable
+		return nil, webpage.ErrDriverUnavailable
 	}
 	slot := &searchSlot{wv: wv, finishCh: make(chan struct{}, 1), lastUsed: time.Now()}
 	if pg := wv.Page(); pg != nil {
@@ -493,8 +494,8 @@ func (r *SearchRunner) handoffVerificationToPanel(rawURL string) {
 	if svc == nil || svc.opts.PostUI == nil || svc.opts.OnOpenVerificationTab == nil || svc.opts.ActiveSessionID == nil {
 		return
 	}
-	target, err := ResolveTarget(rawURL, PolicyOptions{})
-	if err != nil || target.Kind != TargetHTTP {
+	target, err := webpage.ResolveTarget(rawURL, webpage.PolicyOptions{})
+	if err != nil || target.Kind != webpage.TargetHTTP {
 		return
 	}
 	svc.opts.PostUI(func() {

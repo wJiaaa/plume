@@ -9,12 +9,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	"plume/internal/app/state"
 )
 
 // PreviewList 返回指定会话的全部交互网页预览快照副本。
-func (c *Controller) PreviewList(sessionID string) []deskweb.PreviewSnapshot {
+func (c *Controller) PreviewList(sessionID string) []webprev.PreviewSnapshot {
 	svc := c.Service()
 	if svc == nil || svc.PreviewStore() == nil {
 		return nil
@@ -23,10 +24,10 @@ func (c *Controller) PreviewList(sessionID string) []deskweb.PreviewSnapshot {
 }
 
 // PreviewGet 按快照 ID 读取单个交互网页预览快照副本。
-func (c *Controller) PreviewGet(snapshotID string) (deskweb.PreviewSnapshot, bool) {
+func (c *Controller) PreviewGet(snapshotID string) (webprev.PreviewSnapshot, bool) {
 	svc := c.Service()
 	if svc == nil || svc.PreviewStore() == nil {
-		return deskweb.PreviewSnapshot{}, false
+		return webprev.PreviewSnapshot{}, false
 	}
 	return svc.PreviewStore().Get(snapshotID)
 }
@@ -69,7 +70,7 @@ func (c *Controller) PreviewMarkUserGesture(snapshotID string) {
 func (c *Controller) PreviewActivateInChat(ctx context.Context, sessionID, surfaceID, snapshotID string) error {
 	svc := c.Service()
 	if svc == nil || svc.PreviewHost() == nil {
-		return deskweb.ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), c.activeSessionID())
 	if _, err := svc.PreviewHost().ActivateInChat(ctx, c.PreviewLease(), sid, strings.TrimSpace(surfaceID), snapshotID); err != nil {
@@ -91,7 +92,7 @@ func (c *Controller) PreviewDeactivateChat(snapshotID string) {
 func (c *Controller) PreviewMoveToPanel(ctx context.Context, sessionID, surfaceID, snapshotID string) error {
 	svc := c.Service()
 	if svc == nil || svc.PreviewHost() == nil {
-		return deskweb.ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), c.activeSessionID())
 	surf := cmp.Or(strings.TrimSpace(surfaceID), string(state.PanelWebPreview))
@@ -117,14 +118,14 @@ func (c *Controller) PreviewReturnFromPanel(snapshotID string) {
 func (c *Controller) PreviewReload(ctx context.Context, sessionID, surfaceID, snapshotID string) error {
 	svc := c.Service()
 	if svc == nil || svc.PreviewHost() == nil {
-		return deskweb.ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	snap, ok := svc.PreviewStore().Get(snapshotID)
 	if !ok {
-		return deskweb.ErrSnapshotNotFound
+		return webprev.ErrSnapshotNotFound
 	}
 	if live := svc.PreviewHost().LiveHandle(snap.ID); live != nil && !live.IsDestroyed() {
-		if err := live.LoadURL(deskweb.SnapshotURL(snap.ID)); err != nil {
+		if err := live.LoadURL(webprev.SnapshotURL(snap.ID)); err != nil {
 			return err
 		}
 	} else if _, err := svc.PreviewHost().ActivateInChat(
@@ -140,14 +141,14 @@ func (c *Controller) PreviewReload(ctx context.Context, sessionID, surfaceID, sn
 func (c *Controller) PreviewClose(snapshotID string) error {
 	svc := c.Service()
 	if svc == nil || svc.PreviewStore() == nil || svc.PreviewHost() == nil {
-		return deskweb.ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	snap, ok := svc.PreviewStore().Get(snapshotID)
 	if !ok {
-		return deskweb.ErrSnapshotNotFound
+		return webprev.ErrSnapshotNotFound
 	}
 	if c.isSessionReadOnly(snap.SessionID) {
-		return deskweb.ErrSendReadOnly
+		return webprev.ErrSendReadOnly
 	}
 	svc.PreviewHost().DisposeSnapshots(snap.ID)
 	c.NotifyPreview()
@@ -158,14 +159,14 @@ func (c *Controller) PreviewClose(snapshotID string) error {
 func (c *Controller) PreviewUpdateTweaks(snapshotID string, values map[string]any) error {
 	svc := c.Service()
 	if svc == nil || svc.PreviewStore() == nil || svc.PreviewHost() == nil {
-		return deskweb.ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	snap, ok := svc.PreviewStore().Get(snapshotID)
 	if !ok {
-		return deskweb.ErrSnapshotNotFound
+		return webprev.ErrSnapshotNotFound
 	}
 	if c.isSessionReadOnly(snap.SessionID) {
-		return deskweb.ErrSendReadOnly
+		return webprev.ErrSendReadOnly
 	}
 	var merged map[string]any
 	for k, v := range values {
@@ -182,14 +183,14 @@ func (c *Controller) PreviewUpdateTweaks(snapshotID string, values map[string]an
 func (c *Controller) PreviewResetTweaks(snapshotID string) error {
 	svc := c.Service()
 	if svc == nil || svc.PreviewStore() == nil || svc.PreviewHost() == nil {
-		return deskweb.ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	snap, ok := svc.PreviewStore().Get(snapshotID)
 	if !ok {
-		return deskweb.ErrSnapshotNotFound
+		return webprev.ErrSnapshotNotFound
 	}
 	if c.isSessionReadOnly(snap.SessionID) {
-		return deskweb.ErrSendReadOnly
+		return webprev.ErrSendReadOnly
 	}
 	defaults := map[string]any{}
 	if snap.Tweak != nil {
@@ -208,14 +209,14 @@ func (c *Controller) PreviewResetTweaks(snapshotID string) error {
 func (c *Controller) PreviewSendTweaks(ctx context.Context, snapshotID, text string) error {
 	svc := c.Service()
 	if svc == nil || svc.PreviewStore() == nil || svc.PreviewHost() == nil {
-		return deskweb.ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	snap, ok := svc.PreviewStore().Get(snapshotID)
 	if !ok {
-		return deskweb.ErrSnapshotNotFound
+		return webprev.ErrSnapshotNotFound
 	}
 	if c.isSessionReadOnly(snap.SessionID) || c.deps.SendSessionMessage == nil {
-		return deskweb.ErrSendReadOnly
+		return webprev.ErrSendReadOnly
 	}
 	msg := strings.TrimSpace(text)
 	if msg == "" {
@@ -233,7 +234,7 @@ func (c *Controller) PreviewSendTweaks(ctx context.Context, snapshotID, text str
 func (c *Controller) PreviewCaptureFullPage(ctx context.Context, snapshotID string, copyClipboard bool) ([]byte, error) {
 	svc := c.Service()
 	if svc == nil || svc.PreviewHost() == nil {
-		return nil, deskweb.ErrDriverUnavailable
+		return nil, webpage.ErrDriverUnavailable
 	}
 	pngBytes, err := svc.PreviewHost().CaptureFullPagePNG(ctx, c.PreviewLease(), snapshotID)
 	if err != nil {

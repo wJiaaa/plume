@@ -16,7 +16,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
@@ -434,7 +434,7 @@ func TestHostOpenURLSecurityGuards(t *testing.T) {
 
 	// 本地 .html 文件在 forceExternal 或无 LinkOpener 接管时绝不落入 OpenExternal。
 	localHTML := "file://" + filepath.Join(t.TempDir(), "index.html")
-	var blocked *deskweb.SchemeBlockedError
+	var blocked *webpage.SchemeBlockedError
 	if err := h.OpenURL(localHTML, "sess-1", true); !errors.As(err, &blocked) {
 		t.Fatalf("forceExternal 本地 html 应返回 SchemeBlockedError，实际=%v", err)
 	}

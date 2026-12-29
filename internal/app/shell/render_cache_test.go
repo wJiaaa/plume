@@ -17,7 +17,7 @@ import (
 
 	chatcomposer "plume/internal/app/chat/composer"
 	chatmd "plume/internal/app/chat/markdown"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"

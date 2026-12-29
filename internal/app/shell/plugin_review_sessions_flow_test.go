@@ -55,7 +55,7 @@ func setupPlan07AcceptanceHarness(t *testing.T) (*harness, *pluginruntime.Runtim
 
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
-	if h.app.collabSessions == nil || !h.app.collabSessions.Enabled() {
+	if h.app.nativeCollab.SessionsModule() == nil || !h.app.nativeCollab.SessionsModule().Enabled() {
 		t.Fatal("原生会话互通模块 plume.sessions 应立即可用")
 	}
 	h.settle()

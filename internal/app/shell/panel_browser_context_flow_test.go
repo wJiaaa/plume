@@ -15,6 +15,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	deskwin "plume/internal/app/desktop/windows"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
@@ -261,11 +262,11 @@ func TestPanelBrowserContextSendBuiltinMultiSessionSplitPopoutAndHistory(t *test
 	if !ok {
 		t.Fatal("会话甲打开浏览器面板失败")
 	}
-	tabA1, err := mgr.PrepareOpenTab(sessA.ID, deskweb.ResolvedTarget{URL: urlA1, DisplayLabel: "Alpha Overview"}, true, false)
+	tabA1, err := mgr.PrepareOpenTab(sessA.ID, webpage.ResolvedTarget{URL: urlA1, DisplayLabel: "Alpha Overview"}, true, false)
 	if err != nil {
 		t.Fatalf("PrepareOpenTab A1: %v", err)
 	}
-	tabA2, err := mgr.PrepareOpenTab(sessA.ID, deskweb.ResolvedTarget{URL: urlA2, DisplayLabel: "Alpha Secret Page"}, true, false)
+	tabA2, err := mgr.PrepareOpenTab(sessA.ID, webpage.ResolvedTarget{URL: urlA2, DisplayLabel: "Alpha Secret Page"}, true, false)
 	if err != nil {
 		t.Fatalf("PrepareOpenTab A2: %v", err)
 	}
@@ -276,12 +277,12 @@ func TestPanelBrowserContextSendBuiltinMultiSessionSplitPopoutAndHistory(t *test
 		t.Fatal("会话乙打开浏览器面板失败")
 	}
 	localSpecPath := filepath.Join(t.TempDir(), "spec.html")
-	if _, err := mgr.PrepareOpenTab(sessB.ID, deskweb.ResolvedTarget{
+	if _, err := mgr.PrepareOpenTab(sessB.ID, webpage.ResolvedTarget{
 		URL: urlBLocal, LocalPath: localSpecPath, DisplayLabel: "Local Spec",
 	}, true, false); err != nil {
 		t.Fatalf("PrepareOpenTab B local: %v", err)
 	}
-	tabB1, err := mgr.PrepareOpenTab(sessB.ID, deskweb.ResolvedTarget{URL: urlB1, DisplayLabel: "Beta Dashboard"}, true, false)
+	tabB1, err := mgr.PrepareOpenTab(sessB.ID, webpage.ResolvedTarget{URL: urlB1, DisplayLabel: "Beta Dashboard"}, true, false)
 	if err != nil {
 		t.Fatalf("PrepareOpenTab B1: %v", err)
 	}
@@ -449,7 +450,7 @@ func TestPanelBrowserContextSendDraftAdoptAndSwitchedAway(t *testing.T) {
 	if _, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: browserKind, Scope: draftScope, OpenPanel: true}); !ok {
 		t.Fatal("草稿态打开浏览器面板失败")
 	}
-	draftTab, err := mgr.PrepareOpenTab("", deskweb.ResolvedTarget{URL: draftURL, DisplayLabel: "Draft Spec"}, true, false)
+	draftTab, err := mgr.PrepareOpenTab("", webpage.ResolvedTarget{URL: draftURL, DisplayLabel: "Draft Spec"}, true, false)
 	if err != nil {
 		t.Fatalf("PrepareOpenTab draft: %v", err)
 	}
@@ -481,7 +482,7 @@ func TestPanelBrowserContextSendDraftAdoptAndSwitchedAway(t *testing.T) {
 	}
 
 	// 2. 转正后的正式会话再开一张活动网页并发送第二轮，确认两张网页完整保留且焦点同步。
-	tab2, err := mgr.PrepareOpenTab(newSID, deskweb.ResolvedTarget{URL: nextURL, DisplayLabel: "Promoted Next"}, true, false)
+	tab2, err := mgr.PrepareOpenTab(newSID, webpage.ResolvedTarget{URL: nextURL, DisplayLabel: "Promoted Next"}, true, false)
 	if err != nil {
 		t.Fatalf("PrepareOpenTab promoted next: %v", err)
 	}
@@ -511,7 +512,7 @@ func TestPanelBrowserContextSendDraftAdoptAndSwitchedAway(t *testing.T) {
 	waitSessionLoaded(t, h, otherSess.ID)
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: otherSess.ID})
 
-	switchedDraftTab, err := mgr.PrepareOpenTab("", deskweb.ResolvedTarget{URL: draftURL, DisplayLabel: "Draft Spec"}, true, false)
+	switchedDraftTab, err := mgr.PrepareOpenTab("", webpage.ResolvedTarget{URL: draftURL, DisplayLabel: "Draft Spec"}, true, false)
 	if err != nil {
 		t.Fatalf("PrepareOpenTab switched draft: %v", err)
 	}
@@ -525,10 +526,10 @@ func TestPanelBrowserContextSendDraftAdoptAndSwitchedAway(t *testing.T) {
 	if h.app.CurrentID != otherSess.ID {
 		t.Fatalf("后台草稿转正不得抢夺主窗焦点: cur=%q want=%q", h.app.CurrentID, otherSess.ID)
 	}
-	if got := h.app.webPanelCtrl.SnapshotBrowserPanelContext(promotedSess.ID); len(got) != 1 || got[0].TabID != switchedDraftTab.Info.ID {
+	if got := h.app.nativeWeb.PanelCtrl().SnapshotBrowserPanelContext(promotedSess.ID); len(got) != 1 || got[0].TabID != switchedDraftTab.Info.ID {
 		t.Fatalf("主窗切走后草稿浏览器标签仍须过继到正式会话: got=%+v", got)
 	}
-	if gotDraft := h.app.webPanelCtrl.SnapshotBrowserPanelContext(""); len(gotDraft) != 0 {
+	if gotDraft := h.app.nativeWeb.PanelCtrl().SnapshotBrowserPanelContext(""); len(gotDraft) != 0 {
 		t.Fatalf("后台转正后草稿池应清空，实际残留 %+v", gotDraft)
 	}
 }
@@ -580,11 +581,11 @@ func TestPanelBrowserContextSendExternalEngine(t *testing.T) {
 	if _, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: browserKind, Scope: scopeX, OpenPanel: true}); !ok {
 		t.Fatal("外部引擎会话打开浏览器面板失败")
 	}
-	tabX1, err := mgr.PrepareOpenTab(sessX.ID, deskweb.ResolvedTarget{URL: urlX1, DisplayLabel: "Ext Home"}, true, false)
+	tabX1, err := mgr.PrepareOpenTab(sessX.ID, webpage.ResolvedTarget{URL: urlX1, DisplayLabel: "Ext Home"}, true, false)
 	if err != nil {
 		t.Fatalf("PrepareOpenTab X1: %v", err)
 	}
-	tabX2, err := mgr.PrepareOpenTab(sessX.ID, deskweb.ResolvedTarget{URL: urlX2, DisplayLabel: "Ext Admin"}, true, false)
+	tabX2, err := mgr.PrepareOpenTab(sessX.ID, webpage.ResolvedTarget{URL: urlX2, DisplayLabel: "Ext Admin"}, true, false)
 	if err != nil {
 		t.Fatalf("PrepareOpenTab X2: %v", err)
 	}

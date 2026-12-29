@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	statewf "plume/internal/app/state/workflow"
@@ -40,7 +42,7 @@ func TestRedirectLoopStateProjectionInSnapshotAndTabErrorState(t *testing.T) {
 
 	const sid = "sess-loop"
 	const surf = "browser:1"
-	tgt, err := deskweb.ResolveTarget("https://loop.example.com/start", deskweb.PolicyOptions{DataDir: dataDir})
+	tgt, err := webpage.ResolveTarget("https://loop.example.com/start", webpage.PolicyOptions{DataDir: dataDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +90,8 @@ func TestBuildBrowserPersistentWebViewStackAccessHiddenAndBackdropShield(t *test
 		sid   = "sess-a11y"
 		surf1 = "browser:1"
 	)
-	u1, _ := deskweb.ResolveTarget("https://active.example.com/1", deskweb.PolicyOptions{DataDir: dataDir})
-	u2, _ := deskweb.ResolveTarget("https://background.example.com/2", deskweb.PolicyOptions{DataDir: dataDir})
+	u1, _ := webpage.ResolveTarget("https://active.example.com/1", webpage.PolicyOptions{DataDir: dataDir})
+	u2, _ := webpage.ResolveTarget("https://background.example.com/2", webpage.PolicyOptions{DataDir: dataDir})
 
 	tab1, _, err := svc.BrowserManager().OpenTabWithLease(ctx, bctrl.BrowserLease(), sid, surf1, u1, true, false)
 	if err != nil {
@@ -176,9 +178,9 @@ func TestSelectPersistentBrowserTabIDsKeepsSiblingDockedAndIsolatesPopout(t *tes
 		surfDoc2 = "browser:2"
 		surfPop3 = "browser:3"
 	)
-	u1, _ := deskweb.ResolveTarget("https://mdn.example.com/1", deskweb.PolicyOptions{DataDir: dataDir})
-	u2, _ := deskweb.ResolveTarget("https://elastic.example.com/2", deskweb.PolicyOptions{DataDir: dataDir})
-	u3, _ := deskweb.ResolveTarget("https://github.example.com/3", deskweb.PolicyOptions{DataDir: dataDir})
+	u1, _ := webpage.ResolveTarget("https://mdn.example.com/1", webpage.PolicyOptions{DataDir: dataDir})
+	u2, _ := webpage.ResolveTarget("https://elastic.example.com/2", webpage.PolicyOptions{DataDir: dataDir})
+	u3, _ := webpage.ResolveTarget("https://github.example.com/3", webpage.PolicyOptions{DataDir: dataDir})
 
 	tab1, _, err := mgr.OpenTabWithLease(ctx, bctrl.BrowserLease(), sid, surfDoc1, u1, true, false)
 	if err != nil {
@@ -242,8 +244,8 @@ func TestMainModalBackdropGatesBrowserAndPreviewWithoutDestroying(t *testing.T) 
 		previewMain = "web-preview:3"
 		previewPop  = "web-preview:4"
 	)
-	uMain, _ := deskweb.ResolveTarget("https://main.example.com", deskweb.PolicyOptions{DataDir: dataDir})
-	uPop, _ := deskweb.ResolveTarget("https://pop.example.com", deskweb.PolicyOptions{DataDir: dataDir})
+	uMain, _ := webpage.ResolveTarget("https://main.example.com", webpage.PolicyOptions{DataDir: dataDir})
+	uPop, _ := webpage.ResolveTarget("https://pop.example.com", webpage.PolicyOptions{DataDir: dataDir})
 	mainTab, _, err := svc.BrowserManager().OpenTabWithLease(ctx, bctrl.BrowserLease(), sid, mainSurf, uMain, true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +258,7 @@ func TestMainModalBackdropGatesBrowserAndPreviewWithoutDestroying(t *testing.T) 
 	pctrl.addTab(statewf.PanelTabRef{ID: 2, Kind: string(state.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: "pop-2", SessionID: sid}}, true)
 
 	const snapID = "snap-modal"
-	if _, _, err := svc.PreviewHost().CreateOrUpdate(ctx, bctrl.PreviewLease(), deskweb.PreviewCreateRequest{
+	if _, _, err := svc.PreviewHost().CreateOrUpdate(ctx, bctrl.PreviewLease(), webprev.PreviewCreateRequest{
 		ID: snapID, SessionID: sid, Title: "Demo", HTML: "<h1>hi</h1>",
 	}); err != nil {
 		t.Fatal(err)

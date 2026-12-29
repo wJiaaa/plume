@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/locales"
 )
@@ -108,22 +109,22 @@ func (t *Toolkit) execOpenCommand(
 	}
 	svc := t.Service()
 	if svc == nil || svc.BrowserManager() == nil {
-		return CommandResult{}, wrapCommandOpenError(m, deskweb.ErrDriverUnavailable)
+		return CommandResult{}, wrapCommandOpenError(m, webpage.ErrDriverUnavailable)
 	}
 	resolvedURL, err := browserdata.ResolveOmniboxInput(svc.BrowserSettings().Get(), trimmed, func(u string) error {
-		_, _, sErr := deskweb.ValidateOpenURLScheme(u)
+		_, _, sErr := webpage.ValidateOpenURLScheme(u)
 		return sErr
 	})
 	if err != nil {
 		return CommandResult{Handled: true, Output: formatCommandTargetError(m, err)}, nil
 	}
 	effCWD := cmp.Or(strings.TrimSpace(cwd), t.resolveCWD(nil, poolSID))
-	target, err := deskweb.ResolveTarget(resolvedURL, deskweb.PolicyOptions{CWD: effCWD, DataDir: t.opts.DataDir})
+	target, err := webpage.ResolveTarget(resolvedURL, webpage.PolicyOptions{CWD: effCWD, DataDir: t.opts.DataDir})
 	if err != nil {
 		return CommandResult{Handled: true, Output: formatCommandTargetError(m, err)}, nil
 	}
 	mgr := svc.BrowserManager()
-	if target.Kind == deskweb.TargetLocalHTML {
+	if target.Kind == webpage.TargetLocalHTML {
 		mgr.ApproveFile(poolSID, target.LocalPath)
 	} else if _, canonicalOrigin, host, ok := deskweb.NormalizeOrigin(target.URL); ok && !browserdata.IsCloudMetadataHost(host) {
 		mgr.ApproveOrigin(poolSID, canonicalOrigin)
@@ -155,15 +156,15 @@ func commandMessages() locales.Messages {
 }
 
 func formatCommandTargetError(m locales.Messages, err error) string {
-	var schemeErr *deskweb.SchemeBlockedError
+	var schemeErr *webpage.SchemeBlockedError
 	switch {
 	case errors.As(err, &schemeErr):
 		return m.BrowserSchemeBlocked()
-	case errors.Is(err, deskweb.ErrPathTraversal):
+	case errors.Is(err, webpage.ErrPathTraversal):
 		return m.BrowserCmdPathTraversal()
-	case errors.Is(err, deskweb.ErrSensitivePath):
+	case errors.Is(err, webpage.ErrSensitivePath):
 		return m.BrowserCmdSensitivePath()
-	case errors.Is(err, deskweb.ErrInvalidLocalHTML):
+	case errors.Is(err, webpage.ErrInvalidLocalHTML):
 		return m.BrowserCmdInvalidLocalHTML()
 	default:
 		return m.BrowserCmdInvalidAddress()
@@ -172,7 +173,7 @@ func formatCommandTargetError(m locales.Messages, err error) string {
 
 func wrapCommandOpenError(m locales.Messages, err error) error {
 	switch {
-	case errors.Is(err, deskweb.ErrDriverUnavailable):
+	case errors.Is(err, webpage.ErrDriverUnavailable):
 		return locales.Wrap(m.BrowserCmdDriverUnavailable(), err)
 	case errors.Is(err, deskweb.ErrTabLimitReached):
 		return locales.Wrap(m.BrowserCmdTabLimitReached(deskweb.MaxTabsPerSession), err)

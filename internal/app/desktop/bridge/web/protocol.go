@@ -1,5 +1,5 @@
-// protocol.go 定义共享截图并发闸门 CaptureGate、插件租约 Lease、五元组 PageBinding、
-// 无头页面驱动抽象 PageDriver/PageHandle、plume-local 令牌登记/吊销以及自定义协议与桥接路由守卫。
+// protocol.go 定义无头页面驱动抽象 PageDriver/PageHandle、plume-local 令牌登记/吊销
+// 以及 plume-preview / plume-local 自定义协议与桥接路由守卫。
 package web
 
 import (
@@ -16,188 +16,15 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/protocol"
-	"plume/internal/app/desktop/bridge/web/chromesync"
-	"plume/internal/app/state/extensions/browserdata"
+
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 )
 
-const (
-	maxBridgeRequestBytes = 32 * 1024
-	maxLocalHTMLBytes     = 16 * 1024 * 1024
-)
-
-var (
-	// ErrCaptureTimeout 表示底层 WebView 截图回调在限定时间内未返回（常见于 Windows 隐藏态 WebView2）。
-	ErrCaptureTimeout = errors.New("webview capture timed out")
-	// ErrCaptureBusy 表示同一 WebView 上一次阻塞截图仍在途，拒绝并发叠加新的阻塞协程。
-	ErrCaptureBusy = errors.New("webview capture already in flight")
-)
-
-// CaptureGate 保证单个 WebView 实例同一时刻最多只有 1 个在途阻塞截图操作，支持 ctx.Done() 与超时退出。
-type CaptureGate struct {
-	inFlight atomic.Bool
-}
-
-type captureResult struct {
-	data []byte
-	err  error
-}
-
-// Run 在上下文取消、超时与单实例防重入闸门下执行 fn；timeout <= 0 时仅响应 ctx.Done()。
-func (g *CaptureGate) Run(ctx context.Context, timeout time.Duration, fn func() ([]byte, error)) ([]byte, error) {
-	if fn == nil {
-		return nil, errors.New("webview capture function is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if g != nil && !g.inFlight.CompareAndSwap(false, true) {
-		return nil, ErrCaptureBusy
-	}
-
-	resCh := make(chan captureResult, 1)
-	go func() {
-		defer func() {
-			if g != nil {
-				g.inFlight.Store(false)
-			}
-		}()
-		data, err := fn()
-		resCh <- captureResult{data: data, err: err}
-	}()
-
-	var timer *time.Timer
-	var timerCh <-chan time.Time
-	if timeout > 0 {
-		timer = time.NewTimer(timeout)
-		defer timer.Stop()
-		timerCh = timer.C
-	}
-	select {
-	case res := <-resCh:
-		return res.data, res.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-timerCh:
-		return nil, ErrCaptureTimeout
-	}
-}
-
-// WebViewSessionKind 标识 WebView 所绑定的物理隔离会话分区类型。
-type WebViewSessionKind string
-
-const (
-	// SessionEphemeral 表示零落盘临时隔离会话（供 plume-preview 沙箱预览独占）。
-	SessionEphemeral WebViewSessionKind = "ephemeral"
-	// SessionPersistentBrowser 表示持久化独立分区 "plume-browser"（供内置浏览器独占）。
-	SessionPersistentBrowser WebViewSessionKind = "plume-browser"
-)
-
-// Lease 唯一标识一次插件运行实例对宿主 WebView 与协议资源的持有租约。
-type Lease struct {
-	PluginID    string `json:"pluginId"`
-	InstanceGen uint64 `json:"instanceGen"`
-}
-
-// Valid 报告租约是否包含非空插件标识与正数运行世代号。
-func (l Lease) Valid() bool {
-	return strings.TrimSpace(l.PluginID) != "" && l.InstanceGen > 0
-}
-
-// Normalize 返回去除空白后的规范租约值。
-func (l Lease) Normalize() Lease {
-	return Lease{PluginID: strings.TrimSpace(l.PluginID), InstanceGen: l.InstanceGen}
-}
-
-// PageBinding 描述原生 WebView 页面与插件租约、会话、资源及表面挂载世代的强绑定五元组。
-type PageBinding struct {
-	Lease      Lease  `json:"lease"`
-	SessionID  string `json:"sessionId"`
-	ResourceID string `json:"resourceId"`
-	SurfaceID  string `json:"surfaceId"`
-	MountSeq   uint64 `json:"mountSeq"`
-}
-
-// Valid 报告五元组绑定字段是否完整合法。
-func (b PageBinding) Valid() bool {
-	return b.Lease.Valid() &&
-		strings.TrimSpace(b.SessionID) != "" &&
-		strings.TrimSpace(b.ResourceID) != "" &&
-		strings.TrimSpace(b.SurfaceID) != "" &&
-		b.MountSeq > 0
-}
-
-// Normalize 返回规范化空白后的五元组绑定副本。
-func (b PageBinding) Normalize() PageBinding {
-	return PageBinding{
-		Lease:      b.Lease.Normalize(),
-		SessionID:  strings.TrimSpace(b.SessionID),
-		ResourceID: strings.TrimSpace(b.ResourceID),
-		SurfaceID:  strings.TrimSpace(b.SurfaceID),
-		MountSeq:   b.MountSeq,
-	}
-}
-
-// WebViewFactory 抽象指定窗口内创建原生 *mygo.WebView 的工厂函数。
-type WebViewFactory func(mygo.WebViewOptions) (*mygo.WebView, error)
-
-// PageHandle 封装底层原生 WebView 或无头假页面的最小受控操作契约。
-type PageHandle interface {
-	WebView() *mygo.WebView
-	Page() *mygo.Page
-	SessionKind() WebViewSessionKind
-	Untrusted() bool
-	DevToolsMode() mygo.DevTools
-	PreloadAllFrames() bool
-	LoadURL(rawURL string) error
-	EvalContext(ctx context.Context, code string) (any, error)
-	CapturePage() ([]byte, error)
-	CaptureGate() *CaptureGate
-	IsDestroyed() bool
-	Destroy()
-}
-
-// PageCreateRequest 描述预览页或受控 WebView 页面的创建参数。
-type PageCreateRequest struct {
-	Binding          PageBinding
-	SessionKind      WebViewSessionKind
-	URL              string
-	PreloadScript    string
-	PreloadAllFrames bool
-	DevTools         mygo.DevTools
-	SwipeNavigation  bool
-	IsCheck          bool
-	Factory          WebViewFactory
-	OnFinishLoad     chan<- struct{}
-	OnBeforeLoad     func(pg *mygo.Page) error
-}
-
-// BrowserPageCreateRequest 描述内置浏览器标签页的创建参数（携带五元组绑定、策略上下文与可选休眠会话快照）。
-type BrowserPageCreateRequest struct {
-	Binding      PageBinding
-	Target       ResolvedTarget
-	PolicyOpts   PolicyOptions
-	Factory      WebViewFactory
-	FromAgent    bool
-	SessionState []byte
-}
-
-// PageDriver 抽象底层 WebView 页面与浏览器会话创建驱动，允许生产 MyGo 驱动与无头测试夹具互换。
-type PageDriver interface {
-	NewPreviewPage(ctx context.Context, req PageCreateRequest) (PageHandle, error)
-	NewBrowserPage(ctx context.Context, req BrowserPageCreateRequest) (BrowserPageHandle, error)
-	BrowserSession() *mygo.Session
-	SetCookie(c chromesync.SyncCookie) error
-	DeleteCookie(c chromesync.SyncCookie) error
-	ClearSiteData() error
-	Close()
-}
+const maxBridgeRequestBytes = 32 * 1024
 
 type callerPageCtxKey struct{}
 
@@ -210,8 +37,8 @@ var (
 // RegisterProtocols 在 mygo.NewWindow 前幂等注册 plume-preview 与 plume-local 自定义协议。
 func RegisterProtocols() {
 	protocolsOnce.Do(func() {
-		if !protocol.IsHandled(PreviewScheme) {
-			_ = protocol.Handle(PreviewScheme, PreviewHTTPHandler()) // 进程级协议重复注册属幂等无害场景
+		if !protocol.IsHandled(webprev.PreviewScheme) {
+			_ = protocol.Handle(webprev.PreviewScheme, PreviewHTTPHandler()) // 进程级协议重复注册属幂等无害场景
 		}
 		if !protocol.IsHandled(LocalScheme) {
 			_ = protocol.Handle(LocalScheme, LocalHTMLHandler()) // 进程级协议重复注册属幂等无害场景
@@ -253,11 +80,6 @@ func callerPageFromRequest(r *http.Request) *mygo.Page {
 	return mygo.CallerPage(r.Context())
 }
 
-// SnapshotURL 返回指定预览快照在 plume-preview 自定义协议下的入口地址。
-func SnapshotURL(snapshotID string) string {
-	return PreviewScheme + "://" + strings.TrimSpace(snapshotID) + "/index.html"
-}
-
 // LocalHTMLURL 返回指定受控令牌在 plume-local 自定义协议下的入口地址。
 func LocalHTMLURL(token string) string {
 	return LocalScheme + "://" + strings.TrimSpace(token) + "/index.html"
@@ -272,12 +94,12 @@ func PreviewHTTPHandler() http.Handler {
 			return
 		}
 		snapID := strings.TrimSpace(r.URL.Host)
-		if ValidateSnapshotID(snapID) != nil {
+		if webprev.ValidateSnapshotID(snapID) != nil {
 			http.NotFound(w, r)
 			return
 		}
-		origin := PreviewScheme + "://" + snapID
-		w.Header().Set("Content-Security-Policy", BuildStrictCSP(origin))
+		origin := webprev.PreviewScheme + "://" + snapID
+		w.Header().Set("Content-Security-Policy", webprev.BuildStrictCSP(origin))
 		w.Header().Set("Cache-Control", "no-store, max-age=0")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
@@ -306,7 +128,7 @@ func PreviewHTTPHandler() http.Handler {
 				http.Error(w, err.Error(), http.StatusNotFound)
 				return
 			}
-			full := InjectBridgeScript(htmlBody, snap.State)
+			full := webprev.InjectBridgeScript(htmlBody, snap.State)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
 			if r.Method == http.MethodGet {
@@ -314,7 +136,7 @@ func PreviewHTTPHandler() http.Handler {
 			}
 			return
 		}
-		if snap.SourceKind != SourceFiles {
+		if snap.SourceKind != webprev.SourceFiles {
 			http.NotFound(w, r)
 			return
 		}
@@ -341,11 +163,11 @@ func PreviewHTTPHandler() http.Handler {
 }
 
 type previewBridgeMessage struct {
-	Type    string          `json:"type"`
-	State   json.RawMessage `json:"state,omitempty"`
-	Schema  *TweakSchema    `json:"schema,omitempty"`
-	Text    string          `json:"text,omitempty"`
-	Message string          `json:"message,omitempty"`
+	Type    string               `json:"type"`
+	State   json.RawMessage      `json:"state,omitempty"`
+	Schema  *webprev.TweakSchema `json:"schema,omitempty"`
+	Text    string               `json:"text,omitempty"`
+	Message string               `json:"message,omitempty"`
 }
 
 func handlePreviewBridgePost(w http.ResponseWriter, r *http.Request, svc *Service, snapID string, caller *mygo.Page) {
@@ -380,12 +202,12 @@ func handlePreviewBridgePost(w http.ResponseWriter, r *http.Request, svc *Servic
 		}
 	case "send":
 		if !svc.AuthorizePreviewCaller(snapID, caller, true) {
-			http.Error(w, ErrSendUntrusted.Error(), http.StatusForbidden)
+			http.Error(w, webprev.ErrSendUntrusted.Error(), http.StatusForbidden)
 			return
 		}
 		if err := svc.handleBridgeSend(r.Context(), snapID, msg.Text); err != nil {
 			status := http.StatusForbidden
-			if errors.Is(err, ErrSendTooLong) {
+			if errors.Is(err, webprev.ErrSendTooLong) {
 				status = http.StatusBadRequest
 			}
 			http.Error(w, err.Error(), status)
@@ -441,7 +263,7 @@ func LocalHTMLHandler() http.Handler {
 	})
 }
 
-func readVerifiedLocalHTML(filePath string, opts PolicyOptions) ([]byte, int) {
+func readVerifiedLocalHTML(filePath string, opts webpage.PolicyOptions) ([]byte, int) {
 	clean := filepath.Clean(strings.TrimSpace(filePath))
 	if clean == "" {
 		return nil, http.StatusForbidden
@@ -461,7 +283,7 @@ func readVerifiedLocalHTML(filePath string, opts PolicyOptions) ([]byte, int) {
 		return nil, http.StatusForbidden
 	}
 	realPath = filepath.Clean(realPath)
-	if err := ValidateLocalHTMLReopen(realPath, opts); err != nil {
+	if err := webpage.ValidateLocalHTMLReopen(realPath, opts); err != nil {
 		return nil, http.StatusForbidden
 	}
 	f, err := os.Open(realPath)
@@ -476,18 +298,18 @@ func readVerifiedLocalHTML(filePath string, opts PolicyOptions) ([]byte, int) {
 	if err != nil || finfo.Mode()&os.ModeSymlink != 0 || finfo.IsDir() || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
 		return nil, http.StatusForbidden
 	}
-	body, err := io.ReadAll(io.LimitReader(f, maxLocalHTMLBytes+1))
+	body, err := io.ReadAll(io.LimitReader(f, webpage.MaxLocalHTMLBytes+1))
 	if err != nil {
 		return nil, http.StatusInternalServerError
 	}
-	if len(body) > maxLocalHTMLBytes {
+	if len(body) > webpage.MaxLocalHTMLBytes {
 		return nil, http.StatusRequestEntityTooLarge
 	}
 	return body, http.StatusOK
 }
 
 // RegisterLocalHTML 为已校验本机单 .html 签发强绑定五元组与 *mygo.Page 的 plume-local 令牌。
-func (s *Service) RegisterLocalHTML(binding PageBinding, canonicalPath string, page *mygo.Page, opts PolicyOptions) (string, string) {
+func (s *Service) RegisterLocalHTML(binding webpage.PageBinding, canonicalPath string, page *mygo.Page, opts webpage.PolicyOptions) (string, string) {
 	norm := binding.Normalize()
 	clean := filepath.Clean(strings.TrimSpace(canonicalPath))
 	if s == nil || s.closed.Load() || !norm.Valid() || clean == "" || page == nil {
@@ -616,35 +438,45 @@ func (s *Service) authorizeLocalHTMLCaller(token string, caller *mygo.Page) (*lo
 	return entry, true
 }
 
-func (m *BrowserManager) matchesTabOwnership(sessionID, tabID string, lease Lease) bool {
-	sid := m.resolvePoolSID(sessionID)
-	t := findTab(m.loadState().sessions[sid], tabID)
-	return t != nil && t.lease.Valid() && t.lease == lease
+// AuthorizePreviewCaller 按五元组强校验 plume-preview:// 或 /__plume_bridge 请求来源。
+func (s *Service) AuthorizePreviewCaller(snapshotID string, caller *mygo.Page, forSend bool) bool {
+	if s == nil || s.closed.Load() || s.previewHost == nil {
+		return false
+	}
+	return s.previewHost.AuthorizeCallerPage(snapshotID, caller, forSend)
 }
 
-func (m *BrowserManager) invalidateSurfaceMountSeq(lease Lease, surfaceID string, newSeq uint64) {
-	var toClose []BrowserPageHandle
-	m.mutate(func(next *browserManagerState) bool {
-		toClose = toClose[:0]
-		changed := false
-		for _, pool := range next.sessions {
-			for _, t := range pool.tabs {
-				if t.lease == lease && t.surfaceID == surfaceID && t.mountSeq < newSeq {
-					t.gen++
-					t.mountSeq = newSeq
-					t.lastPushedLock = browserdata.LockPushSig{}
-					if t.handle != nil {
-						toClose = append(toClose, t.handle)
-						t.handle, t.loaded = nil, false
-					}
-					changed = true
-				}
-			}
-		}
-		return changed
-	})
-	closeBrowserHandles(toClose)
-	if len(toClose) > 0 {
-		m.notifyChange()
+func (s *Service) handleBridgeState(snapshotID string, raw json.RawMessage) error {
+	_, err := s.previewStore.UpdateState(snapshotID, raw, true)
+	return err
+}
+
+func (s *Service) handleBridgeTweak(snapshotID string, schema webprev.TweakSchema) error {
+	snap, err := s.previewStore.UpdateTweak(snapshotID, schema)
+	if err != nil {
+		return err
 	}
+	s.previewHost.MergeTweakDefaults(snapshotID, snap)
+	return nil
+}
+
+func (s *Service) handleBridgeSend(ctx context.Context, snapshotID, text string) error {
+	snap, ok := s.previewStore.Get(snapshotID)
+	if !ok {
+		return webprev.ErrSnapshotNotFound
+	}
+	trusted := s.previewHost.ConsumeRecentUserGesture(snapshotID, s.now())
+	readOnly := s.opts.IsSessionReadOnly == nil || s.opts.IsSessionReadOnly(snap.SessionID)
+	cleanText, err := webprev.ValidateSend(text, trusted, readOnly)
+	if err != nil {
+		return err
+	}
+	if s.opts.SendSessionMessage == nil {
+		return webprev.ErrSendReadOnly
+	}
+	return s.opts.SendSessionMessage(ctx, snap.SessionID, cleanText)
+}
+
+func (s *Service) handleBridgeError(snapshotID, msg string) {
+	s.previewHost.SetLastError(snapshotID, strings.TrimSpace(msg))
 }

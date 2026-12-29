@@ -13,6 +13,7 @@ import (
 	"time"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -169,7 +170,7 @@ func (c *Controller) spawnInspectLoop(
 	ctx context.Context,
 	cancel context.CancelFunc,
 	entry *inspectPollerEntry,
-	lease deskweb.Lease,
+	lease webpage.Lease,
 	poolSID, targetSurf string,
 	initSeq uint64,
 	tabID string,

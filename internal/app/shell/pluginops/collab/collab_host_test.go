@@ -67,7 +67,7 @@ func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
 	})
 	t.Cleanup(host.Close)
 
-	proj := host.TaskProjection()
+	proj := chattranscript.NewTaskProjection(rt)
 	parentID := "parent-1"
 
 	var notified atomic.Int32
@@ -128,7 +128,7 @@ func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
 	}
 
 	host.SetSelectedSubagentTaskID(parentID, "t-local")
-	if got := host.TaskProjection().SelectedTaskID(parentID); got != "t-local" {
+	if got := host.SelectedTaskID(parentID); got != "t-local" {
 		t.Fatalf("SelectedTaskID 不符: got=%q", got)
 	}
 	if got := binder.SelectedTaskID(parentID); got != "t-local" {

@@ -18,7 +18,7 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
@@ -92,10 +92,10 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 				})
 			}
 		}
-		if svc := a.webSvc.Load(); svc != nil {
+		if svc := a.nativeWeb.Service(); svc != nil {
 			svc.RevokePluginBefore(ev.PluginID, ev.CutoffInstanceGen)
 		}
-		a.syncBrowserSearchRunner()
+		a.nativeWeb.SyncSearchRunner()
 		a.RT.Dispatch(func() {
 			if a.extUI != nil {
 				a.extUI.CleanupPlugin(ev.PluginID, ev.CutoffMountSeq)
@@ -284,9 +284,9 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		SetDefaultModel: func(fullID string) error {
 			return setproviders.SetDefaultModelChecked(&a.App, &a.settings.providers, fullID)
 		},
-		ExternalWeb:       a.webExternal,
-		IsSessionReadOnly: a.isSessionReadOnly,
-		WriteClipboardPNG: a.writeClipboardPNG,
+		ExternalWeb:       a.nativeWeb.ExternalOps(),
+		IsSessionReadOnly: a.nativeWeb.IsSessionReadOnly,
+		WriteClipboardPNG: a.nativeWeb.WriteClipboardPNG,
 	})
 	unregCapabilities, bindErr := capabilities.Bind(capabilities.BindOptions{
 		Backend: backend,
@@ -350,7 +350,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		})
 	}
 	addCleanup(a.collab.AttachRuntime(pluginRT, store))
-	addCleanup(a.attachWebRuntimeStore(store))
+	addCleanup(a.nativeWeb.AttachStore(store))
 
 	statusEmitter, unwatchStatus := capabilities.StartSessionStatusObserver(&a.App, pluginRT)
 	addCleanup(unwatchStatus)
@@ -366,12 +366,10 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	mcpGate := make(chan struct{}, 1)
 	pluginRT.SetOnCatalogChangedCallback(func() {
 		a.actions.Commands().Invalidate()
-		if a.mentionAgg != nil {
-			a.mentionAgg.Invalidate()
-		}
+		a.nativeCollab.InvalidateMentions()
 		extUI.InvalidateCatalogCache()
 		a.collab.SyncAssistantPolicies(pluginRT)
-		a.syncBrowserSearchRunner()
+		a.nativeWeb.SyncSearchRunner()
 		// 因为目录变更回调可能由 UI 线程按需激活同步触发，所以把 MCP 同步放入受控后台协程避免阻塞主线程；
 		// 通过无锁单槽门控与 WaitGroup 确保卸载期先等在途 MCP 同步退出再还原 rt.Ext 钩子。
 		if rt != nil {

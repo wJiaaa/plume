@@ -18,7 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"

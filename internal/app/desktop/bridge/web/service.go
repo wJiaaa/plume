@@ -7,7 +7,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"math"
 	"reflect"
@@ -18,6 +17,8 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 )
 
 // ServiceOptions 显式注入桌面宿主与壳层回调，严禁在生产结构体中持有 *state.App。
@@ -25,7 +26,7 @@ type ServiceOptions struct {
 	DataDir             string
 	LifeCtx             func() context.Context
 	MainWindow          func() *mygo.Window
-	DefaultNewWebView   WebViewFactory
+	DefaultNewWebView   webpage.WebViewFactory
 	HasAnyWindowFocused func() bool
 	ResolveSessionCWD   func(sessionID string) string
 	ActiveSessionID     func() string
@@ -37,11 +38,11 @@ type ServiceOptions struct {
 	CallUI                func(ctx context.Context, fn func()) bool
 	PostUI                func(fn func())
 	OnPreviewChange       func(sessionID, snapshotID string)
-	OnPreviewPublished    func(snap PreviewSnapshot)
+	OnPreviewPublished    func(snap webprev.PreviewSnapshot)
 	OnBrowserChange       func()
 	OnBrowserPageMeta     func(sessionID, tabID string)
 	OnBrowserPopupLogin   func(sessionID, tabID string, res PopupLoginResult)
-	OnOpenVerificationTab func(sessionID string, target ResolvedTarget)
+	OnOpenVerificationTab func(sessionID string, target webpage.ResolvedTarget)
 	OnChromeSyncStatus    func(chromesync.ChromeSyncStatus)
 	PageDriver            PageDriver
 	ChromeCookieReader    chromesync.ChromeCookieReader
@@ -50,7 +51,7 @@ type ServiceOptions struct {
 }
 
 type surfaceKey struct {
-	lease     Lease
+	lease     webpage.Lease
 	surfaceID string
 }
 
@@ -61,28 +62,28 @@ type surfaceEntry struct {
 	windowID   string
 	popout     bool
 	factoryPtr uintptr
-	create     WebViewFactory
+	create     webpage.WebViewFactory
 }
 
 type localTokenEntry struct {
 	token      string
 	filePath   string
-	binding    PageBinding
+	binding    webpage.PageBinding
 	boundPage  *mygo.Page
-	policyOpts PolicyOptions
+	policyOpts webpage.PolicyOptions
 }
 
 type serviceState struct {
-	activeLeases  map[Lease]struct{}
-	revokedLeases map[Lease]struct{}
+	activeLeases  map[webpage.Lease]struct{}
+	revokedLeases map[webpage.Lease]struct{}
 	surfaces      map[surfaceKey]surfaceEntry
 	localTokens   map[string]*localTokenEntry
 }
 
 func newServiceState() *serviceState {
 	return &serviceState{
-		activeLeases:  map[Lease]struct{}{},
-		revokedLeases: map[Lease]struct{}{},
+		activeLeases:  map[webpage.Lease]struct{}{},
+		revokedLeases: map[webpage.Lease]struct{}{},
 		surfaces:      map[surfaceKey]surfaceEntry{},
 		localTokens:   map[string]*localTokenEntry{},
 	}
@@ -96,10 +97,10 @@ func (s *serviceState) clone() *serviceState {
 		localTokens:   maps.Clone(s.localTokens),
 	}
 	if out.activeLeases == nil {
-		out.activeLeases = map[Lease]struct{}{}
+		out.activeLeases = map[webpage.Lease]struct{}{}
 	}
 	if out.revokedLeases == nil {
-		out.revokedLeases = map[Lease]struct{}{}
+		out.revokedLeases = map[webpage.Lease]struct{}{}
 	}
 	if out.surfaces == nil {
 		out.surfaces = map[surfaceKey]surfaceEntry{}
@@ -119,8 +120,8 @@ type Service struct {
 	st              atomic.Pointer[serviceState]
 	driver          PageDriver
 	ownedDriver     *MyGoDriver
-	previewStore    *PreviewStore
-	previewHost     *PreviewHost
+	previewStore    *webprev.PreviewStore
+	previewHost     *webprev.PreviewHost
 	browserSettings *BrowserSettingsStore
 	browserTabs     *BrowserTabsStore
 	browserMgr      *BrowserManager
@@ -142,7 +143,7 @@ func NewService(opts ServiceOptions) *Service {
 		opts:            opts,
 		lifeCtx:         lifeCtx,
 		lifeCancel:      lifeCancel,
-		previewStore:    NewPreviewStore(opts.DataDir),
+		previewStore:    webprev.NewPreviewStore(opts.DataDir),
 		browserSettings: NewBrowserSettingsStore(opts.DataDir),
 		browserTabs:     NewBrowserTabsStore(opts.DataDir),
 	}
@@ -154,7 +155,12 @@ func NewService(opts ServiceOptions) *Service {
 		svc.ownedDriver = drv
 		svc.driver = drv
 	}
-	svc.previewHost = NewPreviewHost(svc)
+	svc.previewHost = webprev.NewPreviewHost(webprev.HostOptions{
+		Registry: svc, Store: svc.previewStore, NewPreviewPage: svc.driver.NewPreviewPage,
+		EnsureProtocols: RegisterProtocols, DefaultNewWebView: opts.DefaultNewWebView,
+		Now: opts.Now, ResolveSessionCWD: opts.ResolveSessionCWD,
+		OnPreviewPublished: opts.OnPreviewPublished, DataDir: opts.DataDir,
+	})
 	if opts.OnPreviewChange != nil {
 		svc.previewStore.SetOnChange(opts.OnPreviewChange)
 	}
@@ -176,10 +182,10 @@ func NewService(opts ServiceOptions) *Service {
 }
 
 // PreviewStore 返回交互网页预览持久化存储。
-func (s *Service) PreviewStore() *PreviewStore { return s.previewStore }
+func (s *Service) PreviewStore() *webprev.PreviewStore { return s.previewStore }
 
 // PreviewHost 返回交互网页沙箱 WebView 宿主控制器。
-func (s *Service) PreviewHost() *PreviewHost { return s.previewHost }
+func (s *Service) PreviewHost() *webprev.PreviewHost { return s.previewHost }
 
 // BrowserSettings 返回内置浏览器持久化配置存储。
 func (s *Service) BrowserSettings() *BrowserSettingsStore { return s.browserSettings }
@@ -197,9 +203,9 @@ func (s *Service) SearchRunner() *SearchRunner { return s.searchRunner }
 func (s *Service) PageDriver() PageDriver { return s.driver }
 
 // PoolStats 返回当前预览活跃 WebView 池的实时占用与硬上限统计。
-func (s *Service) PoolStats() PoolStats {
+func (s *Service) PoolStats() webprev.PoolStats {
 	if s == nil || s.previewHost == nil {
-		return PoolStats{MaxChatCards: MaxActiveChatCardWebViews, MaxPanels: MaxActivePanelWebViews}
+		return webprev.PoolStats{MaxChatCards: webprev.MaxActiveChatCardWebViews, MaxPanels: webprev.MaxActivePanelWebViews}
 	}
 	return s.previewHost.PoolStats()
 }
@@ -235,7 +241,7 @@ func (s *Service) mutate(fn func(next *serviceState) bool) {
 }
 
 // RegisterLease 登记一个有效的活跃插件实例租约；已显式撤销的旧租约不可复活。
-func (s *Service) RegisterLease(lease Lease) bool {
+func (s *Service) RegisterLease(lease webpage.Lease) bool {
 	norm := lease.Normalize()
 	if s == nil || s.closed.Load() || !norm.Valid() {
 		return false
@@ -254,7 +260,7 @@ func (s *Service) RegisterLease(lease Lease) bool {
 }
 
 // IsLeaseActive 报告给定 (PluginID, InstanceGen) 租约当前是否有效且未被撤销。
-func (s *Service) IsLeaseActive(lease Lease) bool {
+func (s *Service) IsLeaseActive(lease webpage.Lease) bool {
 	norm := lease.Normalize()
 	if s == nil || s.closed.Load() || !norm.Valid() {
 		return false
@@ -266,7 +272,7 @@ func (s *Service) IsLeaseActive(lease Lease) bool {
 }
 
 // IsLeaseRevoked 以纯只读方式报告给定租约是否无效、服务已关闭或已被撤销（不写入 activeLeases）。
-func (s *Service) IsLeaseRevoked(lease Lease) bool {
+func (s *Service) IsLeaseRevoked(lease webpage.Lease) bool {
 	norm := lease.Normalize()
 	if s == nil || s.closed.Load() || !norm.Valid() {
 		return true
@@ -276,7 +282,7 @@ func (s *Service) IsLeaseRevoked(lease Lease) bool {
 }
 
 // EnsureSurfaceMountSeq 确保指定租约与表面已登记至少为 1 的 MountSeq。
-func (s *Service) EnsureSurfaceMountSeq(lease Lease, surfaceID string, isPanel bool) uint64 {
+func (s *Service) EnsureSurfaceMountSeq(lease webpage.Lease, surfaceID string, isPanel bool) uint64 {
 	norm := lease.Normalize()
 	surf := strings.TrimSpace(surfaceID)
 	if s == nil || s.closed.Load() || !norm.Valid() || surf == "" {
@@ -302,7 +308,7 @@ func (s *Service) EnsureSurfaceMountSeq(lease Lease, surfaceID string, isPanel b
 }
 
 // CurrentSurfaceMountSeq 返回指定租约与表面当前的最新 MountSeq（租约失效或未登记返回 0）。
-func (s *Service) CurrentSurfaceMountSeq(lease Lease, surfaceID string) uint64 {
+func (s *Service) CurrentSurfaceMountSeq(lease webpage.Lease, surfaceID string) uint64 {
 	norm := lease.Normalize()
 	surf := strings.TrimSpace(surfaceID)
 	if s == nil || s.closed.Load() || !norm.Valid() || surf == "" {
@@ -321,8 +327,8 @@ func (s *Service) CurrentSurfaceMountSeq(lease Lease, surfaceID string) uint64 {
 // BumpSurfaceMountSeq 递增指定租约与表面的 MountSeq、更新移窗工厂，
 // 立即销毁该表面上所有旧 MountSeq 句柄并失效旧协议令牌与回调。
 func (s *Service) BumpSurfaceMountSeq(
-	lease Lease, surfaceID string, isPanel bool,
-	windowID string, popout bool, newWebView WebViewFactory,
+	lease webpage.Lease, surfaceID string, isPanel bool,
+	windowID string, popout bool, newWebView webpage.WebViewFactory,
 ) uint64 {
 	var ptr uintptr
 	if newWebView != nil {
@@ -335,26 +341,26 @@ func (s *Service) BumpSurfaceMountSeq(
 // SyncSurfaceMountSeq 同步指定租约与表面的窗口归属及 WebView 工厂：
 // 首次挂载登记至少为 max(1, minSeq) 的 MountSeq；窗口、弹出态或工厂切换时递增 MountSeq 并立即失效旧句柄与旧令牌。
 func (s *Service) SyncSurfaceMountSeq(
-	lease Lease, surfaceID string, isPanel bool, minSeq uint64,
+	lease webpage.Lease, surfaceID string, isPanel bool, minSeq uint64,
 	windowID string, popout bool, newWV func(mygo.WebViewOptions) *mygo.WebView,
 ) (uint64, bool) {
 	var ptr uintptr
-	var create WebViewFactory
+	var create webpage.WebViewFactory
 	if newWV != nil {
 		ptr = reflect.ValueOf(newWV).Pointer()
 		create = func(opts mygo.WebViewOptions) (*mygo.WebView, error) {
 			if wv := newWV(opts); wv != nil {
 				return wv, nil
 			}
-			return nil, ErrDriverUnavailable
+			return nil, webpage.ErrDriverUnavailable
 		}
 	}
 	return s.syncSurfaceMountSeq(lease, surfaceID, isPanel, minSeq, windowID, popout, false, ptr, create)
 }
 
 func (s *Service) syncSurfaceMountSeq(
-	lease Lease, surfaceID string, isPanel bool, minSeq uint64,
-	windowID string, popout, forceBump bool, ptr uintptr, create WebViewFactory,
+	lease webpage.Lease, surfaceID string, isPanel bool, minSeq uint64,
+	windowID string, popout, forceBump bool, ptr uintptr, create webpage.WebViewFactory,
 ) (uint64, bool) {
 	norm := lease.Normalize()
 	surf := strings.TrimSpace(surfaceID)
@@ -410,14 +416,14 @@ func (s *Service) syncSurfaceMountSeq(
 	})
 	if changed {
 		if s.previewHost != nil {
-			s.previewHost.invalidateSurfaceMountSeq(norm, surf, seq)
+			s.previewHost.InvalidateSurfaceMountSeq(norm, surf, seq)
 		}
 		if s.browserMgr != nil {
 			s.browserMgr.invalidateSurfaceMountSeq(norm, surf, seq)
 		}
 	} else if promoted {
 		if s.previewHost != nil {
-			s.previewHost.promoteSurfaceMountSeq(norm, surf, seq)
+			s.previewHost.PromoteSurfaceMountSeq(norm, surf, seq)
 		}
 		if s.browserMgr != nil {
 			s.browserMgr.promoteSurfaceMountSeq(norm, surf, seq)
@@ -426,7 +432,8 @@ func (s *Service) syncSurfaceMountSeq(
 	return seq, changed
 }
 
-func (s *Service) resolveSurfaceFactory(lease Lease, surfaceID string) (WebViewFactory, uint64) {
+// ResolveSurfaceFactory 返回指定租约与表面绑定的 WebView 创建工厂及当前 MountSeq，未登记或未自定义时回落默认工厂。
+func (s *Service) ResolveSurfaceFactory(lease webpage.Lease, surfaceID string) (webpage.WebViewFactory, uint64) {
 	st := s.loadState()
 	key := surfaceKey{lease: lease.Normalize(), surfaceID: strings.TrimSpace(surfaceID)}
 	if entry, ok := st.surfaces[key]; ok {
@@ -439,7 +446,7 @@ func (s *Service) resolveSurfaceFactory(lease Lease, surfaceID string) (WebViewF
 }
 
 // RevokeLease 仅撤销精确匹配 (PluginID, InstanceGen) 的租约与资源句柄，绝不误伤其他租约。
-func (s *Service) RevokeLease(lease Lease) {
+func (s *Service) RevokeLease(lease webpage.Lease) {
 	norm := lease.Normalize()
 	if s == nil || !norm.Valid() {
 		return
@@ -460,7 +467,7 @@ func (s *Service) RevokeLease(lease Lease) {
 		return true
 	})
 	if s.previewHost != nil {
-		s.previewHost.revokeLease(norm)
+		s.previewHost.RevokeLease(norm)
 	}
 	if s.browserMgr != nil {
 		s.browserMgr.revokeLease(norm)
@@ -480,9 +487,9 @@ func (s *Service) RevokePluginBefore(pluginID string, maxInstanceGen uint64) {
 		return
 	}
 	s.revokePluginStateBefore(pid, maxInstanceGen)
-	var detached []Lease
+	var detached []webpage.Lease
 	if s.previewHost != nil {
-		detached = append(detached, s.previewHost.revokePluginBefore(pid, maxInstanceGen)...)
+		detached = append(detached, s.previewHost.RevokePluginBefore(pid, maxInstanceGen)...)
 	}
 	if s.browserMgr != nil {
 		detached = append(detached, s.browserMgr.revokePluginBefore(pid, maxInstanceGen)...)
@@ -545,7 +552,7 @@ func (s *Service) Close() {
 		for lease := range next.activeLeases {
 			next.revokedLeases[lease] = struct{}{}
 		}
-		next.activeLeases = map[Lease]struct{}{}
+		next.activeLeases = map[webpage.Lease]struct{}{}
 		next.surfaces = map[surfaceKey]surfaceEntry{}
 		next.localTokens = map[string]*localTokenEntry{}
 		return true
@@ -555,84 +562,69 @@ func (s *Service) Close() {
 	}
 }
 
-// AuthorizePreviewCaller 按五元组强校验 plume-preview:// 或 /__plume_bridge 请求来源。
-func (s *Service) AuthorizePreviewCaller(snapshotID string, caller *mygo.Page, forSend bool) bool {
-	if s == nil || s.closed.Load() || s.previewHost == nil {
-		return false
-	}
-	return s.previewHost.AuthorizeCallerPage(snapshotID, caller, forSend)
-}
-
-func (s *Service) handleBridgeState(snapshotID string, raw json.RawMessage) error {
-	_, err := s.previewStore.UpdateState(snapshotID, raw, true)
-	return err
-}
-
-func (s *Service) handleBridgeTweak(snapshotID string, schema TweakSchema) error {
-	snap, err := s.previewStore.UpdateTweak(snapshotID, schema)
-	if err != nil {
-		return err
-	}
-	s.previewHost.MergeTweakDefaults(snapshotID, snap)
-	return nil
-}
-
-func (s *Service) handleBridgeSend(ctx context.Context, snapshotID, text string) error {
-	snap, ok := s.previewStore.Get(snapshotID)
-	if !ok {
-		return ErrSnapshotNotFound
-	}
-	trusted := s.previewHost.ConsumeRecentUserGesture(snapshotID, s.now())
-	readOnly := s.opts.IsSessionReadOnly == nil || s.opts.IsSessionReadOnly(snap.SessionID)
-	cleanText, err := ValidateSend(text, trusted, readOnly)
-	if err != nil {
-		return err
-	}
-	if s.opts.SendSessionMessage == nil {
-		return ErrSendReadOnly
-	}
-	return s.opts.SendSessionMessage(ctx, snap.SessionID, cleanText)
-}
-
-func (s *Service) handleBridgeError(snapshotID, msg string) {
-	s.previewHost.SetLastError(snapshotID, strings.TrimSpace(msg))
-}
-
-func (s *Service) policyOptionsFor(sessionID string, extraRoots []string) PolicyOptions {
-	opts := PolicyOptions{DataDir: s.opts.DataDir}
-	if s.opts.ResolveSessionCWD != nil {
-		opts.CWD = s.opts.ResolveSessionCWD(sessionID)
-	}
-	if len(extraRoots) > 0 {
-		opts.ExtraRoots = append([]string(nil), extraRoots...)
-	}
-	return opts
-}
-
-// RouteOpenURL 按严格协议白名单分流外链与本地单 .html，绝不将 file:///smb:///UNC/javascript: 交给系统 OpenExternal。
-func (s *Service) RouteOpenURL(ctx context.Context, lease Lease, rawURL, sessionID string, forceExternal bool) error {
-	_, isLocalCandidate, err := ValidateOpenURLScheme(rawURL)
-	if err != nil {
-		return err
-	}
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" && s.opts.ActiveSessionID != nil {
-		sid = strings.TrimSpace(s.opts.ActiveSessionID())
-	}
-	if isLocalCandidate {
-		if forceExternal {
-			return &SchemeBlockedError{Scheme: "file", RawURL: rawURL}
+// ReleaseTemporarySurface 原子删除未同步且 MountSeq 仍匹配的临时预览表面登记项。
+func (s *Service) ReleaseTemporarySurface(binding webpage.PageBinding) {
+	key := surfaceKey{lease: binding.Lease, surfaceID: binding.SurfaceID}
+	s.mutate(func(next *serviceState) bool {
+		entry := next.surfaces[key]
+		if entry.mountSeq != binding.MountSeq || entry.synced {
+			return false
 		}
-	} else if !ShouldRouteExternalLinkInApp(rawURL, s.browserSettings.Get(), forceExternal) {
-		if s.opts.OpenExternalURL != nil {
-			return s.opts.OpenExternalURL(rawURL, sid, forceExternal)
+		delete(next.surfaces, key)
+		return true
+	})
+}
+
+func (s *Service) revokePluginStateBefore(pid string, maxInstanceGen uint64) {
+	s.mutate(func(next *serviceState) bool {
+		changed := false
+		for lease := range next.activeLeases {
+			if lease.PluginID == pid && lease.InstanceGen <= maxInstanceGen {
+				delete(next.activeLeases, lease)
+				// 仅永久封禁单调运行实例代际，保证停用后重启用产生的新代际可正常使用。
+				if lease.InstanceGen > 0 {
+					next.revokedLeases[lease] = struct{}{}
+				}
+				changed = true
+			}
 		}
-		return mygo.Shell.OpenExternal(rawURL)
+		for k := range next.surfaces {
+			if k.lease.PluginID == pid && k.lease.InstanceGen <= maxInstanceGen {
+				if k.lease.InstanceGen > 0 {
+					next.revokedLeases[k.lease] = struct{}{}
+				}
+				delete(next.surfaces, k)
+				changed = true
+			}
+		}
+		for tok, entry := range next.localTokens {
+			if entry.binding.Lease.PluginID == pid && entry.binding.Lease.InstanceGen <= maxInstanceGen {
+				if entry.binding.Lease.InstanceGen > 0 {
+					next.revokedLeases[entry.binding.Lease] = struct{}{}
+				}
+				delete(next.localTokens, tok)
+				changed = true
+			}
+		}
+		return changed
+	})
+}
+
+func (s *Service) recordRevokedPositiveLeases(leases []webpage.Lease) {
+	if s == nil || len(leases) == 0 {
+		return
 	}
-	target, rErr := ResolveTarget(rawURL, s.policyOptionsFor(sid, nil))
-	if rErr != nil {
-		return rErr
-	}
-	_, _, oErr := s.browserMgr.OpenTabWithLease(ctx, lease, sid, "", target, true, false)
-	return oErr
+	s.mutate(func(next *serviceState) bool {
+		changed := false
+		for _, raw := range leases {
+			if norm := raw.Normalize(); norm.Valid() && norm.InstanceGen > 0 {
+				delete(next.activeLeases, norm)
+				if _, exists := next.revokedLeases[norm]; !exists {
+					next.revokedLeases[norm] = struct{}{}
+					changed = true
+				}
+			}
+		}
+		return changed
+	})
 }

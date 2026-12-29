@@ -3,12 +3,8 @@
 package web
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"image/png"
 	"runtime"
 	"strings"
 	"sync"
@@ -18,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -31,7 +28,7 @@ const (
 
 type browserPageState struct {
 	sessionID                                               string
-	policyOpts                                              PolicyOptions
+	policyOpts                                              webpage.PolicyOptions
 	lastURL, lastTitle, localToken                          string
 	agentMode, agentModeSynced                              bool
 	lockState                                               AgentLockState
@@ -56,7 +53,7 @@ type browserPageState struct {
 type browserPage struct {
 	driver                          *MyGoDriver
 	svc                             *Service
-	binding                         PageBinding
+	binding                         webpage.PageBinding
 	wv                              *mygo.WebView
 	st                              atomic.Pointer[browserPageState]
 	mounted, offscreenMount, closed atomic.Bool
@@ -67,7 +64,7 @@ type browserPage struct {
 	closeOnce                       sync.Once
 	stopCh                          chan struct{}
 	routeWakeCh                     chan struct{}
-	captureGate                     CaptureGate
+	captureGate                     webpage.CaptureGate
 	captureFn                       func() ([]byte, error)
 	zoomApplyFn                     func(float64)
 	liveURLFn                       func() string
@@ -76,8 +73,8 @@ type browserPage struct {
 }
 
 func newBrowserPage(
-	driver *MyGoDriver, svc *Service, binding PageBinding, wv *mygo.WebView,
-	lastURL, lastTitle string, polOpts PolicyOptions, fromAgent bool,
+	driver *MyGoDriver, svc *Service, binding webpage.PageBinding, wv *mygo.WebView,
+	lastURL, lastTitle string, polOpts webpage.PolicyOptions, fromAgent bool,
 ) *browserPage {
 	normBind := binding.Normalize()
 	initURL := strings.TrimSpace(lastURL)
@@ -369,13 +366,13 @@ func (p *browserPage) PopInspectCapture(ctx context.Context) (*InspectCapture, b
 	return &capData, true
 }
 
-func (p *browserPage) Load(_ context.Context, target ResolvedTarget) error {
+func (p *browserPage) Load(_ context.Context, target webpage.ResolvedTarget) error {
 	pg := p.wv.Page()
 	if pg == nil {
-		return ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	oldTok := ""
-	var polOpts PolicyOptions
+	var polOpts webpage.PolicyOptions
 	curSID := p.SessionID()
 	if p.svc != nil {
 		polOpts = p.svc.policyOptionsFor(curSID, target.AllowedRoots)
@@ -398,9 +395,9 @@ func (p *browserPage) Load(_ context.Context, target ResolvedTarget) error {
 	}
 	navURL := target.URL
 	newTok := ""
-	if target.Kind == TargetLocalHTML && target.LocalPath != "" {
+	if target.Kind == webpage.TargetLocalHTML && target.LocalPath != "" {
 		if p.svc == nil {
-			return ErrInvalidLocalHTML
+			return webpage.ErrInvalidLocalHTML
 		}
 		binding := p.binding
 		binding.SessionID = curSID
@@ -409,7 +406,7 @@ func (p *browserPage) Load(_ context.Context, target ResolvedTarget) error {
 		}
 		tok, localURL := p.svc.RegisterLocalHTML(binding, target.LocalPath, pg, polOpts)
 		if tok == "" || localURL == "" {
-			return ErrInvalidLocalHTML
+			return webpage.ErrInvalidLocalHTML
 		}
 		newTok, navURL = tok, localURL
 	}
@@ -451,171 +448,6 @@ func (p *browserPage) URL() string {
 	return ""
 }
 
-func (p *browserPage) SetAgentMode(agentActive bool) {
-	prev := p.loadState()
-	if prev.agentMode == agentActive && prev.agentModeSynced {
-		return
-	}
-	p.updateState(func(s *browserPageState) { s.agentMode = agentActive })
-	pg := p.activePage()
-	if pg == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer cancel()
-	code := fmt.Sprintf("window.__plumeBrowserSetMode && window.__plumeBrowserSetMode(%t)", agentActive)
-	if _, err := pg.EvalContext(ctx, code); err == nil {
-		p.updateState(func(s *browserPageState) {
-			if s.agentMode == agentActive {
-				s.agentModeSynced = true
-			}
-		})
-	}
-}
-
-func (p *browserPage) SyncAgentLock(st AgentLockState) {
-	if p == nil {
-		return
-	}
-	p.updateState(func(s *browserPageState) { s.lockState = st })
-	p.pushLockOverlayAsync(st)
-}
-
-func (p *browserPage) pushLockOverlayAsync(st AgentLockState) {
-	if p.IsClosed() {
-		return
-	}
-	raw, err := json.Marshal(st)
-	if err != nil {
-		return
-	}
-	code := "window.__plumeBrowserSetLock && window.__plumeBrowserSetLock(" + string(raw) + ")"
-	p.lockPushPending.Store(&code)
-	p.pumpLockPush()
-}
-
-func (p *browserPage) ReadSnapshot(ctx context.Context, req PageReadRequest) (PageSnapshot, error) {
-	selJSON, _ := json.Marshal(req.Selector)
-	code := fmt.Sprintf("window.__plumeReadSnapshot ? window.__plumeReadSnapshot(%s, %d, %d) : ''", string(selJSON), req.Offset, req.MaxChars)
-	var parsed struct {
-		PageSnapshot
-		WallSignals WallSignals `json:"wallSignals"`
-	}
-	ok, err := p.evalJSON(ctx, code, &parsed)
-	if err != nil {
-		return PageSnapshot{}, err
-	}
-	if !ok {
-		return PageSnapshot{URL: p.URL()}, nil
-	}
-	snap := parsed.PageSnapshot
-	snap.WallSignals = parsed.WallSignals
-	if strings.HasPrefix(snap.URL, LocalScheme+"://") || isBlankOrUncommittedURL(snap.URL) {
-		snap.URL = p.URL()
-		return snap, nil
-	}
-	p.handleRouteUpdate(snap.URL, snap.Title, nil, nil)
-	return snap, nil
-}
-
-func (p *browserPage) Act(ctx context.Context, req ActRequest) (ActOutcome, error) {
-	pg := p.wv.Page()
-	if pg == nil {
-		return ActOutcome{}, ErrDriverUnavailable
-	}
-	switch req.Action {
-	case "back", "forward":
-		forward := req.Action == "forward"
-		if (forward && pg.CanGoForward()) || (!forward && pg.CanGoBack()) {
-			p.updateState(func(s *browserPageState) { s.loading = true })
-		}
-		if forward {
-			pg.GoForward()
-		} else {
-			pg.GoBack()
-		}
-		return ActOutcome{OK: true, Message: "navigated " + req.Action, Dialogs: p.drainDialogs(ctx)}, nil
-	case "reload":
-		if p.IsCrashed() {
-			p.RecoverCrash()
-			return ActOutcome{OK: true, Message: "recovered", Dialogs: p.drainDialogs(ctx)}, nil
-		}
-		p.updateState(func(s *browserPageState) { s.loading = true })
-		pg.Reload()
-		return ActOutcome{OK: true, Message: "reloaded", Dialogs: p.drainDialogs(ctx)}, nil
-	case "wait":
-		d := time.Duration(req.WaitMs) * time.Millisecond
-		if d <= 0 {
-			d = 300 * time.Millisecond
-		}
-		t := time.NewTimer(d)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return ActOutcome{}, ctx.Err()
-		case <-t.C:
-			return ActOutcome{OK: true, Message: "waited", Dialogs: p.drainDialogs(ctx)}, nil
-		}
-	}
-	argJSON, _ := json.Marshal(req)
-	var out ActOutcome
-	ok, err := p.evalJSON(ctx, "window.__plumeAct ? window.__plumeAct("+string(argJSON)+") : ''", &out)
-	if err != nil {
-		return ActOutcome{}, err
-	}
-	if !ok {
-		return ActOutcome{OK: false, Message: "preload bridge unavailable"}, nil
-	}
-	if blocked := p.popBlockedNavigation(); blocked != "" {
-		return ActOutcome{OK: false, Message: blocked}, nil
-	}
-	p.syncPageRoute(pg, "")
-	p.wakeRouteSync()
-	return out, nil
-}
-
-func (p *browserPage) Screenshot(ctx context.Context) (ScreenshotResult, error) {
-	captureFn := p.captureFn
-	if captureFn == nil {
-		if p.wv == nil || p.wv.IsDestroyed() {
-			return ScreenshotResult{}, errors.New("browser: webview destroyed")
-		}
-		captureFn = p.wv.CapturePage
-	}
-	timeout, hiddenWin := p.screenshotTimeout(runtime.GOOS)
-	var raw []byte
-	var err error
-	for attempt := 0; attempt <= emptyScreenshotMaxRetries; attempt++ {
-		raw, err = p.captureGate.Run(ctx, timeout, captureFn)
-		if err != nil {
-			if hiddenWin && (errors.Is(err, ErrCaptureTimeout) || errors.Is(err, ErrCaptureBusy)) {
-				return ScreenshotResult{}, errors.New("browser screenshot timed out: tab is hidden on Windows")
-			}
-			return ScreenshotResult{}, err
-		}
-		if len(raw) > 0 {
-			break
-		}
-		if attempt == emptyScreenshotMaxRetries {
-			return ScreenshotResult{}, errors.New("browser screenshot returned empty image (0 bytes): target tab surface has not finished painting")
-		}
-		p.notifyUI()
-		ticker := time.NewTicker(emptyScreenshotRetryStep)
-		select {
-		case <-ctx.Done():
-			ticker.Stop()
-			return ScreenshotResult{}, ctx.Err()
-		case <-ticker.C:
-			ticker.Stop()
-		}
-	}
-	w, h := 0, 0
-	if cfg, cErr := png.DecodeConfig(bytes.NewReader(raw)); cErr == nil {
-		w, h = cfg.Width, cfg.Height
-	}
-	return ScreenshotResult{PNG: raw, Width: w, Height: h, URL: p.URL(), Title: p.Title()}, nil
-}
-
 func (p *browserPage) Close() {
 	p.closed.Store(true)
 	p.metaSyncGen.Add(1)
@@ -643,4 +475,124 @@ func (p *browserPage) Close() {
 			p.wv.Destroy()
 		}
 	})
+}
+
+type routeSyncSchedule struct {
+	activeInterval time.Duration
+	activeTicks    int
+	calmInterval   time.Duration
+	calmTicks      int
+	idleInterval   time.Duration
+}
+
+var defaultRouteSync = routeSyncSchedule{
+	activeInterval: 350 * time.Millisecond,
+	activeTicks:    14,
+	calmInterval:   2 * time.Second,
+	calmTicks:      3,
+	idleInterval:   5 * time.Second,
+}
+
+func (s routeSyncSchedule) delayFor(idleStreak int) time.Duration {
+	if idleStreak < s.activeTicks {
+		return s.activeInterval
+	}
+	if idleStreak < s.activeTicks+s.calmTicks {
+		return s.calmInterval
+	}
+	return s.idleInterval
+}
+
+// SetMounted 切换当前页签的前台挂载可见态，并在显隐变更时立即唤醒或停钟路由同步协程。
+func (p *browserPage) SetMounted(v bool) {
+	if p != nil && p.mounted.Swap(v) != v {
+		p.wakeRouteSync()
+	}
+}
+
+func (p *browserPage) wakeRouteSync() {
+	if p == nil || p.routeWakeCh == nil {
+		return
+	}
+	select {
+	case p.routeWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (p *browserPage) startRouteSyncLoop(pg *mygo.Page) {
+	if p == nil || pg == nil || p.stopCh == nil {
+		return
+	}
+	go p.runRouteSyncLoop(func() bool {
+		if p.activePage() == nil {
+			return false
+		}
+		return p.syncPageRoute(pg, "")
+	}, defaultRouteSync)
+}
+
+// runRouteSyncLoop 在未挂载时彻底停钟（零唤醒），挂载活跃期按 350ms 跟踪 SPA 路由并随静置逐级退避至 5s。
+func (p *browserPage) runRouteSyncLoop(syncOnce func() bool, sched routeSyncSchedule) {
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	defer stopRouteSyncTimer(&timer, &timerC)
+
+	wasMounted := p.mounted.Load()
+	idleStreak := 0
+	if wasMounted {
+		armRouteSyncTimer(&timer, &timerC, sched.activeInterval)
+	}
+
+	for {
+		select {
+		case <-p.stopCh:
+			return
+		case <-p.routeWakeCh:
+			if !p.mounted.Load() {
+				wasMounted = false
+				idleStreak = 0
+				stopRouteSyncTimer(&timer, &timerC)
+				continue
+			}
+			idleStreak = 0
+			if !wasMounted {
+				wasMounted = true
+				syncOnce()
+			}
+			armRouteSyncTimer(&timer, &timerC, sched.activeInterval)
+		case <-timerC:
+			timerC = nil
+			if !p.mounted.Load() {
+				wasMounted = false
+				idleStreak = 0
+				continue
+			}
+			if syncOnce() {
+				idleStreak = 0
+			} else {
+				idleStreak++
+			}
+			armRouteSyncTimer(&timer, &timerC, sched.delayFor(idleStreak))
+		}
+	}
+}
+
+func stopRouteSyncTimer(timer **time.Timer, timerC *<-chan time.Time) {
+	if *timer != nil {
+		(*timer).Stop()
+	}
+	*timerC = nil
+}
+
+func armRouteSyncTimer(timer **time.Timer, timerC *<-chan time.Time, d time.Duration) {
+	if d <= 0 {
+		d = time.Millisecond
+	}
+	if *timer == nil {
+		*timer = time.NewTimer(d)
+	} else {
+		(*timer).Reset(d)
+	}
+	*timerC = (*timer).C
 }

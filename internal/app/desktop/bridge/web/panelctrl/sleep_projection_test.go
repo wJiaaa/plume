@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/infra/locales"
 )
 
@@ -38,7 +39,7 @@ func TestBrowserPanelTabMetaProjectsSleepingStateFaviconAndTooltip(t *testing.T)
 	// 在同一可见面板连续打开 7 个标签，最旧标签超过 5 槽后台保活上限进入休眠态。
 	for i := range 7 {
 		now = now.Add(time.Second)
-		tgt, err := deskweb.ResolveTarget(fmt.Sprintf("https://site%d.example.com", i), deskweb.PolicyOptions{})
+		tgt, err := webpage.ResolveTarget(fmt.Sprintf("https://site%d.example.com", i), webpage.PolicyOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

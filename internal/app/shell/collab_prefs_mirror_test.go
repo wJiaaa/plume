@@ -36,18 +36,18 @@ func TestCollabRuntimeConfigConcurrentBackgroundReadsAndPostUI(t *testing.T) {
 					return
 				default:
 				}
-				_ = h.app.isNativeCollabModuleEnabled(collabsessions.ModuleID)
-				_ = h.app.isNativeCollabModuleEnabled(collabspawnsession.ModuleID)
-				_ = h.app.isNativeCollabModuleEnabled(collabsidechat.ModuleID)
-				_ = h.app.isNativeCollabModuleEnabled(subagent.ModuleID)
-				_ = h.app.collabSpawn.OffersEnabled()
+				_ = h.app.nativeCollab.IsModuleEnabled(collabsessions.ModuleID)
+				_ = h.app.nativeCollab.IsModuleEnabled(collabspawnsession.ModuleID)
+				_ = h.app.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID)
+				_ = h.app.nativeCollab.IsModuleEnabled(subagent.ModuleID)
+				_ = h.app.nativeCollab.SpawnModule().OffersEnabled()
 				cfg := h.app.RT.Config()
 				_ = cfg.IsPluginEnabled(setworktree.PluginID, true)
 				_ = cfg.SideChatDefaultModel()
 				_ = cfg.SpawnDismissedProposalIDs()
 				if workerID == 0 && toggles < 16 {
 					toggles++
-					h.app.collabSpawn.SetOffersEnabled(toggles%2 == 0)
+					h.app.nativeCollab.SpawnModule().SetOffersEnabled(toggles%2 == 0)
 				}
 			}
 		}()
@@ -56,7 +56,7 @@ func TestCollabRuntimeConfigConcurrentBackgroundReadsAndPostUI(t *testing.T) {
 	// 主线程同时刷新 UI 帧、切换原生模块/工作树开关并保存偏好，制造高密度竞争窗口。
 	for round := range 8 {
 		enabled := round%2 == 0
-		if err := h.app.setNativeCollabModuleEnabled(collabsidechat.ModuleID, enabled); err != nil {
+		if err := h.app.nativeCollab.SetModuleEnabled(collabsidechat.ModuleID, enabled); err != nil {
 			t.Fatalf("setNativeCollabModuleEnabled failed: %v", err)
 		}
 		if err := h.app.actions.SetPluginEnabled(setworktree.PluginID, enabled); err != nil {
@@ -86,7 +86,7 @@ drained:
 	h.drainUpdates()
 
 	// 最终收敛校验：后台关闭 Offers 后立即无锁可见，经 PostUI 回到主线程同步 Prefs 与 RuntimeConfig。
-	if err := h.app.setNativeCollabModuleEnabled(collabsidechat.ModuleID, true); err != nil {
+	if err := h.app.nativeCollab.SetModuleEnabled(collabsidechat.ModuleID, true); err != nil {
 		t.Fatalf("re-enable side-chat failed: %v", err)
 	}
 	if err := h.app.actions.SetPluginEnabled(setworktree.PluginID, false); err != nil {
@@ -95,10 +95,10 @@ drained:
 	bgDone := make(chan struct{})
 	go func() {
 		defer close(bgDone)
-		h.app.collabSpawn.SetOffersEnabled(false)
+		h.app.nativeCollab.SpawnModule().SetOffersEnabled(false)
 	}()
 	<-bgDone
-	if h.app.collabSpawn.OffersEnabled() {
+	if h.app.nativeCollab.SpawnModule().OffersEnabled() {
 		t.Fatal("后台调用 SetOffersEnabled(false) 后 OffersEnabled 应立即可见 false")
 	}
 	h.drainUpdates()
@@ -149,13 +149,13 @@ func TestCollabRuntimeConfigSyncsSideChatModelDismissedCopyAndDisableParity(t *t
 	}
 
 	// 验证侧聊模块停用时 collab.IsModuleDisabled 与 isNativeCollabModuleEnabled 保持一致。
-	if err := h.app.setNativeCollabModuleEnabled(collabsidechat.ModuleID, false); err != nil {
+	if err := h.app.nativeCollab.SetModuleEnabled(collabsidechat.ModuleID, false); err != nil {
 		t.Fatalf("disable side-chat failed: %v", err)
 	}
-	if !h.app.collab.IsModuleDisabled(collabsidechat.ModuleID) || h.app.isNativeCollabModuleEnabled(collabsidechat.ModuleID) {
+	if !h.app.collab.IsModuleDisabled(collabsidechat.ModuleID) || h.app.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID) {
 		t.Fatal("停用侧聊模块后 IsModuleDisabled 与 isNativeCollabModuleEnabled 必须保持一致")
 	}
-	if _, err := h.app.collabSideChat.CreateSideChatSession(context.Background(), "parent-1", ""); err == nil {
+	if _, err := h.app.nativeCollab.SideChatModule().CreateSideChatSession(context.Background(), "parent-1", ""); err == nil {
 		t.Fatal("侧聊模块停用后 CreateSideChatSession 必须被拒绝")
 	}
 }

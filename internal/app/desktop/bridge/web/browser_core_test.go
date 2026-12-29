@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 )
 
 func TestBrowserBlankAndSrcdocCallbacksDoNotOverwriteTarget(t *testing.T) {
@@ -23,13 +24,13 @@ func TestBrowserBlankAndSrcdocCallbacksDoNotOverwriteTarget(t *testing.T) {
 	})
 	defer svc.Close()
 
-	binding := PageBinding{
-		Lease: Lease{PluginID: BrowserPluginID, InstanceGen: 1}, SessionID: "s-blank",
+	binding := webpage.PageBinding{
+		Lease: webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}, SessionID: "s-blank",
 		ResourceID: "tab-blank", SurfaceID: "ext:plume.browser:browser-panel", MountSeq: 1,
 	}
 
 	// 初始目标为 about:blank/about:srcdoc 时绝不写入 lastURL。
-	blankPage := newBrowserPage(nil, svc, binding, nil, "about:blank", "", PolicyOptions{}, false)
+	blankPage := newBrowserPage(nil, svc, binding, nil, "about:blank", "", webpage.PolicyOptions{}, false)
 	defer blankPage.Close()
 	if got := blankPage.URL(); got != "" {
 		t.Fatalf("newBrowserPage(about:blank) 不应缓存空白地址，实际 %q", got)
@@ -37,7 +38,7 @@ func TestBrowserBlankAndSrcdocCallbacksDoNotOverwriteTarget(t *testing.T) {
 
 	// 真实目标页处于加载中，迟到的 about:blank / about:srcdoc / 空 URL 导航与完成/取消回调必须完全被忽略。
 	const targetURL = "https://flows.example.com/tasks/101"
-	bp := newBrowserPage(nil, svc, binding, nil, targetURL, "Tasks", PolicyOptions{}, false)
+	bp := newBrowserPage(nil, svc, binding, nil, targetURL, "Tasks", webpage.PolicyOptions{}, false)
 	defer bp.Close()
 	bp.updateState(func(s *browserPageState) { s.loading = true })
 
@@ -119,11 +120,11 @@ func TestBrowserSPARouteSyncURLAndReadSnapshot(t *testing.T) {
 	})
 	defer svc.Close()
 
-	binding := PageBinding{
-		Lease: Lease{PluginID: BrowserPluginID, InstanceGen: 1}, SessionID: "s-spa",
+	binding := webpage.PageBinding{
+		Lease: webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}, SessionID: "s-spa",
 		ResourceID: "tab-spa", SurfaceID: "ext:plume.browser:browser-panel", MountSeq: 1,
 	}
-	bp := newBrowserPage(nil, svc, binding, nil, "https://flows.example.com/login?returnTo=%2Fissues", "登录", PolicyOptions{}, false)
+	bp := newBrowserPage(nil, svc, binding, nil, "https://flows.example.com/login?returnTo=%2Fissues", "登录", webpage.PolicyOptions{}, false)
 	defer bp.Close()
 
 	// 1. URL() 必须优先读取实时 WebView URL 并在变化时回写缓存；实时值为 about:blank 时回退缓存。
@@ -180,7 +181,7 @@ func TestBrowserViewportDefaultAndZoomIdempotency(t *testing.T) {
 	// 1. Agent 新建标签默认遵循 ViewportResponsive，不再强制锁死 desktop 1280×800。
 	drv := newFakePageDriver()
 	mgr := NewBrowserManager(nil, drv, NewBrowserSettingsStore(""))
-	tgt, err := ResolveTarget("https://flows.example.com/detail/1", PolicyOptions{})
+	tgt, err := webpage.ResolveTarget("https://flows.example.com/detail/1", webpage.PolicyOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestBrowserViewportDefaultAndZoomIdempotency(t *testing.T) {
 	}
 
 	// 2. 默认 responsive 1.0 下零缩放 SPI 下发（包含 force=true 重载同步与亚像素微抖）。
-	bp := newBrowserPage(nil, nil, PageBinding{SessionID: "s-vp", ResourceID: "tab-vp"}, nil, tgt.URL, "Detail", PolicyOptions{}, true)
+	bp := newBrowserPage(nil, nil, webpage.PageBinding{SessionID: "s-vp", ResourceID: "tab-vp"}, nil, tgt.URL, "Detail", webpage.PolicyOptions{}, true)
 	defer bp.Close()
 
 	var appliedScales []float64
@@ -290,12 +291,12 @@ func TestSensitiveLocalPathsAcrossPlatforms(t *testing.T) {
 		"D:/Profile/AppData/Local/Google/Chrome/User Data",
 		"/work/demo/.ssh/example", "/work/demo/Library/Keychains/demo", "/etc/example",
 	} {
-		if !IsSensitiveLocalPath(path, "/work/demo", "") {
+		if !webpage.IsSensitiveLocalPath(path, "/work/demo", "") {
 			t.Errorf("敏感路径被放行 %q", path)
 		}
 	}
 	for _, path := range []string{"D:/Windows/System32/configure/demo", "D:/Profile/AppData/Local/Temp/report.html", "/work/demo/docs/report.html"} {
-		if IsSensitiveLocalPath(path, "/work/demo", "") {
+		if webpage.IsSensitiveLocalPath(path, "/work/demo", "") {
 			t.Errorf("误拦普通路径 %q", path)
 		}
 	}

@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"

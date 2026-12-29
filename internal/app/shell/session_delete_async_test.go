@@ -161,7 +161,7 @@ func TestSideChatPanelCloseCheckAndConfirmNonBlockingAndDeletesChild(t *testing.
 	}
 	createCh := make(chan createSideRes, 1)
 	go func() {
-		sum, err := h.app.collabSideChat.CreateSideChatSession(context.Background(), parentSum.ID, "")
+		sum, err := h.app.nativeCollab.SideChatModule().CreateSideChatSession(context.Background(), parentSum.ID, "")
 		createCh <- createSideRes{sum: sum, err: err}
 	}()
 	var created createSideRes

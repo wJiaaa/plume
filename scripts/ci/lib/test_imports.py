@@ -340,22 +340,40 @@ class TestTwoTierImportRules(unittest.TestCase):
 
     def test_desktop_bridge_web_boundary(self):
         web_pkg = "plume/internal/app/desktop/bridge/web"
+        page_pkg = "plume/internal/app/desktop/bridge/web/page"
+        preview_pkg = "plume/internal/app/desktop/bridge/web/preview"
         chromesync_pkg = "plume/internal/app/desktop/bridge/web/chromesync"
         self.assertEqual(ci.classify_package(web_pkg), ("B", "app/desktop", "bridge/web"))
+        self.assertEqual(ci.classify_package(page_pkg), ("B", "app/desktop", "bridge/web/page"))
+        self.assertEqual(ci.classify_package(preview_pkg), ("B", "app/desktop", "bridge/web/preview"))
         self.assertEqual(ci.classify_package(chromesync_pkg), ("B", "app/desktop", "bridge/web/chromesync"))
         self.assertFalse(ci.is_zero_gui_package(web_pkg))
 
         positive = [
             ("plume/internal/app/shell", web_pkg),
+            ("plume/internal/app/shell", page_pkg),
+            ("plume/internal/app/shell", preview_pkg),
             ("plume/internal/app/shell", "plume/internal/app/desktop/bridge/web/panelctrl"),
             ("plume/internal/app/shell", "plume/internal/app/desktop/bridge/web/tools"),
             ("plume/internal/app/desktop/bridge/web/panelctrl", web_pkg),
+            ("plume/internal/app/desktop/bridge/web/panelctrl", page_pkg),
+            ("plume/internal/app/desktop/bridge/web/panelctrl", preview_pkg),
             ("plume/internal/app/desktop/bridge/web/tools", web_pkg),
+            ("plume/internal/app/desktop/bridge/web/tools", page_pkg),
+            ("plume/internal/app/desktop/bridge/web/tools", preview_pkg),
             ("plume/internal/app/panel/frame", "plume/internal/app/panel/browser"),
             ("plume/internal/app/panel/frame", "plume/internal/app/panel/webpreview"),
             ("plume/internal/app/chat/tools", "plume/internal/app/chat/tools/webcards"),
             ("plume/internal/app/settings/dialog", "plume/internal/app/settings/dialog/browser"),
             (web_pkg, chromesync_pkg),
+            (web_pkg, page_pkg),
+            (web_pkg, preview_pkg),
+            (preview_pkg, page_pkg),
+            (preview_pkg, "plume/internal/infra/storage/jsonstore"),
+            (preview_pkg, "plume/internal/app/state/kit"),
+            (page_pkg, "plume/internal/app/state/extensions/browserdata"),
+            (page_pkg, "plume/internal/core/workspace"),
+            ("plume/internal/app/shell/pluginops/actions", page_pkg),
             ("plume/internal/app/shell", chromesync_pkg),
             (chromesync_pkg, "plume/internal/infra/storage/jsonstore"),
             (chromesync_pkg, "plume/internal/infra/storage/sqlitedb"),
@@ -375,14 +393,35 @@ class TestTwoTierImportRules(unittest.TestCase):
                 self.assertEqual(errs, [], f"期望放行合法边 {src} -> {dst}，却报错: {errs}")
 
         negative = [
+            (page_pkg, web_pkg),
+            (page_pkg, preview_pkg),
+            (page_pkg, chromesync_pkg),
+            (page_pkg, "plume/internal/app/desktop/bridge/web/panelctrl"),
+            (page_pkg, "plume/internal/app/desktop/bridge/web/tools"),
+            (page_pkg, "plume/internal/app/shell"),
+            (page_pkg, "plume/internal/app/panel/git"),
+            (preview_pkg, web_pkg),
+            (preview_pkg, chromesync_pkg),
+            (preview_pkg, "plume/internal/app/desktop/bridge/web/panelctrl"),
+            (preview_pkg, "plume/internal/app/desktop/bridge/web/tools"),
+            (preview_pkg, "plume/internal/app/shell"),
+            (preview_pkg, "plume/internal/app/panel/git"),
             (chromesync_pkg, web_pkg),
+            (chromesync_pkg, page_pkg),
+            (chromesync_pkg, preview_pkg),
             (chromesync_pkg, "plume/internal/app/desktop/bridge"),
             (chromesync_pkg, "plume/internal/app/desktop/stage"),
             (chromesync_pkg, "plume/internal/app/shell"),
             (chromesync_pkg, "plume/internal/app/panel/git"),
             (chromesync_pkg, "github.com/egoist/mygo/plugins/sqlite"),
+            ("plume/internal/app/shell/pluginops/actions", web_pkg),
+            ("plume/internal/app/shell/pluginops/actions", preview_pkg),
             ("plume/internal/app/shell/pluginops/actions", chromesync_pkg),
+            ("plume/internal/app/shell/pluginops/capabilities", page_pkg),
+            ("plume/internal/app/shell/pluginops/capabilities", preview_pkg),
             ("plume/internal/app/shell/pluginops/capabilities", chromesync_pkg),
+            ("plume/internal/app/shell/pluginops/collab", page_pkg),
+            ("plume/internal/app/shell/pluginops/collab", preview_pkg),
             ("plume/internal/app/shell/pluginops/collab", chromesync_pkg),
             ("plume/internal/plugin/builtin/web/browser", chromesync_pkg),
             (web_pkg, "plume/internal/app/shell"),
@@ -395,7 +434,9 @@ class TestTwoTierImportRules(unittest.TestCase):
             (web_pkg, "plume/internal/app/desktop/stage"),
             (web_pkg, "github.com/egoist/mygo/plugins/sqlite"),
             ("plume/internal/app/chat/composer", web_pkg),
+            ("plume/internal/app/chat/composer", page_pkg),
             ("plume/internal/app/panel/git", web_pkg),
+            ("plume/internal/app/panel/git", page_pkg),
             ("plume/internal/plugin/builtin/web/browser", web_pkg),
         ]
         for src, dst in negative:
@@ -544,25 +585,28 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
     def test_registered_builtin_contract_plugins(self):
         sdk = f"{ci.P}/pluginsdk"
         self.assertEqual(ci.APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS, frozenset())
-        # 全仓 0 内置契约插件：documents 纯文档库及任何 internal/plugin/builtin/** 包均严禁直引 pluginsdk。
+        # 全仓 0 内置契约插件：documents 已迁至 L0 infra/doctext/documents 且严禁直引 pluginsdk；旧 plugin/builtin/** 一律默认拒绝。
+        self.assertTrue(ci.check_dependency_edge("plume/internal/infra/doctext/documents", sdk))
         self.assertTrue(ci.check_dependency_edge("plume/internal/plugin/builtin/documents", sdk))
         self.assertTrue(ci.check_dependency_edge("plume/internal/plugin/builtin/unlisted/legacy", sdk))
         self.assertTrue(ci.check_dependency_edge("plume/internal/plugin/builtin/ops/image", sdk))
-        # 保留纯文档解析库 documents 及 panel/preview -> builtin/documents 合法边。
-        self.assertEqual(ci.check_dependency_edge("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"), [])
-        self.assertEqual(ci.check_dependency_edge("plume/internal/plugin/builtin/documents", "plume/internal/infra/doctext"), [])
+        # 验证 documents 新路径 Tier A 白名单边及旧路径彻底拒绝。
+        self.assertEqual(ci.check_dependency_edge("plume/internal/app/panel/preview", "plume/internal/infra/doctext/documents"), [])
+        self.assertEqual(ci.check_dependency_edge("plume/internal/infra/doctext/documents", "plume/internal/infra/doctext"), [])
+        self.assertTrue(ci.check_dependency_edge("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"))
+        self.assertTrue(ci.check_dependency_edge("plume/internal/plugin/builtin/documents", "plume/internal/infra/doctext"))
 
     def test_builtin_contract_plugin_pkgs_bidirectional_tightness(self):
         sdk = f"{ci.P}/pluginsdk"
         api = f"{ci.P}/pluginapi"
 
-        # 终态白名单精确为空时：纯文档库 documents 与 pkg/pluginsdk/plugintest 必须 PASS。
+        # 终态白名单精确为空时：纯文档库 infra/doctext/documents 与 pkg/pluginsdk/plugintest 必须 PASS。
         base_seen = {
-            "plume/internal/plugin/builtin/documents",
+            "plume/internal/infra/doctext/documents",
             f"{ci.P}/pluginsdk/plugintest",
         }
         base_union = {
-            "plume/internal/plugin/builtin/documents": set(),
+            "plume/internal/infra/doctext/documents": {"plume/internal/infra/doctext"},
             f"{ci.P}/pluginsdk/plugintest": {sdk, api},
         }
         errs_ok, failed_ok = ci.check_builtin_contract_plugin_pkgs(base_seen, base_union)
@@ -667,13 +711,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
                     "Imports": [f"{ci.P}/pluginsdk"],
                 }
                 for pkg in sorted(ci.APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS)
-            ] + [
-                {
-                    "ImportPath": "plume/internal/plugin/builtin/documents",
-                    "Module": {"Path": "plume"},
-                    "GoFiles": ["docs.go"],
-                    "Imports": [],
-                }
             ]
             pkg_objs = [
                 {
@@ -829,13 +866,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
                     "Imports": [f"{ci.P}/pluginsdk"],
                 }
                 for pkg in sorted(ci.APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS)
-            ] + [
-                {
-                    "ImportPath": "plume/internal/plugin/builtin/documents",
-                    "Module": {"Path": "plume"},
-                    "GoFiles": ["docs.go"],
-                    "Imports": [],
-                }
             ]
             pkg_deps_objs = [
                 {
@@ -962,6 +992,8 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/settings/dialog"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/sidebar/rail"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/desktop/windows"),
+            ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/desktop/bridge/web"),
+            ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/desktop/bridge/web/preview"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/desktop/bridge/web/chromesync"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/desktop/windows"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/panel/frame"),
@@ -985,11 +1017,52 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         cross_positive = [
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/state"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/desktop/media"),
+            ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/desktop/bridge/web/page"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/plugin/engine"),
         ]
         for src, dst in cross_positive:
             with self.subTest(cross_positive=f"{src} -> {dst}"):
                 self.assertEqual(ci.check_dependency_edge(src, dst), [])
+
+    def test_shell_hosts_container_dag_boundaries(self):
+        hosts_positive = [
+            ("plume/internal/app/shell", "plume/internal/app/shell/hosts/appearance"),
+            ("plume/internal/app/shell", "plume/internal/app/shell/hosts/web"),
+            ("plume/internal/app/shell", "plume/internal/app/shell/hosts/collab"),
+            ("plume/internal/app/shell/hosts/web", "plume/internal/app/shell/pluginops/capabilities"),
+            ("plume/internal/app/shell/hosts/collab", "plume/internal/app/shell/pluginops/collab"),
+        ]
+        for src, dst in hosts_positive:
+            with self.subTest(hosts_positive=f"{src} -> {dst}"):
+                self.assertEqual(ci.check_dependency_edge(src, dst), [])
+
+        hosts_negative = [
+            # hosts/web 与 hosts/collab 零互引
+            ("plume/internal/app/shell/hosts/web", "plume/internal/app/shell/hosts/collab"),
+            ("plume/internal/app/shell/hosts/collab", "plume/internal/app/shell/hosts/web"),
+            ("plume/internal/app/shell/hosts/web", "plume/internal/app/shell/hosts/appearance"),
+            ("plume/internal/app/shell/hosts/collab", "plume/internal/app/shell/hosts/appearance"),
+            # hosts/* 禁止回引 shell 根包
+            ("plume/internal/app/shell/hosts/web", "plume/internal/app/shell"),
+            ("plume/internal/app/shell/hosts/collab", "plume/internal/app/shell"),
+            ("plume/internal/app/shell/hosts/appearance", "plume/internal/app/shell"),
+            # pluginops/* 禁止反向依赖 hosts/*
+            ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/hosts/web"),
+            ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/hosts/web"),
+            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/hosts/collab"),
+            ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/hosts/appearance"),
+            # hosts/web 禁止越界依赖 pluginops/actions 或 pluginops/collab
+            ("plume/internal/app/shell/hosts/web", "plume/internal/app/shell/pluginops/actions"),
+            ("plume/internal/app/shell/hosts/web", "plume/internal/app/shell/pluginops/collab"),
+            # 容器目录 hosts 与旧路径 appearancehost 均禁止引用
+            ("plume/internal/app/shell", "plume/internal/app/shell/hosts"),
+            ("plume/internal/app/shell/hosts", "plume/internal/infra/locales"),
+            ("plume/internal/app/shell", "plume/internal/app/shell/appearancehost"),
+        ]
+        for src, dst in hosts_negative:
+            with self.subTest(hosts_negative=f"{src} -> {dst}"):
+                errs = ci.check_dependency_edge(src, dst)
+                self.assertTrue(errs, f"期望拒绝 hosts 越界边 {src} -> {dst}")
 
     def test_turnctl_collab_and_delivery_leaf_boundaries(self):
         tc_collab = "plume/internal/app/shell/turnctl/collab"
@@ -1007,6 +1080,8 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             (tc_collab, peer_pkg),
             (tc_collab, role_pkg),
             (tc_collab, "plume/internal/app/state/extensions/collabdata"),
+            ("plume/internal/app/chat/transcript", "plume/internal/app/state/extensions/collabdata"),
+            ("plume/internal/app/chat/transcript", "plume/internal/core/agent/delivery"),
             ("plume/internal/plugin/runtime/capext", peer_pkg),
             ("plume/internal/plugin/runtime/capext/subsessions", role_pkg),
             (peer_pkg, "plume/internal/infra/redact"),
@@ -1023,6 +1098,15 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             (tc_collab, "plume/internal/app/shell/pluginops/collab"),
             (tc_collab, "plume/internal/app/shell"),
             (tc_collab, "plume/internal/app/pluginviews/collab/sidechat"),
+            # turnctl/collab 及其子包绝不可依赖 mygo/ui 或垂直业务域 chat/**
+            (tc_collab, "github.com/egoist/mygo"),
+            (tc_collab, "github.com/egoist/mygo/ui"),
+            (tc_collab, "github.com/egoist/mygo/markdown"),
+            (tc_collab, "github.com/egoist/mygo/shader"),
+            (tc_collab, "plume/internal/app/chat"),
+            (tc_collab, "plume/internal/app/chat/transcript"),
+            (f"{tc_collab}/subagents", "github.com/egoist/mygo/ui"),
+            (f"{tc_collab}/sidechat", "plume/internal/app/chat/composer"),
             # L1 delivery/{peer,rolepolicy} 保持零互引、零反向依赖与零 GUI/State/PluginAPI 依赖
             (peer_pkg, role_pkg),
             (role_pkg, peer_pkg),
@@ -1106,14 +1190,17 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
                 self.assertTrue(errs, f"期望永久拦截已退役边 {src} -> {dst}")
                 self.assertIn("已永久退役", errs[0])
 
-        # 3. 纯文档解析库 internal/plugin/builtin/documents 完整保留且白名单边有效。
+        # 3. 纯文档解析库已迁入 L0 internal/infra/doctext/documents（Tier A），旧路径已拒绝。
         self.assertEqual(
-            ci.classify_package("plume/internal/plugin/builtin/documents"),
-            ("B", "plugin/builtin", "documents"),
+            ci.classify_package("plume/internal/infra/doctext/documents"),
+            ("A", "infra", "doctext/documents"),
         )
         self.assertEqual(
-            ci.check_dependency_edge("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"),
+            ci.check_dependency_edge("plume/internal/app/panel/preview", "plume/internal/infra/doctext/documents"),
             [],
+        )
+        self.assertTrue(
+            ci.check_dependency_edge("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents")
         )
 
 

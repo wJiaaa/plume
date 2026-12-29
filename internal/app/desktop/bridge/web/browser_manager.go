@@ -6,120 +6,14 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"maps"
 	"plume/internal/app/state/extensions/browserdata"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 )
-
-type managedTab struct {
-	id             string
-	sessionID      string
-	lease          Lease
-	surfaceID      string
-	windowKey      string
-	mountSeq       uint64
-	target         ResolvedTarget
-	url            string
-	title          string
-	viewport       ViewportSpec
-	handle         BrowserPageHandle
-	loaded         bool
-	slept          bool
-	creating       bool
-	createDone     chan struct{}
-	gen            uint64
-	lastTouched    int64
-	seenAt         time.Time
-	sessionState   []byte
-	cachedFavicon  *ui.Bitmap
-	opGate         chan struct{}
-	leases         map[string]*AgentLease
-	lastPushedLock browserdata.LockPushSig
-	lastPopupLogin *PopupLoginResult
-}
-
-func (t *managedTab) clone() *managedTab {
-	cp := *t
-	if len(t.sessionState) > 0 {
-		cp.sessionState = bytes.Clone(t.sessionState)
-	}
-	if t.lastPopupLogin != nil {
-		p := *t.lastPopupLogin
-		cp.lastPopupLogin = &p
-	}
-	if len(t.leases) > 0 {
-		cp.leases = make(map[string]*AgentLease, len(t.leases))
-		for k, v := range t.leases {
-			if v != nil {
-				lv := *v
-				cp.leases[k] = &lv
-			}
-		}
-	} else {
-		// 租约清空后可能残留非 nil 空 map，必须显式归一为 nil，避免克隆快照与后续写入共享可变 map。
-		cp.leases = nil
-	}
-	return &cp
-}
-
-func (t *managedTab) pageBinding(mountSeq uint64) PageBinding {
-	seq := mountSeq
-	if seq == 0 {
-		seq = t.mountSeq
-	}
-	return PageBinding{
-		Lease:      t.lease,
-		SessionID:  t.sessionID,
-		ResourceID: t.id,
-		SurfaceID:  t.surfaceID,
-		MountSeq:   seq,
-	}
-}
-
-type sessionPool struct {
-	sessionID         string
-	tabs              []*managedTab
-	userActiveID      string
-	agentActiveID     string
-	agentTabs         map[string]string
-	surfaceActiveID   map[string]string
-	surfaceWindowKeys map[string]string
-	visibleSurfaces   map[string]bool
-	lastTouched       int64
-	restoredOnly      bool
-}
-
-func (p *sessionPool) clone() *sessionPool {
-	cp := &sessionPool{
-		sessionID: p.sessionID, userActiveID: p.userActiveID, agentActiveID: p.agentActiveID,
-		agentTabs: maps.Clone(p.agentTabs), lastTouched: p.lastTouched, restoredOnly: p.restoredOnly,
-	}
-	clonePoolSurfaceMaps(cp, p)
-	if cp.agentTabs == nil {
-		cp.agentTabs = map[string]string{}
-	}
-	if len(p.tabs) > 0 {
-		cp.tabs = make([]*managedTab, len(p.tabs))
-		for i, t := range p.tabs {
-			cp.tabs[i] = t.clone()
-		}
-	}
-	return cp
-}
-
-type browserManagerState struct {
-	epoch           uint64
-	sessions        map[string]*sessionPool
-	turnActive      map[string]bool
-	agentLocks      map[string]AgentLockState
-	approvedOrigins map[string]map[string]struct{}
-	approvedFiles   map[string]map[string]struct{}
-}
 
 // BrowserManager 采用纯 CAS 写时复制管理所有会话的标签页、双视角、20 页去重与 3 会话/5 后台标签 LRU 休眠保活。
 type BrowserManager struct {
@@ -182,17 +76,17 @@ func (m *BrowserManager) mutate(fn func(next *browserManagerState) bool) {
 }
 
 // PrepareOpenTab 同步预留或更新标签页槽位（不绑定特定插件租约，供常规无头调用）。
-func (m *BrowserManager) PrepareOpenTab(sessionID string, target ResolvedTarget, newTab, fromAgent bool) (PreparedOpenTab, error) {
-	return m.PrepareOpenTabForActor(Lease{}, sessionID, "", AgentActor{}, target, newTab, fromAgent)
+func (m *BrowserManager) PrepareOpenTab(sessionID string, target webpage.ResolvedTarget, newTab, fromAgent bool) (PreparedOpenTab, error) {
+	return m.PrepareOpenTabForActor(webpage.Lease{}, sessionID, "", AgentActor{}, target, newTab, fromAgent)
 }
 
 // PrepareOpenTabForActor 按指定 AgentActor 同步预留或复用标签页槽位：
 // 多 Agent 并发打开不同网址时各自绑定独立标签，绝不互相覆盖正在操作的页面；默认遵循自适应视口，避免窄分栏强开非整倍桌面缩放。
 func (m *BrowserManager) PrepareOpenTabForActor(
-	lease Lease,
+	lease webpage.Lease,
 	sessionID, surfaceID string,
 	actor AgentActor,
-	target ResolvedTarget,
+	target webpage.ResolvedTarget,
 	newTab, fromAgent bool,
 ) (PreparedOpenTab, error) {
 	sid, normActor := m.ResolveActor(sessionID, actor.ID, actor.Label)
@@ -204,15 +98,15 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 			surf = "browser-panel:" + sid
 		}
 		if m.svc == nil {
-			return PreparedOpenTab{}, ErrLeaseRevoked
+			return PreparedOpenTab{}, webpage.ErrLeaseRevoked
 		}
 		mountSeq = m.svc.EnsureSurfaceMountSeq(normLease, surf, true)
 		if mountSeq == 0 {
-			return PreparedOpenTab{}, ErrLeaseRevoked
+			return PreparedOpenTab{}, webpage.ErrLeaseRevoked
 		}
 	}
 	if m.driver() == nil {
-		return PreparedOpenTab{}, ErrDriverUnavailable
+		return PreparedOpenTab{}, webpage.ErrDriverUnavailable
 	}
 	urlKey := CanonicalURLKey(target.URL)
 	defaultVP := m.defaultViewport()
@@ -355,22 +249,22 @@ func (m *BrowserManager) CompleteOpenTab(ctx context.Context, prep PreparedOpenT
 }
 
 // OpenTab 按会话打开或去重复用标签页。
-func (m *BrowserManager) OpenTab(ctx context.Context, sessionID string, target ResolvedTarget, newTab, fromAgent bool) (TabInfo, BrowserPageHandle, error) {
-	return m.OpenTabForActor(ctx, Lease{}, sessionID, "", AgentActor{}, target, newTab, fromAgent)
+func (m *BrowserManager) OpenTab(ctx context.Context, sessionID string, target webpage.ResolvedTarget, newTab, fromAgent bool) (TabInfo, BrowserPageHandle, error) {
+	return m.OpenTabForActor(ctx, webpage.Lease{}, sessionID, "", AgentActor{}, target, newTab, fromAgent)
 }
 
 // OpenTabWithLease 按租约与表面打开或去重复用标签页，自动强绑定五元组。
 func (m *BrowserManager) OpenTabWithLease(
-	ctx context.Context, lease Lease, sessionID, surfaceID string,
-	target ResolvedTarget, newTab, fromAgent bool,
+	ctx context.Context, lease webpage.Lease, sessionID, surfaceID string,
+	target webpage.ResolvedTarget, newTab, fromAgent bool,
 ) (TabInfo, BrowserPageHandle, error) {
 	return m.OpenTabForActor(ctx, lease, sessionID, surfaceID, AgentActor{}, target, newTab, fromAgent)
 }
 
 // OpenTabForActor 按指定 AgentActor 打开或去重复用标签页。
 func (m *BrowserManager) OpenTabForActor(
-	ctx context.Context, lease Lease, sessionID, surfaceID string, actor AgentActor,
-	target ResolvedTarget, newTab, fromAgent bool,
+	ctx context.Context, lease webpage.Lease, sessionID, surfaceID string, actor AgentActor,
+	target webpage.ResolvedTarget, newTab, fromAgent bool,
 ) (TabInfo, BrowserPageHandle, error) {
 	prep, err := m.PrepareOpenTabForActor(lease, sessionID, surfaceID, actor, target, newTab, fromAgent)
 	if err != nil {
@@ -388,7 +282,7 @@ func (m *BrowserManager) ResolveHandle(ctx context.Context, sessionID, tabID str
 func (m *BrowserManager) ResolveHandleForActor(ctx context.Context, sessionID string, actor AgentActor, tabID string, forAgent bool) (TabInfo, BrowserPageHandle, error) {
 	sid, normActor := m.ResolveActor(sessionID, actor.ID, actor.Label)
 	var (
-		target     ResolvedTarget
+		target     webpage.ResolvedTarget
 		resolvedID string
 		toEvict    []evictedTabHandle
 		nextDue    time.Time
@@ -445,7 +339,7 @@ func (m *BrowserManager) ResolveHandleForActor(ctx context.Context, sessionID st
 }
 
 func (m *BrowserManager) ensureTabHandle(
-	ctx context.Context, sid, tabID string, target ResolvedTarget, fromAgent bool,
+	ctx context.Context, sid, tabID string, target webpage.ResolvedTarget, fromAgent bool,
 	rollbackOnFail bool, prevUserActive, prevAgentActive string,
 ) (BrowserPageHandle, bool, error) {
 	for {
@@ -455,8 +349,8 @@ func (m *BrowserManager) ensureTabHandle(
 			doneCh      chan struct{}
 			createEpoch uint64
 			createGen   uint64
-			curTarget   ResolvedTarget
-			binding     PageBinding
+			curTarget   webpage.ResolvedTarget
+			binding     webpage.PageBinding
 			savedState  []byte
 			claimErr    error
 		)
@@ -478,7 +372,7 @@ func (m *BrowserManager) ensureTabHandle(
 				return false
 			}
 			if drv == nil {
-				claimErr = ErrDriverUnavailable
+				claimErr = webpage.ErrDriverUnavailable
 				if rollbackOnFail {
 					rollbackNewTab(pool, tab.id, prevUserActive, prevAgentActive)
 					return true
@@ -488,9 +382,9 @@ func (m *BrowserManager) ensureTabHandle(
 			mountSeq := tab.mountSeq
 			if tab.lease.Valid() {
 				if m.svc == nil || !m.svc.IsLeaseActive(tab.lease) {
-					claimErr = ErrLeaseRevoked
+					claimErr = webpage.ErrLeaseRevoked
 				} else if mountSeq = m.svc.CurrentSurfaceMountSeq(tab.lease, tab.surfaceID); mountSeq == 0 {
-					claimErr = ErrLeaseRevoked
+					claimErr = webpage.ErrLeaseRevoked
 				}
 				if claimErr != nil {
 					if rollbackOnFail {
@@ -511,7 +405,7 @@ func (m *BrowserManager) ensureTabHandle(
 			if curTarget.URL == "" {
 				curTarget = target
 			}
-			if curTarget.Kind == TargetHTTP && !fromAgent && len(tab.sessionState) > 0 {
+			if curTarget.Kind == webpage.TargetHTTP && !fromAgent && len(tab.sessionState) > 0 {
 				savedState = bytes.Clone(tab.sessionState)
 			}
 			binding = tab.pageBinding(mountSeq)
@@ -535,12 +429,12 @@ func (m *BrowserManager) ensureTabHandle(
 		var closeOnce sync.Once
 		closeDone := func() { closeOnce.Do(func() { close(doneCh) }) }
 
-		var polOpts PolicyOptions
-		var factory WebViewFactory
+		var polOpts webpage.PolicyOptions
+		var factory webpage.WebViewFactory
 		if m.svc != nil {
 			polOpts = m.svc.policyOptionsFor(sid, curTarget.AllowedRoots)
 			if binding.Lease.Valid() && binding.SurfaceID != "" {
-				factory, _ = m.svc.resolveSurfaceFactory(binding.Lease, binding.SurfaceID)
+				factory, _ = m.svc.ResolveSurfaceFactory(binding.Lease, binding.SurfaceID)
 			}
 		}
 		var h BrowserPageHandle
@@ -556,7 +450,7 @@ func (m *BrowserManager) ensureTabHandle(
 			rolledBack, stale, retryGen bool
 			reusedHandle                BrowserPageHandle
 			vp                          ViewportSpec
-			latestTarget                ResolvedTarget
+			latestTarget                webpage.ResolvedTarget
 			postEvict                   []evictedTabHandle
 			nextDue                     time.Time
 		)
@@ -640,4 +534,46 @@ func (m *BrowserManager) ensureTabHandle(
 		m.notifyChange()
 		return h, true, nil
 	}
+}
+
+func (m *BrowserManager) driver() PageDriver {
+	if ptr := m.driverPtr.Load(); ptr != nil {
+		return *ptr
+	}
+	return nil
+}
+
+// SetOnChange 注册标签集合或状态变更通知回调。
+func (m *BrowserManager) SetOnChange(fn func()) {
+	if fn == nil {
+		m.onChangePtr.Store(nil)
+		return
+	}
+	cp := fn
+	m.onChangePtr.Store(&cp)
+}
+
+func (m *BrowserManager) notifyChange() {
+	if ptr := m.onChangePtr.Load(); ptr != nil && *ptr != nil {
+		(*ptr)()
+	}
+}
+
+// SetOnActivityChange 注册高频状态变更（Agent 锁态/动作步进/排队/静音）的轻量本地刷新回调，
+// 避免高频操作通知外层面板域触发主窗口全局重排。
+func (m *BrowserManager) SetOnActivityChange(fn func()) {
+	if fn == nil {
+		m.onActivityPtr.Store(nil)
+		return
+	}
+	cp := fn
+	m.onActivityPtr.Store(&cp)
+}
+
+func (m *BrowserManager) notifyActivity() {
+	if ptr := m.onActivityPtr.Load(); ptr != nil && *ptr != nil {
+		(*ptr)()
+		return
+	}
+	m.notifyChange()
 }

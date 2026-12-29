@@ -15,10 +15,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
-	"github.com/egoist/mygo"
-
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/storage/actor"
 	"plume/internal/infra/storage/jsonstore"
@@ -30,14 +28,14 @@ const (
 )
 
 type persistedBrowserTab struct {
-	ID           string       `json:"id"`
-	Kind         TargetKind   `json:"kind"`
-	URL          string       `json:"url,omitempty"`
-	LocalPath    string       `json:"localPath,omitempty"`
-	AllowedRoots []string     `json:"allowedRoots,omitempty"`
-	Title        string       `json:"title,omitempty"`
-	WindowKey    string       `json:"windowKey,omitempty"`
-	Viewport     ViewportSpec `json:"viewport,omitempty"`
+	ID           string             `json:"id"`
+	Kind         webpage.TargetKind `json:"kind"`
+	URL          string             `json:"url,omitempty"`
+	LocalPath    string             `json:"localPath,omitempty"`
+	AllowedRoots []string           `json:"allowedRoots,omitempty"`
+	Title        string             `json:"title,omitempty"`
+	WindowKey    string             `json:"windowKey,omitempty"`
+	Viewport     ViewportSpec       `json:"viewport,omitempty"`
 }
 
 type persistedBrowserSession struct {
@@ -274,34 +272,34 @@ func hydrateDormantTabsLocked(st *browserManagerState, dataDir string, loaded pe
 	return maxSeq, restoredTotal
 }
 
-func revalidatePersistedTabTarget(item persistedBrowserTab, dataDir string) (ResolvedTarget, bool) {
+func revalidatePersistedTabTarget(item persistedBrowserTab, dataDir string) (webpage.ResolvedTarget, bool) {
 	switch item.Kind {
-	case TargetHTTP, "":
+	case webpage.TargetHTTP, "":
 		rawURL := strings.TrimSpace(item.URL)
 		if rawURL == "" || isBlankOrUncommittedURL(rawURL) || strings.HasPrefix(rawURL, LocalScheme+"://") {
-			return ResolvedTarget{}, false
+			return webpage.ResolvedTarget{}, false
 		}
-		resolved, err := ResolveTarget(rawURL, PolicyOptions{DataDir: dataDir})
-		if err != nil || resolved.Kind != TargetHTTP {
-			return ResolvedTarget{}, false
+		resolved, err := webpage.ResolveTarget(rawURL, webpage.PolicyOptions{DataDir: dataDir})
+		if err != nil || resolved.Kind != webpage.TargetHTTP {
+			return webpage.ResolvedTarget{}, false
 		}
 		return resolved, true
-	case TargetLocalHTML:
+	case webpage.TargetLocalHTML:
 		cleanPath := filepath.Clean(strings.TrimSpace(item.LocalPath))
 		if cleanPath == "" || cleanPath == "." {
-			return ResolvedTarget{}, false
+			return webpage.ResolvedTarget{}, false
 		}
 		if resolvedPath, err := filepath.EvalSymlinks(cleanPath); err == nil && strings.TrimSpace(resolvedPath) != "" {
 			cleanPath = filepath.Clean(resolvedPath)
 		}
 		roots := slices.Clone(item.AllowedRoots)
-		if err := ValidateLocalHTMLReopen(cleanPath, PolicyOptions{DataDir: dataDir, ExtraRoots: roots}); err != nil {
-			return ResolvedTarget{}, false
+		if err := webpage.ValidateLocalHTMLReopen(cleanPath, webpage.PolicyOptions{DataDir: dataDir, ExtraRoots: roots}); err != nil {
+			return webpage.ResolvedTarget{}, false
 		}
 		// 与 browser_policy.go 保持完全一致的规范 file:// URL，确保审批校验与 BrowserOpen URL 去重命中同一键。
 		fileURL := (&url.URL{Scheme: "file", Path: filepath.ToSlash(cleanPath)}).String()
-		return ResolvedTarget{
-			Kind:            TargetLocalHTML,
+		return webpage.ResolvedTarget{
+			Kind:            webpage.TargetLocalHTML,
 			URL:             fileURL,
 			LocalPath:       cleanPath,
 			ApprovalSubject: "browser:file:" + cleanPath,
@@ -309,20 +307,20 @@ func revalidatePersistedTabTarget(item persistedBrowserTab, dataDir string) (Res
 			AllowedRoots:    roots,
 		}, true
 	default:
-		return ResolvedTarget{}, false
+		return webpage.ResolvedTarget{}, false
 	}
 }
 
-func validateLocalHTMLBeforeWake(target ResolvedTarget, polOpts PolicyOptions) error {
-	if target.Kind != TargetLocalHTML {
+func validateLocalHTMLBeforeWake(target webpage.ResolvedTarget, polOpts webpage.PolicyOptions) error {
+	if target.Kind != webpage.TargetLocalHTML {
 		return nil
 	}
-	if err := ValidateLocalHTMLReopen(target.LocalPath, polOpts); err != nil {
+	if err := webpage.ValidateLocalHTMLReopen(target.LocalPath, polOpts); err != nil {
 		return err
 	}
 	info, err := os.Stat(target.LocalPath)
 	if err != nil || info.IsDir() {
-		return ErrInvalidLocalHTML
+		return webpage.ErrInvalidLocalHTML
 	}
 	return nil
 }
@@ -386,14 +384,14 @@ func persistedTabFromManaged(t *managedTab) (persistedBrowserTab, bool) {
 		}
 	}
 	switch t.target.Kind {
-	case TargetLocalHTML:
+	case webpage.TargetLocalHTML:
 		cleanPath := filepath.Clean(strings.TrimSpace(t.target.LocalPath))
 		if cleanPath == "" || cleanPath == "." {
 			return persistedBrowserTab{}, false
 		}
 		return persistedBrowserTab{
 			ID:           t.id,
-			Kind:         TargetLocalHTML,
+			Kind:         webpage.TargetLocalHTML,
 			LocalPath:    cleanPath,
 			AllowedRoots: slices.Clone(t.target.AllowedRoots),
 			Title:        cmp.Or(title, t.target.DisplayLabel),
@@ -407,7 +405,7 @@ func persistedTabFromManaged(t *managedTab) (persistedBrowserTab, bool) {
 		}
 		return persistedBrowserTab{
 			ID:        t.id,
-			Kind:      TargetHTTP,
+			Kind:      webpage.TargetHTTP,
 			URL:       u,
 			Title:     cmp.Or(title, t.target.DisplayLabel),
 			WindowKey: t.windowKey,
@@ -432,7 +430,7 @@ func (m *BrowserManager) FlushAndStopTabsPersistence() {
 }
 
 // BindDormantTabLease 为重启恢复的无租约休眠标签动态绑定当前活跃插件租约与面板表面 MountSeq。
-func (m *BrowserManager) BindDormantTabLease(sessionID, tabID string, lease Lease, surfaceID string) error {
+func (m *BrowserManager) BindDormantTabLease(sessionID, tabID string, lease webpage.Lease, surfaceID string) error {
 	if m == nil {
 		return nil
 	}
@@ -465,7 +463,7 @@ func (m *BrowserManager) BindDormantTabLease(sessionID, tabID string, lease Leas
 	}
 	mountSeq := m.svc.EnsureSurfaceMountSeq(normLease, surf, true)
 	if mountSeq == 0 {
-		return ErrLeaseRevoked
+		return webpage.ErrLeaseRevoked
 	}
 	m.mutate(func(next *browserManagerState) bool {
 		tab := findTab(next.sessions[sid], t.id)
@@ -522,124 +520,4 @@ func (m *BrowserManager) PruneSessions(keepSessionIDs map[string]bool) int {
 		m.notifyChange()
 	}
 	return pruned
-}
-
-type routeSyncSchedule struct {
-	activeInterval time.Duration
-	activeTicks    int
-	calmInterval   time.Duration
-	calmTicks      int
-	idleInterval   time.Duration
-}
-
-var defaultRouteSync = routeSyncSchedule{
-	activeInterval: 350 * time.Millisecond,
-	activeTicks:    14,
-	calmInterval:   2 * time.Second,
-	calmTicks:      3,
-	idleInterval:   5 * time.Second,
-}
-
-func (s routeSyncSchedule) delayFor(idleStreak int) time.Duration {
-	if idleStreak < s.activeTicks {
-		return s.activeInterval
-	}
-	if idleStreak < s.activeTicks+s.calmTicks {
-		return s.calmInterval
-	}
-	return s.idleInterval
-}
-
-// SetMounted 切换当前页签的前台挂载可见态，并在显隐变更时立即唤醒或停钟路由同步协程。
-func (p *browserPage) SetMounted(v bool) {
-	if p != nil && p.mounted.Swap(v) != v {
-		p.wakeRouteSync()
-	}
-}
-
-func (p *browserPage) wakeRouteSync() {
-	if p == nil || p.routeWakeCh == nil {
-		return
-	}
-	select {
-	case p.routeWakeCh <- struct{}{}:
-	default:
-	}
-}
-
-func (p *browserPage) startRouteSyncLoop(pg *mygo.Page) {
-	if p == nil || pg == nil || p.stopCh == nil {
-		return
-	}
-	go p.runRouteSyncLoop(func() bool {
-		if p.activePage() == nil {
-			return false
-		}
-		return p.syncPageRoute(pg, "")
-	}, defaultRouteSync)
-}
-
-// runRouteSyncLoop 在未挂载时彻底停钟（零唤醒），挂载活跃期按 350ms 跟踪 SPA 路由并随静置逐级退避至 5s。
-func (p *browserPage) runRouteSyncLoop(syncOnce func() bool, sched routeSyncSchedule) {
-	var timer *time.Timer
-	var timerC <-chan time.Time
-	defer stopRouteSyncTimer(&timer, &timerC)
-
-	wasMounted := p.mounted.Load()
-	idleStreak := 0
-	if wasMounted {
-		armRouteSyncTimer(&timer, &timerC, sched.activeInterval)
-	}
-
-	for {
-		select {
-		case <-p.stopCh:
-			return
-		case <-p.routeWakeCh:
-			if !p.mounted.Load() {
-				wasMounted = false
-				idleStreak = 0
-				stopRouteSyncTimer(&timer, &timerC)
-				continue
-			}
-			idleStreak = 0
-			if !wasMounted {
-				wasMounted = true
-				syncOnce()
-			}
-			armRouteSyncTimer(&timer, &timerC, sched.activeInterval)
-		case <-timerC:
-			timerC = nil
-			if !p.mounted.Load() {
-				wasMounted = false
-				idleStreak = 0
-				continue
-			}
-			if syncOnce() {
-				idleStreak = 0
-			} else {
-				idleStreak++
-			}
-			armRouteSyncTimer(&timer, &timerC, sched.delayFor(idleStreak))
-		}
-	}
-}
-
-func stopRouteSyncTimer(timer **time.Timer, timerC *<-chan time.Time) {
-	if *timer != nil {
-		(*timer).Stop()
-	}
-	*timerC = nil
-}
-
-func armRouteSyncTimer(timer **time.Timer, timerC *<-chan time.Time, d time.Duration) {
-	if d <= 0 {
-		d = time.Millisecond
-	}
-	if *timer == nil {
-		*timer = time.NewTimer(d)
-	} else {
-		(*timer).Reset(d)
-	}
-	*timerC = (*timer).C
 }

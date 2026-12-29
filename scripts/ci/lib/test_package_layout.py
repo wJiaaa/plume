@@ -56,6 +56,7 @@ class TestPackageLayoutGate(unittest.TestCase):
         self.assertIn("internal/app/state/extensions/views", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertIn("internal/app/shell/builtin", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertIn("internal/app/pluginviews", cpl.RETIRED_FORBIDDEN_DIRS)
+        self.assertIn("internal/plugin/builtin", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertIn("internal/plugin/builtin/ops", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertEqual(cpl.MAX_PKG_PROD_FILES, 20)
         self.assertEqual(
@@ -94,6 +95,7 @@ class TestPackageLayoutGate(unittest.TestCase):
         for rel_dir, sample_go in (
             ("internal/app/state/extensions/views", "internal/app/state/extensions/views/ops/ssh/legacy.go"),
             ("internal/app/pluginviews", "internal/app/pluginviews/ops/image/view.go"),
+            ("internal/plugin/builtin", "internal/plugin/builtin/documents/legacy.go"),
             ("internal/plugin/builtin/ops", "internal/plugin/builtin/ops/image/server.go"),
         ):
             with self.subTest(retired_empty=rel_dir):

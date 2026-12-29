@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo"
 
 	setdialog "plume/internal/app/settings/dialog"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"

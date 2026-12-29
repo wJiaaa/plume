@@ -66,7 +66,7 @@ func TestBrowserPanelApprovalBannerGuardsMetadataAndAllowOnce(t *testing.T) {
 	firstCh := runOpenWithRealApprover()
 	var metaPending []webtools.PendingApproval
 	h.applyUntil("等待云元数据审批横幅与待审卡入队", func() bool {
-		metaPending = h.app.webTools.PendingApprovals(sid)
+		metaPending = h.app.nativeWeb.Tools().PendingApprovals(sid)
 		return len(metaPending) == 1 && len(h.app.AgentRuntime.Approvals) == 1
 	})
 	if metaPending[0].AllowAlways {
@@ -91,7 +91,7 @@ func TestBrowserPanelApprovalBannerGuardsMetadataAndAllowOnce(t *testing.T) {
 	secondCh := runOpenWithRealApprover()
 	var secondPending []webtools.PendingApproval
 	h.applyUntil("等待二次云元数据访问重新触发审批", func() bool {
-		secondPending = h.app.webTools.PendingApprovals(sid)
+		secondPending = h.app.nativeWeb.Tools().PendingApprovals(sid)
 		return len(secondPending) == 1 && len(h.app.AgentRuntime.Approvals) == 1
 	})
 	if err := h.app.panels.browser.ResolveApproval(sid, secondPending[0].ApprovalID, false, false); err != nil {
@@ -111,8 +111,8 @@ func TestBrowserPanelApprovalBannerGuardsMetadataAndAllowOnce(t *testing.T) {
 	}
 
 	// 2. 普通跨源拦截横幅点「允许一次」(always=false)：IsOriginApproved 必须为 false，且后续访问仍要求重审。
-	h.app.webTools.OnTurnStarted(sid)
-	safeTab, err := h.app.webPanelCtrl.OpenURL(context.Background(), sid, "", safeOrigin, "", true)
+	h.app.nativeWeb.Tools().OnTurnStarted(sid)
+	safeTab, err := h.app.nativeWeb.PanelCtrl().OpenURL(context.Background(), sid, "", safeOrigin, "", true)
 	if err != nil {
 		t.Fatalf("打开起始安全页失败: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestBrowserPanelApprovalBannerGuardsMetadataAndAllowOnce(t *testing.T) {
 	if !actOut.IsError {
 		t.Fatalf("未获批跨源点击应拦截，got: %s", actOut.Content)
 	}
-	oncePending := h.app.webTools.PendingApprovals(sid)
+	oncePending := h.app.nativeWeb.Tools().PendingApprovals(sid)
 	if len(oncePending) == 0 {
 		t.Fatal("跨源点击拦截后应产生待审横幅")
 	}
@@ -140,7 +140,7 @@ func TestBrowserPanelApprovalBannerGuardsMetadataAndAllowOnce(t *testing.T) {
 		reprompts.Add(1)
 		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 	}
-	h.app.webTools.OnTurnStarted(sid)
+	h.app.nativeWeb.Tools().OnTurnStarted(sid)
 	reopenOut := execContractTool(t, h, sid, webtools.ToolBrowserOpen, map[string]any{"url": onceTarget}, denyApprover)
 	if !reopenOut.IsError || reprompts.Load() != 1 {
 		t.Fatalf("允许一次未入白名单时再次访问必须强制重审：isErr=%v reprompts=%d content=%s",

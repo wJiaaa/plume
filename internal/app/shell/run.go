@@ -1,5 +1,5 @@
 // Package shell 是 Plume 桌面端应用主壳层（ADR-0005），作为唯一组合根负责应用启动退出、主窗装配与跨模块依赖注入。
-// 本包仅被根目录 main.go 调用，内部组合 state/panel/settings/desktop/sidebar/chat 垂直原子域与 pluginops/* 宿主，生产文件严格 ≤ 12。
+// 本包仅被根目录 main.go 调用，内部组合 state/panel/settings/desktop/sidebar/chat 垂直原子域与 pluginops/* 宿主，生产文件严格 ≤ 20。
 // run.go 负责桌面端主进程的启动编排、单实例锁、存储/插件初始化、协议注册、主窗口创建与停机收尾。
 package shell
 
@@ -23,8 +23,9 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	deskmedia "plume/internal/app/desktop/media"
 	deskonboarding "plume/internal/app/desktop/onboarding"
+	introhost "plume/internal/app/desktop/onboarding/foxintro"
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
@@ -94,7 +95,7 @@ func Run() {
 	// 必须在 mygo 初始化 CoreText 引擎之前写入应用域 AppleFontSmoothing，重启后的新偏好才能在首帧生效。
 	platform.ApplyMacFontSmoothing(prefs.FontSmoothingEnabled())
 	mygo.Theme.SetSource(mygo.ThemeSource(prefs.Theme))
-	prewarmFoxIntro(prefs)
+	introhost.Prewarm(prefs)
 
 	store, storeErr := openStore(dataDir)
 	if storeErr != nil {
@@ -145,7 +146,7 @@ func Run() {
 		}
 		cancel()
 		a.rollbackPluginUIManager(pluginRT)
-		a.closeWebRuntime()
+		a.nativeWeb.Close()
 		pluginRT = nil
 	}
 	linkBundledPluginCLI(dataDir)
@@ -178,8 +179,8 @@ func Run() {
 	} else {
 		a.ReplaceSessionList(sessions)
 		turnhost.PruneStartupPresetsAsync(a.RT, sessions)
-		if a.webPanelCtrl != nil {
-			a.webPanelCtrl.PruneTabsAsync(sessions)
+		if pc := a.nativeWeb.PanelCtrl(); pc != nil {
+			pc.PruneTabsAsync(sessions)
 		}
 	}
 	// 先由 Runtime 关闭插件并排空写队列，最后关闭 SQLite。
@@ -191,7 +192,7 @@ func Run() {
 		// 所以这里在 WhenReady 开头重新绑定回 <dataDir>/logs/crash.log 并释放早期句柄。
 		rebindCrashOutput()
 		e2eHidden := os.Getenv("PLUME_E2E_HIDDEN") == "1"
-		playIntro := a.decideFoxIntro(deepLinks.HasPending())
+		playIntro := introhost.DecideAndPrepare(&a.App, deepLinks.HasPending())
 		// 开场期间主窗口先藏着，由开场在合适的时机显示。
 		keepHidden := e2eHidden || playIntro
 		options := mygo.WindowOptions{
@@ -207,7 +208,7 @@ func Run() {
 			Hidden:   keepHidden,
 			Content:  ui.View(a.view),
 		}
-		placeMain := prepareMainWindowPlacement(&options, playIntro)
+		placeMain := deskonboarding.PrepareMainWindowPlacement(&options, playIntro)
 		// Linux 沿用 TitleBarHidden；MyGo beta.17（#4684）起隐藏标题栏在 Linux 同样按 TitleBarHeight 居中并自动缩放窗口控制按钮图标。
 		if runtime.GOOS == "darwin" {
 			// MyGo beta.14 起隐藏标题栏会在 macOS 自动按 TitleBarHeight 垂直居中红绿灯并沿用原生水平缩进。
@@ -377,7 +378,7 @@ func (a *app) shutdownPluginsAndDevices(ctx context.Context) error {
 		return nil
 	}
 	// 先冻结并同步刷出当前有效浏览器标签快照，避免随后关闭服务清空标签池时把 tabs.json 写空。
-	a.freezeBrowserTabsPersistence()
+	a.nativeWeb.FreezeTabsPersistence()
 	var closeErr error
 	if rt := a.pluginRT.Load(); rt != nil {
 		closeErr = rt.Close(ctx)

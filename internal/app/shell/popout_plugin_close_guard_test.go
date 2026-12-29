@@ -65,7 +65,7 @@ func TestPopoutSideChatNativeCloseCancelAndConfirmDeletesChildSessionOnce(t *tes
 	}
 	createCh := make(chan createRes, 1)
 	go func() {
-		sum, err := h.app.collabSideChat.CreateSideChatSession(context.Background(), parent.ID, "")
+		sum, err := h.app.nativeCollab.SideChatModule().CreateSideChatSession(context.Background(), parent.ID, "")
 		createCh <- createRes{sum: sum, err: err}
 	}()
 	var created createRes

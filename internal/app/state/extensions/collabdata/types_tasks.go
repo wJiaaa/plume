@@ -57,6 +57,11 @@ func ValidTaskOrigin(o TaskOrigin) bool {
 	}
 }
 
+// IsSubagentTaskRecord 判断任务账本记录是否属于应在胶囊、右侧面板与起始页展示的子智能体任务。
+func IsSubagentTaskRecord(rec delivery.TaskRecord) bool {
+	return rec.Origin == "" || rec.Origin == delivery.TaskOriginLocal || rec.Origin == delivery.TaskOriginProviderNative
+}
+
 // ChildLiveMeta 描述本地子会话的实时运行态元数据（审批、重连、写入与活跃工具活动）。
 type ChildLiveMeta struct {
 	WaitingApproval bool

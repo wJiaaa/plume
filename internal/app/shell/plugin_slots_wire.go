@@ -7,11 +7,9 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	chatcomposer "plume/internal/app/chat/composer"
 	"plume/internal/app/chat/composer/spawnbar"
-	chatmd "plume/internal/app/chat/markdown"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	deskannotate "plume/internal/app/desktop/annotate"
@@ -52,6 +50,7 @@ import (
 
 func (a *app) wirePluginOpsHosts() {
 	s := &a.App
+	a.wireNativeHostBridges()
 	a.steward = capabilities.NewSteward(capabilities.StewardDeps{
 		App:                          s,
 		TurnHost:                     &a.turnHost,
@@ -97,7 +96,7 @@ func (a *app) wirePluginOpsHosts() {
 		},
 		OpenSplitSession: func(sid string) bool {
 			if a.stage != nil && a.stage.OpenSplit(sid) {
-				a.recordSessionCardViewed(sid)
+				a.sessionCards.RecordViewed(sid)
 				return true
 			}
 			return false
@@ -106,16 +105,16 @@ func (a *app) wirePluginOpsHosts() {
 			if a.actions != nil {
 				return a.actions.IsPluginEnabled(moduleID)
 			}
-			return a.isNativeCollabModuleEnabled(moduleID)
+			return a.nativeCollab.IsModuleEnabled(moduleID)
 		},
 		OnOfferDismiss: func(owner, _, offerID string) {
-			if (owner == "" || strings.EqualFold(owner, collabspawnsession.ModuleID)) && a.collabSpawn != nil {
-				_, _ = a.collabSpawn.ResolveOffer(offerID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss})
+			if (owner == "" || strings.EqualFold(owner, collabspawnsession.ModuleID)) && a.nativeCollab.SpawnModule() != nil {
+				_, _ = a.nativeCollab.SpawnModule().ResolveOffer(offerID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss})
 			}
 		},
 		OnSessionTruncated: func(ctx context.Context, sid, parentID, childID string, isSideChat bool, removedToolCallIDs []string) {
-			if a.collabSideChat != nil {
-				a.collabSideChat.OnSessionTruncated(ctx, sid, parentID, childID, isSideChat, removedToolCallIDs)
+			if sc := a.nativeCollab.SideChatModule(); sc != nil {
+				sc.OnSessionTruncated(ctx, sid, parentID, childID, isSideChat, removedToolCallIDs)
 			}
 		},
 		OnSelectSubagentTask: func(ref statewf.PanelTabRef, sid, taskID string) {
@@ -125,18 +124,18 @@ func (a *app) wirePluginOpsHosts() {
 			panelsubagents.OpenTask(&a.panels.subagents, ref, taskID, "")
 		},
 		OnStopSubagentTask: func(parentID, taskID string) {
-			if a.collabSubagents != nil {
+			if sa := a.nativeCollab.SubagentsModule(); sa != nil {
 				a.RT.Spawn(func() {
-					_, _ = a.collabSubagents.StopTask(a.lifecycleCtx(), parentID, taskID, "user_cancelled")
+					_, _ = sa.StopTask(a.lifecycleCtx(), parentID, taskID, "user_cancelled")
 				})
 			}
 		},
 		OnBindSideChatTab: func(tabID int, childSessionID string) {
 			panelsidechat.BindChildSession(&a.panels.sidechat, tabID, childSessionID, "")
-			a.syncVisibleSideChatTab(tabID, childSessionID)
+			a.nativeCollab.SyncVisibleSideChatTab(tabID, childSessionID)
 		},
 	})
-	a.wireNativeCollabModules()
+	a.nativeCollab.WireModules(a.collab)
 	a.actions = actions.New(actions.Deps{
 		App:                    s,
 		RT:                     a.RT,
@@ -169,8 +168,8 @@ func (a *app) wirePluginOpsHosts() {
 		SendToView:                a.turns.SendMessageToViewWithDelivery,
 		ApplyComposerDraft:        a.sessions.ApplyDraftToTarget,
 		OpenSession:               a.sessions.OpenSession,
-		NativeOpenLink:            a.nativeOpenLink,
-		ListBrowserStartPaneLinks: a.startPaneBrowserLinks,
+		NativeOpenLink:            a.nativeWeb.OpenLink,
+		ListBrowserStartPaneLinks: a.nativeWeb.StartPaneBrowserLinks,
 		NativeBuiltins:            a.nativeBuiltinSpecs(),
 	})
 }
@@ -193,13 +192,13 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 			SetEnabled: func(enabled bool) error {
 				a.Prefs.SetPluginEnabled(panelbrowser.PluginID, enabled)
 				a.SavePreferences()
-				if a.webPanelCtrl != nil {
-					a.webPanelCtrl.SetBrowserEnabled(enabled)
+				if pc := a.nativeWeb.PanelCtrl(); pc != nil {
+					pc.SetBrowserEnabled(enabled)
 				}
-				if a.webTools != nil {
-					a.webTools.SetBrowserEnabled(enabled)
+				if wt := a.nativeWeb.Tools(); wt != nil {
+					wt.SetBrowserEnabled(enabled)
 				}
-				a.syncBrowserSearchRunner()
+				a.nativeWeb.SyncSearchRunner()
 				if a.panelCtrl != nil {
 					a.panelCtrl.ReconcileCatalog()
 				}
@@ -223,11 +222,11 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 			SetEnabled: func(enabled bool) error {
 				a.Prefs.SetPluginEnabled(panelwebpreview.PluginID, enabled)
 				a.SavePreferences()
-				if a.webPanelCtrl != nil {
-					a.webPanelCtrl.SetPreviewEnabled(enabled)
+				if pc := a.nativeWeb.PanelCtrl(); pc != nil {
+					pc.SetPreviewEnabled(enabled)
 				}
-				if a.webTools != nil {
-					a.webTools.SetPreviewEnabled(enabled)
+				if wt := a.nativeWeb.Tools(); wt != nil {
+					wt.SetPreviewEnabled(enabled)
 				}
 				if a.panelCtrl != nil {
 					a.panelCtrl.ReconcileCatalog()
@@ -292,16 +291,16 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 				a.Prefs.SetPluginEnabled(setsessioncards.PluginID, enabled)
 				a.SavePreferences()
 				if !enabled {
-					a.disableSessionCards()
+					a.sessionCards.Disable()
 				} else {
-					a.enableSessionCards()
+					a.sessionCards.Enable(activeTurnStartForView)
 				}
 				a.PluginsSignals().BumpCatalog()
 				a.SidebarSignals().BumpSessions()
 				return nil
 			},
 		},
-	}, a.nativeCollabBuiltinSpecs()...)
+	}, a.nativeCollab.BuiltinSpecs()...)
 }
 
 func (a *app) openCollabPanelTab(req collab.PanelOpenRequest) (statewf.PanelTabRef, bool) {
@@ -339,14 +338,14 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 	return chatcomposer.PluginSlotsHost{
 		ComposerAboveSignature: func() string {
 			base := a.extUI.ComposerAboveSignature()
-			if a.collabSpawn != nil && a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID) {
+			if a.nativeCollab.SpawnModule() != nil && a.nativeCollab.IsModuleEnabled(collabspawnsession.ModuleID) {
 				return "spawn:1|" + base
 			}
 			return base
 		},
 		BuildComposerAbove: func(m locales.Messages, req stateplugins.ComposerAboveReq) {
-			if a.collabSpawn != nil && a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID) {
-				spawnbar.Build(spawnbar.Spec{ComposerAboveReq: req}, a.buildSpawnBarHost())
+			if a.nativeCollab.SpawnModule() != nil && a.nativeCollab.IsModuleEnabled(collabspawnsession.ModuleID) {
+				spawnbar.Build(spawnbar.Spec{ComposerAboveReq: req}, a.nativeCollab.BuildSpawnBarHost())
 			}
 			a.extUI.BuildComposerAbove(m, req)
 		},
@@ -356,11 +355,11 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 		HasMentionProviders: cmds.HasMentionProviders,
 		MentionRevision:     cmds.MentionRevision,
 		MentionItems:        cmds.MentionItems,
-		MentionAggregator:   a.mentionAgg,
+		MentionAggregator:   a.nativeCollab.MentionAgg(),
 		HasCommandProviders: func() bool {
-			return (a.webTools != nil && a.webTools.BrowserEnabled()) ||
-				a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) ||
-				a.isNativeCollabModuleEnabled(subagent.ModuleID) ||
+			return (a.nativeWeb.Tools() != nil && a.nativeWeb.Tools().BrowserEnabled()) ||
+				a.nativeCollab.IsModuleEnabled(collabsidechat.ModuleID) ||
+				a.nativeCollab.IsModuleEnabled(subagent.ModuleID) ||
 				cmds.HasCommandProviders()
 		},
 		SlashCommands: func(sessionID string, m locales.Messages) []commands.Entry {
@@ -369,7 +368,7 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 		ExecuteSlashCommand:  a.executeMergedSlashCommand,
 		DollarCommands:       cmds.DollarCommands,
 		ExecuteDollarCommand: cmds.ExecuteDollarCommand,
-		QueueActions:         a.nativeCollabQueueActions,
+		QueueActions:         a.nativeCollab.QueueActions,
 	}
 }
 
@@ -396,7 +395,7 @@ func (a *app) desktopOverlaysPluginSlots() deskoverlays.PluginSlotsHost {
 			return a.extUI.EnvironmentSections(req, m)
 		},
 		CmdKEntries: func(sessionID string) []stateplugins.PluginCmdKEntry {
-			native := a.nativeCollabCmdKEntries(sessionID)
+			native := a.nativeCollab.CmdKEntries(sessionID)
 			ext := a.actions.MergedCmdKEntries(sessionID)
 			if len(native) == 0 {
 				return ext
@@ -461,8 +460,8 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 		BuildPluginPanelOverlays: func() { a.extUI.BuildPanelTabOverlayForWindow(state.MainWindowID) },
 		PanelConsumesEscape:      func(tabID int, kind string) bool { return a.extUI.PanelConsumesEscape(tabID, kind) },
 		CleanupPanelTab: func(tabID int, kind string) {
-			if a.webPanelCtrl != nil && kind == string(state.PanelBrowser) {
-				a.webPanelCtrl.CleanupPanelTab(tabID, state.PanelBrowser)
+			if pc := a.nativeWeb.PanelCtrl(); pc != nil && kind == string(state.PanelBrowser) {
+				pc.CleanupPanelTab(tabID, state.PanelBrowser)
 				return
 			}
 			if kind == string(state.PanelSubagents) {
@@ -498,10 +497,6 @@ func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 	}
 }
 
-func (a *app) tsxEditorTheme(p theme.Palette) *editor.Theme {
-	return chatmd.PlumeEditorTheme(&a.App, p, p.CodeBg)
-}
-
 func (a *app) closeCompactSidebarDrawer() {
 	if a == nil || !a.SidebarOpen {
 		return
@@ -521,16 +516,4 @@ func (a *app) closeCompactSidebarDrawer() {
 		return
 	}
 	a.SetSidebarOpen(false)
-}
-
-func trimTerminalTailLines(text string, maxLines int) string {
-	norm := strings.ReplaceAll(text, "\r\n", "\n")
-	lines := strings.Split(norm, "\n")
-	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
-		lines = lines[:len(lines)-1]
-	}
-	if maxLines > 0 && len(lines) > maxLines {
-		lines = lines[len(lines)-maxLines:]
-	}
-	return strings.Join(lines, "\n")
 }

@@ -4,7 +4,6 @@ package shell
 import (
 	"errors"
 	"log"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -13,20 +12,16 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
-	"plume/internal/app/chat/composer/mentions"
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmd "plume/internal/app/chat/markdown"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/chat/tools/spawncards"
 	chattranscript "plume/internal/app/chat/transcript"
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskbridge "plume/internal/app/desktop/bridge"
-	deskweb "plume/internal/app/desktop/bridge/web"
-	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
-	webtools "plume/internal/app/desktop/bridge/web/tools"
 	deskonboarding "plume/internal/app/desktop/onboarding"
+	introhost "plume/internal/app/desktop/onboarding/foxintro"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskstage "plume/internal/app/desktop/stage"
 	deskupdater "plume/internal/app/desktop/updater"
@@ -43,10 +38,13 @@ import (
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	setappearance "plume/internal/app/settings/appearance"
 	setdialog "plume/internal/app/settings/dialog"
+	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
 	setmodels "plume/internal/app/settings/models"
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
+	collabbridge "plume/internal/app/shell/hosts/collab"
+	webbridge "plume/internal/app/shell/hosts/web"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
@@ -54,10 +52,6 @@ import (
 	"plume/internal/app/shell/screenhost"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnctl"
-	collabsessions "plume/internal/app/shell/turnctl/collab/sessions"
-	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
-	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
-	collabsubagents "plume/internal/app/shell/turnctl/collab/subagents"
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
@@ -66,7 +60,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/agent/tools"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -128,54 +121,40 @@ type chatHosts struct {
 // app 值嵌入共享状态内核 state.App，并作为唯一组合根持有各业务控制器与三个插件宿主句柄。
 type app struct {
 	state.App
-	sessions            *sessionctl.Controller
-	turns               *turnctl.Controller
-	stage               *deskstage.Controller
-	panelCtrl           *panelframe.Controller
-	overlayBuilders     deskoverlays.OverlayBuilders
-	settings            settingsHosts
-	panels              panelHosts
-	sidebar             sidebarHosts
-	desktop             desktopHosts
-	onboarding          deskonboarding.State
-	foxIntro            *deskonboarding.FoxIntroController
-	replayFoxIntroHook  func() bool
-	chat                chatHosts
-	turnHost            turnhost.Host
-	appearanceHost      appearancehost.Host
-	pluginUIMgr         *pluginui.Manager
-	extUI               *pluginui.ExternalUIAdapter
-	actions             *actions.Host
-	collab              *collab.Host
-	collabSessions      *collabsessions.Module
-	collabSpawn         *collabspawnsession.Module
-	collabSideChat      *collabsidechat.Module
-	collabSubagents     *collabsubagents.Module
-	spawnOfferCoord     *spawncards.OfferCoordinator
-	mentionAgg          *mentions.Aggregator
-	sideChatChildPanes  map[int]*chattranscript.ChildPane
-	visibleSideChatTabs sync.Map
-	spawnLiveSeq        atomic.Uint64
-	webSvc              atomic.Pointer[deskweb.Service]
-	webPanelCtrl        *panelctrl.Controller
-	webTools            *webtools.Toolkit
-	webExternal         *deskWebExternalBackend
-	webSettingsRev      *ui.Signal[uint64]
-	detachWebStore      atomic.Pointer[func()]
-	steward             *capabilities.Steward
-	pluginPersistReady  atomic.Bool
-	closing             atomic.Bool
-	screenHost          *screenhost.Service
-	pluginRT            atomic.Pointer[pluginruntime.Runtime]
-	unregPluginV2       atomic.Pointer[func()]
-	mainWin             atomic.Pointer[mygo.Window]
-	mainFrameHandle     ui.Element
-	lastChromeRight     float32
-	platformOS          string
-	worktreeCoord       *wt.Coordinator
-	railPanel           railPanelState
-	sessionCards        *sessioncards.Tracker
-	sessionCardWaiting  map[string]struct{}
+	sessions           *sessionctl.Controller
+	turns              *turnctl.Controller
+	stage              *deskstage.Controller
+	panelCtrl          *panelframe.Controller
+	overlayBuilders    deskoverlays.OverlayBuilders
+	settings           settingsHosts
+	panels             panelHosts
+	sidebar            sidebarHosts
+	desktop            desktopHosts
+	onboarding         deskonboarding.State
+	foxIntro           *introhost.FoxIntroController
+	replayFoxIntroHook func() bool
+	chat               chatHosts
+	turnHost           turnhost.Host
+	appearanceHost     appearancehost.Host
+	pluginUIMgr        *pluginui.Manager
+	extUI              *pluginui.ExternalUIAdapter
+	actions            *actions.Host
+	collab             *collab.Host
+	nativeCollab       *collabbridge.Bridge
+	nativeWeb          *webbridge.Bridge
+	steward            *capabilities.Steward
+	pluginPersistReady atomic.Bool
+	closing            atomic.Bool
+	screenHost         *screenhost.Service
+	pluginRT           atomic.Pointer[pluginruntime.Runtime]
+	unregPluginV2      atomic.Pointer[func()]
+	mainWin            atomic.Pointer[mygo.Window]
+	mainFrameHandle    ui.Element
+	lastChromeRight    float32
+	platformOS         string
+	worktreeCoord      *wt.Coordinator
+	railPanel          railPanelState
+	sessionCards       *sessioncards.Coordinator
 }
 
 // newApp 构造停在新对话上的主应用，并一次性建齐并发安全 Runtime、各业务控制器与插件宿主句柄。
@@ -237,7 +216,12 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			ArchivedSelected: map[string]bool{},
 		},
 		PluginSurfaces: pluginsurface.NewState(nil),
-	}, sessionCards: &sessioncards.Tracker{}}
+	}}
+	a.sessionCards = sessioncards.NewCoordinator(
+		&a.App,
+		func() bool { return a.Prefs.PluginEnabled(setsessioncards.PluginID, true) },
+		func(sid string) bool { return deskwin.IsSessionVisible(&a.App, sid) },
+	)
 	a.PluginSurfaces.SetTextResolver(resolvePluginSurfaceText)
 	a.PushHistory("")
 	rt.Ext.ShutdownPlugins = a.shutdownPluginsAndDevices
@@ -262,8 +246,8 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	if store != nil {
 		reg := agent.NewRegistry()
 		tools.RegisterBuiltins(reg)
-		if a.webTools != nil {
-			for _, tl := range a.webTools.AllTools() {
+		if tools := a.nativeWeb.Tools(); tools != nil {
+			for _, tl := range tools.AllTools() {
 				reg.RegisterTool(tl)
 			}
 		}
@@ -271,8 +255,8 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		reg.RegisterHook(agent.NewNativeUIHook(rt.Data.NativeUIDiags, func() bool {
 			return rt.Config().NativeUIEnabled()
 		}))
-		reg.RegisterHook(a.newNativeWebPromptHook())
-		a.registerNativeCollabModules(reg)
+		reg.RegisterHook(a.nativeWeb.NewPromptHook())
+		a.nativeCollab.RegisterModules(reg)
 		rt.Agent = agent.NewKernel(store, reg)
 		a.configureAgentSessionToolFilter(store)
 		rt.Agent.SetAlwaysAllowStore(rt.Data.AlwaysAllow)
@@ -298,8 +282,8 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			})
 		}
 		turnhost.InitExtensionsRuntime(&a.App, &a.turnHost, reg)
-		if router := rt.Agent.ResourceRouter(); router != nil && a.collabSubagents != nil {
-			_ = router.Register(a.collabSubagents.ResourceHandler())
+		if router := rt.Agent.ResourceRouter(); router != nil && a.nativeCollab.SubagentsModule() != nil {
+			_ = router.Register(a.nativeCollab.SubagentsModule().ResourceHandler())
 		}
 		turnhost.PruneStartupOrphansAsync(rt)
 	}
@@ -312,26 +296,15 @@ func (a *app) configureAgentSessionToolFilter(store *session.Store) {
 		func() bool { return rt.Config().NativeUIEnabled() },
 		a.IsTopLevelSession,
 	)
-	sessionsFilter := a.collabSessions.ToolFilter()
-	spawnFilter := a.collabSpawn.ToolFilter()
-	sideChatFilter := collabsidechat.ToolFilter(store)
+	collabFilter := a.nativeCollab.ToolFilter(store)
 	rt.Agent.SetSessionToolFilter(func(sessionID string, tool agent.Tool) bool {
 		if !baseToolFilter(sessionID, tool) {
 			return false
 		}
-		if a.webTools != nil && tool != nil && !a.webTools.IsToolEnabled(tool.Definition().Name) {
+		if wt := a.nativeWeb.Tools(); wt != nil && tool != nil && !wt.IsToolEnabled(tool.Definition().Name) {
 			return false
 		}
-		if !sessionsFilter(sessionID, tool) || !spawnFilter(sessionID, tool) || !sideChatFilter(sessionID, tool) {
-			return false
-		}
-		if tool != nil && collabsidechat.IsTool(tool.Definition().Name) && !a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) {
-			return false
-		}
-		if tool != nil && isNativeSubagentKernelTool(tool.Definition().Name) && !a.isNativeCollabModuleEnabled(subagent.ModuleID) {
-			return false
-		}
-		return true
+		return collabFilter(sessionID, tool)
 	})
 }
 
@@ -383,9 +356,7 @@ func (a *app) close() {
 	if a == nil || a.RT == nil {
 		return
 	}
-	if a.foxIntro != nil {
-		a.foxIntro.Abort("app_quit")
-	}
+	introhost.Abort(a.foxIntro, "app_quit")
 	a.RT.Close(2*time.Second, func() {
 		for _, view := range a.Views {
 			if view != nil && view.Cancel != nil {
@@ -417,16 +388,11 @@ func (a *app) closeDeviceServices() {
 	if a.screenHost != nil {
 		a.screenHost.CloseAll()
 	}
-	if a.mentionAgg != nil {
-		a.mentionAgg.Close()
-	}
-	if a.collabSubagents != nil {
-		a.collabSubagents.Close()
-	}
+	a.nativeCollab.Close()
 	if a.collab != nil {
 		a.collab.Close()
 	}
-	a.closeWebRuntime()
+	a.nativeWeb.Close()
 	if a.actions != nil {
 		a.actions.Close()
 	}
@@ -440,33 +406,9 @@ func (a *app) bootstrapBuiltinPlugins(pluginRT *pluginruntime.Runtime, dataDir s
 	if err := a.initPluginUIManager(pluginRT, dataDir); err != nil {
 		return err
 	}
-	a.ensureWebService()
+	a.nativeWeb.EnsureService()
 	a.initScreenHost(pluginRT, dataDir)
 	return nil
-}
-
-func (a *app) newNativeWebPromptHook() agent.Hook {
-	return turnctl.NewNativeWebPromptHook(
-		func() (string, string) {
-			if a == nil || a.webTools == nil {
-				return "", ""
-			}
-			var browserSkill, previewGuide string
-			if a.webTools.BrowserEnabled() {
-				browserSkill = webtools.BrowserSkillMarkdown()
-			}
-			if a.webTools.PreviewEnabled() {
-				previewGuide = webtools.PreviewGuideText()
-			}
-			return browserSkill, previewGuide
-		},
-		func(sessionID string) string {
-			if a == nil || a.webTools == nil || !a.webTools.PreviewEnabled() {
-				return ""
-			}
-			return a.webTools.DrainPreviewContextForTurn(sessionID, a.activeTurnID(sessionID))
-		},
-	)
 }
 
 func (a *app) runAsyncUI(bg func() func()) bool {

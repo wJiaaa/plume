@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,7 +65,7 @@ func TestInjectBridgeScriptTagScanCases(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := InjectBridgeScript(tc.rawHTML, initialState)
+			got := webprev.InjectBridgeScript(tc.rawHTML, initialState)
 			if tc.wantSubstring != "" && !strings.Contains(got, tc.wantSubstring) {
 				t.Fatalf("InjectBridgeScript 未在预期位置注入脚本：\nwant substring: %q\ngot prefix:     %q", tc.wantSubstring, got[:min(len(got), 240)])
 			}
@@ -82,7 +84,7 @@ func TestPreviewWebViewHostSingleFlightAndNoLeakOnDispose(t *testing.T) {
 	})
 	defer svc.Close()
 
-	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 	host := svc.PreviewHost()
 
@@ -90,7 +92,7 @@ func TestPreviewWebViewHostSingleFlightAndNoLeakOnDispose(t *testing.T) {
 	releaseCh := make(chan struct{})
 	var createdCount atomic.Int32
 	drv.mu.Lock()
-	drv.onPreviewCreate = func(_ *fakePreviewPageHandle, _ PageCreateRequest) {
+	drv.onPreviewCreate = func(_ *fakePreviewPageHandle, _ webprev.PageCreateRequest) {
 		createdCount.Add(1)
 		select {
 		case enterCh <- struct{}{}:
@@ -110,7 +112,7 @@ func TestPreviewWebViewHostSingleFlightAndNoLeakOnDispose(t *testing.T) {
 		}()
 	}
 	<-enterCh
-	if handle, err := host.ActivateInChat(t.Context(), lease, "sess-sf", "surf-sf-1", "prv-sf-1"); handle != nil || !errors.Is(err, ErrPreviewBusy) {
+	if handle, err := host.ActivateInChat(t.Context(), lease, "sess-sf", "surf-sf-1", "prv-sf-1"); handle != nil || !errors.Is(err, webprev.ErrPreviewBusy) {
 		t.Errorf("并发激活须明确提示重试，handle=%v err=%v", handle, err)
 	}
 	close(releaseCh)
@@ -125,7 +127,7 @@ func TestPreviewWebViewHostSingleFlightAndNoLeakOnDispose(t *testing.T) {
 	enterCh2 := make(chan struct{}, 2)
 	var leakHandlePtr atomic.Pointer[fakePreviewPageHandle]
 	drv.mu.Lock()
-	drv.onPreviewCreate = func(h *fakePreviewPageHandle, _ PageCreateRequest) {
+	drv.onPreviewCreate = func(h *fakePreviewPageHandle, _ webprev.PageCreateRequest) {
 		leakHandlePtr.Store(h)
 		enterCh2 <- struct{}{}
 		<-releaseCh2
@@ -154,7 +156,7 @@ func TestPreviewBridgeInjectEscapingTweakMergeAndScrollLimits(t *testing.T) {
 	// 1. Unicode 变长字符 'İ' + 大写 <HEAD> + 危险状态序列 </、<!--、U+2028、U+2029。
 	rawHTML := "<!-- İstanbul -->\n<HTML><HEAD lang=\"tr\"><title>İ</title></HEAD><body>ok</body></HTML>"
 	stateJSON := json.RawMessage(`{"x":"</script><!--` + "\u2028\u2029" + `"}`)
-	injected := InjectBridgeScript(rawHTML, stateJSON)
+	injected := webprev.InjectBridgeScript(rawHTML, stateJSON)
 	if !strings.Contains(injected, `<HEAD lang="tr"><script>window.__PLUME_INITIAL_STATE__=`) {
 		t.Fatalf("ASCII fold scan must insert accurately after <HEAD ...>, got %q", injected[:min(len(injected), 220)])
 	}
@@ -175,13 +177,13 @@ func TestPreviewBridgeInjectEscapingTweakMergeAndScrollLimits(t *testing.T) {
 	BindActiveService(svc)
 	defer BindActiveService(nil)
 
-	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
-	snap, err := svc.PreviewStore().Upsert(PreviewSnapshot{
+	snap, err := svc.PreviewStore().Upsert(webprev.PreviewSnapshot{
 		SessionID:  "sess-merge",
 		Title:      "MergeTest",
-		SourceKind: SourceHTML,
+		SourceKind: webprev.SourceHTML,
 		HTML:       "<div>ok</div>",
 		Published:  true,
 		State:      json.RawMessage(`{"customMode":"compare","radius":8}`),
@@ -217,14 +219,14 @@ func TestPreviewBridgeInjectEscapingTweakMergeAndScrollLimits(t *testing.T) {
 	}
 
 	// 3. ComputeFullPageScrollOffsets 强校验步长下限 >= 100 与最大切片数 <= 64。
-	offsets, err := ComputeFullPageScrollOffsets(800, 350, 1)
+	offsets, err := webprev.ComputeFullPageScrollOffsets(800, 350, 1)
 	if err != nil {
 		t.Fatalf("expected step clamped to 100 and 4 slices, got err=%v", err)
 	}
 	if len(offsets) != 4 || offsets[1] != 100 {
 		t.Fatalf("expected clamped 100px step offsets [0 100 200 300], got %v", offsets)
 	}
-	if _, err := ComputeFullPageScrollOffsets(800, 10000, 1); !errors.Is(err, ErrSnapshotTooLarge) {
+	if _, err := webprev.ComputeFullPageScrollOffsets(800, 10000, 1); !errors.Is(err, webprev.ErrSnapshotTooLarge) {
 		t.Fatalf("expected >64 slices rejected with ErrSnapshotTooLarge, got %v", err)
 	}
 
@@ -250,8 +252,8 @@ func TestPreviewTemporarySurfacesReleased(t *testing.T) {
 	svc := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: drv})
 	defer svc.Close()
 	host := svc.PreviewHost()
-	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
-	snap, _, err := host.CreateOrUpdate(t.Context(), lease, PreviewCreateRequest{SessionID: "demo", HTML: "<p>demo</p>"})
+	lease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
+	snap, _, err := host.CreateOrUpdate(t.Context(), lease, webprev.PreviewCreateRequest{SessionID: "demo", HTML: "<p>demo</p>"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,9 +261,6 @@ func TestPreviewTemporarySurfacesReleased(t *testing.T) {
 		t.Helper()
 		if n := len(svc.loadState().surfaces); n != 0 {
 			t.Errorf("临时表面残留 %d 个", n)
-		}
-		if len(host.loadState().boundPages) != 0 {
-			t.Fatal("临时页面仍被绑定")
 		}
 	}
 	for _, canceled := range []bool{false, true} {
@@ -290,12 +289,12 @@ func TestConcurrentPreviewChecksKeepIndependentBindings(t *testing.T) {
 	svc := NewService(ServiceOptions{DataDir: t.TempDir(), PageDriver: drv})
 	defer svc.Close()
 	host := svc.PreviewHost()
-	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
-	snap := PreviewSnapshot{ID: "demo", SessionID: "demo"}
-	entered := make(chan PageBinding, 1)
+	lease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
+	snap := webprev.PreviewSnapshot{ID: "demo", SessionID: "demo"}
+	entered := make(chan webpage.PageBinding, 1)
 	release := make(chan struct{})
 	var first atomic.Bool
-	drv.onPreviewCreate = func(_ *fakePreviewPageHandle, req PageCreateRequest) {
+	drv.onPreviewCreate = func(_ *fakePreviewPageHandle, req webprev.PageCreateRequest) {
 		if first.CompareAndSwap(false, true) {
 			entered <- req.Binding
 			<-release

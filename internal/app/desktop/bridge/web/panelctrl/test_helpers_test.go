@@ -11,13 +11,15 @@ import (
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/tokens/theme"
 )
 
 type fakeBrowserPage struct {
-	binding        deskweb.PageBinding
+	binding        webpage.PageBinding
 	urlVal         atomic.Value
 	titleVal       atomic.Value
 	loading        atomic.Bool
@@ -49,7 +51,7 @@ func newFakeBrowserPage(req deskweb.BrowserPageCreateRequest, fav *ui.Bitmap, po
 	return p
 }
 
-func (p *fakeBrowserPage) Load(_ context.Context, target deskweb.ResolvedTarget) error {
+func (p *fakeBrowserPage) Load(_ context.Context, target webpage.ResolvedTarget) error {
 	p.urlVal.Store(target.URL)
 	if target.DisplayLabel != "" {
 		p.titleVal.Store(target.DisplayLabel)
@@ -115,13 +117,13 @@ func (p *fakeBrowserPage) PopInspectCapture(ctx context.Context) (*deskweb.Inspe
 type fakePreviewPage struct {
 	destroyed atomic.Bool
 	testWV    *ui.TestWebView
-	gate      deskweb.CaptureGate
+	gate      webpage.CaptureGate
 }
 
 func (p *fakePreviewPage) WebView() *mygo.WebView                  { return nil }
 func (p *fakePreviewPage) NativeWebView() ui.NativeWebView         { return p.testWV }
 func (p *fakePreviewPage) Page() *mygo.Page                        { return nil }
-func (p *fakePreviewPage) SessionKind() deskweb.WebViewSessionKind { return deskweb.SessionEphemeral }
+func (p *fakePreviewPage) SessionKind() webpage.WebViewSessionKind { return webpage.SessionEphemeral }
 func (p *fakePreviewPage) Untrusted() bool                         { return true }
 func (p *fakePreviewPage) DevToolsMode() mygo.DevTools             { return mygo.DevTools(0) }
 func (p *fakePreviewPage) PreloadAllFrames() bool                  { return true }
@@ -130,7 +132,7 @@ func (p *fakePreviewPage) EvalContext(context.Context, string) (any, error) {
 	return "", nil
 }
 func (p *fakePreviewPage) CapturePage() ([]byte, error)      { return []byte("png"), nil }
-func (p *fakePreviewPage) CaptureGate() *deskweb.CaptureGate { return &p.gate }
+func (p *fakePreviewPage) CaptureGate() *webpage.CaptureGate { return &p.gate }
 func (p *fakePreviewPage) IsDestroyed() bool                 { return p.destroyed.Load() }
 func (p *fakePreviewPage) Destroy()                          { p.destroyed.Store(true) }
 
@@ -141,7 +143,7 @@ type fakeWebDriver struct {
 	previewPages sync.Map // snapID(string) -> *fakePreviewPage
 }
 
-func (d *fakeWebDriver) NewPreviewPage(_ context.Context, req deskweb.PageCreateRequest) (deskweb.PageHandle, error) {
+func (d *fakeWebDriver) NewPreviewPage(_ context.Context, req webprev.PageCreateRequest) (webprev.PageHandle, error) {
 	p := &fakePreviewPage{testWV: &ui.TestWebView{}}
 	if !req.IsCheck {
 		d.previewPages.Store(req.Binding.ResourceID, p)

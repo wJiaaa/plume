@@ -9,7 +9,7 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	setdialog "plume/internal/app/settings/dialog"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/state"
 	"plume/internal/core/appearance"
 	"plume/internal/ui/tokens/theme"

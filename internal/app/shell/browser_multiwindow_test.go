@@ -78,8 +78,8 @@ func TestBrowserMultiWindowSideBySidePopoutTearOutAndAgentVisibility(t *testing.
 	if !ok || !ref2.Valid() || ref2.ID == ref1.ID {
 		t.Fatalf("新建第 2 个浏览器面板实例应分配独立 ID：ref1=%+v ref2=%+v", ref1, ref2)
 	}
-	surf1 := h.app.webPanelCtrl.BrowserSurfaceID(ref1.ID)
-	surf2 := h.app.webPanelCtrl.BrowserSurfaceID(ref2.ID)
+	surf1 := h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(ref1.ID)
+	surf2 := h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(ref2.ID)
 	if surf1 == surf2 {
 		t.Fatalf("两个浏览器窗口必须拥有独立 surfaceID：%q", surf1)
 	}
@@ -98,7 +98,7 @@ func TestBrowserMultiWindowSideBySidePopoutTearOutAndAgentVisibility(t *testing.
 	//    各自严格走各自副窗 WebView 工厂，标签与 PanelTabMeta 互不污染。
 	openOmnibox := func(surf, target string) {
 		t.Helper()
-		if _, err := h.app.webPanelCtrl.OpenURL(context.Background(), sid, surf, target, "", true); err != nil {
+		if _, err := h.app.nativeWeb.PanelCtrl().OpenURL(context.Background(), sid, surf, target, "", true); err != nil {
 			t.Fatalf("omnibox(%s, %s) 失败: %v", surf, target, err)
 		}
 	}
@@ -117,8 +117,8 @@ func TestBrowserMultiWindowSideBySidePopoutTearOutAndAgentVisibility(t *testing.
 	}
 
 	m := locales.In("zh-Hans")
-	meta1 := h.app.webPanelCtrl.BrowserPanelTabMeta(ref1.ID, m)
-	meta2 := h.app.webPanelCtrl.BrowserPanelTabMeta(ref2.ID, m)
+	meta1 := h.app.nativeWeb.PanelCtrl().BrowserPanelTabMeta(ref1.ID, m)
+	meta2 := h.app.nativeWeb.PanelCtrl().BrowserPanelTabMeta(ref2.ID, m)
 	if len(meta1.InlineTabs) != 2 || len(meta2.InlineTabs) != 1 {
 		t.Fatalf("PanelTabMeta 必须按窗隔离内联标签：w1=%d w2=%d",
 			len(meta1.InlineTabs), len(meta2.InlineTabs))
@@ -203,7 +203,7 @@ func TestBrowserMultiWindowSideBySidePopoutTearOutAndAgentVisibility(t *testing.
 	}
 
 	// 5. 直接「新建浏览器窗口」（OpenNewBrowserPopoutWindow）：弹出第 4 个空起始页副窗。
-	h.app.webPanelCtrl.OpenNewBrowserPopoutWindow(sid)
+	h.app.nativeWeb.PanelCtrl().OpenNewBrowserPopoutWindow(sid)
 	h.settle()
 	if len(popWins) != 4 {
 		t.Fatalf("OpenNewBrowserPopoutWindow 应弹出第 4 个独立浏览器副窗，实际=%d", len(popWins))
@@ -248,8 +248,8 @@ func TestBrowserSecondDockedTabOmniboxStaysActiveAndDoesNotJumpBackToFirst(t *te
 		t.Fatal("打开第 1 个浏览器标签失败")
 	}
 	h.settle()
-	surf1 := h.app.webPanelCtrl.BrowserSurfaceID(ref1.ID)
-	if _, err := h.app.webPanelCtrl.OpenURL(context.Background(), sid, surf1, firstURL, "", false); err != nil {
+	surf1 := h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(ref1.ID)
+	if _, err := h.app.nativeWeb.PanelCtrl().OpenURL(context.Background(), sid, surf1, firstURL, "", false); err != nil {
 		t.Fatalf("第 1 个浏览器标签导航失败: %v", err)
 	}
 	h.settle()
@@ -263,8 +263,8 @@ func TestBrowserSecondDockedTabOmniboxStaysActiveAndDoesNotJumpBackToFirst(t *te
 	if act, ok := h.app.panelCtrl.ActiveTab(); !ok || act.ID != ref2.ID {
 		t.Fatalf("前置条件异常：当前激活应为第 2 个浏览器标签 %d，实际=%+v", ref2.ID, act)
 	}
-	surf2 := h.app.webPanelCtrl.BrowserSurfaceID(ref2.ID)
-	if _, err := h.app.webPanelCtrl.OpenURL(context.Background(), sid, surf2, secondURL, "", false); err != nil {
+	surf2 := h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(ref2.ID)
+	if _, err := h.app.nativeWeb.PanelCtrl().OpenURL(context.Background(), sid, surf2, secondURL, "", false); err != nil {
 		t.Fatalf("第 2 个浏览器标签导航失败: %v", err)
 	}
 	h.drainUpdates()
@@ -281,7 +281,7 @@ func TestBrowserSecondDockedTabOmniboxStaysActiveAndDoesNotJumpBackToFirst(t *te
 	}
 
 	// 3. 无显式 surfaceID 的 OpenBrowserPanel(sid) 亦应保留当前激活的第 2 个浏览器标签，而非跳回第 1 个。
-	h.app.webPanelCtrl.OpenBrowserPanel(sid)
+	h.app.nativeWeb.PanelCtrl().OpenBrowserPanel(sid)
 	h.settle()
 	if act, ok := h.app.panelCtrl.ActiveTab(); !ok || act.ID != ref2.ID {
 		t.Fatalf("无 surfaceID 的 OpenBrowserPanel 应保留当前活跃第 2 个标签 %d，实际=%+v", ref2.ID, act)
@@ -312,8 +312,8 @@ func TestBrowserMultiWindowEmptyTitleStartPaneLiveLinksAndFocusRouting(t *testin
 		t.Fatal("打开第 1 个浏览器面板失败")
 	}
 	h.settle()
-	surf1 := h.app.webPanelCtrl.BrowserSurfaceID(ref1.ID)
-	if _, err := h.app.webPanelCtrl.OpenURL(context.Background(), sid, surf1, mdnURL, "", false); err != nil {
+	surf1 := h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(ref1.ID)
+	if _, err := h.app.nativeWeb.PanelCtrl().OpenURL(context.Background(), sid, surf1, mdnURL, "", false); err != nil {
 		t.Fatalf("面板 1 打开 MDN 失败: %v", err)
 	}
 
@@ -322,8 +322,8 @@ func TestBrowserMultiWindowEmptyTitleStartPaneLiveLinksAndFocusRouting(t *testin
 		t.Fatal("打开第 2 个浏览器面板失败")
 	}
 	h.settle()
-	surf2 := h.app.webPanelCtrl.BrowserSurfaceID(ref2.ID)
-	if _, err := h.app.webPanelCtrl.OpenURL(context.Background(), sid, surf2, elasticURL, "", false); err != nil {
+	surf2 := h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(ref2.ID)
+	if _, err := h.app.nativeWeb.PanelCtrl().OpenURL(context.Background(), sid, surf2, elasticURL, "", false); err != nil {
 		t.Fatalf("面板 2 打开 Elastic 失败: %v", err)
 	}
 	h.drainUpdates()
@@ -374,7 +374,7 @@ func TestBrowserMultiWindowEmptyTitleStartPaneLiveLinksAndFocusRouting(t *testin
 	}
 
 	// OpenBrowserPanel 同样应聚焦现有窗口而非新建空白起始页。
-	h.app.webPanelCtrl.OpenBrowserPanel(sid)
+	h.app.nativeWeb.PanelCtrl().OpenBrowserPanel(sid)
 	h.settle()
 	if ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser); len(ids) != 2 {
 		t.Fatalf("OpenBrowserPanel 应聚焦已有窗口而非新建空白面板，实际=%v", ids)

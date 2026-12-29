@@ -4,6 +4,7 @@ package web
 import (
 	"context"
 	"errors"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,7 @@ func TestMigrateSessionDuringPageCreation(t *testing.T) {
 		<-release
 		return newFakeBrowserPageHandle(req.Binding, req.Target.URL, ""), nil
 	}
-	target := ResolvedTarget{Kind: TargetHTTP, URL: "https://example.com"}
+	target := webpage.ResolvedTarget{Kind: webpage.TargetHTTP, URL: "https://example.com"}
 	results := map[string]chan error{}
 	for _, sid := range []string{"draft", "dest", "other"} {
 		done := make(chan error, 1)
@@ -65,7 +66,7 @@ func TestMigrateSessionDuringPageCreation(t *testing.T) {
 
 func TestBrowserLockPushDrainsFinalUnlock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := newBrowserPage(nil, nil, PageBinding{}, nil, "", "", PolicyOptions{}, false)
+		p := newBrowserPage(nil, nil, webpage.PageBinding{}, nil, "", "", webpage.PolicyOptions{}, false)
 		defer p.Close()
 		var last atomic.Pointer[string]
 		p.evalFn = func(_ context.Context, code string) (any, error) {
@@ -109,7 +110,7 @@ func TestGoogleSearchNavigationDomainBoundary(t *testing.T) {
 func TestSearchVerificationDelegatesToAuthoritativeCallback(t *testing.T) {
 	var (
 		gotSID    string
-		gotTarget ResolvedTarget
+		gotTarget webpage.ResolvedTarget
 		calls     int
 		onUI      bool
 	)
@@ -121,7 +122,7 @@ func TestSearchVerificationDelegatesToAuthoritativeCallback(t *testing.T) {
 			fn()
 			onUI = false
 		},
-		OnOpenVerificationTab: func(sid string, target ResolvedTarget) {
+		OnOpenVerificationTab: func(sid string, target webpage.ResolvedTarget) {
 			if !onUI {
 				t.Error("OnOpenVerificationTab 必须在 PostUI 主线程上下文调用")
 			}
@@ -137,7 +138,7 @@ func TestSearchVerificationDelegatesToAuthoritativeCallback(t *testing.T) {
 		t.Fatalf("非 http/https 地址不得触发验证页回调，calls=%d", calls)
 	}
 	svc.SearchRunner().handoffVerificationToPanel("https://www.google.com/sorry/")
-	if calls != 1 || gotSID != "demo" || gotTarget.Kind != TargetHTTP || gotTarget.URL != "https://www.google.com/sorry/" {
+	if calls != 1 || gotSID != "demo" || gotTarget.Kind != webpage.TargetHTTP || gotTarget.URL != "https://www.google.com/sorry/" {
 		t.Fatalf("权威验证页回调参数不符：calls=%d sid=%q target=%+v", calls, gotSID, gotTarget)
 	}
 	svc.SearchRunner().SetEnabled(false)

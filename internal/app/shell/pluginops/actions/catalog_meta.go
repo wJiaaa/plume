@@ -14,9 +14,9 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/extproviders"
@@ -489,7 +489,7 @@ func (h *Host) CollectStartPanePlugins(sessionID, _ string, m locales.Messages) 
 	sid := strings.TrimSpace(sessionID)
 	if h.IsPluginEnabled("plume.subagents") && rt.Collab != nil && rt.Collab.Tasks() != nil && sid != "" {
 		for _, t := range rt.Collab.Tasks().ListForParent(sid) {
-			if !isSubagentStartPaneRecord(t) {
+			if !collabdata.IsSubagentTaskRecord(t) {
 				continue
 			}
 			title := cmp.Or(strings.TrimSpace(t.Description), "@"+strings.TrimSpace(t.Agent))
@@ -541,8 +541,4 @@ func (h *Host) CollectStartPanePlugins(sessionID, _ string, m locales.Messages) 
 		}
 	}
 	return snap
-}
-
-func isSubagentStartPaneRecord(rec delivery.TaskRecord) bool {
-	return rec.Origin == "" || rec.Origin == delivery.TaskOriginLocal || rec.Origin == delivery.TaskOriginProviderNative
 }

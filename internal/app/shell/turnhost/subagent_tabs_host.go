@@ -16,6 +16,7 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
@@ -53,10 +54,6 @@ type WorkspacePanelStateSnapshot struct {
 	PopoutTabs []WorkspacePanelTabSnapshot
 }
 
-func isSubagentTaskRecord(rec delivery.TaskRecord) bool {
-	return rec.Origin == "" || rec.Origin == delivery.TaskOriginLocal || rec.Origin == delivery.TaskOriginProviderNative
-}
-
 func listSubagentTasksForSession(a *state.App, parentID string) []delivery.TaskRecord {
 	if a == nil || a.RT == nil || a.RT.Collab == nil || a.RT.Collab.Tasks() == nil {
 		return nil
@@ -71,7 +68,7 @@ func listSubagentTasksForSession(a *state.App, parentID string) []delivery.TaskR
 	}
 	out := make([]delivery.TaskRecord, 0, len(all))
 	for _, rec := range all {
-		if isSubagentTaskRecord(rec) {
+		if collabdata.IsSubagentTaskRecord(rec) {
 			out = append(out, rec)
 		}
 	}
@@ -504,7 +501,7 @@ func AttachSubagentAutoRevealListener(
 		active := 0
 		var newestActive delivery.TaskRecord
 		for _, rec := range ledger.ListForParent(pid) {
-			if isSubagentTaskRecord(rec) && rec.State.IsActive() {
+			if collabdata.IsSubagentTaskRecord(rec) && rec.State.IsActive() {
 				active++
 				if newestActive.ID == "" ||
 					rec.CreatedAt > newestActive.CreatedAt ||

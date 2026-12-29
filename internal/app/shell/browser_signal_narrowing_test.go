@@ -16,6 +16,8 @@ import (
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
@@ -85,7 +87,7 @@ type previewCaptureDriver struct {
 	captureErr    error
 }
 
-func (d *previewCaptureDriver) NewPreviewPage(_ context.Context, req deskweb.PageCreateRequest) (deskweb.PageHandle, error) {
+func (d *previewCaptureDriver) NewPreviewPage(_ context.Context, req webprev.PageCreateRequest) (webprev.PageHandle, error) {
 	if !d.failOffscreen {
 		return nil, nil
 	}
@@ -108,7 +110,7 @@ func (d *previewCaptureDriver) NewPreviewPage(_ context.Context, req deskweb.Pag
 }
 
 func (d *previewCaptureDriver) NewBrowserPage(_ context.Context, _ deskweb.BrowserPageCreateRequest) (deskweb.BrowserPageHandle, error) {
-	return nil, deskweb.ErrDriverUnavailable
+	return nil, webpage.ErrDriverUnavailable
 }
 func (d *previewCaptureDriver) BrowserSession() *mygo.Session            { return nil }
 func (d *previewCaptureDriver) SetCookie(chromesync.SyncCookie) error    { return nil }
@@ -124,13 +126,13 @@ func TestPreviewCopyFullPageWritesClipboardAndRejectsMissingWriter(t *testing.T)
 	t.Cleanup(func() { h.app.RT.BindDispatch(func(fn func()) { h.updates <- fn }) })
 
 	drv := &previewCaptureDriver{}
-	svc := h.app.ensureWebServiceWithDriver(drv)
-	t.Cleanup(h.app.closeWebRuntime)
+	svc := h.app.nativeWeb.EnsureServiceWithDriver(drv)
+	t.Cleanup(h.app.nativeWeb.Close)
 
-	snap, err := svc.PreviewStore().Upsert(deskweb.PreviewSnapshot{
+	snap, err := svc.PreviewStore().Upsert(webprev.PreviewSnapshot{
 		SessionID:  "sess-copy",
 		Title:      "Copy Card",
-		SourceKind: deskweb.SourceHTML,
+		SourceKind: webprev.SourceHTML,
 		HTML:       "<div>copy</div>",
 		Published:  true,
 	})
@@ -142,7 +144,7 @@ func TestPreviewCopyFullPageWritesClipboardAndRejectsMissingWriter(t *testing.T)
 
 	// 1. WriteClipboardImage 为 nil 时：严禁假报复制成功，必须返回明确错误。
 	h.app.Host.WriteClipboardImage = nil
-	if _, err := h.app.webPanelCtrl.PreviewCaptureFullPage(context.Background(), snap.ID, true); err == nil {
+	if _, err := h.app.nativeWeb.PanelCtrl().PreviewCaptureFullPage(context.Background(), snap.ID, true); err == nil {
 		t.Fatal("缺少剪贴板写入器时 PreviewCaptureFullPage(copyClipboard=true) 严禁返回成功")
 	}
 
@@ -152,7 +154,7 @@ func TestPreviewCopyFullPageWritesClipboardAndRejectsMissingWriter(t *testing.T)
 		writtenCh <- append([]byte(nil), b...)
 		return nil
 	}
-	rawPNG, err := h.app.webPanelCtrl.PreviewCaptureFullPage(context.Background(), snap.ID, true)
+	rawPNG, err := h.app.nativeWeb.PanelCtrl().PreviewCaptureFullPage(context.Background(), snap.ID, true)
 	if err != nil {
 		t.Fatalf("注入剪贴板写入器后 PreviewCaptureFullPage 失败：%v", err)
 	}
@@ -168,11 +170,11 @@ func TestPreviewCopyFullPageWritesClipboardAndRejectsMissingWriter(t *testing.T)
 	// 3. 静帧态临时离屏 WebView 抓图失败时，若已有缓存静帧 PNG 应安全回退而不报错。
 	drv.failOffscreen = true
 	drv.captureErr = errors.New("offscreen snapshot unavailable")
-	gotFallback, fbErr := svc.PreviewHost().CaptureFullPagePNG(context.Background(), h.app.webPanelCtrl.PreviewLease(), snap.ID)
+	gotFallback, fbErr := svc.PreviewHost().CaptureFullPagePNG(context.Background(), h.app.nativeWeb.PanelCtrl().PreviewLease(), snap.ID)
 	if fbErr != nil || !bytes.Equal(gotFallback, posterPNG) {
 		t.Fatalf("临时离屏抓图失败时应回退缓存静帧 PNG：err=%v len=%d", fbErr, len(gotFallback))
 	}
-	if _, err := h.app.webPanelCtrl.PreviewCaptureFullPage(context.Background(), snap.ID, true); err != nil {
+	if _, err := h.app.nativeWeb.PanelCtrl().PreviewCaptureFullPage(context.Background(), snap.ID, true); err != nil {
 		t.Fatalf("临时离屏抓图失败时 PreviewCaptureFullPage 应回退缓存静帧并写入剪贴板：err=%v", err)
 	}
 	if clipFallback := <-writtenCh; !bytes.Equal(clipFallback, posterPNG) {
@@ -208,8 +210,8 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	drv := newE2EFakeWebDriver(t)
 	drv.setPage("https://example.com/one", "Page One", "ONE")
 	drv.setPage("https://example.com/two", "Page Two", "TWO")
-	svc := h.app.ensureWebServiceWithDriver(drv)
-	t.Cleanup(h.app.closeWebRuntime)
+	svc := h.app.nativeWeb.EnsureServiceWithDriver(drv)
+	t.Cleanup(h.app.nativeWeb.Close)
 	h.settle()
 
 	sess, err := h.store.Create(context.Background())
@@ -221,21 +223,21 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 	drainTestUpdates(h)
 	ps := h.app.PluginsSignals()
-	h.app.webPanelCtrl.OpenBrowserPanel(sid)
+	h.app.nativeWeb.PanelCtrl().OpenBrowserPanel(sid)
 	h.settle()
 	activeTab, ok := h.activePanelTab()
 	if !ok {
 		t.Fatal("打开浏览器面板后应存在激活标签")
 	}
 
-	lease := h.app.webPanelCtrl.BrowserLease()
-	surfID := h.app.webPanelCtrl.BrowserSurfaceID(activeTab.ID)
+	lease := h.app.nativeWeb.PanelCtrl().BrowserLease()
+	surfID := h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(activeTab.ID)
 
-	t1Target, err := deskweb.ResolveTarget("https://example.com/one", deskweb.PolicyOptions{})
+	t1Target, err := webpage.ResolveTarget("https://example.com/one", webpage.PolicyOptions{})
 	if err != nil {
 		t.Fatalf("ResolveTarget tab1: %v", err)
 	}
-	t2Target, err := deskweb.ResolveTarget("https://example.com/two", deskweb.PolicyOptions{})
+	t2Target, err := webpage.ResolveTarget("https://example.com/two", webpage.PolicyOptions{})
 	if err != nil {
 		t.Fatalf("ResolveTarget tab2: %v", err)
 	}
@@ -256,7 +258,7 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	baseMeta := metaSig.Peek()
 	baseFrame := frameSig.Peek()
 	basePlugins := pluginReactiveSnapshot(ps)
-	h.app.webPanelCtrl.NotifyBrowserPageMeta(sid, tab2.ID)
+	h.app.nativeWeb.PanelCtrl().NotifyBrowserPageMeta(sid, tab2.ID)
 	drainTestUpdates(h)
 	if metaSig.Peek() != baseMeta+1 || frameSig.Peek() != baseFrame {
 		t.Fatalf("活跃浏览器标签元数据更新应仅推进 1 次 TabMetaRev 且不动 FrameRev：meta %d->%d frame %d->%d",
@@ -269,7 +271,7 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	// 1b. 相同标题再次触发 NotifyBrowserPageMeta 严格去重、零通知。
 	dupMeta := metaSig.Peek()
 	dupPlugins := pluginReactiveSnapshot(ps)
-	h.app.webPanelCtrl.NotifyBrowserPageMeta(sid, tab2.ID)
+	h.app.nativeWeb.PanelCtrl().NotifyBrowserPageMeta(sid, tab2.ID)
 	drainTestUpdates(h)
 	if metaSig.Peek() != dupMeta || frameSig.Peek() != baseFrame || pluginReactiveSnapshot(ps) != dupPlugins {
 		t.Fatalf("重复标题必须零通知：meta %d->%d frame %d->%d plugins %v->%v",
@@ -280,7 +282,7 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	bgMeta := metaSig.Peek()
 	bgFrame := frameSig.Peek()
 	bgPlugins := pluginReactiveSnapshot(ps)
-	h.app.webPanelCtrl.NotifyBrowserPageMeta(sid, tab1.ID)
+	h.app.nativeWeb.PanelCtrl().NotifyBrowserPageMeta(sid, tab1.ID)
 	drainTestUpdates(h)
 	if metaSig.Peek() != bgMeta || frameSig.Peek() != bgFrame || pluginReactiveSnapshot(ps) != bgPlugins {
 		t.Fatalf("后台非活跃标签元数据变化不得通知面板或插件域信号：meta %d->%d frame %d->%d plugins %v->%v",
@@ -313,8 +315,8 @@ func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.
 	}
 
 	drv := newE2EFakeWebDriver(t)
-	svc := h.app.ensureWebServiceWithDriver(drv)
-	t.Cleanup(h.app.closeWebRuntime)
+	svc := h.app.nativeWeb.EnsureServiceWithDriver(drv)
+	t.Cleanup(h.app.nativeWeb.Close)
 	h.settle()
 
 	sess, err := h.store.Create(context.Background())
@@ -325,10 +327,10 @@ func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.
 	h.app.CommitActiveSession(sid)
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 
-	lease := h.app.webPanelCtrl.BrowserLease()
+	lease := h.app.nativeWeb.PanelCtrl().BrowserLease()
 	browserKind := string(state.PanelBrowser)
 
-	target, err := deskweb.ResolveTarget("https://example.com/popout", deskweb.PolicyOptions{})
+	target, err := webpage.ResolveTarget("https://example.com/popout", webpage.PolicyOptions{})
 	if err != nil {
 		t.Fatalf("ResolveTarget: %v", err)
 	}
@@ -336,7 +338,7 @@ func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.
 	if err != nil {
 		t.Fatalf("OpenTab: %v", err)
 	}
-	target2, _ := deskweb.ResolveTarget("https://example.com/popout-2", deskweb.PolicyOptions{})
+	target2, _ := webpage.ResolveTarget("https://example.com/popout-2", webpage.PolicyOptions{})
 	_, _, err = svc.BrowserManager().OpenTabWithLease(context.Background(), lease, sid, browserKind, target2, true, false)
 	if err != nil {
 		t.Fatalf("OpenTab 2: %v", err)
@@ -366,7 +368,7 @@ func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.
 	}
 
 	// 2. 弹出独立浏览器窗后（主面板关闭）：标签变更必须仅通知 TabMetaRev 刷新弹出窗，且不扰动 FrameRev 或广播插件域信号。
-	h.app.webPanelCtrl.OpenBrowserPanel(sid)
+	h.app.nativeWeb.PanelCtrl().OpenBrowserPanel(sid)
 	h.settle()
 	activeTab, ok := h.activePanelTab()
 	if !ok {
@@ -410,8 +412,8 @@ func TestEnsureBrowserPopoutNotifiesPanelDomain(t *testing.T) {
 	drv := newE2EFakeWebDriver(t)
 	const pageURL = "https://example.com/guide"
 	drv.setPage(pageURL, "Stale Popout Title", "GUIDE_BODY")
-	svc := h.app.ensureWebServiceWithDriver(drv)
-	t.Cleanup(h.app.closeWebRuntime)
+	svc := h.app.nativeWeb.EnsureServiceWithDriver(drv)
+	t.Cleanup(h.app.nativeWeb.Close)
 	h.settle()
 
 	sess, err := h.store.Create(context.Background())
@@ -422,15 +424,15 @@ func TestEnsureBrowserPopoutNotifiesPanelDomain(t *testing.T) {
 	h.app.CommitActiveSession(sid)
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 
-	h.app.webPanelCtrl.OpenBrowserPanel(sid)
+	h.app.nativeWeb.PanelCtrl().OpenBrowserPanel(sid)
 	h.settle()
 	activeTab, ok := h.activePanelTab()
 	if !ok {
 		t.Fatal("打开浏览器面板后应存在激活标签")
 	}
-	lease := h.app.webPanelCtrl.BrowserLease()
-	surfID := h.app.webPanelCtrl.BrowserSurfaceID(activeTab.ID)
-	target, err := deskweb.ResolveTarget(pageURL, deskweb.PolicyOptions{})
+	lease := h.app.nativeWeb.PanelCtrl().BrowserLease()
+	surfID := h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(activeTab.ID)
+	target, err := webpage.ResolveTarget(pageURL, webpage.PolicyOptions{})
 	if err != nil {
 		t.Fatalf("ResolveTarget: %v", err)
 	}
@@ -473,7 +475,7 @@ func TestEnsureBrowserPopoutNotifiesPanelDomain(t *testing.T) {
 	fakePage.mu.Lock()
 	fakePage.title = wantTitle
 	fakePage.mu.Unlock()
-	h.app.webPanelCtrl.OpenBrowserPanel(sid)
+	h.app.nativeWeb.PanelCtrl().OpenBrowserPanel(sid)
 	h.settle()
 	tt.Frame()
 

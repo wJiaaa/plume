@@ -31,9 +31,11 @@ import (
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
 
+	chatrun "plume/internal/app/chat/running"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskonboarding "plume/internal/app/desktop/onboarding"
-	"plume/internal/app/shell/appearancehost"
+	introhost "plume/internal/app/desktop/onboarding/foxintro"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
@@ -133,21 +135,21 @@ type foxIntroHandoffAlignment struct {
 }
 
 type foxIntroChildReport struct {
-	Mode              string                        `json:"mode"`
-	Result            deskonboarding.FoxIntroResult `json:"result"`
-	OverlayInspect    platform.NativeOwnWindowInfo  `json:"overlay_inspect"`
-	MainInspect       platform.NativeOwnWindowInfo  `json:"main_inspect"`
-	MainVisibleAfter  bool                          `json:"main_visible_after"`
-	ComposerFocused   bool                          `json:"composer_focused"`
-	RemainingWindows  int                           `json:"remaining_windows"`
-	CacheReleased     bool                          `json:"cache_released"`
-	HeapBeforeBytes   uint64                        `json:"heap_before_bytes"`
-	HeapAfterGCBytes  uint64                        `json:"heap_after_gc_bytes"`
-	FallbackElapsedMS float64                       `json:"fallback_elapsed_ms"`
-	BorderDeltaPt     float64                       `json:"border_delta_pt"`
-	ReopenDispatched  bool                          `json:"reopen_dispatched"`
-	Alignment         foxIntroHandoffAlignment      `json:"alignment"`
-	Error             string                        `json:"error,omitempty"`
+	Mode              string                       `json:"mode"`
+	Result            introhost.FoxIntroResult     `json:"result"`
+	OverlayInspect    platform.NativeOwnWindowInfo `json:"overlay_inspect"`
+	MainInspect       platform.NativeOwnWindowInfo `json:"main_inspect"`
+	MainVisibleAfter  bool                         `json:"main_visible_after"`
+	ComposerFocused   bool                         `json:"composer_focused"`
+	RemainingWindows  int                          `json:"remaining_windows"`
+	CacheReleased     bool                         `json:"cache_released"`
+	HeapBeforeBytes   uint64                       `json:"heap_before_bytes"`
+	HeapAfterGCBytes  uint64                       `json:"heap_after_gc_bytes"`
+	FallbackElapsedMS float64                      `json:"fallback_elapsed_ms"`
+	BorderDeltaPt     float64                      `json:"border_delta_pt"`
+	ReopenDispatched  bool                         `json:"reopen_dispatched"`
+	Alignment         foxIntroHandoffAlignment     `json:"alignment"`
+	Error             string                       `json:"error,omitempty"`
 }
 
 func TestMain(m *testing.M) {
@@ -217,15 +219,15 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 		overviewFrames    = make([]*image.RGBA, 0, 28)
 		overviewMain      = make([]*image.RGBA, 0, 28)
 		overviewLabels    = make([]string, 0, 28)
-		overviewInfos     = make([]deskonboarding.FoxIntroFrameInfo, 0, 28)
+		overviewInfos     = make([]introhost.FoxIntroFrameInfo, 0, 28)
 		appearOverlay     = make([]*image.RGBA, 0, 48)
-		appearInfos       = make([]deskonboarding.FoxIntroFrameInfo, 0, 48)
+		appearInfos       = make([]introhost.FoxIntroFrameInfo, 0, 48)
 		denseOverlay      = make([]*image.RGBA, 0, 64)
 		denseMain         = make([]*image.RGBA, 0, 64)
-		denseInfos        = make([]deskonboarding.FoxIntroFrameInfo, 0, 64)
+		denseInfos        = make([]introhost.FoxIntroFrameInfo, 0, 64)
 		postOverlay       = make([]*image.RGBA, 0, 10)
 		postMain          = make([]*image.RGBA, 0, 10)
-		postInfos         = make([]deskonboarding.FoxIntroFrameInfo, 0, 10)
+		postInfos         = make([]introhost.FoxIntroFrameInfo, 0, 10)
 		postFadeMains     = make([]*image.RGBA, 0, 4)
 		postFadeLabels    = make([]string, 0, 4)
 		vibRestoreLumas   = make([]float64, 0, 10)
@@ -327,7 +329,7 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 		a.mainWin.Store(win)
 		a.RT.BindDispatch(win.Update)
 
-		ctrl := deskonboarding.NewFoxIntroController()
+		ctrl := introhost.NewFoxIntroController()
 		a.foxIntro = ctrl
 		if mode == "abort-activate" {
 			// 挂载真实桌面桥接，使 Reopen 回调严格走 mygo.App.OnActivate -> showMain -> AbortIntroOverlay("user_activate")。
@@ -335,7 +337,7 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 		}
 
 		pal := appearancehost.ResolvedThemePalette(&a.App, &a.appearanceHost)
-		startOpts := deskonboarding.FoxIntroStartOptions{
+		startOpts := introhost.FoxIntroStartOptions{
 			MainWindow: win,
 			IsDark:     isDark,
 			BlankColor: [3]float32{
@@ -343,8 +345,12 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 				float32(pal.Shell.G) / 255.0,
 				float32(pal.Shell.B) / 255.0,
 			},
-			Quiet:       true,
-			CaptureSeat: a.captureFoxIntroSeat,
+			Quiet: true,
+			CaptureSeat: func() introhost.FoxIntroSeatSnapshot {
+				return introhost.CaptureSeat(&a.App, chatrun.WelcomeColorLogo, func() bool {
+					return appearancehost.ResolvedDarkTarget(&a.App)
+				})
+			},
 			SuppressHomeFox: func(suppress bool) {
 				mw := a.MainWindow()
 				mw.Intro.SetFoxSuppressed(suppress)
@@ -375,7 +381,7 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 				overlayInspect = platform.InspectOwnNativeWindow(ov.NativeHandle())
 				mu.Unlock()
 			},
-			OnFinished: func(res deskonboarding.FoxIntroResult) {
+			OnFinished: func(res introhost.FoxIntroResult) {
 				finalizeChild := func() {
 					win.Update(func() {
 						mainInfo := platform.InspectOwnNativeWindow(win.NativeHandle())
@@ -559,8 +565,8 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 				}
 			}
 		case "fallback-too-small":
-			startOpts.ScreensProvider = func() []deskonboarding.DisplaySpec {
-				return []deskonboarding.DisplaySpec{{
+			startOpts.ScreensProvider = func() []introhost.DisplaySpec {
+				return []introhost.DisplaySpec{{
 					Bounds:    image.Rect(0, 0, 1000, 733),
 					WorkArea:  image.Rect(0, 33, 1000, 733),
 					Scale:     2,
@@ -576,7 +582,7 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 				return 40, false
 			}
 		case "abort-activate":
-			startOpts.OnFrameTick = func(info deskonboarding.FoxIntroFrameInfo) {
+			startOpts.OnFrameTick = func(info introhost.FoxIntroFrameInfo) {
 				if info.TimeSec >= 1.2 && abortTriggered.CompareAndSwap(false, true) {
 					go func() {
 						// 进程内直接向 NSApp.delegate 发 applicationShouldHandleReopen:hasVisibleWindows:YES，
@@ -589,7 +595,7 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 				}
 			}
 		case "abort-displays":
-			startOpts.OnFrameTick = func(info deskonboarding.FoxIntroFrameInfo) {
+			startOpts.OnFrameTick = func(info introhost.FoxIntroFrameInfo) {
 				if info.TimeSec >= 1.2 && abortTriggered.CompareAndSwap(false, true) {
 					go func() {
 						// 进程内发屏幕参数变化通知，验证真实 OnDisplaysChanged 订阅链路。
@@ -633,7 +639,7 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 				}
 				return step, false
 			}
-			startOpts.OnFrameTick = func(info deskonboarding.FoxIntroFrameInfo) {
+			startOpts.OnFrameTick = func(info introhost.FoxIntroFrameInfo) {
 				mu.Lock()
 				if overlayRef != nil && !overlayInspect.Valid {
 					overlayInspect = platform.InspectOwnNativeWindow(overlayRef.NativeHandle())
@@ -771,7 +777,7 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 	return rep
 }
 
-func computeBorderDeltaPt(res deskonboarding.FoxIntroResult, mainInfo platform.NativeOwnWindowInfo, primaryH int) float64 {
+func computeBorderDeltaPt(res introhost.FoxIntroResult, mainInfo platform.NativeOwnWindowInfo, primaryH int) float64 {
 	actualWinOnScreen := [4]int{
 		res.ActualLayer[0] + res.TargetWindowLocal[0],
 		res.ActualLayer[1] + res.TargetWindowLocal[1],
@@ -797,7 +803,7 @@ func computeBorderDeltaPt(res deskonboarding.FoxIntroResult, mainInfo platform.N
 	return maxDiff
 }
 
-func nearestDenseIndex(infos []deskonboarding.FoxIntroFrameInfo, target float64) int {
+func nearestDenseIndex(infos []introhost.FoxIntroFrameInfo, target float64) int {
 	best := -1
 	bestDiff := math.MaxFloat64
 	for i, info := range infos {
@@ -815,21 +821,21 @@ func finalizeAndSaveShots(
 	isDark bool,
 	scale float64,
 	primaryH int,
-	res deskonboarding.FoxIntroResult,
+	res introhost.FoxIntroResult,
 	mainInfo platform.NativeOwnWindowInfo,
 	mainTrafficLights platform.TrafficLightsGeometry,
 	overviewFrames []*image.RGBA,
 	overviewMain []*image.RGBA,
 	overviewLabels []string,
-	overviewInfos []deskonboarding.FoxIntroFrameInfo,
+	overviewInfos []introhost.FoxIntroFrameInfo,
 	appearOverlay []*image.RGBA,
-	appearInfos []deskonboarding.FoxIntroFrameInfo,
+	appearInfos []introhost.FoxIntroFrameInfo,
 	denseOverlay []*image.RGBA,
 	denseMain []*image.RGBA,
-	denseInfos []deskonboarding.FoxIntroFrameInfo,
+	denseInfos []introhost.FoxIntroFrameInfo,
 	postOverlay []*image.RGBA,
 	postMain []*image.RGBA,
-	postInfos []deskonboarding.FoxIntroFrameInfo,
+	postInfos []introhost.FoxIntroFrameInfo,
 	postFadeMains []*image.RGBA,
 	postFadeLabels []string,
 	finalMain *image.RGBA,
@@ -1844,7 +1850,7 @@ func TestFoxIntroRealPlumeBinaryAcceptance(t *testing.T) {
 		procLog, _ := os.ReadFile(log1)
 		t.Fatalf("1.1 首次启动未完成开场报告: %v\nlog:\n%s", err, string(procLog))
 	}
-	var res1 deskonboarding.FoxIntroResult
+	var res1 introhost.FoxIntroResult
 	raw1, _ := os.ReadFile(diag1)
 	_ = json.Unmarshal(raw1, &res1)
 	winCount1, _ := queryAutomationWindows(sock1)
@@ -1974,7 +1980,7 @@ func TestFoxIntroRealPlumeBinaryAcceptance(t *testing.T) {
 			procLog, _ := os.ReadFile(log1)
 			t.Fatalf("[重看引导] 重播未完成诊断报告: %v\nlog:\n%s", err, string(procLog))
 		}
-		var resReplay deskonboarding.FoxIntroResult
+		var resReplay introhost.FoxIntroResult
 		rawReplay, _ := os.ReadFile(diag1)
 		_ = json.Unmarshal(rawReplay, &resReplay)
 
@@ -2058,7 +2064,7 @@ func TestFoxIntroRealPlumeBinaryAcceptance(t *testing.T) {
 		procLog, _ := os.ReadFile(logL)
 		t.Fatalf("1.2 老用户升级首启未播开场: %v\nlog:\n%s", err, string(procLog))
 	}
-	var resL deskonboarding.FoxIntroResult
+	var resL introhost.FoxIntroResult
 	rawL, _ := os.ReadFile(diagLegacy)
 	_ = json.Unmarshal(rawL, &resL)
 	stopProc(cmdL, false)
@@ -3122,18 +3128,18 @@ type storyDriftSample struct {
 	label   string
 	overlay *image.RGBA
 	main    *image.RGBA
-	info    deskonboarding.FoxIntroFrameInfo
+	info    introhost.FoxIntroFrameInfo
 }
 
 func buildStoryDriftSamples(
 	appearOverlay []*image.RGBA,
-	appearInfos []deskonboarding.FoxIntroFrameInfo,
+	appearInfos []introhost.FoxIntroFrameInfo,
 	overviewFrames []*image.RGBA,
 	overviewLabels []string,
-	overviewInfos []deskonboarding.FoxIntroFrameInfo,
+	overviewInfos []introhost.FoxIntroFrameInfo,
 	denseOverlay []*image.RGBA,
 	denseMain []*image.RGBA,
-	denseInfos []deskonboarding.FoxIntroFrameInfo,
+	denseInfos []introhost.FoxIntroFrameInfo,
 ) []storyDriftSample {
 	out := make([]storyDriftSample, 0, len(appearOverlay)+len(overviewFrames)+len(denseOverlay))
 	for i, ov := range appearOverlay {
@@ -3266,7 +3272,7 @@ func measureStoryWindowContentDrift(
 	samples []storyDriftSample,
 	refPost *image.RGBA,
 	mainTrafficLights platform.TrafficLightsGeometry,
-	res deskonboarding.FoxIntroResult,
+	res introhost.FoxIntroResult,
 	realMainLocalX, realMainLocalY, realMainW, realMainH int,
 	isDark bool,
 	titleRect, sideRect, logoRect image.Rectangle,
@@ -3671,7 +3677,7 @@ func TestFoxIntroRealAppBundleCenteredLaunch(t *testing.T) {
 		killOnlyTestBundle()
 		t.Fatalf("bundle 首启未完成开场报告: %v", err)
 	}
-	var res1 deskonboarding.FoxIntroResult
+	var res1 introhost.FoxIntroResult
 	raw1, _ := os.ReadFile(diagIntro)
 	_ = json.Unmarshal(raw1, &res1)
 	time.Sleep(300 * time.Millisecond)

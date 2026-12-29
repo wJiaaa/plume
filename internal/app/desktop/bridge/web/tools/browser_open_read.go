@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
@@ -88,7 +89,7 @@ func (t *browserOpenTool) Execute(ctx context.Context, tc *agent.ToolContext, in
 		return shortCircuitOutput(ToolBrowserOpen, reason)
 	}
 
-	polOpts := deskweb.PolicyOptions{CWD: t.tk.resolveCWD(tc, poolSID), DataDir: t.tk.resolveDataDir(tc)}
+	polOpts := webpage.PolicyOptions{CWD: t.tk.resolveCWD(tc, poolSID), DataDir: t.tk.resolveDataDir(tc)}
 	target, err := classifyTarget(in.URL, polOpts)
 	if err != nil {
 		t.tk.recordShortCircuit(poolSID, err.Error())
@@ -109,7 +110,7 @@ func (t *Toolkit) openApprovedTarget(
 	poolSID string,
 	actor deskweb.AgentActor,
 	in openToolInput,
-	polOpts deskweb.PolicyOptions,
+	polOpts webpage.PolicyOptions,
 	target classifiedTarget,
 	askedOrigins map[string]bool,
 ) agent.ToolOutput {
@@ -173,7 +174,7 @@ func (t *Toolkit) openApprovedTarget(
 	}
 
 	openKind := "navigation"
-	if target.resolved.Kind == deskweb.TargetLocalHTML {
+	if target.resolved.Kind == webpage.TargetLocalHTML {
 		openKind = "local_file"
 	}
 	t.clearPendingApprovalsForOrigin(poolSID, openKind, target.origin)
@@ -194,12 +195,12 @@ func (t *Toolkit) checkPostOpenRedirect(
 	poolSID string,
 	actor deskweb.AgentActor,
 	in openToolInput,
-	polOpts deskweb.PolicyOptions,
+	polOpts webpage.PolicyOptions,
 	target classifiedTarget,
 	landedURL string,
 	askedOrigins map[string]bool,
 ) (agent.ToolOutput, bool) {
-	if target.resolved.Kind != deskweb.TargetHTTP || landedURL == "" {
+	if target.resolved.Kind != webpage.TargetHTTP || landedURL == "" {
 		return agent.ToolOutput{}, false
 	}
 	_, landedOrigin, _, landedOK := deskweb.NormalizeOrigin(landedURL)
@@ -329,7 +330,7 @@ func (t *Toolkit) ensureTabPageApproved(
 	if _, origin, host, ok := deskweb.NormalizeOrigin(trimmed); ok {
 		if browserdata.IsCloudMetadataHost(host) {
 			target := classifiedTarget{
-				resolved:   deskweb.ResolvedTarget{Kind: deskweb.TargetHTTP, URL: trimmed, DisplayLabel: origin},
+				resolved:   webpage.ResolvedTarget{Kind: webpage.TargetHTTP, URL: trimmed, DisplayLabel: origin},
 				origin:     origin,
 				host:       host,
 				subject:    "browser:site:" + origin,

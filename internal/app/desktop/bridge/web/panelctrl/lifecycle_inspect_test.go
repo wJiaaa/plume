@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	statewf "plume/internal/app/state/workflow"
@@ -41,7 +42,7 @@ func TestAdoptDraftMigratesBrowserPoolWithoutStealingFocus(t *testing.T) {
 	})
 	defer bctrl.Close()
 
-	prep, err := svc.BrowserManager().PrepareOpenTab("", deskweb.ResolvedTarget{
+	prep, err := svc.BrowserManager().PrepareOpenTab("", webpage.ResolvedTarget{
 		URL: "https://example.com/draft", DisplayLabel: "Draft Spec",
 	}, true, false)
 	if err != nil {
@@ -114,7 +115,7 @@ func TestInspectPollerCanonicalPoolKeyAndLateExitIsolation(t *testing.T) {
 
 	const surf = "browser:5"
 	seq1 := bctrl.SyncSurfaceMount(surf, 5, 1, state.MainWindowID, false, nil, true)
-	tgt, err := deskweb.ResolveTarget("https://inspect.example.com", deskweb.PolicyOptions{DataDir: dataDir})
+	tgt, err := webpage.ResolveTarget("https://inspect.example.com", webpage.PolicyOptions{DataDir: dataDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +269,7 @@ func TestOpenVerificationTabUsesAuthoritativeLeaseAndSurface(t *testing.T) {
 	})
 	defer bctrl.Close()
 
-	tgt, err := deskweb.ResolveTarget("https://www.google.com/sorry/", deskweb.PolicyOptions{})
+	tgt, err := webpage.ResolveTarget("https://www.google.com/sorry/", webpage.PolicyOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,8 +320,8 @@ func TestDevToolsCrashRecoveryMetaDedupAndSettingsStoreOrphanCleanup(t *testing.
 	})
 	defer bctrl.Close()
 
-	t1, _ := deskweb.ResolveTarget("https://alpha.example.com", deskweb.PolicyOptions{DataDir: dataDir})
-	t2, _ := deskweb.ResolveTarget("https://beta.example.com", deskweb.PolicyOptions{DataDir: dataDir})
+	t1, _ := webpage.ResolveTarget("https://alpha.example.com", webpage.PolicyOptions{DataDir: dataDir})
+	t2, _ := webpage.ResolveTarget("https://beta.example.com", webpage.PolicyOptions{DataDir: dataDir})
 	tab1, _, err := svc.BrowserManager().OpenTabWithLease(ctx, bctrl.BrowserLease(), "sess-1", "browser:7", t1, true, false)
 	if err != nil {
 		t.Fatal(err)

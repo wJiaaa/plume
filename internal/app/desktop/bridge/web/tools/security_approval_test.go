@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/core/agent"
 )
 
@@ -23,7 +24,7 @@ func TestScreenshotSavePathWorkspaceBoundaryAndSensitiveDeny(t *testing.T) {
 
 	// 1. 绝对路径指向工作区外（不含 ".."）必须拒绝落盘。
 	outsideAbs := filepath.Join(outsideDir, "steal.png")
-	if _, err := SaveBrowserScreenshotToFile(h.cwd, h.homeDir, h.dataDir, outsideAbs, pngData); !errors.Is(err, deskweb.ErrPathTraversal) {
+	if _, err := SaveBrowserScreenshotToFile(h.cwd, h.homeDir, h.dataDir, outsideAbs, pngData); !errors.Is(err, webpage.ErrPathTraversal) {
 		t.Fatalf("outside absolute path err = %v, want ErrPathTraversal", err)
 	}
 	if _, statErr := os.Stat(outsideAbs); !errors.Is(statErr, os.ErrNotExist) {
@@ -32,7 +33,7 @@ func TestScreenshotSavePathWorkspaceBoundaryAndSensitiveDeny(t *testing.T) {
 
 	// 2. 含 ".." 相对路径遍历与 UNC 路径必须拒绝。
 	for _, bad := range []string{"../escape.png", "sub/../../escape.png", `\\server\share\shot.png`, "//server/share/shot.png"} {
-		if _, err := SaveBrowserScreenshotToFile(h.cwd, h.homeDir, h.dataDir, bad, pngData); !errors.Is(err, deskweb.ErrPathTraversal) {
+		if _, err := SaveBrowserScreenshotToFile(h.cwd, h.homeDir, h.dataDir, bad, pngData); !errors.Is(err, webpage.ErrPathTraversal) {
 			t.Fatalf("SaveBrowserScreenshotToFile(%q) err = %v, want ErrPathTraversal", bad, err)
 		}
 	}
@@ -40,7 +41,7 @@ func TestScreenshotSavePathWorkspaceBoundaryAndSensitiveDeny(t *testing.T) {
 	// 3. 工作区内指向外部目录的符号链接逃逸必须拒绝。
 	symDir := filepath.Join(h.cwd, "linked_out")
 	if err := os.Symlink(outsideDir, symDir); err == nil {
-		if _, err := SaveBrowserScreenshotToFile(h.cwd, h.homeDir, h.dataDir, filepath.Join("linked_out", "leak.png"), pngData); !errors.Is(err, deskweb.ErrPathTraversal) {
+		if _, err := SaveBrowserScreenshotToFile(h.cwd, h.homeDir, h.dataDir, filepath.Join("linked_out", "leak.png"), pngData); !errors.Is(err, webpage.ErrPathTraversal) {
 			t.Fatalf("symlink escape err = %v, want ErrPathTraversal", err)
 		}
 	}
@@ -58,7 +59,7 @@ func TestScreenshotSavePathWorkspaceBoundaryAndSensitiveDeny(t *testing.T) {
 		{name: "windows_chrome_profile", path: filepath.Join(h.cwd, "AppData", "Local", "Google", "Chrome", "User Data", "Default", "shot.png")},
 	}
 	for _, tc := range sensitiveCases {
-		if _, err := SaveBrowserScreenshotToFile(h.cwd, h.homeDir, h.dataDir, tc.path, pngData, tc.extra...); !errors.Is(err, deskweb.ErrSensitivePath) {
+		if _, err := SaveBrowserScreenshotToFile(h.cwd, h.homeDir, h.dataDir, tc.path, pngData, tc.extra...); !errors.Is(err, webpage.ErrSensitivePath) {
 			t.Fatalf("sensitive case %s (%q) err = %v, want ErrSensitivePath", tc.name, tc.path, err)
 		}
 	}
@@ -203,9 +204,9 @@ func TestPreNavigationApprovalBlocksBeforeNetworkLoad(t *testing.T) {
 	dormantDir := t.TempDir()
 	dormantDrv := newFakeToolsDriver(t)
 	svc1 := deskweb.NewService(deskweb.ServiceOptions{DataDir: dormantDir, PageDriver: dormantDrv})
-	lease1 := deskweb.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: 1}
+	lease1 := webpage.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: 1}
 	svc1.RegisterLease(lease1)
-	tgt, err := deskweb.ResolveTarget("https://dormant-unapproved.example.com/doc", deskweb.PolicyOptions{DataDir: dormantDir})
+	tgt, err := webpage.ResolveTarget("https://dormant-unapproved.example.com/doc", webpage.PolicyOptions{DataDir: dormantDir})
 	if err != nil {
 		t.Fatalf("resolve dormant target: %v", err)
 	}

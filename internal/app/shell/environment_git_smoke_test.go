@@ -14,7 +14,7 @@ import (
 
 	deskbridge "plume/internal/app/desktop/bridge"
 	panelgit "plume/internal/app/panel/git"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"

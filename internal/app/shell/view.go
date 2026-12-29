@@ -11,10 +11,11 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskonboarding "plume/internal/app/desktop/onboarding"
+	introhost "plume/internal/app/desktop/onboarding/foxintro"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskupdater "plume/internal/app/desktop/updater"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/turnhost"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
@@ -103,7 +104,9 @@ func (a *app) view() {
 	})
 	a.registerGlobalShortcuts()
 
-	vibrancy, outerColor := a.bindIntroOuterVibrancy(c, mainWin, palRes)
+	vibrancy, outerColor := introhost.BindOuterVibrancy(c, mainWin, palRes, func() bool {
+		return introhost.IsReduceMotionActive(&a.App)
+	})
 	rootEl := c.Root().Style(s.Background(outerColor)).ObserveInput(func(ev ui.InputEvent) {
 		mainWin.ObserveRootInput(ev, c.Now())
 	}).OnPointerMove(func(x, y float32) {
@@ -620,8 +623,8 @@ func (a *app) panelTabMeta(tabID int, kind string, m locales.Messages) (stateplu
 	if kind == string(state.PanelSubagents) && a.actions.IsPluginEnabled(subagent.ModuleID) {
 		return turnhost.SubagentPanelTabMeta(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID, m), true
 	}
-	if a.webPanelCtrl != nil && kind == string(state.PanelBrowser) && a.webPanelCtrl.BrowserEnabled() {
-		return a.webPanelCtrl.BrowserPanelTabMeta(tabID, m), true
+	if pc := a.nativeWeb.PanelCtrl(); pc != nil && kind == string(state.PanelBrowser) && pc.BrowserEnabled() {
+		return pc.BrowserPanelTabMeta(tabID, m), true
 	}
 	if a.extUI != nil {
 		return a.extUI.PanelTabMeta(tabID, kind)

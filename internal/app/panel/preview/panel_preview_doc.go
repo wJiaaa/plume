@@ -12,8 +12,8 @@ import (
 
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/infra/doctext/documents"
 	"plume/internal/infra/locales"
-	"plume/internal/plugin/builtin/documents"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/docgrid"
 	"plume/internal/ui/tokens/icons"

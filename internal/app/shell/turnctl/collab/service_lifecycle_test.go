@@ -656,6 +656,60 @@ func TestCollabHubWiringGenerationAndViewProtection(t *testing.T) {
 	if coord.Hub().ReadyCount("parent-gen") == 0 || a2.Views["parent-gen"] != nil {
 		t.Fatal("stale OnWake dispatch after Close must be ignored")
 	}
+
+	// 3. OnAutoWakeLimitHit 保留接收事件、UI Dispatch 执行与点击 onJump 三次世代守卫。
+	var limitEvents []struct {
+		sid    string
+		title  string
+		limit  int
+		onJump func()
+	}
+	var limitDispatches []func()
+	dataDir3 := t.TempDir()
+	rt3 := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir3})
+	t.Cleanup(func() { rt3.Close(time.Second, nil, nil) })
+	rt3.BindDispatch(func(fn func()) { limitDispatches = append(limitDispatches, fn) })
+	a3 := &state.App{RT: rt3, DataDir: dataDir3, Views: map[string]*state.SessionView{}}
+	a3.InsertSessionSummary(session.Summary{ID: "s-limit", Title: "Limit Session"}, 0)
+	sessCtl3 := sessionctl.New(a3)
+	svc3 := New(Deps{
+		App:      a3,
+		Runtime:  rt3,
+		Sessions: sessCtl3,
+		OnAutoWakeLimitHit: func(sid, title string, limit int, onJump func()) {
+			limitEvents = append(limitEvents, struct {
+				sid    string
+				title  string
+				limit  int
+				onJump func()
+			}{sid: sid, title: title, limit: limit, onJump: onJump})
+		},
+	})
+	t.Cleanup(svc3.Close)
+	var limitActive atomic.Bool
+	limitActive.Store(true)
+	cb := svc3.buildHubCallbacks(limitActive.Load)
+	cb.OnAutoWakeLimitHit("s-limit")
+	limitActive.Store(false)
+	cb.OnAutoWakeLimitHit("s-limit")
+	if len(limitDispatches) != 1 {
+		t.Fatalf("接收事件时失活应跳过 Dispatch，got=%d", len(limitDispatches))
+	}
+	limitDispatches[0]()
+	if len(limitEvents) != 0 {
+		t.Fatalf("UI Dispatch 执行时失活应丢弃超限回调，got=%d", len(limitEvents))
+	}
+	limitActive.Store(true)
+	cb.OnAutoWakeLimitHit("s-limit")
+	limitDispatches[1]()
+	if len(limitEvents) != 1 || limitEvents[0].sid != "s-limit" || limitEvents[0].title != "Limit Session" || limitEvents[0].limit != delivery.AutoWakeLimit {
+		t.Fatalf("活跃世代应透传会话标题与上限，got=%+v", limitEvents)
+	}
+	limitActive.Store(false)
+	limitEvents[0].onJump()
+	if a3.CurrentID != "" {
+		t.Fatalf("点击旧代 Toast onJump 必须被世代守卫拦截，got current=%q", a3.CurrentID)
+	}
 }
 
 func TestPeerInboxMustAskHumanApproveRefuseAndRejudge(t *testing.T) {

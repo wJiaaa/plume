@@ -22,6 +22,8 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 )
 
 func makeTestPNG(w, h int, c color.RGBA) []byte {
@@ -38,24 +40,24 @@ func makeTestPNG(w, h int, c color.RGBA) []byte {
 
 type fakePreviewPageHandle struct {
 	pg               *mygo.Page
-	sessionKind      WebViewSessionKind
+	sessionKind      webpage.WebViewSessionKind
 	untrusted        bool
 	devTools         mygo.DevTools
 	preloadAllFrames bool
 	destroyed        atomic.Bool
 	loadedURLs       []string
 	posterPNG        []byte
-	captureGate      CaptureGate
+	captureGate      webpage.CaptureGate
 	captureFn        func() ([]byte, error)
 	evalFn           func(code string) (any, error)
 }
 
-func (f *fakePreviewPageHandle) WebView() *mygo.WebView          { return nil }
-func (f *fakePreviewPageHandle) Page() *mygo.Page                { return f.pg }
-func (f *fakePreviewPageHandle) SessionKind() WebViewSessionKind { return f.sessionKind }
-func (f *fakePreviewPageHandle) Untrusted() bool                 { return f.untrusted }
-func (f *fakePreviewPageHandle) DevToolsMode() mygo.DevTools     { return f.devTools }
-func (f *fakePreviewPageHandle) PreloadAllFrames() bool          { return f.preloadAllFrames }
+func (f *fakePreviewPageHandle) WebView() *mygo.WebView                  { return nil }
+func (f *fakePreviewPageHandle) Page() *mygo.Page                        { return f.pg }
+func (f *fakePreviewPageHandle) SessionKind() webpage.WebViewSessionKind { return f.sessionKind }
+func (f *fakePreviewPageHandle) Untrusted() bool                         { return f.untrusted }
+func (f *fakePreviewPageHandle) DevToolsMode() mygo.DevTools             { return f.devTools }
+func (f *fakePreviewPageHandle) PreloadAllFrames() bool                  { return f.preloadAllFrames }
 func (f *fakePreviewPageHandle) LoadURL(rawURL string) error {
 	f.loadedURLs = append(f.loadedURLs, rawURL)
 	return nil
@@ -75,13 +77,13 @@ func (f *fakePreviewPageHandle) CapturePage() ([]byte, error) {
 	}
 	return makeTestPNG(4, 4, color.RGBA{R: 12, G: 34, B: 56, A: 255}), nil
 }
-func (f *fakePreviewPageHandle) CaptureGate() *CaptureGate { return &f.captureGate }
-func (f *fakePreviewPageHandle) IsDestroyed() bool         { return f.destroyed.Load() }
-func (f *fakePreviewPageHandle) Destroy()                  { f.destroyed.Store(true) }
+func (f *fakePreviewPageHandle) CaptureGate() *webpage.CaptureGate { return &f.captureGate }
+func (f *fakePreviewPageHandle) IsDestroyed() bool                 { return f.destroyed.Load() }
+func (f *fakePreviewPageHandle) Destroy()                          { f.destroyed.Store(true) }
 
 type fakeBrowserPageHandle struct {
 	pg          *mygo.Page
-	binding     PageBinding
+	binding     webpage.PageBinding
 	url         atomic.Pointer[string]
 	title       atomic.Pointer[string]
 	loading     atomic.Bool
@@ -95,7 +97,7 @@ type fakeBrowserPageHandle struct {
 	lockMu      sync.Mutex
 }
 
-func newFakeBrowserPageHandle(binding PageBinding, rawURL, title string) *fakeBrowserPageHandle {
+func newFakeBrowserPageHandle(binding webpage.PageBinding, rawURL, title string) *fakeBrowserPageHandle {
 	h := &fakeBrowserPageHandle{pg: &mygo.Page{}, binding: binding}
 	u, t := rawURL, title
 	h.url.Store(&u)
@@ -103,7 +105,7 @@ func newFakeBrowserPageHandle(binding PageBinding, rawURL, title string) *fakeBr
 	return h
 }
 
-func (f *fakeBrowserPageHandle) Load(_ context.Context, target ResolvedTarget) error {
+func (f *fakeBrowserPageHandle) Load(_ context.Context, target webpage.ResolvedTarget) error {
 	f.lockMu.Lock()
 	f.events = append(f.events, fmt.Sprintf("load:%s:agent=%t", target.URL, f.agentMode.Load()))
 	f.lockMu.Unlock()
@@ -157,13 +159,13 @@ func (f *fakeBrowserPageHandle) Close() { f.closed.Store(true) }
 
 type fakePageDriver struct {
 	mu                 sync.Mutex
-	previewReqs        []PageCreateRequest
+	previewReqs        []webprev.PageCreateRequest
 	browserReqs        []BrowserPageCreateRequest
 	previewHandles     []*fakePreviewPageHandle
 	browserHandles     []*fakeBrowserPageHandle
 	protoReadyOnCreate []bool
 	boundBeforeLoad    []bool
-	onPreviewCreate    func(h *fakePreviewPageHandle, req PageCreateRequest)
+	onPreviewCreate    func(h *fakePreviewPageHandle, req webprev.PageCreateRequest)
 	onBrowserCreate    func(ctx context.Context, req BrowserPageCreateRequest) (BrowserPageHandle, error)
 	cookies            map[string]chromesync.SyncCookie
 }
@@ -172,7 +174,7 @@ func newFakePageDriver() *fakePageDriver {
 	return &fakePageDriver{cookies: map[string]chromesync.SyncCookie{}}
 }
 
-func (d *fakePageDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) (PageHandle, error) {
+func (d *fakePageDriver) NewPreviewPage(ctx context.Context, req webprev.PageCreateRequest) (webprev.PageHandle, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -280,12 +282,12 @@ func TestPreviewProtocolFiveTupleAndBridgeGates(t *testing.T) {
 	BindActiveService(svc)
 	defer BindActiveService(nil)
 
-	lease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
 	if !svc.RegisterLease(lease) {
 		t.Fatalf("RegisterLease failed")
 	}
 
-	snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, PreviewCreateRequest{
+	snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, webprev.PreviewCreateRequest{
 		SessionID: "sess-1",
 		Title:     "Demo",
 		Files:     map[string]string{"index.html": "<html><body><h1>Hi</h1></body></html>"},
@@ -301,7 +303,7 @@ func TestPreviewProtocolFiveTupleAndBridgeGates(t *testing.T) {
 	}
 
 	// 验证预览会话隔离与顺序不变量：协议已注册、临时会话、Untrusted、禁 DevTools、先绑定后 LoadURL。
-	if h.SessionKind() != SessionEphemeral || !h.Untrusted() || h.DevToolsMode() != mygo.DevToolsDisabled {
+	if h.SessionKind() != webpage.SessionEphemeral || !h.Untrusted() || h.DevToolsMode() != mygo.DevToolsDisabled {
 		t.Fatalf("unexpected preview isolation: session=%s untrusted=%v devtools=%v", h.SessionKind(), h.Untrusted(), h.DevToolsMode())
 	}
 	if !drv.protoReadyOnCreate[0] || !drv.boundBeforeLoad[0] {
@@ -339,26 +341,26 @@ func TestPreviewProtocolFiveTupleAndBridgeGates(t *testing.T) {
 	}
 
 	// 1. 合法五元组放行 200；nil CallerPage / 错页 CallerPage 一律 403。
-	if rec := doPreview(http.MethodGet, SnapshotURL(snap.ID), h.Page(), nil); rec.Code != http.StatusOK {
+	if rec := doPreview(http.MethodGet, webprev.SnapshotURL(snap.ID), h.Page(), nil); rec.Code != http.StatusOK {
 		t.Fatalf("valid preview GET got %d, want 200", rec.Code)
 	}
-	if rec := doPreview(http.MethodGet, SnapshotURL(snap.ID), nil, nil); rec.Code != http.StatusForbidden {
+	if rec := doPreview(http.MethodGet, webprev.SnapshotURL(snap.ID), nil, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("nil CallerPage GET got %d, want 403", rec.Code)
 	}
 	wrongPage := &mygo.Page{}
-	if rec := doPreview(http.MethodGet, SnapshotURL(snap.ID), wrongPage, nil); rec.Code != http.StatusForbidden {
+	if rec := doPreview(http.MethodGet, webprev.SnapshotURL(snap.ID), wrongPage, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("wrong CallerPage GET got %d, want 403", rec.Code)
 	}
 
 	// 2. /__plume_bridge state & tweak 正常写入；错页 403。
 	stateBody := []byte(`{"type":"state","state":{"count":42}}`)
-	if rec := doPreview(http.MethodPost, PreviewScheme+"://"+snap.ID+"/__plume_bridge", wrongPage, stateBody); rec.Code != http.StatusForbidden {
+	if rec := doPreview(http.MethodPost, webprev.PreviewScheme+"://"+snap.ID+"/__plume_bridge", wrongPage, stateBody); rec.Code != http.StatusForbidden {
 		t.Fatalf("wrong page bridge state got %d, want 403", rec.Code)
 	}
-	if rec := doPreview(http.MethodPost, PreviewScheme+"://"+snap.ID+"/__plume_bridge", h.Page(), stateBody); rec.Code != http.StatusOK {
+	if rec := doPreview(http.MethodPost, webprev.PreviewScheme+"://"+snap.ID+"/__plume_bridge", h.Page(), stateBody); rec.Code != http.StatusOK {
 		t.Fatalf("valid bridge state got %d, want 200", rec.Code)
 	}
-	if rec := doPreview(http.MethodPost, PreviewScheme+"://"+snap.ID+"/__plume_bridge", h.Page(), []byte(`{"type":"error","message":"boom"}`)); rec.Code != http.StatusOK {
+	if rec := doPreview(http.MethodPost, webprev.PreviewScheme+"://"+snap.ID+"/__plume_bridge", h.Page(), []byte(`{"type":"error","message":"boom"}`)); rec.Code != http.StatusOK {
 		t.Fatalf("valid bridge error got %d, want 200", rec.Code)
 	}
 	if got := svc.PreviewHost().LastError(snap.ID); got != "boom" {
@@ -366,7 +368,7 @@ func TestPreviewProtocolFiveTupleAndBridgeGates(t *testing.T) {
 	}
 
 	// 3. plume.send 硬门禁：无手势拒、只读拒、预检中拒、有效 2s 手势一次性消费、超 2s 过期拒、超 2000 字拒。
-	sendURL := PreviewScheme + "://" + snap.ID + "/__plume_bridge"
+	sendURL := webprev.PreviewScheme + "://" + snap.ID + "/__plume_bridge"
 	sendBody, _ := json.Marshal(map[string]any{"type": "send", "text": "hello agent"})
 	if rec := doPreview(http.MethodPost, sendURL, h.Page(), sendBody); rec.Code != http.StatusForbidden {
 		t.Fatalf("send without gesture got %d, want 403", rec.Code)
@@ -406,7 +408,7 @@ func TestPreviewProtocolFiveTupleAndBridgeGates(t *testing.T) {
 
 	// 超过 2000 字符被拒绝。
 	svc.PreviewHost().MarkUserGestureAt(snap.ID, getNow())
-	longBody, _ := json.Marshal(map[string]any{"type": "send", "text": strings.Repeat("a", MaxSendChars+1)})
+	longBody, _ := json.Marshal(map[string]any{"type": "send", "text": strings.Repeat("a", webprev.MaxSendChars+1)})
 	if rec := doPreview(http.MethodPost, sendURL, h.Page(), longBody); rec.Code != http.StatusBadRequest {
 		t.Fatalf("oversized send got %d, want 400", rec.Code)
 	}
@@ -415,10 +417,10 @@ func TestPreviewProtocolFiveTupleAndBridgeGates(t *testing.T) {
 	ghostPage := &mygo.Page{}
 	ghostSurf := "preview-chat:sess-1:snap-missing"
 	ghostSeq := svc.EnsureSurfaceMountSeq(lease, ghostSurf, false)
-	svc.PreviewHost().BindPage(ghostPage, PageBinding{
+	svc.PreviewHost().BindPage(ghostPage, webpage.PageBinding{
 		Lease: lease, SessionID: "sess-1", ResourceID: "snap-missing", SurfaceID: ghostSurf, MountSeq: ghostSeq,
 	}, false)
-	if rec := doPreview(http.MethodPost, PreviewScheme+"://snap-missing/__plume_bridge", ghostPage, []byte(`{"type":"error","message":"ghost"}`)); rec.Code != http.StatusForbidden {
+	if rec := doPreview(http.MethodPost, webprev.PreviewScheme+"://snap-missing/__plume_bridge", ghostPage, []byte(`{"type":"error","message":"ghost"}`)); rec.Code != http.StatusForbidden {
 		t.Fatalf("missing snapshot bridge error got %d, want 403 (fail-closed)", rec.Code)
 	}
 
@@ -431,7 +433,7 @@ func TestPreviewProtocolFiveTupleAndBridgeGates(t *testing.T) {
 	if !h.IsDestroyed() {
 		t.Fatalf("old handle should be destroyed after BumpSurfaceMountSeq")
 	}
-	if rec := doPreview(http.MethodGet, SnapshotURL(snap.ID), oldPage, nil); rec.Code != http.StatusForbidden {
+	if rec := doPreview(http.MethodGet, webprev.SnapshotURL(snap.ID), oldPage, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("stale MountSeq preview GET got %d, want 403", rec.Code)
 	}
 }
@@ -457,10 +459,10 @@ func TestLocalHTMLFiveTupleAndSymlinkTOCTOU(t *testing.T) {
 	BindActiveService(svc)
 	defer BindActiveService(nil)
 
-	lease := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 	surfID := "browser-panel:s1"
-	localTarget, err := ResolveTarget(htmlPath, PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
+	localTarget, err := webpage.ResolveTarget(htmlPath, webpage.PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
 	if err != nil {
 		t.Fatalf("ResolveTarget local html failed: %v", err)
 	}
@@ -470,17 +472,17 @@ func TestLocalHTMLFiveTupleAndSymlinkTOCTOU(t *testing.T) {
 	}
 	seq := svc.CurrentSurfaceMountSeq(lease, surfID)
 	pg := &mygo.Page{}
-	binding := PageBinding{Lease: lease, SessionID: "s1", ResourceID: tabInfo.ID, SurfaceID: surfID, MountSeq: seq}
-	tok, localURL := svc.RegisterLocalHTML(binding, htmlPath, pg, PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
+	binding := webpage.PageBinding{Lease: lease, SessionID: "s1", ResourceID: tabInfo.ID, SurfaceID: surfID, MountSeq: seq}
+	tok, localURL := svc.RegisterLocalHTML(binding, htmlPath, pg, webpage.PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
 	if tok == "" || localURL == "" {
 		t.Fatalf("RegisterLocalHTML failed")
 	}
 
 	// 未在 BrowserManager 中登记的幽灵 tab 必须 fail-closed 返回 403。
 	ghostPg := &mygo.Page{}
-	_, ghostURL := svc.RegisterLocalHTML(PageBinding{
+	_, ghostURL := svc.RegisterLocalHTML(webpage.PageBinding{
 		Lease: lease, SessionID: "s1", ResourceID: "tab-ghost", SurfaceID: surfID, MountSeq: seq,
-	}, htmlPath, ghostPg, PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
+	}, htmlPath, ghostPg, webpage.PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
 
 	handler := LocalHTMLHandler()
 	reqLocal := func(u string, caller *mygo.Page) *httptest.ResponseRecorder {
@@ -523,7 +525,7 @@ func TestLocalHTMLFiveTupleAndSymlinkTOCTOU(t *testing.T) {
 	if r := reqLocal(localURL, pg); r.Code != http.StatusForbidden {
 		t.Fatalf("symlink TOCTOU local HTML got %d, want 403", r.Code)
 	}
-	if _, err := RevalidateLocalHTMLFile(htmlPath, svc.opts.DataDir, []string{cwd}); !errors.Is(err, ErrLocalHTMLRejected) {
+	if _, err := webpage.RevalidateLocalHTMLFile(htmlPath, svc.opts.DataDir, []string{cwd}); !errors.Is(err, webpage.ErrLocalHTMLRejected) {
 		t.Fatalf("RevalidateLocalHTMLFile on symlink got %v, want ErrLocalHTMLRejected", err)
 	}
 
@@ -539,9 +541,9 @@ func TestLocalHTMLFiveTupleAndSymlinkTOCTOU(t *testing.T) {
 		t.Fatalf("stale MountSeq local HTML got %d, want 403", r.Code)
 	}
 	// 以最新 MountSeq 登记后关闭标签页 -> CloseTab 后必须返回 403。
-	_, newLocalURL := svc.RegisterLocalHTML(PageBinding{
+	_, newLocalURL := svc.RegisterLocalHTML(webpage.PageBinding{
 		Lease: lease, SessionID: "s1", ResourceID: tabInfo.ID, SurfaceID: surfID, MountSeq: newSeq,
-	}, htmlPath, pg, PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
+	}, htmlPath, pg, webpage.PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
 	if r := reqLocal(newLocalURL, pg); r.Code != http.StatusOK {
 		t.Fatalf("refreshed local HTML got %d, want 200", r.Code)
 	}
@@ -554,7 +556,7 @@ func TestLocalHTMLFiveTupleAndSymlinkTOCTOU(t *testing.T) {
 }
 
 func TestCaptureGateTimeoutCancelAndBusyReentry(t *testing.T) {
-	var gate CaptureGate
+	var gate webpage.CaptureGate
 	started := make(chan struct{})
 	release := make(chan struct{})
 	finished := make(chan struct{})
@@ -574,12 +576,12 @@ func TestCaptureGateTimeoutCancelAndBusyReentry(t *testing.T) {
 	// 并发重入必须立刻返回 ErrCaptureBusy，不得堆积阻塞协程。
 	if _, err := gate.Run(context.Background(), time.Second, func() ([]byte, error) {
 		return []byte("second"), nil
-	}); !errors.Is(err, ErrCaptureBusy) {
+	}); !errors.Is(err, webpage.ErrCaptureBusy) {
 		t.Fatalf("concurrent CaptureGate.Run got %v, want ErrCaptureBusy", err)
 	}
 
 	// 超时退出不死锁。
-	if err := <-errCh; !errors.Is(err, ErrCaptureTimeout) {
+	if err := <-errCh; !errors.Is(err, webpage.ErrCaptureTimeout) {
 		t.Fatalf("timed out CaptureGate.Run got %v, want ErrCaptureTimeout", err)
 	}
 
@@ -594,7 +596,7 @@ func TestCaptureGateTimeoutCancelAndBusyReentry(t *testing.T) {
 		got, runErr = gate.Run(context.Background(), time.Second, func() ([]byte, error) {
 			return []byte("ok"), nil
 		})
-		if !errors.Is(runErr, ErrCaptureBusy) {
+		if !errors.Is(runErr, webpage.ErrCaptureBusy) {
 			break
 		}
 	}
@@ -642,16 +644,16 @@ func TestSyncSurfaceMountSeqPromoteMainWindowAndPopoutInvalidate(t *testing.T) {
 	BindActiveService(svc)
 	defer BindActiveService(nil)
 
-	prevLease := Lease{PluginID: PreviewPluginID, InstanceGen: 1}
-	browLease := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	prevLease := webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
+	browLease := webpage.Lease{PluginID: BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(prevLease)
 	svc.RegisterLease(browLease)
 
-	prevSurf := "ext:" + PreviewPluginID + ":preview-panel"
+	prevSurf := "ext:" + webprev.PreviewPluginID + ":preview-panel"
 	browSurf := "ext:" + BrowserPluginID + ":browser-panel"
 
 	// 1. 先 MoveToPanel / OpenTabWithLease（EnsureSurfaceMountSeq -> mountSeq=1, synced=false）。
-	snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), prevLease, PreviewCreateRequest{
+	snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), prevLease, webprev.PreviewCreateRequest{
 		SessionID: "s1", Title: "P", HTML: "<h1>P</h1>",
 	})
 	if err != nil {
@@ -661,7 +663,7 @@ func TestSyncSurfaceMountSeqPromoteMainWindowAndPopoutInvalidate(t *testing.T) {
 	if err != nil || prevHandle == nil {
 		t.Fatalf("MoveToPanel: %v", err)
 	}
-	tgt, err := ResolveTarget(htmlPath, PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
+	tgt, err := webpage.ResolveTarget(htmlPath, webpage.PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
 	if err != nil {
 		t.Fatalf("ResolveTarget: %v", err)
 	}
@@ -670,9 +672,9 @@ func TestSyncSurfaceMountSeqPromoteMainWindowAndPopoutInvalidate(t *testing.T) {
 		t.Fatalf("OpenTabWithLease: %v", err)
 	}
 	browPage := new(mygo.Page)
-	_, localURL := svc.RegisterLocalHTML(PageBinding{
+	_, localURL := svc.RegisterLocalHTML(webpage.PageBinding{
 		Lease: browLease, SessionID: "s1", ResourceID: tabInfo.ID, SurfaceID: browSurf, MountSeq: 1,
-	}, htmlPath, browPage, PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
+	}, htmlPath, browPage, webpage.PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
 
 	callBridge := func(pg *mygo.Page) int {
 		req := httptest.NewRequest(http.MethodPost, "plume-preview://"+snap.ID+"/__plume_bridge", strings.NewReader(`{"type":"state","state":{"v":1}}`))
@@ -742,9 +744,9 @@ func TestSyncSurfaceMountSeqPromoteMainWindowAndPopoutInvalidate(t *testing.T) {
 	if code := callLocal(localURL, browPage); code != http.StatusOK {
 		t.Fatalf("reopened main existing local HTML got %d, want 200", code)
 	}
-	tok2, localURL2 := svc.RegisterLocalHTML(PageBinding{
+	tok2, localURL2 := svc.RegisterLocalHTML(webpage.PageBinding{
 		Lease: browLease, SessionID: "s1", ResourceID: tabInfo.ID, SurfaceID: browSurf, MountSeq: bSeq2,
-	}, htmlPath, browPage, PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
+	}, htmlPath, browPage, webpage.PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
 	if tok2 == "" || callLocal(localURL2, browPage) != http.StatusOK {
 		t.Fatalf("reopened main fresh RegisterLocalHTML(seq=%d) failed: tok=%q code=%d", bSeq2, tok2, callLocal(localURL2, browPage))
 	}
@@ -807,9 +809,9 @@ func TestSyncSurfaceMountSeqPromoteMainWindowAndPopoutInvalidate(t *testing.T) {
 		t.Fatalf("stale popout bridge after dock sync got %d, want 403", code)
 	}
 
-	_, localURL3 := svc.RegisterLocalHTML(PageBinding{
+	_, localURL3 := svc.RegisterLocalHTML(webpage.PageBinding{
 		Lease: browLease, SessionID: "s1", ResourceID: tabInfo.ID, SurfaceID: browSurf, MountSeq: bPopSeq,
-	}, htmlPath, browPage, PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
+	}, htmlPath, browPage, webpage.PolicyOptions{CWD: cwd, DataDir: svc.opts.DataDir})
 	if code := callLocal(localURL3, browPage); code != http.StatusOK {
 		t.Fatalf("popout local HTML before dock sync got %d, want 200", code)
 	}

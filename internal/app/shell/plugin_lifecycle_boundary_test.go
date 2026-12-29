@@ -12,7 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/state"
@@ -73,11 +73,11 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 		return false
 	})
 	tabs := webSvc.BrowserManager().ListTabs(sid)
-	surfID := h.app.webPanelCtrl.BrowserSurfaceID(panelTabID)
-	if !h.app.webPanelCtrl.StartInspect(sid, surfID, tabs[0].ID, 0) {
+	surfID := h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(panelTabID)
+	if !h.app.nativeWeb.PanelCtrl().StartInspect(sid, surfID, tabs[0].ID, 0) {
 		t.Fatal("StartInspect(p1) 应成功启动检视轮询")
 	}
-	_, inspectDone, ok := h.app.webPanelCtrl.InspectPollerSnapshot(sid)
+	_, inspectDone, ok := h.app.nativeWeb.PanelCtrl().InspectPollerSnapshot(sid)
 	if !ok || inspectDone == nil {
 		t.Fatal("期望检视轮询快照就绪")
 	}
@@ -135,16 +135,16 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 		h.tester.Frame()
 		return len(h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)) > 0 && len(webSvc.BrowserManager().ListTabs(sid)) > 0
 	})
-	if !webSvc.IsLeaseActive(h.app.webPanelCtrl.BrowserLease()) {
+	if !webSvc.IsLeaseActive(h.app.nativeWeb.PanelCtrl().BrowserLease()) {
 		t.Fatal("重新启用后的原生浏览器活跃租约应为有效态")
 	}
 
 	// 4b. 外部只读 IsLeaseRevoked 不得向 deskweb.activeLeases 泄露无注册兜底的新租约。
 	readOnlyProbe := webhost.WebLease{PluginID: "com.example.probe", InstanceGen: 99}
-	if h.app.webExternal.IsLeaseRevoked(readOnlyProbe) {
+	if h.app.nativeWeb.ExternalOps().IsLeaseRevoked(readOnlyProbe) {
 		t.Fatal("fresh read-only probe lease should not be revoked")
 	}
-	if webSvc.IsLeaseActive(deskweb.Lease{PluginID: readOnlyProbe.PluginID, InstanceGen: readOnlyProbe.InstanceGen}) {
+	if webSvc.IsLeaseActive(webpage.Lease{PluginID: readOnlyProbe.PluginID, InstanceGen: readOnlyProbe.InstanceGen}) {
 		t.Fatal("read-only IsLeaseRevoked must not mutate deskweb activeLeases")
 	}
 
@@ -176,7 +176,7 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	})
 	var webAliveDuringLeaseRevoke atomic.Bool
 	if !pluginRT.RegisterInstanceCleanup(probePID, probeGen, "exit.order.probe", func() {
-		webAliveDuringLeaseRevoke.Store(h.app.webSvc.Load() != nil)
+		webAliveDuringLeaseRevoke.Store(h.app.nativeWeb.Service() != nil)
 	}) {
 		t.Fatal("expected exit order probe lease registration")
 	}
@@ -185,15 +185,15 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	if !webAliveDuringLeaseRevoke.Load() {
 		t.Fatalf("真实 app.close() 退出时必须先撤销 PluginLease 再关闭设备宿主: webAlive=%v", webAliveDuringLeaseRevoke.Load())
 	}
-	if h.app.webSvc.Load() != nil {
+	if h.app.nativeWeb.Service() != nil {
 		t.Fatal("退出完成后 web 服务句柄必须已回收置空")
 	}
 	// 关闭后调用 RevokeLease / IsLeaseRevoked 严禁重建新的 deskweb.Service。
-	h.app.webExternal.RevokeLease(webhost.WebLease{PluginID: probePID, InstanceGen: probeGen})
-	if !h.app.webExternal.IsLeaseRevoked(webhost.WebLease{PluginID: "com.test.other", InstanceGen: probeGen + 1}) {
+	h.app.nativeWeb.ExternalOps().RevokeLease(webhost.WebLease{PluginID: probePID, InstanceGen: probeGen})
+	if !h.app.nativeWeb.ExternalOps().IsLeaseRevoked(webhost.WebLease{PluginID: "com.test.other", InstanceGen: probeGen + 1}) {
 		t.Fatal("closing app must report IsLeaseRevoked=true without recreating web service")
 	}
-	if h.app.webSvc.Load() != nil {
+	if h.app.nativeWeb.Service() != nil {
 		t.Fatal("web external backend calls after close must never recreate deskweb.Service")
 	}
 }

@@ -160,7 +160,7 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"pluginops/capabilities": stringSet(),
 			"pluginops/actions": stringSet(
 				"plume/internal/app/desktop/media",
-				"plume/internal/app/desktop/bridge/web",
+				"plume/internal/app/desktop/bridge/web/page",
 			),
 			"pluginops/collab": stringSet(
 				"plume/internal/plugin/engine",

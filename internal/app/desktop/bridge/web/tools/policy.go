@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/storage/atomicfile"
@@ -20,7 +21,7 @@ import (
 var ErrScreenshotWorkspaceRequired = errors.New("browser: screenshot savePath requires a workspace root directory")
 
 type classifiedTarget struct {
-	resolved   deskweb.ResolvedTarget
+	resolved   webpage.ResolvedTarget
 	origin     string
 	host       string
 	subject    string
@@ -30,12 +31,12 @@ type classifiedTarget struct {
 
 // classifyTarget 校验并分类浏览器打开目标，全链路复用 deskweb.ResolveTarget 与 deskweb.NormalizeOrigin，
 // 保证 :80/:443 端口与大小写归一化一致，并准确识别云元数据/SSRF 黑名单主机。
-func classifyTarget(raw string, opts deskweb.PolicyOptions) (classifiedTarget, error) {
-	resolved, err := deskweb.ResolveTarget(raw, opts)
+func classifyTarget(raw string, opts webpage.PolicyOptions) (classifiedTarget, error) {
+	resolved, err := webpage.ResolveTarget(raw, opts)
 	if err != nil {
 		return classifiedTarget{}, err
 	}
-	if resolved.Kind == deskweb.TargetLocalHTML {
+	if resolved.Kind == webpage.TargetLocalHTML {
 		return classifiedTarget{
 			resolved: resolved,
 			origin:   resolved.LocalPath,
@@ -71,10 +72,10 @@ func SaveBrowserScreenshotToFile(
 		return "", nil
 	}
 	if strings.ContainsRune(trimmed, '\x00') || strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, "//") {
-		return "", deskweb.ErrPathTraversal
+		return "", webpage.ErrPathTraversal
 	}
 	if hasRawTraversalSegment(trimmed) {
-		return "", deskweb.ErrPathTraversal
+		return "", webpage.ErrPathTraversal
 	}
 
 	roots := collectScreenshotAllowedRoots(cwd, extraRoots)
@@ -96,15 +97,15 @@ func SaveBrowserScreenshotToFile(
 		return "", err
 	}
 	if !workspace.IsPathWithinAny(resolved, roots) {
-		return "", deskweb.ErrPathTraversal
+		return "", webpage.ErrPathTraversal
 	}
 
 	home := strings.TrimSpace(homeDir)
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
-	if deskweb.IsSensitiveLocalPath(resolved, home, dataDir) {
-		return "", deskweb.ErrSensitivePath
+	if webpage.IsSensitiveLocalPath(resolved, home, dataDir) {
+		return "", webpage.ErrSensitivePath
 	}
 
 	if err := os.MkdirAll(filepath.Dir(resolved), 0o700); err != nil {
@@ -133,7 +134,7 @@ func collectScreenshotAllowedRoots(cwd string, extraRoots []string) []string {
 func resolveWritablePathWithSymlinks(cleaned string) (string, error) {
 	if linfo, err := os.Lstat(cleaned); err == nil {
 		if linfo.Mode()&os.ModeSymlink != 0 || linfo.IsDir() {
-			return "", deskweb.ErrPathTraversal
+			return "", webpage.ErrPathTraversal
 		}
 	}
 	// 向上查找最深已存在祖先目录并展开符号链接，阻断工作区内指向外部目录的符号链接逃逸。
@@ -145,13 +146,13 @@ func resolveWritablePathWithSymlinks(cleaned string) (string, error) {
 			if info.Mode()&os.ModeSymlink != 0 {
 				realBase, rErr := filepath.EvalSymlinks(cur)
 				if rErr != nil {
-					return "", deskweb.ErrPathTraversal
+					return "", webpage.ErrPathTraversal
 				}
 				return joinTail(filepath.Clean(realBase), tail), nil
 			}
 			realBase, rErr := filepath.EvalSymlinks(cur)
 			if rErr != nil {
-				return "", deskweb.ErrPathTraversal
+				return "", webpage.ErrPathTraversal
 			}
 			return joinTail(filepath.Clean(realBase), tail), nil
 		}

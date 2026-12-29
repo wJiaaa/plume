@@ -10,6 +10,7 @@ import (
 	"time"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -19,13 +20,13 @@ const verificationTabOpenTimeout = 12 * time.Second
 func (c *Controller) OpenURL(ctx context.Context, sessionID, surfaceID, rawInput, cwd string, newTab bool) (deskweb.TabInfo, error) {
 	svc := c.Service()
 	if svc == nil || svc.BrowserManager() == nil {
-		return deskweb.TabInfo{}, deskweb.ErrDriverUnavailable
+		return deskweb.TabInfo{}, webpage.ErrDriverUnavailable
 	}
 	if !c.BrowserEnabled() {
 		return deskweb.TabInfo{}, errors.New("browser: native browser module disabled")
 	}
 	resolvedURL, err := browserdata.ResolveOmniboxInput(svc.BrowserSettings().Get(), rawInput, func(u string) error {
-		_, _, sErr := deskweb.ValidateOpenURLScheme(u)
+		_, _, sErr := webpage.ValidateOpenURLScheme(u)
 		return sErr
 	})
 	if err != nil {
@@ -36,12 +37,12 @@ func (c *Controller) OpenURL(ctx context.Context, sessionID, surfaceID, rawInput
 	if effCWD == "" && c.deps.ResolveSessionCWD != nil {
 		effCWD = c.deps.ResolveSessionCWD(poolSID)
 	}
-	target, err := deskweb.ResolveTarget(resolvedURL, deskweb.PolicyOptions{CWD: effCWD, DataDir: c.dataDir()})
+	target, err := webpage.ResolveTarget(resolvedURL, webpage.PolicyOptions{CWD: effCWD, DataDir: c.dataDir()})
 	if err != nil {
 		return deskweb.TabInfo{}, err
 	}
 	mgr := svc.BrowserManager()
-	if target.Kind == deskweb.TargetLocalHTML {
+	if target.Kind == webpage.TargetLocalHTML {
 		mgr.ApproveFile(poolSID, target.LocalPath)
 	} else if _, canonicalOrigin, host, ok := deskweb.NormalizeOrigin(target.URL); ok && !browserdata.IsCloudMetadataHost(host) {
 		mgr.ApproveOrigin(poolSID, canonicalOrigin)
@@ -59,7 +60,7 @@ func (c *Controller) OpenURL(ctx context.Context, sessionID, surfaceID, rawInput
 func (c *Controller) NavigateAction(ctx context.Context, sessionID, tabID, action string) error {
 	svc := c.Service()
 	if svc == nil || svc.BrowserManager() == nil {
-		return deskweb.ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	poolSID := c.resolvePoolSID(sessionID)
 	mgr := svc.BrowserManager()
@@ -123,7 +124,7 @@ func (c *Controller) toggleMute(sessionID, tabID string) bool {
 func (c *Controller) UpdateViewport(ctx context.Context, sessionID, tabID string, vp deskweb.ViewportSpec) (deskweb.TabInfo, error) {
 	svc := c.Service()
 	if svc == nil || svc.BrowserManager() == nil {
-		return deskweb.TabInfo{}, deskweb.ErrDriverUnavailable
+		return deskweb.TabInfo{}, webpage.ErrDriverUnavailable
 	}
 	poolSID := c.resolvePoolSID(sessionID)
 	info, err := svc.BrowserManager().UpdateViewport(ctx, poolSID, tabID, vp, false)
@@ -209,8 +210,8 @@ func (c *Controller) SetSurfaceVisible(sessionID, surfaceID string, panelTabID i
 }
 
 // OpenVerificationTab 在主线程揭示目标浏览器面板并确定权威租约与表面后，于后台协程打开人机验证页。
-func (c *Controller) OpenVerificationTab(sessionID string, target deskweb.ResolvedTarget) {
-	if c == nil || c.closing.Load() || !c.BrowserEnabled() || target.Kind != deskweb.TargetHTTP {
+func (c *Controller) OpenVerificationTab(sessionID string, target webpage.ResolvedTarget) {
+	if c == nil || c.closing.Load() || !c.BrowserEnabled() || target.Kind != webpage.TargetHTTP {
 		return
 	}
 	svc := c.Service()
