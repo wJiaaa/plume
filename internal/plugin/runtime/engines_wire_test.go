@@ -240,7 +240,7 @@ func (l *engineWireLauncher) handleRequest(ch *engineWireChild, env pluginapi.En
 		if err != nil {
 			return
 		}
-		sel, err := pluginapi.Negotiate(req.API, pluginapi.V2_14Range)
+		sel, err := pluginapi.Negotiate(req.API, pluginapi.V2_15Range)
 		if err != nil {
 			return
 		}
@@ -312,7 +312,7 @@ func setupEngineWireRuntime(t *testing.T, pluginID, helperBinName string) (*Runt
 
 	m := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion, ID: pluginID, Version: "1.0.0",
-		DisplayName: pluginID, API: pluginapi.V2_14Range, Runtime: pluginapi.RuntimeNativeBin,
+		DisplayName: pluginID, API: pluginapi.V2_15Range, Runtime: pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(binBytes))}},
 		Engines:   []pluginapi.EngineDecl{{ID: "coder", DisplayName: "Coder Engine"}},
 		Capabilities: []pluginapi.CapabilityGrant{
@@ -364,8 +364,8 @@ func TestEngineWiringProcStdioRoutingAndInstanceCloseCleanup(t *testing.T) {
 	launcher.mu.Lock()
 	sel := launcher.selectedAPI[pluginID]
 	launcher.mu.Unlock()
-	if sel.Major != 2 || sel.Minor != 14 {
-		t.Fatalf("expected negotiated protocol 2.14, got %s", sel.String())
+	if sel.Major != 2 || sel.Minor != 15 {
+		t.Fatalf("expected negotiated protocol 2.15, got %s", sel.String())
 	}
 
 	// 2. 验证 InvokeCapability 克隆 Binaries 白名单（白名单内放行，白名单外拒绝）。

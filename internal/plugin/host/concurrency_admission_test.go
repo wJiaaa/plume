@@ -103,7 +103,7 @@ func TestFourChannelConcurrencyAndZeroBlocking(t *testing.T) {
 		ID:              "fixture.conc",
 		Version:         "2.0.0",
 		DisplayName:     "Concurrent External",
-		API:             pluginapi.V2_14Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Tools: []pluginapi.ToolDef{{
 			Name:        "echo",
@@ -130,7 +130,7 @@ func TestFourChannelConcurrencyAndZeroBlocking(t *testing.T) {
 	})
 
 	launcher := &inProcMockLauncher{
-		apiRange:        pluginapi.V2_14Range,
+		apiRange:        pluginapi.V2_15Range,
 		toolConcurrency: 2,
 		onTool: func(stopCh <-chan struct{}, _ VerifiedImage, call pluginapi.ToolCall) (json.RawMessage, *pluginapi.Error) {
 			toolEntered <- string(call.Input)

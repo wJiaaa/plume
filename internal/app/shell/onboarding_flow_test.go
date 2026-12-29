@@ -37,8 +37,16 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 		replayed = true
 		return true
 	}
+	h.tester.Advance(400 * time.Millisecond)
 	h.app.settings.dialog.OpenOnboarding()
 	h.tester.Frame()
+	h.drainUpdates()
+	if replayed {
+		t.Fatal("设置弹窗还在退场时就开播，会把弹窗截进开场画面")
+	}
+	h.tester.Advance(400 * time.Millisecond)
+	h.tester.Frame()
+	h.drainUpdates()
 	if !replayed {
 		t.Fatal("设置页重看引导入口应触发新 3D 开场重播")
 	}

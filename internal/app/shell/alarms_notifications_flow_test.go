@@ -85,7 +85,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "Demo Cron",
 			Description:     "通用 v2.8 闹钟与通知闭环验证插件",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -110,7 +110,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: demoPluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: demoPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
 			_ = srv.OnStarted(func(_ context.Context, host *pluginsdk.Host) {
 				hostMu.Lock()
 				demoHost = host
@@ -180,7 +180,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "高优看板",
 			Description:     "验证 AutoReadOnPage 通知优先跳转独立页",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -195,7 +195,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: priorityPagePluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: priorityPagePluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
@@ -209,13 +209,13 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	t.Cleanup(unregV2)
 
 	h.applyUntil("内置与测试插件目录同步完成", func() bool {
-		var sawFestival, sawDemo, sawPrio bool
+		var sawImage, sawDemo, sawPrio bool
 		for _, e := range pluginRT.CatalogSnapshot() {
 			if e.Phase == "starting" {
 				return false
 			}
-			if e.ID == "plume.festival" && e.Phase == "ready" {
-				sawFestival = true
+			if e.ID == "plume.image" {
+				sawImage = true
 			}
 			if e.ID == demoPluginID {
 				sawDemo = true
@@ -224,7 +224,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 				sawPrio = true
 			}
 		}
-		return sawFestival && sawDemo && sawPrio
+		return sawImage && sawDemo && sawPrio
 	})
 	drainHarnessUpdates(h)
 

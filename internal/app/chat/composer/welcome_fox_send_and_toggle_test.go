@@ -1,4 +1,4 @@
-// welcome_fox_send_and_toggle_test.go 验证首页发送 8 类反应从头演到尾并贴着输入框、提前收尾与立即消失、设置开关即时显隐与减弱动态效果静态表情切换。
+// welcome_fox_send_and_toggle_test.go 验证首页发送 8 类反应贴着输入框演完并留在对话页、对话里接着发和正文挨近时的分寸、设置开关即时显隐与减弱动态效果静态表情切换。
 package composer
 
 import (
@@ -42,7 +42,7 @@ func (h *welcomeFoxHarness) sendFromHome(t *testing.T, text string, attachImg bo
 		t.Fatalf("应立即调用 SubmitComposer，got=%d", submitted)
 	}
 	rt := welcomeFoxRuntimeFor(h.app, h.cp)
-	if rt == nil || !rt.farewellActiveSig.Peek() {
+	if rt == nil || !rt.ctrl.SendShowActive() {
 		t.Fatal("发送后狐狸应立刻开始演出")
 	}
 	return rt
@@ -55,8 +55,36 @@ func (h *welcomeFoxHarness) orange() (image.Rectangle, int) {
 	return findFoxOrangeBounds(h.tt.Image(), ui.Rect{W: 1180, H: 760}, 1)
 }
 
-// maxShowFrames 是推进到演出上限所需的帧数，超过即视为卡住。
-const maxShowFrames = int(pixelfox.SendShowMaxSec)*60 + 10
+// maxShowFrames 是下落、最长反应再走回座位所需的帧数，超过即视为卡住。
+const maxShowFrames = 7*60 + 10
+
+// waitSeated 推进到狐狸演完并坐回座位。
+func (h *welcomeFoxHarness) waitSeated(t *testing.T, rt *welcomeFoxRuntime) {
+	t.Helper()
+	for i := 0; rt.ctrl.SendShowActive(); i++ {
+		if i > maxShowFrames {
+			act, at := rt.ctrl.Action()
+			t.Fatalf("没有按时坐回去，停在 %q %.2fs", act, at)
+		}
+		h.step()
+	}
+}
+
+// requireSeated 核对狐狸稳稳坐在对话页的输入框上，并且之后一直都在。
+func (h *welcomeFoxHarness) requireSeated(t *testing.T) {
+	t.Helper()
+	for i := range 240 {
+		h.step()
+		box, n := h.orange()
+		card := h.cardRect()
+		if n < 60 {
+			t.Fatalf("第 %d 帧狐狸不见了", i)
+		}
+		if float64(box.Max.Y) < float64(card.Y)-24 || float64(box.Min.Y) < float64(card.Y)-90 {
+			t.Fatalf("第 %d 帧狐狸离开了座位: %v 输入框顶 %.1f", i, box, card.Y)
+		}
+	}
+}
 
 func TestWelcomeFoxSendPlaysEightReactionsInFullOnTheInputEdge(t *testing.T) {
 	longText := strings.Repeat("请帮我梳理这份包含系统架构、并发边界、回滚策略与验收指标的长篇技术设计方案。", 24)
@@ -81,18 +109,11 @@ func TestWelcomeFoxSendPlaysEightReactionsInFullOnTheInputEdge(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newWelcomeFoxHarnessWithOpts(t, welcomeFoxHarnessOpts{width: 1180, height: 760})
 			rt := h.sendFromHome(t, tc.text, tc.attachImg)
-			if rt.farewellCategory != tc.wantKind {
-				t.Fatalf("分类错误: got=%q want=%q", rt.farewellCategory, tc.wantKind)
-			}
-			if prev, dup := seenActions[rt.farewellAction]; dup {
-				t.Fatalf("类别 %s 与 %s 首选动作撞车: %q", tc.wantKind, prev, rt.farewellAction)
-			}
-			seenActions[rt.farewellAction] = tc.wantKind
 
 			var acts []string
 			reactT := 0.0
 			rideFrames := 0
-			for i := 0; rt.farewellActiveSig.Peek(); i++ {
+			for i := 0; rt.ctrl.SendShowActive(); i++ {
 				if i > maxShowFrames {
 					t.Fatalf("演出没有按时结束，停在 %v", acts)
 				}
@@ -104,7 +125,7 @@ func TestWelcomeFoxSendPlaysEightReactionsInFullOnTheInputEdge(t *testing.T) {
 				if len(acts) == 0 || acts[len(acts)-1] != act {
 					acts = append(acts, act)
 				}
-				if act == rt.farewellAction {
+				if len(acts) == 2 {
 					reactT = at
 				}
 				// 下落阶段双脚不离地，用画面核对它和正在飞的输入框贴在一起。
@@ -119,21 +140,26 @@ func TestWelcomeFoxSendPlaysEightReactionsInFullOnTheInputEdge(t *testing.T) {
 			if rideFrames < 3 {
 				t.Fatalf("下落阶段只核对到 %d 帧", rideFrames)
 			}
-			if len(acts) != 3 || acts[1] != rt.farewellAction {
-				t.Fatalf("演出顺序 %v，应为下落、%s、钻走", acts, rt.farewellAction)
+			if len(acts) != 2 {
+				t.Fatalf("演出顺序 %v，应为下落、反应", acts)
 			}
+			if got := pixelfox.ClassifySend(pixelfox.SendInput{Text: tc.text, ImageCount: map[bool]int{true: 1}[tc.attachImg]}); got != tc.wantKind {
+				t.Fatalf("分类错误: got=%q want=%q", got, tc.wantKind)
+			}
+			if prev, dup := seenActions[acts[1]]; dup {
+				t.Fatalf("类别 %s 与 %s 首选动作撞车: %q", tc.wantKind, prev, acts[1])
+			}
+			seenActions[acts[1]] = tc.wantKind
 			if reactT < 1.9 {
-				t.Fatalf("%s 只演了 %.2fs", rt.farewellAction, reactT)
+				t.Fatalf("%s 只演了 %.2fs", acts[1], reactT)
 			}
-			if _, n := h.orange(); n != 0 {
-				t.Fatalf("演完后对话页残留狐狸像素: %d", n)
-			}
+			h.requireSeated(t)
 		})
 	}
 }
 
-func TestWelcomeFoxSendShowEndsEarly(t *testing.T) {
-	setup := func(t *testing.T) (*welcomeFoxHarness, *welcomeFoxRuntime) {
+func TestWelcomeFoxInConversation(t *testing.T) {
+	setup := func(t *testing.T) (*welcomeFoxHarness, *welcomeFoxRuntime, string) {
 		h := newWelcomeFoxHarnessWithOpts(t, welcomeFoxHarnessOpts{width: 1180, height: 760})
 		// 两个会话共用同一窗格，用于演出途中切走。
 		h.app.Views = map[string]*state.SessionView{"a": {Id: "a"}, "b": {Id: "b"}}
@@ -142,78 +168,130 @@ func TestWelcomeFoxSendShowEndsEarly(t *testing.T) {
 		for range 60 {
 			h.step()
 		}
-		if act, _ := rt.ctrl.Action(); act != rt.farewellAction {
-			t.Fatalf("约 1 秒时应正在演 %q，实际 %q", rt.farewellAction, act)
+		act, _ := rt.ctrl.Action()
+		if act == "" || act == "sendRide" {
+			t.Fatalf("约 1 秒时应正在演反应，实际 %q", act)
 		}
-		return h, rt
+		return h, rt, act
 	}
-	leaves := func(t *testing.T, h *welcomeFoxHarness, rt *welcomeFoxRuntime) {
-		t.Helper()
-		for i := 0; rt.farewellActiveSig.Peek(); i++ {
-			if i > 110 {
-				act, at := rt.ctrl.Action()
-				t.Fatalf("提前收尾没有完成，停在 %q %.2fs", act, at)
-			}
-			h.step()
-			if act, _ := rt.ctrl.Action(); act == rt.farewellAction {
-				t.Fatal("收尾后又回到原来的反应")
+	sendAgain := func(h *welcomeFoxHarness, text string) {
+		h.host.SubmitComposer = func(_ string, _ bool, setText func(string)) {
+			h.cp.EnsureComposer().Input = ""
+			if setText != nil {
+				setText("")
 			}
 		}
-		for range 30 {
-			h.step()
-		}
-		if _, n := h.orange(); n != 0 {
-			t.Fatalf("离开后又出现狐狸像素: %d", n)
-		}
+		h.cp.EnsureComposer().Input = text
+		h.syncSignals()
+		v := newView(h.app, h.host)
+		v.submitComposerForPane(v.composerBinding(h.cp), nil, false)
+		h.step()
+	}
+	fits := func(h *welcomeFoxHarness, act string) bool {
+		return pixelfox.ActionMaxLeftCells(act) <= 14
 	}
 
-	t.Run("接着打字", func(t *testing.T) {
-		h, rt := setup(t)
+	t.Run("接着打字时看向光标", func(t *testing.T) {
+		h, rt, act := setup(t)
 		card := h.cardRect()
 		h.tt.ClickAt(ui.Point{X: card.X + 60, Y: card.Y + 24})
 		h.step()
-		if act, _ := rt.ctrl.Action(); act != rt.farewellAction {
-			t.Fatalf("只点输入框不打字不应打断反应，实际 %q", act)
+		if got, _ := rt.ctrl.Action(); got != act {
+			t.Fatalf("只点输入框不打字不应打断反应，实际 %q", got)
 		}
 		h.tt.Type("再补一句")
 		h.step()
 		if got := h.cp.EnsureComposer().Input; got != "再补一句" {
 			t.Fatalf("演出期间打字应正常进入输入框，实际 %q", got)
 		}
-		leaves(t, h, rt)
+		if got, _ := rt.ctrl.Action(); got == act {
+			t.Fatal("开始打字后应停下反应看向光标")
+		}
+		h.waitSeated(t, rt)
+		h.requireSeated(t)
 	})
-	t.Run("再发一条", func(t *testing.T) {
-		h, rt := setup(t)
-		h.host.SubmitComposer = func(string, bool, func(string)) {}
-		h.cp.EnsureComposer().Input = "第二条"
-		v := newView(h.app, h.host)
-		v.submitComposerForPane(v.composerBinding(h.cp), nil, false)
-		h.step()
-		leaves(t, h, rt)
+	t.Run("接着发还有反应", func(t *testing.T) {
+		h, rt, _ := setup(t)
+		h.waitSeated(t, rt)
+		sendAgain(h, "报错了")
+		if act, _ := rt.ctrl.Action(); act != "error" {
+			t.Fatalf("上方空着时应演完整反应，实际 %q", act)
+		}
+		h.waitSeated(t, rt)
+		h.requireSeated(t)
 	})
-	t.Run("正文快碰到", func(t *testing.T) {
-		h, rt := setup(t)
+	t.Run("正文挨近时收小动作", func(t *testing.T) {
+		h, rt, act := setup(t)
 		h.app.Views["a"].TranscriptViewport.ContentBottomY = h.cardRect().Y - 40
 		h.step()
-		leaves(t, h, rt)
+		if got, _ := rt.ctrl.Action(); got == act {
+			t.Fatal("正文挨近后应提前收起大反应")
+		}
+		h.waitSeated(t, rt)
+		for _, text := range []string{"报错了", "这是什么？", "帮我写个脚本", "谢谢"} {
+			sendAgain(h, text)
+			got, _ := rt.ctrl.Action()
+			if got == "" || !fits(h, got) {
+				t.Fatalf("正文挨着时发 %q 应只做原地小动作，实际 %q", text, got)
+			}
+		}
+		h.requireSeated(t)
 	})
-	t.Run("切走会话", func(t *testing.T) {
-		h, rt := setup(t)
+	t.Run("往上翻看时缩下去让出字", func(t *testing.T) {
+		h, rt, _ := setup(t)
+		h.waitSeated(t, rt)
+		top := func() int { r, _ := h.orange(); return r.Min.Y }
+		seated, vp := top(), &h.app.Views["a"].TranscriptViewport
+		vp.ContentBelowView = 200
+		for range 30 {
+			h.step()
+		}
+		ducked, n := h.orange()
+		if down := ducked.Min.Y - seated; down < 14 || down > 30 || n < 60 {
+			t.Fatalf("应缩下去 21pt 上下（耳朵自己会动几个像素）且仍露着脸，实际下移 %d，像素 %d", down, n)
+		}
+		if card := h.cardRect(); float32(ducked.Max.Y) > card.Y+1 {
+			t.Fatalf("缩下去的身子不应画到输入框上: fox=%+v card=%+v", ducked, card)
+		}
+		vp.ContentBelowView = 0
+		for range 30 {
+			h.step()
+		}
+		if back := top(); max(back-seated, seated-back) > 2 {
+			t.Fatalf("翻回底部应坐回原位，原来 %d，现在 %d", seated, back)
+		}
+	})
+	t.Run("平时只做原地小动作", func(t *testing.T) {
+		h, rt, _ := setup(t)
+		h.waitSeated(t, rt)
+		played := 0
+		for range 60 * 60 {
+			h.step()
+			if act, at := rt.ctrl.Action(); act != "" {
+				if !fits(h, act) {
+					t.Fatalf("对话里不应走开或掏大道具，实际 %q", act)
+				}
+				if at < 0.02 {
+					played++
+				}
+			}
+		}
+		if played == 0 {
+			t.Fatal("一分钟里应有小动作，不能一直呆坐")
+		}
+	})
+	t.Run("切会话还在", func(t *testing.T) {
+		h, rt, _ := setup(t)
 		h.cp.SessionID, h.app.CurrentID = "b", "b"
 		h.syncSignals()
-		h.step()
-		if rt.farewellActiveSig.Peek() {
-			t.Fatal("切走会话后应立即结束")
-		}
-		if _, n := h.orange(); n != 0 {
-			t.Fatalf("切走会话的第一帧仍有狐狸像素: %d", n)
-		}
+		h.waitSeated(t, rt)
+		h.requireSeated(t)
 	})
-	t.Run("关掉开关", func(t *testing.T) {
-		h, rt := setup(t)
+	t.Run("关掉开关立即消失", func(t *testing.T) {
+		h, _, _ := setup(t)
 		h.app.Prefs.SetHomePixelFox(state.BoolPtr(false))
 		h.step()
-		if _, n := h.orange(); rt.farewellActiveSig.Peek() || n != 0 {
+		if _, n := h.orange(); n != 0 {
 			t.Fatalf("关掉开关后应立即消失，像素 %d", n)
 		}
 	})
@@ -289,7 +367,7 @@ func TestWelcomeFoxReducedMotionNoContinuousFramesAndStaticExpressionSwap(t *tes
 		t.Fatal("减弱动态效果下静置 12 秒画面不应产生任何像素波动")
 	}
 
-	// 2. 发送消息：不启动连续动画帧，立即静态切换表情，保持到看得清的时长后直接退出。
+	// 2. 发送消息：不启动连续动画帧，立即静态切换表情，保持到看得清的时长后坐好。
 	h.host.SubmitComposer = func(_ string, _ bool, setText func(string)) {
 		comp := h.cp.EnsureComposer()
 		comp.Input = ""
@@ -325,16 +403,16 @@ func TestWelcomeFoxReducedMotionNoContinuousFramesAndStaticExpressionSwap(t *tes
 			t.Fatalf("减弱动态效果下表情展示期间不应出现过程动画帧变化: got=%+v want=%+v", ctrl.Pose(), swappedPose)
 		}
 	}
-	// 到点后直接撤掉，不残留。
-	for range 8 {
+	// 到点后换回静坐，留在对话页。
+	for range 12 {
 		h.tt.Advance(100 * time.Millisecond)
 		h.tt.Frame()
 	}
-	if rt := welcomeFoxRuntimeFor(h.app, h.cp); rt != nil && rt.farewellActiveSig.Peek() {
-		t.Fatal("减弱动态效果下到点后应撤掉狐狸")
+	if ctrl.Pose() != restPose {
+		t.Fatalf("减弱动态效果下到点后应坐好: got=%+v", ctrl.Pose())
 	}
-	if _, n := h.orange(); n != 0 {
-		t.Fatalf("减弱动态效果下结束后残留狐狸像素: %d", n)
+	if _, n := h.orange(); n < 60 {
+		t.Fatalf("减弱动态效果下狐狸也应留在对话页，像素 %d", n)
 	}
 }
 

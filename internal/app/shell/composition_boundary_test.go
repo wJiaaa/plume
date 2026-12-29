@@ -1510,10 +1510,10 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		// 只占用内置插件 ID，避免重复槽位在宿主批量注册前就触发视图校验失败。
 		dupManifest := pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
-			ID:              "plume.festival",
+			ID:              "plume.image",
 			DisplayName:     "A020 注册冲突",
 			Version:         "1.0.0",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		}

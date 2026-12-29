@@ -23,6 +23,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		h.app.Prefs.SetReduceMotion(reduceMotion)
+		// 输入框上的小狐狸隔几秒会自己动一下，这里只验面板动画有没有收干净。
+		h.app.Prefs.SetHomePixelFox(state.BoolPtr(false))
 		h.tester.Resize(1240, 760)
 		now := time.Now().UnixMilli()
 		s := seedTestSession(t, h, "面板展开动画验证", []llm.Message{

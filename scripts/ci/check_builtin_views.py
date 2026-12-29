@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plume 内置插件原生视图机械门禁（T05）：
 1. 物理清旧校验（D01–D39 及后续外置剥离、ops/usage、vcs/worktree 与 ops/sessioncards 收归本体与 V05 退役已删文件/目录与退役符号零残留）；
-2. internal/app/pluginviews/... 7 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 9 份内置契约清单槽位排他性、shell/*.go 全量 17 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+2. internal/app/pluginviews/... 1 叶子包（ops/image）直接依赖隔离、零锁与包级 GoDoc；
+3. 1 份内置契约清单槽位排他性、shell/*.go 全量 1 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -94,10 +94,11 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/app/pluginviews/collab/sessions",
     # V2.14 内部公开契约清零后的防回潮路径。
     "internal/plugin/runtime/capext/worktree_collab_parent_queue.go",
-    # Wave 6 拍档外置剥离后的防回潮路径。
+    # Wave 6 拍档与节日氛围外置剥离后的防回潮路径。
     "internal/plugin/builtin/collab/bots",
     "internal/app/pluginviews/collab/bots",
     "internal/app/shell/pluginops/collab/native_host.go",
+    "internal/plugin/builtin/ops/festival",
 )
 
 # 生产代码中严禁残留的全局退役标识符。
@@ -203,9 +204,8 @@ EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "ops/image",
 )
 
-# 2 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
+# 1 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
-    "ops/festival": "plume.festival",
     "ops/image": "plume.image",
 }
 
@@ -971,7 +971,7 @@ def check_views_isolation(root: Path, errors: list[str]) -> int:
 
 
 def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
-    """收集 13 个内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
+    """收集内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
     out: dict[str, dict[str, str]] = {}
     for rel_pkg in BUILTIN_MANIFEST_PLUGINS:
         pkg_dir = root / "internal/plugin/builtin" / rel_pkg
@@ -989,7 +989,7 @@ def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
 
 
 def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, int]:
-    """③ 13 份内置清单槽位排他性 + shell wire_*.go 26 项静态原生绑定 + 关键测试存在性核查。"""
+    """③ 内置清单槽位排他性 + shell wire_*.go 静态原生绑定 + 关键测试存在性核查。"""
     pkg_consts_by_import = load_builtin_pkg_consts(root)
     manifest_slots_by_plugin: dict[str, set[tuple[str, str]]] = {}
     manifest_count = 0
@@ -1308,11 +1308,10 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 3 份内置契约插件清单（含全部原生绑定对应槽位 + festival）。
+    # 2. 1 份内置契约插件清单（含全部原生绑定对应槽位）。
     slots_by_pid: dict[str, list[tuple[str, str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid, ""))
-    slots_by_pid["plume.festival"].append(("home_backdrop", "festival", ""))
 
     rev_enum = {v: k for k, v in UISLOT_ENUM_MAP.items()}
     for rel_pkg, pid in BUILTIN_MANIFEST_PLUGINS.items():
@@ -1345,7 +1344,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 3. shell wire_views.go 注册全部 17 项原生绑定键。
+    # 3. shell wire_views.go 注册全部 15 项原生绑定键。
     reg_lines = []
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         reg_lines.append(

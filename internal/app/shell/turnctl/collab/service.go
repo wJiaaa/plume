@@ -49,7 +49,7 @@ var (
 // StartTurnFunc 描述在 UI 主线程带显式触发因果启动单轮对话的唯一发轮入口，通常直接绑定 turnctl.Controller.StartTurnAs。
 type StartTurnFunc func(
 	view *state.SessionView,
-	text string,
+	text, displayText string,
 	images []llm.Content,
 	isContinue bool,
 	model state.ComposerModel,

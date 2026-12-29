@@ -319,14 +319,14 @@ func (t *Controller) deliverCollabQueueItem(pid, cid string, storeChild session.
 // StartTurnAs 以显式必填 TurnCause 在主线程启动单轮对话（供子会话与派生会话使用，禁止隐式回退为 CauseHuman）。
 func (t *Controller) StartTurnAs(
 	view *state.SessionView,
-	text string,
+	text, displayText string,
 	images []llm.Content,
 	isContinue bool,
 	model state.ComposerModel,
 	cause delivery.TurnCause,
 	fileRefs ...llm.FileAttachment,
 ) bool {
-	return t.startTurnCore(view, text, images, isContinue, model, cause, nil, turnLaunchMeta{}, fileRefs...)
+	return t.startTurnCore(view, text, images, isContinue, model, cause, nil, turnLaunchMeta{displayText: displayText}, fileRefs...)
 }
 
 // StartCollabTurn 以 CollabHub 领取的协作唤醒批次在空闲会话上启动自动续跑轮，

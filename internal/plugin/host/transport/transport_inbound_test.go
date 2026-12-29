@@ -405,7 +405,7 @@ func serveOutboundRequests(h *mockPipeHarness) <-chan pluginapi.Op {
 				req, _ := pluginapi.DecodeHelloRequest(env.Body)
 				body, _ = json.Marshal(pluginapi.HelloResponse{
 					PluginID: req.PluginID, PluginVersion: req.PluginVersion,
-					ManifestSHA256: req.ManifestSHA256, Selected: pluginapi.Version{Major: 2, Minor: 14},
+					ManifestSHA256: req.ManifestSHA256, Selected: pluginapi.Version{Major: 2, Minor: 15},
 					Nonce: req.Nonce, Concurrency: 4,
 				})
 			case pluginapi.OpCommandList:
@@ -443,7 +443,7 @@ func assertOutboundOperations(t *testing.T, h *mockPipeHarness, notifies <-chan 
 	ctx := context.Background()
 	sha := strings.Repeat("a", 64)
 	if hr, err := h.tr.Hello(ctx, pluginapi.HelloRequest{
-		PluginID: "com.example.full", PluginVersion: "1.0.0", ManifestSHA256: sha, API: pluginapi.V2_14Range,
+		PluginID: "com.example.full", PluginVersion: "1.0.0", ManifestSHA256: sha, API: pluginapi.V2_15Range,
 	}); err != nil || hr.Concurrency != 4 {
 		t.Fatalf("Hello failed: hr=%+v err=%v", hr, err)
 	}

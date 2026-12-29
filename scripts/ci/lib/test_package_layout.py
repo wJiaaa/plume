@@ -158,7 +158,7 @@ class TestPackageLayoutGate(unittest.TestCase):
 
         cases = (
             ("internal/app/state", "state", 31, "30"),
-            ("internal/app/pluginviews/collab/bots", "bots", 21, "20"),
+            ("internal/app/pluginviews/collab/demo", "demo", 21, "20"),
             ("internal/app/state/sub", "sub", 21, "20"),
             ("internal/app/chat/demo", "demo", 21, "20"),
         )

@@ -1,4 +1,4 @@
-// text_repetition_collab_live_test.go 在真实无头壳与真实内置插件下验证子智能体复读回报续跑以及拍档群聊成员复读停下不等待。
+// text_repetition_collab_live_test.go 在真实无头壳与真实内置插件下验证子智能体复读时停下、回报主对话并续跑。
 package shell
 
 import (

@@ -6,6 +6,9 @@ import (
 	"math"
 )
 
+// seatActionCells 是坐在原位的小动作最大左伸格数。
+const seatActionCells = 14
+
 // IdlePoolNames 返回闲时动作池中全部去重动作名称（保持声明顺序）。
 func IdlePoolNames() []string {
 	seen := make(map[string]bool, len(idleActionPool))
@@ -56,6 +59,11 @@ func (c *Controller) ActionFitsClearance(name string) bool {
 	}
 	eff := c.layout.EffectiveCellSize()
 	return float64(def.maxLeftCells)*eff <= c.layout.LeftClearance
+}
+
+// SeatClearance 返回只够原地小动作的左侧空隙，填进 Layout.LeftClearance 后不会再走开或掏出大道具。
+func SeatClearance(cellSize float64) float64 {
+	return seatActionCells*cellSize + 0.5
 }
 
 func (c *Controller) pickFittingAction(pool []string, avoid string) (string, bool) {

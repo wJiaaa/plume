@@ -12,6 +12,9 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/shell/turnctl"
+	"plume/internal/app/state"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/plugin/runtime/capext"
@@ -102,5 +105,73 @@ func TestCapextSubsessionAdapterWaitAndReportMarshalSessionSnapshot(t *testing.T
 	var pe *pluginapi.Error
 	if !errors.As(missingErr, &pe) || pe.Code != pluginapi.CodeNotFound {
 		t.Fatalf("missing session Report must map to CodeNotFound, got=%v", missingErr)
+	}
+}
+
+func TestCapextSubsessionAdapterStartForwardsDisplayTextAndSteerIgnoresIt(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	a, rt, _ := newCollabTestState(t, store)
+	turnCtl := &turnctl.Controller{App: a}
+
+	var gotPrompt, gotDisplay string
+	host := New(Deps{
+		App:     a,
+		Runtime: rt,
+		Turns:   turnCtl,
+		StartTurn: func(_ *state.SessionView, text, displayText string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+			gotPrompt = text
+			gotDisplay = displayText
+			return true
+		},
+	})
+	t.Cleanup(host.Close)
+
+	deps := &capext.Deps{}
+	host.BindCapextDeps(deps, store)
+
+	sum, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		Owner: "com.plumeai.bots",
+		Title: "子会话展示文本测试",
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	// 1. 普通 Start 透传完整 Prompt 给模型，同时将修剪后的 DisplayText 传入界面展示。
+	res, err := deps.CollabSubsessionOps.Start(ctx, pluginapi.SubsessionStartRequest{
+		SessionID:   sum.ID,
+		Prompt:      "[handoff] full prompt for model",
+		DisplayText: "  简短的用户可见消息  ",
+	})
+	if err != nil || !res.OK || res.Steered {
+		t.Fatalf("adapter Start failed: res=%+v err=%v", res, err)
+	}
+	if gotPrompt != "[handoff] full prompt for model" || gotDisplay != "简短的用户可见消息" {
+		t.Fatalf("DisplayText mismatch: prompt=%q display=%q", gotPrompt, gotDisplay)
+	}
+
+	// 2. Steer=true 命中运行中会话时忽略 DisplayText，仅投递 Prompt 至非人类插话通道。
+	view, _ := a.EnsureSessionView(sum.ID)
+	view.Cancel = func() {}
+	endTurn := rt.Agent.DeliveryBus().BeginTurn(sum.ID)
+	defer endTurn()
+	gotPrompt, gotDisplay = "", ""
+
+	steerRes, err := deps.CollabSubsessionOps.Start(ctx, pluginapi.SubsessionStartRequest{
+		SessionID:   sum.ID,
+		Prompt:      "steer instruction",
+		DisplayText: "should be ignored by steer",
+		Steer:       true,
+	})
+	if err != nil || !steerRes.OK || !steerRes.Steered {
+		t.Fatalf("adapter Steer Start failed: res=%+v err=%v", steerRes, err)
+	}
+	if gotPrompt != "" || gotDisplay != "" {
+		t.Fatalf("Steer path must not call StartTurn: prompt=%q display=%q", gotPrompt, gotDisplay)
+	}
+	item, _, ok := rt.Agent.DeliveryBus().PeekSteered(sum.ID)
+	if !ok || item.Text != "steer instruction" || item.DisplayText != "" {
+		t.Fatalf("Steer must deliver Prompt and ignore DisplayText: ok=%v item=%+v", ok, item)
 	}
 }

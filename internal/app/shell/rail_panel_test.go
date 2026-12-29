@@ -52,7 +52,7 @@ func openTestRailPageForPanelTest(t *testing.T) *harness {
 			Version:         "1.0.0",
 			DisplayName:     "协作面板测试页",
 			Description:     "验证独立页借用右侧面板与独立会话深链路由",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots: []pluginapi.UISlotDecl{{
@@ -64,7 +64,7 @@ func openTestRailPageForPanelTest(t *testing.T) *harness {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: testRailPluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: testRailPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
 			_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil })
 			return srv.RunStream(ctx, r, w)
 		},

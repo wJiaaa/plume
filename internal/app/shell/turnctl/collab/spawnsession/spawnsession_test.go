@@ -64,7 +64,7 @@ func newSpawnTestHarness(t *testing.T) *spawnTestHarness {
 		App:     app,
 		Runtime: rt,
 		Store:   store,
-		StartTurn: func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			h.started.Add(1)
 			return true
 		},

@@ -1681,35 +1681,6 @@ class UIHelper:
         self.click(row)
         self.tick_animation(0.25)
 
-    def open_rail_page(self, labels: tuple[str, ...], *, slot_key_contains: Optional[str] = None) -> None:
-        self.close_settings()
-
-        def _find_rail() -> Optional[dict[str, Any]]:
-            for n in self.nodes():
-                if str(n.get("role") or "") != "button":
-                    continue
-                k = str(n.get("key") or "")
-                # 仅匹配真实侧栏双入口（顶部胶囊 topnav-* 与快捷列表 shortcut-*），防止误点对话区横幅绕过侧栏注册校验。
-                if not (k.startswith("topnav-") or k.startswith("shortcut-")):
-                    continue
-                if slot_key_contains and slot_key_contains in k:
-                    return n
-                lbl = str(n.get("label") or "").strip()
-                if lbl in labels or any(sub in lbl for sub in labels):
-                    return n
-            return None
-
-        btn = _find_rail()
-        if btn is None:
-            # 若当前处于带专属 page_sidebar 的独立页（如 PR / 拍档），先回到主页恢复快捷列表再查找入口。
-            home_btn = self.find(keys=("topnav-home-btn",)) or self.find(labels=("主页", "Home"))
-            if home_btn is not None:
-                self.click(home_btn)
-                self.tick_animation(0.25)
-        btn = self.wait_for(f"rail page button {slot_key_contains or labels}", 6.0, _find_rail)
-        self.click(btn)
-        self.tick_animation(0.35)
-
     def ensure_right_panel_open(self) -> None:
         self.close_settings()
         if self.find(keys=("panel-tabs-scroll",)) is None:

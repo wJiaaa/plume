@@ -42,7 +42,7 @@ func TestDesktopModelCompleteInput(t *testing.T) {
 			err := rt.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
 				Manifest: pluginapi.Manifest{
 					ManifestVersion: pluginapi.ManifestVersion, ID: id, Version: "1.0.0", DisplayName: "Model Probe",
-					API: pluginapi.V2_14Range, Runtime: pluginapi.RuntimeNativeBin,
+					API: pluginapi.V2_15Range, Runtime: pluginapi.RuntimeNativeBin,
 					Activation:   pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 					Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapModelComplete, Reason: "test text completion"}},
 				},

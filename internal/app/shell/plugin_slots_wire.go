@@ -4,7 +4,6 @@ package shell
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -306,14 +305,9 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 }
 
 func (a *app) openCollabPanelTab(req collab.PanelOpenRequest) (statewf.PanelTabRef, bool) {
-	ref, ok := a.panelCtrl.Open(panelframe.OpenRequest{
-		Kind: req.Kind, Scope: req.Scope, Key: req.Key, Multiple: req.Multiple, OpenPanel: req.OpenPanel, Title: req.Title,
+	return a.panelCtrl.Open(panelframe.OpenRequest{
+		Kind: req.Kind, Scope: req.Scope, Key: req.Key, Multiple: req.Multiple, OpenPanel: req.OpenPanel,
 	})
-	// 插件面板标签显示插件设的动态标题，没有时用槽位标题，所以打开后把标题记到这个标签上；键与 Manager.PanelMeta 的多实例标签键一致。
-	if ok && req.PluginID != "" && req.Title != "" && a.pluginUIMgr != nil {
-		a.pluginUIMgr.SetSlotTitle(req.PluginID, fmt.Sprintf("%s:%d", ref.Kind, ref.ID), req.Title)
-	}
-	return ref, ok
 }
 
 func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {

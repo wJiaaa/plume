@@ -178,8 +178,8 @@ func TestWelcomeFoxAllActionsInBoundsNoOverlapOrSink(t *testing.T) {
 		if !ctrl.Play(actName) {
 			t.Fatalf("1240x760 下动作 %q 无法播放 (clearance=%.1fpt)", actName, ctrl.Layout().LeftClearance)
 		}
-		if rt != nil && rt.wakeLoop != nil {
-			rt.wakeLoop()
+		if rt != nil && rt.onSent != nil {
+			rt.onSent()
 		}
 		h.tt.Frame()
 		effCell := pixelfox.EffectiveCellSize(ctrl.Layout().CellSize, float64(scale))
@@ -344,8 +344,8 @@ func TestWelcomeFoxSendReactionsEightByFourStrip(t *testing.T) {
 		if !ctrl.Play(sp.wantAction) {
 			t.Fatalf("%s 无法播放动作 %q", sp.label, sp.wantAction)
 		}
-		if rt != nil && rt.wakeLoop != nil {
-			rt.wakeLoop()
+		if rt != nil && rt.onSent != nil {
+			rt.onSent()
 		}
 		h.tt.Frame()
 

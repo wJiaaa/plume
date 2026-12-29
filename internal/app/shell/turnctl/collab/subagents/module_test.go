@@ -59,7 +59,7 @@ func newTestCollabEnv(t *testing.T, onStartTurn func(sid, prompt string, isConti
 		Runtime: rt,
 		Store:   store,
 		DataDir: dataDir,
-		StartTurn: func(v *state.SessionView, text string, _ []llm.Content, isContinue bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(v *state.SessionView, text, _ string, _ []llm.Content, isContinue bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			if onStartTurn != nil {
 				return onStartTurn(v.Id, text, isContinue)
 			}

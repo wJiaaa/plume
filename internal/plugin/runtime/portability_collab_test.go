@@ -1,4 +1,4 @@
-// portability_collab_test.go 在 V2_14Range 契约下端到端验证全部保留外部能力：
+// portability_collab_test.go 在 V2_15Range 契约下端到端验证全部保留外部能力：
 // Host.DataDir() 握手隔离目录、HandlesOwnedSessionLinks 目录投影、sessions.subsession（含中立 CollabTaskOrigin
 // 与退役 offer/parent.enqueue 拒收）、sessions.peer（含非 Bots SessionKindStandalone 与 PeerInbound 收紧）、
 // Roles + model.context、session.observe.all + session.live、Steward（真实 turnID/脱敏审批/deny/拒 always_allow）、
@@ -102,7 +102,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 		ID:              orchPluginID,
 		Version:         "1.0.0",
 		DisplayName:     "External Orchestrator",
-		API:             pluginapi.V2_14Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 		Capabilities: []pluginapi.CapabilityGrant{
@@ -197,7 +197,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 		ID:              unauthPluginID,
 		Version:         "1.0.0",
 		DisplayName:     "Ungranted Probe",
-		API:             pluginapi.V2_14Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Tools:           []pluginapi.ToolDef{{Name: "probe_denied", Description: "verify denied", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 	}

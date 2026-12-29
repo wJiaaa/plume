@@ -54,7 +54,7 @@ type fontReaderProvider interface {
 // 此处仅保留给经实证必须在主线程兼顾「活跃窗口 + 无头窗外」双上下文的极少数基础设施入口使用
 // （state.App.{reduceMotion,WindowPopout,ResolveConfirmWindowID,CurrentWindow}、appearancehost.ResolvedDarkTarget、
 // markdownstyle.IsBound、pluginui.{ExternalUIAdapter.surfaceSnapshot,BuildPaletteCSS}、
-// pluginops/actions.Host.NotificationItems、shell/plugin_tsx_wire.{deliverChatPane,buildTSXTerminalTheme}）；
+// pluginops/actions.Host.NotificationItems、shell/plugin_tsx_wire.deliverChatPane、shell/plugin_tsx_media_wire.buildTSXTerminalTheme）；
 // 所有活跃 UI 视图构建与事件回调必须直调 ui.Current()。
 func TryCurrentUI() (c *ui.Context) {
 	defer func() {

@@ -59,7 +59,7 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 			ID:              pid,
 			DisplayName:     "Mount Gen Probe",
 			Version:         "1.0.0",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots:         []pluginapi.UISlotDecl{{ID: "panel", Kind: pluginapi.UISlotPanel, Title: "Panel"}},
@@ -356,14 +356,17 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 	}
 	t.Cleanup(unregV2)
 
-	h.applyUntil("onStartup 纯契约内置插件就绪", func() bool {
-		ready := map[string]bool{}
+	h.applyUntil("内置纯契约插件目录就绪", func() bool {
+		seenImage := false
 		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.Phase == "ready" {
-				ready[e.ID] = true
+			if e.Phase == "starting" {
+				return false
+			}
+			if e.ID == "plume.image" {
+				seenImage = true
 			}
 		}
-		return ready["plume.festival"]
+		return seenImage
 	})
 
 	cat := h.app.actions.PluginCatalog(locales.In("zh-Hans"))
@@ -372,7 +375,6 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 		byID[item.ID] = item
 	}
 	wantMeta := map[string]stateplugins.PluginCategory{
-		"plume.festival":             stateplugins.CategoryAppearance,
 		"plume.image":                stateplugins.CategoryWorkspace,
 		"plume.session-status-cards": stateplugins.CategoryAppearance,
 		"plume.usage":                stateplugins.CategoryWorkspace,
@@ -589,7 +591,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "StartPane FingerPrint Probe",
 			Description:     "Test StartPaneFingerprint domain notification",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapUIPublish}},
@@ -600,7 +602,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, in io.Reader, out io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: startItemPluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: startItemPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
 			_ = srv.OnStarted(func(startedCtx context.Context, host *pluginsdk.Host) {
 				go func() {
 					select {
@@ -630,7 +632,6 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 
 	startupBuiltinIDs := []string{
 		startItemPluginID,
-		"plume.festival",
 	}
 	h.applyUntil("全部自启内置插件就绪", func() bool {
 		ready := make(map[string]bool, len(startupBuiltinIDs))
@@ -709,7 +710,7 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 			ID:              "plume.turn-finished-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Turn Finished Probe",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Events:          []pluginapi.EventHook{pluginapi.EventTurnStarted, pluginapi.EventTurnFinished},
@@ -824,7 +825,7 @@ func TestMapPluginOverviewPreservesDesiredEnabledAndPhase(t *testing.T) {
 		Version:         "1.0.0",
 		DisplayName:     "Faulty Worker",
 		Description:     "验证隔离受阻外部插件的目录投影字段透传",
-		API:             pluginapi.V2_14Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{
@@ -1117,7 +1118,7 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 			ID:              "plume.rail-meter-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Rail Meter Probe",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapUIPublish}},

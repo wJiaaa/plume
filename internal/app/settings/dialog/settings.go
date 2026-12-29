@@ -44,6 +44,7 @@ func (a *view) buildSettingsOverlay() {
 	track := &a.host.overlayTrack
 	dialog := overlay.BindDialogHost(track, openReader, reducedFn)
 	mounted := dialog.Mounted
+	a.host.overlayMounted = mounted.Peek
 	prewarm := useSettingsPrewarm(openReader, func() bool { return a.app.Settings.SettingsOpen }, &a.host.prewarmDone, func() {
 		a.app.Settings.SetOpen(a.app.Settings.SettingsOpen)
 	})
@@ -54,6 +55,7 @@ func (a *view) buildSettingsOverlay() {
 		inBuild := firstOpen
 		firstOpen = false
 		if nextOpen && !prevOpen {
+			a.host.afterClosed = nil
 			if w := winSize.Peek().Width; w > 0 && w < kit.CompactWindowWidth && a.app.SidebarOpen {
 				a.app.SetSidebarOpen(false)
 			}
@@ -65,6 +67,10 @@ func (a *view) buildSettingsOverlay() {
 	ui.Watch(mounted.Get, func(isMounted, prevMounted bool) {
 		if prevMounted && !isMounted && !a.app.Settings.SettingsOpen {
 			a.deactivateAllSettingsSections()
+			if fn := a.host.afterClosed; fn != nil {
+				a.host.afterClosed = nil
+				fn()
+			}
 		}
 	})
 

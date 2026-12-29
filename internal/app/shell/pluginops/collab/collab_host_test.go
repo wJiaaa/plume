@@ -292,7 +292,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 			App:            a,
 			Runtime:        rt,
 			ReloadSessions: func() { reconciled.Add(1) },
-			StartTurn: func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+			StartTurn: func(view *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 				// 触发 StartTurn 拒启前关闭 store，使 LIFO 删库补偿失败并走 OnSessionReconcile。
 				_ = store.Close()
 				return false
@@ -342,7 +342,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		host := New(Deps{
 			App:     a,
 			Runtime: rt,
-			StartTurn: func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+			StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 				startCalls.Add(1)
 				return false
 			},
@@ -534,7 +534,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 		App:      a,
 		Runtime:  rt,
 		Sessions: sessCtl,
-		StartTurn: func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(view *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			startTurnCount++
 			sawLoading = view.Loading
 			sawMsgCount = len(view.Messages)
@@ -673,6 +673,7 @@ func TestSubsessionTurnIsLaunchNotHuman(t *testing.T) {
 		SessionID:       spawnedSum.ID,
 		ParentSessionID: parentSum.ID,
 		Prompt:          "inspect repository status",
+		DisplayText:     "看一下仓库状态",
 	})
 	if err != nil || turnID == "" {
 		t.Fatalf("StartSubsessionTurn failed: turnID=%q err=%v", turnID, err)
@@ -696,6 +697,11 @@ func TestSubsessionTurnIsLaunchNotHuman(t *testing.T) {
 	if !obs.hasCause || obs.cause.By != delivery.CauseLaunch || obs.cause.SourceID != parentSum.ID {
 		t.Fatalf("subsession launch turn must record CauseLaunch with parent source: got has=%v cause=%+v wantSource=%q",
 			obs.hasCause, obs.cause, parentSum.ID)
+	}
+	// 界面显示 DisplayText，模型收到的仍是 Prompt。
+	msgs, err := store.Messages(ctx, spawnedSum.ID)
+	if err != nil || len(msgs) == 0 || msgs[0].Text() != "inspect repository status" || msgs[0].DisplayText != "看一下仓库状态" {
+		t.Fatalf("subsession prompt must persist with its display text: msgs=%+v err=%v", msgs, err)
 	}
 }
 

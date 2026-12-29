@@ -444,7 +444,7 @@ func attachWebSurfacesRuntime(t *testing.T, h *harness, drv *e2eFakeWebDriver) (
 
 	h.applyUntil("内置运行时就绪", func() bool {
 		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.ID == "plume.festival" && e.Phase == "ready" {
+			if e.ID == "plume.image" && e.Phase != "starting" {
 				return true
 			}
 		}

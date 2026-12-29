@@ -164,6 +164,7 @@ func (a *capextSubsessionAdapter) Start(ctx context.Context, req pluginapi.Subse
 		CallerOwner:    subsessions.CollabCallerPluginFromContext(ctx),
 		SessionID:      req.SessionID,
 		Prompt:         req.Prompt,
+		DisplayText:    strings.TrimSpace(req.DisplayText),
 		Model:          req.Model,
 		ThinkingEffort: req.ThinkingEffort,
 		IsContinue:     req.IsContinue,

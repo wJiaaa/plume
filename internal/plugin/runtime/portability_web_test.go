@@ -150,7 +150,7 @@ func TestExternalWebCapabilitiesV214ContractAndLeaseCleanup(t *testing.T) {
 		ID:              pluginID,
 		Version:         "1.0.0",
 		DisplayName:     "External Web Probe",
-		API:             pluginapi.V2_14Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Capabilities: []pluginapi.CapabilityGrant{
 			{Name: pluginapi.CapWebPreview, Reason: "external preview artifacts"},

@@ -296,8 +296,6 @@ func (g *Grid) composeFront(s Pose, hx, hy int) {
 		g.drawRows(laptopRows, GridCenterX-10, GridGroundY-8)
 	case propScroll:
 		g.drawScroll(s.PropA, s.PropB)
-	case propEdgePaws:
-		g.drawEdgePaws(s.PropA)
 	}
 	if s.ArmL != "" && s.ArmL != "out" && s.ArmL != "hip" {
 		g.drawArm(s.ArmL, false, hy+sp.dy)

@@ -137,7 +137,7 @@ func serveLeaseStream(
 			if derr != nil {
 				return
 			}
-			sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_14Range)
+			sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_15Range)
 			if nerr != nil {
 				return
 			}
@@ -624,7 +624,7 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 			ID:              pluginID,
 			Version:         "1.0.0",
 			DisplayName:     "Builtin Contract E2E",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Tools: []pluginapi.ToolDef{{
 				Name:        "echo",
@@ -674,7 +674,7 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 					if derr != nil {
 						return derr
 					}
-					sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_14Range)
+					sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_15Range)
 					if nerr != nil {
 						return nerr
 					}
@@ -804,7 +804,7 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 				ID:              "plume.contract-bad-assets",
 				Version:         "1.0.0",
 				DisplayName:     "Bad Builtin Assets",
-				API:             pluginapi.V2_14Range,
+				API:             pluginapi.V2_15Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				UIAssets:        []pluginapi.AssetDigest{{Path: "ui/index.html", SHA256: strings.Repeat("a", 64), Size: 16}},
 			},
@@ -816,7 +816,7 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 				ID:              "plume.contract-bad-entry",
 				Version:         "1.0.0",
 				DisplayName:     "Bad Builtin Entry",
-				API:             pluginapi.V2_14Range,
+				API:             pluginapi.V2_15Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				UISlots:         []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotSettings, ID: "s1", Entry: "ui/index.html"}},
 			},

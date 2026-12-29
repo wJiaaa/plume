@@ -40,19 +40,21 @@ func attachContractPluginsForCollabE2E(t *testing.T, h *harness) *pluginruntime.
 		t.Fatalf("wirePluginRuntimeV2 失败: %v", err)
 	}
 	t.Cleanup(unregV2)
-	h.applyUntil("全部纯契约内置插件就绪", func() bool {
-		ready := map[string]bool{}
+	h.applyUntil("全部纯契约内置插件目录就绪", func() bool {
+		seenImage := false
 		for _, e := range pluginRT.CatalogSnapshot() {
 			if e.Phase == "starting" {
 				return false
 			}
-			if e.Phase == "ready" {
-				ready[e.ID] = true
+			if e.ID == "plume.image" {
+				seenImage = true
 			}
 		}
-		return ready["plume.festival"]
+		return seenImage
 	})
 	drainHarnessUpdates(h)
+	// 正式启动先接插件再画界面；这里界面已经画好，插件若赶在目录监听接上前就绪便没有通知，补一次。
+	h.app.PluginsSignals().BumpCatalog()
 	return pluginRT
 }
 
@@ -60,10 +62,9 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 
-	// 1. 校验全部 2 个纯契约内置插件与 9 个原生内置模块统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
+	// 1. 校验全部 1 个纯契约内置插件与 9 个原生内置模块统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
 	wantAllPlugins := []string{
 		"plume.session-status-cards",
-		"plume.festival",
 		"plume.usage",
 		"plume.sessions",
 		"plume.worktree",

@@ -55,7 +55,7 @@ func TestVisibleCardsMultiPaneTrackingAndEviction(t *testing.T) {
 		ID:              "plume.card-probe",
 		DisplayName:     "Card Probe",
 		Version:         "1.0.0",
-		API:             pluginapi.V2_14Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		UISlots: []pluginapi.UISlotDecl{
@@ -310,7 +310,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 			ID:              id,
 			DisplayName:     id,
 			Version:         "1.0.0",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		}

@@ -1,4 +1,4 @@
-// builtin_manifest_presentation_test.go 锁定 2 个纯契约内置插件清单分类/图标以及全部原生内置模块的目录展示。
+// builtin_manifest_presentation_test.go 锁定 1 个纯契约内置插件清单分类/图标以及全部原生内置模块的目录展示。
 package shell
 
 import (
@@ -19,8 +19,7 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		category pluginapi.PluginCategory
 		icon     string
 	}{
-		"plume.festival": {pluginapi.CategoryAppearance, "calendar"},
-		"plume.image":    {pluginapi.CategoryWorkspace, "images"},
+		"plume.image": {pluginapi.CategoryWorkspace, "images"},
 	}
 	seen := 0
 	for _, e := range pluginRT.CatalogSnapshot() {

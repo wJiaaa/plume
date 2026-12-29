@@ -1,5 +1,5 @@
 // contract_portability_test.go 通过仓库外独立 Go 模块零源码改写编译与真实外部独立子进程，
-// 验证 collab/sessions 在内置 InMemoryTransport 和外部 ProcessLauncher 双传输下的完全行为等价，
+// 验证 ops/image 在内置 InMemoryTransport 和外部 ProcessLauncher 双传输下的完全行为等价，
 // 以及外置空入口大页与废弃 host_native/nativeView 清单的严格拒载。
 package pluginruntime
 
@@ -16,21 +16,19 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
 
-	opsfestival "plume/internal/plugin/builtin/ops/festival"
+	opsimage "plume/internal/plugin/builtin/ops/image"
 	pluginhost "plume/internal/plugin/host"
 	pluginlauncher "plume/internal/plugin/launcher"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
 const (
-	portableFestivalID         = "official.festival"
+	portableImageID            = "official.image"
 	portableLegacyNoEntryID    = "official.legacy-noentry"
 	portableLegacyHostNativeID = "official.legacy-hostnative"
 	portableLegacyNativeViewID = "official.legacy-nativeview"
@@ -274,21 +272,22 @@ func assertForgedBuiltinNamespaceRejected(t *testing.T, rt *Runtime, spoofID str
 	}
 }
 
-type festivalPortabilityResult struct {
-	initialDoc uischema.Document
+type imagePortabilityResult struct {
+	ToolCount int      `json:"toolCount"`
+	SlotIDs   []string `json:"slotIDs"`
 }
 
-func runFestivalPortabilityFlow(
+func runImagePortabilityFlow(
 	t *testing.T,
 	ctx context.Context,
 	rt *Runtime,
 	pluginID string,
 	wantOrigin pluginhost.PluginOrigin,
-	surfaceMu *sync.Mutex,
-	surfaceState *pluginsurface.State,
-) festivalPortabilityResult {
+) imagePortabilityResult {
 	t.Helper()
 
+	_, err := rt.EnsurePluginReady(ctx, pluginID)
+	e2eMust(t, err, pluginID+" EnsurePluginReady")
 	assertCatalogPhaseReady(t, rt, pluginID, wantOrigin)
 	if wantOrigin == pluginhost.OriginBuiltin {
 		if pid, running := rt.Host().RunningPID(pluginID); !running || pid != 0 {
@@ -304,64 +303,56 @@ func runFestivalPortabilityFlow(
 		}
 	}
 
-	readBackdrop := func() (pluginsurface.Surface, bool) {
-		surfaceMu.Lock()
-		defer surfaceMu.Unlock()
-		for _, surf := range surfaceState.SurfacesForSlot(uischema.SlotHomeBackdrop) {
-			if surf.Owner == pluginID {
-				return surf, true
-			}
-		}
-		return pluginsurface.Surface{}, false
-	}
-
-	var initialSurf pluginsurface.Surface
-	e2eWaitUntil(t, 5*time.Second, pluginID+" initial home_backdrop published", func() bool {
-		surf, ok := readBackdrop()
-		if !ok || surf.Document.ID != "festival" {
-			return false
-		}
-		initialSurf = surf
-		return true
-	})
-
 	_, mountGen, err := rt.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
-		Kind:      pluginapi.UISlotHomeBackdrop,
-		SurfaceID: "festival",
-		SlotID:    "festival",
+		Kind:      pluginapi.UISlotToolCard,
+		SurfaceID: "ext:" + pluginID + ":image-card:call-1",
+		SlotID:    "image-card",
 		MountSeq:  1,
 	})
-	e2eMust(t, err, pluginID+" mount home_backdrop")
+	e2eMust(t, err, pluginID+" mount image-card")
 
 	e2eMust(t, rt.UnmountUI(ctx, pluginID, mountGen, pluginapi.UIUnmountBody{
-		SurfaceID: "festival",
+		SurfaceID: "ext:" + pluginID + ":image-card:call-1",
 		MountSeq:  1,
-	}), pluginID+" unmount home_backdrop")
+	}), pluginID+" unmount image-card")
 
-	return festivalPortabilityResult{initialDoc: initialSurf.Document}
+	var res imagePortabilityResult
+	for _, entry := range rt.CatalogSnapshot() {
+		if entry.ID != pluginID {
+			continue
+		}
+		res.ToolCount = entry.ToolCount
+		for _, sl := range entry.UISlots {
+			res.SlotIDs = append(res.SlotIDs, string(sl.Kind)+":"+sl.ID)
+		}
+	}
+	if res.ToolCount != 1 {
+		t.Fatalf("%s expected ToolCount=1, got %d", pluginID, res.ToolCount)
+	}
+	return res
 }
 
-func TestContractPortabilityFestival(t *testing.T) {
+func TestContractPortabilityImage(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "")
 	ctx := context.Background()
 	repoRoot := portabilityRepoRoot(t)
 
-	// 1. 在仓库外独立 Go 模块零改写编译 ops/festival 为外部二进制（仅依赖 github.com/wJiaaa/plume/pkg）。
-	festivalMainSrc := `package main
+	// 1. 在仓库外独立 Go 模块零改写编译 ops/image 为外部二进制（仅依赖 github.com/wJiaaa/plume/pkg）。
+	imageMainSrc := `package main
 
 import (
 	"context"
 	"os"
 
-	"example.com/portable-festival/festival"
+	"example.com/portable-image/image"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 func main() {
-	_, runStream := festival.ContractSpec(pluginapi.Identity{
-		ID:      "official.festival",
+	_, runStream := image.ContractSpec(pluginapi.Identity{
+		ID:      "official.image",
 		Version: "1.0.0",
-		API:     pluginapi.V2_14Range,
+		API:     pluginapi.V2_15Range,
 	})
 	if err := runStream(context.Background(), os.Stdin, os.Stdout); err != nil {
 		os.Exit(1)
@@ -371,40 +362,31 @@ func main() {
 	binBytes, binSHA := buildOutOfRepoPortablePlugin(
 		t,
 		repoRoot,
-		"example.com/portable-festival",
-		"festival",
-		"internal/plugin/builtin/ops/festival",
-		festivalMainSrc,
+		"example.com/portable-image",
+		"image",
+		"internal/plugin/builtin/ops/image",
+		imageMainSrc,
 	)
 
 	// 2. 运行内置 InMemoryTransport 路径（注入 DenyProcessLauncher 证明零外部子进程）。
-	var builtinSurfMu sync.Mutex
-	builtinSurf := pluginsurface.NewState(nil)
 	builtinRT := NewWithConfig(pluginhost.Config{
 		DataDir:  e2eEvalDir(t.TempDir()),
 		Launcher: pluginhost.DenyProcessLauncher{},
-	}, func(fn func()) {
-		builtinSurfMu.Lock()
-		defer builtinSurfMu.Unlock()
-		fn()
-	})
+	}, func(fn func()) { fn() })
 	t.Cleanup(func() { _ = builtinRT.Close(context.Background()) })
-	builtinRT.Attach(builtinSurf.SetSurfaces)
 
-	builtinManifest, builtinRunStream := opsfestival.ContractSpec(pluginapi.Identity{
-		ID:      opsfestival.PluginID,
+	builtinManifest, builtinRunStream := opsimage.ContractSpec(pluginapi.Identity{
+		ID:      opsimage.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_14Range,
+		API:     pluginapi.V2_15Range,
 	})
 	e2eMust(t, builtinRT.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinManifest,
 		RunStream: builtinRunStream,
-	}), "register builtin festival")
-	e2eMust(t, builtinRT.RefreshAndSync(ctx), "builtin festival RefreshAndSync")
+	}), "register builtin image")
+	e2eMust(t, builtinRT.RefreshAndSync(ctx), "builtin image RefreshAndSync")
 
-	builtinRes := runFestivalPortabilityFlow(
-		t, ctx, builtinRT, opsfestival.PluginID, pluginhost.OriginBuiltin, &builtinSurfMu, builtinSurf,
-	)
+	builtinRes := runImagePortabilityFlow(t, ctx, builtinRT, opsimage.PluginID, pluginhost.OriginBuiltin)
 
 	// 3. 运行外部发现 + 真实 OS SandboxLauncher 路径，同时验证伪造 plume.* 命名空间仍被拦截。
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -414,24 +396,42 @@ func main() {
 	extPluginsDir := filepath.Join(extDataDir, "plugins")
 	extStagingDir := filepath.Join(extDataDir, ".plugin-staging")
 
-	extManifest, _ := opsfestival.ContractSpec(pluginapi.Identity{
-		ID:      portableFestivalID,
+	extManifest, _ := opsimage.ContractSpec(pluginapi.Identity{
+		ID:      portableImageID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_14Range,
+		API:     pluginapi.V2_15Range,
 	})
-	installSignedExternalPlugin(t, extPluginsDir, extManifest, binBytes, binSHA, nil, priv)
+	// 外置可挂载 tool_card 槽位须声明 entry 与 uiAssets。
+	cardHTML := []byte("<!doctype html><html><body>image card</body></html>")
+	cardDigest := pluginapi.AssetDigest{
+		Path:   "ui/card.html",
+		SHA256: e2eSHA256Hex(cardHTML),
+		Size:   int64(len(cardHTML)),
+	}
+	for i := range extManifest.UISlots {
+		if extManifest.UISlots[i].Kind == pluginapi.UISlotToolCard {
+			extManifest.UISlots[i].Entry = "ui/card.html"
+		}
+	}
+	extManifest.UIAssets = []pluginapi.AssetDigest{cardDigest}
+	cardFS := fstest.MapFS{"ui/card.html": &fstest.MapFile{Data: cardHTML}}
+	installSignedExternalPlugin(t, extPluginsDir, extManifest, binBytes, binSHA, cardFS, priv)
 
-	// 故意以合法 Ed25519 签名安装伪造 plume.festival，验证外部发现保留命名空间红线不退让。
-	spoofManifest, _ := opsfestival.ContractSpec(pluginapi.Identity{
-		ID:      opsfestival.PluginID,
+	// 故意以合法 Ed25519 签名安装伪造 plume.image，验证外部发现保留命名空间红线不退让。
+	spoofManifest, _ := opsimage.ContractSpec(pluginapi.Identity{
+		ID:      opsimage.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_14Range,
+		API:     pluginapi.V2_15Range,
 	})
-	installForgedBuiltinNamespacePlugin(t, extPluginsDir, spoofManifest, binBytes, binSHA, nil, priv)
+	for i := range spoofManifest.UISlots {
+		if spoofManifest.UISlots[i].Kind == pluginapi.UISlotToolCard {
+			spoofManifest.UISlots[i].Entry = "ui/card.html"
+		}
+	}
+	spoofManifest.UIAssets = []pluginapi.AssetDigest{cardDigest}
+	installForgedBuiltinNamespacePlugin(t, extPluginsDir, spoofManifest, binBytes, binSHA, cardFS, priv)
 
 	sandboxLauncher := newRealSandboxLauncher(t)
-	var extSurfMu sync.Mutex
-	extSurf := pluginsurface.NewState(nil)
 	extRT := NewWithConfig(pluginhost.Config{
 		DataDir:    extDataDir,
 		StagingDir: extStagingDir,
@@ -446,28 +446,21 @@ func main() {
 				AllowedPrefixes: []string{"official.", "plume."},
 			}},
 		},
-	}, func(fn func()) {
-		extSurfMu.Lock()
-		defer extSurfMu.Unlock()
-		fn()
-	})
+	}, func(fn func()) { fn() })
 	t.Cleanup(func() {
 		_ = extRT.Close(context.Background())
 		sandboxLauncher.assertZeroResidual(t)
 	})
-	extRT.Attach(extSurf.SetSurfaces)
-	e2eMust(t, extRT.RefreshAndSync(ctx), "external festival RefreshAndSync")
-	assertForgedBuiltinNamespaceRejected(t, extRT, opsfestival.PluginID)
+	e2eMust(t, extRT.RefreshAndSync(ctx), "external image RefreshAndSync")
+	assertForgedBuiltinNamespaceRejected(t, extRT, opsimage.PluginID)
 
-	extRes := runFestivalPortabilityFlow(
-		t, ctx, extRT, portableFestivalID, pluginhost.OriginMarket, &extSurfMu, extSurf,
-	)
+	extRes := runImagePortabilityFlow(t, ctx, extRT, portableImageID, pluginhost.OriginMarket)
 
-	// 4. 逐字段比对内置与外部双传输产出的 home_backdrop 声明式文档。
-	bInit, _ := json.Marshal(builtinRes.initialDoc)
-	eInit, _ := json.Marshal(extRes.initialDoc)
+	// 4. 逐字段比对内置与外部双传输暴露的工具与槽位契约。
+	bInit, _ := json.Marshal(builtinRes)
+	eInit, _ := json.Marshal(extRes)
 	if string(bInit) != string(eInit) {
-		t.Fatalf("home_backdrop document mismatch across transports:\nbuiltin = %s\nexternal= %s", bInit, eInit)
+		t.Fatalf("ops/image contract mismatch across transports:\nbuiltin = %s\nexternal= %s", bInit, eInit)
 	}
 }
 
@@ -487,20 +480,20 @@ func TestContractExternalManifestRejectsLegacyNativePresentationAndEmptySettings
 
 	// 反例 1：外置包保留空入口 UISlotSettings，须被 ParseManifest 以 CodeInvalidManifest 拒载（I21）。
 	rawNoEntry := fmt.Sprintf(
-		`{"manifestVersion":2,"id":%q,"version":"1.0.0","displayName":"Legacy NoEntry","api":{"major":2,"minMinor":2,"maxMinor":2},"runtime":"native-bin","artifacts":{%q:{"path":%q,"sha256":%q,"size":%d}},"uiSlots":[{"kind":"settings","id":"prefs","title":"Prefs"}]}`,
+		`{"manifestVersion":2,"id":%q,"version":"1.0.0","displayName":"Legacy NoEntry","api":{"major":2,"minMinor":15,"maxMinor":15},"runtime":"native-bin","artifacts":{%q:{"path":%q,"sha256":%q,"size":%d}},"uiSlots":[{"kind":"settings","id":"prefs","title":"Prefs"}]}`,
 		portableLegacyNoEntryID, targetPlat, artRelPath, binSHA, len(binBytes),
 	)
 	installSignedRawManifestPlugin(t, extPluginsDir, portableLegacyNoEntryID, []byte(rawNoEntry), binBytes, portableKeyID, priv)
 
 	// 反例 2/3：外置清单声明废弃 presentation=host_native 或 nativeView 字段，均须返 CodeInvalidManifest 且零进程（D35）。
 	rawHostNative := fmt.Sprintf(
-		`{"manifestVersion":2,"id":%q,"version":"1.0.0","displayName":"Legacy HostNative","api":{"major":2,"minMinor":2,"maxMinor":2},"runtime":"native-bin","artifacts":{%q:{"path":%q,"sha256":%q,"size":%d}},"uiSlots":[{"kind":"settings","id":"prefs","title":"Prefs","entry":"ui/index.html","presentation":"host_native"}]}`,
+		`{"manifestVersion":2,"id":%q,"version":"1.0.0","displayName":"Legacy HostNative","api":{"major":2,"minMinor":15,"maxMinor":15},"runtime":"native-bin","artifacts":{%q:{"path":%q,"sha256":%q,"size":%d}},"uiSlots":[{"kind":"settings","id":"prefs","title":"Prefs","entry":"ui/index.html","presentation":"host_native"}]}`,
 		portableLegacyHostNativeID, targetPlat, artRelPath, binSHA, len(binBytes),
 	)
 	installSignedRawManifestPlugin(t, extPluginsDir, portableLegacyHostNativeID, []byte(rawHostNative), binBytes, portableKeyID, priv)
 
 	rawNativeView := fmt.Sprintf(
-		`{"manifestVersion":2,"id":%q,"version":"1.0.0","displayName":"Legacy NativeView","api":{"major":2,"minMinor":2,"maxMinor":2},"runtime":"native-bin","artifacts":{%q:{"path":%q,"sha256":%q,"size":%d}},"uiSlots":[{"kind":"settings","id":"prefs","title":"Prefs","entry":"ui/index.html","nativeView":"prefs"}]}`,
+		`{"manifestVersion":2,"id":%q,"version":"1.0.0","displayName":"Legacy NativeView","api":{"major":2,"minMinor":15,"maxMinor":15},"runtime":"native-bin","artifacts":{%q:{"path":%q,"sha256":%q,"size":%d}},"uiSlots":[{"kind":"settings","id":"prefs","title":"Prefs","entry":"ui/index.html","nativeView":"prefs"}]}`,
 		portableLegacyNativeViewID, targetPlat, artRelPath, binSHA, len(binBytes),
 	)
 	installSignedRawManifestPlugin(t, extPluginsDir, portableLegacyNativeViewID, []byte(rawNativeView), binBytes, portableKeyID, priv)

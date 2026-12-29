@@ -180,8 +180,11 @@ type SubsessionLaunchResponse struct {
 
 // SubsessionStartRequest 描述向已创建的子会话发送首轮或续跑提示词的请求载荷（sessions.subsession/start）。
 type SubsessionStartRequest struct {
-	SessionID      string `json:"sessionId"`
-	Prompt         string `json:"prompt,omitempty"`
+	SessionID string `json:"sessionId"`
+	Prompt    string `json:"prompt,omitempty"`
+	// DisplayText 是这条输入在会话里给人看的文字，可选：Prompt 带了上下文或交接要求时，界面只显示这一段，模型收到的仍是 Prompt。
+	// 不带时界面照 Prompt 原样显示；实时插话（Steer）不看这一项。使用方：拍档、子智能体这类替用户转述任务的插件。
+	DisplayText    string `json:"displayText,omitempty"`
 	Model          string `json:"model,omitempty"`
 	ThinkingEffort string `json:"thinkingEffort,omitempty"`
 	IsContinue     bool   `json:"isContinue,omitempty"`

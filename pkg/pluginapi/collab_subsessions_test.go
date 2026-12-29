@@ -127,7 +127,7 @@ func TestCollabSubsessionsConstantsAndManifestCompat(t *testing.T) {
 		t.Fatal("expected duplicate handlesOwnedSessionLinks pages rejected")
 	}
 
-	badRaw := `{"manifestVersion":2,"id":"com.acme.child","version":"1.0.0","displayName":"Child","api":{"major":2,"minMinor":14,"maxMinor":14},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"child_panel","presentation":"host_native","nativeView":"child_session"}]}`
+	badRaw := `{"manifestVersion":2,"id":"com.acme.child","version":"1.0.0","displayName":"Child","api":{"major":2,"minMinor":15,"maxMinor":15},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"child_panel","presentation":"host_native","nativeView":"child_session"}]}`
 	if _, err := ParseManifest([]byte(badRaw)); err == nil {
 		t.Fatal("expected retired host_native/child_session rejected")
 	}
@@ -176,7 +176,7 @@ func TestPluginDataDirAndHelloDataDirValidation(t *testing.T) {
 		PluginID:       "com.example.orch",
 		PluginVersion:  "1.0.0",
 		ManifestSHA256: strings.Repeat("a", 64),
-		API:            V2_14Range,
+		API:            V2_15Range,
 		Nonce:          strings.Repeat("b", 32),
 		DataDir:        got,
 	})
@@ -353,7 +353,7 @@ func TestSubsessionAndTaskDTOJSONRoundtrip(t *testing.T) {
 
 	pairs := map[string][2]any{
 		"LaunchResp":   {launchResp, &SubsessionLaunchResponse{}},
-		"StartReq":     {SubsessionStartRequest{SessionID: "child-1", Prompt: "go", Model: "m1", TaskID: "task-1", PeerInbound: "mode_parity", Steer: true}, &SubsessionStartRequest{}},
+		"StartReq":     {SubsessionStartRequest{SessionID: "child-1", Prompt: "go", DisplayText: "给用户看的摘要", Model: "m1", TaskID: "task-1", PeerInbound: "mode_parity", Steer: true}, &SubsessionStartRequest{}},
 		"StartResp":    {SubsessionStartResponse{OK: true, SessionID: "child-1", TurnID: "turn-1", Steered: true, Result: json.RawMessage(`{"accepted":true}`)}, &SubsessionStartResponse{}},
 		"WaitReq":      {SubsessionWaitRequest{SessionID: "child-1", TaskID: "task-1", TimeoutMs: 5000}, &SubsessionWaitRequest{}},
 		"WaitResp":     {waitResp, &SubsessionWaitResponse{}},

@@ -287,7 +287,7 @@ func TestLinkOpenerCoexistencePriorityFallbackAndRemount(t *testing.T) {
 			ID:              id,
 			Version:         "1.0.0",
 			DisplayName:     id,
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			UISlots:         []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotLinkOpener, ID: "open", Title: "Open", Order: order}},
 		}

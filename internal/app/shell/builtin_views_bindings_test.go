@@ -1,5 +1,5 @@
 // builtin_views_bindings_test.go 验证 T03 内置插件原生视图静态绑定全集与负例拒载：
-// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 2 份内置清单
+// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 1 份内置清单
 // 与 1 项静态原生键一一对应，并逐项拒绝缺失、重复、错来源、未知槽位、孤儿键与双生产者。
 package shell
 
@@ -23,9 +23,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// expectedBuiltinPluginIDs 列出全部 2 个内置纯契约插件标识（仅余 festival/image）。
+// expectedBuiltinPluginIDs 列出全部 1 个内置纯契约插件标识（仅余 image）。
 var expectedBuiltinPluginIDs = []string{
-	"plume.festival",
 	"plume.image",
 }
 

@@ -62,7 +62,7 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "工作区",
 			Description:     "切页零骨架回归测试用带侧栏独立页",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -74,7 +74,7 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 			},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: testWorkspacePluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: testWorkspacePluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
 			_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil })
 			return srv.RunStream(ctx, r, w)
 		},
@@ -104,7 +104,7 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "画廊",
 			Description:     "切页零骨架回归测试用外置形态画廊独立页",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -119,7 +119,7 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: testGalleryPluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: testGalleryPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
 			_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil })
 			return srv.RunStream(ctx, r, w)
 		},

@@ -2,7 +2,6 @@
 package shell
 
 import (
-	"context"
 	"image"
 	"testing"
 	"time"
@@ -11,8 +10,6 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/plugin/builtin/ops/festival"
-	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -157,81 +154,4 @@ func TestHomeBackdropHoldsStillWithReducedMotion(t *testing.T) {
 	if !sameBackdrop(first, h.playHomeBackdrop(time.Second)) {
 		t.Fatal("the picture moved")
 	}
-}
-
-// startFestivalRuntime 按当前偏好启动全部内置插件，相当于打开一次应用；返回的函数把它关掉。
-func startFestivalRuntime(t *testing.T, h *harness) (*pluginruntime.Runtime, func()) {
-	t.Helper()
-	rt := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
-		return h.app.Prefs.PluginEnabled(id, true)
-	})
-	stop := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = rt.Close(ctx)
-	}
-	t.Cleanup(stop)
-	h.app.pluginRT.Store(rt)
-	rt.Attach(h.app.PluginSurfaces.SetSurfaces)
-	if err := h.app.bootstrapBuiltinPlugins(rt, h.app.DataDir); err != nil {
-		t.Fatal(err)
-	}
-	unwire, err := h.app.wirePluginRuntimeV2(rt, h.store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(unwire)
-	return rt, stop
-}
-
-func TestFestivalPluginIsOnByDefaultAndStaysOffAfterRestart(t *testing.T) {
-	h := newHarness(t)
-	h.app.Prefs.SetReduceMotion("on")
-	published := func() bool {
-		return len(h.app.PluginSurfaces.SurfacesForSlot(uischema.SlotHomeBackdrop)) > 0
-	}
-	status := func(rt *pluginruntime.Runtime) string {
-		for _, e := range rt.CatalogSnapshot() {
-			if e.ID == festival.PluginID {
-				return e.Status
-			}
-		}
-		return ""
-	}
-
-	_, stop := startFestivalRuntime(t, h)
-	h.applyUntil("节日插件默认就在首页发布内容", published)
-
-	if err := h.app.actions.SetPluginEnabled(festival.PluginID, false); err != nil {
-		t.Fatal(err)
-	}
-	h.applyUntil("关掉后撤下并记住", func() bool {
-		return !published() && !h.app.Prefs.PluginEnabled(festival.PluginID, true)
-	})
-	stop()
-
-	rt, _ := startFestivalRuntime(t, h)
-	h.applyUntil("内置契约插件目录重启完成", func() bool {
-		snap := rt.CatalogSnapshot()
-		sawFestival, sawImage := false, false
-		for _, e := range snap {
-			if e.Phase == "starting" {
-				return false
-			}
-			if e.ID == festival.PluginID {
-				sawFestival = true
-			}
-			if e.ID == "plume.image" {
-				sawImage = true
-			}
-		}
-		return sawFestival && sawImage
-	})
-	if got := status(rt); got != "disabled" || published() {
-		t.Fatalf("重启后应仍是关闭: status=%q published=%v", got, published())
-	}
-	if err := h.app.actions.SetPluginEnabled(festival.PluginID, true); err != nil {
-		t.Fatal(err)
-	}
-	h.applyUntil("重新打开后又出现", published)
 }

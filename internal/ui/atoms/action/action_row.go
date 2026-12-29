@@ -1,4 +1,4 @@
-// action_row.go 提供主对话与群聊共用的消息操作行组件，统一高度、按钮尺寸、间距与悬停显隐动效。
+// action_row.go 提供消息操作行组件，统一高度、按钮尺寸、间距与悬停显隐动效。
 package action
 
 import (
@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	// ActionRowHeight 是主对话与群聊消息操作行的统一高度。
+	// ActionRowHeight 是消息操作行的统一高度。
 	ActionRowHeight float32 = 30
 	// ActionRowButtonSize、ActionRowIconSize 是操作行常规图标按钮的统一尺寸。
 	ActionRowButtonSize float32 = 30
@@ -26,7 +26,7 @@ type ActionRowSpec struct {
 	Key             string
 	Gap             float32
 	OffsetX         float32
-	AlwaysShown     func() bool      // 响应式常显判断（如群聊最新一条会随新消息到来变为历史消息）
+	AlwaysShown     func() bool      // 响应式常显判断（如最新一条会随新消息到来变为历史消息）
 	Hovered         func() bool      // 外层消息命中区悬停状态（经 FocusTarget 真实指针移动门控）
 	ExternalHovered func() bool      // 可选外部跨行悬停状态（须由调用方自行过滤滚动伪悬停，不经 FocusTarget 指针门控）
 	FocusTarget     ui.Element       // 可选聚焦目标；内部 FocusWithin 时保持操作行可见
@@ -35,7 +35,7 @@ type ActionRowSpec struct {
 	Children        func()
 }
 
-// ActionRow 渲染主对话与群聊共用的消息操作行：
+// ActionRow 渲染消息操作行：
 // 常显或满足悬停、内部聚焦、复制反馈时显示；旧消息按 120ms EaseOut 淡入淡出，减少动效时直接切换。
 func ActionRow(spec ActionRowSpec) ui.Element {
 	gap := spec.Gap

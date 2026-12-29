@@ -107,7 +107,7 @@ export default function View() {
 				ID:              pluginID,
 				Version:         "1.0.0",
 				DisplayName:     "Matrix Plugin",
-				API:             pluginapi.V2_14Range,
+				API:             pluginapi.V2_15Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				Artifacts: map[string]pluginapi.Artifact{
 					"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: strings.Repeat("a", 64)},

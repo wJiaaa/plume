@@ -147,11 +147,16 @@ func (a *app) abortFoxIntro(reason string) {
 }
 
 // replayFoxIntro 响应设置页原有的「重看引导」按钮：关闭设置与浮层并重播原生 3D 开场，不再弹出旧玻璃开始页。
+// 开场会截取当前首页当画面，主窗口随即隐藏、动画停走，所以必须等设置弹窗完全退场后再开始。
 func (a *app) replayFoxIntro() {
 	a.CloseSettings()
 	mainWin := a.MainWindow()
 	mainWin.CloseTransientPopovers()
 	mainWin.CmdK.SetOpen(false)
+	a.settings.dialog.AfterClosed(func() { a.RT.PostUI(a.playReplayedFoxIntro) })
+}
+
+func (a *app) playReplayedFoxIntro() {
 	if a.replayFoxIntroHook != nil {
 		a.replayFoxIntroHook()
 		return

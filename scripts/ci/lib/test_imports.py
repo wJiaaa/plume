@@ -546,7 +546,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         api = f"{ci.P}/pluginapi"
         ui_schema = f"{ci.P}/uischema"
         expected = frozenset({
-            "plume/internal/plugin/builtin/ops/festival",
             "plume/internal/plugin/builtin/ops/image",
         })
         self.assertEqual(ci.APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS, expected)
@@ -591,7 +590,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         self.assertIn(missing_pkg, errs_ghost[0])
 
         # 反向 2：包存在但未导入 pkg/pluginsdk（过期残留条目）-> FAIL。
-        stale_pkg = "plume/internal/plugin/builtin/ops/festival"
+        stale_pkg = "plume/internal/plugin/builtin/ops/image"
         stale_union = {k: set(v) for k, v in base_union.items()}
         stale_union[stale_pkg] = {api}
         errs_stale, failed_stale = ci.check_builtin_contract_plugin_pkgs(base_seen, stale_union)
@@ -1122,6 +1121,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
+            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/storage/atomicfile"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/redact"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/core/session"),

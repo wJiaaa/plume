@@ -1,5 +1,5 @@
 // fox_send_show_test.go 在完整应用里验证首页发送后的狐狸演出：草稿转正式会话时不中断、随输入框下落不脱开、
-// 正文快碰到时提前让开。
+// 演完一直留在对话页，正文挨近时坐着不挡字。
 package shell
 
 import (
@@ -92,22 +92,16 @@ func TestHomeFoxRidesInputDownAndPlaysInRealSession(t *testing.T) {
 	}
 }
 
-func TestHomeFoxMakesWayWhenMessageReachesInput(t *testing.T) {
+func TestFoxStaysSeatedWhenMessageReachesInput(t *testing.T) {
 	h := sendFromHomeForFox(t, 600, strings.Repeat("请帮我梳理这份系统设计文档的核心架构与回归验收清单。", 30))
-	sawFox := false
-	for range 110 {
-		n, _, _ := h.foxFrame()
-		sawFox = sawFox || n >= 60
+	for range 200 {
+		h.foxFrame()
 	}
-	if !sawFox {
-		t.Fatal("发送后狐狸应先随输入框落下")
-	}
-	n, _, card := h.foxFrame()
-	bottom := h.app.CurrentView().TranscriptViewport.ContentBottomY
-	if gap := card.Y - bottom; gap > 84 {
+	n, bottom, card := h.foxFrame()
+	if gap := card.Y - h.app.CurrentView().TranscriptViewport.ContentBottomY; gap > 84 {
 		t.Fatalf("这条用例需要正文贴近输入框，实际还差 %.0f", gap)
 	}
-	if n != 0 {
-		t.Fatalf("正文已贴近输入框，狐狸应在 2 秒内让开，仍有 %d 像素", n)
+	if n < 60 || math.Abs(bottom-float64(card.Y)) > 4 {
+		t.Fatalf("正文挨近时狐狸应坐在输入框上: 像素 %d 狐狸底 %.0f 输入框顶 %.1f", n, bottom, card.Y)
 	}
 }

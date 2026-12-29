@@ -48,12 +48,20 @@ func openModeChat(t *testing.T, mode agent.PermissionMode) *modeChat {
 	return &modeChat{t: t, h: h, sid: s.ID, dir: dir}
 }
 
+// ranReply 是命令跑完（或被拒绝）后模型的收尾回复。
+func ranReply(failed bool) string {
+	if failed {
+		return "好的，这条命令先不跑了，有需要再叫我。"
+	}
+	return "跑完了，输出是 hi，顺手建了文件 x。"
+}
+
 // run 让模型跑一条命令直到这一轮收尾，一路上不许出批准卡，返回那张 bash 工具卡。
 func (c *modeChat) run(cmd string) *state.ToolCallEntry {
 	c.t.Helper()
 	h := c.h
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
-		return &approvalTestModel{command: cmd, reply: groupReply}
+		return &approvalTestModel{command: cmd, reply: ranReply}
 	}
 	h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
 	var bash *state.ToolCallEntry
@@ -117,7 +125,7 @@ func TestMainChatAutoAsksRiskyWithCard(t *testing.T) {
 			c := openModeChat(t, agent.PermissionAuto)
 			h := c.h
 			h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
-				return &approvalTestModel{command: cmdOf(c), reply: groupReply}
+				return &approvalTestModel{command: cmdOf(c), reply: ranReply}
 			}
 			h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
 			var reqID string
@@ -216,7 +224,7 @@ func TestMainChatSwitchToFullAccessMidTurn(t *testing.T) {
 	c := openModeChat(t, agent.PermissionAsk)
 	h, m := c.h, locales.In("zh-Hans")
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
-		return &approvalTestModel{command: "echo hi && printf ok > first.txt", more: []string{"printf ok > second.txt"}, reply: groupReply}
+		return &approvalTestModel{command: "echo hi && printf ok > first.txt", more: []string{"printf ok > second.txt"}, reply: ranReply}
 	}
 	h.app.turns.StartTurn(h.app.CurrentView(), "跑两条", nil, false, h.app.Models[0])
 	var cardID string
@@ -251,10 +259,10 @@ func TestMainChatSwitchToFullAccessMidTurn(t *testing.T) {
 	dumpSwitchShot(t, h, "main-switch-after-full")
 }
 
-// dumpSwitchShot 在设了 PLUME_DUMP_BOTS_GROUP_SHOTS 时按当前主题存一张图，给切档前后对比用。
+// dumpSwitchShot 在设了 PLUME_DUMP_SHOTS 时按当前主题存一张图，给切档前后对比用。
 func dumpSwitchShot(t *testing.T, h *harness, name string) {
 	t.Helper()
-	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_SHOTS")); dir != "" {
 		h.settle()
 		dumpMenuShot(t, dir, name+"-"+dumpTheme(), h.tester)
 	}

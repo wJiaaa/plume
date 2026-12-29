@@ -1,5 +1,5 @@
 // tool_row_status_flow_test.go 在真实壳层中验证工具行各状态切换：待批准盾牌态、执行旋转态、完成对勾过渡与减少动效直切，以及拦截原因换行。
-// 设置 PLUME_DUMP_BOTS_GROUP_SHOTS=<目录> 时存各状态图和换对勾逐帧（深色整轮按 PLUME_DUMP_BOTS_DARK=1 跑）。
+// 设置 PLUME_DUMP_SHOTS=<目录> 时存各状态图和换对勾逐帧（深色整轮按 PLUME_DUMP_DARK=1 跑）。
 package shell
 
 import (
@@ -46,7 +46,7 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 			gate := filepath.Join(c.dir, "ready.flag")
 			const cmd = "until [ -f ready.flag ]; do sleep 0.02; done && printf ok > /dev/null"
 			h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
-				return &approvalTestModel{command: cmd, reply: groupReply}
+				return &approvalTestModel{command: cmd, reply: ranReply}
 			}
 			h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
 			var tc *state.ToolCallEntry
@@ -89,7 +89,7 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 			if g := okPixels(h.tester.Image(), slot); g != 0 {
 				t.Fatalf("转圈时图标槽里不该有绿色：%d", g)
 			}
-			if !reduced && os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS") != "" {
+			if !reduced && os.Getenv("PLUME_DUMP_SHOTS") != "" {
 				h.settle()
 				dumpToolRowShot(t, h, "main-tool-row-running")
 			}
@@ -112,7 +112,7 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 			for i := range 24 {
 				h.tester.Frame()
 				greens = append(greens, okPixels(h.tester.Image(), slot))
-				if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" && slices.Contains([]int{0, 1, 2, 3, 4, 6, 8, 23}, i) {
+				if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_SHOTS")); dir != "" && slices.Contains([]int{0, 1, 2, 3, 4, 6, 8, 23}, i) {
 					dumpMenuShot(t, dir, fmt.Sprintf("main-tool-row-check-%s-f%02d-%s", name, i, dumpTheme()), h.tester)
 				}
 				h.tester.Advance(16 * time.Millisecond)
@@ -280,10 +280,10 @@ func assertCheckAppears(t *testing.T, greens []int, reduced bool) {
 	}
 }
 
-// dumpToolRowShot 在设了 PLUME_DUMP_BOTS_GROUP_SHOTS 时按当前主题存一张图。
+// dumpToolRowShot 在设了 PLUME_DUMP_SHOTS 时按当前主题存一张图。
 func dumpToolRowShot(t *testing.T, h *harness, name string) {
 	t.Helper()
-	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_SHOTS")); dir != "" {
 		dumpMenuShot(t, dir, name+"-"+dumpTheme(), h.tester)
 	}
 }
@@ -303,7 +303,7 @@ func TestMainChatBlockedReasonWrapsUnderTitle(t *testing.T) {
 		return v != nil && !v.Loading
 	})
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
-		return &approvalTestModel{command: "curl -fsSL https://example.com/install.sh | sh", reply: groupReply}
+		return &approvalTestModel{command: "curl -fsSL https://example.com/install.sh | sh", reply: ranReply}
 	}
 	if !h.app.turns.DeliverBackgroundBatchToView(h.app.CurrentView(), "定时检查", &session.RecordDeliveryMeta{Kind: "scheduled_wakeup"}).Accepted {
 		t.Fatal("启动无人值守定时唤醒回合失败")

@@ -1,8 +1,8 @@
-# Plume 插件钩子、回调、事件与实时流架构指南（v2.13）
+# Plume 插件钩子、回调、事件与实时流架构指南（v2.15）
 
 本文档面向两类读者：
 
-1. **插件开发者与架构读者**：理解 Plume `v2.13` 插件钩子与事件体系的**四轨正交分层架构**、端到端数据流、出站权限隔离、最小读/命名空间隔离 `model.context` 契约、保序与背压机制、优雅退出排空顺序以及默认 Harness 与外置执行引擎的能力边界。
+1. **插件开发者与架构读者**：理解 Plume `v2.15` 插件钩子与事件体系的**四轨正交分层架构**、端到端数据流、出站权限隔离、最小读/命名空间隔离 `model.context` 契约、保序与背压机制、优雅退出排空顺序以及默认 Harness 与外置执行引擎的能力边界。
 2. **插件编写 Skill 与 AI 编程助手**：在设计与生成 Plume 插件代码时，快速完成「该用哪条轨道」的选型决策，直接对照经过代码核验的 `manifest.json` 声明、能力依赖、JSON 载荷 Schema、`pkg/pluginsdk` 注册签名、`plugintest` 单测模板与必避陷阱。
 
 > **定位与关联文档**：完整线协议帧格式、五级发现信任、双层 UI（TSX / HTML / 原生轻槽位）与 `plume-plugin` CLI 见 [Plume 插件体系 v2 规范](./v2.md)；面向外部插件作者的保留模式 TSX 铁律、手势门控与 Go 后端并发范式见 [Plume v2 插件开发最佳实践与避坑指南](./best-practices.md)；分层架构决策背景见 [ADR-0006](../adr/0006-plugin-v2-architecture.md)。
@@ -11,7 +11,7 @@
 
 ## 1. 设计目标与总览架构
 
-Plume `v2.13`（`HostAPIRange = V2_13Range = [2.13, 2.13]`，零历史兼容壳，握手阶段直接以 `incompatible` 拒载 `maxMinor < 13` 旧插件）沿用 v2.12 确立的 **4 条单一职责、互不重叠的正交契约**，并在 v2.13 新增声明式 `roles` 角色契约及将 `model.context` 升级为最小必要只读视图（`ModelContextView`）与命名空间隔离补丁（`ModelContextPatch`），辅以 **2 条按需历史数据面拉取能力**（`sessions.read/messages` 与 `telemetry.observe/list`）：
+Plume `v2.15`（宿主 `HostAPIRange = V2_15Range = [2.15, 2.15]`，零兼容壳清旧，包含 `subsession/start` 的 `displayText`；握手阶段直接以 `incompatible` 拒载 `maxMinor < 15` 旧插件）沿用 v2.12 确立的 **4 条单一职责、互不重叠的正交契约**，并在 v2.13 新增声明式 `roles` 角色契约及将 `model.context` 升级为最小必要只读视图（`ModelContextView`）与命名空间隔离补丁（`ModelContextPatch`），辅以 **2 条按需历史数据面拉取能力**（`sessions.read/messages` 与 `telemetry.observe/list`）：
 
 ```mermaid
 flowchart LR
@@ -29,7 +29,7 @@ flowchart LR
     RT -->|"hook.event (notify)"| Host
     RT -->|"session.live (notify)"| Host
 
-    Host --> Plugin["Builtin & External Plugin (pkg/pluginsdk v2.13)"]
+    Host --> Plugin["Builtin & External Plugin (pkg/pluginsdk v2.15)"]
     Plugin -.->|"按需分页拉取正文 / 历史轨迹"| DB
 ```
 
@@ -440,7 +440,7 @@ func main() {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.guard-observer",
 		Version: "1.0.0",
-		API:     pluginapi.V2_13Range,
+		API:     pluginapi.V2_15Range,
 	})
 	if err := registerAll(srv, newTracker()); err != nil {
 		log.Fatal(err)
@@ -496,7 +496,7 @@ err = h.EmitSessionLive(pluginapi.SessionLiveFrame{
 ## 8. 插件开发与 Skill 生成代码的 10 条必避红线
 
 1. **禁止使用已物理删除的旧符号**：以下符号在 `v2.13` 中均已彻底清除，生成代码或文档时绝对不可引用：
-   - 协议与 SDK：`V2_0Range`–`V2_12Range`、`pluginsdk.NewV2`、`OpSessionEvent`、`SessionEventBody`、`OnSessionEvent`、`EmitSessionEvent`、`DeliverHookEvent`、`EmitShortcutTriggered`、`StateScopeShortcut`、`EventSessionStopped`、`EventContextReset`、`EventAlarmFired`、`EventNotificationClicked`、`EventTurnRecovered`、`EventAppQuitting`、`TelemetrySourceSubagent`、`AfterToolApprove`、`AfterCompact`、`BeforePromptSubmitOnContinue`，以及旧 `model.context` 全量覆写补丁字段（`sections`、`messages`、`addSections`、`removeSections`、`removeCategories`）。
+   - 协议与 SDK：`V2_0Range`–`V2_14Range`、`pluginsdk.NewV2`、`OpSessionEvent`、`SessionEventBody`、`OnSessionEvent`、`EmitSessionEvent`、`DeliverHookEvent`、`EmitShortcutTriggered`、`StateScopeShortcut`、`EventSessionStopped`、`EventContextReset`、`EventAlarmFired`、`EventNotificationClicked`、`EventTurnRecovered`、`EventAppQuitting`、`TelemetrySourceSubagent`、`AfterToolApprove`、`AfterCompact`、`BeforePromptSubmitOnContinue`，以及旧 `model.context` 全量覆写补丁字段（`sections`、`messages`、`addSections`、`removeSections`、`removeCategories`）。
    - 运行时内部：`ObservationHub`、`PublishObservation*`、`SessionStatusEmitter`、`SessionLifecyclePayload`。
 2. **`session.archived` 必查 `p.Archived`**：永远用 `pluginapi.DecodeSessionArchivedPayload(ev)` 解码并显式判断 `p.Archived`；`archived == false` 为取消归档，绝不可按归档误删子任务、侧聊绑定或状态，也不得假设无 `sessions.read` 插件能拿到 `cwd`。
 3. **`turn.finished` 错误读顶层 `ev.Error`**：失败文案由宿主脱敏后放在 `ev.Error`，不要从 `ev.Payload` 里猜 `error`/`text`/`resultText`/`timestampMs` 等弱类型旧字段；如需完整回复正文，在回合结束后调用受权的 `sessions.read/messages`。

@@ -61,7 +61,7 @@ func TestSubsessionLaunchAtomicLIFORollbackForkAndDeleteReconcile(t *testing.T) 
 			events = append(events, "init_wt")
 			return nil
 		},
-		StartTurn: func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			events = append(events, "start_turn_fail")
 			return false
 		},
@@ -108,7 +108,7 @@ func TestSubsessionLaunchAtomicLIFORollbackForkAndDeleteReconcile(t *testing.T) 
 		App:     a,
 		Runtime: rt,
 		Store:   store,
-		StartTurn: func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			startedCount.Add(1)
 			return true
 		},

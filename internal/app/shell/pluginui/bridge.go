@@ -264,7 +264,7 @@ func mapBridgeError(err error) (int, *pluginapi.Error) {
 }
 
 func isValidPluginID(s string) bool {
-	return (pluginapi.Identity{ID: s, Version: "1.0.0", API: pluginapi.V2_14Range}).Validate() == nil
+	return (pluginapi.Identity{ID: s, Version: "1.0.0", API: pluginapi.V2_15Range}).Validate() == nil
 }
 
 func isValidSurfaceID(s string) bool {

@@ -34,6 +34,7 @@ type TurnRequest struct {
 	SessionID       string
 	ParentSessionID string
 	Prompt          string
+	DisplayText     string
 	Model           string
 	ThinkingEffort  string
 	IsContinue      bool
@@ -55,6 +56,7 @@ type StartRequest struct {
 	CallerOwner    string
 	SessionID      string
 	Prompt         string
+	DisplayText    string
 	Model          string
 	ThinkingEffort string
 	IsContinue     bool
@@ -197,7 +199,7 @@ func (s *Service) startOrResumeTurn(ctx context.Context, sid, tid, prompt, permM
 		}
 	}
 	turnID, err := s.StartSubsessionTurn(ctx, TurnRequest{
-		SessionID: sid, Prompt: prompt, Model: strings.TrimSpace(req.Model),
+		SessionID: sid, Prompt: prompt, DisplayText: strings.TrimSpace(req.DisplayText), Model: strings.TrimSpace(req.Model),
 		PermissionMode: permMode, ThinkingEffort: strings.TrimSpace(req.ThinkingEffort),
 		IsContinue: req.IsContinue, TaskID: tid,
 	})
@@ -483,7 +485,7 @@ func (s *Service) launchSubsessionTurnOnUI(sid string, req TurnRequest, meta sub
 		s.app.PatchSessionSummary(sid, func(sum *session.Summary) { sum.PermissionMode = perm })
 	}
 	isContinue := req.IsContinue && strings.TrimSpace(req.Prompt) == ""
-	if !s.deps.StartTurn(view, req.Prompt, nil, isContinue, mdl, meta.launchCause) {
+	if !s.deps.StartTurn(view, req.Prompt, req.DisplayText, nil, isContinue, mdl, meta.launchCause) {
 		if created {
 			s.app.DiscardNewSessionView(sid, view)
 		}

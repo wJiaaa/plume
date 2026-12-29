@@ -100,7 +100,7 @@ func makeMinimalInProcStream() func(ctx context.Context, in io.Reader, out io.Wr
 				if derr != nil {
 					return derr
 				}
-				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_14Range)
+				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_15Range)
 				if nerr != nil {
 					return nerr
 				}
@@ -165,7 +165,7 @@ func TestBuiltinContractHostServicesTransportAndCleanup(t *testing.T) {
 			ID:              "plume.fixture",
 			Version:         "1.0.0",
 			DisplayName:     "Builtin Fixture",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Inject:          []string{"plume.plan", "plume.mcp"},
@@ -278,7 +278,7 @@ func TestLocaleInProcessPluginColdStartAndReopen(t *testing.T) {
 		ID:              "plume.locale.fixture",
 		Version:         "1.0.0",
 		DisplayName:     "Locale Fixture",
-		API:             pluginapi.V2_14Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Commands:        []pluginapi.CommandDecl{{Name: "open", Title: "Open", Description: "Open fixture command"}},

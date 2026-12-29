@@ -759,7 +759,7 @@ func (p *perfPTYConn) Close() error {
 	return nil
 }
 
-// setupPerfFullShellEnv 装配完整 9 个内置契约插件与 17 个原生视图的真实测试壳环境。
+// setupPerfFullShellEnv 装配内置纯契约插件（ops/image）与原生视图的真实测试壳环境。
 func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
@@ -789,7 +789,7 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
 	h.applyUntil("内置契约插件目录初始化就绪", func() bool {
-		return len(pluginRT.CatalogSnapshot()) >= 2
+		return len(pluginRT.CatalogSnapshot()) >= 1
 	})
 	h.settle()
 	return h, pluginRT

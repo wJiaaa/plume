@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:plume:pluginapi:v2:manifest",
-  "title": "Plume plugin manifest 2.14",
+  "title": "Plume plugin manifest 2.15",
   "type": "object",
   "additionalProperties": false,
   "required": [

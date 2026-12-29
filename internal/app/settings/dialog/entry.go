@@ -88,6 +88,8 @@ type Host struct {
 	ToggleOpenAtLogin             func(enabled bool)
 
 	overlayTrack            theme.DialogMotionTrack
+	overlayMounted          func() bool
+	afterClosed             func()
 	prewarmDone             bool
 	defaultModels           *defaultmodels.State
 	defaultModelsMemPending bool
@@ -104,6 +106,16 @@ type Host struct {
 	motion                  *motionview.State
 	reading                 *readingview.State
 	alwaysAllow             *alwaysAllowDialog
+}
+
+// AfterClosed 等设置弹窗的退场动画播完、完全移出画面后执行 fn 一次；弹窗本来就不在画面上时立即执行。
+// 退场途中又打开设置则放弃这次 fn。
+func (h *Host) AfterClosed(fn func()) {
+	if h.overlayMounted == nil || !h.overlayMounted() {
+		fn()
+		return
+	}
+	h.afterClosed = fn
 }
 
 func (h *Host) orEmpty() *Host {

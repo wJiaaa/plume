@@ -84,7 +84,7 @@ flowchart TB
 
 ### 1.2 全量 34 个 `internal/ui/` 原子包与依赖矩阵（对标最新源码）
 
-三平台导入矩阵覆盖 **228 个双模块生产 Go 包**。`internal/ui/` 严格遵守「目录扇出 `≤ 7`、单包手写生产文件默认 `≤ 20`、单文件 `≤ 650` 行」硬红线（详细导出速查亦见 [internal/ui/README.md](../../internal/ui/README.md)）：
+三平台导入矩阵覆盖 **226 个双模块生产 Go 包**。`internal/ui/` 严格遵守「目录扇出 `≤ 7`、单包手写生产文件默认 `≤ 20`、单文件 `≤ 650` 行」硬红线（详细导出速查亦见 [internal/ui/README.md](../../internal/ui/README.md)）：
 
 | 层级 | 包路径（相对 `internal/ui/`） | 允许的本仓依赖（`check-imports.sh`） | 核心职责与代表导出 |
 | :--- | :--- | :--- | :--- |
@@ -116,7 +116,7 @@ flowchart TB
 | **L2-3** | `engines/markdown/syntax` | 零本仓依赖 | `CodeLanguage`、`ParseHTMLDetails`/`ParseHTMLContainer`、`SplitFilePathAndLine`、`Reveal`、`AlertIcon` |
 | **L2-3** | `engines/markdown/tail` | 零依赖纯字符串容错 | `CompleteStreamTail`（流式末尾未闭合代码块/粗体/行内公式的零闪烁补全） |
 | **L2-3** | `engines/nativeui` | `atoms/{action,display,primitive}`, `molecules/{form,table}`, `tokens/{icons,theme}` | ```` ```ui ```` 声明式 DSL 解析、安全表达式求值、8 项硬门限校验、22 类白名单原生组件渲染与复制转 Markdown |
-| **L2-3** | `engines/pluginsurface` | `pkg/uischema`, `atoms/{action,display,layout,primitive}`, `molecules/form`, `tokens/{icons,motion,theme}` | `State`、`SetSurfaces`（16 轻槽位 / 13 轻量节点 60Hz 不可变投影）、6 元组本地草稿隔离、`NativeHost`（零 IPC 规则已抽离至 `internal/plugin/runtime/rules`） |
+| **L2-3** | `engines/pluginsurface` | `pkg/uischema`, `atoms/{action,display,layout,primitive}`, `molecules/form`, `tokens/{icons,motion,theme}` | `State`、`SetSurfaces`（16 轻槽位 / 13 轻量节点 60Hz 不可变投影）、6 元组本地草稿隔离、内置原生视图契约 `View`（零 IPC 规则已抽离至 `internal/plugin/runtime/rules`） |
 | **L2-3** | `engines/richinput` | `tokens/theme` | `View`、`State`、`ParseMarkdownWithChips`/`SerializeMarkdown`、`:followup` 幽灵续写、`ActiveMarkdownSyntaxHint` |
 | **L2-3** | `engines/richinput/composer` | `atoms/{action,primitive}`, `engines/richinput`, `molecules/overlay`, `tokens/{icons,theme}` | 主对话、群聊与插件页共用的完整对话输入框（`composer.View`、发送/停止钮、工具栏插槽与 `@` 候选） |
 | **L2-3** | `engines/annotate` | `atoms/primitive`, `tokens/{icons,theme}` | `BuildCanvasWithOptions`、`ViewportMapping`、8 标注工具、马赛克缓存、就地文本编辑、`ExportPNG`/`ExportRegionPNG` |
@@ -518,7 +518,7 @@ flowchart LR
 | 规范红线 | 现役门禁入口与内核实现 | 检查方式 | 当前状态 |
 | :--- | :--- | :--- | :---: |
 | L2 零 `*app`/`core`/`plugin/host` 依赖与四级单向递增 | `scripts/ci/check-imports.sh` → `lib/check_imports.py` | `go list -json` 依赖图白名单矩阵 | 零豁免已强制 |
-| 目录扇出默认 `≤ 7`、单包手写生产文件默认 `≤ 20`（`state`/`bots` 特批 `30`）、薄根入口 | `scripts/ci/check-package-layout.sh` → `lib/check_package_layout.py` | 文件系统拓扑扫描 | 已强制 |
+| 目录扇出默认 `≤ 7`、单包手写生产文件默认 `≤ 20`（`state` 特批 `30`）、薄根入口 | `scripts/ci/check-package-layout.sh` → `lib/check_package_layout.py` | 文件系统拓扑扫描 | 已强制 |
 | 手写生产文件 `≤ 650` 行（自动豁免 `Code generated`） | `scripts/ci/check-file-size.sh` → `lib/check_file_size.py` | 行数严格扫描 | 零豁免强制 |
 | 5 条 AST 反压行与可读性规则（R1–R5） | `scripts/ci/check-code-readability.sh` → `lib/code_readability_ast.go.tmpl` | Go AST 分析 + `test_code_readability.py` 自测 | 零豁免强制 |
 | 禁裸 `Transition` / 不安全 `ui.Animate` / 裸 `AnimateColorTo`/`NewAnimatedColor` / 裸 `el.Cache()` / `p.Dark` 硬切 | `scripts/ci/check-theme-transitions.sh` → `lib/theme_transitions_ast.go.tmpl` | Go AST 分析 + `test_theme_transitions.py` 自测 | 0 违规已强制 |
@@ -601,7 +601,7 @@ scripts/ci/
 
 ### 12.7 新增或修改 UI 组件的 8 条准入 Checklist
 1. **放对层级**：纯常数/色板/静态 SVG 放 `tokens/*`；单一交互原语或单职责微件放 `atoms/*`；标准表单/表格/弹窗组合放 `molecules/*`；带复杂跨帧解析、自绘画布或外部 DSL 的子系统放 `engines/*`；接触 `*state.App` 或 `infra/locales` 的装配逻辑放 `internal/app/*`。
-2. **严守容量与可读性红线**：目录扇出默认 `≤ 7`，单包手写生产文件默认 `≤ 20`（`state`/`bots` 特批 `30`），单文件 `≤ 650` 行，零 AST 压行违规。
+2. **严守容量与可读性红线**：目录扇出默认 `≤ 7`，单包手写生产文件默认 `≤ 20`（`state` 特批 `30`），单文件 `≤ 650` 行，零 AST 压行违规。
 3. **优先组合 `atoms/primitive`**：一切可点击块、菜单行、芯片、卡片行优先组合 `primitive.ClickableBox` + `primitive.Text` + `action.AnimatedIconGroup`，不重复手写 `ui.ButtonBase` 五态变色。
 4. **主题零重建**：只读 `theme.Reader()` 与连续 `cur.DarkMix` Oklab 插值，使用 `theme.HoverOf` / `theme.MotionAttr`，零裸 `Transition`、零裸 `el.Cache()`、零 `p.Dark` 布尔硬切。
 5. **多语言零重建**：`internal/ui/` 组件经 `Labels` 或 `func() string` 接收文案；应用层绝不在挂载构建体内直调 `c.Locale()`。

@@ -15,7 +15,7 @@ func TestManifestRolesStrictDecodeAndValidation(t *testing.T) {
 		ID:              "com.example.roles",
 		Version:         "1.0.0",
 		DisplayName:     "Role Host",
-		API:             V2_14Range,
+		API:             V2_15Range,
 		Runtime:         RuntimeNativeBin,
 		Artifacts: map[string]Artifact{
 			"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: validSHA, Size: 64},

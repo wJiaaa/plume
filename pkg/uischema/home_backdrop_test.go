@@ -1,4 +1,4 @@
-// home_backdrop_test.go 验证首页背景文档的严格解码、上限与槽位约束，并用两套与内置节日无关的样例证明契约通用。
+// home_backdrop_test.go 验证首页背景文档的严格解码、上限与槽位约束，并用两套题材不同的样例证明契约通用。
 package uischema
 
 import (

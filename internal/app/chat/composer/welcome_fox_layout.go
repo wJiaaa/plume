@@ -1,4 +1,4 @@
-// welcome_fox_layout.go 承载首页像素狐狸的常量参数、窗格级运行态存取、问候语避让布局与输入光标宽度换算。
+// welcome_fox_layout.go 承载输入框像素狐狸的常量参数、窗格级运行态存取、问候语避让布局与输入光标宽度换算。
 package composer
 
 import (
@@ -15,33 +15,31 @@ import (
 
 const (
 	// 图层高度按当前默认格宽动态留足顶部小道具与跳跃空间（约 88 格 = 132pt），不裁切感叹号/灯泡/拱光。
-	welcomeFoxLayerHeight           float32 = float32(88 * pixelfox.DefaultCellSize)
-	welcomeFoxLayerPadBottom        float32 = float32(14 * pixelfox.DefaultCellSize)
-	welcomeFoxTailMarginRight       float64 = pixelfox.DefaultTailMarginRight
-	welcomeFoxRefCompWidth          float64 = 690
-	welcomeFoxClearancePad          float64 = 2
-	welcomeFoxYieldFadeDur          float64 = 0.12
-	welcomeFoxInitialIdleSec        float64 = 6.0
-	welcomeFoxMaxStepSec            float64 = 0.05
-	welcomeFoxMaxCatchupSec         float64 = 0.50
-	welcomeFoxSendReducedDur                = 1600 * time.Millisecond
-	welcomeFoxSendMessageGap        float32 = float32(56 * pixelfox.DefaultCellSize)
+	welcomeFoxLayerHeight     float32 = float32(88 * pixelfox.DefaultCellSize)
+	welcomeFoxLayerPadBottom  float32 = float32(14 * pixelfox.DefaultCellSize)
+	welcomeFoxTailMarginRight float64 = pixelfox.DefaultTailMarginRight
+	welcomeFoxRefCompWidth    float64 = 690
+	welcomeFoxClearancePad    float64 = 2
+	welcomeFoxYieldFadeDur    float64 = 0.12
+	welcomeFoxInitialIdleSec  float64 = 6.0
+	welcomeFoxMaxStepSec      float64 = 0.05
+	welcomeFoxMaxCatchupSec   float64 = 0.50
+	welcomeFoxSendReducedDur          = 1600 * time.Millisecond
+	// 正文底边离输入框不足这么高时，对话页里只做坐姿高度以内的小动作，不拿大道具挡字。
+	welcomeFoxSendMessageGap float32 = float32(56 * pixelfox.DefaultCellSize)
+	// 正文被输入框压住超过这么多时狐狸往下缩，缩下去的格数刚好露出耳朵和眼睛。
+	welcomeFoxDuckBelow             float32 = 8
+	welcomeFoxDuckCells             float64 = 14
+	welcomeFoxDuckDur               float64 = 0.22
 	welcomeFoxReducedSwapRestoreDur         = 360 * time.Millisecond
 	welcomeFoxReducedTypingIdleDur          = 1400 * time.Millisecond
 )
 
 type welcomeFoxRuntime struct {
-	ctrl              *pixelfox.Controller
-	alpha             float64
-	farewellArmed     bool
-	farewellStart     time.Time
-	farewellUntil     time.Time
-	farewellCategory  pixelfox.SendCategory
-	farewellAction    string
-	farewellReduced   bool
-	farewellView      *state.SessionView
-	farewellActiveSig *ui.Signal[bool]
-	wakeLoop          func()
+	ctrl  *pixelfox.Controller
+	alpha float64
+	// onSent 由当前挂着的狐狸图层登记，发送反应选好后叫它动起来。
+	onSent func()
 }
 
 func welcomeFoxRuntimeFor(app *state.App, cp *pane.ChatPane) *welcomeFoxRuntime {
@@ -73,54 +71,19 @@ func welcomeFoxAlphaFor(app *state.App, cp *pane.ChatPane) float64 {
 func ensureWelcomeFoxRuntime(ps *state.PaneScope) *welcomeFoxRuntime {
 	newRT := func() *welcomeFoxRuntime {
 		return &welcomeFoxRuntime{
-			ctrl:              pixelfox.NewController(pixelfox.WithInitialIdleDelay(welcomeFoxInitialIdleSec)),
-			alpha:             1,
-			farewellActiveSig: ui.NewSignal(false),
+			ctrl:  pixelfox.NewController(pixelfox.WithInitialIdleDelay(welcomeFoxInitialIdleSec)),
+			alpha: 1,
 		}
 	}
 	if ps == nil {
 		return newRT()
 	}
 	if rt, ok := ps.WelcomeFox.(*welcomeFoxRuntime); ok && rt != nil && rt.ctrl != nil {
-		if rt.farewellActiveSig == nil {
-			rt.farewellActiveSig = ui.NewSignal(false)
-		}
 		return rt
 	}
 	rt := newRT()
 	ps.WelcomeFox = rt
 	return rt
-}
-
-func clearWelcomeFoxFarewell(rt *welcomeFoxRuntime) {
-	if rt == nil {
-		return
-	}
-	rt.disarmFarewell()
-	if rt.farewellActiveSig != nil && rt.farewellActiveSig.Peek() {
-		rt.farewellActiveSig.Set(false)
-	}
-}
-
-// clearWelcomeFoxFarewellInBuild 供组件构建期调用：构建体内不能同步写信号，所以状态当场作废、信号挪到帧外关。
-func clearWelcomeFoxFarewellInBuild(c *ui.Context, rt *welcomeFoxRuntime) {
-	if rt == nil {
-		return
-	}
-	rt.disarmFarewell()
-	c.Post(func() {
-		// 等到帧外时用户可能已经又发了一条，那次演出不能被这里关掉。
-		if !rt.farewellArmed {
-			clearWelcomeFoxFarewell(rt)
-		}
-	})
-}
-
-func (rt *welcomeFoxRuntime) disarmFarewell() {
-	rt.farewellArmed = false
-	rt.farewellStart = time.Time{}
-	rt.farewellUntil = time.Time{}
-	rt.farewellView = nil
 }
 
 func buildWelcomeFoxSendInput(pc paneComposer) pixelfox.SendInput {
@@ -151,9 +114,10 @@ func isWelcomeFoxLocalSlashCommand(trimmed string) bool {
 	return false
 }
 
-// triggerWelcomeFoxSendReaction 在首页点发送的一刻用纯本地规则选出反应，并让狐狸随输入框一起留到对话页演完。
+// triggerWelcomeFoxSendReaction 在点发送的一刻用纯本地规则选出反应。
+// 从首页发出时先随输入框落到对话页底部再演；对话里接着发时原地演，正文挨得近就换成小动作。
 // 必须在 SubmitComposer 之后调用，保证选反应不占用发送前的时间。
-func triggerWelcomeFoxSendReaction(app *state.App, cp *pane.ChatPane, in pixelfox.SendInput) (pixelfox.SendCategory, string, bool) {
+func triggerWelcomeFoxSendReaction(app *state.App, cp *pane.ChatPane, in pixelfox.SendInput, fromHome bool) (pixelfox.SendCategory, string, bool) {
 	if app == nil || cp == nil || cp.IsChild() || cp.IsPopout() {
 		return "", "", false
 	}
@@ -168,56 +132,47 @@ func triggerWelcomeFoxSendReaction(app *state.App, cp *pane.ChatPane, in pixelfo
 		return "", "", false
 	}
 	rt := ensureWelcomeFoxRuntime(ps)
-	// 发送后即刻切入对话页底部，不再有首页问候语遮挡；清零左侧问候语空隙约束，保证八类大反应完整呈现。
-	curLayout := rt.ctrl.Layout()
-	if curLayout.LeftClearance > 0 {
-		curLayout.LeftClearance = 0
-		curLayout.SafeMinX = 0
-		rt.ctrl.SetLayout(curLayout)
-	}
-	reduced := app.ReduceMotion()
-	rt.ctrl.SetReducedMotion(reduced)
-	// 对话页可能在 SubmitComposer 里就同步挂好了，那时飞行已从「待起飞」变成「飞行中」，两种都算要下落。
+	rt.ctrl.SetReducedMotion(app.ReduceMotion())
 	comp := cp.EnsureComposer()
-	kind, act := rt.ctrl.BeginSendShow(in, comp.ComposerFlightPending || comp.ComposerFlightActive)
-	rt.farewellArmed = true
-	rt.farewellStart = time.Time{}
-	rt.farewellUntil = time.Time{}
-	rt.farewellCategory = kind
-	rt.farewellAction = act
-	rt.farewellReduced = reduced
-	rt.farewellView = nil
-	rt.alpha = 1
-	if rt.farewellActiveSig != nil {
-		rt.farewellActiveSig.Set(true)
+	var kind pixelfox.SendCategory
+	var act string
+	if !fromHome && transcriptNearsFox(app, cp, rt.ctrl.Layout().CompY) {
+		kind, act = rt.ctrl.SendMessageInput(in)
+	} else {
+		// 发送后头顶没有问候语，清掉左侧空隙约束，大反应才演得完整。
+		if cur := rt.ctrl.Layout(); cur.LeftClearance > 0 {
+			cur.LeftClearance, cur.SafeMinX = 0, 0
+			rt.ctrl.SetLayout(cur)
+		}
+		// 对话页可能在 SubmitComposer 里就同步挂好了，那时飞行已从「待起飞」变成「飞行中」，两种都算要下落。
+		kind, act = rt.ctrl.BeginSendShow(in, fromHome && (comp.ComposerFlightPending || comp.ComposerFlightActive))
 	}
+	rt.alpha = 1
 	recordWelcomeFoxTrace(rt.ctrl, 1)
+	if rt.onSent != nil {
+		rt.onSent()
+	}
 	return kind, act, true
 }
 
-// prepareWelcomeFoxSend 在提交前记下选反应要用的内容，返回提交后要做的事：首页确实发出去了才让狐狸演反应。
-// 对话页里接着发送时没有新反应，只让还没演完的狐狸提前收尾。
+// transcriptNearsFox 判断对话正文的底边是否已经挨近狐狸头顶；compY 是输入框上沿的窗口纵坐标。
+func transcriptNearsFox(app *state.App, cp *pane.ChatPane, compY float64) bool {
+	vp := app.TranscriptViewportFor(cp, app.ViewForPane(cp))
+	return vp != nil && vp.ContentBottomY > float32(compY)-welcomeFoxSendMessageGap
+}
+
+// prepareWelcomeFoxSend 在提交前记下选反应要用的内容，返回提交后要做的事：确实发出去了才让狐狸演反应。
 func prepareWelcomeFoxSend(app *state.App, pc paneComposer, hasPayload bool) (afterSubmit func()) {
 	if !hasPayload {
 		return func() {}
 	}
-	if !pc.draft.ComposerLastCentered {
-		dismissWelcomeFoxSendShow(app, pc.cp)
-		return func() {}
-	}
 	in, input, attachments := buildWelcomeFoxSendInput(pc), pc.draft.Input, len(pc.draft.Attachments)
+	fromHome := pc.draft.ComposerLastCentered
 	return func() {
 		sent := pc.draft.ComposerFlightPending || pc.draft.Input != input || len(pc.draft.Attachments) < attachments
 		if sent && !isWelcomeFoxLocalSlashCommand(strings.TrimSpace(input)) {
-			triggerWelcomeFoxSendReaction(app, pc.cp, in)
+			triggerWelcomeFoxSendReaction(app, pc.cp, in, fromHome)
 		}
-	}
-}
-
-// dismissWelcomeFoxSendShow 在用户接着发下一条时让还没演完的狐狸提前收尾。
-func dismissWelcomeFoxSendShow(app *state.App, cp *pane.ChatPane) {
-	if rt := welcomeFoxRuntimeFor(app, cp); rt != nil && rt.farewellArmed {
-		rt.ctrl.LeaveSendShow()
 	}
 }
 
@@ -344,4 +299,54 @@ func resolveTypingCaretWidth(pc paneComposer, cardRect ui.Rect) float64 {
 		return math.Max(0, float64(cr.X))
 	}
 	return math.Max(0, float64(len([]rune(pc.draft.Input)))*8.0)
+}
+
+// ---- 往上翻看时缩到输入框后面 ----
+
+// duckTarget 在往上翻看、正文压到输入框后面时返回 1：狐狸缩下去让出字来，翻回底部再坐好。
+func (f *homeFox) duckTarget() float64 {
+	if f.atHome() || f.flying() {
+		return 0
+	}
+	if vp := f.a.app.TranscriptViewportFor(f.pc.cp, f.a.app.ViewForPane(f.pc.cp)); vp != nil && vp.ContentBelowView > welcomeFoxDuckBelow {
+		return 1
+	}
+	return 0
+}
+
+// duckOffset 是缩下去的像素距离，对齐到物理像素，不让像素格糊掉。
+func (f *homeFox) duckOffset() float64 {
+	if f.duck <= 0 {
+		return 0
+	}
+	k := f.duck * f.duck * (3 - 2*f.duck)
+	return math.Round(k*welcomeFoxDuckCells*pixelfox.EffectiveCellSize(pixelfox.DefaultCellSize, f.scale)*f.scale) / f.scale
+}
+
+// duckToward 按时间往目标推进一步；减弱动态效果时一步到位。
+func (f *homeFox) duckToward(target, dt float64) {
+	step := dt / welcomeFoxDuckDur
+	if ui.Untrack(f.readRed) {
+		step = 1
+	}
+	f.duck += math.Max(-step, math.Min(step, target-f.duck))
+}
+
+// hit 判断指针是否点在露出来的狐狸身上；缩到输入框后面的部分不算。
+func (f *homeFox) hit(x, y float64) bool {
+	off := f.duckOffset()
+	return (off == 0 || y < float64(f.card.Y)) && f.ctrl.HitTest(x, y-off)
+}
+
+// followScroll 在翻页让正文压到或离开狐狸时叫它动起来；减弱动态效果时直接换位置。
+func (f *homeFox) followScroll() {
+	if f.duck == f.duckTarget() || f.alpha <= 0.001 || f.frameLoop.Running() {
+		return
+	}
+	if f.paused() {
+		f.duck = f.duckTarget()
+		f.showNow()
+		return
+	}
+	f.startLoop()
 }

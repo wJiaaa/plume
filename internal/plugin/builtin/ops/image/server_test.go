@@ -29,7 +29,7 @@ func allImageCapabilities() []pluginapi.Capability {
 }
 
 func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
-	wantAPI := pluginapi.V2_14Range
+	wantAPI := pluginapi.V2_15Range
 	srv, m := NewServer(pluginapi.Identity{})
 	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != wantAPI {
 		t.Fatalf("unexpected default identity: %+v", srv.Identity())

@@ -145,10 +145,10 @@ type Server struct {
 }
 
 // New 构造绑定编译期插件身份与 v2 协议版本范围的 Server。
-// 当 identity.API 为零值时默认补齐为纯 v2.14 区间（V2_14Range）。
+// 当 identity.API 为零值时默认补齐为纯 v2.15 区间（V2_15Range）。
 func New(identity pluginapi.Identity) *Server {
 	if identity.API == (pluginapi.VersionRange{}) {
-		identity.API = pluginapi.V2_14Range
+		identity.API = pluginapi.V2_15Range
 	}
 	srv := &Server{
 		identity:            identity,

@@ -47,6 +47,7 @@ type welcomeFoxHarness struct {
 	sidebarSig  *ui.Signal[float32]
 	splitSig    *ui.Signal[bool]
 	reducedSig  *ui.Signal[bool]
+	coveredSig  *ui.Signal[bool] // 模拟右侧面板全屏盖住对话
 	cardEl      ui.Element
 }
 
@@ -88,6 +89,7 @@ func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *wel
 		sidebarSig: ui.NewSignal(float32(0)),
 		splitSig:   ui.NewSignal(false),
 		reducedSig: ui.NewSignal(opts.reduced),
+		coveredSig: ui.NewSignal(false),
 	}
 	if opts.initialSidebarW > 0 {
 		h.sidebarSig.Set(opts.initialSidebarW)
@@ -131,7 +133,7 @@ func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *wel
 					s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
 					s.Background(func() s.Color { return palMemo.Get().WindowBg }),
 					s.Radius(theme.CornerRadius),
-				).Children(func() {
+				).Hidden(h.coveredSig.Get).Children(func() {
 					ui.Show(func() bool { return h.modeSig.Get() != 1 }, func() {
 						ui.Column().Key("mock-chat-messages").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
 							ui.Text("已切入有消息对话").Style(s.FontSize(14), s.Grow(1))
@@ -576,15 +578,15 @@ func TestWelcomeFoxSessionSwitchPreservesState(t *testing.T) {
 	}
 	xBefore, yBefore, _ := ctrlBefore.Pos()
 
-	// 切到有消息会话（mode=2），欢迎页卸载。
+	// 切到有消息会话（mode=2），欢迎页卸载，狐狸跟着输入框留下。
 	h.modeSig.Set(2)
 	for range 4 {
 		h.tt.Frame()
 	}
 	cardInChat := h.cardRect()
 	imgInChat := h.tt.Image()
-	if _, cnt := findFoxOrangeBounds(imgInChat, ui.Rect{X: cardInChat.X, Y: max(float32(0), cardInChat.Y-140), W: cardInChat.W + 20, H: 148}, 1); cnt > 0 {
-		t.Fatalf("进入有消息对话后不应显示像素狐狸: orange=%d", cnt)
+	if _, cnt := findFoxOrangeBounds(imgInChat, ui.Rect{X: cardInChat.X, Y: max(float32(0), cardInChat.Y-140), W: cardInChat.W + 20, H: 148}, 1); cnt < 60 {
+		t.Fatalf("进入有消息的对话后狐狸应接着坐在输入框上: orange=%d", cnt)
 	}
 
 	// 切回空会话首页（mode=1），狐狸应复用原控制器且仍在原位坐着。
@@ -679,6 +681,65 @@ func TestWelcomeFoxIdleZeroContinuousRepaint(t *testing.T) {
 	runMode("60Hz", 16667*time.Microsecond, false)
 	runMode("120Hz", 8333*time.Microsecond, false)
 	runMode("timer-wake", 0, true)
+}
+
+// TestWelcomeFoxRestsWhileCovered 验证右侧面板全屏盖住对话时狐狸彻底停下，露出来后按最新状态继续。
+func TestWelcomeFoxRestsWhileCovered(t *testing.T) {
+	h := newWelcomeFoxHarness(t, 1180, 800, false)
+	ctrl := h.foxCtrl()
+	for range 60 {
+		h.tt.Advance(100 * time.Millisecond)
+		if act, _ := ctrl.Action(); act != "" {
+			break
+		}
+	}
+	if act, _ := ctrl.Action(); act == "" {
+		t.Fatal("前置条件失败：等不到闲时小动作")
+	}
+
+	h.coveredSig.Set(true)
+	h.tt.Frame()
+	h.tt.Frame()
+	clock := ctrl.Clock()
+	for range 40 {
+		h.tt.Advance(500 * time.Millisecond)
+		if h.tt.FrameRequested() {
+			t.Fatal("被盖住后仍在请求下一帧")
+		}
+	}
+	if got := ctrl.Clock(); got != clock {
+		t.Fatalf("被盖住后仍在推进动作：%.3f → %.3f", clock, got)
+	}
+
+	h.coveredSig.Set(false)
+	h.pumpFrames(4, 16*time.Millisecond)
+	if ctrl.Clock() == clock {
+		t.Fatal("露出来后没有接着动")
+	}
+}
+
+// TestWelcomeFoxCatchesUpAfterHoverCard 验证侧栏悬停卡弹出期间批准条来过或走掉，悬停卡一收狐狸就按最新状态让位或回来。
+func TestWelcomeFoxCatchesUpAfterHoverCard(t *testing.T) {
+	h := newWelcomeFoxHarness(t, 1180, 800, false)
+	h.cp.SessionID, h.app.CurrentID = "s-hover", "s-hover"
+	hover := h.app.SidebarSignals().HoverKind
+	changeWhileHovering := func(approvals ...*state.PendingApproval) float64 {
+		hover.Set(state.HoverCardSession)
+		h.pumpFrames(2, 16*time.Millisecond)
+		h.app.AgentRuntime.Approvals = approvals
+		h.syncSignals()
+		h.pumpFrames(8, 50*time.Millisecond)
+		hover.Set(state.HoverCardNone)
+		h.pumpFrames(8, 50*time.Millisecond)
+		return welcomeFoxAlphaFor(h.app, h.cp)
+	}
+	pending := &state.PendingApproval{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "s-hover", ToolName: "bash", Title: "需要批准执行命令"}}
+	if a := changeWhileHovering(pending); a > 0.01 {
+		t.Fatalf("悬停卡期间来了批准条，收起后狐狸应让位: alpha=%.2f", a)
+	}
+	if a := changeWhileHovering(); a < 0.99 {
+		t.Fatalf("悬停卡期间批准条已走，收起后狐狸却没回来: alpha=%.2f", a)
+	}
 }
 
 // 用例 3.1：鼠标从左上移到右下 → 眼睛先动、头后动，两眼方向一致不斗鸡眼。

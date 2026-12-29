@@ -564,7 +564,7 @@ func TestTurnCallbacksForwardLiveHubAndReconcileToolID(t *testing.T) {
 			ID:              "plume.turnhost-live-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Turnhost Live Probe",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Observe:         pluginapi.StewardObserveAll,
@@ -590,7 +590,7 @@ func TestTurnCallbacksForwardLiveHubAndReconcileToolID(t *testing.T) {
 					}
 					resp, _ := json.Marshal(pluginapi.HelloResponse{
 						PluginID: req.PluginID, PluginVersion: req.PluginVersion, ManifestSHA256: req.ManifestSHA256,
-						Selected: pluginapi.Version{Major: 2, Minor: 14}, Nonce: req.Nonce, Concurrency: req.Concurrency,
+						Selected: pluginapi.Version{Major: 2, Minor: 15}, Nonce: req.Nonce, Concurrency: req.Concurrency,
 					})
 					if werr := pluginapi.WriteFrame(out, pluginapi.Envelope{
 						V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: resp,

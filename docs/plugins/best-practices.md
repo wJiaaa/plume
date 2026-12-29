@@ -1,4 +1,4 @@
-# Plume v2 插件开发最佳实践与避坑指南（v2.13）
+# Plume v2 插件开发最佳实践与避坑指南（v2.15）
 
 本指南面向**不持有 Plume 宿主源码**的外部插件开发者与 AI 编程助手，汇总官方市场 20 款生产插件在多次协议演进与真机迭代中验证过的架构取舍、保留模式 TSX 铁律、Go 后端并发范式与发版检查项。
 
@@ -7,7 +7,7 @@
 - **原生 TSX / 隔离 HTML 视图运行时**：`mygo/ui`、`mygo/go`（`presentation: "tsx"`）或 `window.plume` Bridge（`presentation: "html"`）。
 - **开发者命令行工具**：随桌面端自动释放至 `<DataDir>/bin/plume-plugin`（默认 `~/.plume-mygo/bin/plume-plugin`，支持 `PLUME_MYGO_HOME` 覆盖）。
 
-> **关联规范**：完整线协议帧格式、能力枚举与清单字段定义见 [Plume 插件体系 v2 规范](./v2.md)；拦截器、定向回调、会话事件与实时运行态帧的详细载荷 Schema 见 [插件钩子、回调、事件与实时流架构指南（v2.13）](./hooks-and-events.md)。
+> **关联规范**：完整线协议帧格式、能力枚举与清单字段定义见 [Plume 插件体系 v2 规范](./v2.md)；拦截器、定向回调、会话事件与实时运行态帧的详细载荷 Schema 见 [插件钩子、回调、事件与实时流架构指南（v2.15）](./hooks-and-events.md)。
 
 ---
 
@@ -181,17 +181,18 @@ onCleanup(() => {
 })
 ```
 
-### 铁律 5：优先组合 34 个 `Plume*` 原生组件与 11 个共享信号，遵守静态安全红线
+### 铁律 5：优先组合 `Plume*` 原生组件与共享信号，遵守静态安全红线
 
 宿主向所有 TSX 表面暴露了完整的原生组件库与实时环境信号，切换明暗主题或系统“减弱动态效果”时由底层零重建平滑插值：
 
 - **11 个共享信号（`useSignal<T>(name)`）**：`theme`（Satin 语义色板与圆角 token）、`darkMode`、`locale`（`"zh-Hans"` / `"en"`）、`reducedMotion`、`pointerCursor`、`sessionId`、`windowActive`、`windowHidden`、`surfaceVisible`、`surfaceWidth`、`surfaceHeight`。
-- **34 个 `Plume*` 原生组件（`import { ... } from "mygo/go"`）**：
+- **核心 `Plume*` 原生组件（`import { ... } from "mygo/go"`）**：
   - **基础与展示（16）**：`PlumeButton`、`PlumeIconButton`、`PlumeButtonGroup`、`PlumeSegmented`、`PlumeSegmentedBar`、`PlumeSwitch`、`PlumeBadge`、`PlumeCard`、`PlumeCallout`、`PlumeIcon`（支持 `spin`、`rotate`、`brand:<id>`、`file:<path>`）、`PlumeEmptyState`、`PlumeScrollView`、`PlumeCollapse`、`PlumeSkeleton`、`PlumeMarkdown`、`PlumeGradient`（纯 GPU 线性渐变，零 CPU 遮罩）。
-  - **表单输入（4）**：`PlumeTextField`（支持 `multiline`、`password`、`clearable`、`onEscape`/`onArrowUp`/`onArrowDown`）、`PlumeSelect`、`PlumeNumberField`、`PlumeSlider`。
+  - **表单输入（4）**：`PlumeTextField`（支持 `multiline`、`submitOnEnter`、`password`、`clearable`、`onEscape`/`onArrowUp`/`onArrowDown`）、`PlumeSelect`、`PlumeNumberField`、`PlumeSlider`。
   - **浮层、快捷键与分栏（6）**：`PlumeDialog`、`PlumeConfirmDialog`、`PlumePopover`、`PlumeContextMenu`、`PlumeKeyScope`（局部焦点快捷键作用域，自动避让输入框）、`PlumeResizer`（基于窗口绝对坐标的分栏拖拽条，支持贴边叠加与双击复位）。
   - **媒体与文件（5）**：`PlumeImageRef`（支持 `media://` CAS 缩略图与 `fallbackRef` 零白闪回退）、`PlumeImageFlight`（跨容器共享元素飞行过渡）、`PlumeLightbox`（全窗口缩放批注灯箱）、`PlumeFileDrop`、`PlumeFileDropZone`。
-  - **重型内嵌引擎（3）**：`PlumeChatPane`（绑定插件专属子会话）、`PlumeDiff`（原生语法高亮 unified/split 差异视图）、`PlumeTerminal`（对接 `terminal.stream` 双向流控终端）。
+  - **重型内嵌引擎（3）**：`PlumeChatPane`（绑定插件专属子会话，支持 `<PlumeChatSlot>`）、`PlumeDiff`（原生语法高亮 unified/split 差异视图）、`PlumeTerminal`（对接 `terminal.stream` 双向流控终端）。
+  - **多 Agent 工作台原语（14，v2.15）**：`PlumeComposer`、`PlumeComposerSlot`、`PlumeComposerToolButton`、`PlumeInlineConfirm`、`PlumeRequests`、`PlumeTurnTools`、`PlumeListRow`、`PlumeSentAttachments`、`PlumeAttachmentStrip`、`PlumeBackToBottom`、`PlumeSessionMarkdown`、`PlumeModelBadge`、`PlumePanelScopeHost`、`PlumePageHeader` 等（与 `UISlotPageHeader` 及局部总线配合支撑外置协作工作台）。
 
 复用 `<PlumeDialog>`、`<PlumeConfirmDialog>`、`<PlumePopover>` 与 `<PlumeContextMenu>` 有一个关键隐性收益：它们打开时会自动向宿主登记子弹层守卫（`SetSurfaceOverlayOpen`），用户按 `Escape` 时只会关闭当前菜单或弹窗，不会误把外层侧边面板或设置页一并关掉。手写绝对定位浮层没有这层宿主联动。
 

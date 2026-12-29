@@ -14,31 +14,33 @@ import (
 )
 
 type plumeTextFieldProps struct {
-	Key         string  `json:"key,omitempty"`
-	Value       string  `json:"value,omitempty"`
-	Label       string  `json:"label,omitempty"`
-	Placeholder string  `json:"placeholder,omitempty"`
-	PrefixIcon  string  `json:"prefixIcon,omitempty"`
-	Multiline   bool    `json:"multiline,omitempty"`
-	Inline      bool    `json:"inline,omitempty"`
-	MinLines    int     `json:"minLines,omitempty"`
-	MaxLines    int     `json:"maxLines,omitempty"`
-	Height      float64 `json:"height,omitempty"`
-	MinHeight   float64 `json:"minHeight,omitempty"`
-	PadX        float64 `json:"padX,omitempty"`
-	PadY        float64 `json:"padY,omitempty"`
-	FontSize    float64 `json:"fontSize,omitempty"`
-	FontWeight  string  `json:"fontWeight,omitempty"`
-	Muted       bool    `json:"muted,omitempty"`
-	MaxLength   int     `json:"maxLength,omitempty"`
-	CardBg      bool    `json:"cardBg,omitempty"`
-	FocusAccent bool    `json:"focusAccent,omitempty"`
-	Clearable   bool    `json:"clearable,omitempty"`
-	Password    bool    `json:"password,omitempty"`
-	Monospace   bool    `json:"monospace,omitempty"`
-	Invalid     bool    `json:"invalid,omitempty"`
-	Disabled    bool    `json:"disabled,omitempty"`
-	AutoFocus   bool    `json:"autoFocus,omitempty"`
+	Key         string `json:"key,omitempty"`
+	Value       string `json:"value,omitempty"`
+	Label       string `json:"label,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+	PrefixIcon  string `json:"prefixIcon,omitempty"`
+	Multiline   bool   `json:"multiline,omitempty"`
+	Inline      bool   `json:"inline,omitempty"`
+	// SubmitOnEnter 让多行输入框像聊天框一样回车提交、Shift+Enter 换行；默认只有 ⌘/Ctrl+Enter 提交。
+	SubmitOnEnter bool    `json:"submitOnEnter,omitempty"`
+	MinLines      int     `json:"minLines,omitempty"`
+	MaxLines      int     `json:"maxLines,omitempty"`
+	Height        float64 `json:"height,omitempty"`
+	MinHeight     float64 `json:"minHeight,omitempty"`
+	PadX          float64 `json:"padX,omitempty"`
+	PadY          float64 `json:"padY,omitempty"`
+	FontSize      float64 `json:"fontSize,omitempty"`
+	FontWeight    string  `json:"fontWeight,omitempty"`
+	Muted         bool    `json:"muted,omitempty"`
+	MaxLength     int     `json:"maxLength,omitempty"`
+	CardBg        bool    `json:"cardBg,omitempty"`
+	FocusAccent   bool    `json:"focusAccent,omitempty"`
+	Clearable     bool    `json:"clearable,omitempty"`
+	Password      bool    `json:"password,omitempty"`
+	Monospace     bool    `json:"monospace,omitempty"`
+	Invalid       bool    `json:"invalid,omitempty"`
+	Disabled      bool    `json:"disabled,omitempty"`
+	AutoFocus     bool    `json:"autoFocus,omitempty"`
 }
 
 func mountPlumeTextField(p tsx.Props, h Hooks) {
@@ -73,6 +75,7 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 	textKeyFn := buildPlumeTextFieldKeyHandler(
 		h,
 		p.Bool("multiline", false),
+		p.Bool("submitOnEnter", false),
 		onSubmit,
 		val,
 		p.Callback("onEscape"),
@@ -104,6 +107,7 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 				FocusAccent: p.Bool("focusAccent", false),
 				Monospace:   mono,
 				AutoFocus:   autoFocus,
+				CaretEnd:    true,
 				OnChange: func(next string) {
 					h.markTrustedInput()
 					if onChange != nil {
@@ -142,6 +146,7 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 				Password:    p.Bool("password", false),
 				Monospace:   mono,
 				AutoFocus:   autoFocus,
+				CaretEnd:    true,
 				OnChange: func(next string) {
 					h.markTrustedInput()
 					if onChange != nil {
@@ -191,7 +196,7 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 
 func buildPlumeTextFieldKeyHandler(
 	h Hooks,
-	multiline bool,
+	multiline, submitOnEnter bool,
 	onSubmit func(...any),
 	val *ui.Signal[string],
 	onEscape, onArrowDown, onArrowUp func(...any),
@@ -201,7 +206,7 @@ func buildPlumeTextFieldKeyHandler(
 		return nil
 	}
 	return func(k ui.TextKey) bool {
-		if hasModSubmit && k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Ctrl) {
+		if hasModSubmit && k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Ctrl || submitOnEnter && k.Mods == 0) {
 			h.markTrustedInput()
 			onSubmit(val.Peek())
 			return true

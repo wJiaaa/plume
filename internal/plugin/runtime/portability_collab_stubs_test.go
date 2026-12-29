@@ -1,4 +1,4 @@
-// portability_collab_stubs_test.go 提供 V2_14Range 外部契约集成测试所需的宿主能力桩实现。
+// portability_collab_stubs_test.go 提供 V2_15Range 外部契约集成测试所需的宿主能力桩实现。
 package pluginruntime
 
 import (

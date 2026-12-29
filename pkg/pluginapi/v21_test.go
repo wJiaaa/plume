@@ -43,8 +43,8 @@ func goldenV21EngineManifestJSON() string {
 }
 
 func TestV21VersionRangesAndNegotiation(t *testing.T) {
-	if HostAPIRange != V2_14Range {
-		t.Fatalf("expected HostAPIRange == V2_14Range, got %+v", HostAPIRange)
+	if HostAPIRange != V2_15Range {
+		t.Fatalf("expected HostAPIRange == V2_15Range, got %+v", HostAPIRange)
 	}
 	if MaxEnginesPerManifest != 8 || MaxBinariesPerCap != 16 || MaxStdioChunkBytes != 180*1024 {
 		t.Fatalf("unexpected v2.1 constants: engines=%d binaries=%d chunk=%d", MaxEnginesPerManifest, MaxBinariesPerCap, MaxStdioChunkBytes)

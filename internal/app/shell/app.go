@@ -433,7 +433,7 @@ func (a *app) bootstrapBuiltinPlugins(pluginRT *pluginruntime.Runtime, dataDir s
 	if err := a.initPluginUIManager(pluginRT, dataDir); err != nil {
 		return err
 	}
-	if err := RegisterBuiltinContractPlugins(pluginRT, a.pluginUIMgr, dataDir); err != nil {
+	if err := RegisterBuiltinContractPlugins(pluginRT, a.pluginUIMgr); err != nil {
 		a.rollbackPluginUIManager(pluginRT)
 		return err
 	}

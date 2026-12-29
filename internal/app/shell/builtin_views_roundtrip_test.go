@@ -867,7 +867,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			kind pluginapi.UISlotKind
 			id   string
 		}{
-			{"plume.festival", pluginapi.UISlotHomeBackdrop, "festival"},
+			{"plume.image", pluginapi.UISlotToolLine, "image-tool-line"},
 		}
 		for _, want := range wantSlots {
 			hits := 0
@@ -1176,7 +1176,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 					ID:              probePID,
 					Version:         "1.0.0",
 					DisplayName:     "Unmount Silence Probe",
-					API:             pluginapi.V2_14Range,
+					API:             pluginapi.V2_15Range,
 					Runtime:         pluginapi.RuntimeNativeBin,
 					Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 					UISlots: []pluginapi.UISlotDecl{{

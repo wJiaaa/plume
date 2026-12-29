@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"context"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -143,13 +144,16 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	}
 
 	// 5. 生产真实退出入口 h.app.close() 必须先撤销 PluginLease 再关闭设备宿主，且关闭后绝不重建 Service。
+	if _, err := pluginRT.EnsurePluginReady(context.Background(), "plume.image"); err != nil {
+		t.Fatalf("EnsurePluginReady(plume.image) failed: %v", err)
+	}
 	var probeGen uint64
 	h.applyUntil("等待内置纯契约插件就绪以登记退出顺序探针", func() bool {
-		probeGen = pluginRT.InstanceGen("plume.festival")
+		probeGen = pluginRT.InstanceGen("plume.image")
 		return probeGen > 0
 	})
 	var webAliveDuringLeaseRevoke atomic.Bool
-	if !pluginRT.RegisterInstanceCleanup("plume.festival", probeGen, "exit.order.probe", func() {
+	if !pluginRT.RegisterInstanceCleanup("plume.image", probeGen, "exit.order.probe", func() {
 		webAliveDuringLeaseRevoke.Store(h.app.webSvc.Load() != nil)
 	}) {
 		t.Fatal("expected exit order probe lease registration")
@@ -163,7 +167,7 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 		t.Fatal("退出完成后 web 服务句柄必须已回收置空")
 	}
 	// 关闭后调用 RevokeLease / IsLeaseRevoked 严禁重建新的 deskweb.Service。
-	h.app.webExternal.RevokeLease(webhost.WebLease{PluginID: "plume.festival", InstanceGen: probeGen})
+	h.app.webExternal.RevokeLease(webhost.WebLease{PluginID: "plume.image", InstanceGen: probeGen})
 	if !h.app.webExternal.IsLeaseRevoked(webhost.WebLease{PluginID: "plume.sessions", InstanceGen: probeGen + 1}) {
 		t.Fatal("closing app must report IsLeaseRevoked=true without recreating web service")
 	}

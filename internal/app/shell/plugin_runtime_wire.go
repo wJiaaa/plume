@@ -1,4 +1,4 @@
-// plugin_runtime_wire.go 负责 2 个纯契约内置插件（ops/festival、ops/image）的静态登记、UI 管理器装配、
+// plugin_runtime_wire.go 负责 1 个纯契约内置插件（ops/image）的静态登记、UI 管理器装配、
 // 单次提交的能力宿主绑定（capabilities.Bind）以及幂等 LIFO 反注册。
 package shell
 
@@ -30,7 +30,6 @@ import (
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
 	"plume/internal/infra/redact"
-	opsfestival "plume/internal/plugin/builtin/ops/festival"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	turnengine "plume/internal/plugin/engine"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -38,13 +37,12 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// RegisterBuiltinContractPlugins 静态登记 2 个纯契约内置插件（ops/festival、ops/image）。桌面启动时先核对完整槽位集合，再一次发布。
-func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, _ string) error {
+// RegisterBuiltinContractPlugins 静态登记 1 个纯契约内置插件（ops/image）。桌面启动时先核对完整槽位集合，再一次发布。
+func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager) error {
 	var specs []pluginruntime.BuiltinContractSpec
 	register := func(manifest pluginapi.Manifest, run func(context.Context, io.Reader, io.Writer) error) {
 		specs = append(specs, pluginruntime.BuiltinContractSpec{Manifest: manifest, RunStream: run})
 	}
-	register(opsfestival.ContractSpec(pluginapi.Identity{ID: opsfestival.PluginID, Version: "1.0.0"}))
 	register(opsimage.ContractSpec(pluginapi.Identity{ID: opsimage.PluginID, Version: "1.0.0"}))
 
 	if err := validateBuiltinViewBindings(manager, rt, specs); err != nil {

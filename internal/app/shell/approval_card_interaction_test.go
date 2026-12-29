@@ -165,7 +165,7 @@ func TestApprovalCardCollapsedReleasesGlobalEsc(t *testing.T) {
 }
 
 // TestApprovalCardQueuedMoreRolls 看「还有 N 条」换数：前后的字逐帧不挪、像素不变，只有中间的数字滚动换上新的；
-// 开了「减少动效」数字第一帧就直接换好，文字一直都在。设置 PLUME_DUMP_BOTS_GROUP_SHOTS=<目录> 时存换数帧。
+// 开了「减少动效」数字第一帧就直接换好，文字一直都在。设置 PLUME_DUMP_SHOTS=<目录> 时存换数帧。
 func TestApprovalCardQueuedMoreRolls(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		name := "motion"
@@ -222,7 +222,7 @@ func TestApprovalCardQueuedMoreRolls(t *testing.T) {
 			numPx := image.Rect(int(preBox.X+preBox.W), int(preBox.Y), int(sufBox.X+0.5), int(preBox.Y+preBox.H+0.5))
 			base := h.tester.Image()
 			add("q3")
-			dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
+			dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_SHOTS"))
 			var frames []image.Image
 			for i := range 20 {
 				h.tester.Frame()

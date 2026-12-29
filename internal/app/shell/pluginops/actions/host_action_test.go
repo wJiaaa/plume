@@ -496,7 +496,7 @@ func TestHostPublishGenerationFenceAndWebForward(t *testing.T) {
 		ID:              "plume.browser",
 		DisplayName:     "Browser Probe",
 		Version:         "1.0.0",
-		API:             pluginapi.V2_14Range,
+		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapBrowser}},
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},

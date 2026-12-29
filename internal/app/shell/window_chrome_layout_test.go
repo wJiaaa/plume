@@ -241,7 +241,7 @@ func mountChromeGroupRailPage(t *testing.T, h *harness, pageTitle string, items 
 			Version:         "1.0.0",
 			DisplayName:     pageTitle,
 			Description:     "三端顶栏与面板布局验收独立页",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots: []pluginapi.UISlotDecl{
@@ -250,7 +250,7 @@ func mountChromeGroupRailPage(t *testing.T, h *harness, pageTitle string, items 
 			},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: chromeGroupPluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: chromeGroupPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
 			_ = srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil })
 			return srv.RunStream(ctx, r, w)
 		},

@@ -28,7 +28,6 @@ import (
 
 var plan13BuiltinContractPluginIDs = []string{
 	"plume.session-status-cards",
-	"plume.festival",
 	"plume.usage",
 	"plume.sessions",
 	"plume.worktree",
@@ -155,7 +154,7 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "导航看板",
 			Description:     "Cmd+K 与开始页槽位导航验证页",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots: []pluginapi.UISlotDecl{{
@@ -167,7 +166,7 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: navPluginID, Version: "1.0.0", API: pluginapi.V2_14Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: navPluginID, Version: "1.0.0", API: pluginapi.V2_15Range})
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
@@ -306,7 +305,7 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "Plan13 基准扩展",
 			Description:     "120fps 多插件槽位帧预算验证扩展",
-			API:             pluginapi.V2_14Range,
+			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{

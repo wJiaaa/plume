@@ -20,9 +20,6 @@ type PanelOpenRequest struct {
 	Key       string
 	Multiple  bool
 	OpenPanel bool
-	// PluginID 与 Title 用于插件 panel 槽位的标签：打开后把 Title 记成这个标签的标题。
-	PluginID string
-	Title    string
 }
 
 // PanelBridge 由组合根注入与右侧面板/弹出窗交互的窄回调，隔离 panel/frame 与 desktop/windows 依赖。

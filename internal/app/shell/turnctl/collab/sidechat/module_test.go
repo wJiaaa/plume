@@ -88,7 +88,7 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 		Clock:   clockFn,
 		StartTurn: func(
 			view *state.SessionView,
-			text string,
+			text, _ string,
 			_ []llm.Content,
 			_ bool,
 			_ state.ComposerModel,
