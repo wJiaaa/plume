@@ -17,7 +17,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	"plume/internal/app/shell/pluginui/tsxhost/basic"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -49,6 +48,8 @@ type surfaceRecord struct {
 	surfaceVisible       *ui.Signal[bool]
 	surfaceWidth         *ui.Signal[float64]
 	surfaceHeight        *ui.Signal[float64]
+	fontSize             *ui.Signal[float64]
+	permissionMode       *ui.Signal[string]
 	mountFailed          *ui.Signal[bool]
 	uiCtx                *ui.Context
 	bridge               *pluginHostBridge
@@ -74,7 +75,6 @@ type surfaceRecord struct {
 	openOverlays         atomic.Int32
 	openModals           atomic.Int32
 	closed               atomic.Bool
-	virtualRowStack      []basic.VirtualRowInfo
 }
 
 func (rec *surfaceRecord) currentMountSeq() uint64 {
@@ -184,6 +184,8 @@ type Controller struct {
 	viewCache       atomic.Pointer[map[tsxViewCacheKey][]byte]
 	authorizedPaths atomic.Pointer[map[string]map[string]struct{}]
 	keepAlive       *PageKeepAlive
+	assetImages     pluginAssetImageStore
+	localStore      pluginLocalStore
 }
 
 // New 构造主线程独占的 TSX 视图宿主控制器。
@@ -297,7 +299,7 @@ func (c *Controller) UnmountMatching(match func(MountSpec) bool, reason string) 
 	}
 }
 
-// UnmountPlugin 关闭并清理属于目标插件的全部 TSX 实例，并清空其跨重挂载视图快照缓存与路径白名单。
+// UnmountPlugin 关闭并清理属于目标插件的全部 TSX 实例，并清空其视图快照缓存、路径白名单、静态图缓存与本地状态总线。
 func (c *Controller) UnmountPlugin(pluginID, reason string) {
 	pid := strings.TrimSpace(pluginID)
 	if c != nil && c.keepAlive != nil {
@@ -305,6 +307,8 @@ func (c *Controller) UnmountPlugin(pluginID, reason string) {
 	}
 	c.clearViewCachePlugin(pid)
 	c.clearAuthorizedPluginPaths(pid)
+	c.assetImages.clearPlugin(pid)
+	c.localStore.clearPlugin(pid)
 	c.UnmountMatching(func(spec MountSpec) bool {
 		return spec.PluginID == pid
 	}, reason)
@@ -345,6 +349,8 @@ func (c *Controller) UnmountPluginBefore(pluginID string, maxMountSeq uint64, re
 		}
 		c.clearViewCachePlugin(pid)
 		c.clearAuthorizedPluginPaths(pid)
+		c.assetImages.clearPlugin(pid)
+		c.localStore.clearPlugin(pid)
 	}
 	return clearedAll
 }
@@ -412,6 +418,8 @@ func (c *Controller) Close() {
 	}
 	c.viewCache.Store(nil)
 	c.authorizedPaths.Store(nil)
+	c.assetImages.clearAll()
+	c.localStore.clearAll()
 	removed := make([]*surfaceRecord, 0, len(c.surfaces))
 	for sid, rec := range c.surfaces {
 		delete(c.surfaces, sid)
@@ -497,6 +505,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	surfVisibleSig := ui.NewSignal(surfVisibleInitial)
 	surfWidthSig := ui.NewSignal(0.0)
 	surfHeightSig := ui.NewSignal(0.0)
+	fontSizeSig, permModeSig := initExtraAmbientSignals(&c.host)
 
 	var createdSeq uint64 = 1
 	if c.host.AllocateMountSeq != nil {
@@ -536,6 +545,8 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 		surfaceVisible: surfVisibleSig,
 		surfaceWidth:   surfWidthSig,
 		surfaceHeight:  surfHeightSig,
+		fontSize:       fontSizeSig,
+		permissionMode: permModeSig,
 		mountFailed:    ui.NewSignal(false),
 		uiCtx:          uiCtx,
 		createdSeq:     createdSeq,
@@ -552,17 +563,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	rec.bridge = &pluginHostBridge{host: &c.host, ctrl: c, rec: rec}
 
 	app.BindAs("PlumeHost", rec.bridge)
-	tsx.BindSignal(app, "darkMode", darkSig)
-	tsx.BindSignal(app, "locale", localeSig)
-	tsx.BindSignal(app, "pointerCursor", pointerSig)
-	tsx.BindSignal(app, "reducedMotion", reducedSig)
-	tsx.BindSignal(app, "sessionId", sessionSig)
-	tsx.BindSignal(app, "theme", themeSig)
-	tsx.BindSignal(app, "windowActive", winActiveSig)
-	tsx.BindSignal(app, "windowHidden", winHiddenSig)
-	tsx.BindSignal(app, "surfaceVisible", surfVisibleSig)
-	tsx.BindSignal(app, "surfaceWidth", surfWidthSig)
-	tsx.BindSignal(app, "surfaceHeight", surfHeightSig)
+	bindSurfaceSignals(app, rec)
 	registerPlumeWidgets(app, &c.host, rec)
 	rec.viewFn = app.ViewFunc(relEntry)
 

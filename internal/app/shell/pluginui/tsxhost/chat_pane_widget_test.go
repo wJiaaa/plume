@@ -141,7 +141,7 @@ export default function AssistantView() {
 func TestChatPaneWidgetDynamicSessionSlotsAndDeferredReleaseGuard(t *testing.T) {
 	src := `
 import { Column, Text, createSignal } from "mygo/ui"
-import { PlumeButton, PlumeChatPane, PlumeSlot } from "mygo/go"
+import { PlumeButton, PlumeChatPane, PlumeChatSlot } from "mygo/go"
 
 export default function DynamicAssistant() {
   const [sid, setSid] = createSignal("")
@@ -161,12 +161,12 @@ export default function DynamicAssistant() {
         emptySlot
         aboveComposer
       >
-        <PlumeSlot name="empty">
+        <PlumeChatSlot name="empty">
           <Text>CustomEmptyBody</Text>
-        </PlumeSlot>
-        <PlumeSlot name="aboveComposer">
+        </PlumeChatSlot>
+        <PlumeChatSlot name="aboveComposer">
           <Text>AboveComposerBar</Text>
-        </PlumeSlot>
+        </PlumeChatSlot>
       </PlumeChatPane>
     </Column>
   )
@@ -239,7 +239,7 @@ export default function DynamicAssistant() {
 		t.Fatalf("expected sess-a bound with dynamic placeholder and modelTip, texts=%q", tt.Texts())
 	}
 	if !tt.HasText("CustomEmptyBody") || !tt.HasText("AboveComposerBar") || !tt.HasText("wait:处理中…") {
-		t.Fatalf("expected named PlumeSlot children and waitingText rendered, texts=%q", tt.Texts())
+		t.Fatalf("expected named PlumeChatSlot children and waitingText rendered, texts=%q", tt.Texts())
 	}
 	mu.Lock()
 	snapOpts := lastOpts
@@ -450,14 +450,16 @@ export default function ReviewAssistantView() {
 		t.Fatalf("GeneratePluginTypeDefs: %v", err)
 	}
 	for _, want := range []string{
-		"draftToChatPane", "PlumeChatPane", "PlumeSlot", "PlumeRequests", "PlumeTurnTools",
-		"PlumeModelSelect", "PlumeAttachmentStrip", "PlumeAttachments", "PlumeVirtualList", "virtualRow",
+		"draftToChatPane", "PlumeChatPane", "PlumeChatSlot", "PlumeRequests", "PlumeTurnTools",
+		"PlumeModelSelect", "PlumeAttachmentStrip", "PlumeAttachments", "PlumeVirtualList",
 	} {
 		if !strings.Contains(dts, want) {
 			t.Fatalf("expected GeneratePluginTypeDefs to export %q", want)
 		}
 	}
-	if strings.Contains(dts, "scopeKey") {
-		t.Fatal("GeneratePluginTypeDefs must not export removed scopeKey prop")
+	for _, banned := range []string{"scopeKey", "PlumeSlot"} {
+		if strings.Contains(dts, banned) {
+			t.Fatalf("GeneratePluginTypeDefs must not export removed symbol %q", banned)
+		}
 	}
 }

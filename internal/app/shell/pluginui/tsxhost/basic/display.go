@@ -54,6 +54,7 @@ type plumeMarkdownProps struct {
 	Source    string `json:"source"`
 	SessionID string `json:"sessionId,omitempty"`
 	Bubble    bool   `json:"bubble,omitempty"`
+	Streaming bool   `json:"streaming,omitempty"`
 }
 
 type plumeScrollViewProps struct {
@@ -373,6 +374,11 @@ func renderFallbackMarkdown(sourceFn func() string, h Hooks) {
 	})
 }
 
+type markdownHostKey struct {
+	sessionID string
+	streaming bool
+}
+
 func mountPlumeMarkdown(p tsx.Props, h Hooks) {
 	baseKey := strings.TrimSpace(p.String("key"))
 	if baseKey == "" {
@@ -381,19 +387,29 @@ func mountPlumeMarkdown(p tsx.Props, h Hooks) {
 	sourceFn := p.StringFunc("source")
 	sessionIDFn := p.StringFunc("sessionId")
 	bubble := p.Bool("bubble", false)
+	hasStreaming := p.Has("streaming")
+	streamingFn := p.BoolFunc("streaming", false)
 
 	box := ui.Column().Key(baseKey).Style(s.Width(s.Fill))
 	p.ApplyCommon(box)
 	box.Children(func() {
 		if h.BuildMarkdown != nil {
-			ui.DynamicOn(func() string {
-				return strings.TrimSpace(sessionIDFn())
-			}, func(sid string) {
+			ui.DynamicOn(func() markdownHostKey {
+				return markdownHostKey{
+					sessionID: strings.TrimSpace(sessionIDFn()),
+					streaming: hasStreaming && streamingFn(),
+				}
+			}, func(cur markdownHostKey) {
+				var streamFlag func() bool
+				if cur.streaming {
+					streamFlag = streamingFn
+				}
 				if h.BuildMarkdown(MarkdownOptions{
 					Key:       baseKey + "-host",
-					SessionID: sid,
+					SessionID: cur.sessionID,
 					Source:    sourceFn,
 					Bubble:    bubble,
+					Streaming: streamFlag,
 					OnLink:    h.OpenLink,
 				}) {
 					return

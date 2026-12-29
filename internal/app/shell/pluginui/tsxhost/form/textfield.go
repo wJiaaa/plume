@@ -28,6 +28,8 @@ type plumeTextFieldProps struct {
 	PadX        float64 `json:"padX,omitempty"`
 	PadY        float64 `json:"padY,omitempty"`
 	FontSize    float64 `json:"fontSize,omitempty"`
+	FontWeight  string  `json:"fontWeight,omitempty"`
+	Muted       bool    `json:"muted,omitempty"`
 	MaxLength   int     `json:"maxLength,omitempty"`
 	CardBg      bool    `json:"cardBg,omitempty"`
 	FocusAccent bool    `json:"focusAccent,omitempty"`
@@ -307,11 +309,23 @@ func mountPlumeInlineTextField(
 			}
 			return false
 		})
+		mutedText := p.Bool("muted", false)
 		inAttrs := []s.Attr{
 			s.Grow(1), s.MinWidth(0), s.FontSize(fontSize),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				if mutedText {
+					return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.InkMuted))
+				}
 				return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
 			}),
+		}
+		switch strings.ToLower(strings.TrimSpace(p.String("fontWeight"))) {
+		case "medium":
+			inAttrs = append(inAttrs, s.FontWeight(theme.WeightMedium))
+		case "semibold":
+			inAttrs = append(inAttrs, s.FontWeight(theme.WeightSemibold))
+		case "bold":
+			inAttrs = append(inAttrs, s.FontWeight(s.Bold))
 		}
 		if p.Bool("monospace", false) {
 			inAttrs = append(inAttrs, s.Font("monospace"))

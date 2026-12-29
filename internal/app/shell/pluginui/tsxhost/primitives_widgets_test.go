@@ -1,5 +1,5 @@
 // primitives_widgets_test.go 验证 PageKeepAlive 后台隐藏态自动释放、PlumeKeyScope IME 组合期按键礼让、
-// PlumeTextField onBlur 与 PlumePopover onClose 零手势伪造、附件白名单拦截及 PlumeVirtualList 局部订阅与回底锚点。
+// PlumeTextField onBlur 与 PlumePopover onClose 零手势伪造、附件白名单拦截及 PlumeVirtualList 贴底与回底锚点。
 package tsxhost
 
 import (
@@ -605,10 +605,10 @@ export default function AttachmentDemo() {
 	}
 }
 
-func TestPlumeVirtualListLocalRowSignalFollowBottomAndBackToBottom(t *testing.T) {
+func TestPlumeVirtualListChildrenFollowBottomAndBackToBottom(t *testing.T) {
 	src := `
-import { Box, Column, Row, Text, createSignal } from "mygo/ui"
-import { PlumeButton, PlumeHost, PlumeVirtualList } from "mygo/go"
+import { Box, Column, For, Row, Text, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeVirtualList } from "mygo/go"
 
 export default function VirtualListDemo() {
   const initialKeys: string[] = []
@@ -616,9 +616,11 @@ export default function VirtualListDemo() {
     initialKeys.push("r-" + String(i))
   }
   const [keys, setKeys] = createSignal<string[]>(initialKeys)
-  const [follow, setFollow] = createSignal(false)
+  const [follow, setFollow] = createSignal(true)
   const [unread, setUnread] = createSignal(true)
   const [returned, setReturned] = createSignal(0)
+  const [scrolled, setScrolled] = createSignal(0)
+  const [rangeEnd, setRangeEnd] = createSignal(0)
   const [row1Text] = createSignal("row-1-v1")
   const [row2Text, setRow2Text] = createSignal("row-2-v1")
   const [row1Mounts, setRow1Mounts] = createSignal(0)
@@ -638,57 +640,76 @@ export default function VirtualListDemo() {
         <PlumeButton text="UpdateRow2" size="xs" onClick={() => setRow2Text("row-2-v2")} />
         <PlumeButton text="AppendMore" size="xs" onClick={appendFive} />
       </Row>
-      <Text>{() => "r1mounts=" + String(row1Mounts()) + "|ret=" + String(returned()) + "|follow=" + String(follow())}</Text>
+      <Text>
+        {() =>
+          "r1mounts=" + String(row1Mounts()) +
+          "|ret=" + String(returned()) +
+          "|follow=" + String(follow()) +
+          "|scr=" + String(scrolled() > 0) +
+          "|rng=" + String(rangeEnd() > 0)
+        }
+      </Text>
       <PlumeVirtualList
         key="vlist-top"
         label="Top Virtual List"
-        rowKeys={() => JSON.stringify(keys())}
-        rowHeight={32}
         followBottom={false}
         showBackToBottom={false}
+        edgeFade="none"
         style={{ width: "fill", height: 140 }}
       >
-        {() => {
-          const info = PlumeHost.virtualRow()
-          if (info.key === "r-1") {
-            setRow1Mounts((n) => n + 1)
-          }
-          return (
-            <Box label={"VRow " + info.key} style={{ width: "fill", height: 32, padding: 4 }}>
-              <Text>
-                {() => {
-                  if (info.key === "r-1") return row1Text()
-                  if (info.key === "r-2") return row2Text()
-                  return "item:" + info.key
-                }}
-              </Text>
-            </Box>
-          )
-        }}
+        <Column style={{ width: "fill" }}>
+          <For each={() => keys()} keyFn={(k) => k}>
+            {(k) => {
+              if (k === "r-1") {
+                setRow1Mounts((n) => n + 1)
+              }
+              return (
+                <Box label={"VRow " + k} style={{ width: "fill", height: 32, padding: 4 }}>
+                  <Text>
+                    {() => {
+                      if (k === "r-1") return row1Text()
+                      if (k === "r-2") return row2Text()
+                      return "item:" + k
+                    }}
+                  </Text>
+                </Box>
+              )
+            }}
+          </For>
+        </Column>
       </PlumeVirtualList>
       <PlumeVirtualList
         key="vlist-bottom"
         label="Bottom Virtual List"
-        rowKeys={() => JSON.stringify(keys())}
-        rowHeight={32}
-        followBottom={true}
+        followEnd={true}
+        followBottom={() => follow()}
         unread={() => unread()}
         showBackToBottom={true}
+        edgeFade="deep"
+        showBarOnHover={false}
+        paddingTop={4}
+        paddingBottom={4}
+        itemCount={() => keys().length}
+        estimatedRowHeight={32}
+        onScroll={() => setScrolled((n) => n + 1)}
+        onVisibleRange={(ev: any) => setRangeEnd(Number(ev?.end || 0))}
         onFollowChange={(v: boolean) => setFollow(Boolean(v))}
-        onReturnBottom={() => {
+        onReturnToBottom={() => {
           setUnread(false)
+          setFollow(true)
           setReturned((n) => n + 1)
         }}
         style={{ width: "fill", height: 140 }}
       >
-        {() => {
-          const info = PlumeHost.virtualRow()
-          return (
-            <Box label={"BRow " + info.key} style={{ width: "fill", height: 32, padding: 4 }}>
-              <Text>{"bottom:" + info.key}</Text>
-            </Box>
-          )
-        }}
+        <Column style={{ width: "fill" }}>
+          <For each={() => keys()} keyFn={(k) => k}>
+            {(k) => (
+              <Box label={"BRow " + k} style={{ width: "fill", height: 32, padding: 4 }}>
+                <Text>{"bottom:" + k}</Text>
+              </Box>
+            )}
+          </For>
+        </Column>
       </PlumeVirtualList>
     </Column>
   )
@@ -736,8 +757,8 @@ export default function VirtualListDemo() {
 	}
 
 	// 2. 局部行信号订阅：更新 r-2 的局部信号仅刷新 r-2 文本，绝不重挂 r-1 行函数。
-	if !tt.HasText("r1mounts=1|ret=0|follow=false") {
-		t.Fatalf("expected initial r1mounts=1, texts=%v", tt.Texts())
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "r1mounts=1|ret=0|") {
+		t.Fatalf("expected initial r1mounts=1 and ret=0, texts=%v", tt.Texts())
 	}
 	if err := tt.Click("UpdateRow2"); err != nil {
 		t.Fatalf("click UpdateRow2: %v", err)
@@ -746,13 +767,17 @@ export default function VirtualListDemo() {
 	if !tt.HasText("row-2-v2") {
 		t.Fatalf("expected row-2 updated to row-2-v2, texts=%v", tt.Texts())
 	}
-	if !tt.HasText("r1mounts=1|ret=0|follow=false") {
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "r1mounts=1|ret=0|") {
 		t.Fatalf("updating row-2 local signal must not re-mount row-1, texts=%v", tt.Texts())
 	}
 
-	// 3. followBottom={true} 列表初始贴底；向上滚轮离开底部后显示回底按钮，点击后触发 onReturnBottom。
+	// 3. followEnd/followBottom=true 列表初始贴底且派发 onVisibleRange；向上滚轮触发 onScroll 与 onFollowChange(false)，
+	// 露出回底按钮后点击应触发 onReturnToBottom。
 	if !tt.HasText("bottom:r-35") {
-		t.Fatalf("expected followBottom=true list pinned at bottom r-35, texts=%v", tt.Texts())
+		t.Fatalf("expected followEnd list pinned at bottom r-35, texts=%v", tt.Texts())
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "rng=true") {
+		t.Fatalf("expected onVisibleRange invoked, texts=%v", tt.Texts())
 	}
 	bottomRect, ok := tt.Find("Bottom Virtual List")
 	if !ok {
@@ -764,13 +789,16 @@ export default function VirtualListDemo() {
 		tt.Frame()
 	}
 	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "follow=false|scr=true") {
+		t.Fatalf("expected wheel up to fire onScroll and onFollowChange(false), texts=%v", tt.Texts())
+	}
 	if err := tt.Click("Scroll to bottom"); err != nil {
 		t.Fatalf("expected BackToBottom button clickable after scrolling away: %v (texts=%v)", err, tt.Texts())
 	}
 	tt.Frame()
 	tt.Frame()
-	if !strings.Contains(strings.Join(tt.Texts(), " "), "ret=1") {
-		t.Fatalf("expected onReturnBottom invoked after clicking BackToBottom, texts=%v", tt.Texts())
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "ret=1|follow=true") {
+		t.Fatalf("expected onReturnToBottom invoked and follow restored, texts=%v", tt.Texts())
 	}
 }
 
@@ -782,9 +810,10 @@ import { PlumeModelSelect } from "mygo/go"
 export default function ModelSelectDemo() {
   const [model, setModel] = createSignal("")
   const [effort, setEffort] = createSignal("low")
+  const [openLog, setOpenLog] = createSignal("")
   return (
     <Column style={{ width: "fill", height: "fill", padding: 12, gap: 8 }}>
-      <Text>{() => "model=" + model() + "|effort=" + effort()}</Text>
+      <Text>{() => "model=" + model() + "|effort=" + effort() + "|open=" + openLog()}</Text>
       <PlumeModelSelect
         key="ms-demo"
         label="Agent Model"
@@ -795,6 +824,7 @@ export default function ModelSelectDemo() {
         noEngines
         onChange={(id: string) => setModel(id)}
         onThinkingChange={(e: string) => setEffort(e)}
+        onOpenChange={(open: boolean) => setOpenLog((p) => (p ? p + "," : "") + String(open))}
       />
     </Column>
   )
@@ -879,7 +909,7 @@ export default function ModelSelectDemo() {
 	}
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("model=claude-4|effort=low") {
-		t.Fatalf("expected selected model updated to claude-4, texts=%v", tt.Texts())
+	if !tt.HasText("model=claude-4|effort=low|open=true,false") {
+		t.Fatalf("expected selected model updated to claude-4 with onOpenChange true,false, texts=%v", tt.Texts())
 	}
 }

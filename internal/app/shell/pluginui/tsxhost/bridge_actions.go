@@ -471,6 +471,30 @@ func (b *pluginHostBridge) CloseSidebarDrawer() {
 	}
 }
 
+// Models 返回宿主当前已配置的模型目录只读脱敏快照（统一从 ModelCatalog 单一真源派生，绝不暴露 API Key 或连接凭据）。
+func (b *pluginHostBridge) Models() []HostModelInfo {
+	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.ModelCatalog == nil {
+		return nil
+	}
+	return hostModelsFromCatalog(b.host.ModelCatalog())
+}
+
+// DefaultModel 返回宿主当前全局默认模型 ID（统一从 ModelCatalog 单一真源读取，未配置时为空串）。
+func (b *pluginHostBridge) DefaultModel() string {
+	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.ModelCatalog == nil {
+		return ""
+	}
+	return strings.TrimSpace(b.host.ModelCatalog().DefaultModel)
+}
+
+// Projects 返回用户在 Plume 中已配置的项目工作区只读列表。
+func (b *pluginHostBridge) Projects() []HostProjectInfo {
+	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.Projects == nil {
+		return nil
+	}
+	return b.host.Projects()
+}
+
 // openMarkdownLink 强制经 Plume 外链与 session:// 白名单打开 Markdown 链接（优先走内置浏览器 link_opener 或通用会话路由），
 // 并立即消费本次点击产生的瞬态手势窗口，避免残留给后台 JS 窃用。
 func openMarkdownLink(host *Host, rec *surfaceRecord, dest string) {

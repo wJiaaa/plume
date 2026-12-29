@@ -38,6 +38,7 @@ type plumeIconButtonProps struct {
 	Size     float64 `json:"size,omitempty"`
 	IconSize float64 `json:"iconSize,omitempty"`
 	Active   bool    `json:"active,omitempty"`
+	Badge    int     `json:"badge,omitempty"`
 	Disabled bool    `json:"disabled,omitempty"`
 }
 
@@ -133,6 +134,11 @@ func mountPlumeIconButton(p tsx.Props, h Hooks) {
 	if p.Has("active") {
 		activeFn = p.BoolFunc("active", false)
 	}
+	var badgeFn func() int
+	if p.Has("badge") {
+		rawBadge := p.FloatFunc("badge", 0)
+		badgeFn = func() int { return int(rawBadge()) }
+	}
 	key := strings.TrimSpace(p.String("key"))
 	size := float32(p.Float("size", 28))
 	iconSize := float32(p.Float("iconSize", 0))
@@ -157,6 +163,7 @@ func mountPlumeIconButton(p tsx.Props, h Hooks) {
 			Size:       size,
 			IconSize:   iconSize,
 			Active:     activeFn,
+			Badge:      badgeFn,
 			Disabled:   disabledFn,
 			ShrinkZero: true,
 			OnClick: func() {

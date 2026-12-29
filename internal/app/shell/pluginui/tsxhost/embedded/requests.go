@@ -4,6 +4,8 @@ package embedded
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 
 	tsx "github.com/egoist/mygo-tsx"
@@ -18,16 +20,18 @@ type RequestsOptions struct {
 	Source     func(sessionID string) string
 	Prefer     func() string
 	Focus      func() int
+	Others     bool
 	Visible    func() bool
 }
 
 type plumeRequestsProps struct {
-	Key             string `json:"key,omitempty"`
-	SessionIDs      string `json:"sessionIds"`
-	PreferSessionID string `json:"preferSessionId,omitempty"`
-	SourceLabels    string `json:"sourceLabels,omitempty"`
-	FocusSeq        int    `json:"focusSeq,omitempty"`
-	Disabled        bool   `json:"disabled,omitempty"`
+	Key        string  `json:"key,omitempty"`
+	SessionIDs string  `json:"sessionIds,omitempty"`
+	SourceMap  string  `json:"sourceMap,omitempty"`
+	Prefer     string  `json:"prefer,omitempty"`
+	FocusSeq   float64 `json:"focusSeq,omitempty"`
+	Others     bool    `json:"others,omitempty"`
+	Disabled   bool    `json:"disabled,omitempty"`
 }
 
 func parseSessionIDList(raw string) []string {
@@ -64,7 +68,7 @@ func normalizeSessionIDList(raw []string) []string {
 	return out
 }
 
-func parseSourceLabelMap(raw string) map[string]string {
+func parseSourceMap(raw string) map[string]string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return nil
@@ -85,9 +89,10 @@ func mountPlumeRequests(p tsx.Props, h Hooks) {
 		baseKey = nextKey("plume-requests")
 	}
 	idsFn := p.StringFunc("sessionIds")
-	preferFn := p.StringFunc("preferSessionId")
-	labelsFn := p.StringFunc("sourceLabels")
+	sourceMapFn := p.StringFunc("sourceMap")
+	preferFn := p.StringFunc("prefer")
 	disabledFn := p.BoolFunc("disabled", false)
+	others := p.Bool("others", false)
 
 	var focusFn func() int
 	if p.Has("focusSeq") {
@@ -96,15 +101,18 @@ func mountPlumeRequests(p tsx.Props, h Hooks) {
 	}
 
 	activeFn := func() bool {
-		if disabledFn() {
+		if h.isClosed() || disabledFn() {
 			return false
 		}
 		return h.SurfaceVisible == nil || h.SurfaceVisible()
 	}
 
-	sourceLabelsMemo := ui.NewMemoFunc(func() map[string]string {
-		return parseSourceLabelMap(labelsFn())
-	}, nil)
+	idsMemo := ui.NewMemoFunc(func() []string {
+		return parseSessionIDList(idsFn())
+	}, slices.Equal)
+	srcMemo := ui.NewMemoFunc(func() map[string]string {
+		return parseSourceMap(sourceMapFn())
+	}, maps.Equal)
 
 	box := ui.Column().Key(baseKey).Style(s.Width(s.Fill), s.NoShrink(true))
 	p.ApplyStyle(box)
@@ -121,10 +129,10 @@ func mountPlumeRequests(p tsx.Props, h Hooks) {
 					if !activeFn() {
 						return nil
 					}
-					return parseSessionIDList(idsFn())
+					return idsMemo.Get()
 				},
 				Source: func(sessionID string) string {
-					m := sourceLabelsMemo.Get()
+					m := srcMemo.Get()
 					if m == nil {
 						return ""
 					}
@@ -134,6 +142,7 @@ func mountPlumeRequests(p tsx.Props, h Hooks) {
 					return strings.TrimSpace(preferFn())
 				},
 				Focus:   focusFn,
+				Others:  others,
 				Visible: activeFn,
 			})
 		})

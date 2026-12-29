@@ -39,6 +39,7 @@ type plumeModelSelectProps struct {
 	OnChange           func(string) `json:"onChange,omitempty"`
 	OnSelect           func(string) `json:"onSelect,omitempty"`
 	OnThinkingChange   func(string) `json:"onThinkingChange,omitempty"`
+	OnOpenChange       func(bool)   `json:"onOpenChange,omitempty"`
 }
 
 func parseModelPickerAlign(raw string) overlay.PopoverAlign {
@@ -112,6 +113,7 @@ func mountPlumeModelSelect(p tsx.Props, h Hooks) {
 		onChange = p.Callback("onSelect")
 	}
 	onThinkingChange := p.Callback("onThinkingChange")
+	onOpenChange := p.Callback("onOpenChange")
 
 	readCatalog := func() ModelCatalogSnapshot {
 		if h.ModelCatalog == nil {
@@ -168,6 +170,9 @@ func mountPlumeModelSelect(p tsx.Props, h Hooks) {
 			h.enterOverlay()
 		} else {
 			h.leaveOverlay()
+		}
+		if onOpenChange != nil {
+			onOpenChange(open)
 		}
 	}
 	ui.OnCleanup(func() { setOverlay(false) })

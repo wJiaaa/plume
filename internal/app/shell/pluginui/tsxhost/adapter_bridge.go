@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -52,6 +54,10 @@ type ChatPaneBridge struct {
 	BuildSentAttachments func(pluginID, surfaceID, key, sessionID string, paths []string)
 	BuildBackToBottom    func(key string, scroll *ui.ScrollState, unread func() bool, onReturn func())
 	BuildMarkdown        func(pluginID, surfaceID string, opts MarkdownOptions)
+	BuildListRow         func(spec pluginsurface.ListRowSpec)
+	FontSize             func() float32
+	PermissionMode       func() string
+	Projects             func() []HostProjectInfo
 	OpenSessionLink      func(sessionID string)
 	OpenMarkdownImage    func(url, alt string)
 }
@@ -293,6 +299,49 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 	return New(host)
 }
 
+func attachAdapterWorkbenchHost(h *Host, readChatPane func() ChatPaneBridge) {
+	h.BuildListRow = func(spec pluginsurface.ListRowSpec) {
+		if cp := readChatPane(); cp.BuildListRow != nil {
+			cp.BuildListRow(spec)
+		}
+	}
+	h.FontSize = func() float32 {
+		if cp := readChatPane(); cp.FontSize != nil {
+			return cp.FontSize()
+		}
+		return 14
+	}
+	h.PermissionMode = func() string {
+		if cp := readChatPane(); cp.PermissionMode != nil {
+			return cp.PermissionMode()
+		}
+		return ""
+	}
+	h.Projects = func() []HostProjectInfo {
+		if cp := readChatPane(); cp.Projects != nil {
+			return cp.Projects()
+		}
+		return nil
+	}
+}
+
+func hostModelsFromCatalog(cat ModelCatalogSnapshot) []HostModelInfo {
+	out := make([]HostModelInfo, 0, len(cat.Models))
+	for _, m := range cat.Models {
+		if id := strings.TrimSpace(m.ID); id != "" {
+			out = append(out, HostModelInfo{
+				ID:       id,
+				ModelID:  strings.TrimSpace(m.ModelID),
+				Name:     strings.TrimSpace(m.Name),
+				Provider: strings.TrimSpace(m.Provider),
+				Window:   strings.TrimSpace(m.Window),
+				Engine:   m.IsExternalEngine,
+			})
+		}
+	}
+	return out
+}
+
 func attachAdapterChatPaneHost(h *Host, readChatPane func() ChatPaneBridge) {
 	h.BuildChatPane = func(pluginID, surfaceID string, opts ChatPaneOptions) {
 		if cp := readChatPane(); cp.Build != nil {
@@ -375,6 +424,7 @@ func attachAdapterChatPaneHost(h *Host, readChatPane func() ChatPaneBridge) {
 			cp.OpenMarkdownImage(url, alt)
 		}
 	}
+	attachAdapterWorkbenchHost(h, readChatPane)
 }
 
 func attachAdapterTerminalHost(h *Host, readTerminal func() TerminalBridge) {

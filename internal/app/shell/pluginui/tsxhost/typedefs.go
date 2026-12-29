@@ -56,6 +56,8 @@ func buildSchemaOnlyTSXApp() *tsx.App {
 	tsx.BindSignal(app, "surfaceVisible", ui.NewSignal(true))
 	tsx.BindSignal(app, "surfaceWidth", ui.NewSignal(0.0))
 	tsx.BindSignal(app, "surfaceHeight", ui.NewSignal(0.0))
+	tsx.BindSignal(app, "fontSize", ui.NewSignal(14.0))
+	tsx.BindSignal(app, "permissionMode", ui.NewSignal(""))
 	registerPlumeWidgets(app, nil, nil)
 	return app
 }

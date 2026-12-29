@@ -624,3 +624,21 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 		})
 	}
 }
+
+func (a *app) tsxModelCatalog() pluginui.TSXModelCatalogSnapshot {
+	if a == nil {
+		return pluginui.TSXModelCatalogSnapshot{}
+	}
+	_ = a.ModelCatalogRev()
+	_ = a.Prefs.Model()
+	_ = a.Prefs.ThinkingEffort()
+	defModel := ""
+	if m, ok := a.ActiveModel(); ok {
+		defModel = strings.TrimSpace(m.Id)
+	}
+	return pluginui.TSXModelCatalogSnapshot{
+		Models:        state.ComposerModelPickerOptions(a.Models),
+		DefaultModel:  defModel,
+		DefaultEffort: strings.TrimSpace(a.Prefs.ThinkingEffort()),
+	}
+}

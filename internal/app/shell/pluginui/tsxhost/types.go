@@ -25,6 +25,7 @@ import (
 	"plume/internal/app/shell/pluginui/tsxhost/form"
 	"plume/internal/app/shell/pluginui/tsxhost/media"
 	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -83,11 +84,25 @@ type TurnToolsOptions = embedded.TurnToolsOptions
 // ModelCatalogSnapshot 描述宿主向 <PlumeModelSelect> 提供的响应式模型目录与默认配置快照。
 type ModelCatalogSnapshot = form.ModelCatalogSnapshot
 
-// MarkdownOptions 描述 <PlumeMarkdown> 委托宿主渲染安全文件链接、session:// 链接与图片预览的参数。
+// MarkdownOptions 描述 <PlumeMarkdown> 委托宿主渲染安全文件链接、session:// 链接、流式节奏与图片预览的参数。
 type MarkdownOptions = basic.MarkdownOptions
 
-// VirtualRowInfo 描述 <PlumeVirtualList> 当前正在挂载的单行身份。
-type VirtualRowInfo = basic.VirtualRowInfo
+// HostModelInfo 是 PlumeHost.models() 返回给外部 TSX 插件的脱敏只读模型目录项（零 API Key/密钥）。
+type HostModelInfo struct {
+	ID       string `json:"id"`
+	ModelID  string `json:"modelId"`
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+	Window   string `json:"window,omitempty"`
+	Engine   bool   `json:"engine,omitempty"`
+}
+
+// HostProjectInfo 是 PlumeHost.projects() 返回给外部 TSX 插件的只读已配置项目摘要。
+type HostProjectInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
 
 // ResolveRequestFunc 封装 request_card 槽位提交用户裁决时回调宿主的签名。
 type ResolveRequestFunc func(
@@ -142,6 +157,10 @@ type Host struct {
 	BuildSentAttachments  func(pluginID, surfaceID, key, sessionID string, paths []string) bool
 	BuildBackToBottom     func(key string, scroll *ui.ScrollState, unread func() bool, onReturn func()) bool
 	BuildMarkdown         func(pluginID, surfaceID string, opts MarkdownOptions) bool
+	BuildListRow          func(spec pluginsurface.ListRowSpec)
+	FontSize              func() float32
+	PermissionMode        func() string
+	Projects              func() []HostProjectInfo
 	OpenSessionLink       func(sessionID string)
 	OpenMarkdownImage     func(url, alt string)
 	BuildTerminal         func(pluginID, surfaceID, streamID string, fontSize float32)

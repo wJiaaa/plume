@@ -15,11 +15,17 @@ import (
 )
 
 type plumeContextMenuProps struct {
-	Key      string  `json:"key,omitempty"`
-	Label    string  `json:"label,omitempty"`
-	Items    string  `json:"items,omitempty"`
-	Width    float64 `json:"width,omitempty"`
-	Disabled bool    `json:"disabled,omitempty"`
+	Key      string       `json:"key,omitempty"`
+	Label    string       `json:"label,omitempty"`
+	Items    string       `json:"items,omitempty"`
+	Width    float64      `json:"width,omitempty"`
+	Disabled bool         `json:"disabled,omitempty"`
+	OpenAtX  float64      `json:"openAtX,omitempty"`
+	OpenAtY  float64      `json:"openAtY,omitempty"`
+	OpenSeq  int          `json:"openSeq,omitempty"`
+	OnSelect func(string) `json:"onSelect,omitempty"`
+	OnOpen   func()       `json:"onOpen,omitempty"`
+	OnClose  func()       `json:"onClose,omitempty"`
 }
 
 type plumeContextMenuItem struct {
@@ -87,6 +93,29 @@ func mountPlumeContextMenu(p tsx.Props, h Hooks) {
 	wrap.Children(func() {
 		p.MountChildren()
 	})
+
+	// 支持配合 <PlumeListRow onMenu={(pt) => ...}> 通过坐标序列弹出同款原生右键/更多菜单。
+	if p.Has("openSeq") {
+		seqFn := p.FloatFunc("openSeq", 0)
+		xFn := p.FloatFunc("openAtX", 0)
+		yFn := p.FloatFunc("openAtY", 0)
+		applied := 0
+		ui.Watch(func() int { return int(seqFn()) }, func(seq, _ int) {
+			if seq <= 0 || seq == applied || ui.Untrack(disabledFn) {
+				return
+			}
+			applied = seq
+			items := parseContextMenuItems(ui.Untrack(itemsFn))
+			if !hasContextMenuAction(items) {
+				return
+			}
+			pt := ui.Point{X: float32(ui.Untrack(xFn)), Y: float32(ui.Untrack(yFn))}
+			ctrl.Open(pt, strings.TrimSpace(ui.Untrack(labelFn)), items)
+			if onOpen != nil {
+				onOpen()
+			}
+		})
+	}
 
 	ctrl.Host(key+"-menu", width, func(items []plumeContextMenuItem, closeMenu func()) {
 		h.enterOverlay()

@@ -1,5 +1,5 @@
-// path_whitelist.go 维护插件级 pickPaths/fileDrop 常规文件路径白名单（无锁写时复制）、
-// 路径合法性校验以及 <PlumeVirtualList> 当前行渲染上下文栈。
+// path_whitelist.go 维护插件级 pickPaths/fileDrop 常规文件路径白名单（无锁写时复制）
+// 与系统文件框/拖放路径的常规非软链安全校验。
 package tsxhost
 
 import (
@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"plume/internal/app/shell/pluginui/tsxhost/basic"
 )
 
 const (
@@ -188,37 +186,4 @@ func (c *Controller) clearAuthorizedPluginPaths(pluginID string) {
 			return
 		}
 	}
-}
-
-func (rec *surfaceRecord) pushVirtualRow(info basic.VirtualRowInfo, mount func()) {
-	if rec == nil || mount == nil {
-		return
-	}
-	rec.virtualRowStack = append(rec.virtualRowStack, info)
-	defer func() {
-		if n := len(rec.virtualRowStack); n > 0 {
-			rec.virtualRowStack = rec.virtualRowStack[:n-1]
-		}
-	}()
-	mount()
-}
-
-func (rec *surfaceRecord) currentVirtualRow() basic.VirtualRowInfo {
-	if rec == nil || len(rec.virtualRowStack) == 0 {
-		return basic.VirtualRowInfo{}
-	}
-	return rec.virtualRowStack[len(rec.virtualRowStack)-1]
-}
-
-// VirtualRow 返回当前正在挂载的 <PlumeVirtualList> 行身份（行键与下标），供行渲染函数局部订阅单行信号。
-func (b *pluginHostBridge) VirtualRow() VirtualRowInfo {
-	if b == nil || b.rec == nil {
-		return VirtualRowInfo{}
-	}
-	return b.rec.currentVirtualRow()
-}
-
-// VirtualRowKey 返回当前正在挂载的 <PlumeVirtualList> 行键。
-func (b *pluginHostBridge) VirtualRowKey() string {
-	return b.VirtualRow().Key
 }

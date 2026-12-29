@@ -1,5 +1,5 @@
 // theme_tokens.go 将 Plume Satin 语义色板与圆角投影为可比较结构 ThemeTokens，
-// 并将主题、动效、指针光标、语言、窗口激活态与表面尺寸同步至外部 TSX 视图信号。
+// 并将主题、动效、指针光标、语言、字号、权限模式、窗口激活态与表面尺寸同步至外部 TSX 视图信号。
 package tsxhost
 
 import (
@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 
+	tsx "github.com/egoist/mygo-tsx"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -25,8 +26,10 @@ type ThemeTokens struct {
 	Card               string  `json:"card"`
 	CardHover          string  `json:"cardHover"`
 	Elevated           string  `json:"elevated"`
+	SettingsBg         string  `json:"settingsBg"`
 	SettingsCard       string  `json:"settingsCard"`
 	SettingsCardBorder string  `json:"settingsCardBorder"`
+	BubbleUserBg       string  `json:"bubbleUserBg"`
 	Input              string  `json:"input"`
 	Ink                string  `json:"ink"`
 	InkMuted           string  `json:"inkMuted"`
@@ -43,6 +46,7 @@ type ThemeTokens struct {
 	CodeBg             string  `json:"codeBg"`
 	CodeFg             string  `json:"codeFg"`
 	RadiusCard         float32 `json:"radiusCard"`
+	RadiusBubble       float32 `json:"radiusBubble"`
 	RadiusBtn          float32 `json:"radiusBtn"`
 	RadiusSM           float32 `json:"radiusSM"`
 	RadiusXS           float32 `json:"radiusXS"`
@@ -58,8 +62,10 @@ func themeTokensFromPalette(p theme.Palette) ThemeTokens {
 		Card:               formatCSSColor(p.Card),
 		CardHover:          formatCSSColor(p.CardHover),
 		Elevated:           formatCSSColor(p.Elevated),
+		SettingsBg:         formatCSSColor(p.SettingsBg),
 		SettingsCard:       formatCSSColor(p.SettingsCard),
 		SettingsCardBorder: formatCSSColor(p.SettingsCardBorder),
+		BubbleUserBg:       formatCSSColor(p.BubbleUserBg),
 		Input:              formatCSSColor(p.Input),
 		Ink:                formatCSSColor(p.Ink),
 		InkMuted:           formatCSSColor(p.InkMuted),
@@ -76,6 +82,7 @@ func themeTokensFromPalette(p theme.Palette) ThemeTokens {
 		CodeBg:             formatCSSColor(p.CodeBg),
 		CodeFg:             formatCSSColor(p.CodeFg),
 		RadiusCard:         p.RCard,
+		RadiusBubble:       p.RBubble,
 		RadiusBtn:          p.RBtn,
 		RadiusSM:           p.RSM,
 		RadiusXS:           p.RXS,
@@ -93,19 +100,51 @@ func formatCSSColor(c s.Color) string {
 }
 
 type hostAmbientState struct {
-	dark          bool
-	reduced       bool
-	pointer       bool
-	locale        string
-	tokens        ThemeTokens
-	windowActive  bool
-	windowHidden  bool
-	surfaceWidth  float64
-	surfaceHeight float64
+	dark           bool
+	reduced        bool
+	pointer        bool
+	locale         string
+	tokens         ThemeTokens
+	windowActive   bool
+	windowHidden   bool
+	surfaceWidth   float64
+	surfaceHeight  float64
+	fontSize       float64
+	permissionMode string
+}
+
+func initExtraAmbientSignals(host *Host) (*ui.Signal[float64], *ui.Signal[string]) {
+	fs := 14.0
+	if host != nil && host.FontSize != nil {
+		if v := ui.Untrack(host.FontSize); v > 0 {
+			fs = float64(v)
+		}
+	}
+	pm := ""
+	if host != nil && host.PermissionMode != nil {
+		pm = strings.TrimSpace(ui.Untrack(host.PermissionMode))
+	}
+	return ui.NewSignal(fs), ui.NewSignal(pm)
+}
+
+func bindSurfaceSignals(app *tsx.App, rec *surfaceRecord) {
+	tsx.BindSignal(app, "darkMode", rec.darkMode)
+	tsx.BindSignal(app, "locale", rec.locale)
+	tsx.BindSignal(app, "pointerCursor", rec.pointerCursor)
+	tsx.BindSignal(app, "reducedMotion", rec.reducedMotion)
+	tsx.BindSignal(app, "sessionId", rec.sessionID)
+	tsx.BindSignal(app, "theme", rec.themeTokens)
+	tsx.BindSignal(app, "windowActive", rec.windowActive)
+	tsx.BindSignal(app, "windowHidden", rec.windowHidden)
+	tsx.BindSignal(app, "surfaceVisible", rec.surfaceVisible)
+	tsx.BindSignal(app, "surfaceWidth", rec.surfaceWidth)
+	tsx.BindSignal(app, "surfaceHeight", rec.surfaceHeight)
+	tsx.BindSignal(app, "fontSize", rec.fontSize)
+	tsx.BindSignal(app, "permissionMode", rec.permissionMode)
 }
 
 func syncSurfaceAmbientSignals(c *Controller, rec *surfaceRecord, container ui.Element) {
-	// 将主题色板、动效、指针光标、活跃语言、窗口激活/隐藏与表面实时尺寸合并到单一 Watch，
+	// 将主题色板、动效、指针光标、活跃语言、字号、权限模式、窗口激活/隐藏与表面实时尺寸合并到单一 Watch，
 	// 避免空依赖静态 Effect，并确保布局变更与换肤零重建同步至 TSX 信号。
 	r := theme.Reader()
 	reducedFn := theme.ReducedOf(r)
@@ -119,63 +158,82 @@ func syncSurfaceAmbientSignals(c *Controller, rec *surfaceRecord, container ui.E
 	sizeR := container.Size()
 
 	ui.Watch(func() hostAmbientState {
-		p := r.Get()
-		loc := ""
-		if c.host.Locale != nil {
-			loc = normalizeLocale(c.host.Locale())
-		}
-		winActive := true
-		if winActiveR != nil {
-			winActive = winActiveR.Get()
-		}
-		winHidden := false
-		if winHiddenR != nil {
-			winHidden = winHiddenR.Get()
-		}
-		curSize := sizeR.Get()
-		return hostAmbientState{
-			dark:          p.DarkMix >= 0.5,
-			reduced:       reducedFn(),
-			pointer:       ctrlCursor() == s.CursorPointer,
-			locale:        loc,
-			tokens:        themeTokensFromPalette(p),
-			windowActive:  winActive,
-			windowHidden:  winHidden,
-			surfaceWidth:  math.Round(float64(curSize.Width)),
-			surfaceHeight: math.Round(float64(curSize.Height)),
-		}
+		return readHostAmbientState(c, r, reducedFn, func() bool { return ctrlCursor() == s.CursorPointer }, winActiveR, winHiddenR, sizeR)
 	}, func(next, _ hostAmbientState) {
-		if rec.darkMode.Peek() != next.dark {
-			rec.darkMode.Set(next.dark)
-		}
-		if rec.reducedMotion.Peek() != next.reduced {
-			rec.reducedMotion.Set(next.reduced)
-		}
-		if rec.pointerCursor.Peek() != next.pointer {
-			rec.pointerCursor.Set(next.pointer)
-		}
-		if next.locale != "" && rec.locale.Peek() != next.locale {
-			rec.locale.Set(next.locale)
-		}
-		if rec.themeTokens.Peek() != next.tokens {
-			rec.themeTokens.Set(next.tokens)
-		}
-		if rec.windowActive != nil && rec.windowActive.Peek() != next.windowActive {
-			rec.windowActive.Set(next.windowActive)
-		}
-		if rec.windowHidden != nil && rec.windowHidden.Peek() != next.windowHidden {
-			rec.windowHidden.Set(next.windowHidden)
-		}
-		// 隐藏保活态下容器不参与布局且尺寸回落为 0，保留上次有效尺寸避免响应式窄屏布局误抖动。
-		if rec.surfaceVisible == nil || rec.surfaceVisible.Peek() {
-			if next.surfaceWidth > 0 && rec.surfaceWidth != nil && rec.surfaceWidth.Peek() != next.surfaceWidth {
-				rec.surfaceWidth.Set(next.surfaceWidth)
-			}
-			if next.surfaceHeight > 0 && rec.surfaceHeight != nil && rec.surfaceHeight.Peek() != next.surfaceHeight {
-				rec.surfaceHeight.Set(next.surfaceHeight)
-			}
-		}
+		applyHostAmbientState(rec, next)
 	})
+}
+
+func readHostAmbientState(
+	c *Controller,
+	r ui.Reader[theme.Palette],
+	reducedFn func() bool,
+	pointerFn func() bool,
+	winActiveR, winHiddenR ui.Reader[bool],
+	sizeR ui.Reader[ui.Size],
+) hostAmbientState {
+	p := r.Get()
+	loc := ""
+	if c.host.Locale != nil {
+		loc = normalizeLocale(c.host.Locale())
+	}
+	winActive := winActiveR == nil || winActiveR.Get()
+	winHidden := winHiddenR != nil && winHiddenR.Get()
+	curSize := sizeR.Get()
+	fs := 14.0
+	if c.host.FontSize != nil {
+		if v := c.host.FontSize(); v > 0 {
+			fs = float64(v)
+		}
+	}
+	pm := ""
+	if c.host.PermissionMode != nil {
+		pm = strings.TrimSpace(c.host.PermissionMode())
+	}
+	return hostAmbientState{
+		dark:           p.DarkMix >= 0.5,
+		reduced:        reducedFn(),
+		pointer:        pointerFn(),
+		locale:         loc,
+		tokens:         themeTokensFromPalette(p),
+		windowActive:   winActive,
+		windowHidden:   winHidden,
+		surfaceWidth:   math.Round(float64(curSize.Width)),
+		surfaceHeight:  math.Round(float64(curSize.Height)),
+		fontSize:       fs,
+		permissionMode: pm,
+	}
+}
+
+func setSignalIfChanged[T comparable](sig *ui.Signal[T], next T) {
+	if sig != nil && sig.Peek() != next {
+		sig.Set(next)
+	}
+}
+
+func applyHostAmbientState(rec *surfaceRecord, next hostAmbientState) {
+	setSignalIfChanged(rec.darkMode, next.dark)
+	setSignalIfChanged(rec.reducedMotion, next.reduced)
+	setSignalIfChanged(rec.pointerCursor, next.pointer)
+	if next.locale != "" {
+		setSignalIfChanged(rec.locale, next.locale)
+	}
+	setSignalIfChanged(rec.themeTokens, next.tokens)
+	setSignalIfChanged(rec.windowActive, next.windowActive)
+	setSignalIfChanged(rec.windowHidden, next.windowHidden)
+	if next.fontSize > 0 {
+		setSignalIfChanged(rec.fontSize, next.fontSize)
+	}
+	setSignalIfChanged(rec.permissionMode, next.permissionMode)
+	// 隐藏保活态下容器不参与布局且尺寸回落为 0，保留上次有效尺寸避免响应式窄屏布局误抖动。
+	if rec.surfaceVisible == nil || rec.surfaceVisible.Peek() {
+		if next.surfaceWidth > 0 {
+			setSignalIfChanged(rec.surfaceWidth, next.surfaceWidth)
+		}
+		if next.surfaceHeight > 0 {
+			setSignalIfChanged(rec.surfaceHeight, next.surfaceHeight)
+		}
+	}
 }
 
 func renderFallbackCard(spec MountSpec, detail string, fillHeight bool) {

@@ -15,10 +15,11 @@ import (
 	chatcomposer "plume/internal/app/chat/composer"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state"
+	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	plumeMD "plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -115,14 +116,7 @@ func (a *app) pickTSXPaths(
 		}
 		dlgOpts.Filters = []mygo.FileFilter{{Name: name, Extensions: opts.Extensions}}
 	}
-	spawn := func(fn func()) {
-		if a.RT != nil {
-			a.RT.Spawn(fn)
-			return
-		}
-		go fn()
-	}
-	spawn(func() {
+	a.spawnTSXTask(func() {
 		paths, err := dlg(dlgOpts)
 		if !extUI.IsAnyPluginSurfaceAlive(owner, generation, surfaceID) {
 			return
@@ -193,9 +187,6 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 		delete(st.paneSessions, paneID)
 		st.child.Release(paneID)
 	}
-	releasePane := func(pluginID, surfaceID, paneID string) {
-		releasePaneScoped(pluginID, surfaceID, paneID, "", false)
-	}
 	releasePaneIfSession := func(pluginID, surfaceID, paneID, expectedSID string) {
 		releasePaneScoped(pluginID, surfaceID, paneID, expectedSID, true)
 	}
@@ -210,7 +201,9 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 		DraftPrompt: func(pluginID, surfaceID, sessionID, text string) bool {
 			return a.deliverTSXChatPrompt(&panes, pluginID, surfaceID, sessionID, text, false)
 		},
-		ReleasePane: releasePane,
+		ReleasePane: func(pluginID, surfaceID, paneID string) {
+			releasePaneScoped(pluginID, surfaceID, paneID, "", false)
+		},
 		ReleaseSurface: func(pluginID, surfaceID string) {
 			if val, ok := panes.LoadAndDelete(tsxSurfaceKey(pluginID, surfaceID)); ok {
 				st := val.(*tsxChatSurfaceState)
@@ -237,6 +230,10 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 			chattranscript.BuildBackToBottom(&a.App, key, scroll, unread, onReturn)
 		},
 		BuildMarkdown:   func(pluginID, _ string, opts pluginui.TSXMarkdownOptions) { a.buildTSXMarkdown(pluginID, opts) },
+		BuildListRow:    a.buildTSXListRow,
+		FontSize:        a.Prefs.FontSizeValue,
+		PermissionMode:  func() string { return string(a.Prefs.ResolvedPermissionMode()) },
+		Projects:        a.tsxHostProjects,
 		OpenSessionLink: a.openTSXSessionLink,
 		OpenMarkdownImage: func(imgURL, alt string) {
 			if a.chat.markdown.OpenDocumentMarkdownImageLightbox != nil {
@@ -278,6 +275,28 @@ func (a *app) tsxOwnsSession(pluginID, sessionID string) bool {
 	return ok && !sum.Archived && strings.EqualFold(strings.TrimSpace(sum.Owner), pid)
 }
 
+func (a *app) spawnTSXTask(fn func()) {
+	if a != nil && a.RT != nil {
+		a.RT.Spawn(fn)
+		return
+	}
+	go fn()
+}
+
+func (a *app) ensureTSXSessionView(sid string) {
+	if a.sessions != nil && a.hasPersistentSessionStore() {
+		a.sessions.ShowSession(sid)
+		return
+	}
+	_, _ = a.EnsureSessionView(sid)
+}
+
+func (a *app) buildTSXListRow(spec pluginsurface.ListRowSpec) {
+	if a != nil {
+		sidebarrail.ListRow(&a.App, &a.sidebar.sessions)(spec)
+	}
+}
+
 func (a *app) applyHydratedTSXSession(sum session.Summary) {
 	if a.closing.Load() || a.SessionList.PendingDeletes[sum.ID] {
 		return
@@ -288,11 +307,7 @@ func (a *app) applyHydratedTSXSession(sum session.Summary) {
 	if a.Views[sum.ID] != nil {
 		return
 	}
-	if a.sessions != nil && a.hasPersistentSessionStore() {
-		a.sessions.ShowSession(sum.ID)
-		return
-	}
-	_, _ = a.EnsureSessionView(sum.ID)
+	a.ensureTSXSessionView(sum.ID)
 }
 
 // scheduleTSXSessionHydrate 在构建体之外通过 ui.Current().Post 异步加载归属会话视图或从 SQLite 补载摘要，
@@ -312,11 +327,7 @@ func (a *app) scheduleTSXSessionHydrate(inFlight *sync.Map, pluginID, sessionID 
 			if a.closing.Load() || !a.tsxOwnsSession(pid, sid) || a.Views[sid] != nil {
 				return
 			}
-			if a.sessions != nil && a.hasPersistentSessionStore() {
-				a.sessions.ShowSession(sid)
-				return
-			}
-			_, _ = a.EnsureSessionView(sid)
+			a.ensureTSXSessionView(sid)
 		})
 		return
 	}
@@ -337,7 +348,7 @@ func (a *app) lookupTSXSessionFromStore(inFlight *sync.Map, uiCtx *ui.Context, p
 			inFlight.Delete(key)
 			return
 		}
-		runLookup := func() {
+		a.spawnTSXTask(func() {
 			defer inFlight.Delete(key)
 			ctx, cancel := context.WithTimeout(a.lifecycleCtx(), tsxStoreLookupTimeout)
 			sum, err := store.Get(ctx, sid)
@@ -350,12 +361,7 @@ func (a *app) lookupTSXSessionFromStore(inFlight *sync.Map, uiCtx *ui.Context, p
 				return
 			}
 			uiCtx.Post(func() { a.applyHydratedTSXSession(sum) })
-		}
-		if a.RT != nil {
-			a.RT.Spawn(runLookup)
-			return
-		}
-		go runLookup()
+		})
 	})
 }
 
@@ -413,6 +419,7 @@ func (a *app) buildTSXChatPane(
 		st.child.Build(&a.App, chattranscript.ChildPaneOptions{
 			PaneID:             opts.PaneID,
 			SessionID:          sid,
+			Popout:             opts.Popout,
 			Placeholder:        opts.Placeholder,
 			ReadOnly:           opts.ReadOnly,
 			HidePermission:     opts.HidePermission,
@@ -532,7 +539,7 @@ func (a *app) buildTSXRequests(pluginID, surfaceID string, opts pluginui.TSXRequ
 		Source: opts.Source,
 		Prefer: opts.Prefer,
 		Focus:  opts.Focus,
-		Others: false,
+		Others: opts.Others,
 	})
 }
 
@@ -551,22 +558,16 @@ func (a *app) buildTSXTurnTools(inFlight *sync.Map, pluginID string, opts plugin
 	})
 }
 
-func (a *app) tsxModelCatalog() pluginui.TSXModelCatalogSnapshot {
+func (a *app) tsxHostProjects() []pluginui.TSXHostProjectInfo {
 	if a == nil {
-		return pluginui.TSXModelCatalogSnapshot{}
+		return nil
 	}
-	_ = a.ModelCatalogRev()
-	_ = a.Prefs.Model()
-	_ = a.Prefs.ThinkingEffort()
-	defModel := ""
-	if m, ok := a.ActiveModel(); ok {
-		defModel = strings.TrimSpace(m.Id)
+	_ = a.SidebarSignals().WatchProjects()
+	out := make([]pluginui.TSXHostProjectInfo, 0, len(a.Projects))
+	for _, p := range a.Projects {
+		out = append(out, pluginui.TSXHostProjectInfo{ID: p.ID, Name: p.Name, Path: p.Path})
 	}
-	return pluginui.TSXModelCatalogSnapshot{
-		Models:        state.ComposerModelPickerOptions(a.Models),
-		DefaultModel:  defModel,
-		DefaultEffort: strings.TrimSpace(a.Prefs.ThinkingEffort()),
-	}
+	return out
 }
 
 func isTSXExternalOrForbiddenLinkScheme(dest string) bool {
@@ -583,6 +584,12 @@ func (a *app) buildTSXMarkdown(pluginID string, opts pluginui.TSXMarkdownOptions
 	if target := strings.TrimSpace(opts.SessionID); target != "" && a.tsxOwnsSession(pluginID, target) {
 		sid = target
 		cwd = ui.Untrack(func() string { return a.SessionCWD(sid) })
+	}
+	if opts.Streaming != nil {
+		chattranscript.BuildSessionMarkdown(&a.App, &a.chat.transcript, opts.Key, sid, cwd, "", opts.Source, func() bool {
+			return !opts.Streaming()
+		}, nil, opts.Bubble)
+		return
 	}
 	mdOpts := chattranscript.SessionMarkdownOptions(&a.App, &a.chat.transcript, sid, cwd, opts.Bubble, opts.Source)
 	prevOnLink := mdOpts.OnLink

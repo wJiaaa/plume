@@ -22,6 +22,7 @@ type Hooks struct {
 	EnterModal       func()
 	LeaveModal       func()
 	Locale           func() string
+	popoverSlots     *popoverSlotRouter
 }
 
 func (h Hooks) isClosed() bool {
@@ -69,11 +70,15 @@ func nextKey(prefix string) string {
 	return fmt.Sprintf("%s-%d", prefix, keySeq.Add(1))
 }
 
-// Register 向指定 tsx.App 注册 PlumeDialog、PlumeConfirmDialog、PlumePopover、PlumeContextMenu、PlumeKeyScope 与 PlumeResizer。
+// Register 向指定 tsx.App 注册 PlumeDialog、PlumeConfirmDialog、PlumePopover、PlumePopoverSlot、PlumeContextMenu、PlumeKeyScope 与 PlumeResizer。
 func Register(app *tsx.App, h Hooks) {
+	if h.popoverSlots == nil {
+		h.popoverSlots = &popoverSlotRouter{}
+	}
 	tsx.TypedComponent[plumeDialogProps](app, "PlumeDialog", func(p tsx.Props) { mountPlumeDialog(p, h) })
 	tsx.TypedComponent[plumeConfirmDialogProps](app, "PlumeConfirmDialog", func(p tsx.Props) { mountPlumeConfirmDialog(p, h) })
 	tsx.TypedComponent[plumePopoverProps](app, "PlumePopover", func(p tsx.Props) { mountPlumePopover(p, h) })
+	tsx.TypedComponent[plumePopoverSlotProps](app, "PlumePopoverSlot", func(p tsx.Props) { mountPlumePopoverSlot(p, h) })
 	tsx.TypedComponent[plumeContextMenuProps](app, "PlumeContextMenu", func(p tsx.Props) { mountPlumeContextMenu(p, h) })
 	tsx.TypedComponent[plumeKeyScopeProps](app, "PlumeKeyScope", func(p tsx.Props) { mountPlumeKeyScope(p, h) })
 	tsx.TypedComponent[plumeResizerProps](app, "PlumeResizer", func(p tsx.Props) { mountPlumeResizer(p, h) })

@@ -367,15 +367,22 @@ func (a *ExternalUIAdapter) consumePendingPageFocus(pageID string) string {
 	return sid
 }
 
-func (a *ExternalUIAdapter) buildRailPageInitialContext(focusSessionID string, includeShown bool) json.RawMessage {
+func (a *ExternalUIAdapter) buildRailPageInitialContext(pageID, focusSessionID string, includeShown bool) json.RawMessage {
 	sid := strings.TrimSpace(focusSessionID)
-	if sid == "" {
+	hosted := includeShown && a.HasTSXRailPageHeader(pageID)
+	if sid == "" && !hosted {
 		if includeShown {
 			return json.RawMessage(`{"shown":true}`)
 		}
 		return nil
 	}
-	obj := map[string]any{"focusSessionId": sid}
+	obj := map[string]any{}
+	if sid != "" {
+		obj["focusSessionId"] = sid
+	}
+	if hosted {
+		obj["hostedHeader"] = true
+	}
 	if includeShown {
 		obj["shown"] = true
 	}
@@ -401,14 +408,14 @@ func (a *ExternalUIAdapter) BuildRailPage(pageID string, width, height float32) 
 	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
 		winID := a.resolveWindowID("", false)
 		focusSID := a.consumePendingPageFocus(pageID)
-		initCtx := a.buildRailPageInitialContext(focusSID, false)
+		initCtx := a.buildRailPageInitialContext(pageID, focusSID, false)
 		nvCtx := a.nativeViewCtxFromEntry(e, pageID, "", "", initCtx, width, height)
 		nvCtx.WindowID = winID
 		nvCtx.Shown = true
 		if a.mountNativeView(e, nvCtx) {
 			return
 		}
-		tsxCtx := a.buildRailPageInitialContext(focusSID, true)
+		tsxCtx := a.buildRailPageInitialContext(pageID, focusSID, true)
 		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), winID, false, tsxCtx, true) {
 			return
 		}
@@ -615,23 +622,15 @@ func (a *ExternalUIAdapter) RefreshWelcomeLine(_ context.Context, _ string) {
 	a.ensureNativeSlotsMounted(a.slotsByKind(pluginapi.UISlotWelcomeLine, ""), pluginapi.UISlotWelcomeLine)
 }
 
-// TSXRequestsOptions 重导出外部 TSX 视图审批/提问/计划确认卡配置参数，供主壳窄桥接接线使用。
-type TSXRequestsOptions = tsxhost.RequestsOptions
-
-// TSXTurnToolsOptions 重导出外部 TSX 视图回合工具流配置参数。
-type TSXTurnToolsOptions = tsxhost.TurnToolsOptions
-
-// TSXModelCatalogSnapshot 重导出外部 TSX 视图模型与思考目录快照。
-type TSXModelCatalogSnapshot = tsxhost.ModelCatalogSnapshot
-
-// TSXMarkdownOptions 重导出外部 TSX 视图对齐主对话的 Markdown 渲染参数。
-type TSXMarkdownOptions = tsxhost.MarkdownOptions
-
-// NativeTSXTerminalSpec 重导出外部 TSX 原生终端视图窄回调参数。
-type NativeTSXTerminalSpec = tsxhost.NativeTerminalSpec
-
-// TSXPanelScopeSpec、TSXPanelScopeProjectInput 与 TSXPanelScopeSessionInput 重导出外部 TSX 独立页借用右侧面板作用域声明类型。
+// TSXRequestsOptions 等类型重导出外部 TSX 视图工作台原语、只读目录查询、面板作用域与页头栈配置，供主壳窄桥接接线使用。
 type (
+	TSXRequestsOptions        = tsxhost.RequestsOptions
+	TSXTurnToolsOptions       = tsxhost.TurnToolsOptions
+	TSXModelCatalogSnapshot   = tsxhost.ModelCatalogSnapshot
+	TSXMarkdownOptions        = tsxhost.MarkdownOptions
+	TSXHostModelInfo          = tsxhost.HostModelInfo
+	TSXHostProjectInfo        = tsxhost.HostProjectInfo
+	NativeTSXTerminalSpec     = tsxhost.NativeTerminalSpec
 	TSXPanelScopeSpec         = tsxhost.PanelScopeSpec
 	TSXPanelScopeProjectInput = tsxhost.PanelScopeProjectInput
 	TSXPanelScopeSessionInput = tsxhost.PanelScopeSessionInput

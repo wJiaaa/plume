@@ -1,16 +1,25 @@
-// plugin_tsx_wire_test.go 验证外部 TSX 文件与目录选择器校验及嵌入式聊天窗格草稿投递不自动发送契约。
+// plugin_tsx_wire_test.go 验证外部 TSX 文件与目录选择器校验、嵌入式聊天窗格草稿投递、
+// 面板作用域安全、独立页 hostedHeader 上下文注入及工作台宿主桥接接线。
 package shell
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/project"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
@@ -221,5 +230,189 @@ func TestTSXPanelScopeSessionOwnershipSecurityAndAutoRestore(t *testing.T) {
 	}
 	if _, exists := h.app.railPanel.scopeSurfaces[pageID]; exists {
 		t.Fatalf("expected railPanel.scopeSurfaces[%q] deleted on clear", pageID)
+	}
+}
+
+type stagedPluginRuntimeStub struct {
+	pluginui.RuntimeFacade
+	byPlugin map[string]struct {
+		dir    string
+		gen    string
+		assets []pluginapi.AssetDigest
+	}
+}
+
+func (s *stagedPluginRuntimeStub) StagedUIAssets(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+	item, ok := s.byPlugin[pluginID]
+	return item.dir, item.gen, item.assets, ok
+}
+
+func (s *stagedPluginRuntimeStub) MountUI(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+	return nil, "inst-test", nil
+}
+
+func (s *stagedPluginRuntimeStub) UnmountUI(_ context.Context, _, _ string, _ pluginapi.UIUnmountBody) error {
+	return nil
+}
+
+func (s *stagedPluginRuntimeStub) InvokeUIRPC(_ context.Context, _, _ string, _ uint64, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+	return pluginapi.UIRPCResponse{Result: json.RawMessage(`{}`)}, nil
+}
+
+func TestRailPageHostedHeaderInitialContextInjection(t *testing.T) {
+	ctxProbeTSX := `
+import { Column, Text } from "mygo/ui"
+import { PlumeHost } from "mygo/go"
+
+export default function ContextProbe() {
+  const ctx = (PlumeHost as any).context?.() || {}
+  return (
+    <Column style={{ width: "fill" }}>
+      <Text>{"hosted=" + String(Boolean(ctx.hostedHeader)) + "|focus=" + String(ctx.focusSessionId || "")}</Text>
+    </Column>
+  )
+}
+`
+	writeFixture := func(entry string) (string, []pluginapi.AssetDigest) {
+		dir := filepath.Join(t.TempDir(), "ui")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir ui: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, entry), []byte(ctxProbeTSX), 0o600); err != nil {
+			t.Fatalf("write %s: %v", entry, err)
+		}
+		sum := sha256.Sum256([]byte(ctxProbeTSX))
+		return dir, []pluginapi.AssetDigest{{
+			Path:   "ui/" + entry,
+			SHA256: hex.EncodeToString(sum[:]),
+			Size:   int64(len(ctxProbeTSX)),
+		}}
+	}
+
+	dirHosted, assetsHosted := writeFixture("HostedPage.tsx")
+	dirPlain, assetsPlain := writeFixture("PlainPage.tsx")
+
+	rtStub := &stagedPluginRuntimeStub{
+		byPlugin: map[string]struct {
+			dir    string
+			gen    string
+			assets []pluginapi.AssetDigest
+		}{
+			"com.acme.bots":  {dir: dirHosted, gen: "g1", assets: assetsHosted},
+			"com.acme.plain": {dir: dirPlain, gen: "g1", assets: assetsPlain},
+		},
+	}
+	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: rtStub})
+	defer mgr.Close()
+
+	slots := []pluginui.ExternalSlotEntry{
+		{
+			PluginID: "com.acme.bots", Generation: "g1", Origin: "local",
+			Slot: pluginapi.UISlotDecl{
+				Kind: pluginapi.UISlotPage, ID: "bots", Title: "Bots",
+				Presentation: pluginapi.PresentationTSX, Entry: "ui/HostedPage.tsx",
+				HandlesOwnedSessionLinks: true,
+			},
+		},
+		{
+			PluginID: "com.acme.bots", Generation: "g1", Origin: "local",
+			Slot: pluginapi.UISlotDecl{
+				Kind: pluginapi.UISlotPageHeader, ID: "header", PageID: "bots",
+				Presentation: pluginapi.PresentationTSX, Entry: "ui/HostedPage.tsx",
+			},
+		},
+		{
+			PluginID: "com.acme.plain", Generation: "g1", Origin: "local",
+			Slot: pluginapi.UISlotDecl{
+				Kind: pluginapi.UISlotPage, ID: "home", Title: "Plain",
+				Presentation: pluginapi.PresentationTSX, Entry: "ui/PlainPage.tsx",
+			},
+		},
+	}
+	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
+		Manager:   mgr,
+		CatalogFn: func() []pluginui.ExternalSlotEntry { return slots },
+	})
+
+	hostedPageID := "ext:com.acme.bots:bots"
+	plainPageID := "ext:com.acme.plain:home"
+	if !adapter.HasTSXRailPageHeader(hostedPageID) {
+		t.Fatal("expected HasTSXRailPageHeader=true for page with declared UISlotPageHeader")
+	}
+	if adapter.HasTSXRailPageHeader(plainPageID) {
+		t.Fatal("expected HasTSXRailPageHeader=false for page without UISlotPageHeader")
+	}
+
+	adapter.FocusRailPageSession(hostedPageID, "sess-bot-9")
+
+	tt := ui.NewTester(func() {
+		bindTestShellTheme()
+		ui.Column().Children(func() {
+			adapter.BuildRailPage(hostedPageID, 600, 300)
+			adapter.BuildRailPage(plainPageID, 600, 300)
+		})
+	}, 640, 640)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+
+	if !tt.HasText("hosted=true|focus=sess-bot-9") {
+		t.Fatalf("expected hostedHeader=true and focusSessionId injected on hosted page, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("hosted=false|focus=") {
+		t.Fatalf("expected hostedHeader=false on plain page without page_header, texts=%v", tt.Texts())
+	}
+}
+
+func TestBindTSXChatPaneWorkbenchHooksAndStreamingMarkdown(t *testing.T) {
+	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	t.Cleanup(a.close)
+
+	wsDir := t.TempDir()
+	a.Projects = []project.Project{
+		{ID: "ws-1", Name: "Alpha", Path: wsDir},
+	}
+	a.Prefs.SetFontSize(16)
+	a.Prefs.SetPermissionMode("auto")
+
+	extUI := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{})
+	hooks := a.bindTSXChatPane(extUI, func(fn func()) { t.Cleanup(fn) })
+
+	if got := hooks.FontSize(); got != 16 {
+		t.Fatalf("expected FontSize=16, got %v", got)
+	}
+	if got := hooks.PermissionMode(); got != "auto" {
+		t.Fatalf("expected PermissionMode=auto, got %q", got)
+	}
+	projects := hooks.Projects()
+	if len(projects) != 1 || projects[0].ID != "ws-1" || projects[0].Name != "Alpha" || projects[0].Path != wsDir {
+		t.Fatalf("unexpected Projects snapshot: %+v", projects)
+	}
+
+	streaming := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		bindTestShellTheme()
+		ui.Column().Children(func() {
+			hooks.BuildListRow(pluginsurface.ListRowSpec{
+				Key:   "wire-row-1",
+				Title: func() string { return "Wired Partner" },
+			})
+			hooks.BuildMarkdown("com.acme.bots", "surf-md-stream", pluginui.TSXMarkdownOptions{
+				Key:       "wire-md-stream",
+				Source:    func() string { return "Streaming content" },
+				Streaming: streaming.Get,
+			})
+		})
+	}, 520, 320)
+	defer tt.Close()
+	tt.Frame()
+	if !tt.HasText("Wired Partner") {
+		t.Fatalf("expected BuildListRow rendered cleanly, texts=%v", tt.Texts())
+	}
+	streaming.Set(false)
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if !tt.HasText("Streaming content") {
+		t.Fatalf("expected full markdown rendered once streaming completes, texts=%v", tt.Texts())
 	}
 }
