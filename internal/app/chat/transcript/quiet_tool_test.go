@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
 )
@@ -67,5 +68,14 @@ func TestManualLookupTakesNoRow(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPageBuildingNamedInPlainWords(t *testing.T) {
+	call := &state.ToolCallEntry{Id: "page-1", Name: "preview", Pending: true}
+	for running, want := range map[bool]string{true: "正在做页面", false: "做页面"} {
+		if got := chattools.FormatToolCallLabel(call, running, ""); got.Verb != want || got.Subject != "" {
+			t.Errorf("运行中=%v 时应写 %q，得到 %+v", running, want, got)
+		}
 	}
 }

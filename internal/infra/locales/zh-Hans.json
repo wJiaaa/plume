@@ -2061,6 +2061,8 @@
   "toolVerbSearching": "正在搜索",
   "toolVerbRecall": "回溯",
   "toolVerbRecalling": "正在回溯",
+  "toolMakingPage": "正在做页面",
+  "toolMadePage": "做页面",
   "toolRunningCommand": "正在运行命令",
   "toolRanCommand": "运行命令",
   "toolVerbRun": "运行",

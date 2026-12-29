@@ -142,6 +142,7 @@ When to draw: something changes, moves, has parts that affect each other, or is 
   <Edge from="c" to="s" label="ACK, ack=y+1" note="Both sides are ESTABLISHED." />
 </Diagram>
 ```
+- Org charts, trees and mind maps are `Diagram` too: one `Node` per person or topic, one `Edge` per link. Never fake connectors with `Divider`, `Row` or lines of text.
 - Class and ER diagrams still go in a ```mermaid block.
 
 ## 11. Weather

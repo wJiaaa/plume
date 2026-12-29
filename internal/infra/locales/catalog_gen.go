@@ -9053,6 +9053,30 @@ func (msgs Messages) ToolVerbRecalling() string {
 	return Catalog.Format(msgs.locale, "toolVerbRecalling", nil)
 }
 
+// ToolMakingPage says "正在做页面"
+// in the language the app shows.
+func ToolMakingPage() string {
+	return Catalog.Say("toolMakingPage", nil)
+}
+
+// ToolMakingPage says "正在做页面"
+// in the language of msgs.
+func (msgs Messages) ToolMakingPage() string {
+	return Catalog.Format(msgs.locale, "toolMakingPage", nil)
+}
+
+// ToolMadePage says "做页面"
+// in the language the app shows.
+func ToolMadePage() string {
+	return Catalog.Say("toolMadePage", nil)
+}
+
+// ToolMadePage says "做页面"
+// in the language of msgs.
+func (msgs Messages) ToolMadePage() string {
+	return Catalog.Format(msgs.locale, "toolMadePage", nil)
+}
+
 // ToolRunningCommand says "正在运行命令"
 // in the language the app shows.
 func ToolRunningCommand() string {
