@@ -2,8 +2,10 @@
 package figure
 
 import (
+	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -174,6 +176,55 @@ func TestCrampedLabelIsLeftOutNotCut(t *testing.T) {
 				if r.W > 0 && overlap(r, b) {
 					t.Errorf("宽 %v 的名称压住模块：%+v %+v", w, r, b)
 				}
+			}
+		}
+	}
+}
+
+// wrapByWord 用等宽字符模拟折行：每字 7 像素、每行 20 像素，放不下的词整个换行。
+func wrapByWord(calls *int) func(string, s.Attr, float32) *ui.TextLayout {
+	return func(text string, _ s.Attr, box float32) *ui.TextLayout {
+		*calls++
+		lines, line, widest := 1, float32(0), float32(0)
+		for _, word := range strings.Fields(text) {
+			w := float32(len(word)) * 7
+			if box > 0 && line > 0 && line+7+w > box {
+				lines, line = lines+1, 0
+			}
+			if line > 0 {
+				line += 7
+			}
+			line += w
+			widest = max(widest, line)
+		}
+		return &ui.TextLayout{Width: widest, Height: float32(lines) * 20}
+	}
+}
+
+func TestEvenlyFindsNarrowestBoxQuickly(t *testing.T) {
+	for _, text := range []string{"Order", "Order Service", "Payment Gateway Adapter", "a b c d e f g h i j k l", "Inventory reservation and release worker"} {
+		for box := float32(60); box <= 320; box += 13 {
+			calls := 0
+			c := &chart{shape: wrapByWord(&calls)}
+			got := c.evenly(text, s.Attr{}, box)
+			used := calls
+
+			// 逐步收窄直到会多折一行，作为对照答案。
+			word := c.longestWord(text, s.Attr{})
+			wide := max(box, word)
+			want := c.shape(text, s.Attr{}, wide)
+			for next := wide - 2; next >= max(word, wide/2); next -= 2 {
+				lay := c.shape(text, s.Attr{}, next)
+				if lay.Height > want.Height || lay.Width > next {
+					break
+				}
+				want = lay
+			}
+			if got.Width != want.Width || got.Height != want.Height {
+				t.Fatalf("%q 宽 %.0f：得到 %.0f×%.0f，应为 %.0f×%.0f", text, box, got.Width, got.Height, want.Width, want.Height)
+			}
+			if limit := len(strings.Fields(text)) + 9; used > limit {
+				t.Fatalf("%q 宽 %.0f：试排了 %d 次，应不超过 %d 次", text, box, used, limit)
 			}
 		}
 	}

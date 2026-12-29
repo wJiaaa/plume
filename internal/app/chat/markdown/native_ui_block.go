@@ -175,6 +175,7 @@ func (b *nativeBlock) render(key, paneKey string) {
 	canSend := ui.NewMemo(func() bool { return b.meta().canSend })
 	opts := b.options(key, paneKey)
 	opts.Interactive, opts.CanSend = interactive.Get, canSend.Get
+	opts.Settled = !ui.Untrack(b.open)
 	c := ui.Current()
 	opts.BeforeSwitch = func() {
 		// 对话正贴着底部时，变高的内容会把刚点的页签往上顶；按住位置，让它只向下展开。

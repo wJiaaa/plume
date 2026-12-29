@@ -25,13 +25,14 @@ var onGrowingReplyPinWrite func(key string, h float32)
 // 不开启 ClipOverflow 以免在单行释高途中将正在左到右淡入的新行横向切半或蒙白；
 // 配合零滞后原生 FollowEnd 与既有 34px 悬浮底距（流式纯正文自带下方 34px 透明尾槽），让新行完整清晰并平滑上移；
 // 用户一旦滚离底部或拖拽滚动条立即释放自然高度并停掉 60fps 帧循环，回底后无缝恢复。
-func (a *view) buildGrowingReply(key string, readLive, readFollow func() bool, body func() ui.Element) ui.Reader[bool] {
+func (a *view) buildGrowingReply(key string, readLive, readFollow func() bool, onSpill func(px float32), body func() ui.Element) ui.Reader[bool] {
 	return display.GrowingReply(display.GrowingReplySpec{
 		Key:        key,
 		Live:       readLive,
 		Follow:     readFollow,
 		Reduced:    a.app.ReduceMotion,
 		OnPinWrite: onGrowingReplyPinWrite,
+		OnSpill:    onSpill,
 		Body:       body,
 	})
 }

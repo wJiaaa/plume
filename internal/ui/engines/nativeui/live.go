@@ -1,9 +1,10 @@
 // live.go 实现原生界面块的活节点树（RenderLive）：按 Path 保存节点信号与子槽列表、
-// 64KB 流式延后解析、致命错误保旧帧、AST 缓存复用以及 160ms 不动高度的节点出现淡入。
+// 64KB 流式延后解析、致命错误保旧帧、AST 缓存复用以及不动高度的节点出现淡入。
 package nativeui
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -13,8 +14,9 @@ import (
 )
 
 const (
-	nodeEnterDuration = 160 * time.Millisecond
+	nodeEnterDuration = 260 * time.Millisecond
 	nodeEnterOffsetY  = float32(6)
+	arrivalTail       = 300 * time.Millisecond // 写完后这段时间内仍算正在到达，最后一批内容才来得及过渡
 )
 
 // nodeBuildHook 仅用于包内单测统计控件与节点构建/重建次数，生产态恒为 nil。
@@ -53,6 +55,7 @@ type liveTree struct {
 	nodes      map[string]*ui.Signal[*ResolvedNode]
 	kids       map[string]*ui.Signal[[]nodeSlot]
 	errorSig   *ui.Signal[string]
+	visible    *ui.Signal[bool] // 已经有看得见的内容；在此之前保留占位提示，不留一段空白
 	parseDiags []Diagnostic
 	diags      []Diagnostic
 	lastSrc    string
@@ -60,6 +63,9 @@ type liveTree struct {
 	lastBlk    *Block
 	hasValid   bool
 	state      *BlockState
+	clock      *ui.Context
+	fresh      time.Time // 在此之前，刚写完的内容仍按正在到达处理
+	still      bool      // 首批节点挂载时内容早已写完，直接显示成品
 }
 
 func newLiveTree(initialSrc string, initialOpen bool, state *BlockState) *liveTree {
@@ -67,6 +73,7 @@ func newLiveTree(initialSrc string, initialOpen bool, state *BlockState) *liveTr
 		nodes:    map[string]*ui.Signal[*ResolvedNode]{},
 		kids:     map[string]*ui.Signal[[]nodeSlot]{},
 		errorSig: ui.NewSignal(""),
+		visible:  ui.NewSignal(false),
 		state:    state,
 	}
 	lt.apply(initialSrc, initialOpen, false)
@@ -189,6 +196,25 @@ func (lt *liveTree) clearTree() {
 	}
 }
 
+// showsSomething 报告节点是否已有看得见的内容：还没写到图形的空画布、没有模块的流程图和空容器都不算。
+func showsSomething(n *ResolvedNode) bool {
+	if n == nil {
+		return false
+	}
+	inside := func() bool { return slices.ContainsFunc(n.Children, showsSomething) }
+	switch n.Type {
+	case CompStack, CompGrid, CompRow:
+		return inside()
+	case CompCard:
+		return propString(n.Props, "title") != "" || inside()
+	case CompFigure:
+		return len(n.Children) > 0 || propBool(n.Props, "axes")
+	case CompDiagram:
+		return len(n.Children) > 0
+	}
+	return true
+}
+
 func (lt *liveTree) syncTree(roots []*ResolvedNode, inWatch bool) {
 	present := make(map[string]bool, len(lt.nodes)+len(roots))
 	present[""] = true
@@ -234,6 +260,11 @@ func (lt *liveTree) syncTree(roots []*ResolvedNode, inWatch bool) {
 		}
 	}
 	walk("", roots)
+	if seen := slices.ContainsFunc(roots, showsSomething); inWatch {
+		lt.visible.Set(seen)
+	} else {
+		lt.visible = ui.NewSignal(seen)
+	}
 
 	for p := range lt.nodes {
 		if !present[p] {
@@ -280,6 +311,10 @@ func RenderLive(
 	initSrc := ui.Untrack(readSrc)
 	initOpen := ui.Untrack(readOpen)
 	lt := newLiveTree(initSrc, initOpen, state)
+	lt.clock, lt.still = ui.Current(), opts.Settled
+	if !opts.Settled {
+		lt.fresh = lt.clock.Now().Add(arrivalTail)
+	}
 	notifyDiags := func(isOpen bool) {
 		if opts.OnDiagnostics != nil && !isOpen {
 			opts.OnDiagnostics(lt.diags, lt.errorSig.Peek() != "")
@@ -295,10 +330,14 @@ func RenderLive(
 			open: readOpen(),
 			rev:  state.Rev(),
 		}
-	}, func(cur, _ liveWatchKey) {
+	}, func(cur, prev liveWatchKey) {
 		if first {
 			first = false
 			return
+		}
+		lt.still = false
+		if prev.open && !cur.open {
+			lt.fresh = lt.clock.Now().Add(arrivalTail)
 		}
 		lt.apply(cur.src, cur.open, true)
 		notifyDiags(cur.open)
@@ -316,12 +355,12 @@ func RenderLive(
 	}
 	outer.Children(func() {
 		ui.Show(func() bool {
-			return readOpen() && len(lt.rootSlotsSig().Get()) == 0 && lt.errorSig.Get() == ""
+			return readOpen() && !lt.visible.Get() && lt.errorSig.Get() == ""
 		}, func() {
 			RenderStreamingPlaceholder(opts.Key, labels, opts.ReducedMotion)
 		})
 		ui.Show(func() bool {
-			return len(lt.rootSlotsSig().Get()) > 0 || lt.errorSig.Get() != ""
+			return lt.visible.Get() || !readOpen() && len(lt.rootSlotsSig().Get()) > 0 || lt.errorSig.Get() != ""
 		}, func() {
 			wrap := ui.Column().Key(opts.Key+"-root").Style(
 				s.Width(s.Fill),
@@ -373,7 +412,16 @@ func mountLiveChildren(
 	})
 }
 
-// attachNodeEnterMotion 为新出现的节点附加 160ms 淡入与位移（只动透明度和 Y 位移，不动高度）；
+// arriving 报告这块内容是否正在生成；为真时图形依次画出、位置平滑移动，历史内容与减少动效时直接到位。
+func (r *renderCtx) arriving() bool {
+	lt := r.live
+	if lt == nil || lt.clock == nil || r.opts.ReducedMotion || !lt.lastOpen && !lt.clock.Now().Before(lt.fresh) {
+		return false
+	}
+	return !ui.Untrack(theme.ReducedOf(r.reader()))
+}
+
+// attachNodeEnterMotion 为新出现的节点附加淡入与位移（只动透明度和 Y 位移，不动高度）；
 // 已在当前窗格出现过的节点直接静止，开启减少动效时零 OnFrame 瞬切。
 func attachNodeEnterMotion(
 	el ui.Element,

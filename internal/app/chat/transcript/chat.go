@@ -374,6 +374,7 @@ func (a *view) syncReturnToBottom(vp *state.TranscriptViewport, now time.Time) {
 
 const (
 	autoPageMinTriggerPx        float32 = 220
+	autoPageAheadViews          float32 = 2 // 离边界还有两屏就载入，新内容在屏幕外搭好
 	autoPageLoadingPillDuration         = 360 * time.Millisecond
 	autoPageJumpSuppressWindow          = 64 * time.Millisecond
 	autoPageSettleCooldown              = 48 * time.Millisecond
@@ -383,7 +384,7 @@ func autoPageThreshold(viewH, maxY float32) float32 {
 	if maxY <= 1 {
 		return 0
 	}
-	return min(max(autoPageMinTriggerPx, viewH*0.6), maxY*0.35)
+	return min(max(autoPageMinTriggerPx, viewH*autoPageAheadViews), maxY*0.35)
 }
 
 // transcriptAutoPager 负责滚顶/滚底接近边界时按页自动无缝续载历史对话，
@@ -530,6 +531,12 @@ func (p *transcriptAutoPager) loadLater(sn transcriptSnap) bool {
 	return true
 }
 
+// loadAhead 在读者离开底部、停下来看历史时先把更早的一页载好，继续上翻就不会撞到边界。
+// 停在底部时不载：回到底部会收回多余旧轮，两边会来回拉扯。
+func (p *transcriptAutoPager) loadAhead(sn transcriptSnap) bool {
+	return p.canAutoPage() && p.vp.WindowLeftBottom && !ui.Untrack(p.listEl.AtEnd) && p.loadEarlier(sn, false)
+}
+
 func (p *transcriptAutoPager) maybeFillShortViewport(sn transcriptSnap) {
 	if !p.canAutoPage() || sn.startRound <= 0 || sn.hasLater || len(sn.listItems) == 0 {
 		return
@@ -548,7 +555,7 @@ func (p *transcriptAutoPager) onScrollPosition(curY, prevY, maxY float32, sn tra
 	viewH := p.listEl.Bounds().H
 	thresh := autoPageThreshold(viewH, maxY)
 	if sn.startRound > 0 && curY < prevY-0.5 && curY <= thresh {
-		p.loadEarlier(sn, true)
+		p.loadEarlier(sn, curY <= max(autoPageMinTriggerPx, viewH*0.6))
 		return
 	}
 	if sn.hasLater && curY > prevY+0.5 && maxY-curY <= thresh {

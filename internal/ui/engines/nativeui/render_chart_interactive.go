@@ -5,7 +5,6 @@ package nativeui
 import (
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
+	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -248,6 +248,7 @@ func renderCartesianChartNative(
 	selDisplayIdx func() int,
 	commitSel func(int),
 	ariaLabelFn func() string,
+	flow *figure.Flow,
 ) {
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	axes := chart.Axes{
@@ -262,7 +263,7 @@ func renderCartesianChartNative(
 	chart.Plot(axes, func(area ui.Element) {
 		area.Label(ariaLabelFn)
 		theme.RepaintOn(area, pal)
-		renderLineAreaPlot(area, pal, initModel, readModel, isEnterReduced, isUserReduced, hoverSelIdx, selDisplayIdx, commitSel)
+		renderLineAreaPlot(area, pal, initModel, readModel, isEnterReduced, isUserReduced, hoverSelIdx, selDisplayIdx, commitSel, flow)
 	}).Key(key+"-plot").Style(s.Width(s.Fill), s.Height(initModel.height), s.Padding(0, theme.Space12, 0, 0))
 }
 
@@ -292,6 +293,7 @@ func renderLineAreaPlot(
 	hoverSelIdx *ui.Signal[int],
 	selDisplayIdx func() int,
 	commitSel func(int),
+	flow *figure.Flow,
 ) {
 	curModel := initModel
 	xs, ysBySeries := computePlotCoords(curModel)
@@ -372,7 +374,8 @@ func renderLineAreaPlot(
 	attachCartesianSelection(area, func() []float32 { return xs }, hoverSelIdx, selDisplayIdx, commitSel)
 
 	readProg := newChartEntranceLoop(area, chartLineEnterDuration, isEnterReduced)
-	area.Draw(func(painter *ui.Painter, rect ui.Rect) {
+	paint := func(painter *ui.Painter, rect ui.Rect) {
+		xs, ysBySeries := flow.Trace(xs, ysBySeries)
 		cur := pal.Peek()
 		colors := chartSeriesColors(cur)
 		for _, tk := range curModel.yTicks {
@@ -385,7 +388,7 @@ func renderLineAreaPlot(
 			clipRect := ui.Rect{X: rect.X - 4, Y: rect.Y - 8, W: revealW + 8, H: rect.H + 16}
 			painter.Clip(clipRect, 0, func() {
 				for si, ys := range ysBySeries {
-					paintSeries(painter, rect, xs, ys, colors[si%len(colors)], curModel.kind == "area", curModel.yScale.At(0), cur.DarkMix)
+					figure.PaintSeries(painter, rect, xs, ys, colors[si%len(colors)], curModel.kind == "area", curModel.yScale.At(0), cur.DarkMix)
 				}
 			})
 		}
@@ -400,10 +403,10 @@ func renderLineAreaPlot(
 			gx := chart.X(rect, gxFrac)
 			drawVerticalDashedGuide(painter, gx, rect.Y, rect.Y+rect.H, cur.InkFaint.Alpha(0.55))
 			for si, ys := range ysBySeries {
-				if idx >= len(ys) || pIdx >= len(ys) || missing(ys[idx]) {
+				if idx >= len(ys) || pIdx >= len(ys) || figure.Missing(ys[idx]) {
 					continue
 				}
-				if missing(ys[pIdx]) {
+				if figure.Missing(ys[pIdx]) {
 					pIdx = idx
 				}
 				col := colors[si%len(colors)]
@@ -414,38 +417,8 @@ func renderLineAreaPlot(
 				painter.Fill(ui.Rect{X: gx - 3.5, Y: py - 3.5, W: 7, H: 7}, col, 3.5)
 			}
 		}
-	})
-}
-
-func missing(v float32) bool { return math.IsNaN(float64(v)) }
-
-// paintSeries 画一组折线或面积；缺失的点把线断开，孤立的单点画成圆点。
-func paintSeries(painter *ui.Painter, rect ui.Rect, xs, ys []float32, col s.Color, area bool, zero, darkMix float32) {
-	for from := 0; from < len(ys); {
-		if missing(ys[from]) {
-			from++
-			continue
-		}
-		to := from
-		for to < len(ys) && !missing(ys[to]) {
-			to++
-		}
-		px, py := xs[from:to], ys[from:to]
-		from = to
-		if len(px) == 1 {
-			x, y := chart.X(rect, px[0]), chart.Y(rect, py[0])
-			painter.Fill(ui.Rect{X: x - 3, Y: y - 3, W: 6, H: 6}, col, 3)
-			continue
-		}
-		if area {
-			grad := ui.LinearGradient{From: col.Alpha(theme.Lerp(0.20, 0.28, darkMix)), To: col.Alpha(0.02), Angle: 180}
-			base := slices.Repeat([]float32{max(0, min(1, zero))}, len(px))
-			painter.FillPathGradient(chart.Area(rect, px, base, py, chart.CurveMonotone), grad)
-		}
-		line := chart.Line(rect, px, py, chart.CurveMonotone)
-		line.Cap(ui.RoundCap).Join(ui.RoundJoin)
-		painter.StrokePath(line, 2.2, col)
 	}
+	area.Draw(func(painter *ui.Painter, rect ui.Rect) { flow.Paint(painter, func() { paint(painter, rect) }) })
 }
 
 func renderPieChartNative(
@@ -457,6 +430,7 @@ func renderPieChartNative(
 	selDisplayIdx func() int,
 	commitSel func(int),
 	ariaLabelFn func() string,
+	flow *figure.Flow,
 ) {
 	initModel := ui.Untrack(readModel)
 	labels := initModel.data.xLabels
@@ -541,7 +515,8 @@ func renderPieChartNative(
 		})
 
 		readProg := newChartEntranceLoop(pie, chartPieEnterDuration, isEnterReduced)
-		pie.Draw(func(painter *ui.Painter, rect ui.Rect) {
+		paint := func(painter *ui.Painter, rect ui.Rect) {
+			slices := flow.Sectors(slices)
 			cur := pal.Peek()
 			colors := chartSeriesColors(cur)
 			cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
@@ -602,7 +577,8 @@ func renderPieChartNative(
 			totalH := valLay.Height + subLay.Height + 1
 			painter.Text(valLay, cx-valLay.Width/2, cy-totalH/2, cur.Ink)
 			painter.Text(subLay, cx-subLay.Width/2, cy-totalH/2+valLay.Height+1, cur.InkMuted)
-		})
+		}
+		pie.Draw(func(painter *ui.Painter, rect ui.Rect) { flow.Paint(painter, func() { paint(painter, rect) }) })
 
 		// 放不下名称和数值时整列换到圆环下方，名称不会被挤没。
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(200), s.MaxWidth(pieLegendWidth), s.Gap(theme.Space4)).Children(func() {

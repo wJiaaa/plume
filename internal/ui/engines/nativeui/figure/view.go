@@ -38,6 +38,7 @@ const (
 // Program 是一张图在当前变量取值下的完整描述；Scene 可在任意时刻求值且不读取响应式状态。
 type Program struct {
 	Scene    func(t float64) Scene
+	Height   float32 // 画布高度，0 表示用 Spec 里的高度
 	Duration float64
 	Loop     bool
 }
@@ -57,6 +58,7 @@ type Spec struct {
 	Label       func() string
 	Labels      Labels
 	Interactive func() bool
+	Arriving    func() bool // 内容是否正在生成；为真时新图形依次画出来，坐标变化平滑过渡
 	InitialTime float64
 	OnTime      func(t float64)
 	OnDrag      func(values map[string]float64, done bool)
@@ -75,23 +77,31 @@ type stage struct {
 	playGen int
 	drag    int
 	hot     *ui.Signal[int]
-	shape   *ui.Signal[float32] // 画布高与宽之比；0 表示固定高度
+	size    *ui.Signal[canvasSize]
+	flow    *Flow
+	inView  ui.Reader[bool]
 	probeX  float32
 	probing bool
 }
 
+// canvasSize 是画布的高度规则：ratio 为高与宽之比，0 表示固定为 tall；否则高度随宽度变化，限制在 low 与 tall 之间。
+type canvasSize struct{ ratio, low, tall float32 }
+
+func (z canvasSize) at(width float32) float32 {
+	if z.ratio <= 0 || width <= 0 {
+		return z.tall
+	}
+	return max(z.low, min(z.tall, width*z.ratio))
+}
+
 // View 渲染一张图；带时长的图在画布下方附带播放按钮与可拖动时间轴。
 func View(spec Spec) ui.Element {
-	if spec.Height <= 0 {
-		spec.Height = DefaultHeight
-	}
-	spec.Height = max(MinHeight, min(MaxHeight, spec.Height))
 	st := &stage{
-		spec: spec, pal: theme.Reader(), drag: -1,
+		spec: spec, pal: theme.Reader(), drag: -1, flow: NewFlow(spec.Arriving),
 		time: ui.NewSignal(max(0, spec.InitialTime)), playing: ui.NewSignal(false), hot: ui.NewSignal(-1),
 	}
 	st.load(ui.Untrack(spec.Program))
-	st.shape = ui.NewSignal(st.heightRatio())
+	st.size = ui.NewSignal(st.canvasSize())
 
 	box := ui.Column().Key(spec.Key).Style(s.Gap(theme.Space4), s.MinWidth(0))
 	switch {
@@ -141,8 +151,16 @@ func (st *stage) heightRatio() float32 {
 	return ratio + max(0, 2*canvasPad*(1-ratio)/narrowCanvas)
 }
 
-// minHeight 让名称多的图在窄窗里留出放字的地方。
-func (st *stage) minHeight() float32 {
+// canvasSize 返回当前画面的高度规则；名称多的图在窄窗里留出放字的地方。
+func (st *stage) canvasSize() canvasSize {
+	tall := st.spec.Height
+	if st.prog != nil && st.prog.Height > 0 {
+		tall = st.prog.Height
+	}
+	if tall <= 0 {
+		tall = DefaultHeight
+	}
+	z := canvasSize{ratio: st.heightRatio(), low: MinHeight, tall: max(MinHeight, min(MaxHeight, tall))}
 	named := 0
 	for _, sh := range st.scene.Shapes {
 		if sh.Label != "" {
@@ -150,9 +168,9 @@ func (st *stage) minHeight() float32 {
 		}
 	}
 	if named >= crowdedLabels {
-		return min(crowdedHeight, st.spec.Height)
+		z.low = min(crowdedHeight, z.tall)
 	}
-	return MinHeight
+	return z
 }
 
 // SampleFrames 在整个时间段内等距取样画面；静态图只取首帧。
@@ -179,9 +197,30 @@ func (st *stage) refresh() {
 	}
 }
 
-func (st *stage) mapper(left, top, width, height float32) Mapper {
-	area := st.area(ui.Rect{X: left, Y: top, W: width, H: height})
-	return NewMapper(st.x, st.y, area.X, area.Y, area.W, area.H, st.scene.Equal)
+// sight 返回画布里的坐标映射与坐标系内区。
+func (st *stage) sight(r ui.Rect) (Mapper, ui.Rect) {
+	area := st.area(r)
+	return NewMapper(st.x, st.y, area.X, area.Y, area.W, area.H, st.scene.Equal), area
+}
+
+// glide 与 sight 相同，但内容到达让范围改变时，从正在显示的视野平滑移过去；画布四边对应的坐标和两处边距一起移动。
+func (st *stage) glide(r ui.Rect) (Mapper, ui.Rect) {
+	m, area := st.sight(r)
+	low, high := m.Value(r.X, r.Y+r.H), m.Value(r.X+r.W, r.Y)
+	goal := [6]float64{low.X, high.X, low.Y, high.Y, float64(area.X - r.X), float64(r.Y + r.H - area.Y - area.H)}
+	at := goal
+	for i, v := range goal {
+		at[i] = st.flow.Steer("view", i, v, v)
+	}
+	if at == goal {
+		return m, area
+	}
+	padL, padB := float32(at[4]), float32(at[5])
+	area = ui.Rect{X: r.X + padL, Y: r.Y + canvasPad, W: max(1, r.W-padL-canvasPad), H: max(1, r.H-canvasPad-padB)}
+	perX, perY := (at[1]-at[0])/float64(r.W), (at[3]-at[2])/float64(r.H)
+	x := Range{Min: at[0] + perX*float64(padL), Max: at[1] - perX*float64(canvasPad), Set: true}
+	y := Range{Min: at[2] + perY*float64(padB), Max: at[3] - perY*float64(canvasPad), Set: true}
+	return NewMapper(x, y, area.X, area.Y, area.W, area.H, false), area
 }
 
 // area 返回坐标系内区；坐标轴贴着左边或底边时额外让出刻度文字的位置，避免文字压住曲线。
@@ -205,12 +244,7 @@ func (st *stage) mountCanvas() {
 	if st.spec.Label != nil {
 		st.el.Label(st.spec.Label)
 	}
-	st.el.Style(s.Dynamic(func() s.Attr {
-		if ratio := st.shape.Get(); ratio > 0 {
-			return s.Of(s.AspectRatio(1/ratio), s.MinHeight(st.minHeight()), s.MaxHeight(st.spec.Height))
-		}
-		return s.Height(st.spec.Height)
-	}))
+	st.sizeCanvas()
 	theme.RepaintOn(st.el, st.pal)
 	first := true
 	ui.Watch(st.spec.Program, func(next, _ *Program) {
@@ -219,7 +253,7 @@ func (st *stage) mountCanvas() {
 			return
 		}
 		st.load(next)
-		st.shape.Set(st.heightRatio())
+		st.size.Set(st.canvasSize())
 	})
 	firstTime := true
 	ui.Watch(st.time.Get, func(float64, float64) {
@@ -233,26 +267,45 @@ func (st *stage) mountCanvas() {
 		st.refresh()
 	})
 	st.el.Draw(func(painter *ui.Painter, rect ui.Rect) {
-		m := st.mapper(rect.X, rect.Y, rect.W, rect.H)
-		c := &canvas{
-			p: painter, pal: st.pal.Peek(), m: m, clip: rect,
-			area:      st.area(rect),
-			time:      st.time.Peek(),
-			playing:   st.playing.Peek(),
-			reduced:   painter.ReduceMotion() || st.pal.Peek().Reduced,
-			activeIdx: st.hot.Peek(),
-		}
-		c.drawScene(st.scene)
-		if st.probing && st.drag < 0 {
-			c.drawProbe(st.scene, rect.X+st.probeX)
-		}
+		st.flow.Paint(painter, func() {
+			m, area := st.glide(rect)
+			c := &canvas{
+				p: painter, pal: st.pal.Peek(), m: m, clip: rect, area: area, flow: st.flow,
+				time:      st.time.Peek(),
+				playing:   st.playing.Peek(),
+				reduced:   painter.ReduceMotion() || st.pal.Peek().Reduced,
+				activeIdx: st.hot.Peek(),
+			}
+			c.drawScene(st.scene)
+			if st.probing && st.drag < 0 {
+				c.drawProbe(st.scene, rect.X+st.probeX)
+			}
+		})
 	})
 	st.bindPointer()
 }
 
+// sizeCanvas 设定画布高度；正在生成的图高度改变时平滑过渡，不让下方内容跳动。
+func (st *stage) sizeCanvas() {
+	if st.flow == nil {
+		st.el.Style(s.Dynamic(func() s.Attr {
+			if z := st.size.Get(); z.ratio > 0 {
+				return s.Of(s.AspectRatio(1/z.ratio), s.MinHeight(z.low), s.MaxHeight(z.tall))
+			}
+			return s.Height(st.size.Get().tall)
+		}))
+		return
+	}
+	box := st.el.Size()
+	tall := theme.AnimateToOrJump(func() float32 { return st.size.Get().at(box.Get().Width) },
+		ui.Animation{Duration: flowMove, Ease: ui.EaseOut}, func() bool { return !st.spec.Arriving() })
+	st.el.Style(s.Height(tall.Get))
+}
+
 func (st *stage) localMapper() (Mapper, bool) {
 	b := st.el.Bounds()
-	return st.mapper(0, 0, b.W, b.H), b.W > 0 && b.H > 0
+	m, _ := st.sight(ui.Rect{W: b.W, H: b.H})
+	return m, b.W > 0 && b.H > 0
 }
 
 func (st *stage) hitHandle(x, y float32) int {
@@ -439,11 +492,16 @@ func (st *stage) togglePlay() {
 		st.time.Set(0)
 	}
 	st.playing.Set(true)
+	st.run()
+}
+
+// run 推进播放；画布滚出可见区域时停下，回来后从停下的时刻继续。
+func (st *stage) run() {
 	st.playGen++
 	gen := st.playGen
 	clock := st.time.Peek()
 	ui.OnFrame(func(f ui.Frame) bool {
-		if gen != st.playGen || !st.playing.Peek() || st.prog == nil {
+		if gen != st.playGen || !st.playing.Peek() || st.prog == nil || !st.inView.Peek() {
 			return false
 		}
 		// 播放中拖动时间轴即交还给用户，停在用户选定的时刻。
@@ -472,6 +530,12 @@ func (st *stage) stop() {
 }
 
 func (st *stage) mountTimeline(dur float64) {
+	st.inView = st.el.InView(ui.InViewOptions{})
+	ui.Watch(st.inView.Get, func(shown, was bool) {
+		if shown && !was && st.playing.Peek() {
+			st.run()
+		}
+	})
 	atEnd := func() bool { return st.time.Get() >= dur-1e-6 }
 	icon := ui.NewMemo(func() int {
 		switch {

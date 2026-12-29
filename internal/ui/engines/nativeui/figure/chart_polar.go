@@ -40,10 +40,14 @@ func (d *chartDraw) drawRadar() {
 		_, hi := d.valueExtent(false)
 		top = scales.NewLinear(0, hi).Nice(radarRings).Hi
 	}
-	dir := func(i int) (float32, float32) {
-		sin, cos := math.Sincos(2*math.Pi*float64(i)/float64(n) - math.Pi/2)
-		return float32(cos), float32(sin)
+	top, radius = d.flow.Steer("columns", 1, top, top), d.steer("radius", radius)
+	dirs := make([][2]float32, n)
+	for i := range dirs {
+		turn := d.flow.Steer("spoke", i, float64(i)/float64(n), 1) // 新的一条轴从末尾转进来
+		sin, cos := math.Sincos(2*math.Pi*turn - math.Pi/2)
+		dirs[i] = [2]float32{float32(cos), float32(sin)}
 	}
+	dir := func(i int) (float32, float32) { return dirs[i][0], dirs[i][1] }
 	ring := func(at func(i int) float32) *ui.Path {
 		px := make([][2]float32, 0, n+1)
 		for i := range n + 1 {
@@ -63,7 +67,7 @@ func (d *chartDraw) drawRadar() {
 	}
 	for i := range n {
 		dx, dy := dir(i)
-		d.p.Line(cx, cy, cx+dx*radius, cy+dy*radius, 1, d.pal.LineSoft)
+		d.p.StrokePolyline([][2]float32{{cx, cy}, {cx + dx*radius, cy + dy*radius}}, 1, d.pal.LineSoft)
 		d.radarName(names[i], i, cx+dx*(radius+10), cy+dy*(radius+10), dx, dy, single)
 		reach := radius * 0.62
 		d.spots = append(d.spots, ui.Rect{X: cx + dx*reach - radarSpot, Y: cy + dy*reach - radarSpot, W: 2 * radarSpot, H: 2 * radarSpot})
@@ -72,7 +76,7 @@ func (d *chartDraw) drawRadar() {
 		col := d.color(si)
 		at := func(i int) float32 {
 			v, _ := d.value(si, i)
-			return radius * d.prog * float32(max(0, min(1, v/top)))
+			return radius * min(d.prog, d.flow.Grown("item", i, 0)) * float32(max(0, min(1, v/top)))
 		}
 		path := ring(at)
 		d.p.FillPath(path, col.Alpha(theme.Lerp(0.14, 0.2, d.pal.DarkMix)))
@@ -126,7 +130,9 @@ func (d *chartDraw) drawScatter() {
 	}
 	xScale, yScale := looseScale(xs), looseScale(ys)
 	xTicks, yTicks := xScale.Ticks(6), AxisTicks(yScale, d.c.Unit, d.format)
-	padL := d.gutter(yTicks)
+	padL := d.steer("left", d.gutter(yTicks))
+	xScale, xTicks = d.glide("across", xScale, xTicks)
+	yScale, yTicks = d.glide("columns", yScale, yTicks)
 	head := float32(0)
 	if d.c.YName != "" {
 		lay := d.tick(d.c.YName)
@@ -158,7 +164,7 @@ func (d *chartDraw) drawScatter() {
 		x, y := scales.X(plot, xScale.At(dot.X)), scales.Y(plot, yScale.At(dot.Y))
 		d.spots = append(d.spots, ui.Rect{X: x - scatterReach, Y: y - scatterReach, W: 2 * scatterReach, H: 2 * scatterReach})
 		if i != d.active {
-			r := scatterDot * d.prog
+			r := scatterDot * min(d.prog, d.flow.Grown("item", i, 0))
 			d.p.Fill(ui.Rect{X: x - r, Y: y - r, W: 2 * r, H: 2 * r}, d.color(dot.Group).Alpha(0.72), r)
 		}
 	}

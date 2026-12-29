@@ -173,8 +173,8 @@ func (r *renderCtx) renderDeck(n *ResolvedNode) {
 	}), n)
 }
 
-// diagramFromNode 汇总 <Diagram> 下的 <Node> 与 <Edge>，并收集内容问题。
-func diagramFromNode(props map[string]any, children []*ResolvedNode) (figure.Diagram, []Diagnostic) {
+// diagramFromNode 汇总 <Diagram> 下的 <Node> 与 <Edge>，并收集内容问题；unfinished 表示标签还没写完，此时只定得下时序图的排法。
+func diagramFromNode(props map[string]any, children []*ResolvedNode, unfinished bool) (figure.Diagram, []Diagnostic) {
 	var blocks []figure.Block
 	var links []figure.RawLink
 	for _, kid := range children {
@@ -202,7 +202,11 @@ func diagramFromNode(props map[string]any, children []*ResolvedNode) (figure.Dia
 	d, problems := figure.NewDiagram(blocks, links)
 	d.Steps = propBool(props, "steps")
 	d.Down = strings.HasPrefix(strings.ToLower(propString(props, "direction")), "d") || strings.EqualFold(propString(props, "direction"), "tb")
-	return d.Settle(strings.HasPrefix(strings.ToLower(propString(props, "kind", "type")), "seq")), codedDiagnostics(problems)
+	sequence := strings.HasPrefix(strings.ToLower(propString(props, "kind", "type")), "seq")
+	if unfinished {
+		return d.Unfold(sequence), codedDiagnostics(problems)
+	}
+	return d.Settle(sequence), codedDiagnostics(problems)
 }
 
 // codedDiagnostics 把「诊断码: 说明」拆成诊断记录。
@@ -226,15 +230,19 @@ func (r *renderCtx) renderDiagram(n *ResolvedNode) {
 	recordNodeBuild("diagram", n.Path)
 	readNode, readChildren, name := r.nodeReader(n), r.childrenReader(n), learningName(n, "diagram")
 	labels := r.labels.Diagram.WithDefaults()
+	unfinished := func() bool { return !readNode().Complete }
+	diagram := func() figure.Diagram {
+		d, _ := diagramFromNode(readNode().Props, readChildren(), unfinished())
+		return d
+	}
 	r.applyEnter(figure.DiagramView(figure.DiagramSpec{
-		Key: r.nodeKey(n, "diagram"),
-		Diagram: func() figure.Diagram {
-			d, _ := diagramFromNode(readNode().Props, readChildren())
-			return d
-		},
+		Key:         r.nodeKey(n, "diagram"),
+		Diagram:     diagram,
 		Label:       func() string { return propString(readNode().Props, "label", "title") },
 		Labels:      labels,
 		Interactive: r.isInteractive,
+		Arriving:    r.arriving,
+		Unfinished:  unfinished,
 		Spot:        r.spotReader(name),
 		SetSpot: func(spot string) {
 			r.state.SetSpot(name, spot)
@@ -340,7 +348,7 @@ func learningDiagnostics(n *ResolvedNode) []Diagnostic {
 	case CompDeck:
 		_, diags = deckFromNode(n.Props, n.Children)
 	case CompDiagram:
-		_, diags = diagramFromNode(n.Props, n.Children)
+		_, diags = diagramFromNode(n.Props, n.Children, false)
 	case CompWeather:
 		_, diags = weatherFromNode(n.Props, n.Children)
 	}
@@ -370,7 +378,7 @@ func copyLearningText(n *ResolvedNode) []string {
 			lines = append(lines, "- "+join(" ", "**"+c.Front+"**", c.Sub)+"："+join("。", strings.TrimRight(c.Meaning(), "。"), join(" ", c.Example, c.Translation)))
 		}
 	case CompDiagram:
-		d, _ := diagramFromNode(n.Props, n.Children)
+		d, _ := diagramFromNode(n.Props, n.Children, false)
 		if label := propString(n.Props, "label", "title"); label != "" {
 			head = "*" + label + "*"
 		}

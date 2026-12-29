@@ -238,6 +238,7 @@ type RenderOptions struct {
 	Interactive   func() bool // 本地交互权限读取器（nil 默认 false）
 	CanSend       func() bool // 发送类按钮权限读取器（nil 时等于 Interactive）
 	ReducedMotion bool
+	Settled       bool // 挂载时内容早已写完（翻看历史）：直接显示成品，不播放出场
 	Labels        Labels
 	OnStateChange func(raw json.RawMessage)
 	OnSend        func(displayText, modelText string) bool
@@ -247,14 +248,6 @@ type RenderOptions struct {
 	RenderRich func(key, markdown string)
 	// RenderFormula 渲染一条块级公式；nil 时显示公式原文。
 	RenderFormula func(tex string)
-}
-
-// canSendReader 返回带 send 按钮的权限读取器，未配置时回退到 Interactive。
-func (o RenderOptions) canSendReader() func() bool {
-	if o.CanSend != nil {
-		return o.CanSend
-	}
-	return o.Interactive
 }
 
 // --- 类型转换与通用值辅助 ---

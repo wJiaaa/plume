@@ -39,6 +39,7 @@ type chartDraw struct {
 	hover  bool
 	format func(float64, string) string
 	spots  []ui.Rect
+	flow   *Flow
 }
 
 func (d *chartDraw) draw() {
@@ -100,7 +101,33 @@ func (d *chartDraw) scale(line bool) (scales.Linear, []scales.Tick) {
 		unit = d.c.LineUnit
 	}
 	lin := scales.NewLinear(d.valueExtent(line)).Nice(tickCount)
-	return lin, AxisTicks(lin, unit, d.format)
+	ticks := AxisTicks(lin, unit, d.format)
+	name := "columns"
+	if line {
+		name = "line"
+	}
+	return d.glide(name, lin, ticks)
+}
+
+// glide 让数轴范围随新到的数据平滑伸缩，刻度线跟着移动；移出绘图区的刻度不画。
+func (d *chartDraw) glide(name string, lin scales.Linear, ticks []scales.Tick) (scales.Linear, []scales.Tick) {
+	lo, hi := d.flow.Steer(name, 0, lin.Lo, lin.Lo), d.flow.Steer(name, 1, lin.Hi, lin.Hi)
+	if lo == lin.Lo && hi == lin.Hi {
+		return lin, ticks
+	}
+	lin.Lo, lin.Hi = lo, hi
+	shown := ticks[:0]
+	for _, t := range ticks {
+		if t.At = lin.At(t.Value); t.At > -0.01 && t.At < 1.01 {
+			shown = append(shown, t)
+		}
+	}
+	return lin, shown
+}
+
+// steer 返回名为 name 的长度此刻的取值。
+func (d *chartDraw) steer(name string, to float32) float32 {
+	return float32(d.flow.Steer(name, 0, float64(to), float64(to)))
 }
 
 // AxisTicks 生成纵轴刻度：百分号与度数每条都写，其余单位只写在最上面一条，避免一列重复的字。
@@ -177,9 +204,10 @@ func (d *chartDraw) drawColumns() {
 		right, lineTicks = d.scale(true)
 		padR = d.gutter(lineTicks)
 	}
+	padL, padR = d.steer("left", padL), d.steer("right", padR)
 	plot := ui.Rect{X: d.rect.X + padL, Y: d.rect.Y + chartTop, W: max(1, d.rect.W-padL-padR), H: max(1, d.rect.H-chartTop-chartBottom)}
-	slot := plot.W / float32(n)
-	values := d.showValues(slot)
+	slot := plot.W / d.steer("count", float32(n)) // 新的一项从右边移进来，原有的逐渐让位
+	values := d.showValues(plot.W / float32(n))
 	if values {
 		plot.Y, plot.H = plot.Y+chartValueTop-chartTop, plot.H-chartValueTop+chartTop
 		if left.Lo < 0 {
@@ -207,12 +235,19 @@ func (d *chartDraw) drawColumns() {
 		r := d.spots[d.active]
 		d.p.Fill(ui.Rect{X: r.X + 2, Y: plot.Y - 4, W: r.W - 4, H: plot.H + 4}, d.colors[0].Alpha(theme.Lerp(0.07, 0.13, d.pal.DarkMix)), 6)
 	}
-	d.categoryNames(plot, slot)
-	for i := range n {
-		d.columnGroup(plot, left, i, slot, values)
+	draw := func() {
+		d.categoryNames(plot, slot)
+		for i := range n {
+			d.columnGroup(plot, left, i, slot, values)
+		}
+		if hasLine {
+			d.overlayLines(plot, right, slot)
+		}
 	}
-	if hasLine {
-		d.overlayLines(plot, right, slot)
+	if d.flow == nil {
+		draw()
+	} else {
+		d.p.Clip(d.rect, 0, draw)
 	}
 	if d.hover && !values {
 		d.bucketTip(d.active)
@@ -248,18 +283,18 @@ func (d *chartDraw) categoryNames(plot ui.Rect, slot float32) {
 		}
 		x := plot.X + slot*(float32(i)+0.5) - lay.Width/2
 		x = max(d.rect.X, min(d.rect.X+d.rect.W-lay.Width, x))
-		d.p.Text(lay, x, d.rect.Y+d.rect.H-chartBottom+7, d.pal.InkMuted)
+		d.p.Text(lay, x, d.rect.Y+d.rect.H-chartBottom+7, d.pal.InkMuted.Alpha(d.flow.Grown("item", i, 0)))
 	}
 }
 
 // grow 返回第 i 项的入场进度，从左到右略有先后。
 func (d *chartDraw) grow(i int) float32 {
-	n := len(d.c.Labels)
+	n, own := len(d.c.Labels), d.flow.Grown("item", i, 0)
 	if d.prog >= 1 || n < 2 {
-		return d.prog
+		return min(d.prog, own)
 	}
 	delay := float32(i) / float32(n-1) * 0.32
-	return max(0, min(1, (d.prog-delay)/(1-delay)))
+	return max(0, min(own, (d.prog-delay)/(1-delay)))
 }
 
 // barColor 返回第 i 项的柱色；需要突出的项用暖色。
@@ -378,7 +413,7 @@ func (d *chartDraw) overlayLines(plot ui.Rect, y scales.Linear, slot float32) {
 			flush()
 			for i := range d.c.Labels {
 				if v, ok := d.value(si, i); ok {
-					d.knob(plot.X+slot*(float32(i)+0.5), scales.Y(plot, y.At(v)), 3.5, col)
+					d.knob(plot.X+slot*(float32(i)+0.5), scales.Y(plot, y.At(v)), 3.5*d.flow.Grown("item", i, 0), col)
 				}
 			}
 		})
@@ -398,8 +433,9 @@ func (d *chartDraw) drawFlat() {
 		names = max(names, d.text(l, theme.FontCaption, theme.WeightRegular, 0).Width)
 		numbers = max(numbers, d.flatNumber(i).Width)
 	}
-	names = min(names, d.rect.W*flatNameShare)
+	names, numbers = d.steer("left", min(names, d.rect.W*flatNameShare)), d.steer("right", numbers)
 	lo, hi := d.valueExtent(false)
+	lo, hi = d.flow.Steer("columns", 0, lo, lo), d.flow.Steer("columns", 1, hi, hi)
 	plot := ui.Rect{X: d.rect.X + names + 12, Y: d.rect.Y + 2, W: max(1, d.rect.W-names-12-numbers-10)}
 	at := func(v float64) float32 { return plot.X + plot.W*float32((v-lo)/(hi-lo)) }
 	bars, row := d.bars(), d.c.rowHeight()
@@ -410,7 +446,8 @@ func (d *chartDraw) drawFlat() {
 			d.p.Fill(ui.Rect{X: d.rect.X - 6, Y: top + 1, W: d.rect.W + 12, H: row - 2}, d.colors[0].Alpha(theme.Lerp(0.07, 0.13, d.pal.DarkMix)), 6)
 		}
 		name := d.text(label, theme.FontCaption, theme.WeightRegular, names+1)
-		d.p.Text(name, plot.X-12-name.Width, top+(row-name.Height)/2, d.pal.InkMuted)
+		show := d.flow.Grown("item", i, 0)
+		d.p.Text(name, plot.X-12-name.Width, top+(row-name.Height)/2, d.pal.InkMuted.Alpha(show))
 		thick := flatBarHeight
 		if len(bars) > 1 && !d.c.Stacked {
 			thick = flatThinHeight
@@ -435,12 +472,12 @@ func (d *chartDraw) drawFlat() {
 			end = max(end, x1)
 			if len(bars) > 1 && !d.c.Stacked {
 				lay := d.tick(d.format(v, d.c.Unit))
-				d.p.Text(lay, max(x0, x1)+6, by+(thick-lay.Height)/2, d.pal.InkMuted)
+				d.p.Text(lay, max(x0, x1)+6, by+(thick-lay.Height)/2, d.pal.InkMuted.Alpha(show))
 			}
 		}
 		if len(bars) == 1 || d.c.Stacked {
 			lay := d.flatNumber(i)
-			d.p.Text(lay, end+8, top+(row-lay.Height)/2, d.pal.Ink)
+			d.p.Text(lay, end+8, top+(row-lay.Height)/2, d.pal.Ink.Alpha(show))
 		}
 	}
 	if d.hover && len(bars) > 1 && d.c.Stacked {
@@ -529,5 +566,37 @@ func (d *chartDraw) tip(title string, rows []tipRow, left, right, y float32) {
 		d.p.Fill(ui.Rect{X: box.X + tipPad, Y: top + names[i].Height/2 - 4, W: 8, H: 8}, r.color, 4)
 		d.p.Text(names[i], box.X+tipPad+14, top, d.pal.InkMuted)
 		d.p.Text(vals[i], box.X+box.W-tipPad-vals[i].Width, top, d.pal.Ink)
+	}
+}
+
+// Missing 报告该点是否缺失。
+func Missing(v float32) bool { return math.IsNaN(float64(v)) }
+
+// PaintSeries 画一组折线或面积；缺失的点把线断开，孤立的单点画成圆点。
+func PaintSeries(painter *ui.Painter, rect ui.Rect, xs, ys []float32, col s.Color, area bool, zero, darkMix float32) {
+	for from := 0; from < len(ys); {
+		if Missing(ys[from]) {
+			from++
+			continue
+		}
+		to := from
+		for to < len(ys) && !Missing(ys[to]) {
+			to++
+		}
+		px, py := xs[from:to], ys[from:to]
+		from = to
+		if len(px) == 1 {
+			x, y := scales.X(rect, px[0]), scales.Y(rect, py[0])
+			painter.Fill(ui.Rect{X: x - 3, Y: y - 3, W: 6, H: 6}, col, 3)
+			continue
+		}
+		if area {
+			grad := ui.LinearGradient{From: col.Alpha(theme.Lerp(0.20, 0.28, darkMix)), To: col.Alpha(0.02), Angle: 180}
+			base := slices.Repeat([]float32{max(0, min(1, zero))}, len(px))
+			painter.FillPathGradient(scales.Area(rect, px, base, py, scales.CurveMonotone), grad)
+		}
+		line := scales.Line(rect, px, py, scales.CurveMonotone)
+		line.Cap(ui.RoundCap).Join(ui.RoundJoin)
+		painter.StrokePath(line, 2.2, col)
 	}
 }

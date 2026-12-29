@@ -49,6 +49,29 @@ type transcriptRowCtx struct {
 	chips             *transcriptChipRegistry
 }
 
+// clearOfReply 让 key 这一行避开正在输出的回复：回复的行高还没追上正文时，排在它后面的内容一起下移同样的距离。
+// sameRow 为真表示内容就在回复所在的行内、位于正文之下。
+func (rc *transcriptRowCtx) clearOfReply(key string, sameRow bool) s.Attr {
+	return ui.LivePose(func() s.Transform {
+		msgID, px := rc.vp.ReplySpill.Watch()
+		if px < 0.5 {
+			return s.Transform{}
+		}
+		passed := false
+		for _, it := range ui.Untrack(rc.readSnap).items {
+			isReply := it.Kind == state.ItemReply && it.Msg != nil && it.Msg.Id == msgID
+			if it.Key == key {
+				if passed || sameRow && isReply {
+					return s.Transform{Y: px}
+				}
+				break
+			}
+			passed = passed || isReply
+		}
+		return s.Transform{}
+	})
+}
+
 // CardsHost 复用 cards.Host 契约（经 transcript 转发，满足 shell 导入白名单）。
 type CardsHost = cards.Host
 

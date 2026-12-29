@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 )
 
 // SessionTranscriptItemsCached 返回按签名缓存的对话流虚拟化条目列表。
@@ -608,4 +609,33 @@ func (a *view) copyDataForTranscriptSelection(
 		}
 	}
 	return display.CopyDataForSelection(parts, chips.text)
+}
+
+// holdsTranscriptRow 报告一行滚出视口后是否保留：正文与提问重建最费时；带图片或视频的回复照旧卸载，及时释放画面与播放器。
+func holdsTranscriptRow(it state.TranscriptItem) bool {
+	switch it.Kind {
+	case state.ItemReply:
+		return it.Msg != nil && len(it.Msg.ToolImages) == 0 && !strings.Contains(it.Msg.Text, "![")
+	case state.ItemUser:
+		return it.Msg != nil && len(it.Msg.Images) == 0
+	case state.ItemAnchoredTurn:
+		return true // 正在输出的回合：上翻时继续留着，回来不必从头搭
+	}
+	return false
+}
+
+// newTranscriptWarmer 让会话列表趁没有滚动、拖动和输出时提前搭好附近的行，附近搭完再载入更早的历史。
+func newTranscriptWarmer(
+	vp *state.TranscriptViewport, listEl *ui.ListElement[state.TranscriptItem, string], items func() []state.TranscriptItem,
+	scrollSt *ui.ScrollState, dragging *ui.Signal[bool], snap *ui.Memo[transcriptSnap], pager *transcriptAutoPager,
+) *layout.RowWarmer[state.TranscriptItem, string] {
+	return layout.NewRowWarmer(layout.RowWarmerSpec[state.TranscriptItem, string]{
+		List: listEl, Items: items, Key: func(it state.TranscriptItem) string { return it.Key }, Hold: holdsTranscriptRow,
+		Idle: func() bool {
+			// 刚发出的回合还钉在原位时先不搭，滚动位置保持不变；用户往上翻后再开始。
+			pinned := vp.TurnAnchor.MsgID > 0 && !vp.TurnAnchor.Frozen
+			return !scrollSt.Scrolling() && !dragging.Get() && !snap.Get().tail.Running && !pinned
+		},
+		More: func() bool { return pager.loadAhead(ui.Untrack(snap.Get)) },
+	})
 }

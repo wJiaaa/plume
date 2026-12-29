@@ -97,11 +97,16 @@ func (c *canvas) layoutLabel(text string, size float32, weight s.Weight) labelLa
 	return out
 }
 
-// paintLabel 绘制一段标注；backed 为真时先垫一层底色，避免压在线条上看不清。
+// paintLabel 绘制一段标注；backed 为真时先垫一层底色，避免压在线条上看不清。图形画到一半时名称才开始淡入。
 func (c *canvas) paintLabel(lay labelLayout, x, y float32, col s.Color, backed bool) {
+	show := max(0, 1-2*c.rest)
+	if show <= 0 {
+		return
+	}
+	col = col.Alpha(show)
 	if backed {
 		r := ui.Rect{X: x - labelInset, Y: y, W: lay.w + 2*labelInset, H: lay.h}
-		c.p.Fill(r, c.pal.Shell.Alpha(0.82), 3)
+		c.p.Fill(r, c.pal.Shell.Alpha(0.82*show), 3)
 	}
 	for _, run := range lay.runs {
 		c.p.Text(run.lay, x+run.x, y+run.y, col)
@@ -196,8 +201,16 @@ func (c *canvas) placeLabel(l queuedLabel, ticks []ui.Rect) {
 	if l.tick && slices.ContainsFunc(c.taken, func(t ui.Rect) bool { return overlapArea(best, t) > 4 }) {
 		return
 	}
-	c.paintLabel(l.lay, best.X, best.Y, l.col, true)
 	c.taken = append(c.taken, best)
+	if l.owner > 0 {
+		// 后来的图形会让先放好的名称换位置，生成过程中要滑过去而不是跳过去。
+		dx, dy := float64(best.X-c.clip.X), float64(best.Y-c.clip.Y)
+		best.X = c.clip.X + float32(c.flow.Steer("label-x", l.owner, dx, dx))
+		best.Y = c.clip.Y + float32(c.flow.Steer("label-y", l.owner, dy, dy))
+	}
+	c.rest = l.rest
+	c.paintLabel(l.lay, best.X, best.Y, l.col, true)
+	c.rest = 0
 }
 
 func (c *canvas) clampLabel(r ui.Rect) ui.Rect {
@@ -213,4 +226,86 @@ func overlapArea(a, b ui.Rect) float32 {
 		return 0
 	}
 	return w * h
+}
+
+// freeSpots 给单独写的文字备选位置：先用原位；压住点、线或别的文字时，依次试上下左右和更远一档。
+func freeSpots(x, y float32, lay labelLayout) [][2]float32 {
+	left, top := x-lay.w/2, y-lay.h/2
+	dx, dy := lay.w/2+10, lay.h/2+10
+	return [][2]float32{
+		{left, top}, {left, top - dy}, {left + dx, top - dy}, {left - dx, top - dy}, {left, top + dy},
+		{left + dx, top}, {left - dx, top}, {left + dx, top + dy}, {left - dx, top + dy}, {left, top - 2*dy}, {left, top + 2*dy},
+	}
+}
+
+// labelCurve 把名称放在曲线平缓处的外侧（峰顶上方、谷底下方），陡峭处容易和曲线、坐标轴挤在一起。
+func (c *canvas) labelCurve(sh Shape, dom Range, _ s.Color) {
+	type spot struct {
+		x, y, steep float32
+		below       bool
+	}
+	lay := c.layoutLabel(sh.Label, labelSize, s.Medium)
+	step := dom.span() / 80
+	var found []spot
+	for i := 75; i >= 5; i -= 5 {
+		x := dom.Min + step*float64(i)
+		prev, at, next := Vec{x - step, sh.Fn(x - step)}, Vec{x, sh.Fn(x)}, Vec{x + step, sh.Fn(x + step)}
+		if !prev.finite() || !at.finite() || !next.finite() || at.Y > c.m.y.Max || at.Y < c.m.y.Min {
+			continue
+		}
+		px, py := c.m.At(at)
+		found = append(found, spot{x: px, y: py, below: prev.Y+next.Y > 2*at.Y,
+			steep: absf(c.m.lenY(next.Y-prev.Y)) / max(1, c.m.lenX(2*step))})
+	}
+	slices.SortStableFunc(found, func(a, b spot) int {
+		return cmp.Compare(math.Round(float64(a.steep*4)), math.Round(float64(b.steep*4)))
+	})
+	var spots [][2]float32
+	for _, f := range found {
+		over, under := [2]float32{f.x - lay.w/2, f.y - lay.h - 8}, [2]float32{f.x - lay.w/2, f.y + 8}
+		if f.below {
+			over, under = under, over
+		}
+		spots = append(spots, over, under)
+	}
+	if len(spots) > 0 {
+		c.queueLabel(lay, c.ink(sh.Color, 4.5), spots)
+	}
+}
+
+// labelSegment 把名称放在线段或箭头中点的法线两侧，避开线条本身。
+func (c *canvas) labelSegment(sh Shape) {
+	a, b := sh.Points[0], sh.Points[len(sh.Points)-1]
+	if !a.finite() || !b.finite() {
+		return
+	}
+	x0, y0 := c.m.At(a)
+	x1, y1 := c.m.At(b)
+	lay := c.layoutLabel(sh.Label, labelSize, s.Medium)
+	dx, dy := x1-x0, y1-y0
+	length := float32(math.Hypot(float64(dx), float64(dy)))
+	if length < 0.5 {
+		return
+	}
+	// 横向线条优先标在上方，接近竖直的线条优先标在右侧。
+	nx, ny := -dy/length, dx/length
+	if (absf(ny) >= 0.3 && ny > 0) || (absf(ny) < 0.3 && nx < 0) {
+		nx, ny = -nx, -ny
+	}
+	reach := func(side float32) float32 {
+		return 7 + (absf(nx*side)*lay.w+absf(ny*side)*lay.h)/2
+	}
+	up, down := reach(1), reach(-1)
+	tipX, tipY := x1+dx/length*(8+lay.w/2), y1+dy/length*(8+lay.h/2)
+	var spots [][2]float32
+	for i, along := range []float32{0.5, 0.72, 0.28} { // 中点两侧都压住别的文字时，沿线往两头挪
+		mx, my := x0+dx*along, y0+dy*along
+		spots = append(spots,
+			[2]float32{mx + nx*up - lay.w/2, my + ny*up - lay.h/2},
+			[2]float32{mx - nx*down - lay.w/2, my - ny*down - lay.h/2})
+		if i == 0 {
+			spots = append(spots, [2]float32{tipX - lay.w/2, tipY - lay.h/2})
+		}
+	}
+	c.queueLabel(lay, c.ink(sh.Color, 4.5), spots)
 }

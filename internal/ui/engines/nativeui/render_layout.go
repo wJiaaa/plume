@@ -117,7 +117,7 @@ func (r *renderCtx) applyEnter(el ui.Element, n *ResolvedNode) {
 	if r.opts.Key != "" {
 		seenKey = r.opts.Key + "\x00" + n.Path
 	}
-	attachNodeEnterMotion(el, seenKey, r.transient(), r.reader(), r.opts.ReducedMotion)
+	attachNodeEnterMotion(el, seenKey, r.transient(), r.reader(), r.opts.ReducedMotion || r.live.still)
 }
 
 func (r *renderCtx) reader() ui.Reader[theme.Palette] {

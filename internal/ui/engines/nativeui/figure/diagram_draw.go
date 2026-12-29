@@ -37,22 +37,32 @@ func (b Block) shape() blockShape {
 }
 
 func (c *chart) draw(p *ui.Painter, r ui.Rect) {
+	*c.shown = r.H
 	f := c.fit.Peek()
 	if len(f.boxes) != len(c.d.Blocks) {
 		return
 	}
 	m := ui.Scaling(f.scale, f.scale).Then(ui.Translation(r.X+f.left, r.Y))
-	p.Transform(m, func() {
-		pal := c.pal.Peek()
-		for _, b := range f.bands {
-			p.Fill(b.rect, pal.Ink.Alpha(theme.Lerp(0.028, 0.045, pal.DarkMix)), theme.CornerRadius+2)
-			lay := c.shape(b.label, s.Of(s.FontSize(theme.FontCaption)), 0)
-			p.Text(lay, b.rect.X+bandPad, b.rect.Y+(bandHead-lay.Height)/2+2, pal.InkMuted)
-		}
-		c.drawLinks(p, pal, f)
-		for i := range c.d.Blocks {
-			c.drawBlock(p, pal, f, i)
-		}
+	c.flow.Paint(p, func() {
+		p.Transform(m, func() {
+			pal := c.pal.Peek()
+			for i, b := range f.bands {
+				show := c.flow.Grown("\x00band", i, 0)
+				p.Fill(b.rect, pal.Ink.Alpha(theme.Lerp(0.028, 0.045, pal.DarkMix)*show), theme.CornerRadius+2)
+				lay := c.shape(b.label, s.Of(s.FontSize(theme.FontCaption)), 0)
+				p.Text(lay, b.rect.X+bandPad, b.rect.Y+(bandHead-lay.Height)/2+2, pal.InkMuted.Alpha(show))
+			}
+			show := make([]float32, len(c.d.Blocks))
+			for i, b := range c.d.Blocks {
+				show[i] = c.flow.Grown(b.ID, 0, 0)
+			}
+			c.drawLinks(p, pal, f)
+			for i, box := range c.glide(c.d.Blocks, f) {
+				paintBlock(p, pal, c.d.Blocks[i], f.texts[i], box, blockLook{
+					lit: c.lit[i].Peek(), hot: c.hot[i].Peek(), show: show[i], hover: c.hover == i,
+				})
+			}
+		})
 	})
 }
 
@@ -100,6 +110,11 @@ func (c *chart) drawLinks(p *ui.Painter, pal theme.Palette, f *fitted) {
 		}
 		return 0
 	})
+	// 模块先就位，连线再依次画出来。
+	grown := make([]float32, len(c.d.Links))
+	for i := range grown {
+		grown[i] = c.flow.Grown("\x00link", i, flowMove)
+	}
 	pen := &canvas{p: p, pal: pal}
 	for _, i := range order {
 		hot, lit, newest := c.linkState(i)
@@ -111,20 +126,21 @@ func (c *chart) drawLinks(p *ui.Painter, pal theme.Palette, f *fitted) {
 			f.strokeLink(pen, f.routes[i], width, col, c.walk.Peek(), c.d.Links[i].Dash)
 			continue
 		}
-		f.strokeLink(pen, f.routes[i], width, col, 1, c.d.Links[i].Dash)
+		f.strokeLink(pen, f.routes[i], width, col, grown[i], c.d.Links[i].Dash)
 	}
 	if f.labels == nil {
 		f.labels = f.placeLabels(c.labelSizes(), f.left)
 	}
 	for i, l := range c.d.Links {
-		if l.Label == "" || f.labels[i].W <= 0 {
+		show := 2*grown[i] - 1 // 线画过一半，名称才淡入
+		if l.Label == "" || f.labels[i].W <= 0 || show <= 0 {
 			continue
 		}
 		hot, lit, _ := c.linkState(i)
 		lay := c.linkText(l.Label)
 		spot := f.labels[i]
-		p.Fill(spot, pal.Shell, 4)
-		p.Text(lay, spot.X+4, spot.Y, pal.Shell.Mix(pal.InkMuted.Mix(ReadableOn(pal.Accent, pal.Shell, 4.5), hot), max(lit, 0.45)))
+		p.Fill(spot, pal.Shell.Alpha(show), 4)
+		p.Text(lay, spot.X+4, spot.Y, pal.Shell.Mix(pal.InkMuted.Mix(ReadableOn(pal.Accent, pal.Shell, 4.5), hot), max(lit, 0.45)).Alpha(show))
 	}
 }
 
@@ -194,9 +210,14 @@ func roundCorner(path *ui.Path, a, corner, b [2]float32) {
 	path.QuadTo(corner[0], corner[1], out[0], out[1])
 }
 
-func (c *chart) drawBlock(p *ui.Painter, pal theme.Palette, f *fitted, i int) {
-	b, r := c.d.Blocks[i], f.boxes[i]
-	lit, hot := c.lit[i].Peek(), c.hot[i].Peek()
+// blockLook 是一个模块此刻的清晰、强调与出场程度，都在 0–1 之间。
+type blockLook struct {
+	lit, hot, show float32
+	hover          bool
+}
+
+func paintBlock(p *ui.Painter, pal theme.Palette, b Block, lay *ui.TextLayout, r ui.Rect, look blockLook) {
+	lit, hot := look.lit, look.hot
 	accent := ReadableOn(pal.Accent, pal.Shell, 3)
 	fill := pal.Shell.Mix(pal.Ink, theme.Lerp(0.0, 0.07, pal.DarkMix))
 	edge := pal.Shell.Mix(pal.Ink, theme.Lerp(0.22, 0.28, pal.DarkMix))
@@ -204,19 +225,18 @@ func (c *chart) drawBlock(p *ui.Painter, pal theme.Palette, f *fitted, i int) {
 		tint := ReadableOn(namedColor(pal, b.Color), pal.Shell, 3)
 		fill, edge = fill.Mix(tint, theme.Lerp(0.09, 0.14, pal.DarkMix)), pal.Shell.Mix(tint, 0.6)
 	}
-	if c.hover == i && hot < 1 {
+	if look.hover && hot < 1 {
 		edge = edge.Mix(pal.Ink, 0.35)
 	}
 	fill, edge = fill.Mix(accent, 0.12*hot), edge.Mix(accent, hot)
-	fill, edge = pal.Shell.Mix(fill, max(lit, 0.6)), pal.Shell.Mix(edge, lit)
+	fill, edge = pal.Shell.Mix(fill, max(lit, 0.6)*look.show), pal.Shell.Mix(edge, lit*look.show)
 	paintBlockShape(p, b.shape(), r, fill, edge, 1+0.5*hot)
-	lay := f.texts[i]
 	y := r.Y + (r.H-lay.Height)/2
 	if b.shape() == shapeData {
 		y += diskHeight
 	}
 	x := r.X + (r.W-lay.Width)/2
-	p.Text(lay, x, y, pal.Shell.Mix(pal.Ink, max(lit, 0.42)))
+	p.Text(lay, x, y, pal.Shell.Mix(pal.Ink, max(lit, 0.42)*look.show))
 }
 
 func paintBlockShape(p *ui.Painter, shape blockShape, r ui.Rect, fill, edge s.Color, width float32) {

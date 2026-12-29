@@ -374,6 +374,7 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 		return r.opts.ReducedMotion || palReduced()
 	}
 
+	flow := figure.NewFlow(r.arriving)
 	hoverSelIdx := ui.NewSignal(-1)
 	selDisplayIdx := func() int {
 		_ = r.state.Rev()
@@ -467,7 +468,7 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 				if r.opts.Key != "" {
 					seenKey = r.opts.Key + "\x00" + seenKey
 				}
-				skipEntrance = r.transient().MarkSeen(seenKey)
+				skipEntrance = r.transient().MarkSeen(seenKey) || r.live.still
 			}
 			isEnterReduced := func() bool { return skipEntrance || r.opts.ReducedMotion || palReduced() }
 			recordNodeBuild("chart-plot", n.Path)
@@ -478,14 +479,14 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 				}
 			}
 			if curModel.canvas != nil {
-				r.renderCanvasChart(key, curModel, modelMemo.Get, isEnterReduced, hoverSelIdx, commitSel, ariaLabelFn)
+				r.renderCanvasChart(key, curModel, modelMemo.Get, isEnterReduced, hoverSelIdx, commitSel, ariaLabelFn, flow)
 				return
 			}
 			if curModel.kind == "pie" {
-				renderPieChartNative(pal, key, modelMemo.Get, isEnterReduced, hoverSelIdx, selDisplayIdx, commitSel, ariaLabelFn)
+				renderPieChartNative(pal, key, modelMemo.Get, isEnterReduced, hoverSelIdx, selDisplayIdx, commitSel, ariaLabelFn, flow)
 				return
 			}
-			renderCartesianChartNative(pal, key, curModel, modelMemo.Get, isEnterReduced, isUserReduced, hoverSelIdx, selDisplayIdx, commitSel, ariaLabelFn)
+			renderCartesianChartNative(pal, key, curModel, modelMemo.Get, isEnterReduced, isUserReduced, hoverSelIdx, selDisplayIdx, commitSel, ariaLabelFn, flow)
 		})
 	})
 }

@@ -315,6 +315,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		sessionHost := ui.Box().Key(paneScopedKey(cp, "transcript-session-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
 		sessionHost.Children(func() {
 			var listEl *ui.ListElement[state.TranscriptItem, string]
+			var warmer *layout.RowWarmer[state.TranscriptItem, string]
 			followReleasedSig := ui.NewSignal(false)
 			resizeAnchor := layout.NewResizeScrollAnchor()
 			userDragging := ui.NewSignal(false)
@@ -359,6 +360,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					cm := colMetrics.Get()
 					return s.Pad(0, cm.padRight, 0, cm.padLeft)
 				}))
+				rowEl.Style(rowCtx.clearOfReply(it.Key, false))
 				contentTracker.trackRow(it.Key, rowEl)
 				rowEl.Children(func() {
 					// 跨行悬停与焦点监听收敛在内层正文列（含 rowTopGap 保持同回合垂直无缝衔接），
@@ -396,6 +398,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			}).RowStyle(s.Of(s.Radius(0), s.Padding(0))).Overscan(2).FollowEnd().OnWidth(func(w float32) {
 				if w > 0 {
 					resizeAnchor.OnWidth(w)
+					warmer.OnWidth(w)
 					listW.Set(w)
 				}
 			})
@@ -445,6 +448,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				}
 			})
 			autoPager := newTranscriptAutoPager(c, vp, listEl, bumpWindow)
+			warmer = newTranscriptWarmer(vp, listEl, listItemsMemo.Get, scrollSt, userDragging, snapMemo, autoPager)
 			a.bindTranscriptScrollAndMenu(
 				c, view, cp, vp, wrap, selectHost, listEl, scrollSt, snapMemo, resizeAnchor,
 				userDragging, followReleasedSig, focusedFrom, quoteTick, chips, readRed, readMsgs,
@@ -630,6 +634,6 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 		a.buildTranscriptAgentStatusFor(view, cp, it, readSnap)
 	}
 	ui.Show(func() bool { return snapItemHasTail(readSnap(), rowKey) }, func() {
-		ui.Column().Key(paneScopedKey(cp, "embedded-tail")).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(func() { buildTail(nil) })
+		ui.Column().Key(paneScopedKey(cp, "embedded-tail")).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0), rc.clearOfReply(rowKey, true)).Children(func() { buildTail(nil) })
 	})
 }

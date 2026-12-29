@@ -467,3 +467,11 @@ func (r *renderCtx) outlineButton(key string, label func() string, disabled func
 		},
 	})
 }
+
+// canSendReader 返回带 send 按钮的权限读取器，未配置时回退到 Interactive。
+func (o RenderOptions) canSendReader() func() bool {
+	if o.CanSend != nil {
+		return o.CanSend
+	}
+	return o.Interactive
+}

@@ -2,7 +2,6 @@
 package figure
 
 import (
-	"cmp"
 	"math"
 	"slices"
 	"strings"
@@ -31,6 +30,8 @@ type queuedLabel struct {
 	body  bool // 物体名称：与相邻物体的名称先左右让开，再参与避让
 	free  bool // 单独写的文字：可以写在方块等物体里面，不必让开它们
 	tick  bool // 坐标刻度：最后放，和别的文字撞上时不写
+	owner int  // 所属图形的序号加一；0 为坐标轴等固定文字
+	rest  float32
 }
 
 // obstacle 是标注要让开的区域；hollow 为方块、球、小车等内部可以写字的物体。
@@ -54,9 +55,12 @@ type canvas struct {
 	taken     []ui.Rect
 	obstacles []obstacle
 	traces    [][2]float32 // 曲线与线段经过的像素点，标注会尽量绕开
+	flow      *Flow
+	grown     []float32 // 各图形画出了多少
+	rest      float32   // 当前图形还有多少没画出来：0 为完整，接近 1 为刚开始画
 }
 
-func (c *canvas) tint() float32 { return theme.Lerp(0.14, 0.22, c.pal.DarkMix) }
+func (c *canvas) tint() float32 { return theme.Lerp(0.14, 0.22, c.pal.DarkMix) * (1 - c.rest) }
 
 // ink 返回图形颜色，并在与底色对比不足 minRatio 时加深（浅色底）或提亮（深色底），保持原有色相。
 func (c *canvas) ink(name string, minRatio float64) s.Color {
@@ -122,18 +126,35 @@ func (c *canvas) drawScene(sc Scene) {
 		if sc.Axes {
 			c.drawAxes(sc)
 		}
+		// 出场次序按书写的先后，不按下面的层次。
+		c.grown = make([]float32, len(sc.Shapes))
+		for i := range sc.Shapes {
+			c.grown[i] = c.flow.Grown("shape", i, 0)
+		}
 		// 先铺填充与物体，再画线条和点，避免箭头与可拖动点被遮住。
 		for _, layer := range [][]Kind{{KindPolygon, KindCircle, KindArc}, {KindBody}, {KindCurve, KindLine}, {KindArrow}, {KindPoint, KindLabel}} {
 			for i, sh := range sc.Shapes {
-				for _, k := range layer {
-					if sh.Kind == k {
-						c.drawShape(sh, i)
-					}
+				if slices.Contains(layer, sh.Kind) {
+					c.reveal(sh, i)
 				}
 			}
 		}
 		c.flushLabels()
 	})
+}
+
+// reveal 按画出的进度绘制一个图形；生成过程中新到的图形不会一下子蹦出来。
+func (c *canvas) reveal(sh Shape, idx int) {
+	c.rest = 1 - c.grown[idx]
+	if c.rest >= 1 {
+		return
+	}
+	first := len(c.labels)
+	c.drawShape(sh, idx)
+	for i := first; i < len(c.labels); i++ {
+		c.labels[i].owner, c.labels[i].rest = idx+1, c.rest
+	}
+	c.rest = 0
 }
 
 func (c *canvas) drawShape(sh Shape, idx int) {
@@ -161,16 +182,6 @@ func (c *canvas) drawShape(sh Shape, idx int) {
 		x, y := c.m.At(sh.Points[0])
 		lay := c.layoutLabel(sh.Label, labelSize, theme.WeightRegular)
 		c.labels = append(c.labels, queuedLabel{lay: lay, col: c.ink(sh.Color, 4.5), free: true, spots: freeSpots(x, y, lay)})
-	}
-}
-
-// freeSpots 给单独写的文字备选位置：先用原位；压住点、线或别的文字时，依次试上下左右和更远一档。
-func freeSpots(x, y float32, lay labelLayout) [][2]float32 {
-	left, top := x-lay.w/2, y-lay.h/2
-	dx, dy := lay.w/2+10, lay.h/2+10
-	return [][2]float32{
-		{left, top}, {left, top - dy}, {left + dx, top - dy}, {left - dx, top - dy}, {left, top + dy},
-		{left + dx, top}, {left - dx, top}, {left + dx, top + dy}, {left - dx, top + dy}, {left, top - 2*dy}, {left, top + 2*dy},
 	}
 }
 
@@ -302,41 +313,6 @@ func (c *canvas) drawCurve(sh Shape) {
 	}
 }
 
-// labelCurve 把名称放在曲线平缓处的外侧（峰顶上方、谷底下方），陡峭处容易和曲线、坐标轴挤在一起。
-func (c *canvas) labelCurve(sh Shape, dom Range, _ s.Color) {
-	type spot struct {
-		x, y, steep float32
-		below       bool
-	}
-	lay := c.layoutLabel(sh.Label, labelSize, s.Medium)
-	step := dom.span() / 80
-	var found []spot
-	for i := 75; i >= 5; i -= 5 {
-		x := dom.Min + step*float64(i)
-		prev, at, next := Vec{x - step, sh.Fn(x - step)}, Vec{x, sh.Fn(x)}, Vec{x + step, sh.Fn(x + step)}
-		if !prev.finite() || !at.finite() || !next.finite() || at.Y > c.m.y.Max || at.Y < c.m.y.Min {
-			continue
-		}
-		px, py := c.m.At(at)
-		found = append(found, spot{x: px, y: py, below: prev.Y+next.Y > 2*at.Y,
-			steep: absf(c.m.lenY(next.Y-prev.Y)) / max(1, c.m.lenX(2*step))})
-	}
-	slices.SortStableFunc(found, func(a, b spot) int {
-		return cmp.Compare(math.Round(float64(a.steep*4)), math.Round(float64(b.steep*4)))
-	})
-	var spots [][2]float32
-	for _, f := range found {
-		over, under := [2]float32{f.x - lay.w/2, f.y - lay.h - 8}, [2]float32{f.x - lay.w/2, f.y + 8}
-		if f.below {
-			over, under = under, over
-		}
-		spots = append(spots, over, under)
-	}
-	if len(spots) > 0 {
-		c.queueLabel(lay, c.ink(sh.Color, 4.5), spots)
-	}
-}
-
 func (c *canvas) toPixels(pts []Vec) [][2]float32 {
 	out := make([][2]float32, 0, len(pts))
 	for _, v := range pts {
@@ -361,12 +337,46 @@ func (c *canvas) strokeRun(pts []Vec, width float32, col s.Color, dash bool) {
 	}
 	c.traces = appendTrace(c.traces, px)
 	if !dash {
-		c.p.StrokePolyline(px, width, col)
+		c.p.StrokePolyline(leading(px, 1-c.rest), width, col)
 		return
 	}
 	path := polyPath(px)
 	path.Dash(0, 6, 5).Cap(ui.RoundCap).Join(ui.RoundJoin)
+	c.stroke(path, width, col)
+}
+
+// stroke 描出路径已经画到的部分。
+func (c *canvas) stroke(path *ui.Path, width float32, col s.Color) {
+	if c.rest > 0 {
+		path.Trim(0, 1-c.rest)
+	}
 	c.p.StrokePath(path, width, col)
+}
+
+// leading 返回折线从头开始、占总长 part 的一段。
+func leading(px [][2]float32, part float32) [][2]float32 {
+	if part >= 1 {
+		return px
+	}
+	total := float32(0)
+	for i := 1; i < len(px); i++ {
+		total += distance(px[i-1], px[i])
+	}
+	left := total * max(0, part)
+	for i := 1; i < len(px); i++ {
+		step := distance(px[i-1], px[i])
+		if step >= left {
+			k := left / max(step, 1e-3)
+			tip := [2]float32{theme.Lerp(px[i-1][0], px[i][0], k), theme.Lerp(px[i-1][1], px[i][1], k)}
+			return append(slices.Clone(px[:i]), tip)
+		}
+		left -= step
+	}
+	return px
+}
+
+func distance(a, b [2]float32) float32 {
+	return float32(math.Hypot(float64(b[0]-a[0]), float64(b[1]-a[1])))
 }
 
 // appendTrace 以约 6 像素间隔记录线条经过的位置。
@@ -414,43 +424,6 @@ func (c *canvas) drawLine(sh Shape) {
 	}
 }
 
-// labelSegment 把名称放在线段或箭头中点的法线两侧，避开线条本身。
-func (c *canvas) labelSegment(sh Shape) {
-	a, b := sh.Points[0], sh.Points[len(sh.Points)-1]
-	if !a.finite() || !b.finite() {
-		return
-	}
-	x0, y0 := c.m.At(a)
-	x1, y1 := c.m.At(b)
-	lay := c.layoutLabel(sh.Label, labelSize, s.Medium)
-	dx, dy := x1-x0, y1-y0
-	length := float32(math.Hypot(float64(dx), float64(dy)))
-	if length < 0.5 {
-		return
-	}
-	// 横向线条优先标在上方，接近竖直的线条优先标在右侧。
-	nx, ny := -dy/length, dx/length
-	if (absf(ny) >= 0.3 && ny > 0) || (absf(ny) < 0.3 && nx < 0) {
-		nx, ny = -nx, -ny
-	}
-	reach := func(side float32) float32 {
-		return 7 + (absf(nx*side)*lay.w+absf(ny*side)*lay.h)/2
-	}
-	up, down := reach(1), reach(-1)
-	tipX, tipY := x1+dx/length*(8+lay.w/2), y1+dy/length*(8+lay.h/2)
-	var spots [][2]float32
-	for i, along := range []float32{0.5, 0.72, 0.28} { // 中点两侧都压住别的文字时，沿线往两头挪
-		mx, my := x0+dx*along, y0+dy*along
-		spots = append(spots,
-			[2]float32{mx + nx*up - lay.w/2, my + ny*up - lay.h/2},
-			[2]float32{mx - nx*down - lay.w/2, my - ny*down - lay.h/2})
-		if i == 0 {
-			spots = append(spots, [2]float32{tipX - lay.w/2, tipY - lay.h/2})
-		}
-	}
-	c.queueLabel(lay, c.ink(sh.Color, 4.5), spots)
-}
-
 func absf(v float32) float32 {
 	if v < 0 {
 		return -v
@@ -464,12 +437,15 @@ func (c *canvas) drawArrow(sh Shape) {
 	}
 	x0, y0 := c.m.At(sh.Points[0])
 	x1, y1 := c.m.At(sh.Points[1])
+	x1, y1 = theme.Lerp(x1, x0, c.rest), theme.Lerp(y1, y0, c.rest)
 	length := float32(math.Hypot(float64(x1-x0), float64(y1-y0)))
 	if length < 2 {
 		return
 	}
 	col := c.ink(sh.Color, 3)
 	width := c.strokeWidth(sh, arrowStroke)
+	defer func(rest float32) { c.rest = rest }(c.rest)
+	c.rest = 0 // 箭尖已经停在画到的位置，箭杆不再截短
 	ux, uy := (x1-x0)/length, (y1-y0)/length
 	head := min(5+width*2.4, length)
 	shaft := []Vec{sh.Points[0], c.m.Value(x1-ux*head*0.9, y1-uy*head*0.9)}
@@ -507,19 +483,19 @@ func (c *canvas) drawPoint(sh Shape, idx int) {
 	disc := func(r float32, fill s.Color) {
 		c.p.Fill(ui.Rect{X: x - r, Y: y - r, W: 2 * r, H: 2 * r}, fill, r)
 	}
-	r := pointRadius
+	r, grown := pointRadius, 1-c.rest
 	if sh.Drag.Active() {
 		r = handleRadius
 		halo := float32(4)
 		if idx == c.activeIdx {
 			halo = 7
 		}
-		disc(r+halo, col.Alpha(0.2))
-		disc(r, col)
-		disc(r-2.5, c.pal.Shell)
+		disc((r+halo)*grown, col.Alpha(0.2))
+		disc(r*grown, col)
+		disc((r-2.5)*grown, c.pal.Shell)
 	} else {
-		disc(r+1.5, c.pal.Shell)
-		disc(r, col)
+		disc((r+1.5)*grown, c.pal.Shell)
+		disc(r*grown, col)
 	}
 	c.obstacles = append(c.obstacles, obstacle{rect: ui.Rect{X: x - r - 2, Y: y - r - 2, W: 2*r + 4, H: 2*r + 4}})
 	if sh.Label == "" {
@@ -543,6 +519,9 @@ func (c *canvas) drawCircle(sh Shape) {
 	}
 	cx, cy := c.m.At(sh.Points[0])
 	r := c.m.lenX(sh.R)
+	if c.flow != nil {
+		r = min(r, c.m.lenY(sh.R)) // 视野正在过渡到等比时按小的一轴画，圆不会先大后小
+	}
 	col := c.ink(sh.Color, 3)
 	var path ui.Path
 	path.Circle(cx, cy, r)
@@ -552,7 +531,7 @@ func (c *canvas) drawCircle(sh Shape) {
 	if sh.Dash {
 		path.Dash(0, 6, 5)
 	}
-	c.p.StrokePath(&path, c.strokeWidth(sh, defaultStroke), col)
+	c.stroke(&path, c.strokeWidth(sh, defaultStroke), col)
 	if sh.Label != "" {
 		lay := c.layoutLabel(sh.Label, labelSize, s.Medium)
 		c.queueLabel(lay, c.ink(sh.Color, 4.5), [][2]float32{{cx - lay.w/2, cy - r - lay.h - 6}, {cx - lay.w/2, cy + r + 6}})
@@ -604,7 +583,7 @@ func (c *canvas) drawPolygon(sh Shape) {
 	if sh.Dash {
 		path.Dash(0, 6, 5)
 	}
-	c.p.StrokePath(path, c.strokeWidth(sh, defaultStroke), col)
+	c.stroke(path, c.strokeWidth(sh, defaultStroke), col)
 	if sh.Label != "" {
 		var cx, cy float32
 		for _, pt := range px {

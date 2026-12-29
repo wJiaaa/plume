@@ -330,7 +330,7 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 		Text:         txt,
 		Path:         nodePath,
 		EachPath:     eachPath,
-		Complete:     n.Complete,
+		Complete:     n.Complete || !ec.open, // 整块写完后不再有写到一半的标签
 		OpenComplete: n.OpenComplete,
 		PartialData:  n.PartialData,
 		Synthetic:    n.Synthetic,

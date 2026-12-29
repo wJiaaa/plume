@@ -165,8 +165,10 @@ type overlayScrollbarRuntime struct {
 	cancelHold func()
 	hasLastY   bool
 	lastY      float32
+	lastRest   float32 // 上次采样时离底部的距离
 
 	metrics     *ui.Memo[overlayBarMetrics]
+	easeTick    *ui.Signal[int] // 滑块还在平滑到位时逐帧推进
 	opacityAnim *ui.Animated
 	widthAnim   ui.Reader[float32]
 	interactive *ui.Memo[bool]
@@ -189,6 +191,7 @@ func newOverlayScrollbarRuntime(
 		zoneHoveredSig:  ui.NewSignal(false),
 		dragThumbTopSig: ui.NewSignal(float32(0)),
 		stab:            &scrollbarStabilizer{},
+		easeTick:        ui.NewSignal(0),
 	}
 	ui.OnCleanup(func() {
 		rt.stopHold()
@@ -227,21 +230,38 @@ func (rt *overlayScrollbarRuntime) bumpActive() {
 
 func (rt *overlayScrollbarRuntime) bindScrollWake() {
 	// 监听滚动偏移与越界变化：发生真实移动时唤醒滚动条并在 800ms 静止后自动淡出。
-	type scrollSample struct{ y, over float32 }
+	type scrollSample struct{ y, maxY, over float32 }
 	ui.Watch(func() scrollSample {
-		return scrollSample{y: rt.cfg.readY(), over: rt.cfg.readOverscroll()}
+		return scrollSample{y: rt.cfg.readY(), maxY: rt.cfg.readMaxY(), over: rt.cfg.readOverscroll()}
 	}, func(cur, _ scrollSample) {
+		rest := cur.maxY - cur.y
+		// 离底部的距离没变，说明只是上方行高量准、历史载入或跟底增长，没有人在滚动，不该亮起滚动条。
+		contentOnly := abs32(rest-rt.lastRest) <= 0.5 && !rt.userScrolledRecently()
 		if !rt.hasLastY {
 			rt.hasLastY = true
 			rt.lastY = cur.y
 		} else if abs32(cur.y-rt.lastY) > 0.25 {
 			rt.lastY = cur.y
-			rt.bumpActive()
+			if !contentOnly {
+				rt.bumpActive()
+			}
 		}
+		rt.lastRest = rest
 		if abs32(cur.over) >= 0.5 {
 			rt.bumpActive()
 		}
 	})
+}
+
+func (rt *overlayScrollbarRuntime) userScrolledRecently() bool {
+	if rt.draggingSig.Peek() {
+		return true
+	}
+	if rt.cfg.spec.ScrollIntentFn == nil {
+		return false
+	}
+	dir, at := rt.cfg.spec.ScrollIntentFn()
+	return dir != 0 && rt.c.Now().Sub(at) <= scrollbarIntentWindow
 }
 
 func (rt *overlayScrollbarRuntime) bindMetricsAndMotion() {
@@ -254,10 +274,25 @@ func (rt *overlayScrollbarRuntime) bindMetricsAndMotion() {
 		if rt.cfg.spec.ScrollIntentFn != nil {
 			extDir, extAt = rt.cfg.spec.ScrollIntentFn()
 		}
-		return rt.stab.resolve(
-			rt.c.Now(), rt.cfg.readViewH(), rt.cfg.topInset, rt.cfg.bottomInset(),
-			rt.cfg.readY(), rt.cfg.readMaxY(), rt.cfg.readOverscroll(), rt.reducedFn(), extDir, extAt,
-		)
+		_ = rt.easeTick.Get()
+		return rt.stab.resolve(scrollSampleInput{
+			now: rt.c.Now(), viewH: rt.cfg.readViewH(), topInset: rt.cfg.topInset, bottomInset: rt.cfg.bottomInset(),
+			scrollY: rt.cfg.readY(), maxY: rt.cfg.readMaxY(), overscroll: rt.cfg.readOverscroll(),
+			snap: rt.reducedFn() || rt.opacityAnim == nil || rt.opacityAnim.Peek() <= 0.005, extDir: extDir, extAt: extAt,
+		})
+	})
+	// 因为构建期不得写信号，平滑到位的续帧放在帧回调里；到位后返回 false 停钟。
+	ease := ui.OnFrame(func(ui.Frame) bool {
+		if !rt.stab.easing || rt.draggingSig.Peek() {
+			return false
+		}
+		rt.easeTick.Set(rt.easeTick.Peek() + 1)
+		return true
+	})
+	ui.Watch(rt.metrics.Get, func(overlayBarMetrics, overlayBarMetrics) {
+		if rt.stab.easing {
+			ease.Start()
+		}
 	})
 
 	targetOpacityFn := func() float32 {

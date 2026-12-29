@@ -104,10 +104,16 @@ func (c *chart) mountSequence(width func() float32) {
 	q.walk = ui.NewAnimated(1, ui.Animation{Duration: walkDuration, Ease: ui.EaseInOut})
 	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		q.mountCanvas()
-		q.mountNote(width)
-		if q.d.Steps {
-			q.mountWalk()
+		// 消息还在一条条增加时，说明与按钮先不出现，免得一路往下挪。
+		if q.flow != nil && ui.Untrack(q.spec.Unfinished) || !q.d.Steps && !q.noted() {
+			return
 		}
+		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space12), ui.LiveOpacity(q.rise)).Children(func() {
+			q.mountNote(width)
+			if q.d.Steps {
+				q.mountWalk()
+			}
+		})
 	})
 }
 
@@ -200,7 +206,7 @@ func (q *sequence) goTo(step int) {
 }
 
 func (q *sequence) mountCanvas() {
-	q.el = ui.Box().Key(q.spec.Key+"-canvas").Style(s.Width(s.Fill), s.Height(func() float32 { return q.plan.Get().h })).Role(ui.RoleGroup)
+	q.el = ui.Box().Key(q.spec.Key+"-canvas").Style(s.Width(s.Fill), s.Height(func() float32 { return q.tall(q.plan.Get().h) })).Role(ui.RoleGroup)
 	if q.spec.Label != nil {
 		q.el.Label(q.spec.Label)
 	}
@@ -214,7 +220,10 @@ func (q *sequence) mountCanvas() {
 		q.el.Repaint()
 	})
 	q.el.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Transform(ui.Translation(r.X, r.Y), func() { q.paint(p, q.pal.Peek(), q.plan.Peek()) })
+		*q.shown = r.H
+		q.flow.Paint(p, func() {
+			p.Transform(ui.Translation(r.X, r.Y), func() { q.paint(p, q.pal.Peek(), q.plan.Peek()) })
+		})
 	})
 	area := func(key string, label func() string, box func(f *seqPlan) ui.Rect, click func()) {
 		read := func() ui.Rect { return box(q.plan.Get()) }
@@ -273,10 +282,15 @@ func (q *sequence) paint(p *ui.Painter, pal theme.Palette, f *seqPlan) {
 	step, party := ui.Untrack(q.step), ui.Untrack(q.party)
 	line := pal.Shell.Mix(pal.Ink, theme.Lerp(0.42, 0.5, pal.DarkMix))
 	accent := ReadableOn(pal.Accent, pal.Shell, 3)
-	for i, r := range f.boxes {
+	bottom := float32(q.flow.Steer("\x00life", 0, float64(f.h), float64(f.h)))
+	for i, r := range q.glide(q.d.Blocks, &fitted{plan: plan{boxes: f.boxes}, scale: 1}) {
+		show := q.flow.Grown(q.d.Blocks[i].ID, 0, 0)
 		x := r.X + r.W/2
-		life := (&ui.Path{}).MoveTo(x, r.Y+r.H).LineTo(x, f.h)
+		life := (&ui.Path{}).MoveTo(x, r.Y+r.H).LineTo(x, bottom)
 		life.Dash(0, 3, 4)
+		if down := q.flow.Grown("\x00life", 0, flowMove/2); down < 1 {
+			life.Trim(0, down)
+		}
 		p.StrokePath(life, 1, pal.Line)
 		busy := i == party || step >= 0 && (q.d.Links[step].From == i || q.d.Links[step].To == i)
 		fill := pal.Shell.Mix(pal.Ink, theme.Lerp(0.0, 0.07, pal.DarkMix))
@@ -284,14 +298,17 @@ func (q *sequence) paint(p *ui.Painter, pal theme.Palette, f *seqPlan) {
 		if busy {
 			fill, edge, width = fill.Mix(accent, 0.1), accent, 1.4
 		}
-		paintBlockShape(p, shapeBox, r, fill, edge, width)
+		paintBlockShape(p, shapeBox, r, faded(pal.Shell, fill, show), faded(pal.Shell, edge, show), width)
 		text := f.texts[i]
-		p.Text(text, r.X+(r.W-text.Width)/2, r.Y+(r.H-text.Height)/2, pal.Ink)
+		p.Text(text, r.X+(r.W-text.Width)/2, r.Y+(r.H-text.Height)/2, faded(pal.Shell, pal.Ink, show))
 	}
 	pen := &canvas{p: p, pal: pal}
 	for i, row := range f.rows {
-		l := q.d.Links[i]
-		col, ink, part := line, pal.InkMuted, float32(1)
+		l, show := q.d.Links[i], q.flow.Grown("\x00link", i, flowMove)
+		if show <= 0 {
+			continue
+		}
+		col, ink, part := line, pal.InkMuted, show
 		related := party < 0 || l.From == party || l.To == party
 		switch {
 		case i == step:
@@ -301,9 +318,9 @@ func (q *sequence) paint(p *ui.Painter, pal theme.Palette, f *seqPlan) {
 		}
 		q.paintMessage(pen, row, l, col, part, i == step)
 		// 文字可能横跨别人的竖线，先垫底色。
-		p.Fill(ui.Rect{X: row.textX - 3, Y: row.textY - 1, W: row.lay.Width + 6, H: row.lay.Height + 2}, pal.Shell, 3)
-		p.Text(row.lay, row.textX, row.textY, ink)
-		q.paintBadge(p, pal, row, i, col, i == step)
+		p.Fill(ui.Rect{X: row.textX - 3, Y: row.textY - 1, W: row.lay.Width + 6, H: row.lay.Height + 2}, pal.Shell.Alpha(show), 3)
+		p.Text(row.lay, row.textX, row.textY, faded(pal.Shell, ink, show))
+		q.paintBadge(p, pal, row, i, faded(pal.Shell, col, show), i == step)
 	}
 }
 
@@ -359,17 +376,23 @@ func (q *sequence) paintBadge(p *ui.Painter, pal theme.Palette, row seqRow, i in
 	p.Text(lay, row.from-lay.Width/2, y-lay.Height/2, ink)
 }
 
+// noted 报告有没有哪一方或哪条消息带说明。
+func (q *sequence) noted() bool {
+	return slices.ContainsFunc(q.d.Blocks, func(b Block) bool { return b.Note != "" }) ||
+		slices.ContainsFunc(q.d.Links, func(l Link) bool { return l.Note != "" })
+}
+
 // mountNote 在图下方写出选中一方或当前消息的说明，按最长的一条留高度。
 func (q *sequence) mountNote(width func() float32) {
+	if !q.noted() {
+		return
+	}
 	texts := make([]string, 0, len(q.d.Blocks)+len(q.d.Links))
 	for _, b := range q.d.Blocks {
 		texts = append(texts, b.Note)
 	}
 	for _, l := range q.d.Links {
 		texts = append(texts, l.Note)
-	}
-	if !slices.ContainsFunc(texts, func(t string) bool { return t != "" }) {
-		return
 	}
 	noteStyle := s.Of(s.FontSize(theme.FontBody), s.LineHeight(1.6))
 	reserve := ui.NewMemo(func() float32 {

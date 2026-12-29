@@ -83,7 +83,7 @@ func (c *canvas) drawBody(sh Shape) {
 	left, bottom := c.m.At(Vec{x0, y0})
 	right, top := c.m.At(Vec{x1, y1})
 	r := ui.Rect{X: left, Y: top, W: right - left, H: bottom - top}
-	col := c.ink(sh.Color, 3)
+	col := faded(c.pal.Shell, c.ink(sh.Color, 3), 1-c.rest)
 	draw := func() {
 		switch sh.Body {
 		case BodyBall:
@@ -273,7 +273,7 @@ func (c *canvas) drawGround(left, right, y float32, col s.Color) {
 // drawStars 画固定分布的星点，位置随 at 平移并在画布边缘循环，用来表现飞行而不让火箭离开画面。
 func (c *canvas) drawStars(sh Shape) {
 	dx, dy := c.m.lenX(sh.Points[0].X), -c.m.lenY(sh.Points[0].Y)
-	col := c.pal.InkFaint
+	col := faded(c.pal.Shell, c.pal.InkFaint, 1-c.rest)
 	seed := uint32(2463534242)
 	next := func() float32 {
 		seed ^= seed << 13

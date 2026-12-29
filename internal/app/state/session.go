@@ -31,6 +31,7 @@ type TranscriptViewport struct {
 	OnHold              func()
 	ContentBelowView    float32
 	ContentBottomY      float32 // 最后一条真实内容底边的窗口纵坐标，0 表示还没测到
+	ReplySpill          ReplySpill
 	UnreadWhileAway     int
 	unreadSig           *ui.Signal[int]
 	QnavHovered         int

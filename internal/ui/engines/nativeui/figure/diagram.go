@@ -85,6 +85,13 @@ func NewDiagram(blocks []Block, links []RawLink) (Diagram, []string) {
 	return d, problems
 }
 
+// Unfold 处理还没写完的图：声明为时序图时，消息从上往下依次增加、位置不再变动，写出一条就能画一条；
+// 其他图要等连线都写完才能排版，先当作普通图。
+func (d Diagram) Unfold(sequence bool) Diagram {
+	d.Sequence = sequence && len(d.Links) > 0 && len(d.Blocks) > 1
+	return d
+}
+
 // Settle 在步骤、方向等设置齐备后确定排法；自己连自己的线只有时序图画得出来，其余排法略去。
 func (d Diagram) Settle(sequence bool) Diagram {
 	d.Sequence = (sequence && d.answered() || d.exchange()) && len(d.Links) > 0 && len(d.Blocks) > 1

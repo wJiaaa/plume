@@ -25,6 +25,7 @@ const (
 	maxPlaySeconds     = 60.0
 	frameEvalSteps     = 40_000
 	curveEvalSteps     = 2_000
+	curveMemoLimit     = 4_096
 )
 
 var figureShapeKinds = map[string]figure.Kind{
@@ -69,6 +70,7 @@ func (ec *evalContext) resolveFigure(n *Node, rn *ResolvedNode, scope map[string
 	}
 	choices := ec.budget.choices
 	rn.Figure = &figure.Program{
+		Height:   figureHeight(rn.Props, settings.scene),
 		Duration: settings.duration,
 		Loop:     propBool(rn.Props, "loop"),
 		Scene: func(t float64) figure.Scene {
@@ -344,12 +346,21 @@ func compileCurve(src string, scope map[string]any) (func(float64) float64, erro
 	if text, ok := v.(string); ok && text != "" && text != expr {
 		return compileCurve(text, scope)
 	}
+	// 滚动与悬停会反复重画同一条曲线，取样位置不变，因此记住算过的点。
+	known := map[float64]float64{}
 	return func(x float64) float64 {
-		v, err := eval(x)
-		if err != nil || v == nil {
-			return math.NaN()
+		if y, ok := known[x]; ok {
+			return y
 		}
-		return toFloat(v)
+		y := math.NaN()
+		if v, err := eval(x); err == nil && v != nil {
+			y = toFloat(v)
+		}
+		if len(known) >= curveMemoLimit {
+			clear(known)
+		}
+		known[x] = y
+		return y
 	}, nil
 }
 
@@ -434,12 +445,12 @@ func (r *renderCtx) renderFigure(n *ResolvedNode) {
 	el := figure.View(figure.Spec{
 		Key:         key,
 		Program:     func() *figure.Program { return readNode().Figure },
-		Height:      figureHeight(n),
 		Width:       float32(propFloat(n.Props, 0, "width")),
 		InRow:       r.inRow,
 		Label:       func() string { return propString(readNode().Props, "label", "title") },
 		Labels:      r.labels.Figure,
 		Interactive: r.isInteractive,
+		Arriving:    r.arriving,
 		InitialTime: r.state.FigureTime(n.Path),
 		OnTime:      func(t float64) { r.state.SetFigureTime(n.Path, t) },
 		OnDrag: func(values map[string]float64, done bool) {
@@ -455,14 +466,12 @@ func (r *renderCtx) renderFigure(n *ResolvedNode) {
 }
 
 // figureHeight 返回图的高度；等比例的实物图受高度限制最明显，没写高度时给高一些，图形才不会缩成一小团。
-func figureHeight(n *ResolvedNode) float32 {
+func figureHeight(props map[string]any, scene figure.Scene) float32 {
 	usual := figure.DefaultHeight
-	if n.Figure != nil {
-		if sc := n.Figure.Scene(0); sc.Equal && !sc.Axes {
-			usual = solidFigureHeight
-		}
+	if scene.Equal && !scene.Axes {
+		usual = solidFigureHeight
 	}
-	return float32(propFloat(n.Props, float64(usual), "height"))
+	return float32(propFloat(props, float64(usual), "height"))
 }
 
 // snapToSlider 让拖动写回的值遵守同名滑杆的范围和步长；没有同名滑杆时仅保留四位小数。
@@ -482,10 +491,10 @@ func (r *renderCtx) snapToSlider(name string, v float64) float64 {
 // renderCanvasChart 挂载由画布绘制的图表；只有明确点选过的项才保持高亮。
 func (r *renderCtx) renderCanvasChart(
 	key string, init *chartRenderModel, read func() *chartRenderModel, reduced func() bool,
-	hover *ui.Signal[int], commit func(int), label func() string,
+	hover *ui.Signal[int], commit func(int), label func() string, flow *figure.Flow,
 ) {
 	figure.ChartView(figure.ChartSpec{
-		Key: key + "-plot", Height: init.height, Label: label, Hover: hover, Commit: commit,
+		Key: key + "-plot", Height: init.height, Label: label, Hover: hover, Commit: commit, Flow: flow,
 		Data: func() *figure.Chart {
 			if c := read().canvas; c != nil {
 				return c

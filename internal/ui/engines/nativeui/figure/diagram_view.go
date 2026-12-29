@@ -40,6 +40,8 @@ type DiagramSpec struct {
 	Spot        func() string
 	SetSpot     func(string)
 	Press       PressFunc
+	Arriving    func() bool // 内容是否正在生成
+	Unfinished  func() bool // 图还没写完；除时序图外，连线与位置都没定
 }
 
 const (
@@ -59,6 +61,8 @@ const (
 	litDuration   = 160 * time.Millisecond
 	walkDuration  = 360 * time.Millisecond
 	noteMaxHeight = float32(160)
+	draftGap      = float32(12)
+	draftKey      = "\x03draft"
 	linkTextMax   = float32(132) // 连线名称超过它就折行
 )
 
@@ -72,11 +76,16 @@ type chart struct {
 	pal   ui.Reader[theme.Palette]
 	shape func(text string, st s.Attr, width float32) *ui.TextLayout
 	fit   *ui.Memo[*fitted]
+	draft *fitted // 没写完时的临时排法
 	el    ui.Element
 	lit   []*ui.Animated // 每个模块的清晰程度
 	hot   []*ui.Animated // 每个模块的强调程度
 	walk  *ui.Animated   // 步骤图里最新一段连线画出的比例
 	hover int
+	shown *float32                // 画布此刻的高度
+	rise  func() float32          // 成图出现的进度，说明与按钮随它淡入
+	flow  *Flow                   // 只有正在生成的图才有
+	tall  func(h float32) float32 // 把目标高度换成此刻的高度，生成完时从草稿的高度过渡过来
 }
 
 // fitted 是某一宽度下的排版结果。
@@ -90,18 +99,33 @@ type fitted struct {
 	labels []ui.Rect // 各条连线名称的位置，首次绘制时算好
 }
 
-// DiagramView 渲染一张架构图或流程图。
+// DiagramView 渲染一张架构图或流程图；生成过程中先把写出的模块依次排开，写完后再滑到各自的位置并画出连线。
 func DiagramView(spec DiagramSpec) ui.Element {
 	root := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), s.Gap(theme.Space12))
 	size := root.Size()
 	width := ui.NewMemo(func() float32 { return size.Get().Width })
+	flow, shown := NewFlow(spec.Arriving), float32(0) // shown 是画布此刻的高度，重建后从它接着变化
 	root.Children(func() {
-		ui.DynamicOn(func() string { return spec.Diagram().fingerprint() }, func(string) {
-			d := ui.Untrack(spec.Diagram)
-			if len(d.Blocks) == 0 {
+		ui.DynamicOn(func() string {
+			open, d := flow != nil && spec.Unfinished != nil && spec.Unfinished(), spec.Diagram()
+			if open && !d.Sequence {
+				return draftKey
+			}
+			return strconv.FormatBool(open) + d.fingerprint()
+		}, func(key string) {
+			c := &chart{spec: spec, pal: theme.Reader(), shape: ui.Current().ShapeText, hover: -1, flow: flow, shown: &shown}
+			if key == draftKey {
+				c.mountDraft(width.Get)
 				return
 			}
-			c := &chart{spec: spec, d: d, pal: theme.Reader(), shape: ui.Current().ShapeText, hover: -1}
+			if c.d = ui.Untrack(spec.Diagram); len(c.d.Blocks) == 0 {
+				return
+			}
+			from := shown
+			rise := Rise(from > 0 && flow != nil && spec.Arriving())
+			c.rise = rise
+			c.tall = func(h float32) float32 { return theme.Lerp(from, h, rise()) }
+			d := c.d
 			if d.Sequence {
 				c.mountSequence(width.Get)
 				return
@@ -120,6 +144,75 @@ func DiagramView(spec DiagramSpec) ui.Element {
 		})
 	})
 	return root
+}
+
+// mountDraft 把已经写出的模块从左到右排开，放不下就换行；先出现的模块不会因为后来的而挪动。
+func (c *chart) mountDraft(width func() float32) {
+	rows := ui.NewMemo(func() *chart {
+		cur := &chart{d: c.spec.Diagram(), shape: c.shape}
+		return cur.lineUp(width())
+	})
+	settled := func() bool { return !c.spec.Arriving() }
+	tall := theme.AnimateToOrJump(func() float32 { return rows.Get().draft.h }, ui.Animation{Duration: flowMove, Ease: ui.EaseOut}, settled)
+	c.el = ui.Box().Key(c.spec.Key+"-draft").Style(s.Width(s.Fill), s.Height(tall.Get))
+	theme.RepaintOn(c.el, c.pal)
+	first := true
+	ui.Watch(rows.Get, func(*chart, *chart) {
+		if first {
+			first = false
+			return
+		}
+		c.el.Repaint()
+	})
+	c.el.Draw(func(p *ui.Painter, r ui.Rect) {
+		*c.shown = r.H
+		cur, pal := rows.Peek(), c.pal.Peek()
+		c.flow.Paint(p, func() {
+			p.Transform(ui.Translation(r.X, r.Y), func() {
+				for i, box := range c.glide(cur.d.Blocks, cur.draft) {
+					look := blockLook{lit: 1, show: c.flow.Grown(cur.d.Blocks[i].ID, 0, 0)}
+					paintBlock(p, pal, cur.d.Blocks[i], cur.draft.texts[i], box, look)
+				}
+			})
+		})
+	})
+}
+
+// lineUp 算出草稿阶段各模块的位置。
+func (c *chart) lineUp(width float32) *chart {
+	c.draft = &fitted{scale: 1}
+	if width <= 0 {
+		return c
+	}
+	sizes, texts := c.blockSizes(blockWidths[0])
+	c.draft.texts = texts
+	x, y := float32(0), float32(0)
+	for _, z := range sizes {
+		if x > 0 && x+z.w > width {
+			x, y = 0, y+z.h+draftGap
+		}
+		c.draft.boxes = append(c.draft.boxes, ui.Rect{X: x, Y: y, W: z.w, H: z.h})
+		x += z.w + draftGap
+		c.draft.h = y + z.h
+	}
+	return c
+}
+
+// glide 返回各模块此刻该画在哪里（排版坐标）；位置改变时从正在显示的地方滑过去。
+func (c *chart) glide(blocks []Block, f *fitted) []ui.Rect {
+	if c.flow == nil {
+		return f.boxes
+	}
+	out := make([]ui.Rect, len(f.boxes))
+	for i, b := range f.boxes {
+		// 草稿与成图的排版坐标不同，按画布上的位置移动再换算回来。
+		at := [4]float32{f.left + b.X*f.scale, b.Y * f.scale, b.W * f.scale, b.H * f.scale}
+		for k, v := range at {
+			at[k] = float32(c.flow.Steer(blocks[i].ID, k, float64(v), float64(v)))
+		}
+		out[i] = ui.Rect{X: (at[0] - f.left) / f.scale, Y: at[1] / f.scale, W: at[2] / f.scale, H: at[3] / f.scale}
+	}
+	return out
 }
 
 func (d Diagram) fingerprint() string {
@@ -206,12 +299,16 @@ func (c *chart) evenly(text string, st s.Attr, box float32) *ui.TextLayout {
 	word := c.longestWord(text, st)
 	box = max(box, word)
 	best := c.shape(text, st, box)
-	for next := box - 2; next >= max(word, box/2); next -= 2 {
-		lay := c.shape(text, st, next)
-		if lay.Height > best.Height || lay.Width > next {
-			break
+	// 越窄行数只增不减，因此可以折半查找仍不多折一行的最窄宽度。
+	low := max(word, box/2)
+	for lo, hi := 1, int((box-low)/2); lo <= hi; {
+		mid := (lo + hi) / 2
+		next := box - 2*float32(mid)
+		if lay := c.shape(text, st, next); lay.Height > best.Height || lay.Width > next {
+			hi = mid - 1
+		} else {
+			best, lo = lay, mid+1
 		}
-		best = lay
 	}
 	out := *best
 	out.Lines = slices.Clone(best.Lines)
@@ -378,7 +475,7 @@ func (c *chart) advance(to int) {
 func (c *chart) mountCanvas() {
 	c.el = ui.Box().Key(c.spec.Key+"-canvas").Style(s.Width(func() float32 { return c.fit.Get().canvas }), s.NoShrink(true), s.Height(func() float32 {
 		f := c.fit.Get()
-		return f.h * f.scale
+		return c.tall(f.h * f.scale)
 	})).Role(ui.RoleGroup)
 	if c.spec.Label != nil {
 		c.el.Label(c.spec.Label)
@@ -452,7 +549,7 @@ func (c *chart) mountNote(width func() float32) {
 		return min(noteMaxHeight, tall+theme.Space24)
 	})
 	at := ui.NewMemo(c.current)
-	side := ui.Column().Style(s.Gap(theme.Space12), s.MinWidth(0), s.Dynamic(func() s.Attr {
+	side := ui.Column().Style(ui.LiveOpacity(c.rise), s.Gap(theme.Space12), s.MinWidth(0), s.Dynamic(func() s.Attr {
 		if c.fit.Get().beside {
 			return s.Of(s.Grow(1), s.Basis(0))
 		}

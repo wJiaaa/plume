@@ -61,6 +61,7 @@ type ChartSpec struct {
 	Hover    *ui.Signal[int] // 悬停下标，与外部读数共用
 	Commit   func(int)       // 点选；-1 为取消
 	Enter    func(ui.Element) func() float32
+	Flow     *Flow // 数据正在逐条到达时才有，跨重建沿用同一份
 }
 
 const (
@@ -193,9 +194,14 @@ func ChartView(spec ChartSpec) ui.Element {
 		if st.data == nil || rect.W <= 0 {
 			return
 		}
-		d := &chartDraw{p: p, pal: st.pal.Peek(), c: st.data, rect: rect, prog: enter(), active: st.active, hover: st.hover, format: spec.Format}
+		d := &chartDraw{
+			p: p, pal: st.pal.Peek(), c: st.data, rect: rect, prog: enter(), active: st.active, hover: st.hover, format: spec.Format, flow: spec.Flow,
+		}
 		d.colors = theme.ChartColors(d.pal)
-		d.draw()
+		d.flow.Paint(p, func() {
+			d.flow.Present("item", d.c.Count())
+			d.draw()
+		})
 		st.spots = st.spots[:0]
 		for _, r := range d.spots {
 			st.spots = append(st.spots, ui.Rect{X: r.X - rect.X, Y: r.Y - rect.Y, W: r.W, H: r.H})
