@@ -235,6 +235,7 @@ func TestWirePluginBackendRuntimeWithoutStateApp(t *testing.T) {
 		PluginID: "com.example.backend",
 		Capabilities: []pluginapi.CapabilityGrant{
 			{Name: pluginapi.CapSessionsRead},
+			{Name: pluginapi.CapModelsList},
 			{Name: pluginapi.CapSessionStoreWrite},
 			{Name: pluginapi.CapSessionStoreRead},
 			{Name: pluginapi.CapMediaRW},
@@ -260,17 +261,24 @@ func TestWirePluginBackendRuntimeWithoutStateApp(t *testing.T) {
 
 	rawModels, err := gate.Invoke(ctx, capgate.Request{
 		Caller:     caller,
-		Capability: pluginapi.CapSessionsRead,
-		Action:     "models",
+		Capability: pluginapi.CapModelsList,
+		Action:     "list",
 	})
 	if err != nil {
-		t.Fatalf("CapSessionsRead models failed: %v", err)
+		t.Fatalf("CapModelsList list failed: %v", err)
 	}
 	var modelsRes struct {
 		Models []map[string]any `json:"models"`
 	}
 	if err := json.Unmarshal(rawModels, &modelsRes); err != nil || len(modelsRes.Models) != 1 || modelsRes.Models[0]["id"] != "openai/gpt-5" {
 		t.Fatalf("纯后端 ListModels 应从 provReg 返回已启用模型，实际: %s err=%v", rawModels, err)
+	}
+	if _, err := gate.Invoke(ctx, capgate.Request{
+		Caller:     caller,
+		Capability: pluginapi.CapSessionsRead,
+		Action:     "models",
+	}); err == nil {
+		t.Fatal("已退役的 sessions.read models 别名必须返回错误")
 	}
 
 	// 3. 验证纯后端媒体存储读写。
