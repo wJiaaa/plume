@@ -102,6 +102,7 @@ func ParseLenient(src string, open bool) (*Block, []Diagnostic, error) {
 	}
 	p.blk.Roots = gatherStrays(p.blk.Roots, nil)
 	p.blk.choices = collectChoiceOptions(p.blk.Roots)
+	liftFlatSliders(p.blk.Roots)
 	checks := tidyChecklist(p.blk.Roots)
 	if !open {
 		p.diags = append(p.diags, checks...)
@@ -559,7 +560,7 @@ func (p *lenientParser) parseLenientPropValue(tag, key string) (pv PropValue, pa
 			p.pos = next
 			return PropValue{Raw: text}, false, true, nil
 		}
-		inner, next, err := scanBalanced(p.src, p.pos, '{', '}')
+		inner, next, err := scanValue(key, p.src, p.pos)
 		if err != nil {
 			pv, ok, limErr := tryPartialArray(p.src[p.pos+1:], allowPartial, maxElems, limitCode)
 			return pv, ok, false, limErr

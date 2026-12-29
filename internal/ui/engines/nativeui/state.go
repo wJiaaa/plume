@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -561,13 +563,23 @@ func (ec *evalContext) settleValue(typ, key string, pv PropValue, val any, scope
 	switch {
 	case typ == CompTable && (key == "rows" || key == "columns"):
 		return ec.fillCells(val, scope)
-	case typ == CompStat && (key == "delta" || key == "change") && ec.bareInput(pv):
-		if _, number := val.(float64); number {
-			return nil
+	case typ == CompStat && (key == "delta" || key == "change"):
+		switch v := val.(type) {
+		case float64:
+			if ec.bareInput(pv) {
+				return nil
+			}
+		case string:
+			if arrow := trendArrows[strings.ToLower(strings.TrimSpace(v))]; arrow != "" {
+				return arrow
+			}
 		}
 	}
 	return val
 }
+
+// trendArrows 把只写了方向的变化量换成箭头，显示成涨跌图标而不是一个英文单词。
+var trendArrows = map[string]string{"up": "↑", "down": "↓"}
 
 // bareInput 报告属性是否只写了一个输入变量，如 delta={a}：那是用户正在调的数本身，不是变化量，显示成「+171」只会让人误会。
 func (ec *evalContext) bareInput(pv PropValue) bool {
@@ -575,3 +587,50 @@ func (ec *evalContext) bareInput(pv PropValue) bool {
 	_, input := ec.defaults[name]
 	return pv.IsEx && (input || ec.declared[name] || ec.stateVars[name]) && !ec.calcNames[name]
 }
+
+// liftFlatSliders 给没写初始值、又会停在 0 的滑块补上 1：它是除数或曲线的首项系数时，停在 0 会除以零或把曲线压成一条直线。
+func liftFlatSliders(roots []*Node) {
+	var sliders []*Node
+	var exprs []string
+	set := map[string]bool{}
+	var walk func(nodes []*Node, depth int)
+	walk = func(nodes []*Node, depth int) {
+		if depth > MaxNestDepth {
+			return
+		}
+		for _, n := range nodes {
+			for key, pv := range n.Props {
+				set[key] = set[key] || n.Type == CompState
+				if pv.IsEx {
+					exprs = append(exprs, pv.Expr)
+				}
+			}
+			if fn, ok := n.Props["fn"].Raw.(string); ok {
+				exprs = append(exprs, fn)
+			}
+			if n.Type == CompSlider {
+				sliders = append(sliders, n)
+			}
+			walk(n.Children, depth+1)
+		}
+	}
+	walk(roots, 0)
+	for _, n := range sliders {
+		name, _ := n.Props["name"].Raw.(string)
+		low, _ := evalPropValueWithBudget(n.Props["min"], nil, newEvalBudget(MaxEvalSteps/20), false)
+		high, _ := evalPropValueWithBudget(n.Props["max"], nil, newEvalBudget(MaxEvalSteps/20), false)
+		top := chartNumber(high)
+		_, first := n.Props["default"]
+		_, value := n.Props["value"]
+		if name == "" || set[name] || first || value || !(chartNumber(low) < 0 && top > 0) || !identOnly.MatchString(name) {
+			continue
+		}
+		flat := regexp.MustCompile(`/\s*(?:` + name + `\b|\([^()+-]*\b` + name + `\b[^()+-]*\))|^\s*` + name + `\s*\*`)
+		if slices.ContainsFunc(exprs, flat.MatchString) {
+			recordProp(n, "default", PropValue{Raw: min(1, top/2)})
+		}
+	}
+}
+
+// identOnly 匹配普通变量名。
+var identOnly = regexp.MustCompile(`^[A-Za-z_]\w*$`)

@@ -597,6 +597,19 @@ func repairExpr(key, expr string) string {
 	return expr + missing
 }
 
+// bracedPair 匹配第二个坐标多套了花括号的写法，如 {0,{4-L}}；末尾少写一个括号时也认。
+var bracedPair = regexp.MustCompile(`^\{([^{}"\n]+),\s*\{([^{}"\n]+)\}\s*\}?`)
+
+// scanValue 读取花括号里的算式；坐标括号没配齐时只取这两个数，不把后面的标签一起吞掉。
+func scanValue(key, src string, pos int) (string, int, error) {
+	if key == "at" || key == "from" || key == "to" {
+		if m := bracedPair.FindStringSubmatch(src[pos:]); m != nil {
+			return m[1] + ", " + m[2], pos + len(m[0]), nil
+		}
+	}
+	return scanBalanced(src, pos, '{', '}')
+}
+
 // unclosedText 读取漏写右花括号的文字：explain={"因为……"/>。
 func unclosedText(src string, pos int) (string, int, bool) {
 	if pos >= len(src) || src[pos] != '"' && src[pos] != '\'' {

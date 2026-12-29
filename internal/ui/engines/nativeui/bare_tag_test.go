@@ -56,3 +56,55 @@ func TestHalfWrittenBareTagNeverFlashes(t *testing.T) {
 		})
 	}
 }
+
+func TestCoordinateWithBrokenBracesKeepsRest(t *testing.T) {
+	const src = `<State L={1.2}/>
+<Figure label="单摆" x={[-2,2]} y={[1,5]}>
+  <Line from={0,4} to={0,{4-L}} color="gray"/>
+  <Line from={0,4} to={L*sin(0.5),{4-L*cos(0.5)} color="blue"/>
+  <Point at={L*sin(0.5),{4-L*cos(0.5)} color="orange"/>
+</Figure>
+<Slider name="k" label="阻力" min={0} max={2}/>
+<Stat label="周期" value={round(2*3.14*sqrt(L/9.8),1)} unit="s"/>`
+	nodes, _, _, err := ResolveLenient(src, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	walkResolved(nodes, func(n *ResolvedNode) {
+		seen[n.Type]++
+		if n.Type == CompLine || n.Type == CompPoint {
+			for _, key := range []string{"to", "at"} {
+				if v, ok := n.Props[key]; ok && len(toSlice(v)) != 2 {
+					t.Errorf("%s 的 %s 应当是两个坐标：%v", n.Type, key, v)
+				}
+			}
+		}
+	})
+	if seen[CompLine] != 2 || seen[CompPoint] != 1 || seen[CompSlider] != 1 || seen[CompStat] != 1 {
+		t.Fatalf("括号没配齐不能吞掉后面的内容：%v", seen)
+	}
+}
+
+func TestSliderNeverStartsOnFlatCurve(t *testing.T) {
+	for _, tc := range []struct {
+		name, slider, body string
+		want               float64
+	}{
+		{"是除数", `<Slider name="a" min={-3} max={3} step={0.1}/>`, `<Stat label="对称轴" value={round(-b/(2*a),2)}/>`, 1},
+		{"是首项系数", `<Slider name="a" min={-3} max={3} step={0.1}/>`, `<Figure label="f" x={[-5,5]} y={[-5,5]}><Curve fn="a*x^2+b*x"/></Figure>`, 1},
+		{"范围很小", `<Slider name="a" min={-0.5} max={0.5} step={0.05}/>`, `<Figure label="f" x={[-5,5]} y={[-5,5]}><Curve fn="a*sin(x)"/></Figure>`, 0.25},
+		{"只是平移", `<Slider name="a" min={-3} max={3} step={0.1}/>`, `<Figure label="f" x={[-5,5]} y={[-5,5]}><Curve fn="x^2+a"/></Figure>`, 0},
+		{"分母不会为零", `<Slider name="a" min={-3} max={3} step={0.1}/>`, `<Stat label="比值" value={2/(5+a)}/>`, 0},
+		{"作者写了初始值", `<Slider name="a" min={-3} max={3} default={0}/>`, `<Stat label="比值" value={2/a}/>`, 0},
+		{"变量已声明", `<State a={-2}/><Slider name="a" min={-3} max={3}/>`, `<Stat label="比值" value={2/a}/>`, -2},
+	} {
+		_, values, _, err := ResolveLenient(`<State b={1}/>`+tc.body+tc.slider, nil, false)
+		if err != nil {
+			t.Fatalf("%s：%v", tc.name, err)
+		}
+		if got := toFloat(values["a"]); got != tc.want {
+			t.Errorf("%s：初始值 = %v，应为 %v", tc.name, values["a"], tc.want)
+		}
+	}
+}

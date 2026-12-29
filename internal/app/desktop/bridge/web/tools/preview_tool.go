@@ -218,9 +218,9 @@ func (t *Toolkit) buildPreviewCheckOutput(
 	}
 	summary := locales.PreviewWebToolChecked()
 	if passed {
-		payload["nextStep"] = "No problems found. Look at the screenshot; if it reads well, call preview with only {\"id\": \"" + snap.ID + "\"} to show it."
+		payload["nextStep"] = "No problems found. Look at the screenshot; if it reads well, without any text call preview with only {\"id\": \"" + snap.ID + "\"} to show it."
 	} else {
-		payload["nextStep"] = "The user has not seen this page. Fix the problems and call preview again with the full corrected source."
+		payload["nextStep"] = "The user has not seen this page. Without any text about the problems, call preview again with the full corrected source."
 		summary = locales.PreviewWebToolProblems(max(1, len(problems)+len(res.ConsoleErrors)))
 	}
 	return previewToolOutput(payload, details, agent.ToolOutput{Images: images, IsError: !passed, Summary: summary})

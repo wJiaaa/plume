@@ -106,6 +106,18 @@ func TestStatKeepsRealDelta(t *testing.T) {
 	}
 }
 
+func TestStatDirectionWordBecomesIcon(t *testing.T) {
+	for word, want := range map[string]int{"up": 1, "Down": -1} {
+		nodes, _, _, err := ResolveLenient(`<Stat label="较一季度" value="+64.3" unit="%" delta="`+word+`"/>`, nil, false)
+		if err != nil || len(nodes) != 1 {
+			t.Fatal(err, nodes)
+		}
+		if got := statTextOf(nodes[0].Props); got.note != "" || got.trend != want {
+			t.Errorf("%s 应当只显示涨跌图标：%+v", word, got)
+		}
+	}
+}
+
 func TestComputedDecimalsStayShort(t *testing.T) {
 	for v, want := range map[float64]string{
 		0.1 + 0.2: "0.3", 333 * 1.2: "399.6", 1425265.7345122078: "1,425,266", 981.402708: "981.402708", 100.0 / 3: "33.33",
