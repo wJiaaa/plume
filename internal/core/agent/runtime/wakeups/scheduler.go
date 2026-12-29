@@ -71,7 +71,25 @@ func (m *Manager) PollNow() {
 	}
 	if m.fireFn != nil {
 		for _, ev := range events {
-			m.fireFn(ev)
+			if m.fireFn(ev) || !ev.Entry.Recurring {
+				continue
+			}
+			// 因为本次投递失败不会启动新轮次以触发 MarkTurnEnded，
+			// 所以将仍在排队态的循环 Cron 回退为 phaseIdle 并累计 skipped，避免永久卡死。
+			rolledBack := false
+			m.mu.Lock()
+			for _, it := range m.items[ev.Entry.SessionID] {
+				if it.entry.ID == ev.Entry.ID && it.entry.Recurring && it.phase == phaseQueued {
+					it.phase = phaseIdle
+					it.skipped++
+					rolledBack = true
+					break
+				}
+			}
+			m.mu.Unlock()
+			if rolledBack {
+				m.notify(ev.Entry.SessionID)
+			}
 		}
 	}
 }

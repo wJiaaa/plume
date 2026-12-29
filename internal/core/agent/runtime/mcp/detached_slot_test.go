@@ -87,7 +87,7 @@ func TestDetachedSlotBlocksLateStartAndRestartAndClosedSkipsRebuild(t *testing.T
 	shared.tools = []transport.RawTool{{Name: "ghost", InputSchema: json.RawMessage(`{"type":"object"}`)}}
 	shared.mu.Unlock()
 
-	if err := mgr.CloseAll(); err != nil {
+	if err := mgr.CloseAll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	closedFlag.Store(true)

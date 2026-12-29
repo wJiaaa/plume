@@ -110,7 +110,7 @@ func TestDeferredMCPSearchCapture(t *testing.T) {
 			return &captureMCPTransport{tools: tools}, nil
 		},
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	mgr.Sync([]mcp.ServerConfig{{
 		ID:        "srv-demo",

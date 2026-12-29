@@ -299,13 +299,21 @@ func (m *Manager) CloseSession(sessionID string) {
 	}
 }
 
-// CloseAll 优雅停止全部连接与后台重连协程并等待完全退出，确保零进程与协程泄漏。
-func (m *Manager) CloseAll() error {
+const defaultCloseAllTimeout = 6 * time.Second
+
+// CloseAll 在 ctx 预算内并发关闭全部连接槽位并等待后台重连协程退出，汇总槽位关闭与超时错误且绝不死等。
+// 当 ctx 为 nil 时自动应用 6 秒兜底超时；重复进入时同样在 ctx 预算内等待残留后台协程。
+func (m *Manager) CloseAll(ctx context.Context) error {
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), defaultCloseAllTimeout)
+		defer cancel()
+	}
+
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		m.bgWG.Wait()
-		return nil
+		return waitGroupWithContext(ctx, &m.bgWG)
 	}
 	m.closed = true
 	var all []*slot
@@ -324,11 +332,54 @@ func (m *Manager) CloseAll() error {
 	m.registered = nil
 	m.mu.Unlock()
 
+	var (
+		slotWG sync.WaitGroup
+		errMu  sync.Mutex
+		errs   []error
+	)
 	for _, sl := range all {
-		m.stopSlot(sl, StateDisabled)
+		s := sl
+		slotWG.Add(1)
+		go func() {
+			defer slotWG.Done()
+			if err := m.stopSlotErr(s, StateDisabled); err != nil {
+				errMu.Lock()
+				errs = append(errs, err)
+				errMu.Unlock()
+			}
+		}()
 	}
-	m.bgWG.Wait()
-	return nil
+
+	var waitErr error
+	if len(all) > 0 {
+		waitErr = waitGroupWithContext(ctx, &slotWG)
+	}
+	if waitErr == nil {
+		waitErr = waitGroupWithContext(ctx, &m.bgWG)
+	}
+
+	// 因为超时提前返回后残留的槽位关闭协程仍可能追加错误，所以持锁拷贝切片后再汇总，杜绝数据竞态。
+	errMu.Lock()
+	outErrs := append([]error(nil), errs...)
+	errMu.Unlock()
+	if waitErr != nil {
+		outErrs = append(outErrs, waitErr)
+	}
+	return errors.Join(outErrs...)
+}
+
+func waitGroupWithContext(ctx context.Context, wg *sync.WaitGroup) error {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (m *Manager) detachPerSessionLocked(serverID, sessionID string) []*slot {

@@ -25,7 +25,7 @@ import (
 )
 
 // InitJobsRuntime 初始化并注入后台任务、唤醒调度、延迟绑定遥测观察器与托管终端运行时，并挂接会话删除/截断自动清理与事件广播钩子。
-func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.Host, deliver func(sessionID, payload string)) {
+func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.Host, deliver func(sessionID, payload string) bool) {
 	if s == nil {
 		return
 	}
@@ -60,7 +60,14 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 		notifyUI(sessionID)
 	}, notifyUI)
 
-	wakeMgr := wakeups.NewManager(func(ev wakeups.FireEvent) {
+	wakeMgr := wakeups.NewManager(func(ev wakeups.FireEvent) bool {
+		if deliver == nil {
+			return false
+		}
+		ok := deliver(ev.Entry.SessionID, ev.Payload)
+		if !ok {
+			return false
+		}
 		if s.RT.Agent != nil {
 			summary := strings.TrimSpace(ev.Entry.Reason)
 			if summary == "" {
@@ -68,10 +75,8 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 			}
 			s.RT.Agent.RecordBackgroundDelivery(ev.Entry.SessionID, ev.Entry.ID, summary, ev.Payload)
 		}
-		if deliver != nil {
-			deliver(ev.Entry.SessionID, ev.Payload)
-		}
 		notifyUI(ev.Entry.SessionID)
+		return true
 	}, notifyUI)
 
 	var scriptStore *corescripts.Store
@@ -107,7 +112,7 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 		rt := s.RT
 		s.RT.OnClose(store.OnDeleted(func(sessionID string) {
 			bgMgr.TerminateSession(sessionID)
-			wakeMgr.CancelSession(sessionID)
+			wakeMgr.ForgetSession(sessionID)
 			ClearDeliveryUndoReminder(sessionID)
 			if rt != nil && rt.Data != nil && rt.Data.NativeUIDiags != nil {
 				rt.Data.NativeUIDiags.Clear(sessionID)

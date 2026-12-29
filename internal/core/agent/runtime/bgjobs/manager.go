@@ -81,6 +81,7 @@ type LaunchRequest struct {
 	IdleTimeout     time.Duration
 	GatherDelay     time.Duration
 	MinInterval     time.Duration
+	OnDone          func() // 后台任务进入终态并释放内部锁后、关闭 doneCh 紧前触发一次（Launch 启动失败时不调用）
 }
 
 // ReadResult 返回一次 bash_output 增量读取结果。
@@ -142,6 +143,15 @@ type jobEntry struct {
 	doneCh       chan struct{}
 	wakeCh       chan struct{}
 	cancel       context.CancelFunc
+	onDone       func()
+	onDoneOnce   sync.Once
+}
+
+func (e *jobEntry) runOnDone() {
+	if e.onDone == nil {
+		return
+	}
+	e.onDoneOnce.Do(e.onDone)
 }
 
 // NewManager 创建后台任务管理器；deliver 与 onChanged 均可为 nil。
@@ -243,6 +253,7 @@ func (m *Manager) Launch(req LaunchRequest) (JobSnapshot, error) {
 		doneCh:       make(chan struct{}),
 		wakeCh:       make(chan struct{}, 1),
 		cancel:       cancel,
+		onDone:       req.OnDone,
 	}
 
 	if req.Kind == KindMonitor {
@@ -337,6 +348,7 @@ func (m *Manager) Adopt(
 		doneCh:       make(chan struct{}),
 		wakeCh:       make(chan struct{}, 1),
 		cancel:       cancel,
+		onDone:       req.OnDone,
 	}
 	m.mu.Lock()
 	m.jobs[id] = entry
@@ -444,8 +456,11 @@ func (m *Manager) streamAndWait(entry *jobEntry, pr *io.PipeReader, pw *io.PipeW
 			}
 		}
 	}
-	close(entry.doneCh)
 	entry.mu.Unlock()
+	// 因为 onDone 可能释放外部 ChangeLock 或重入宿主逻辑，所以必须在释放 entry.mu 后、关闭 doneCh 紧前无锁触发一次，
+	// 保证任何被 <-doneCh 唤醒的调用方看到的外部锁均已释放且不存在锁序死锁风险。
+	entry.runOnDone()
+	close(entry.doneCh)
 
 	m.notifyChanged(entry.sessionID)
 	if shouldDeliver && m.deliver != nil {

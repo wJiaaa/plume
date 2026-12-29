@@ -88,7 +88,7 @@ func TestDanglingCancelledAndTimedOutCallBlocksLateElicitationForNextSession(t *
 				return mcp.ElicitAnswer{Action: mcp.ElicitAccept, Content: map[string]any{"ok": true}}, nil
 			},
 		})
-		defer func() { _ = mgr.CloseAll() }()
+		defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 		srv := mcp.ServerConfig{ID: "s-dang-" + mode, Name: "dangling", Transport: mcp.TransportStdio, Command: "m", Enabled: true}
 		mgr.Sync([]mcp.ServerConfig{srv}, false)
@@ -248,7 +248,7 @@ func TestDetachedSlotPreventsResurrectionAndGraceTimerCloseAllSafety(t *testing.
 				return mt, nil
 			},
 		})
-		defer func() { _ = mgr.CloseAll() }()
+		defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 		srv := mcp.ServerConfig{ID: "s-det", Name: "det", Transport: mcp.TransportStdio, Command: "m", Enabled: true, PerSession: true}
 		mgr.Sync([]mcp.ServerConfig{srv}, false)
@@ -358,7 +358,7 @@ func TestDetachedSlotPreventsResurrectionAndGraceTimerCloseAllSafety(t *testing.
 
 			// 再次关闭所有，确保所有曾启动的 per-session transport 均已被回收（无僵尸残留）。
 			mgr.Sync(nil, false)
-			if err := mgr.CloseAll(); err != nil {
+			if err := mgr.CloseAll(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			trMu.Lock()
@@ -420,7 +420,7 @@ func TestDetachedSlotPreventsResurrectionAndGraceTimerCloseAllSafety(t *testing.
 			defer wg.Done()
 			_ = mgr.Reconnect(context.Background(), srv.ID)
 		}()
-		if err := mgr.CloseAll(); err != nil {
+		if err := mgr.CloseAll(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		closedDone.Store(true)
@@ -469,7 +469,7 @@ func TestGetPromptErrorRedacted(t *testing.T) {
 			return mt, nil
 		},
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	srv := mcp.ServerConfig{
 		ID:        "s-prompt-sec",

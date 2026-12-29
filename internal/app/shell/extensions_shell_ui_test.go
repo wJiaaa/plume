@@ -352,10 +352,11 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 		fireCount int
 	)
 	oldWake := h.app.RT.Ext.Wakeups
-	testWake := wakeups.NewManagerWithClock(func(wakeups.FireEvent) {
+	testWake := wakeups.NewManagerWithClock(func(wakeups.FireEvent) bool {
 		clockMu.Lock()
 		fireCount++
 		clockMu.Unlock()
+		return true
 	}, nil, time.Hour, func() time.Time {
 		clockMu.Lock()
 		defer clockMu.Unlock()

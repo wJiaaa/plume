@@ -347,12 +347,12 @@ func (t *Controller) finishAsyncComposerSend(
 }
 
 // DeliverBackgroundNotice 将后台任务/监视器/定时唤醒通知压入 DeliveryBus 系统后台通知槽（400ms 聚合、按 sourceID 去重/可撤回），
-// 不直接塞入面向人类手动输入的 view.Queue。
-func (t *Controller) DeliverBackgroundNotice(sessionID, sourceID, payload string) {
+// 不直接塞入面向人类手动输入的 view.Queue；成功入队或派发主线程时返回 true，无效输入或无可用派发路径时返回 false。
+func (t *Controller) DeliverBackgroundNotice(sessionID, sourceID, payload string) bool {
 	sid := strings.TrimSpace(sessionID)
 	body := strings.TrimSpace(payload)
 	if t == nil || t.App == nil || t.App.RT == nil || sid == "" || body == "" {
-		return
+		return false
 	}
 	srcID, kind := delivery.ExtractBackgroundSourceID(body)
 	if sourceID != "" {
@@ -367,17 +367,21 @@ func (t *Controller) DeliverBackgroundNotice(sessionID, sourceID, payload string
 	}
 	if t.App.RT.Agent != nil {
 		t.App.RT.Agent.DeliveryBus().PushBackgroundNotice(notice)
-		return
+		return true
+	}
+	if !t.App.RT.HasDispatch() {
+		return false
 	}
 	formatted, meta := delivery.FormatSystemNoticesBatch([]delivery.SystemNotice{notice})
 	if strings.TrimSpace(formatted) == "" {
-		return
+		return false
 	}
 	t.App.RT.Dispatch(func() {
 		if v := t.App.Views[sid]; v != nil && !v.Disposed {
 			t.DeliverBackgroundBatchToView(v, formatted, meta)
 		}
 	})
+	return true
 }
 
 // OnBackgroundNoticesReady 在 UI 主线程响应 DeliveryBus 后台系统通知聚合就绪：

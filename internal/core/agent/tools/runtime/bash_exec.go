@@ -79,6 +79,7 @@ func RunBashBackground(tc *agent.ToolContext, spec BashExecSpec) agent.ToolOutpu
 			Summary: locales.ToolSummaryDeniedRun(label),
 		}
 	}
+	releaseBg = onceRelease(releaseBg)
 	snap, err := tc.BgJobs.Launch(bgjobs.LaunchRequest{
 		SessionID:       tc.SessionID,
 		ToolCallID:      tc.CallID,
@@ -88,6 +89,7 @@ func RunBashBackground(tc *agent.ToolContext, spec BashExecSpec) agent.ToolOutpu
 		CWD:             tc.Scope.CWD,
 		Policy:          spec.Policy,
 		TopLevelDeliver: tc.IsTopLevel,
+		OnDone:          releaseBg,
 	})
 	if err != nil {
 		if releaseBg != nil {
@@ -95,7 +97,6 @@ func RunBashBackground(tc *agent.ToolContext, spec BashExecSpec) agent.ToolOutpu
 		}
 		return StartCommandError(err, label)
 	}
-	trackBackgroundMutation(tc.BgJobs, tc.SessionID, snap.ID, releaseBg)
 	follow := fmt.Sprintf("Read its output with bash_output({ job_id: %q }).", snap.ID)
 	if tc.IsTopLevel {
 		follow = fmt.Sprintf("Keep working: its exit status and new output will be delivered when it ends, so do not poll it. Read earlier with bash_output({ job_id: %q }) only if needed.", snap.ID)
@@ -214,13 +215,23 @@ func RunBashForeground(ctx context.Context, tc *agent.ToolContext, spec BashExec
 	case <-timer.C:
 		flushLive()
 		if !hardLimit && tc != nil && tc.BgJobs != nil {
+			// 先申请按目录后台写锁，失败时必须在切管与 Adopt 之前直接强杀回收，避免孤儿后台进程绕过 ChangeLock。
+			releaseBg, lockErr := acquireBackgroundMutation(tc, spec.Command)
+			if lockErr != nil {
+				cancel()
+				// 锁冲突时强杀子进程树；子进程可能恰在临界点自行退出，忽略 Kill 错误并统一经 waitAfterKill 回收。
+				_ = proc.Kill(true)
+				waitAfterKill(waitCh, bashKillWaitTimeout)
+				sw.closeLog()
+				return agent.ToolOutput{
+					Content: lockErr.Error(),
+					IsError: true,
+					Summary: locales.ToolSummaryDeniedRun(label),
+					Changes: finishChanges(),
+				}
+			}
 			pr, pw := io.Pipe()
 			handedLog := sw.handover(pw)
-			var releaseBg func()
-			if cmdObs != nil {
-				// 前台观测仍持有 BeginMutation，提前接力获取按目录后台写锁，消除转后台瞬间的无锁窗口。
-				releaseBg, _ = acquireBackgroundMutation(tc, spec.Command)
-			}
 			snap := tc.BgJobs.Adopt(bgjobs.LaunchRequest{
 				SessionID:       tc.SessionID,
 				ToolCallID:      tc.CallID,
@@ -230,8 +241,8 @@ func RunBashForeground(ctx context.Context, tc *agent.ToolContext, spec BashExec
 				CWD:             tc.Scope.CWD,
 				Policy:          spec.Policy,
 				TopLevelDeliver: tc.IsTopLevel,
+				OnDone:          onceRelease(releaseBg),
 			}, proc, cancel, logPath, handedLog, outBuf, pr, pw)
-			trackBackgroundMutation(tc.BgJobs, tc.SessionID, snap.ID, releaseBg)
 			changeRef := finishChanges()
 			text := formatBufferWithHint(outBuf, logPath, "(no output yet)")
 			follow := fmt.Sprintf("Read it with bash_output({ job_id: %q }); stop it with bash_output({ job_id: %q, kill: true }).", snap.ID, snap.ID)

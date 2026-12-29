@@ -653,3 +653,45 @@ func TestOpenMemoryFilePreviewDoesNotMutateLastPromptedAt(t *testing.T) {
 		t.Fatalf("只读打开记忆预览弹窗绝不得写盘推进 LastPromptedAt，got=%d", afterEntries[0].LastPromptedAt)
 	}
 }
+
+func TestInitJobsRuntimeDeleteForgetsWakeupState(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	st, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatalf("open session store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	sum, err := st.CreateWithOptions(ctx, session.CreateOptions{Title: "Delete Forget Wakeups"})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: st})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	s := &state.App{RT: rt, DataDir: dataDir}
+	InitJobsRuntime(s, nil, nil, func(sessionID, payload string) bool { return true })
+	defer CloseJobsRuntime(s)
+
+	e1, _, err := s.RT.Ext.Wakeups.ScheduleWakeup(sum.ID, "call-del-1", 60, "check 1", "reason 1")
+	if err != nil {
+		t.Fatalf("ScheduleWakeup #1: %v", err)
+	}
+	if _, _, err := s.RT.Ext.Wakeups.ScheduleWakeup(sum.ID, "call-del-2", 120, "check 2", "reason 2"); err != nil {
+		t.Fatalf("ScheduleWakeup #2: %v", err)
+	}
+	if _, ok := s.RT.Ext.Wakeups.Delete(sum.ID, e1.ID); !ok || !s.RT.Ext.Wakeups.IsCallDropped(sum.ID, "call-del-1") {
+		t.Fatal("Delete 后应先标记 call-del-1 为 dropped")
+	}
+
+	if err := st.Delete(ctx, sum.ID); err != nil {
+		t.Fatalf("delete session: %v", err)
+	}
+	if got := s.RT.Ext.Wakeups.List(sum.ID); len(got) != 0 {
+		t.Fatalf("永久删除会话后应清空待触发唤醒，got=%+v", got)
+	}
+	if s.RT.Ext.Wakeups.IsCallDropped(sum.ID, "call-del-1") || s.RT.Ext.Wakeups.IsCallDropped(sum.ID, "call-del-2") {
+		t.Fatal("store.OnDeleted 必须调用 ForgetSession 清理已删除会话的 dropped 记录")
+	}
+}

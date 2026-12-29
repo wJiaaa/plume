@@ -264,11 +264,12 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		rt.Agent.SetScratchManager(rt.Data.ScratchMgr)
 		rt.Agent.SetFileChangesManager(rt.Data.FileChanges)
 		a.wireCollabHub()
-		turnhost.InitJobsRuntime(&a.App, reg, &a.panels.terminal, func(sid, payload string) {
-			if sid != "" && payload != "" {
-				sourceID, _ := delivery.ExtractBackgroundSourceID(payload)
-				a.turns.DeliverBackgroundNotice(sid, sourceID, payload)
+		turnhost.InitJobsRuntime(&a.App, reg, &a.panels.terminal, func(sid, payload string) bool {
+			if sid == "" || payload == "" {
+				return false
 			}
+			sourceID, _ := delivery.ExtractBackgroundSourceID(payload)
+			return a.turns.DeliverBackgroundNotice(sid, sourceID, payload)
 		})
 		if a.RT.Ext.BgJobs != nil && rt.Agent != nil {
 			bus := rt.Agent.DeliveryBus()
