@@ -11,9 +11,40 @@ import (
 	"plume/internal/app/state/extensions/browserdata"
 )
 
-// browserPanelSlotSurface 是尚未绑定具体多实例面板标签（ext:<pid>:<slot>:<tabID>）时的槽位级 SurfaceID，
-// 由 resolveBrowserSurface 在无已挂载浏览器实例时返回，供首个挂载面板通过 adoptUnassigned 认领。
-const browserPanelSlotSurface = "ext:" + webpage.BrowserPluginID + ":browser-panel"
+type surfaceRebindPage interface {
+	rebindSurface(surfaceID string, mountSeq uint64)
+}
+
+type tabSurfaceRebind struct {
+	tabID    string
+	handle   surfaceRebindPage
+	mountSeq uint64
+}
+
+func makeTabSurfaceRebind(t *managedTab, mountSeq uint64) tabSurfaceRebind {
+	item := tabSurfaceRebind{tabID: t.id, mountSeq: mountSeq}
+	if rp, ok := t.handle.(surfaceRebindPage); ok && rp != nil {
+		item.handle = rp
+	}
+	return item
+}
+
+func (m *BrowserManager) applyTabSurfaceRebinds(sid, surf string, items []tabSurfaceRebind) {
+	if m == nil || surf == "" || len(items) == 0 {
+		return
+	}
+	for _, item := range items {
+		if item.tabID == "" {
+			continue
+		}
+		if m.svc != nil {
+			m.svc.RebindLocalHTMLSurface(sid, item.tabID, surf, item.mountSeq)
+		}
+		if item.handle != nil {
+			item.handle.rebindSurface(surf, item.mountSeq)
+		}
+	}
+}
 
 func clonePoolSurfaceMaps(dst, src *sessionPool) {
 	dst.surfaceActiveID = maps.Clone(src.surfaceActiveID)
@@ -202,11 +233,12 @@ func (m *BrowserManager) BindSurfaceWindowKey(sessionID, surfaceID, windowKey st
 	rebound := false
 	var (
 		toClose   []BrowserPageHandle
+		toRebind  []tabSurfaceRebind
 		revokeIDs []string
 	)
 	m.mutate(func(next *browserManagerState) bool {
 		rebound = false
-		toClose, revokeIDs = toClose[:0], revokeIDs[:0]
+		toClose, toRebind, revokeIDs = toClose[:0], toRebind[:0], revokeIDs[:0]
 		pool := ensurePool(next, sid)
 		changed := false
 		if wkey != "" {
@@ -219,6 +251,7 @@ func (m *BrowserManager) BindSurfaceWindowKey(sessionID, surfaceID, windowKey st
 			}
 		}
 		rebindTab := func(t *managedTab) {
+			oldSurf := t.surfaceID
 			t.surfaceID = surf
 			if t.lease.Valid() && m.svc != nil {
 				if curSeq := m.svc.CurrentSurfaceMountSeq(t.lease, surf); curSeq > 0 {
@@ -230,6 +263,8 @@ func (m *BrowserManager) BindSurfaceWindowKey(sessionID, surfaceID, windowKey st
 				toClose = append(toClose, t.handle)
 				t.handle, t.loaded = nil, false
 				revokeIDs = append(revokeIDs, t.id)
+			} else if oldSurf != surf {
+				toRebind = append(toRebind, makeTabSurfaceRebind(t, t.mountSeq))
 			}
 			rebound = true
 			changed = true
@@ -256,6 +291,7 @@ func (m *BrowserManager) BindSurfaceWindowKey(sessionID, surfaceID, windowKey st
 			m.svc.RevokeLocalHTMLByTab(sid, id)
 		}
 	}
+	m.applyTabSurfaceRebinds(sid, surf, toRebind)
 	closeBrowserHandles(toClose)
 	if rebound {
 		m.notifyChange()

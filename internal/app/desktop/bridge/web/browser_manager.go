@@ -96,7 +96,7 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 	var mountSeq uint64
 	if normLease.Valid() {
 		if surf == "" {
-			surf = "browser-panel:" + sid
+			surf = webpage.BrowserPanelKind
 		}
 		if m.svc == nil {
 			return PreparedOpenTab{}, webpage.ErrLeaseRevoked
@@ -116,10 +116,13 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 		existingHandle BrowserPageHandle
 		prepErr        error
 		newTabID       string
+		rebindTab      tabSurfaceRebind
+		rebindSurf     string
 	)
 	now := m.now()
 	m.mutate(func(next *browserManagerState) bool {
 		prep, existingHandle, prepErr = PreparedOpenTab{}, nil, nil
+		rebindTab, rebindSurf = tabSurfaceRebind{}, ""
 		pool := ensurePool(next, sid)
 		pool.restoredOnly = false
 		touch := m.touchSeq.Add(1)
@@ -160,17 +163,9 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 				tab.sessionState = nil
 				tab.cachedFavicon = nil
 			}
-			if normLease.Valid() {
-				tab.lease = normLease
-				if effSurf != "" && (tab.surfaceID == "" || !fromAgent) {
-					tab.surfaceID = effSurf
-					if wk := pool.surfaceWindowKeys[effSurf]; wk != "" {
-						tab.windowKey = wk
-					}
-					tab.mountSeq = mountSeq
-				} else if tab.surfaceID == effSurf {
-					tab.mountSeq = mountSeq
-				}
+			if rebind, ok := assignReusedTabLeaseLocked(pool, tab, normLease, effSurf, mountSeq, fromAgent); ok {
+				rebindSurf = effSurf
+				rebindTab = rebind
 			}
 			tab.target, tab.url = target, target.URL
 			if tab.title == "" {
@@ -212,12 +207,45 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 	if prepErr != nil {
 		return PreparedOpenTab{}, prepErr
 	}
+	if rebindTab.tabID != "" {
+		m.applyTabSurfaceRebinds(sid, rebindSurf, []tabSurfaceRebind{rebindTab})
+	}
 	if existingHandle != nil {
 		hydrateTabInfoFromHandle(&prep.Info, existingHandle)
 	}
 	m.persistTabsAsync()
 	m.notifyChange()
 	return prep, nil
+}
+
+func assignReusedTabLeaseLocked(
+	pool *sessionPool,
+	tab *managedTab,
+	normLease webpage.Lease,
+	effSurf string,
+	mountSeq uint64,
+	fromAgent bool,
+) (tabSurfaceRebind, bool) {
+	if !normLease.Valid() {
+		return tabSurfaceRebind{}, false
+	}
+	tab.lease = normLease
+	if effSurf != "" && (isUnassignedBrowserSurface(tab.surfaceID) || (!fromAgent && !isUnassignedBrowserSurface(effSurf))) {
+		oldSurf := tab.surfaceID
+		tab.surfaceID = effSurf
+		if wk := pool.surfaceWindowKeys[effSurf]; wk != "" {
+			tab.windowKey = wk
+		}
+		tab.mountSeq = mountSeq
+		if oldSurf != effSurf {
+			return makeTabSurfaceRebind(tab, mountSeq), true
+		}
+		return tabSurfaceRebind{}, false
+	}
+	if tab.surfaceID == effSurf {
+		tab.mountSeq = mountSeq
+	}
+	return tabSurfaceRebind{}, false
 }
 
 // CompleteOpenTab 完成预留标签页的句柄创建、模式同步、导航加载与状态刷新。

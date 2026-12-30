@@ -82,7 +82,13 @@ func (c *Controller) openNewBrowserPanel(sessionID string) (statewf.PanelTabRef,
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: poolSID}
 	ref, ok := c.deps.OpenBrowserTab(scope, false)
 	if ok && ref.Valid() {
-		c.rememberPrimarySurface(poolSID, c.BrowserSurfaceID(ref.ID))
+		surf := c.BrowserSurfaceID(ref.ID)
+		c.rememberPrimarySurface(poolSID, surf)
+		// 因为面板首帧渲染早于 postUI 的 SyncSurfaceMount，所以开板当下即登记初始 MountSeq 并收编冷启动无主标签，避免首帧闪回起始页。
+		if svc := c.Service(); svc != nil {
+			svc.EnsureSurfaceMountSeq(c.BrowserLease(), surf, true)
+			c.bindPanelSurfaceWindowKey(poolSID, surf, ref.ID, false)
+		}
 		return ref, true
 	}
 	return statewf.PanelTabRef{}, false

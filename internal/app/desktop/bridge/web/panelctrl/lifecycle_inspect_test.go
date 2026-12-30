@@ -411,3 +411,91 @@ func TestDevToolsCrashRecoveryMetaDedupAndSettingsStoreOrphanCleanup(t *testing.
 		t.Fatalf("ResolveOmniboxInput 应使用最新 2bA 单轨搜索引擎，got=%q err=%v", resolved, err)
 	}
 }
+
+func TestColdOpenURLAdoptedImmediatelyWhenBrowserPanelOpens(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	drv := &fakeWebDriver{}
+	svc := deskweb.NewService(deskweb.ServiceOptions{DataDir: dataDir, PageDriver: drv})
+	defer svc.Close()
+
+	const (
+		sid       = "sess-cold-open"
+		targetURL = "https://api.open-meteo.com/v1/forecast?latitude=24.48&longitude=118.08"
+	)
+
+	pctrl := newFakePanelController()
+	nextPanelTabID := 0
+	bctrl := New(Deps{
+		Service:         svc,
+		PanelCtrl:       pctrl,
+		ActiveSessionID: func() string { return sid },
+		OpenBrowserTab: func(scope statewf.PanelOwnerKey, background bool) (statewf.PanelTabRef, bool) {
+			nextPanelTabID++
+			ref := statewf.PanelTabRef{
+				ID:    nextPanelTabID,
+				Kind:  string(statewf.PanelBrowser),
+				Key:   "browser:panel-1",
+				Owner: scope,
+			}
+			pctrl.addTab(ref, false)
+			if !background {
+				pctrl.activeTab = ref
+				pctrl.hasActive = true
+				pctrl.open = true
+			}
+			return ref, true
+		},
+		FocusBrowserTab: func(tabID int) bool {
+			ref, ok := pctrl.TabByID(tabID)
+			if !ok {
+				return false
+			}
+			pctrl.activeTab = ref
+			pctrl.hasActive = true
+			pctrl.open = true
+			return true
+		},
+	})
+	defer bctrl.Close()
+
+	// 1. 复现聊天点击外链冷启动路径：右侧浏览器面板尚未打开时先 OpenURL(surfaceID="")，再 OpenBrowserPanel(sid)。
+	opened, err := bctrl.OpenURL(ctx, sid, "", targetURL, "", true)
+	if err != nil {
+		t.Fatalf("cold OpenURL failed: %v", err)
+	}
+	bctrl.OpenBrowserPanel(sid)
+	if nextPanelTabID != 1 {
+		t.Fatalf("OpenBrowserPanel 应打开第 1 个浏览器面板标签，got=%d", nextPanelTabID)
+	}
+	surf := bctrl.BrowserSurfaceID(1)
+
+	// 2. 面板刚展开时即应可见目标标签（不得停留在 activeTab == nil 的空起始页）。
+	snapBeforeSync := bctrl.SampleBrowserSnapshot(sid, surf)
+	if snapBeforeSync.ActiveTab == nil || snapBeforeSync.ActiveTab.ID != opened.ID || snapBeforeSync.ActiveTab.URL != targetURL {
+		t.Fatalf("面板刚打开后应立即展示冷启动标签，实际 active=%+v tabs=%+v", snapBeforeSync.ActiveTab, snapBeforeSync.Tabs)
+	}
+
+	// 3. 随后 BuildBrowserPane 执行 SyncSurfaceMount，不得销毁既有活页句柄，快照仍精确保留单张标签。
+	bctrl.BindPanelTabSession(1, sid)
+	bctrl.SyncSurfaceMount(surf, 1, 1, state.MainWindowID, false, func(mygo.WebViewOptions) *mygo.WebView { return nil }, true)
+	if pg := drv.page(opened.ID); pg == nil || pg.IsClosed() {
+		t.Fatalf("主窗首次 SyncSurfaceMount 不得销毁冷启动活页句柄：pg=%v", pg)
+	}
+	snapAfterSync := bctrl.SampleBrowserSnapshot(sid, surf)
+	if len(snapAfterSync.Tabs) != 1 || snapAfterSync.ActiveTab == nil || snapAfterSync.ActiveTab.ID != opened.ID {
+		t.Fatalf("SyncSurfaceMount 后应保留单一活页标签：%+v", snapAfterSync)
+	}
+
+	// 4. 再次点击相同链接应复用同一标签，不产生重复标签。
+	reopened, err := bctrl.OpenURL(ctx, sid, "", targetURL, "", true)
+	if err != nil {
+		t.Fatalf("second OpenURL failed: %v", err)
+	}
+	if reopened.ID != opened.ID {
+		t.Fatalf("二次点击同一链接应复用首张标签 %s，实际新建了 %s", opened.ID, reopened.ID)
+	}
+	if all := svc.BrowserManager().ListTabs(sid); len(all) != 1 {
+		t.Fatalf("二次点击后会话池应仅有 1 张标签，实际=%d (%+v)", len(all), all)
+	}
+}

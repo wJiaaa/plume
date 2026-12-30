@@ -28,6 +28,7 @@ const (
 
 type browserPageState struct {
 	sessionID                                               string
+	surfaceID                                               string
 	policyOpts                                              webpage.PolicyOptions
 	lastURL, lastTitle, localToken                          string
 	agentMode, agentModeSynced                              bool
@@ -90,7 +91,7 @@ func newBrowserPage(
 		routeWakeCh: make(chan struct{}, 1),
 	}
 	bp.st.Store(&browserPageState{
-		sessionID: normBind.SessionID, policyOpts: polOpts, lastURL: initURL, lastTitle: lastTitle,
+		sessionID: normBind.SessionID, surfaceID: normBind.SurfaceID, policyOpts: polOpts, lastURL: initURL, lastTitle: lastTitle,
 		agentMode: fromAgent, mountSeq: normBind.MountSeq,
 		viewport: browserdata.NormalizeViewport(ViewportSpec{}), lastAppliedZoom: 1.0,
 	})
@@ -314,6 +315,33 @@ func (p *browserPage) SessionID() string {
 	return p.binding.SessionID
 }
 
+func (p *browserPage) currentBinding() webpage.PageBinding {
+	st := p.loadState()
+	b := p.binding
+	if sid := strings.TrimSpace(st.sessionID); sid != "" {
+		b.SessionID = sid
+	}
+	if surf := strings.TrimSpace(st.surfaceID); surf != "" {
+		b.SurfaceID = surf
+	}
+	if st.mountSeq > 0 {
+		b.MountSeq = st.mountSeq
+	}
+	return b
+}
+
+func (p *browserPage) rebindSurface(surfaceID string, mountSeq uint64) {
+	surf := strings.TrimSpace(surfaceID)
+	p.updateState(func(s *browserPageState) {
+		if surf != "" {
+			s.surfaceID = surf
+		}
+		if mountSeq > 0 {
+			s.mountSeq = mountSeq
+		}
+	})
+}
+
 func (p *browserPage) promoteMountSeq(seq uint64) {
 	p.updateState(func(s *browserPageState) {
 		if seq > s.mountSeq {
@@ -394,11 +422,7 @@ func (p *browserPage) Load(_ context.Context, target webpage.ResolvedTarget) err
 		if p.svc == nil {
 			return webpage.ErrInvalidLocalHTML
 		}
-		binding := p.binding
-		binding.SessionID = curSID
-		if seq := p.loadState().mountSeq; seq > binding.MountSeq {
-			binding.MountSeq = seq
-		}
+		binding := p.currentBinding()
 		tok, localURL := p.svc.RegisterLocalHTML(binding, target.LocalPath, pg, polOpts)
 		if tok == "" || localURL == "" {
 			return webpage.ErrInvalidLocalHTML

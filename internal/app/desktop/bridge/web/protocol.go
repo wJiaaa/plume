@@ -405,6 +405,30 @@ func (s *Service) MigrateLocalHTMLTokens(fromSID, toSID string) {
 	})
 }
 
+// RebindLocalHTMLSurface 在无主标签被首个具体浏览器面板认领时，原子同步既有 plume-local 令牌的表面与 MountSeq。
+func (s *Service) RebindLocalHTMLSurface(sessionID, tabID, surfaceID string, mountSeq uint64) {
+	sid, tid, surf := strings.TrimSpace(sessionID), strings.TrimSpace(tabID), strings.TrimSpace(surfaceID)
+	if s == nil || sid == "" || tid == "" || surf == "" {
+		return
+	}
+	s.mutate(func(next *serviceState) bool {
+		changed := false
+		for tok, entry := range next.localTokens {
+			if entry == nil || entry.binding.SessionID != sid || entry.binding.ResourceID != tid {
+				continue
+			}
+			cp := *entry
+			cp.binding.SurfaceID = surf
+			if mountSeq > 0 {
+				cp.binding.MountSeq = mountSeq
+			}
+			next.localTokens[tok] = &cp
+			changed = true
+		}
+		return changed
+	})
+}
+
 // RevokeAllLocalHTML 吊销当前服务下全部 plume-local 令牌。
 func (s *Service) RevokeAllLocalHTML() {
 	s.revokeLocalTokensMatching(func(*localTokenEntry) bool { return true })

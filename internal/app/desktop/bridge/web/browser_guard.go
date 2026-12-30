@@ -384,7 +384,7 @@ func (p *browserPage) handleWindowOpen(req mygo.WindowOpenRequest) *mygo.WindowO
 		return opts
 	}
 	if p.driver != nil {
-		go p.driver.openBackgroundTab(p.binding, rawURL)
+		go p.driver.openBackgroundTab(p.currentBinding(), rawURL)
 	}
 	return nil
 }

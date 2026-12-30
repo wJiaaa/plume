@@ -211,6 +211,24 @@ func (b *Bridge) EnsureService() *deskweb.Service {
 	return b.EnsureServiceWithDriver(nil)
 }
 
+func (b *Bridge) defaultMainWindowWebViewFactory() webpage.WebViewFactory {
+	if b == nil || b.deps.MainWindow == nil {
+		return nil
+	}
+	// 因为冷启动外链、Agent browser_open 与后台搜索可能早于面板 SyncSurfaceMount 建页，所以始终绑定主窗默认 WebView 工厂。
+	return func(opts mygo.WebViewOptions) (*mygo.WebView, error) {
+		win := b.deps.MainWindow()
+		if win == nil {
+			return nil, webpage.ErrDriverUnavailable
+		}
+		wv, err := win.NewWebView(opts)
+		if err == nil && wv == nil {
+			return nil, webpage.ErrDriverUnavailable
+		}
+		return wv, err
+	}
+}
+
 // EnsureServiceWithDriver 使用指定页面驱动（nil 表示默认驱动）懒创建并原子发布 *deskweb.Service。
 func (b *Bridge) EnsureServiceWithDriver(drv deskweb.PageDriver) *deskweb.Service {
 	if b == nil || b.isClosing() || b.deps.App == nil {
@@ -224,6 +242,7 @@ func (b *Bridge) EnsureServiceWithDriver(drv deskweb.PageDriver) *deskweb.Servic
 		DataDir:             app.DataDir,
 		LifeCtx:             b.lifeCtx,
 		MainWindow:          b.deps.MainWindow,
+		DefaultNewWebView:   b.defaultMainWindowWebViewFactory(),
 		PageDriver:          drv,
 		HasAnyWindowFocused: b.hasWindowFocused,
 		ResolveSessionCWD:   app.SessionCWD,

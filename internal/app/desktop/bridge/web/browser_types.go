@@ -444,14 +444,14 @@ type browserManagerState struct {
 
 func isUnassignedBrowserSurface(surfaceID string) bool {
 	s := strings.TrimSpace(surfaceID)
-	return s == "" || s == browserPanelSlotSurface
+	return s == "" || s == webpage.BrowserPanelKind
 }
 
 func matchesSurfaceForOpen(existingSurf, reqSurf string, fromAgent bool) bool {
 	if fromAgent || reqSurf == "" {
 		return true
 	}
-	return existingSurf == reqSurf || existingSurf == ""
+	return existingSurf == reqSurf || isUnassignedBrowserSurface(existingSurf)
 }
 
 func findReusableTabForOpen(
@@ -487,7 +487,7 @@ func findReusableTabForOpen(
 		candID = pool.activeIDForSurface(surf)
 	}
 	if cand := findTab(pool, candID); cand != nil &&
-		(surf == "" || cand.surfaceID == surf || cand.surfaceID == "") &&
+		(surf == "" || cand.surfaceID == surf || isUnassignedBrowserSurface(cand.surfaceID)) &&
 		(!normLease.Valid() || !cand.lease.Valid() || cand.lease == normLease) {
 		return cand
 	}

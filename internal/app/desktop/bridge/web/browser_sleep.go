@@ -566,7 +566,7 @@ func (m *BrowserManager) BindDormantTabLease(sessionID, tabID string, lease webp
 		surf = strings.TrimSpace(surfaceID)
 	}
 	if surf == "" {
-		surf = "browser-panel:" + sid
+		surf = webpage.BrowserPanelKind
 	}
 	mountSeq := m.svc.EnsureSurfaceMountSeq(normLease, surf, true)
 	if mountSeq == 0 {
