@@ -15,10 +15,11 @@ const (
 	hostWriterNormalMaxFrames = hostWriterMaxFrames - hostWriterReservedFrames
 	// 因为线帧上限由 pluginapi.MaxFrameBytes 单点定义，所以普通业务队列按单帧上限加 4 MiB 冗余派生，
 	// 确保最大 32 MiB 线帧（含 24 MiB 能力数据面与末尾 LF）可稳定入队且不挤占控制帧预留。
-	hostWriterNormalMaxBytes = pluginapi.MaxFrameBytes + 4*1024*1024
-	hostWriterMaxBytes       = hostWriterNormalMaxBytes + hostWriterReservedBytes
-	hostMaxInboundInflight   = 16
-	hostTombstoneCapacity    = 128
+	hostWriterNormalMaxBytes       = pluginapi.MaxFrameBytes + 4*1024*1024
+	hostWriterMaxBytes             = hostWriterNormalMaxBytes + hostWriterReservedBytes
+	hostMaxInboundInflight         = 16
+	hostTombstoneCapacity          = 128
+	hostUIHTMLPublishQueueCapacity = 64
 
 	handshakeBudgetMs             = 3000
 	defaultPingBudgetMs           = 2000

@@ -76,10 +76,18 @@ var (
 	// forbiddenEnvExact 列出禁止外部插件通过 env 或 tempDirEnvKey 覆盖的高危注入键（大写）。
 	forbiddenEnvExact = map[string]bool{
 		"BASH_ENV": true, "ENV": true, "ZDOTDIR": true, "IFS": true,
-		"PROMPT_COMMAND": true, "CDPATH": true, "NODE_OPTIONS": true, "PYTHONSTARTUP": true,
-		"PYTHONPATH": true, "RUBYOPT": true, "PERL5OPT": true, "GOFLAGS": true,
-		"GIT_SSH_COMMAND": true, "GIT_EXEC_PATH": true, "PATH": true, "HOME": true,
-		"USER": true, "SHELL": true,
+		"PROMPT_COMMAND": true, "CDPATH": true, "SHELLOPTS": true, "BASHOPTS": true,
+		"PS4": true, "FPATH": true, "NODE_OPTIONS": true, "NODE_PATH": true,
+		"PYTHONSTARTUP": true, "PYTHONPATH": true, "PYTHONHOME": true, "PYTHONUSERBASE": true,
+		"RUBYOPT": true, "RUBYLIB": true, "PERL5OPT": true, "PERL5LIB": true, "PERLLIB": true,
+		"GOFLAGS": true, "GOENV": true, "JAVA_TOOL_OPTIONS": true, "_JAVA_OPTIONS": true,
+		"JDK_JAVA_OPTIONS": true, "DOTNET_STARTUP_HOOKS": true,
+		"GIT_SSH_COMMAND": true, "GIT_SSH": true, "GIT_EXEC_PATH": true, "GIT_EXTERNAL_DIFF": true,
+		"GIT_PAGER": true, "GIT_EDITOR": true, "GIT_SEQUENCE_EDITOR": true, "GIT_ASKPASS": true,
+		"GIT_PROXY_COMMAND": true, "GIT_TEMPLATE_DIR": true, "GIT_CONFIG": true,
+		"GIT_CONFIG_GLOBAL": true, "GIT_CONFIG_SYSTEM": true, "GIT_CONFIG_PARAMETERS": true,
+		"GIT_CONFIG_COUNT": true, "SSH_ASKPASS": true, "LESSOPEN": true, "LESSCLOSE": true,
+		"PATH": true, "PATHEXT": true, "COMSPEC": true, "HOME": true, "USER": true, "SHELL": true,
 	}
 
 	protectedHomeSubdirs = []string{
@@ -306,10 +314,16 @@ func buildPlatformExecCmdForOS(goos, systemRoot, binaryPath string, args []strin
 	return exec.Command(sbPath, append(append(sandbox.SeatbeltArgs(policy), binaryPath), args...)...), nil
 }
 
-// isDangerousEnvKey 大小写不敏感判断环境变量键是否属于高危注入键（LD_*/DYLD_* 及解释器/路径覆盖键）。
+// isDangerousEnvKey 大小写不敏感判断环境变量键是否属于高危注入键（LD_*/DYLD_*/BASH_FUNC_*/GIT_CONFIG_* 及解释器/路径覆盖键）。
 func isDangerousEnvKey(key string) bool {
 	upper := strings.ToUpper(strings.TrimSpace(key))
-	return upper == "" || strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_") || forbiddenEnvExact[upper]
+	return upper == "" ||
+		strings.HasPrefix(upper, "LD_") ||
+		strings.HasPrefix(upper, "DYLD_") ||
+		strings.HasPrefix(upper, "BASH_FUNC_") ||
+		strings.HasPrefix(upper, "GIT_CONFIG_KEY_") ||
+		strings.HasPrefix(upper, "GIT_CONFIG_VALUE_") ||
+		forbiddenEnvExact[upper]
 }
 
 // buildSpawnEnv 在消毒后的基础环境上依次执行 stripEnv 剥离、安全 env 注入、tempDirEnvKey 写入与 NO_PROXY 硬化。

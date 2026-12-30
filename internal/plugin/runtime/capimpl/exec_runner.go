@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -27,16 +28,78 @@ const (
 	maxExecCaptureBytes = 256 * 1024
 )
 
-var forbiddenPluginEnvKeys = map[string]bool{
-	"LD_PRELOAD":            true,
-	"LD_LIBRARY_PATH":       true,
-	"DYLD_INSERT_LIBRARIES": true,
-	"DYLD_LIBRARY_PATH":     true,
-	"DYLD_FRAMEWORK_PATH":   true,
-	"BASH_ENV":              true,
-	"ENV":                   true,
-	"ZDOTDIR":               true,
-}
+var (
+	// forbiddenPluginEnvPrefixes 拦截动态链接器、导出 Shell 函数与 Git 配置注入等高危前缀（大写）。
+	forbiddenPluginEnvPrefixes = []string{
+		"LD_",
+		"DYLD_",
+		"BASH_FUNC_",
+		"GIT_CONFIG_KEY_",
+		"GIT_CONFIG_VALUE_",
+	}
+
+	// forbiddenPluginEnvKeys 拦截可劫持自动放行只读命令（如 git/shell/解释器/分页器）的高危环境变量键（大写）。
+	forbiddenPluginEnvKeys = map[string]bool{
+		"PATH":                      true,
+		"PATHEXT":                   true,
+		"COMSPEC":                   true,
+		"HOME":                      true,
+		"USER":                      true,
+		"LOGNAME":                   true,
+		"SHELL":                     true,
+		"BASH_ENV":                  true,
+		"ENV":                       true,
+		"ZDOTDIR":                   true,
+		"IFS":                       true,
+		"PROMPT_COMMAND":            true,
+		"CDPATH":                    true,
+		"SHELLOPTS":                 true,
+		"BASHOPTS":                  true,
+		"PS4":                       true,
+		"FPATH":                     true,
+		"NODE_OPTIONS":              true,
+		"NODE_PATH":                 true,
+		"PYTHONSTARTUP":             true,
+		"PYTHONPATH":                true,
+		"PYTHONHOME":                true,
+		"PYTHONUSERBASE":            true,
+		"RUBYOPT":                   true,
+		"RUBYLIB":                   true,
+		"PERL5OPT":                  true,
+		"PERL5LIB":                  true,
+		"PERLLIB":                   true,
+		"GOFLAGS":                   true,
+		"GOENV":                     true,
+		"JAVA_TOOL_OPTIONS":         true,
+		"_JAVA_OPTIONS":             true,
+		"JDK_JAVA_OPTIONS":          true,
+		"DOTNET_STARTUP_HOOKS":      true,
+		"RUSTFLAGS":                 true,
+		"CARGO_BUILD_RUSTC_WRAPPER": true,
+		"GIT_SSH_COMMAND":           true,
+		"GIT_SSH":                   true,
+		"GIT_EXEC_PATH":             true,
+		"GIT_EXTERNAL_DIFF":         true,
+		"GIT_PAGER":                 true,
+		"GIT_EDITOR":                true,
+		"GIT_SEQUENCE_EDITOR":       true,
+		"GIT_ASKPASS":               true,
+		"GIT_PROXY_COMMAND":         true,
+		"GIT_TEMPLATE_DIR":          true,
+		"GIT_CONFIG":                true,
+		"GIT_CONFIG_GLOBAL":         true,
+		"GIT_CONFIG_SYSTEM":         true,
+		"GIT_CONFIG_PARAMETERS":     true,
+		"GIT_CONFIG_COUNT":          true,
+		"SSH_ASKPASS":               true,
+		"PAGER":                     true,
+		"LESSOPEN":                  true,
+		"LESSCLOSE":                 true,
+		"EDITOR":                    true,
+		"VISUAL":                    true,
+		"BROWSER":                   true,
+	}
+)
 
 func (r *Router) runSandboxedCommand(
 	ctx context.Context,
@@ -194,19 +257,66 @@ func clampExecTimeout(ms int) time.Duration {
 	return d
 }
 
+func isForbiddenPluginEnvKey(key string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(key))
+	if upper == "" {
+		return true
+	}
+	for _, prefix := range forbiddenPluginEnvPrefixes {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
+	return forbiddenPluginEnvKeys[upper]
+}
+
+func hasEnvControlChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func appendPluginEnv(base []string, extra map[string]string) []string {
 	out := append([]string(nil), base...)
-	for k, v := range extra {
+	if len(extra) == 0 {
+		return out
+	}
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	caseInsensitive := runtime.GOOS == "windows"
+	for _, k := range keys {
+		v := extra[k]
 		key := strings.TrimSpace(k)
-		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(v, '\x00') {
+		if key == "" || key != k || hasEnvControlChar(key) || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(v, '\x00') {
 			continue
 		}
-		if forbiddenPluginEnvKeys[strings.ToUpper(key)] {
+		if isForbiddenPluginEnvKey(key) {
 			continue
 		}
-		out = append(out, key+"="+v)
+		out = upsertEnvEntry(out, key, v, caseInsensitive)
 	}
 	return out
+}
+
+func upsertEnvEntry(env []string, key, val string, caseInsensitive bool) []string {
+	entry := key + "=" + val
+	for i, kv := range env {
+		existingKey, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if (caseInsensitive && strings.EqualFold(existingKey, key)) || (!caseInsensitive && existingKey == key) {
+			env[i] = entry
+			return env
+		}
+	}
+	return append(env, entry)
 }
 
 func mapApproveError(ctx context.Context, err error) error {

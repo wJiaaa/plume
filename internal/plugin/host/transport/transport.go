@@ -99,6 +99,8 @@ type HostTransport struct {
 	tombstones      *hostTombstones
 	cancelGraces    map[string]*cancelGraceEntry
 	inboundCaps     map[string]context.CancelFunc
+	uiHTMLCh        chan pluginapi.UIPublishBody
+	uiHTMLDone      chan struct{}
 
 	stderrBytes atomic.Int64
 	readDone    chan struct{}
@@ -301,6 +303,23 @@ func (t *HostTransport) ReadDone() <-chan struct{} { return t.readDone }
 
 // StderrDone 返回 stderr 读循环退出信号通道。
 func (t *HostTransport) StderrDone() <-chan struct{} { return t.stderrDone }
+
+var closedUIHTMLDone = func() chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}()
+
+// UIHTMLDone 返回异步 UI 视图事件派发协程退出信号通道；若从未启动派发协程则返回已关闭通道。
+func (t *HostTransport) UIHTMLDone() <-chan struct{} {
+	t.mu.Lock()
+	done := t.uiHTMLDone
+	t.mu.Unlock()
+	if done == nil {
+		return closedUIHTMLDone
+	}
+	return done
+}
 
 // StderrBytes 返回连接生命周期内从插件 stderr 排空的总字节数。
 func (t *HostTransport) StderrBytes() int64 { return t.stderrBytes.Load() }

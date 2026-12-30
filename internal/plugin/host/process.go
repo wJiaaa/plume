@@ -336,14 +336,7 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 			}
 		}
 
-		select {
-		case <-inst.transport.ReadDone():
-		case <-time.After(200 * time.Millisecond):
-		}
-		select {
-		case <-inst.transport.StderrDone():
-		case <-time.After(200 * time.Millisecond):
-		}
+		inst.waitTransportDrained()
 
 		select {
 		case <-inst.waitDone:
@@ -358,6 +351,19 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 		return err
 	}
 	return waitTimeoutErr
+}
+
+func (inst *runningInstance) waitTransportDrained() {
+	for _, done := range []<-chan struct{}{
+		inst.transport.ReadDone(),
+		inst.transport.StderrDone(),
+		inst.transport.UIHTMLDone(),
+	} {
+		select {
+		case <-done:
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 func (inst *runningInstance) notifyClosed() {

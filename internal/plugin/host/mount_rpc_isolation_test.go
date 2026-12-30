@@ -308,3 +308,97 @@ func TestHostHTMLPublishGenerationAndActionRealSlotIDSessionID(t *testing.T) {
 		t.Fatal("timed out waiting for plugin OnUIAction")
 	}
 }
+
+func TestHostDropsUnauthorizedViewEventAndCountsDroppedUI(t *testing.T) {
+	const pid = "plume.uipublish.auth"
+	var htmlCalls atomic.Int32
+	manifest := pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              pid,
+		Version:         "1.0.0",
+		DisplayName:     "No UIPublish Probe",
+		API:             pluginapi.V2_15Range,
+		Runtime:         pluginapi.RuntimeNativeBin,
+		UISlots: []pluginapi.UISlotDecl{
+			{Kind: pluginapi.UISlotComposerChip, ID: "chip-slot", Title: "Chip"},
+		},
+	}
+
+	host := New(Config{
+		DataDir: t.TempDir(),
+		OnUIHTMLPublish: func(string, string, pluginapi.UIPublishBody) {
+			htmlCalls.Add(1)
+		},
+	})
+	t.Cleanup(func() { _ = host.Close(context.Background()) })
+
+	err := host.RegisterInProcessPlugin(InProcessPluginSpec{
+		Manifest: manifest,
+		RunStream: func(_ context.Context, r io.Reader, w io.Writer) error {
+			br := bufio.NewReaderSize(r, 64*1024)
+			for {
+				env, rerr := pluginapi.ReadFrame(br)
+				if rerr != nil {
+					return nil
+				}
+				if env.Kind != pluginapi.KindRequest {
+					continue
+				}
+				switch env.Op {
+				case pluginapi.OpHello:
+					req, derr := pluginapi.DecodeHelloRequest(env.Body)
+					if derr != nil {
+						return derr
+					}
+					sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_15Range)
+					if nerr != nil {
+						return nerr
+					}
+					body, _ := json.Marshal(pluginapi.HelloResponse{
+						PluginID:       req.PluginID,
+						PluginVersion:  req.PluginVersion,
+						ManifestSHA256: req.ManifestSHA256,
+						Selected:       sel,
+						Nonce:          req.Nonce,
+						Concurrency:    2,
+					})
+					_ = pluginapi.WriteFrame(w, pluginapi.Envelope{V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: env.ID, OK: pluginapi.BoolPtr(true), Body: body})
+				case pluginapi.OpUIMount:
+					evPub, _ := json.Marshal(pluginapi.UIPublishBody{
+						SurfaceID: "panel-surf",
+						SlotID:    "chip-slot",
+						Event:     "unauthorized.event",
+						Payload:   json.RawMessage(`{"secret":1}`),
+					})
+					_ = pluginapi.WriteFrame(w, pluginapi.Envelope{V: pluginapi.ProtocolVersion, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIPublish, Body: evPub})
+					_ = pluginapi.WriteFrame(w, pluginapi.Envelope{V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: env.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{}`)})
+				case pluginapi.OpPing, pluginapi.OpShutdown:
+					_ = pluginapi.WriteFrame(w, pluginapi.Envelope{V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: env.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{}`)})
+					if env.Op == pluginapi.OpShutdown {
+						return nil
+					}
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("RegisterInProcessPlugin failed: %v", err)
+	}
+
+	ctx := context.Background()
+	if _, _, err := host.MountUI(ctx, pid, pluginapi.UIMountRequest{
+		SurfaceID: "panel-surf",
+		SlotID:    "chip-slot",
+		Kind:      pluginapi.UISlotComposerChip,
+		MountSeq:  1,
+	}); err != nil {
+		t.Fatalf("MountUI failed: %v", err)
+	}
+
+	if got := htmlCalls.Load(); got != 0 {
+		t.Fatalf("OnUIHTMLPublish called %d times without CapUIPublish, want 0", got)
+	}
+	if got := host.Stats().DroppedUI; got != 1 {
+		t.Fatalf("Stats().DroppedUI = %d, want 1", got)
+	}
+}

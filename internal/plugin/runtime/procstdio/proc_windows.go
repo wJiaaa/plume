@@ -175,6 +175,7 @@ func terminateProcessTree(
 	cmd *exec.Cmd,
 	pid int,
 	closeStdin func(),
+	closeOutput func(),
 	handle *osProcHandle,
 	waitDone <-chan struct{},
 	ioDone <-chan struct{},
@@ -208,8 +209,7 @@ func terminateProcessTree(
 		// 最后兜底直接终止主子进程句柄；已退场时忽略错误。
 		_ = cmd.Process.Kill()
 	}
-	<-waitDone
-	<-ioDone
+	waitAfterForceKill(waitDone, ioDone, closeOutput)
 }
 
 func waitWinChannelsWithGrace(waitDone, ioDone, forceCh <-chan struct{}, grace time.Duration) bool {

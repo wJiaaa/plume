@@ -186,7 +186,7 @@ func (m *Manager) Kill(ctx context.Context, pluginID, procID string, force bool)
 		return KillResult{}, err
 	}
 	proc.terminate(force)
-	return KillResult{OK: true, Exited: true, ExitCode: proc.finalExitCode()}, nil
+	return KillResult{OK: true, Exited: isClosed(proc.finished), ExitCode: proc.finalExitCode()}, nil
 }
 
 // CloseInstance 仅强杀并等待指定 (pluginID, instanceGen) 代际名下的受控子进程退出，绝不干扰同插件其他代际。

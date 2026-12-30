@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -18,7 +19,13 @@ import (
 	"plume/internal/plugin/host/capgate"
 )
 
-const maxStderrChunkBytes = 32 * 1024
+const (
+	maxStderrChunkBytes = 32 * 1024
+	forceKillWaitGrace  = 2 * time.Second
+	forceKillIOGrace    = 200 * time.Millisecond
+	forceKillCloseGrace = 500 * time.Millisecond
+	terminateFinishCap  = 2 * time.Second
+)
 
 // WriteResult 描述单次向受控子进程 stdin 写入后的结果载荷。
 type WriteResult struct {
@@ -37,6 +44,11 @@ type managedProc struct {
 	stdinMu     sync.Mutex
 	stdin       *os.File
 	stdinClosed bool
+
+	outCloseOnce sync.Once
+	outR         *os.File
+	errCloseOnce sync.Once
+	errR         *os.File
 
 	emitMu sync.Mutex
 
@@ -107,6 +119,8 @@ func startManagedProc(prep *preparedSpawn, procID, pluginID string, onEvent func
 		cleanupDirs: prep.cleanupDirs,
 		onEvent:     onEvent,
 		stdin:       inW,
+		outR:        outR,
+		errR:        errR,
 		waitDone:    make(chan struct{}),
 		ioDone:      make(chan struct{}),
 		finished:    make(chan struct{}),
@@ -135,10 +149,7 @@ func (p *managedProc) startStreamPumps(outR, errR *os.File) {
 // pumpStdout 以固定上限 MaxStdioChunkBytes 原始分块读取 stdout 并同步保序推送 base64，
 // 严禁在宿主侧按行拆分或对单行长度设限，以兼容超长单行 JSON-RPC 载荷。
 func (p *managedProc) pumpStdout(r *os.File) {
-	defer func() {
-		// 读协程收尾关闭 stdout 读端；重复关闭无害。
-		_ = r.Close()
-	}()
+	defer p.closeStdout()
 	buf := make([]byte, pluginapi.MaxStdioChunkBytes)
 	for {
 		n, err := r.Read(buf)
@@ -163,10 +174,7 @@ func (p *managedProc) pumpStdout(r *os.File) {
 }
 
 func (p *managedProc) pumpStderr(r *os.File) {
-	defer func() {
-		// 读协程收尾关闭 stderr 读端；重复关闭无害。
-		_ = r.Close()
-	}()
+	defer p.closeStderr()
 	buf := make([]byte, maxStderrChunkBytes)
 	for {
 		n, err := r.Read(buf)
@@ -276,14 +284,81 @@ func (p *managedProc) reap(onUnregister func(string), emitExit bool) {
 	close(p.finished)
 }
 
+func (p *managedProc) closeStdout() {
+	p.outCloseOnce.Do(func() {
+		if p.outR != nil {
+			// 关闭 stdout 读端以收尾释放或唤醒被孤儿孙进程长期占用的阻塞读；重复或已关闭无害。
+			_ = p.outR.Close()
+		}
+	})
+}
+
+func (p *managedProc) closeStderr() {
+	p.errCloseOnce.Do(func() {
+		if p.errR != nil {
+			// 关闭 stderr 读端以收尾释放或唤醒被孤儿孙进程长期占用的阻塞读；重复或已关闭无害。
+			_ = p.errR.Close()
+		}
+	})
+}
+
+func (p *managedProc) closeOutputPipes() {
+	p.closeStdout()
+	p.closeStderr()
+}
+
 func (p *managedProc) terminate(force bool) {
 	if force {
 		p.forceOnce.Do(func() { close(p.forceCh) })
 	}
 	p.termOnce.Do(func() {
-		terminateProcessTree(p.cmd, p.pid, p.closeStdin, p.handle, p.waitDone, p.ioDone, p.forceCh, force)
+		terminateProcessTree(p.cmd, p.pid, p.closeStdin, p.closeOutputPipes, p.handle, p.waitDone, p.ioDone, p.forceCh, force)
 	})
-	<-p.finished
+	waitDoneWithin(p.finished, terminateFinishCap)
+}
+
+// waitAfterForceKill 在强杀进程树后以有界超时等待 OS Wait() 与 stdio 排空；
+// 若脱离进程组的孤儿孙进程仍持有 stdout/stderr 写端导致 EOF 永不到达，则关闭宿主读端唤醒读协程并避免永久卡死。
+func waitAfterForceKill(waitDone, ioDone <-chan struct{}, closeOutput func()) {
+	waitDoneWithin(waitDone, forceKillWaitGrace)
+	if waitDoneWithin(ioDone, forceKillIOGrace) {
+		return
+	}
+	if closeOutput != nil {
+		closeOutput()
+	}
+	waitDoneWithin(ioDone, forceKillCloseGrace)
+}
+
+func waitDoneWithin(ch <-chan struct{}, timeout time.Duration) bool {
+	if ch == nil {
+		return true
+	}
+	select {
+	case <-ch:
+		return true
+	default:
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-ch:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+func isClosed(ch <-chan struct{}) bool {
+	if ch == nil {
+		return false
+	}
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *managedProc) finalExitCode() int {

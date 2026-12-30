@@ -30,11 +30,12 @@ func attachProcTree(_ *exec.Cmd) *osProcHandle {
 func (h *osProcHandle) Close() {}
 
 // terminateProcessTree 按「关闭 stdin → 可选宽限 → SIGSTOP 冻结进程组 → SIGTERM → SIGCONT → 宽限 → SIGKILL」
-// 回收整个子孙进程树，并等待 OS Wait() 与管道排空完成作为真实退出证明。
+// 回收整个子孙进程树，并在强杀后以有界等待与管道读端关闭防止脱离进程组的孙进程永久阻塞退场。
 func terminateProcessTree(
 	cmd *exec.Cmd,
 	pid int,
 	closeStdin func(),
+	closeOutput func(),
 	_ *osProcHandle,
 	waitDone <-chan struct{},
 	ioDone <-chan struct{},
@@ -56,8 +57,7 @@ func terminateProcessTree(
 
 	if force || isClosed(forceCh) {
 		forceKillUnixGroup(cmd, pid)
-		<-waitDone
-		<-ioDone
+		waitAfterForceKill(waitDone, ioDone, closeOutput)
 		return
 	}
 
@@ -71,8 +71,7 @@ func terminateProcessTree(
 	}
 
 	forceKillUnixGroup(cmd, pid)
-	<-waitDone
-	<-ioDone
+	waitAfterForceKill(waitDone, ioDone, closeOutput)
 }
 
 func forceKillUnixGroup(cmd *exec.Cmd, pid int) {
@@ -163,18 +162,6 @@ func waitOne(target, forceCh <-chan struct{}, timeout <-chan time.Time) bool {
 	case <-forceCh:
 		return false
 	case <-timeout:
-		return false
-	}
-}
-
-func isClosed(ch <-chan struct{}) bool {
-	if ch == nil {
-		return false
-	}
-	select {
-	case <-ch:
-		return true
-	default:
 		return false
 	}
 }
