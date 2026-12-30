@@ -513,7 +513,11 @@ def cmd_install(args: argparse.Namespace) -> int:
         blockers += more_blockers
         notes += more_notes
     if app_running():
-        notes.append("Plume 正在运行：覆盖前要请用户先退出（脚本不会结束进程，可以先构建）")
+        notes.append(
+            "Plume 正在运行：直接覆盖，不结束进程，重开 Plume 后才是新版"
+            if args.while_running
+            else "Plume 正在运行：覆盖前要请用户先退出（脚本不会结束进程，可以先构建）"
+        )
 
     goarch = run(["go", "env", "GOARCH"]).stdout.strip()
     artifact = (wt or Path("<工作区>")) / "build" / f"darwin-{goarch}" / "Plume.app"
@@ -538,7 +542,7 @@ def cmd_install(args: argparse.Namespace) -> int:
 
     staging = APP_PATH.with_name(".Plume.app.installing")
     steps = [] if args.no_build else [f"make -C {shlex.quote(str(wt or '<工作区>'))} build   # 产物 {artifact}"]
-    steps.append(f"（核对产物 vcs.revision = {short(head)}，并确认 Plume 已退出）")
+    steps.append(f"（核对产物 vcs.revision = {short(head)}{'' if args.while_running else '，并确认 Plume 已退出'}）")
     if staging.exists():
         steps.append(f"rm -rf {staging}   # 清掉上次中断留下的暂存副本")
     steps.append(shlex.join(["ditto", str(artifact), str(staging)]))
@@ -563,7 +567,9 @@ def cmd_install(args: argparse.Namespace) -> int:
         raise OpsError(f"没找到构建产物 {artifact}")
     if built.revision != head:
         raise OpsError(f"产物来自 {short(built.revision)}，不是 {ref} 的 {short(head)}：去掉 --no-build 重新构建")
-    if app_running():
+    # 因为替换走的是改名，运行中的进程仍持有旧文件，用户同意后可以不等退出；新版要重开才生效。
+    running = app_running()
+    if running and not args.while_running:
         print("\nPlume 正在运行（含它的插件进程），不擅自结束。下一步：")
         print("  请用户退出 Plume 后执行 python3 .agents/skills/plume-release-ops/scripts/release_ops.py install --apply --no-build" + ("" if ref == "main" else f" --ref {ref}"))
         return EXIT_PAUSED
@@ -571,6 +577,8 @@ def cmd_install(args: argparse.Namespace) -> int:
     execute(["codesign", "--verify", "--deep", "--strict", str(APP_PATH)])
     after = inspect_app(APP_PATH, repo)
     print(f"\n完成：{APP_PATH} 现为 {after.version}（{short(after.revision)}）。")
+    if running:
+        print("Plume 还开着，跑的仍是旧版：重开后生效。")
     if backup:
         print(f"旧版在 {backup}（临时目录，系统会定期清理）；要回滚就把新版移走再把它移回来。")
     return EXIT_OK
@@ -667,6 +675,7 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--ref", default="main", help="要构建的分支（默认 main）")
     install.add_argument("--apply", action="store_true", help="执行构建与覆盖安装")
     install.add_argument("--no-build", action="store_true", help="跳过构建，安装已有产物（会核对产物提交）")
+    install.add_argument("--while-running", action="store_true", help="Plume 开着也直接覆盖，不结束进程，重开后生效（须用户明确同意）")
     release = sub.add_parser("release", help="基于 origin/main 触发 GitHub 发版")
     release.add_argument("--apply", action="store_true", help="触发 release.yml")
     release.add_argument("--preview", action="store_true", help="发预发布（默认正式版 Latest）")
