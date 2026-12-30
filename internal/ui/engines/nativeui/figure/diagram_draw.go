@@ -47,14 +47,14 @@ func (c *chart) draw(p *ui.Painter, r ui.Rect) {
 		p.Transform(m, func() {
 			pal := c.pal.Peek()
 			for i, b := range f.bands {
-				show := c.flow.Grown("\x00band", i, 0)
+				show := c.flow.Cue("\x00band", i, c.pace.layer(i), paceBlock)
 				p.Fill(b.rect, pal.Ink.Alpha(theme.Lerp(0.028, 0.045, pal.DarkMix)*show), theme.CornerRadius+2)
 				lay := c.shape(b.label, s.Of(s.FontSize(theme.FontCaption)), 0)
 				p.Text(lay, b.rect.X+bandPad, b.rect.Y+(bandHead-lay.Height)/2+2, pal.InkMuted.Alpha(show))
 			}
 			show := make([]float32, len(c.d.Blocks))
 			for i, b := range c.d.Blocks {
-				show[i] = c.flow.Grown(b.ID, 0, 0)
+				show[i] = c.flow.Cue(b.ID, 0, c.pace.layer(c.pace.layers[i]), paceBlock)
 			}
 			boxes := c.glide(c.d.Blocks, f)
 			c.drawLinks(p, pal, f, boxes)
@@ -112,10 +112,10 @@ func (c *chart) drawLinks(p *ui.Painter, pal theme.Palette, f *fitted, boxes []u
 		}
 		return 0
 	})
-	// 模块先就位，连线再依次画出来。
 	grown := make([]float32, len(c.d.Links))
-	for i := range grown {
-		grown[i] = c.flow.Grown("\x00link", i, flowMove)
+	for i, l := range c.d.Links {
+		after, span := c.pace.link(l)
+		grown[i] = c.flow.Cue("\x00link", i, after, span)
 	}
 	routes, shifts := make([]route, len(f.routes)), make([][2]float32, len(f.routes))
 	for i, l := range c.d.Links {
