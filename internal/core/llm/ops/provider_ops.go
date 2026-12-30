@@ -50,21 +50,23 @@ func NewProviderClient(p llm.ProviderConfig, modelID string, maxTokens int, clie
 		})
 	case llm.APIOpenAIChat:
 		return openai.NewOpenAIChat(openai.OpenAIChatConfig{
-			BaseURL:   p.BaseURL,
-			APIKey:    p.APIKey,
-			Model:     modelID,
-			Provider:  p.ID,
-			MaxTokens: maxTokens,
-			Client:    client,
+			BaseURL:     p.BaseURL,
+			APIKey:      p.APIKey,
+			TokenSource: p.TokenSource,
+			Model:       modelID,
+			Provider:    p.ID,
+			MaxTokens:   maxTokens,
+			Client:      client,
 		})
 	default:
 		return anthropic.NewAnthropic(anthropic.AnthropicConfig{
-			BaseURL:   p.BaseURL,
-			APIKey:    p.APIKey,
-			Model:     modelID,
-			Provider:  p.ID,
-			MaxTokens: maxTokens,
-			Client:    client,
+			BaseURL:     p.BaseURL,
+			APIKey:      p.APIKey,
+			TokenSource: p.TokenSource,
+			Model:       modelID,
+			Provider:    p.ID,
+			MaxTokens:   maxTokens,
+			Client:      client,
 		})
 	}
 }
@@ -80,13 +82,17 @@ func FetchProviderModels(ctx context.Context, p llm.ProviderConfig, client *http
 		return llm.FetchModelsResult{Error: err.Error()}
 	}
 	req.Header.Set("user-agent", "Plume")
+	authToken, err := llm.ResolveAuthToken(reqCtx, p.APIKey, p.TokenSource)
+	if err != nil {
+		return llm.FetchModelsResult{Error: err.Error()}
+	}
 	if p.API == llm.APIAnthropicMessages {
 		req.Header.Set("anthropic-version", "2023-06-01")
-		if p.APIKey != "" {
-			req.Header.Set("x-api-key", p.APIKey)
+		if authToken != "" {
+			req.Header.Set("x-api-key", authToken)
 		}
-	} else if p.APIKey != "" {
-		req.Header.Set("authorization", "Bearer "+p.APIKey)
+	} else if authToken != "" {
+		req.Header.Set("authorization", "Bearer "+authToken)
 	}
 
 	resp, err := client.Do(req)
@@ -192,13 +198,6 @@ func ResolveProviderProbeModel(p llm.ProviderConfig, targetModelID string) *llm.
 // 仅在未指定目标模型且供应商尚未配置模型时，才回退请求 `/v1/models` 判断连通性，避免已有模型时额外串行等待 15s。
 func TestProviderConnection(ctx context.Context, p llm.ProviderConfig, targetModelID string, client *http.Client) llm.ProviderTestResult {
 	started := time.Now()
-	if p.TokenSource != nil {
-		tok, err := p.TokenSource(ctx)
-		if err != nil {
-			return llm.ProviderTestResult{OK: false, LatencyMs: time.Since(started).Milliseconds(), Message: err.Error()}
-		}
-		p.APIKey = strings.TrimSpace(tok)
-	}
 
 	model := ResolveProviderProbeModel(p, targetModelID)
 	if targetModelID != "" && model == nil {
@@ -207,7 +206,8 @@ func TestProviderConnection(ctx context.Context, p llm.ProviderConfig, targetMod
 
 	var listedModels []string
 	if model == nil {
-		if listed := FetchProviderModels(ctx, p, client); listed.OK && len(listed.Models) > 0 {
+		listed := FetchProviderModels(ctx, p, client)
+		if listed.OK && len(listed.Models) > 0 {
 			if len(listed.Models) > 200 {
 				listedModels = listed.Models[:200]
 			} else {
@@ -220,6 +220,13 @@ func TestProviderConnection(ctx context.Context, p llm.ProviderConfig, targetMod
 				LatencyMs: time.Since(started).Milliseconds(),
 				Message:   fmt.Sprintf("%d models listed", len(listedModels)),
 				Models:    listedModels,
+			}
+		}
+		if !listed.OK && strings.TrimSpace(listed.Error) != "" {
+			return llm.ProviderTestResult{
+				OK:        false,
+				LatencyMs: time.Since(started).Milliseconds(),
+				Message:   strings.TrimSpace(listed.Error),
 			}
 		}
 		return llm.ProviderTestResult{

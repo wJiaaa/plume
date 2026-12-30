@@ -2,15 +2,10 @@
 package openai
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strings"
 
 	"plume/internal/core/llm"
-	"plume/internal/infra/locales"
 )
 
 func encodeOpenAIChatMessages(system string, history []llm.Message, mediaDir string, supportsImages bool) ([]map[string]any, error) {
@@ -545,35 +540,6 @@ func combineSSEErrorMessage(errCode, errType, message string) string {
 		return errType
 	}
 	return errType + ": " + msg
-}
-
-type httpStatusCoder interface {
-	HTTPStatusCode() int
-}
-
-func resolveResponsesBearer(ctx context.Context, staticKey string, source func(context.Context) (string, error)) (string, error) {
-	if source == nil {
-		return staticKey, nil
-	}
-	tok, err := source(ctx)
-	if err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) || errors.Is(err, context.DeadlineExceeded) {
-			return "", llm.ClassifyTransportError(err)
-		}
-		var statusErr httpStatusCoder
-		if errors.As(err, &statusErr) {
-			code := statusErr.HTTPStatusCode()
-			if code == http.StatusTooManyRequests || code >= 500 {
-				return "", llm.ClassifyHTTPFailure(code, http.StatusText(code), nil, err.Error())
-			}
-		}
-		return "", llm.Failure{Kind: llm.FailureFatal, Summary: locales.LlmAuthFailed(http.StatusUnauthorized), Detail: err.Error(), StatusCode: http.StatusUnauthorized}
-	}
-	return strings.TrimSpace(tok), nil
 }
 
 func buildResponsesToolsPayload(tools []llm.ToolDefinition, isChatGPTPlan bool, codec *llm.ToolNameCodec) []map[string]any {

@@ -5,6 +5,7 @@
 package images
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -58,6 +59,7 @@ type InputImage struct {
 type Request struct {
 	BaseURL     string
 	APIKey      string
+	TokenSource func(context.Context) (string, error)
 	ModelID     string
 	Prompt      string
 	Count       int

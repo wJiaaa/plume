@@ -17,14 +17,15 @@ import (
 
 // OpenAIChatConfig 描述一个 OpenAI Chat Completions 协议端点。
 type OpenAIChatConfig struct {
-	BaseURL   string
-	APIKey    string
-	Model     string
-	Provider  string
-	MaxTokens int
-	Client    *http.Client
-	Retry     *llm.RetryPolicy
-	Sleep     func(context.Context, time.Duration) error
+	BaseURL     string
+	APIKey      string
+	TokenSource func(context.Context) (string, error)
+	Model       string
+	Provider    string
+	MaxTokens   int
+	Client      *http.Client
+	Retry       *llm.RetryPolicy
+	Sleep       func(context.Context, time.Duration) error
 }
 
 // OpenAIChat 使用 `/v1/chat/completions` 流式调用模型，支持文本、思考增量、多模态工具结果与双轨重试。
@@ -245,6 +246,9 @@ func (o *OpenAIChat) streamOnce(
 	req, sent, err := o.newRequestCompat(ctx, providerName, history, opts, codec, requiredHeaders)
 	sentParams = sent
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return failed(err)
+		}
 		return finish(llm.StopError, err)
 	}
 	client := llm.WrapProviderHTTPClient(o.config.Client, 0)
@@ -493,8 +497,12 @@ func (o *OpenAIChat) newRequestCompat(
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("accept", "text/event-stream")
 	req.Header.Set("user-agent", "Plume")
-	if o.config.APIKey != "" {
-		req.Header.Set("authorization", "Bearer "+o.config.APIKey)
+	bearer, err := llm.ResolveAuthToken(ctx, o.config.APIKey, o.config.TokenSource)
+	if err != nil {
+		return nil, sent, err
+	}
+	if bearer != "" {
+		req.Header.Set("authorization", "Bearer "+bearer)
 	}
 	for k, v := range cacheHeaders {
 		req.Header.Set(k, v)

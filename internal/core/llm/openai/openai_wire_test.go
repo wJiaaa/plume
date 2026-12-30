@@ -19,9 +19,9 @@ type fakeHTTPStatusErr struct {
 func (e fakeHTTPStatusErr) Error() string       { return e.msg }
 func (e fakeHTTPStatusErr) HTTPStatusCode() int { return e.code }
 
-func TestResolveResponsesBearerClassifiesTransientHTTPAsRetryable(t *testing.T) {
+func TestResolveAuthTokenClassifiesTransientHTTPAsRetryable(t *testing.T) {
 	for _, code := range []int{http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable} {
-		_, err := resolveResponsesBearer(context.Background(), "", func(context.Context) (string, error) {
+		_, err := llm.ResolveAuthToken(context.Background(), "", func(context.Context) (string, error) {
 			return "", fakeHTTPStatusErr{code: code, msg: "upstream temporary error"}
 		})
 		var f llm.Failure
@@ -34,7 +34,7 @@ func TestResolveResponsesBearerClassifiesTransientHTTPAsRetryable(t *testing.T) 
 	}
 
 	// 令牌源内部超时（调用方 ctx 未取消）应归类为可重试 FailureNetwork 而非 401 FailureFatal。
-	_, err := resolveResponsesBearer(context.Background(), "", func(context.Context) (string, error) {
+	_, err := llm.ResolveAuthToken(context.Background(), "", func(context.Context) (string, error) {
 		return "", context.DeadlineExceeded
 	})
 	var dlFail llm.Failure
@@ -42,7 +42,7 @@ func TestResolveResponsesBearerClassifiesTransientHTTPAsRetryable(t *testing.T) 
 		t.Fatalf("token source DeadlineExceeded 应归可重试 FailureNetwork：%+v (err=%v)", dlFail, err)
 	}
 
-	_, err = resolveResponsesBearer(context.Background(), "", func(context.Context) (string, error) {
+	_, err = llm.ResolveAuthToken(context.Background(), "", func(context.Context) (string, error) {
 		return "", fakeHTTPStatusErr{code: http.StatusUnauthorized, msg: "invalid_grant"}
 	})
 	var f llm.Failure

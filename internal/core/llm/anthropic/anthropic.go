@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -20,9 +21,10 @@ const anthropicAPI = "anthropic-messages"
 // AnthropicConfig 是一个 Anthropic Messages 协议的端点。
 type AnthropicConfig struct {
 	// BaseURL 不带 `/v1/messages`；以 `/v1` 结尾也行。
-	BaseURL string
-	APIKey  string
-	Model   string
+	BaseURL     string
+	APIKey      string
+	TokenSource func(context.Context) (string, error)
+	Model       string
 	// Provider 记录写入消息与费用账本的供应商 ID；为空时默认 `"anthropic"`。
 	Provider string
 	// MaxTokens 为 0 时用 defaultMaxTokens。
@@ -268,6 +270,9 @@ func (a *Anthropic) streamOnce(
 	request, sent, err := a.newRequestCompat(ctx, ep, history, opts, codec, replay, requiredHeaders)
 	sentParams = sent
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return failed(err)
+		}
 		return finish(llm.StopError, err)
 	}
 	client := llm.WrapProviderHTTPClient(a.config.Client, 0)

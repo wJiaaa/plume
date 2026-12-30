@@ -155,6 +155,19 @@ func (c *Client) Generate(ctx context.Context, req Request) (Result, error) {
 		defer cancel()
 	}
 
+	if req.TokenSource != nil {
+		tok, err := req.TokenSource(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
+			return Result{}, &APIError{StatusCode: http.StatusUnauthorized, Kind: ErrAuth, Message: strings.TrimSpace(err.Error())}
+		}
+		if trimmed := strings.TrimSpace(tok); trimmed != "" {
+			req.APIKey = trimmed
+		}
+	}
+
 	first := c.PreferredProtocol(req.BaseURL, req.ModelID)
 	res, err := c.callProtocolWithRetry(ctx, first, req)
 	if err == nil {

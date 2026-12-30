@@ -62,7 +62,7 @@ type DesktopDeps struct {
 		maxTokens int,
 		responseFormat *llm.ResponseFormat,
 	) (text string, inTok, outTok int, err error)
-	ResolveImageEndpoint func(want string) (baseURL, apiKey, modelID string)
+	ResolveImageEndpoint func(want string) (baseURL, apiKey, modelID string, tokenSource func(context.Context) (string, error))
 	GetDefaultModel      func() string
 	SetDefaultModel      func(fullID string) error
 	ExternalWeb          ExternalWebOps
@@ -517,15 +517,17 @@ func (d *Desktop) GenerateImage(ctx context.Context, req media.ModelImageRequest
 	var (
 		client                   *images.Client
 		baseURL, apiKey, modelID string
+		tokenSource              func(context.Context) (string, error)
 	)
 	if err := d.runUI(ctx, func() {
-		baseURL, apiKey, modelID = d.deps.ResolveImageEndpoint(req.Model)
+		baseURL, apiKey, modelID, tokenSource = d.deps.ResolveImageEndpoint(req.Model)
 		if baseURL != "" && modelID != "" {
 			client = images.NewClient(d.app.ProviderHTTPClient)
 		}
 	}); err != nil || client == nil {
 		return media.ModelImageResponse{}, cmp.Or(err, ErrNoImageModelConfigured)
 	}
+	req.TokenSource = tokenSource
 	mediaStore := sessionops.PluginMediaStore{DataDir: d.dataDir, Store: d.store}
 	return media.ExecuteImageGeneration(ctx, req, client, baseURL, apiKey, modelID, sessionops.ImageGenMediaSessionID, mediaStore)
 }

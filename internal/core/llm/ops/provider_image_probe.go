@@ -102,8 +102,12 @@ func postImageProbe(ctx context.Context, p llm.ProviderConfig, endpoint string, 
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("user-agent", "Plume")
-	if p.APIKey != "" {
-		req.Header.Set("authorization", "Bearer "+p.APIKey)
+	authToken, err := llm.ResolveAuthToken(ctx, p.APIKey, p.TokenSource)
+	if err != nil {
+		return 0, nil, err
+	}
+	if authToken != "" {
+		req.Header.Set("authorization", "Bearer "+authToken)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

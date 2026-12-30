@@ -274,10 +274,10 @@ func RunTextCompletion(
 	return reply.Text(), inTok, outTok, err
 }
 
-// ResolveImageModelEndpoint 解析指定或默认生效的图像生成模型对应供应商端点与密钥。
-func ResolveImageModelEndpoint(a *state.App, h *Host, want string) (baseURL, apiKey, modelID string) {
+// ResolveImageModelEndpoint 解析指定或默认生效的图像生成模型对应供应商端点、静态密钥与动态令牌源。
+func ResolveImageModelEndpoint(a *state.App, h *Host, want string) (baseURL, apiKey, modelID string, tokenSource func(context.Context) (string, error)) {
 	if a == nil {
-		return "", "", ""
+		return "", "", "", nil
 	}
 	v := newView(a, h)
 	w := strings.TrimSpace(want)
@@ -290,9 +290,9 @@ func ResolveImageModelEndpoint(a *state.App, h *Host, want string) (baseURL, api
 		}
 		for _, md := range p.Models {
 			if llm.IsImageModel(md) && (w == "" || w == p.ID+"/"+md.ModelID || w == md.ModelID) {
-				return p.BaseURL, p.APIKey, md.ModelID
+				return p.BaseURL, p.APIKey, md.ModelID, p.TokenSource
 			}
 		}
 	}
-	return "", "", ""
+	return "", "", "", nil
 }

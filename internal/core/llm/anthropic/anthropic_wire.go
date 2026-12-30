@@ -236,7 +236,11 @@ func (a *Anthropic) newRequestCompat(
 	request.Header.Set("accept", "text/event-stream")
 	request.Header.Set("anthropic-version", "2023-06-01")
 	request.Header.Set("user-agent", "Plume")
-	request.Header.Set("x-api-key", a.config.APIKey)
+	apiKey, err := llm.ResolveAuthToken(ctx, a.config.APIKey, a.config.TokenSource)
+	if err != nil {
+		return nil, sent, err
+	}
+	applyAnthropicAuthHeader(request, apiKey)
 	for k, v := range requiredHeaders {
 		request.Header.Set(k, v)
 	}
@@ -246,6 +250,12 @@ func (a *Anthropic) newRequestCompat(
 		sent.InterleavedBeta = true
 	}
 	return request, sent, nil
+}
+
+func applyAnthropicAuthHeader(req *http.Request, apiKey string) {
+	if apiKey != "" {
+		req.Header.Set("x-api-key", apiKey)
+	}
 }
 
 func buildAnthropicSystemBlocks(segs []llm.SystemSegment, maxBreaks int) ([]anthropicSystemBlock, int) {

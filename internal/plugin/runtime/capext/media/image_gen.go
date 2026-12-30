@@ -29,6 +29,7 @@ type ModelImageRequest struct {
 	Size               string                                          `json:"size,omitempty"`
 	Quality            string                                          `json:"quality,omitempty"`
 	Background         string                                          `json:"background,omitempty"`
+	TokenSource        func(context.Context) (string, error)           `json:"-"`
 	OnRetry            func(attempt int, delayMs int64, reason string) `json:"-"`
 }
 
@@ -90,6 +91,7 @@ func ExecuteImageGeneration(
 	cfg := images.Request{
 		BaseURL:     baseURL,
 		APIKey:      apiKey,
+		TokenSource: req.TokenSource,
 		ModelID:     modelID,
 		Prompt:      req.Prompt,
 		Count:       images.NormalizeCount(req.Count),

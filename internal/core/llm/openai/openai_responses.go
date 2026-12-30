@@ -160,7 +160,7 @@ func (o *OpenAIResponses) newRequestCompat(
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("accept", "text/event-stream")
 	req.Header.Set("user-agent", "Plume")
-	bearer, err := resolveResponsesBearer(ctx, o.config.APIKey, o.config.TokenSource)
+	bearer, err := llm.ResolveAuthToken(ctx, o.config.APIKey, o.config.TokenSource)
 	if err != nil {
 		return nil, sent, err
 	}

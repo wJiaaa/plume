@@ -511,7 +511,7 @@ func (a *app) buildPluginDesktopDeps() capabilities.DesktopDeps {
 		GetDefaultImageModel: bind0HR(s, &a.settings.providers, setproviders.EffectiveImageModelID),
 		ResolveTurnModel:     func(want string) (agent.Model, string) { return setproviders.ResolveTurnModel(s, want) },
 		RunTextCompletion:    setproviders.RunTextCompletion,
-		ResolveImageEndpoint: func(want string) (string, string, string) {
+		ResolveImageEndpoint: func(want string) (string, string, string, func(context.Context) (string, error)) {
 			return setproviders.ResolveImageModelEndpoint(s, &a.settings.providers, want)
 		},
 		GetDefaultModel:   a.Prefs.Model,

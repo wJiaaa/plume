@@ -1,14 +1,55 @@
-// provider_secrets.go 提供剥离明文 apiKey 的 providers.json 读写、定价校验与生图模型能力默认判定。
+// provider_secrets.go 提供剥离明文 apiKey 的 providers.json 读写、统一动态鉴权令牌解析（ResolveAuthToken）、定价校验与生图模型能力默认判定。
 package llm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
+
+	"plume/internal/infra/locales"
 )
+
+type httpStatusCoder interface {
+	HTTPStatusCode() int
+}
+
+// ResolveAuthToken 统一解析静态 APIKey 与动态 TokenSource 鉴权令牌，供三大模型协议及模型探测共用。
+// 令牌源网络超时与 429/5xx 瞬态错归类为可重试 Failure，其余认证故障归类为 401 FailureFatal。
+func ResolveAuthToken(ctx context.Context, staticKey string, source func(context.Context) (string, error)) (string, error) {
+	if source == nil {
+		return staticKey, nil
+	}
+	tok, err := source(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) || errors.Is(err, context.DeadlineExceeded) {
+			return "", ClassifyTransportError(err)
+		}
+		var statusErr httpStatusCoder
+		if errors.As(err, &statusErr) {
+			code := statusErr.HTTPStatusCode()
+			if code == http.StatusTooManyRequests || code >= 500 {
+				return "", ClassifyHTTPFailure(code, http.StatusText(code), nil, err.Error())
+			}
+		}
+		return "", Failure{
+			Kind:       FailureFatal,
+			Summary:    locales.LlmAuthFailed(http.StatusUnauthorized),
+			Detail:     err.Error(),
+			StatusCode: http.StatusUnauthorized,
+		}
+	}
+	return strings.TrimSpace(tok), nil
+}
 
 // LoadProvidersStrippingSecrets 读取 providers.json 并强制剥离任何残留的明文 apiKey。
 // 返回清洗后的供应商列表与被忽略的明文密钥条数，供凭据库迁移或只读导入统计。
