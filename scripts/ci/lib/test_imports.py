@@ -416,13 +416,13 @@ class TestTwoTierImportRules(unittest.TestCase):
             (storage_pkg, "plume/internal/infra/storage/actor"),
             (preview_pkg, "plume/internal/infra/storage/jsonstore"),
             (preview_pkg, "plume/internal/app/state/kit"),
-            (page_pkg, "plume/internal/app/state/extensions/browserdata"),
+            (page_pkg, "plume/internal/app/state/kit/browserdata"),
             (page_pkg, "plume/internal/core/workspace"),
             ("plume/internal/app/shell/pluginops/actions", page_pkg),
             ("plume/internal/app/shell", chromesync_pkg),
             (chromesync_pkg, "plume/internal/infra/storage/jsonstore"),
             (chromesync_pkg, "plume/internal/infra/storage/sqlitedb"),
-            (chromesync_pkg, "plume/internal/app/state/extensions/browserdata"),
+            (chromesync_pkg, "plume/internal/app/state/kit/browserdata"),
             (web_pkg, "plume/internal/infra/storage/atomicfile"),
             (web_pkg, "plume/internal/infra/storage/jsonstore"),
             (web_pkg, "plume/internal/infra/storage/sqlitedb"),
@@ -649,9 +649,21 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         self.assertTrue(ci.check_dependency_edge("plume/internal/plugin/builtin/documents", sdk))
         self.assertTrue(ci.check_dependency_edge("plume/internal/plugin/builtin/unlisted/legacy", sdk))
         self.assertTrue(ci.check_dependency_edge("plume/internal/plugin/builtin/ops/image", sdk))
-        # 验证 documents 新路径 Tier A 白名单边及旧路径彻底拒绝。
+        # 验证 documents 根门面与四个格式子包的 Tier A 白名单边（单向无环、零横向互引）及旧路径彻底拒绝。
         self.assertEqual(ci.check_dependency_edge("plume/internal/app/panel/preview", "plume/internal/infra/doctext/documents"), [])
-        self.assertEqual(ci.check_dependency_edge("plume/internal/infra/doctext/documents", "plume/internal/infra/doctext"), [])
+        for sub in ("ooxml", "sheet", "word", "ppt"):
+            sub_pkg = f"plume/internal/infra/doctext/documents/{sub}"
+            self.assertEqual(ci.check_dependency_edge("plume/internal/infra/doctext/documents", sub_pkg), [])
+            self.assertTrue(ci.check_dependency_edge(sub_pkg, sdk))
+            self.assertTrue(ci.check_dependency_edge(sub_pkg, "plume/internal/infra/doctext/documents"))
+        self.assertEqual(ci.check_dependency_edge("plume/internal/infra/doctext/documents/sheet", "plume/internal/infra/doctext"), [])
+        self.assertEqual(ci.check_dependency_edge("plume/internal/infra/doctext/documents/sheet", "plume/internal/infra/doctext/documents/ooxml"), [])
+        self.assertEqual(ci.check_dependency_edge("plume/internal/infra/doctext/documents/word", "plume/internal/infra/doctext/documents/ooxml"), [])
+        self.assertEqual(ci.check_dependency_edge("plume/internal/infra/doctext/documents/ppt", "plume/internal/infra/doctext/documents/ooxml"), [])
+        self.assertTrue(ci.check_dependency_edge("plume/internal/infra/doctext/documents", "plume/internal/infra/doctext"))
+        self.assertTrue(ci.check_dependency_edge("plume/internal/infra/doctext/documents/ppt", "plume/internal/infra/doctext/documents/word"))
+        self.assertTrue(ci.check_dependency_edge("plume/internal/infra/doctext/documents/word", "plume/internal/infra/doctext/documents/ppt"))
+        self.assertTrue(ci.check_dependency_edge("plume/internal/infra/doctext/documents/ooxml", "plume/internal/infra/doctext"))
         self.assertTrue(ci.check_dependency_edge("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"))
         self.assertTrue(ci.check_dependency_edge("plume/internal/plugin/builtin/documents", "plume/internal/infra/doctext"))
 
@@ -659,13 +671,33 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         sdk = f"{ci.P}/pluginsdk"
         api = f"{ci.P}/pluginapi"
 
-        # 终态白名单精确为空时：纯文档库 infra/doctext/documents 与 pkg/pluginsdk/plugintest 必须 PASS。
+        # 终态白名单精确为空时：纯文档库 infra/doctext/documents 及其子包与 pkg/pluginsdk/plugintest 必须 PASS。
         base_seen = {
             "plume/internal/infra/doctext/documents",
+            "plume/internal/infra/doctext/documents/ooxml",
+            "plume/internal/infra/doctext/documents/sheet",
+            "plume/internal/infra/doctext/documents/word",
+            "plume/internal/infra/doctext/documents/ppt",
             f"{ci.P}/pluginsdk/plugintest",
         }
         base_union = {
-            "plume/internal/infra/doctext/documents": {"plume/internal/infra/doctext"},
+            "plume/internal/infra/doctext/documents": {
+                "plume/internal/infra/doctext/documents/ooxml",
+                "plume/internal/infra/doctext/documents/sheet",
+                "plume/internal/infra/doctext/documents/word",
+                "plume/internal/infra/doctext/documents/ppt",
+            },
+            "plume/internal/infra/doctext/documents/ooxml": set(),
+            "plume/internal/infra/doctext/documents/sheet": {
+                "plume/internal/infra/doctext",
+                "plume/internal/infra/doctext/documents/ooxml",
+            },
+            "plume/internal/infra/doctext/documents/word": {
+                "plume/internal/infra/doctext/documents/ooxml",
+            },
+            "plume/internal/infra/doctext/documents/ppt": {
+                "plume/internal/infra/doctext/documents/ooxml",
+            },
             f"{ci.P}/pluginsdk/plugintest": {sdk, api},
         }
         errs_ok, failed_ok = ci.check_builtin_contract_plugin_pkgs(base_seen, base_union)
@@ -1300,11 +1332,16 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
                 self.assertTrue(errs, f"期望永久拦截已退役边 {src} -> {dst}")
                 self.assertIn("已永久退役", errs[0])
 
-        # 3. 纯文档解析库已迁入 L0 internal/infra/doctext/documents（Tier A），旧路径已拒绝。
+        # 3. 纯文档解析库已迁入 L0 internal/infra/doctext/documents（Tier A）并按职责拆分子包，旧路径已拒绝。
         self.assertEqual(
             ci.classify_package("plume/internal/infra/doctext/documents"),
             ("A", "infra", "doctext/documents"),
         )
+        for sub in ("ooxml", "sheet", "word", "ppt"):
+            self.assertEqual(
+                ci.classify_package(f"plume/internal/infra/doctext/documents/{sub}"),
+                ("A", "infra", f"doctext/documents/{sub}"),
+            )
         self.assertEqual(
             ci.check_dependency_edge("plume/internal/app/panel/preview", "plume/internal/infra/doctext/documents"),
             [],

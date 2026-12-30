@@ -1,5 +1,5 @@
 // ods.go 实现纯 Go 流式 OpenDocument 电子表格（.ods）解析：防重复空行空列膨胀、保留 A..BL 与数字右对齐标记。
-package documents
+package sheet
 
 import (
 	"bytes"
@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"plume/internal/infra/doctext/documents/ooxml"
 )
 
 type odsParser struct {
-	tables          []GridTable
+	tables          []ooxml.GridTable
 	totalTables     int
 	truncatedTables bool
 	outBytes        int
@@ -20,7 +22,7 @@ type odsParser struct {
 	inTable    bool
 	skipTable  bool
 	sheetName  string
-	rows       [][]Cell
+	rows       [][]ooxml.Cell
 	rowNums    []int
 	maxColSeen int
 	totalRows  int
@@ -28,7 +30,7 @@ type odsParser struct {
 
 	inRow       bool
 	repeatRows  int
-	curRow      []Cell
+	curRow      []ooxml.Cell
 	curRowCols  int
 	rowHasValue bool
 
@@ -39,15 +41,16 @@ type odsParser struct {
 	cellVal     strings.Builder
 }
 
-func parseODS(ctx context.Context, raw []byte) (*Preview, error) {
-	za, err := openZipSafe(ctx, raw)
+// ParseODS 解析 OpenDocument 电子表格（.ods）为只读虚拟化网格预览。
+func ParseODS(ctx context.Context, raw []byte) (*ooxml.Preview, error) {
+	za, err := ooxml.OpenZipSafe(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkCtx(ctx); err != nil {
+	if err := ooxml.CheckCtx(ctx); err != nil {
 		return nil, err
 	}
-	data, err := za.readEntry("content.xml", 24*1024*1024)
+	data, err := za.ReadEntry("content.xml", 24*1024*1024)
 	if err != nil {
 		return nil, errors.New("未在 ODS 文档中找到 content.xml")
 	}
@@ -56,7 +59,7 @@ func parseODS(ctx context.Context, raw []byte) (*Preview, error) {
 	p := &odsParser{}
 	for tokCnt := 1; ; tokCnt++ {
 		if tokCnt&4095 == 0 {
-			if err := checkCtx(ctx); err != nil {
+			if err := ooxml.CheckCtx(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -72,8 +75,8 @@ func parseODS(ctx context.Context, raw []byte) (*Preview, error) {
 	if len(p.tables) == 0 {
 		return nil, errors.New("未在 ODS 文档中找到有效工作表")
 	}
-	return &Preview{
-		Kind:            KindGrid,
+	return &ooxml.Preview{
+		Kind:            ooxml.KindGrid,
 		Tables:          p.tables,
 		TotalTables:     p.totalTables,
 		TruncatedTables: p.truncatedTables,
@@ -123,8 +126,8 @@ func (p *odsParser) onChar(data xml.CharData) error {
 	if !p.inCell || !p.inP {
 		return nil
 	}
-	if p.cellVal.Len()+len(data) > MaxOutputBytes {
-		return ErrOutputTooLarge
+	if p.cellVal.Len()+len(data) > ooxml.MaxOutputBytes {
+		return ooxml.ErrOutputTooLarge
 	}
 	p.cellVal.Write(data)
 	return nil
@@ -133,7 +136,7 @@ func (p *odsParser) onChar(data xml.CharData) error {
 func (p *odsParser) startTable(attrs []xml.Attr) {
 	p.inTable = true
 	p.totalTables++
-	if len(p.tables) >= MaxSheets {
+	if len(p.tables) >= ooxml.MaxSheets {
 		p.truncatedTables = true
 		p.skipTable = true
 		return
@@ -189,19 +192,18 @@ func (p *odsParser) endCell() error {
 	}
 	p.inCell = false
 	val := strings.TrimSpace(p.cellVal.String())
-	// 忽略表格尾部成千上万个重复空单元格，避免生成无意义空列。
 	if val == "" && p.repeatCols > 64 {
-		p.curRowCols += min(p.repeatCols, MaxCols+1)
+		p.curRowCols += min(p.repeatCols, ooxml.MaxCols+1)
 		return nil
 	}
 	if val != "" {
 		p.rowHasValue = true
 	}
 	cell := buildODSCell(val, p.cellNumeric)
-	return p.appendRepeatedCell(cell, min(p.repeatCols, MaxCols+1))
+	return p.appendRepeatedCell(cell, min(p.repeatCols, ooxml.MaxCols+1))
 }
 
-func (p *odsParser) appendRepeatedCell(cell Cell, rep int) error {
+func (p *odsParser) appendRepeatedCell(cell ooxml.Cell, rep int) error {
 	for k := 0; k < rep; k++ {
 		col := p.curRowCols
 		p.curRowCols++
@@ -211,21 +213,21 @@ func (p *odsParser) appendRepeatedCell(cell Cell, rep int) error {
 		if col+1 > p.maxColSeen {
 			p.maxColSeen = col + 1
 		}
-		if len(p.rows) >= MaxRows || col >= MaxCols {
+		if len(p.rows) >= ooxml.MaxRows || col >= ooxml.MaxCols {
 			continue
 		}
 		p.setRowCell(col, cell)
 		p.outBytes += len(cell.Text) + 4
-		if p.outBytes > MaxOutputBytes {
-			return ErrOutputTooLarge
+		if p.outBytes > ooxml.MaxOutputBytes {
+			return ooxml.ErrOutputTooLarge
 		}
 	}
 	return nil
 }
 
-func (p *odsParser) setRowCell(col int, cell Cell) {
+func (p *odsParser) setRowCell(col int, cell ooxml.Cell) {
 	if col >= len(p.curRow) {
-		next := make([]Cell, col+1)
+		next := make([]ooxml.Cell, col+1)
 		copy(next, p.curRow)
 		p.curRow = next
 	}
@@ -237,7 +239,6 @@ func (p *odsParser) endRow(ctx context.Context) error {
 		return nil
 	}
 	p.inRow = false
-	// 忽略工作表末尾超大重复空行（如 LibreOffice 常见的 1048576 尾空行）。
 	if !p.rowHasValue && p.repeatRows > 64 {
 		return nil
 	}
@@ -254,7 +255,7 @@ func (p *odsParser) endRow(ctx context.Context) error {
 }
 
 func (p *odsParser) emitVisibleRows(ctx context.Context, effectiveRepeat int) (int, error) {
-	rem := MaxRows - len(p.rows)
+	rem := ooxml.MaxRows - len(p.rows)
 	if rem <= 0 {
 		return 0, nil
 	}
@@ -262,17 +263,17 @@ func (p *odsParser) emitVisibleRows(ctx context.Context, effectiveRepeat int) (i
 	emit := min(effectiveRepeat, rem)
 	for k := 0; k < emit; k++ {
 		if k&63 == 0 {
-			if err := checkCtx(ctx); err != nil {
+			if err := ooxml.CheckCtx(ctx); err != nil {
 				return k, err
 			}
 		}
 		if k > 0 {
 			p.outBytes += rowBytes
-			if p.outBytes > MaxOutputBytes {
-				return k, ErrOutputTooLarge
+			if p.outBytes > ooxml.MaxOutputBytes {
+				return k, ooxml.ErrOutputTooLarge
 			}
 		}
-		rowCopy := make([]Cell, len(p.curRow))
+		rowCopy := make([]ooxml.Cell, len(p.curRow))
 		copy(rowCopy, p.curRow)
 		p.rows = append(p.rows, rowCopy)
 		p.rowNums = append(p.rowNums, p.nextRowNum)
@@ -286,7 +287,6 @@ func (p *odsParser) accountOverflowRows(remaining int) {
 	if remaining <= 0 {
 		return
 	}
-	// 超出 MaxRows 后的重复行直接算术累加并退出，绝不执行亿级空转循环。
 	const maxCountCap = 1_000_000_000
 	if p.totalRows >= maxCountCap {
 		return
@@ -301,7 +301,7 @@ func (p *odsParser) endTable() {
 		return
 	}
 	if !p.skipTable {
-		p.tables = append(p.tables, finalizeGridTable(p.sheetName, p.rows, p.rowNums, p.maxColSeen, p.totalRows))
+		p.tables = append(p.tables, ooxml.FinalizeGridTable(p.sheetName, p.rows, p.rowNums, p.maxColSeen, p.totalRows))
 	}
 	p.inTable = false
 	p.skipTable = false
@@ -332,8 +332,8 @@ func isODSNumericAttr(attrs []xml.Attr) bool {
 	return false
 }
 
-func buildODSCell(val string, numericHint bool) Cell {
-	cell := Cell{Text: val, Numeric: numericHint && val != ""}
+func buildODSCell(val string, numericHint bool) ooxml.Cell {
+	cell := ooxml.Cell{Text: val, Numeric: numericHint && val != ""}
 	if cell.Text != "" && !cell.Numeric {
 		if _, err := strconv.ParseFloat(cell.Text, 64); err == nil {
 			cell.Numeric = true
@@ -342,7 +342,7 @@ func buildODSCell(val string, numericHint bool) Cell {
 	return cell
 }
 
-func estimateRowBytes(row []Cell) int {
+func estimateRowBytes(row []ooxml.Cell) int {
 	total := 4
 	for _, c := range row {
 		total += len(c.Text) + 4

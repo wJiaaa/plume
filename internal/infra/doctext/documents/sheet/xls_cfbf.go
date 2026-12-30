@@ -1,5 +1,5 @@
 // xls_cfbf.go 实现纯 Go Compound File Binary Format（OLE2 / CFBF）容器只读解析，供旧版 .xls 工作簿提取 Workbook 流。
-package documents
+package sheet
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf16"
+
+	"plume/internal/infra/doctext/documents/ooxml"
 )
 
 var cfbfMagic = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
@@ -38,18 +40,48 @@ type cfbfDirEntry struct {
 	size      uint64
 }
 
+type cfbfHeaderMeta struct {
+	majorVer         uint16
+	totalSectors     int
+	perSect          int
+	numFATSect       int
+	firstDirSect     uint32
+	firstMiniFATSect uint32
+	numMiniFATSect   int
+	firstDIFATSect   uint32
+	numDIFATSect     int
+}
+
 func openCFBF(ctx context.Context, raw []byte) (*cfbfReader, error) {
-	if err := checkCtx(ctx); err != nil {
+	if err := ooxml.CheckCtx(ctx); err != nil {
 		return nil, err
 	}
-	if len(raw) < 512 || !bytes.Equal(raw[:8], cfbfMagic) {
-		return nil, errors.New("不是有效的旧版 Excel (.xls / CFBF) 文件")
+	r, meta, err := initCFBFHeader(ctx, raw)
+	if err != nil {
+		return nil, err
 	}
-	majorVer := binary.LittleEndian.Uint16(raw[26:28])
+	fatSectors, err := r.collectFATSectors(meta)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.loadFATTable(fatSectors, meta); err != nil {
+		return nil, err
+	}
+	if err := r.loadDirectory(meta); err != nil {
+		return nil, err
+	}
+	r.loadMiniStorage(meta)
+	return r, nil
+}
+
+func initCFBFHeader(ctx context.Context, raw []byte) (*cfbfReader, cfbfHeaderMeta, error) {
+	if len(raw) < 512 || !bytes.Equal(raw[:8], cfbfMagic) {
+		return nil, cfbfHeaderMeta{}, errors.New("不是有效的旧版 Excel (.xls / CFBF) 文件")
+	}
 	sectorShift := binary.LittleEndian.Uint16(raw[30:32])
 	miniShift := binary.LittleEndian.Uint16(raw[32:34])
 	if sectorShift < 9 || sectorShift > 12 || miniShift < 4 || miniShift > sectorShift {
-		return nil, errors.New("不支持的 CFBF 扇区尺寸配置")
+		return nil, cfbfHeaderMeta{}, errors.New("不支持的 CFBF 扇区尺寸配置")
 	}
 	r := &cfbfReader{
 		ctx:         ctx,
@@ -61,32 +93,36 @@ func openCFBF(ctx context.Context, raw []byte) (*cfbfReader, error) {
 	if r.miniCutoff == 0 {
 		r.miniCutoff = 4096
 	}
-
 	totalSectors := len(raw)/r.sectorSize - 1
 	if totalSectors <= 0 {
-		return nil, errors.New("CFBF 文件扇区数据不完整")
+		return nil, cfbfHeaderMeta{}, errors.New("CFBF 文件扇区数据不完整")
 	}
 	perSect := r.sectorSize / 4
 	maxFATSectors := min(totalSectors, (totalSectors+perSect-1)/perSect+2)
-
-	numFATSect := int(binary.LittleEndian.Uint32(raw[44:48]))
-	firstDirSect := binary.LittleEndian.Uint32(raw[48:52])
-	firstMiniFATSect := binary.LittleEndian.Uint32(raw[60:64])
-	numMiniFATSect := int(binary.LittleEndian.Uint32(raw[64:68]))
-	firstDIFATSect := binary.LittleEndian.Uint32(raw[68:72])
-	numDIFATSect := int(binary.LittleEndian.Uint32(raw[72:76]))
-
-	if numFATSect <= 0 || numFATSect > maxFATSectors {
-		return nil, errors.New("CFBF 文件分配表大小异常")
+	meta := cfbfHeaderMeta{
+		majorVer:         binary.LittleEndian.Uint16(raw[26:28]),
+		totalSectors:     totalSectors,
+		perSect:          perSect,
+		numFATSect:       int(binary.LittleEndian.Uint32(raw[44:48])),
+		firstDirSect:     binary.LittleEndian.Uint32(raw[48:52]),
+		firstMiniFATSect: binary.LittleEndian.Uint32(raw[60:64]),
+		numMiniFATSect:   int(binary.LittleEndian.Uint32(raw[64:68])),
+		firstDIFATSect:   binary.LittleEndian.Uint32(raw[68:72]),
+		numDIFATSect:     int(binary.LittleEndian.Uint32(raw[72:76])),
 	}
-	if numDIFATSect < 0 || numDIFATSect > totalSectors {
-		return nil, errors.New("CFBF DIFAT 扇区数超出文件容量")
+	if meta.numFATSect <= 0 || meta.numFATSect > maxFATSectors {
+		return nil, cfbfHeaderMeta{}, errors.New("CFBF 文件分配表大小异常")
 	}
+	if meta.numDIFATSect < 0 || meta.numDIFATSect > totalSectors {
+		return nil, cfbfHeaderMeta{}, errors.New("CFBF DIFAT 扇区数超出文件容量")
+	}
+	return r, meta, nil
+}
 
-	// 1. 收集 DIFAT 中的全部 FAT 扇区号（头部 109 项 + 外部 DIFAT 链，严格去重防环与超限）。
-	fatSectors := make([]uint32, 0, numFATSect)
-	seenFATSect := make(map[uint32]bool, numFATSect)
-	appendFATSect := func(s uint32) error {
+func (r *cfbfReader) collectFATSectors(meta cfbfHeaderMeta) ([]uint32, error) {
+	fatSectors := make([]uint32, 0, meta.numFATSect)
+	seenFATSect := make(map[uint32]bool, meta.numFATSect)
+	appendFAT := func(s uint32) error {
 		if seenFATSect[s] {
 			return errors.New("CFBF FAT 扇区列表存在重复引用")
 		}
@@ -94,19 +130,20 @@ func openCFBF(ctx context.Context, raw []byte) (*cfbfReader, error) {
 		fatSectors = append(fatSectors, s)
 		return nil
 	}
-	for i := 0; i < 109 && len(fatSectors) < numFATSect; i++ {
-		s := binary.LittleEndian.Uint32(raw[76+i*4 : 80+i*4])
+	for i := 0; i < 109 && len(fatSectors) < meta.numFATSect; i++ {
+		s := binary.LittleEndian.Uint32(r.data[76+i*4 : 80+i*4])
 		if s == cfbfFreeSect || s == cfbfEndOfChain {
 			break
 		}
-		if err := appendFATSect(s); err != nil {
+		if err := appendFAT(s); err != nil {
 			return nil, err
 		}
 	}
-	difatSect := firstDIFATSect
+	difatSect := meta.firstDIFATSect
 	visitedDIFAT := make(map[uint32]bool)
-	for step := 0; step < numDIFATSect && len(fatSectors) < numFATSect && difatSect <= cfbfMaxRegSect; step++ {
-		if err := checkCtx(ctx); err != nil {
+	entriesPerSect := r.sectorSize/4 - 1
+	for step := 0; step < meta.numDIFATSect && len(fatSectors) < meta.numFATSect && difatSect <= cfbfMaxRegSect; step++ {
+		if err := ooxml.CheckCtx(r.ctx); err != nil {
 			return nil, err
 		}
 		if visitedDIFAT[difatSect] {
@@ -117,41 +154,44 @@ func openCFBF(ctx context.Context, raw []byte) (*cfbfReader, error) {
 		if err != nil {
 			return nil, err
 		}
-		entriesPerSect := r.sectorSize/4 - 1
-		for i := 0; i < entriesPerSect && len(fatSectors) < numFATSect; i++ {
+		for i := 0; i < entriesPerSect && len(fatSectors) < meta.numFATSect; i++ {
 			s := binary.LittleEndian.Uint32(sec[i*4 : i*4+4])
 			if s == cfbfFreeSect || s == cfbfEndOfChain {
 				break
 			}
-			if err := appendFATSect(s); err != nil {
+			if err := appendFAT(s); err != nil {
 				return nil, err
 			}
 		}
 		difatSect = binary.LittleEndian.Uint32(sec[entriesPerSect*4 : entriesPerSect*4+4])
 	}
+	return fatSectors, nil
+}
 
-	// 2. 构建完整 FAT 链，确保容量不超过文件实际扇区容量上界。
-	if int64(len(fatSectors))*int64(perSect) > int64(totalSectors)+int64(perSect)*2 {
-		return nil, errors.New("CFBF FAT 容量超出文件扇区上限")
+func (r *cfbfReader) loadFATTable(fatSectors []uint32, meta cfbfHeaderMeta) error {
+	if int64(len(fatSectors))*int64(meta.perSect) > int64(meta.totalSectors)+int64(meta.perSect)*2 {
+		return errors.New("CFBF FAT 容量超出文件扇区上限")
 	}
-	r.fat = make([]uint32, 0, len(fatSectors)*perSect)
+	r.fat = make([]uint32, 0, len(fatSectors)*meta.perSect)
 	for _, fs := range fatSectors {
-		if err := checkCtx(ctx); err != nil {
-			return nil, err
+		if err := ooxml.CheckCtx(r.ctx); err != nil {
+			return err
 		}
 		sec, err := r.sectorBytes(fs)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for i := 0; i < perSect; i++ {
+		for i := 0; i < meta.perSect; i++ {
 			r.fat = append(r.fat, binary.LittleEndian.Uint32(sec[i*4:i*4+4]))
 		}
 	}
+	return nil
+}
 
-	// 3. 读取目录流并解析目录项。
-	dirBytes, err := r.readChain(firstDirSect, 4*1024*1024)
+func (r *cfbfReader) loadDirectory(meta cfbfHeaderMeta) error {
+	dirBytes, err := r.readChain(meta.firstDirSect, 4*1024*1024)
 	if err != nil {
-		return nil, fmt.Errorf("读取 CFBF 目录失败：%v", err)
+		return fmt.Errorf("读取 CFBF 目录失败：%v", err)
 	}
 	for off := 0; off+128 <= len(dirBytes); off += 128 {
 		ent := dirBytes[off : off+128]
@@ -159,18 +199,12 @@ func openCFBF(ctx context.Context, raw []byte) (*cfbfReader, error) {
 		if objType == 0 {
 			continue
 		}
-		nameBytes := int(binary.LittleEndian.Uint16(ent[64:66]))
-		if nameBytes > 64 {
-			nameBytes = 64
-		}
-		name := decodeUTF16LE(ent[:nameBytes])
-		name = strings.TrimRight(name, "\x00")
+		nameBytes := min(64, int(binary.LittleEndian.Uint16(ent[64:66])))
+		name := strings.TrimRight(decodeUTF16LE(ent[:nameBytes]), "\x00")
 		startSect := binary.LittleEndian.Uint32(ent[116:120])
-		var size uint64
-		if majorVer >= 4 {
+		size := uint64(binary.LittleEndian.Uint32(ent[120:124]))
+		if meta.majorVer >= 4 {
 			size = binary.LittleEndian.Uint64(ent[120:128])
-		} else {
-			size = uint64(binary.LittleEndian.Uint32(ent[120:124]))
 		}
 		r.dirEntries = append(r.dirEntries, cfbfDirEntry{
 			name:      name,
@@ -180,12 +214,14 @@ func openCFBF(ctx context.Context, raw []byte) (*cfbfReader, error) {
 		})
 	}
 	if len(r.dirEntries) == 0 {
-		return nil, errors.New("CFBF 目录为空")
+		return errors.New("CFBF 目录为空")
 	}
+	return nil
+}
 
-	// 4. 若存在 MiniFAT 与根条目 MiniStream，则加载以支持小流读取。
-	if firstMiniFATSect <= cfbfMaxRegSect && numMiniFATSect > 0 {
-		if mfBytes, err := r.readChain(firstMiniFATSect, 4*1024*1024); err == nil {
+func (r *cfbfReader) loadMiniStorage(meta cfbfHeaderMeta) {
+	if meta.firstMiniFATSect <= cfbfMaxRegSect && meta.numMiniFATSect > 0 {
+		if mfBytes, err := r.readChain(meta.firstMiniFATSect, 4*1024*1024); err == nil {
 			r.miniFAT = make([]uint32, len(mfBytes)/4)
 			for i := range r.miniFAT {
 				r.miniFAT[i] = binary.LittleEndian.Uint32(mfBytes[i*4 : i*4+4])
@@ -193,8 +229,8 @@ func openCFBF(ctx context.Context, raw []byte) (*cfbfReader, error) {
 		}
 	}
 	for _, e := range r.dirEntries {
-		if e.objType == 5 && e.size > 0 && e.startSect <= cfbfMaxRegSect { // Root Storage
-			limit := int64(min(e.size, uint64(MaxFileBytes)))
+		if e.objType == 5 && e.size > 0 && e.startSect <= cfbfMaxRegSect {
+			limit := int64(min(e.size, uint64(ooxml.MaxFileBytes)))
 			if ms, err := r.readChain(e.startSect, limit); err == nil {
 				if uint64(len(ms)) > e.size {
 					ms = ms[:e.size]
@@ -204,7 +240,6 @@ func openCFBF(ctx context.Context, raw []byte) (*cfbfReader, error) {
 			break
 		}
 	}
-	return r, nil
 }
 
 func (r *cfbfReader) sectorBytes(sect uint32) ([]byte, error) {
@@ -224,7 +259,7 @@ func (r *cfbfReader) readChain(start uint32, maxBytes int64) ([]byte, error) {
 	cur := start
 	for cur <= cfbfMaxRegSect {
 		if len(visited)&255 == 0 {
-			if err := checkCtx(r.ctx); err != nil {
+			if err := ooxml.CheckCtx(r.ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -237,7 +272,7 @@ func (r *cfbfReader) readChain(start uint32, maxBytes int64) ([]byte, error) {
 			return nil, err
 		}
 		if int64(out.Len()+len(sec)) > maxBytes+int64(r.sectorSize) {
-			return nil, ErrOutputTooLarge
+			return nil, ooxml.ErrOutputTooLarge
 		}
 		out.Write(sec)
 		if int(cur) >= len(r.fat) {
@@ -254,7 +289,7 @@ func (r *cfbfReader) readMiniChain(start uint32, size uint64) ([]byte, error) {
 	cur := start
 	for cur <= cfbfMaxRegSect && uint64(out.Len()) < size {
 		if len(visited)&255 == 0 {
-			if err := checkCtx(r.ctx); err != nil {
+			if err := ooxml.CheckCtx(r.ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -282,26 +317,24 @@ func (r *cfbfReader) readMiniChain(start uint32, size uint64) ([]byte, error) {
 func (r *cfbfReader) readStreamByName(names ...string) ([]byte, string, error) {
 	for _, target := range names {
 		for _, e := range r.dirEntries {
-			if e.objType != 2 { // Stream
+			if e.objType != 2 || !strings.EqualFold(e.name, target) {
 				continue
 			}
-			if strings.EqualFold(e.name, target) {
-				if e.size > uint64(MaxFileBytes) {
-					return nil, "", ErrFileTooLarge
-				}
-				if e.size < uint64(r.miniCutoff) && len(r.miniStream) > 0 {
-					b, err := r.readMiniChain(e.startSect, e.size)
-					return b, e.name, err
-				}
-				b, err := r.readChain(e.startSect, int64(e.size))
-				if err != nil {
-					return nil, "", err
-				}
-				if uint64(len(b)) > e.size {
-					b = b[:e.size]
-				}
-				return b, e.name, nil
+			if e.size > uint64(ooxml.MaxFileBytes) {
+				return nil, "", ooxml.ErrFileTooLarge
 			}
+			if e.size < uint64(r.miniCutoff) && len(r.miniStream) > 0 {
+				b, err := r.readMiniChain(e.startSect, e.size)
+				return b, e.name, err
+			}
+			b, err := r.readChain(e.startSect, int64(e.size))
+			if err != nil {
+				return nil, "", err
+			}
+			if uint64(len(b)) > e.size {
+				b = b[:e.size]
+			}
+			return b, e.name, nil
 		}
 	}
 	return nil, "", errors.New("未找到 Excel 工作簿流（Workbook）")

@@ -1,5 +1,5 @@
-// ooxml_style.go 提供 Word 与 PPT 共用的 OOXML 主题色板解析、颜色明暗修饰计算与安全 CSS 属性格式化工具。
-package documents
+// style.go 提供 Word 与 PPT 共用的 OOXML 主题色板解析、颜色明暗修饰计算与安全 CSS 属性格式化工具。
+package ooxml
 
 import (
 	"bytes"
@@ -10,7 +10,8 @@ import (
 	"strings"
 )
 
-type ooxmlThemeColors struct {
+// ThemeColors 承载 OOXML 主题色方案映射（dk1/lt1/accent1..6 等）。
+type ThemeColors struct {
 	colors map[string]string
 }
 
@@ -48,66 +49,73 @@ var wordHighlightColors = map[string]string{
 	"white":       "#FFFFFF",
 }
 
-func newDefaultThemeColors() ooxmlThemeColors {
+// NewDefaultThemeColors 返回 Office 默认主题色板副本。
+func NewDefaultThemeColors() ThemeColors {
 	m := make(map[string]string, len(defaultThemeColors))
 	for k, v := range defaultThemeColors {
 		m[k] = v
 	}
-	return ooxmlThemeColors{colors: m}
+	return ThemeColors{colors: m}
 }
 
-func parseOOXMLThemeColors(za *zipArchive, themePath string) ooxmlThemeColors {
-	th := newDefaultThemeColors()
+// ParseThemeColors 从归档内 theme XML 提取主题色板，缺失槽位自动回落默认色板。
+func ParseThemeColors(za *ZipArchive, themePath string) ThemeColors {
+	th := NewDefaultThemeColors()
 	if za == nil || themePath == "" {
 		return th
 	}
-	data, err := za.readEntry(themePath, 1024*1024)
+	data, err := za.ReadEntry(themePath, 1024*1024)
 	if err != nil {
 		return th
 	}
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	inScheme := false
-	curSlot := ""
+	inScheme, curSlot := false, ""
 	for {
 		tok, err := dec.Token()
 		if err != nil {
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "clrScheme":
-				inScheme = true
-			case "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink":
-				if inScheme {
-					curSlot = strings.ToLower(t.Name.Local)
-				}
-			case "srgbClr":
-				if inScheme && curSlot != "" {
-					if hex := normalizeHexRGB(attrVal(t.Attr, "val")); hex != "" {
-						th.colors[curSlot] = hex
-					}
-				}
-			case "sysClr":
-				if inScheme && curSlot != "" {
-					if hex := normalizeHexRGB(attrVal(t.Attr, "lastClr")); hex != "" {
-						th.colors[curSlot] = hex
-					}
-				}
-			}
-		case xml.EndElement:
-			if t.Name.Local == "clrScheme" {
-				inScheme = false
-				curSlot = ""
-			} else if inScheme && strings.EqualFold(t.Name.Local, curSlot) {
-				curSlot = ""
-			}
-		}
+		inScheme, curSlot = stepThemeColorToken(th.colors, tok, inScheme, curSlot)
 	}
 	return th
 }
 
-func (th ooxmlThemeColors) resolve(name string, clrMap map[string]string) string {
+func stepThemeColorToken(dst map[string]string, tok xml.Token, inScheme bool, curSlot string) (bool, string) {
+	switch t := tok.(type) {
+	case xml.StartElement:
+		switch t.Name.Local {
+		case "clrScheme":
+			return true, ""
+		case "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink":
+			if inScheme {
+				return true, strings.ToLower(t.Name.Local)
+			}
+		case "srgbClr":
+			if inScheme && curSlot != "" {
+				if hex := NormalizeHexRGB(AttrVal(t.Attr, "val")); hex != "" {
+					dst[curSlot] = hex
+				}
+			}
+		case "sysClr":
+			if inScheme && curSlot != "" {
+				if hex := NormalizeHexRGB(AttrVal(t.Attr, "lastClr")); hex != "" {
+					dst[curSlot] = hex
+				}
+			}
+		}
+	case xml.EndElement:
+		if t.Name.Local == "clrScheme" {
+			return false, ""
+		}
+		if inScheme && strings.EqualFold(t.Name.Local, curSlot) {
+			return true, ""
+		}
+	}
+	return inScheme, curSlot
+}
+
+// Resolve 按主题色槽位名与可选 clrMap 覆盖映射解析出 6 位大写 RGB 十六进制串（不含 #）。
+func (th ThemeColors) Resolve(name string, clrMap map[string]string) string {
 	key := strings.ToLower(strings.TrimSpace(name))
 	if key == "" {
 		return ""
@@ -138,8 +146,8 @@ func (th ooxmlThemeColors) resolve(name string, clrMap map[string]string) string
 	return ""
 }
 
-// normalizeHexRGB 严格校验并归一化 6 位十六进制 RGB 字符串（不含 #），拒绝任意非十六进制输入防 CSS 注入。
-func normalizeHexRGB(raw string) string {
+// NormalizeHexRGB 严格校验并归一化 6 位十六进制 RGB 字符串（不含 #），拒绝任意非十六进制输入防 CSS 注入。
+func NormalizeHexRGB(raw string) string {
 	s := strings.TrimSpace(strings.TrimPrefix(raw, "#"))
 	if len(s) != 6 {
 		return ""
@@ -154,8 +162,9 @@ func normalizeHexRGB(raw string) string {
 	return strings.ToUpper(s)
 }
 
-func hexToRGB(hex string) (r, g, b uint8, ok bool) {
-	norm := normalizeHexRGB(hex)
+// HexToRGB 将校验后的 6 位十六进制色值拆分为 RGB 字节分量。
+func HexToRGB(hex string) (r, g, b uint8, ok bool) {
+	norm := NormalizeHexRGB(hex)
 	if norm == "" {
 		return 0, 0, 0, false
 	}
@@ -168,13 +177,14 @@ func hexToRGB(hex string) (r, g, b uint8, ok bool) {
 	return uint8(rv), uint8(gv), uint8(bv), true
 }
 
-func formatHexRGB(r, g, b uint8) string {
+// FormatHexRGB 将 RGB 字节分量格式化为 #RRGGBB CSS 色值。
+func FormatHexRGB(r, g, b uint8) string {
 	return fmt.Sprintf("#%02X%02X%02X", r, g, b)
 }
 
-// applyWordTintShade 按 WordprocessingML 规范应用 0..255 十六进制 themeTint 或 themeShade。
-func applyWordTintShade(baseHex, tintHex, shadeHex string) string {
-	r, g, b, ok := hexToRGB(baseHex)
+// ApplyWordTintShade 按 WordprocessingML 规范应用 0..255 十六进制 themeTint 或 themeShade。
+func ApplyWordTintShade(baseHex, tintHex, shadeHex string) string {
+	r, g, b, ok := HexToRGB(baseHex)
 	if !ok {
 		return ""
 	}
@@ -195,55 +205,57 @@ func applyWordTintShade(baseHex, tintHex, shadeHex string) string {
 			bf *= f
 		}
 	}
-	return formatHexRGB(clampByte(rf), clampByte(gf), clampByte(bf))
+	return FormatHexRGB(clampByte(rf), clampByte(gf), clampByte(bf))
 }
 
-type colorModSpec struct {
-	hasTint, hasShade     bool
-	hasLumMod, hasLumOff  bool
-	hasAlpha              bool
-	tint, shade           float64
-	lumMod, lumOff, alpha float64
+// ColorModSpec 描述 DrawingML 颜色的 tint/shade/lumMod/lumOff/alpha 修饰参数。
+type ColorModSpec struct {
+	HasTint, HasShade     bool
+	HasLumMod, HasLumOff  bool
+	HasAlpha              bool
+	Tint, Shade           float64
+	LumMod, LumOff, Alpha float64
 }
 
-// formatDrawingColor 将 DrawingML 基准色与 tint/shade/lumMod/lumOff/alpha 修饰合成安全 CSS 颜色。
-func formatDrawingColor(baseHex string, mod colorModSpec) string {
-	r, g, b, ok := hexToRGB(baseHex)
+// FormatDrawingColor 将 DrawingML 基准色与 tint/shade/lumMod/lumOff/alpha 修饰合成安全 CSS 颜色。
+func FormatDrawingColor(baseHex string, mod ColorModSpec) string {
+	r, g, b, ok := HexToRGB(baseHex)
 	if !ok {
 		return ""
 	}
 	rf, gf, bf := float64(r)/255.0, float64(g)/255.0, float64(b)/255.0
-	if mod.hasTint {
-		f := clampUnit(mod.tint)
+	if mod.HasTint {
+		f := clampUnit(mod.Tint)
 		rf = rf*f + (1.0 - f)
 		gf = gf*f + (1.0 - f)
 		bf = bf*f + (1.0 - f)
 	}
-	if mod.hasShade {
-		f := clampUnit(mod.shade)
+	if mod.HasShade {
+		f := clampUnit(mod.Shade)
 		rf *= f
 		gf *= f
 		bf *= f
 	}
-	if mod.hasLumMod || mod.hasLumOff {
+	if mod.HasLumMod || mod.HasLumOff {
 		h, s, l := rgbToHSL(rf, gf, bf)
-		if mod.hasLumMod {
-			l *= mod.lumMod
+		if mod.HasLumMod {
+			l *= mod.LumMod
 		}
-		if mod.hasLumOff {
-			l += mod.lumOff
+		if mod.HasLumOff {
+			l += mod.LumOff
 		}
 		rf, gf, bf = hslToRGB(h, s, clampUnit(l))
 	}
 	rb, gb, bb := clampByte(rf*255.0), clampByte(gf*255.0), clampByte(bf*255.0)
-	if mod.hasAlpha && mod.alpha < 0.995 {
-		a := clampUnit(mod.alpha)
+	if mod.HasAlpha && mod.Alpha < 0.995 {
+		a := clampUnit(mod.Alpha)
 		return fmt.Sprintf("rgba(%d,%d,%d,%.3f)", rb, gb, bb, a)
 	}
-	return formatHexRGB(rb, gb, bb)
+	return FormatHexRGB(rb, gb, bb)
 }
 
-func parseDrawingPercent(raw string) (float64, bool) {
+// ParseDrawingPercent 将 DrawingML 1/100000 百分比整数属性换算为 0..1 浮点数。
+func ParseDrawingPercent(raw string) (float64, bool) {
 	v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
 	if err != nil {
 		return 0, false
@@ -332,7 +344,8 @@ func clampByte(v float64) uint8 {
 	return uint8(math.Round(v))
 }
 
-func clampFloat(v, minV, maxV float64) float64 {
+// ClampFloat 将浮点值钳制到 [minV, maxV] 闭区间。
+func ClampFloat(v, minV, maxV float64) float64 {
 	if v < minV {
 		return minV
 	}
@@ -342,8 +355,8 @@ func clampFloat(v, minV, maxV float64) float64 {
 	return v
 }
 
-// sanitizeCSSFontName 过滤掉引号、分号、括号等可能逃逸 CSS 属性值的字符，仅保留安全字体名。
-func sanitizeCSSFontName(raw string) string {
+// SanitizeCSSFontName 过滤掉引号、分号、括号等可能逃逸 CSS 属性值的字符，仅保留安全字体名。
+func SanitizeCSSFontName(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" || len(s) > 80 {
 		return ""
@@ -366,7 +379,8 @@ func sanitizeCSSFontName(raw string) string {
 	return strings.TrimSpace(b.String())
 }
 
-func mapWordAlignCSS(val string) string {
+// MapWordAlignCSS 将 Word 段落对齐值映射为标准 CSS text-align。
+func MapWordAlignCSS(val string) string {
 	switch strings.ToLower(strings.TrimSpace(val)) {
 	case "center":
 		return "center"
@@ -381,7 +395,8 @@ func mapWordAlignCSS(val string) string {
 	}
 }
 
-func mapDrawingAlignCSS(val string) string {
+// MapDrawingAlignCSS 将 DrawingML 段落对齐值映射为标准 CSS text-align。
+func MapDrawingAlignCSS(val string) string {
 	switch strings.ToLower(strings.TrimSpace(val)) {
 	case "ctr":
 		return "center"
@@ -396,12 +411,14 @@ func mapDrawingAlignCSS(val string) string {
 	}
 }
 
-func mapWordHighlightCSS(val string) string {
+// MapWordHighlightCSS 将 Word 荧光高亮命名色映射为安全十六进制色值。
+func MapWordHighlightCSS(val string) string {
 	return wordHighlightColors[strings.ToLower(strings.TrimSpace(val))]
 }
 
-func parseIntAttr(attrs []xml.Attr, local string) (int, bool) {
-	raw := strings.TrimSpace(attrVal(attrs, local))
+// ParseIntAttr 按本地名解析 XML 整数属性。
+func ParseIntAttr(attrs []xml.Attr, local string) (int, bool) {
+	raw := strings.TrimSpace(AttrVal(attrs, local))
 	if raw == "" {
 		return 0, false
 	}
@@ -412,8 +429,9 @@ func parseIntAttr(attrs []xml.Attr, local string) (int, bool) {
 	return v, true
 }
 
-func parseInt64Attr(attrs []xml.Attr, local string) (int64, bool) {
-	raw := strings.TrimSpace(attrVal(attrs, local))
+// ParseInt64Attr 按本地名解析 XML 64 位整数属性。
+func ParseInt64Attr(attrs []xml.Attr, local string) (int64, bool) {
+	raw := strings.TrimSpace(AttrVal(attrs, local))
 	if raw == "" {
 		return 0, false
 	}
@@ -424,17 +442,18 @@ func parseInt64Attr(attrs []xml.Attr, local string) (int64, bool) {
 	return v, true
 }
 
-func isColorDark(cssHex string) bool {
-	r, g, b, ok := hexToRGB(cssHex)
+// IsColorDark 按 WCAG 感知亮度判断十六进制色值是否属于深色表面。
+func IsColorDark(cssHex string) bool {
+	r, g, b, ok := HexToRGB(cssHex)
 	if !ok {
 		return false
 	}
-	// WCAG 感知亮度阈值，用于深色背景幻灯片自动切换浅色默认前景色。
 	lum := (0.299*float64(r) + 0.587*float64(g) + 0.114*float64(b)) / 255.0
 	return lum < 0.45
 }
 
-func formatListOrdinal(numFmt string, n int) string {
+// FormatListOrdinal 按 OOXML 列表格式名将序号转换为数字、字母或罗马数字字符串。
+func FormatListOrdinal(numFmt string, n int) string {
 	switch strings.ToLower(strings.TrimSpace(numFmt)) {
 	case "lowerletter", "alphalcperiod", "alphalcparenr", "alphalcparenboth":
 		return string(rune('a' + (n-1)%26))

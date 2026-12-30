@@ -319,3 +319,96 @@ func TestDocGridDefaultEnglishFallbacksAndCustomLabels(t *testing.T) {
 		assertCleanReactive(t, tt)
 	})
 }
+
+func TestDocGridSearchSelectionCopyAndMergedCols(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	st := NewState()
+	var copiedText string
+
+	rows := make([][]Cell, 40)
+	rows[0] = []Cell{
+		{Text: "2025 Q1 经营报表", MergeCols: 2, MergeRange: "A1:B1"},
+		{MergeCovered: true, MergeRange: "A1:B1"},
+	}
+	for i := 1; i < len(rows); i++ {
+		rows[i] = []Cell{
+			{Text: fmt.Sprintf("产品-%d", i)},
+			{Text: fmt.Sprintf("¥%d.00", i*100), Numeric: true},
+		}
+	}
+	rows[25][0] = Cell{Text: "重点项目-ALPHA"}
+
+	spec := Spec{
+		Key: "test-dg-interact",
+		Tables: []TableData{
+			{
+				Name:           "汇总",
+				Kind:           "sheet",
+				Headers:        []string{"A", "B"},
+				ShowRowNumbers: true,
+				Rows:           rows,
+				TotalRows:      len(rows),
+				TotalCols:      2,
+			},
+		},
+		TotalTables: 1,
+		Reduced:     true,
+		OnCopy: func(text string) {
+			copiedText = text
+		},
+	}
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			Build(st, spec)
+		})
+	}, 640, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	// 1. 点击合并单元格 A1:B1，应弹出详情栏展示合并范围与文本，并支持点击复制。
+	if err := tt.Click("2025 Q1 经营报表"); err != nil {
+		t.Fatalf("点击合并主单元格失败：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("A1:B1") || !tt.HasText("Copy") {
+		t.Fatalf("选中合并格后详情栏应显示 A1:B1 与 Copy 按钮，texts=%v", tt.Texts())
+	}
+	if err := tt.Click("Copy"); err != nil {
+		t.Fatalf("点击复制按钮失败：%v", err)
+	}
+	tt.Frame()
+	if copiedText != "2025 Q1 经营报表" {
+		t.Fatalf("预期复制内容为 '2025 Q1 经营报表'，实际=%q", copiedText)
+	}
+	if !tt.HasText("Copied") {
+		t.Fatalf("复制后应显示 Copied 反馈，texts=%v", tt.Texts())
+	}
+
+	// 2. 设置搜索关键词，验证匹配计数与跳转到 26 行（索引 25）的重点项目。
+	st.SearchQuery.Set("alpha")
+	tt.Frame()
+	if !tt.HasText("1/1") {
+		t.Fatalf("搜索 alpha 应显示 1/1 匹配计数，texts=%v", tt.Texts())
+	}
+	if err := tt.Click("Next match"); err != nil {
+		t.Fatalf("点击下一个匹配失败：%v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if got := st.SelectedCell.Peek(); got != (CellPos{Row: 25, Col: 0}) {
+		t.Fatalf("跳转到匹配后应选中 Row=25 Col=0，实际=%+v", got)
+	}
+	if !tt.HasText("重点项目-ALPHA") || !tt.HasText("A26") {
+		t.Fatalf("跳转后应滚出并展示目标单元格与地址 A26，texts=%v", tt.Texts())
+	}
+
+	// 3. 无匹配关键词应显示 No matches。
+	st.SearchQuery.Set("not-exists-xyz")
+	tt.Frame()
+	if !tt.HasText("No matches") {
+		t.Fatalf("无匹配搜索应显示 No matches，texts=%v", tt.Texts())
+	}
+	assertCleanReactive(t, tt)
+}

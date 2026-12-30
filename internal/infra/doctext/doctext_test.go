@@ -226,7 +226,7 @@ func TestDoctextSecurityAndBudgetRegressions(t *testing.T) {
 		fmt.Fprintf(&sheetXML, `<row r="%d"><c r="A%d" t="inlineStr"><is><t>r%d</t></is></c><c r="XFD%d"><v>1</v></c></row>`, r, r, r, r)
 	}
 	sheetXML.WriteString(`</sheetData></worksheet>`)
-	csvOut := parseXLSXSheetCSV([]byte(sheetXML.String()), nil)
+	csvOut := parseXLSXSheetCSV([]byte(sheetXML.String()), nil, nil)
 	if !strings.Contains(csvOut, "r1") || len(csvOut) > maxSheetOutputChars*2 {
 		t.Fatalf("XLSX 稀疏矩阵应紧凑有界抽字，len=%d", len(csvOut))
 	}

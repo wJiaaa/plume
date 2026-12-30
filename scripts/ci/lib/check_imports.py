@@ -160,7 +160,21 @@ ALLOWED_MATRIX = {
     "plume/internal/infra/assets": set(),
     "plume/internal/infra/doctext": set(),
     "plume/internal/infra/doctext/documents": {
+        "plume/internal/infra/doctext/documents/ooxml",
+        "plume/internal/infra/doctext/documents/ppt",
+        "plume/internal/infra/doctext/documents/sheet",
+        "plume/internal/infra/doctext/documents/word",
+    },
+    "plume/internal/infra/doctext/documents/ooxml": set(),
+    "plume/internal/infra/doctext/documents/ppt": {
+        "plume/internal/infra/doctext/documents/ooxml",
+    },
+    "plume/internal/infra/doctext/documents/sheet": {
         "plume/internal/infra/doctext",
+        "plume/internal/infra/doctext/documents/ooxml",
+    },
+    "plume/internal/infra/doctext/documents/word": {
+        "plume/internal/infra/doctext/documents/ooxml",
     },
     "plume/internal/infra/locales": set(),
     "plume/internal/infra/netguard": set(),

@@ -6353,6 +6353,13 @@
       }
     }
   },
+  "docPrevSearchPlaceholder": "搜索单元格…",
+  "docPrevSearchNoMatch": "无匹配",
+  "docPrevSearchPrev": "上一个匹配",
+  "docPrevSearchNext": "下一个匹配",
+  "docPrevSearchClear": "清除搜索",
+  "docPrevCopyCell": "复制",
+  "docPrevCopiedCell": "已复制",
   "backdropCardTitle": "首页背景与质感",
   "backdropImageLabel": "背景图片",
   "backdropUpload": "选择图片",

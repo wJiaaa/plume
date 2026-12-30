@@ -1,5 +1,5 @@
-// ppt_theme.go 解析并缓存 PPTX 的 theme、slideMaster 与 slideLayout（含主题色映射、背景继承、占位符坐标与非占位符装饰元素）。
-package documents
+// theme.go 解析并缓存 PPTX 的 theme、slideMaster 与 slideLayout（含主题色映射、背景继承、占位符坐标与非占位符装饰元素）。
+package ppt
 
 import (
 	"bytes"
@@ -8,6 +8,8 @@ import (
 	"math"
 	"path"
 	"strings"
+
+	"plume/internal/infra/doctext/documents/ooxml"
 )
 
 const (
@@ -45,8 +47,8 @@ type pptTextLevelStyle struct {
 
 type pptMasterInfo struct {
 	baseDir      string
-	rels         map[string]ooxmlRel
-	theme        ooxmlThemeColors
+	rels         map[string]ooxml.Rel
+	theme        ooxml.ThemeColors
 	clrMap       map[string]string
 	bg           pptBackground
 	placeholders map[string]pptPlaceholderDef
@@ -57,7 +59,7 @@ type pptMasterInfo struct {
 
 type pptLayoutInfo struct {
 	baseDir      string
-	rels         map[string]ooxmlRel
+	rels         map[string]ooxml.Rel
 	master       *pptMasterInfo
 	clrMap       map[string]string
 	bg           pptBackground
@@ -66,16 +68,16 @@ type pptLayoutInfo struct {
 }
 
 type pptDeckContext struct {
-	za           *zipArchive
+	za           *ooxml.ZipArchive
 	slideW       float64
 	slideH       float64
-	defaultTheme ooxmlThemeColors
-	themes       map[string]ooxmlThemeColors
+	defaultTheme ooxml.ThemeColors
+	themes       map[string]ooxml.ThemeColors
 	masters      map[string]*pptMasterInfo
 	layouts      map[string]*pptLayoutInfo
 }
 
-func newPPTDeckContext(za *zipArchive, slideW, slideH float64) *pptDeckContext {
+func newPPTDeckContext(za *ooxml.ZipArchive, slideW, slideH float64) *pptDeckContext {
 	if slideW <= 0 || slideH <= 0 {
 		slideW, slideH = defaultPPTSlideWEMU, defaultPPTSlideHEMU
 	}
@@ -83,8 +85,8 @@ func newPPTDeckContext(za *zipArchive, slideW, slideH float64) *pptDeckContext {
 		za:           za,
 		slideW:       slideW,
 		slideH:       slideH,
-		defaultTheme: parseOOXMLThemeColors(za, "ppt/theme/theme1.xml"),
-		themes:       map[string]ooxmlThemeColors{},
+		defaultTheme: ooxml.ParseThemeColors(za, "ppt/theme/theme1.xml"),
+		themes:       map[string]ooxml.ThemeColors{},
 		masters:      map[string]*pptMasterInfo{},
 		layouts:      map[string]*pptLayoutInfo{},
 	}
@@ -94,24 +96,24 @@ func (d *pptDeckContext) slideWidthPt() float64 {
 	return d.slideW / 12700.0
 }
 
-func (d *pptDeckContext) themeFor(themePath string) ooxmlThemeColors {
+func (d *pptDeckContext) themeFor(themePath string) ooxml.ThemeColors {
 	if themePath == "" {
 		return d.defaultTheme
 	}
 	if cached, ok := d.themes[themePath]; ok {
 		return cached
 	}
-	th := parseOOXMLThemeColors(d.za, themePath)
+	th := ooxml.ParseThemeColors(d.za, themePath)
 	d.themes[themePath] = th
 	return th
 }
 
-func (d *pptDeckContext) layoutForSlide(slideRels map[string]ooxmlRel) *pptLayoutInfo {
+func (d *pptDeckContext) layoutForSlide(slideRels map[string]ooxml.Rel) *pptLayoutInfo {
 	for _, rel := range slideRels {
 		if rel.External || !strings.Contains(strings.ToLower(rel.Target), "slidelayout") {
 			continue
 		}
-		layoutPath := resolveOOXMLTarget("ppt/slides", rel.Target)
+		layoutPath := ooxml.ResolveOOXMLTarget("ppt/slides", rel.Target)
 		return d.loadLayout(layoutPath)
 	}
 	return nil
@@ -128,28 +130,25 @@ func (d *pptDeckContext) loadLayout(layoutPath string) *pptLayoutInfo {
 		baseDir:      path.Dir(layoutPath),
 		placeholders: map[string]pptPlaceholderDef{},
 	}
-	// 先写入缓存防止循环引用或重复读取失败条目。
 	d.layouts[layoutPath] = info
-	data, err := d.za.readEntry(layoutPath, 4*1024*1024)
+	data, err := d.za.ReadEntry(layoutPath, 4*1024*1024)
 	if err != nil {
 		return info
 	}
-	info.rels = parseOOXMLRels(d.za, relPathForEntry(layoutPath))
+	info.rels = ooxml.ParseRels(d.za, ooxml.RelPathForEntry(layoutPath))
 	for _, rel := range info.rels {
 		if rel.External || !strings.Contains(strings.ToLower(rel.Target), "slidemaster") {
 			continue
 		}
-		masterPath := resolveOOXMLTarget(info.baseDir, rel.Target)
-		info.master = d.loadMaster(masterPath)
+		info.master = d.loadMaster(ooxml.ResolveOOXMLTarget(info.baseDir, rel.Target))
 		break
 	}
-	th := d.defaultTheme
-	clrMap := map[string]string(nil)
+	th, clrMap := d.defaultTheme, map[string]string(nil)
 	if info.master != nil {
-		th = info.master.theme
-		clrMap = info.master.clrMap
+		th, clrMap = info.master.theme, info.master.clrMap
 	}
 	parsed := parsePPTSlideXML(data, pptParseEnv{
+		za:      d.za,
 		theme:   th,
 		clrMap:  clrMap,
 		baseDir: info.baseDir,
@@ -159,13 +158,7 @@ func (d *pptDeckContext) loadLayout(layoutPath string) *pptLayoutInfo {
 		info.clrMap = parsed.clrMap
 	}
 	info.bg = parsed.bg
-	for _, sh := range parsed.shapes {
-		if sh.phType != "" || sh.phIdx != "" {
-			registerPlaceholderDef(info.placeholders, sh)
-		} else if len(info.decorShapes) < maxPPTDecorShapes && shapeHasVisuals(sh) {
-			info.decorShapes = append(info.decorShapes, sh)
-		}
-	}
+	info.decorShapes = collectLayoutPlaceholdersAndDecor(info.placeholders, parsed.shapes)
 	return info
 }
 
@@ -182,38 +175,45 @@ func (d *pptDeckContext) loadMaster(masterPath string) *pptMasterInfo {
 		placeholders: map[string]pptPlaceholderDef{},
 	}
 	d.masters[masterPath] = info
-	data, err := d.za.readEntry(masterPath, 4*1024*1024)
+	data, err := d.za.ReadEntry(masterPath, 4*1024*1024)
 	if err != nil {
 		return info
 	}
-	info.rels = parseOOXMLRels(d.za, relPathForEntry(masterPath))
+	info.rels = ooxml.ParseRels(d.za, ooxml.RelPathForEntry(masterPath))
 	for _, rel := range info.rels {
 		if rel.External || !strings.Contains(strings.ToLower(rel.Target), "theme") {
 			continue
 		}
-		info.theme = d.themeFor(resolveOOXMLTarget(info.baseDir, rel.Target))
+		info.theme = d.themeFor(ooxml.ResolveOOXMLTarget(info.baseDir, rel.Target))
 		break
 	}
 	info.clrMap = extractPPTClrMap(data)
 	info.titleStyle, info.bodyStyle = extractPPTMasterTextStyles(data, info.theme, info.clrMap)
 	parsed := parsePPTSlideXML(data, pptParseEnv{
+		za:      d.za,
 		theme:   info.theme,
 		clrMap:  info.clrMap,
 		baseDir: info.baseDir,
 		rels:    info.rels,
 	})
 	info.bg = parsed.bg
-	for _, sh := range parsed.shapes {
-		if sh.phType != "" || sh.phIdx != "" {
-			registerPlaceholderDef(info.placeholders, sh)
-		} else if len(info.decorShapes) < maxPPTDecorShapes && shapeHasVisuals(sh) {
-			info.decorShapes = append(info.decorShapes, sh)
-		}
-	}
+	info.decorShapes = collectLayoutPlaceholdersAndDecor(info.placeholders, parsed.shapes)
 	return info
 }
 
-func (l *pptLayoutInfo) effectiveTheme(fallback ooxmlThemeColors) ooxmlThemeColors {
+func collectLayoutPlaceholdersAndDecor(dst map[string]pptPlaceholderDef, shapes []pptShape) []pptShape {
+	var decor []pptShape
+	for _, sh := range shapes {
+		if sh.phType != "" || sh.phIdx != "" {
+			registerPlaceholderDef(dst, sh)
+		} else if len(decor) < maxPPTDecorShapes && shapeHasVisuals(sh) {
+			decor = append(decor, sh)
+		}
+	}
+	return decor
+}
+
+func (l *pptLayoutInfo) effectiveTheme(fallback ooxml.ThemeColors) ooxml.ThemeColors {
 	if l != nil && l.master != nil {
 		return l.master.theme
 	}
@@ -370,23 +370,79 @@ func extractPPTClrMap(data []byte) map[string]string {
 	return nil
 }
 
-func extractPPTMasterTextStyles(data []byte, th ooxmlThemeColors, clrMap map[string]string) (title, body pptTextLevelStyle) {
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	var (
-		section string // "title" | "body"
-		inLvl1  bool
-		inDefR  bool
-		inFill  bool
-	)
-	target := func() *pptTextLevelStyle {
-		if section == "title" {
-			return &title
-		}
-		if section == "body" {
-			return &body
-		}
-		return nil
+type masterTextStyleParser struct {
+	th      ooxml.ThemeColors
+	clrMap  map[string]string
+	title   pptTextLevelStyle
+	body    pptTextLevelStyle
+	section string
+	inLvl1  bool
+	inDefR  bool
+	inFill  bool
+}
+
+func (p *masterTextStyleParser) target() *pptTextLevelStyle {
+	if p.section == "title" {
+		return &p.title
 	}
+	if p.section == "body" {
+		return &p.body
+	}
+	return nil
+}
+
+func (p *masterTextStyleParser) onStart(dec *xml.Decoder, t xml.StartElement) {
+	switch t.Name.Local {
+	case "titleStyle":
+		p.section = "title"
+	case "bodyStyle":
+		p.section = "body"
+	case "lvl1pPr":
+		if p.section != "" {
+			p.inLvl1 = true
+			if al := ooxml.MapDrawingAlignCSS(ooxml.AttrVal(t.Attr, "algn")); al != "" {
+				p.target().align = al
+			}
+		}
+	case "defRPr":
+		if p.inLvl1 {
+			p.inDefR = true
+			if sz, ok := ooxml.ParseIntAttr(t.Attr, "sz"); ok && sz > 0 {
+				p.target().fontSizePt = float64(sz) / 100.0
+			}
+			if b := ooxml.AttrVal(t.Attr, "b"); b == "1" || strings.EqualFold(b, "true") {
+				p.target().bold = true
+			}
+		}
+	case "solidFill":
+		if p.inDefR {
+			p.inFill = true
+		}
+	case "srgbClr", "schemeClr":
+		if p.inFill && p.target() != nil && p.target().color == "" {
+			if col := parseDrawingColorElement(dec, t, p.th, p.clrMap); col != "" {
+				p.target().color = col
+			}
+		}
+	}
+}
+
+func (p *masterTextStyleParser) onEnd(local string) {
+	switch local {
+	case "solidFill":
+		p.inFill = false
+	case "defRPr":
+		p.inDefR = false
+	case "lvl1pPr":
+		p.inLvl1 = false
+	case "titleStyle", "bodyStyle":
+		p.section = ""
+	}
+}
+
+func extractPPTMasterTextStyles(data []byte, th ooxml.ThemeColors, clrMap map[string]string) (title, body pptTextLevelStyle) {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	p := &masterTextStyleParser{th: th, clrMap: clrMap}
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -394,57 +450,14 @@ func extractPPTMasterTextStyles(data []byte, th ooxmlThemeColors, clrMap map[str
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			switch t.Name.Local {
-			case "titleStyle":
-				section = "title"
-			case "bodyStyle":
-				section = "body"
-			case "lvl1pPr":
-				if section != "" {
-					inLvl1 = true
-					if al := mapDrawingAlignCSS(attrVal(t.Attr, "algn")); al != "" {
-						target().align = al
-					}
-				}
-			case "defRPr":
-				if inLvl1 {
-					inDefR = true
-					if sz, ok := parseIntAttr(t.Attr, "sz"); ok && sz > 0 {
-						target().fontSizePt = float64(sz) / 100.0
-					}
-					if b := attrVal(t.Attr, "b"); b == "1" || strings.EqualFold(b, "true") {
-						target().bold = true
-					}
-				}
-			case "solidFill":
-				if inDefR {
-					inFill = true
-				}
-			case "srgbClr", "schemeClr":
-				if inFill && target() != nil && target().color == "" {
-					col := parseDrawingColorElement(dec, t, th, clrMap)
-					if col != "" {
-						target().color = col
-					}
-				}
-			}
+			p.onStart(dec, t)
 		case xml.EndElement:
-			switch t.Name.Local {
-			case "solidFill":
-				inFill = false
-			case "defRPr":
-				inDefR = false
-			case "lvl1pPr":
-				inLvl1 = false
-			case "titleStyle", "bodyStyle":
-				section = ""
-			}
+			p.onEnd(t.Name.Local)
 		}
 	}
-	return title, body
+	return p.title, p.body
 }
 
-// buildCSSLinearGradient 将 DrawingML 角度（1/60000 度）与色标转为安全 CSS linear-gradient。
 func buildCSSLinearGradient(angUnits int64, stops []pptGradStop) string {
 	if len(stops) == 0 {
 		return ""
@@ -458,7 +471,7 @@ func buildCSSLinearGradient(angUnits int64, stops []pptGradStop) string {
 	}
 	parts := make([]string, 0, len(stops))
 	for _, st := range stops {
-		parts = append(parts, fmt.Sprintf("%s %.1f%%", st.color, clampFloat(st.posPct, 0, 100)))
+		parts = append(parts, fmt.Sprintf("%s %.1f%%", st.color, ooxml.ClampFloat(st.posPct, 0, 100)))
 	}
 	return fmt.Sprintf("linear-gradient(%.0fdeg,%s)", deg, strings.Join(parts, ","))
 }

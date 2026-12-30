@@ -1,5 +1,5 @@
-// ppt_html.go 实现纯 Go PPTX / PPTM / PPSX / PPSM / POTX / POTM 静态安全 HTML 渲染：还原版式背景、定位图形与按视口懒渲染。
-package documents
+// html.go 实现 PPTX / PPTM / PPSX / PPSM / POTX / POTM 静态安全 HTML 主管线：还原版式背景、定位图形与按视口懒渲染。
+package ppt
 
 import (
 	"bytes"
@@ -11,25 +11,30 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"plume/internal/infra/doctext/documents/ooxml"
 )
 
 const (
+	// EagerSlides 为首屏立即渲染（不启用懒渲染）的幻灯片页数。
+	EagerSlides = 3
+
 	maxPreviewSlides = 120
-	pptEagerSlides   = 3
 )
 
-func parsePPTHTML(ctx context.Context, name string, raw []byte) (*Preview, error) {
-	za, err := openZipSafe(ctx, raw)
+// ParseHTML 解析 PowerPoint OOXML 演示文稿为受限只读静态 HTML 预览结果。
+func ParseHTML(ctx context.Context, name string, raw []byte) (*ooxml.Preview, error) {
+	za, err := ooxml.OpenZipSafe(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkCtx(ctx); err != nil {
+	if err := ooxml.CheckCtx(ctx); err != nil {
 		return nil, err
 	}
 
 	aspectW, aspectH, slideWEMU, slideHEMU, slidePaths := parsePPTPresentation(za)
 	if len(slidePaths) == 0 {
-		slidePaths = collectMatchingEntries(za, "ppt/slides/slide", ".xml")
+		slidePaths = ooxml.CollectMatchingEntries(za, "ppt/slides/slide", ".xml")
 	}
 	if len(slidePaths) == 0 {
 		return nil, errors.New("未在演示文稿中找到有效幻灯片")
@@ -42,16 +47,16 @@ func parsePPTHTML(ctx context.Context, name string, raw []byte) (*Preview, error
 	}
 
 	deck := newPPTDeckContext(za, slideWEMU, slideHEMU)
-	st := &htmlRenderState{
-		ctx:         ctx,
-		za:          za,
-		baseDir:     "ppt/slides",
-		outputLimit: MaxOutputBytes - 4096,
+	st := &ooxml.HTMLRenderState{
+		Ctx:         ctx,
+		Archive:     za,
+		BaseDir:     "ppt/slides",
+		OutputLimit: ooxml.MaxOutputBytes - 4096,
 	}
 
 	ratioCSS := fmt.Sprintf("%.4f / %.4f", aspectW, aspectH)
 	intrinsicH := int(math.Round(820.0*aspectH/max(aspectW, 0.4))) + 30
-	if err := st.write(`<div class="deck">`); err != nil {
+	if err := st.Write(`<div class="deck">`); err != nil {
 		return nil, err
 	}
 
@@ -62,20 +67,20 @@ func parsePPTHTML(ctx context.Context, name string, raw []byte) (*Preview, error
 	}
 
 	if truncatedSlides {
-		if err := st.write(fmt.Sprintf(`<div class="deck-note">仅展示前 %d 页（共 %d 页）</div>`, maxPreviewSlides, totalSlides)); err != nil {
+		if err := st.Write(fmt.Sprintf(`<div class="deck-note">仅展示前 %d 页（共 %d 页）</div>`, maxPreviewSlides, totalSlides)); err != nil {
 			return nil, err
 		}
 	}
-	if err := st.write(`</div>`); err != nil {
+	if err := st.Write(`</div>`); err != nil {
 		return nil, err
 	}
 
-	full := wrapSafeDocumentHTML(name, pptBaseCSS, st.out.String())
-	if len(full) > MaxOutputBytes {
-		return nil, ErrOutputTooLarge
+	full := ooxml.WrapSafeDocumentHTML(name, pptBaseCSS, st.OutputString())
+	if len(full) > ooxml.MaxOutputBytes {
+		return nil, ooxml.ErrOutputTooLarge
 	}
-	return &Preview{
-		Kind:       KindHTML,
+	return &ooxml.Preview{
+		Kind:       ooxml.KindHTML,
 		HTML:       full,
 		SlideCount: totalSlides,
 	}, nil
@@ -83,24 +88,25 @@ func parsePPTHTML(ctx context.Context, name string, raw []byte) (*Preview, error
 
 func renderSlideSection(
 	ctx context.Context,
-	st *htmlRenderState,
+	st *ooxml.HTMLRenderState,
 	deck *pptDeckContext,
 	slidePath string,
 	slideNo, totalSlides int,
 	ratioCSS string,
 	intrinsicH int,
 ) error {
-	if err := checkCtx(ctx); err != nil {
+	if err := ooxml.CheckCtx(ctx); err != nil {
 		return err
 	}
-	data, err := st.za.readEntry(slidePath, 8*1024*1024)
+	data, err := st.Archive.ReadEntry(slidePath, 8*1024*1024)
 	if err != nil {
 		return nil
 	}
-	slideRels := parseOOXMLRels(st.za, relPathForEntry(slidePath))
-	st.rels = slideRels
+	slideRels := ooxml.ParseRels(st.Archive, ooxml.RelPathForEntry(slidePath))
+	st.Rels = slideRels
 	layout := deck.layoutForSlide(slideRels)
 	env := pptParseEnv{
+		za:      st.Archive,
 		theme:   layout.effectiveTheme(deck.defaultTheme),
 		clrMap:  layout.effectiveClrMap(),
 		baseDir: "ppt/slides",
@@ -111,38 +117,48 @@ func renderSlideSection(
 		env.clrMap = parsed.clrMap
 	}
 	bg := layout.resolveBackground(parsed.bg)
-	lazySlide := slideNo > pptEagerSlides
+	lazySlide := slideNo > EagerSlides
 
 	slideStyle, bgImgHTML, darkBG := buildSlideArticleSurface(st, ratioCSS, bg, lazySlide)
-	var (
-		canvasBuf strings.Builder
-		flowBuf   strings.Builder
+	bodyHTML := composeSlideBodyHTML(st, deck, layout, parsed.shapes, bgImgHTML, lazySlide, darkBG)
+
+	notesText := extractSlideNotes(st.Archive, slideRels)
+	wrapAttr := `class="slide-wrap"`
+	if lazySlide {
+		estH := intrinsicH
+		if notesText != "" {
+			estH += 44
+		}
+		wrapAttr = fmt.Sprintf(`class="slide-wrap slide-lazy" style="contain-intrinsic-size:auto 820px %dpx"`, estH)
+	}
+
+	card := fmt.Sprintf(
+		`<section %s data-slide="%d"><div class="slide-meta">%d / %d</div><article class="slide" style="%s">%s</article>`,
+		wrapAttr, slideNo, slideNo, totalSlides, slideStyle, bodyHTML,
 	)
+	if notesText != "" {
+		card += `<div class="slide-notes"><strong>备注：</strong>` + html.EscapeString(notesText) + `</div>`
+	}
+	card += `</section>`
+	return st.Write(card)
+}
+
+func composeSlideBodyHTML(
+	st *ooxml.HTMLRenderState,
+	deck *pptDeckContext,
+	layout *pptLayoutInfo,
+	shapes []pptShape,
+	bgImgHTML string,
+	lazySlide, darkBG bool,
+) string {
+	var canvasBuf, flowBuf strings.Builder
 	if bgImgHTML != "" {
 		canvasBuf.WriteString(bgImgHTML)
 	}
 	// 先绘制母版与版式的非占位符装饰背景层，再绘制当前页元素，还原真实层叠顺序。
-	if layout != nil && layout.master != nil {
-		for _, sh := range layout.master.decorShapes {
-			if htmlFrag := renderPPTShapeHTML(st, deck, layout, sh, lazySlide, darkBG); htmlFrag != "" {
-				canvasBuf.WriteString(htmlFrag)
-			}
-		}
-	}
-	if layout != nil {
-		for _, sh := range layout.decorShapes {
-			if htmlFrag := renderPPTShapeHTML(st, deck, layout, sh, lazySlide, darkBG); htmlFrag != "" {
-				canvasBuf.WriteString(htmlFrag)
-			}
-		}
-	}
-	for _, sh := range parsed.shapes {
-		positioned := sh.rect.valid
-		if !positioned && (sh.phType != "" || sh.phIdx != "") {
-			if ph, ok := layout.lookupPlaceholder(sh.phType, sh.phIdx); ok && ph.rect.valid {
-				positioned = true
-			}
-		}
+	appendDecorShapes(&canvasBuf, st, deck, layout, lazySlide, darkBG)
+	for _, sh := range shapes {
+		positioned := isShapePositioned(layout, sh)
 		htmlFrag := renderPPTShapeHTML(st, deck, layout, sh, lazySlide, darkBG)
 		if htmlFrag == "" {
 			continue
@@ -164,29 +180,42 @@ func renderSlideSection(
 	if body.Len() == 0 {
 		body.WriteString(`<div class="slide-empty">（空白页）</div>`)
 	}
-
-	notesText := extractSlideNotes(st.za, slideRels)
-	wrapAttr := `class="slide-wrap"`
-	if lazySlide {
-		estH := intrinsicH
-		if notesText != "" {
-			estH += 44
-		}
-		wrapAttr = fmt.Sprintf(`class="slide-wrap slide-lazy" style="contain-intrinsic-size:auto 820px %dpx"`, estH)
-	}
-
-	card := fmt.Sprintf(
-		`<section %s data-slide="%d"><div class="slide-meta">%d / %d</div><article class="slide" style="%s">%s</article>`,
-		wrapAttr, slideNo, slideNo, totalSlides, slideStyle, body.String(),
-	)
-	if notesText != "" {
-		card += `<div class="slide-notes"><strong>备注：</strong>` + html.EscapeString(notesText) + `</div>`
-	}
-	card += `</section>`
-	return st.write(card)
+	return body.String()
 }
 
-func buildSlideArticleSurface(st *htmlRenderState, ratioCSS string, bg pptBackground, lazyImg bool) (styleAttr, bgImgHTML string, darkBG bool) {
+func appendDecorShapes(
+	dst *strings.Builder,
+	st *ooxml.HTMLRenderState,
+	deck *pptDeckContext,
+	layout *pptLayoutInfo,
+	lazySlide, darkBG bool,
+) {
+	if layout == nil {
+		return
+	}
+	if layout.master != nil {
+		for _, sh := range layout.master.decorShapes {
+			dst.WriteString(renderPPTShapeHTML(st, deck, layout, sh, lazySlide, darkBG))
+		}
+	}
+	for _, sh := range layout.decorShapes {
+		dst.WriteString(renderPPTShapeHTML(st, deck, layout, sh, lazySlide, darkBG))
+	}
+}
+
+func isShapePositioned(layout *pptLayoutInfo, sh pptShape) bool {
+	if sh.rect.valid {
+		return true
+	}
+	if sh.phType != "" || sh.phIdx != "" {
+		if ph, ok := layout.lookupPlaceholder(sh.phType, sh.phIdx); ok && ph.rect.valid {
+			return true
+		}
+	}
+	return false
+}
+
+func buildSlideArticleSurface(st *ooxml.HTMLRenderState, ratioCSS string, bg pptBackground, lazyImg bool) (styleAttr, bgImgHTML string, darkBG bool) {
 	styleAttr = "aspect-ratio:" + ratioCSS
 	if !bg.hasFill() {
 		return styleAttr, "", false
@@ -205,7 +234,7 @@ func buildSlideArticleSurface(st *htmlRenderState, ratioCSS string, bg pptBackgr
 		}
 		return styleAttr, "", bg.darkHint
 	case "image":
-		uri := resolveSafeEmbeddedImageFrom(st, bg.fill.imgBaseDir, bg.fill.imgRels, bg.fill.imgEmbed)
+		uri := ooxml.ResolveEmbeddedImageFrom(st, bg.fill.imgBaseDir, bg.fill.imgRels, bg.fill.imgEmbed)
 		if uri != "" {
 			attrs := `decoding="async"`
 			if lazyImg {
@@ -219,11 +248,11 @@ func buildSlideArticleSurface(st *htmlRenderState, ratioCSS string, bg pptBackgr
 	}
 }
 
-func parsePPTPresentation(za *zipArchive) (aspectW, aspectH, slideW, slideH float64, slides []string) {
+func parsePPTPresentation(za *ooxml.ZipArchive) (aspectW, aspectH, slideW, slideH float64, slides []string) {
 	aspectW, aspectH = 16, 9
 	slideW, slideH = defaultPPTSlideWEMU, defaultPPTSlideHEMU
-	rels := parseOOXMLRels(za, "ppt/_rels/presentation.xml.rels")
-	data, err := za.readEntry("ppt/presentation.xml", 4*1024*1024)
+	rels := ooxml.ParseRels(za, "ppt/_rels/presentation.xml.rels")
+	data, err := za.ReadEntry("ppt/presentation.xml", 4*1024*1024)
 	if err != nil {
 		return aspectW, aspectH, slideW, slideH, nil
 	}
@@ -263,7 +292,6 @@ func parseSlideSizeAndAspect(attrs []xml.Attr) (aspectW, aspectH, cx, cy float64
 	if cx <= 0 || cy <= 0 {
 		return 0, 0, 0, 0, false
 	}
-	// 归一化宽高比，防止异常极端尺寸撑破布局。
 	r := cx / cy
 	if r < 0.4 || r > 4.0 {
 		return 0, 0, 0, 0, false
@@ -271,25 +299,25 @@ func parseSlideSizeAndAspect(attrs []xml.Attr) (aspectW, aspectH, cx, cy float64
 	return r, 1, cx, cy, true
 }
 
-func resolveSlideRelTarget(attrs []xml.Attr, rels map[string]ooxmlRel) (string, bool) {
+func resolveSlideRelTarget(attrs []xml.Attr, rels map[string]ooxml.Rel) (string, bool) {
 	for _, a := range attrs {
 		if a.Name.Local != "id" || a.Name.Space == "" {
 			continue
 		}
 		if rel, ok := rels[a.Value]; ok && !rel.External {
-			return resolveOOXMLTarget("ppt", rel.Target), true
+			return ooxml.ResolveOOXMLTarget("ppt", rel.Target), true
 		}
 	}
 	return "", false
 }
 
-func extractSlideNotes(za *zipArchive, rels map[string]ooxmlRel) string {
+func extractSlideNotes(za *ooxml.ZipArchive, rels map[string]ooxml.Rel) string {
 	for _, rel := range rels {
 		if rel.External || !strings.Contains(rel.Target, "notesSlide") {
 			continue
 		}
-		target := resolveOOXMLTarget("ppt/slides", rel.Target)
-		data, err := za.readEntry(target, 1024*1024)
+		target := ooxml.ResolveOOXMLTarget("ppt/slides", rel.Target)
+		data, err := za.ReadEntry(target, 1024*1024)
 		if err != nil {
 			continue
 		}
@@ -344,7 +372,19 @@ body{margin:0;padding:20px;background:var(--bg);color:var(--slide-ink);font:14px
 .slide-shape-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;}
 .slide-tx{position:relative;z-index:1;width:100%;word-break:break-word;}
 .slide-pic img{display:block;width:100%;height:100%;object-fit:contain;}
+.slide-geom-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;}
 .slide-line{pointer-events:none;transform-origin:center;}
+.slide-line-svg{position:absolute;overflow:visible;pointer-events:none;}
+.slide-placeholder{display:flex;align-items:center;justify-content:center;text-align:center;padding:0.8cqw;border:1px dashed rgba(148,163,184,0.65);border-radius:6px;background:rgba(148,163,184,0.1);color:var(--muted);font-size:clamp(9px,1.25cqw,13px);}
+.slide-chart{display:flex;flex-direction:column;gap:0.5cqw;padding:0.8cqw 1cqw;background:rgba(255,255,255,0.92);color:#1e293b;border:1px solid rgba(148,163,184,0.35);border-radius:6px;}
+.slide-chart-title{font-weight:600;font-size:clamp(9px,1.35cqw,15px);text-align:center;line-height:1.2;}
+.slide-chart-svg{width:100%;flex:1;min-height:0;display:block;}
+.slide-chart-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:0.4cqw 1cqw;font-size:clamp(8px,1.05cqw,12px);color:#475569;}
+.slide-chart-lg-item{display:inline-flex;align-items:center;gap:0.35cqw;}
+.slide-chart-dot{width:0.7cqw;height:0.7cqw;min-width:6px;min-height:6px;border-radius:2px;display:inline-block;}
+.slide-smartart{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0.7cqw;padding:0.9cqw;background:rgba(248,250,252,0.88);border:1px solid rgba(148,163,184,0.35);border-radius:8px;overflow:auto;}
+.slide-sa-node{padding:0.55cqw 0.9cqw;border-radius:6px;background:#ffffff;border:1px solid rgba(148,163,184,0.45);color:#1e293b;font-size:clamp(9px,1.25cqw,14px);line-height:1.3;max-width:46%;word-break:break-word;}
+.slide-sa-arrow{color:#94a3b8;font-size:clamp(9px,1.2cqw,13px);}
 .slide-flow{position:relative;z-index:2;padding:4% 5%;display:flex;flex-direction:column;gap:8px;height:100%;overflow:auto;}
 .slide-flow-block{width:100%;}
 .slide-p{margin:0.15em 0;line-height:1.35;}
