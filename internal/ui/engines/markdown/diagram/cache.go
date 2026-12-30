@@ -36,6 +36,8 @@ type MermaidResult struct {
 	Width  float32
 	Height float32
 	Kind   MermaidKind
+	// Tiles 按行、列排列的切片；仅当整图超出单片边长时非空，此时应拼接切片而不是直接画 SVG。
+	Tiles [][]MermaidTile
 }
 
 // ClearCaches 清空全局数学公式与 Mermaid LRU 缓存（用于测试隔离）。

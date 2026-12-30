@@ -249,5 +249,11 @@ func renderMermaidBuiltin(src string, pal MermaidPalette) (MermaidResult, error)
 	if err != nil {
 		return MermaidResult{}, fmt.Errorf("parse mermaid svg: %w", err)
 	}
-	return MermaidResult{SVG: parsed, RawSVG: raw, Width: float32(w), Height: float32(h), Kind: doc.Kind}, nil
+	tiles, err := splitMermaidTiles(raw, w, h)
+	if err != nil {
+		return MermaidResult{}, err
+	}
+	return MermaidResult{
+		SVG: parsed, RawSVG: raw, Width: float32(w), Height: float32(h), Kind: doc.Kind, Tiles: tiles,
+	}, nil
 }

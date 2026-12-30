@@ -123,9 +123,29 @@ func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme
 			boxKey := fmt.Sprintf("mermaid-%s-%d-%d", paneID, msgID, srcLine)
 			ui.Column().Key(boxKey).Style(s.Width(s.Fill), s.Margin(theme.Space12, 0)).Children(func() {
 				buildCenteredHScroll(boxKey+"-sc", 0, 0, 0, func() {
-					ui.Image(res.SVG).Fit(ui.Contain).Style(s.Width(res.Width), s.Height(res.Height), s.NoShrink(true))
+					buildMermaidImage(res)
 				})
 			})
 		})
+	})
+}
+
+// buildMermaidImage 按原始逻辑尺寸画出整张图；超大图由 diagram 预先切片，这里只负责无缝拼接。
+func buildMermaidImage(res diagram.MermaidResult) {
+	if len(res.Tiles) == 0 {
+		ui.Image(res.SVG).Fit(ui.Contain).Style(s.Width(res.Width), s.Height(res.Height), s.NoShrink(true))
+		return
+	}
+	ui.Column().Style(s.Width(res.Width), s.Height(res.Height), s.NoShrink(true)).Children(func() {
+		for i, row := range res.Tiles {
+			ui.Row().Key(i).Style(s.NoShrink(true)).Children(func() {
+				for j, tile := range row {
+					// 因为像素框取整后各片宽高比会有细微差别，等比缩放会让接缝错位，所以这里填满像素框。
+					ui.Image(tile.SVG).Fit(ui.FillBox).Style(
+						s.Width(tile.Width), s.Height(tile.Height), s.NoShrink(true),
+					).Key(j)
+				}
+			})
+		}
 	})
 }
