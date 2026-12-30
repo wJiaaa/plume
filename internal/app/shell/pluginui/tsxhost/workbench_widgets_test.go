@@ -224,7 +224,7 @@ export default function WorkbenchShowcase() {
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"WorkbenchShowcase.tsx": src})
 
 	var mu sync.Mutex
-	var copiedText string
+	copiedCh := make(chan string, 1)
 	var gotListRow pluginsurface.ListRowSpec
 	var listRowCalls int
 	var gotReq RequestsOptions
@@ -243,9 +243,10 @@ export default function WorkbenchShowcase() {
 		},
 		Interaction: InteractionHost{
 			CopyText: func(_ context.Context, _, text string) error {
-				mu.Lock()
-				copiedText = text
-				mu.Unlock()
+				select {
+				case copiedCh <- text:
+				default:
+				}
 				return nil
 			},
 			BuildListRow: func(spec pluginsurface.ListRowSpec) {
@@ -350,11 +351,14 @@ export default function WorkbenchShowcase() {
 	if !strings.Contains(strings.Join(tt.Texts(), " "), "chip=1|conf=1|sent=0|tool=1") {
 		t.Fatalf("expected chip/confirm/tool callbacks fired, texts=%v", tt.Texts())
 	}
-	mu.Lock()
-	gotCopied := copiedText
-	mu.Unlock()
-	if gotCopied != "copied-secret-payload" {
-		t.Fatalf("expected PlumeCopyButton to copy text, got %q", gotCopied)
+	// PlumeCopyButton 经 copyWidgetTextAsync 在后台协程异步调用 CopyText，须通过通道等待而非立即读变量。
+	select {
+	case gotCopied := <-copiedCh:
+		if gotCopied != "copied-secret-payload" {
+			t.Fatalf("expected PlumeCopyButton to copy text, got %q", gotCopied)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for PlumeCopyButton async CopyText callback")
 	}
 }
 
