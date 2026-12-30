@@ -14,6 +14,25 @@ const (
 
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
+	"0.3.22": `<!-- lang:zh-Hans -->
+### 会话链接点了就跳
+- **刚打开的插件页也能跳**：插件页面还在加载时点会话链接，现在会直接打开对应的会话。之前可能没有反应。
+
+### v0.3.21 已经带上、当时没写的改动
+- **Git 操作先确认**：在环境卡片里提交、推送或拉取前，会先说明要做什么，你确认后才执行。
+- **侧边聊天能用外部引擎**：在侧边聊天和计划模式里使用外部引擎，不再被误拒。
+- **表情符号正常显示**：模型在回复里用到的表情符号不会再被去掉。
+- **插件可以调整回答风格**：拿到相应权限的插件能改写回答风格，安全规则始终不受影响。
+
+<!-- lang:en -->
+### Session Links Open Right Away
+- **Works while a plugin page is still loading**: Clicking a session link just after opening a plugin page now takes you to that session. Before this fix, it could do nothing.
+
+### Already in v0.3.21, Missing from Its Notes
+- **Git actions ask first**: Committing, pushing, or pulling from the environment card now tells you what will happen and waits for you to confirm.
+- **External engines in side chats**: External engines are no longer wrongly blocked in side chats and plan mode.
+- **Emoji show up in replies**: Emoji the model uses in a reply are no longer removed.
+- **Plugins can adjust the reply style**: Plugins with the right permission can change how replies are written. Safety rules always stay in place.`,
 	"0.3.21": `<!-- lang:zh-Hans -->
 ### 修复拍档无法新建
 - **重装后马上能用**：插件卸载后再装回来，不用重启 Plume 就能正常使用。之前会提示“is disabled”，新建不了拍档。
@@ -165,7 +184,7 @@ var embeddedReleaseNotes = map[string]string{
 - **Windows console flash fix & sandbox hardening**: Eliminated flashing console windows when spawning Windows subprocesses and hardened Windows sandbox boundaries and panic diagnostics.`,
 }
 
-const defaultEmbeddedVersion = "0.3.21"
+const defaultEmbeddedVersion = "0.3.22"
 
 var (
 	langCommentRe = regexp.MustCompile(`(?i)^\s*<!--\s*(?:lang\s*:\s*)?(zh(?:-hans|-cn|-sg)?|en(?:-[a-z]+)?)\s*-->\s*$`)

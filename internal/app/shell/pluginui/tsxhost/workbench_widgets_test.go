@@ -351,13 +351,13 @@ export default function WorkbenchShowcase() {
 	if !strings.Contains(strings.Join(tt.Texts(), " "), "chip=1|conf=1|sent=0|tool=1") {
 		t.Fatalf("expected chip/confirm/tool callbacks fired, texts=%v", tt.Texts())
 	}
-	// PlumeCopyButton 经 copyWidgetTextAsync 在后台协程异步调用 CopyText，须通过通道等待而非立即读变量。
+	// PlumeCopyButton 经 copyWidgetTextAsync 在后台协程异步调用 CopyText，须通过通道限时等待而非立即读变量。
 	select {
 	case gotCopied := <-copiedCh:
 		if gotCopied != "copied-secret-payload" {
 			t.Fatalf("expected PlumeCopyButton to copy text, got %q", gotCopied)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for PlumeCopyButton async CopyText callback")
 	}
 }

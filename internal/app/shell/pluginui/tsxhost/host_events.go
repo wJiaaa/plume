@@ -233,6 +233,28 @@ func (c *Controller) DispatchHostEvent(
 	return sent
 }
 
+// EmitHostEventToSurface 向指定插件的单个已上屏 TSX 表面投递宿主事件，返回是否已投递。
+// 因为宿主事件只需页面脚本在线、不依赖插件子进程，所以不要求 MountUI 已提交；表面尚未上屏时返回 false，由调用方改走初始上下文。
+func (c *Controller) EmitHostEventToSurface(pluginID, surfaceID, event string, payload json.RawMessage) bool {
+	event = strings.TrimSpace(event)
+	if c == nil || event == "" {
+		return false
+	}
+	snap := c.liveSurfaces.Load()
+	if snap == nil {
+		return false
+	}
+	rec, ok := (*snap)[strings.TrimSpace(surfaceID)]
+	if !ok || rec == nil || rec.closed.Load() || rec.app == nil || !rec.viewMounted.Load() {
+		return false
+	}
+	if rec.spec.PluginID != strings.TrimSpace(pluginID) {
+		return false
+	}
+	rec.app.Emit(event, decodeHostEventPayload(payload))
+	return true
+}
+
 func decodeHostEventPayload(raw json.RawMessage) any {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {

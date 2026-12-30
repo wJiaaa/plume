@@ -114,6 +114,12 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0322 := CurrentVersionAboutNotes("0.3.22", "zh-Hans")
+	en0322 := CurrentVersionAboutNotes("0.3.22", "en")
+	if !strings.Contains(zh0322, "会话链接点了就跳") || strings.Contains(zh0322, "Session Links Open Right Away") ||
+		!strings.Contains(en0322, "Session Links Open Right Away") || strings.Contains(en0322, "会话链接点了就跳") {
+		t.Fatalf("v0.3.22 关于页双语更新日志切分异常：zh=%q en=%q", zh0322, en0322)
+	}
 	zh0321 := CurrentVersionAboutNotes("0.3.21", "zh-Hans")
 	en0321 := CurrentVersionAboutNotes("0.3.21", "en")
 	if !strings.Contains(zh0321, "修复拍档无法新建") || strings.Contains(zh0321, "Couldn't Create a Partner") ||

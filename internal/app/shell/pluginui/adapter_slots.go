@@ -325,18 +325,8 @@ func (a *ExternalUIAdapter) FocusRailPageSession(pageID, sessionID string) bool 
 		return false
 	}
 	dispatched := false
-	if a.cfg.Manager != nil {
-		if raw, err := marshalRaw(map[string]any{"focusSessionId": sid}); err == nil {
-			if instPluginID, instGen, mountSeq, active := a.cfg.Manager.ActiveSurfaceIdentity(pageID); active && instPluginID == e.PluginID && mountSeq > 0 {
-				evBody := pluginapi.UIPublishBody{
-					SurfaceID: pageID, MountSeq: mountSeq, Event: "host.focus_session", Payload: raw,
-				}
-				if a.cfg.Manager.DispatchTSXPublishEvent(e.PluginID, instGen, evBody) ||
-					a.cfg.Manager.DispatchHTMLPublishEvent(e.PluginID, instGen, evBody) {
-					dispatched = true
-				}
-			}
-		}
+	if raw, err := marshalRaw(map[string]any{"focusSessionId": sid}); err == nil {
+		dispatched = a.dispatchPageFocus(e, pageID, raw)
 	}
 	if dispatched {
 		delete(a.pendingPageFocus, pageID)
@@ -347,6 +337,24 @@ func (a *ExternalUIAdapter) FocusRailPageSession(pageID, sessionID string) bool 
 	}
 	a.pendingPageFocus[pageID] = sid
 	return true
+}
+
+func (a *ExternalUIAdapter) dispatchPageFocus(e ExternalSlotEntry, pageID string, raw json.RawMessage) bool {
+	const focusEvent = "host.focus_session"
+	// 因为页面已上屏后不会再读取初始上下文，所以 TSX 页即使仍在等待插件子进程启动，也必须直接投递，否则本次跳转会丢失。
+	if a.tsxHost != nil && a.tsxHost.EmitHostEventToSurface(e.PluginID, pageID, focusEvent, raw) {
+		return true
+	}
+	if a.cfg.Manager == nil {
+		return false
+	}
+	instPluginID, instGen, mountSeq, active := a.cfg.Manager.ActiveSurfaceIdentity(pageID)
+	if !active || instPluginID != e.PluginID || mountSeq == 0 {
+		return false
+	}
+	return a.cfg.Manager.DispatchHTMLPublishEvent(e.PluginID, instGen, pluginapi.UIPublishBody{
+		SurfaceID: pageID, MountSeq: mountSeq, Event: focusEvent, Payload: raw,
+	})
 }
 
 func (a *ExternalUIAdapter) consumePendingPageFocus(pageID string) string {

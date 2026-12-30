@@ -3,6 +3,9 @@
 package pluginui
 
 import (
+	"context"
+	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +19,18 @@ import (
 
 func TestOwnedSessionLinkPageLookupAndGenericFocusDelivery(t *testing.T) {
 	mgr, rt, _ := newTestHarness(t)
+	// 用闸门把后台 MountUI 稳定停在在途态，复现「页面已显示、插件子进程仍在启动」的窗口。
+	mountGate := make(chan struct{})
+	releaseMount := sync.OnceFunc(func() { close(mountGate) })
+	defer releaseMount()
+	rt.mountFn = func(ctx context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+		select {
+		case <-mountGate:
+			return nil, "inst-hub", nil
+		case <-ctx.Done():
+			return nil, "", ctx.Err()
+		}
+	}
 
 	const (
 		tsxPluginID   = "com.acme.agent-hub"
@@ -119,13 +134,28 @@ export default function HubPage() {
 
 	waitText("init:sess-cold-1")
 
-	// 3. 页面已挂载态再次聚焦：实时经 host.focus_session 投递给已订阅 TSX 页面，不残留待消费焦点。
+	// 3. 页面已显示但后台 MountUI 仍在途时聚焦：必须立即投递，不得滞留到不会再读取的初始上下文。
 	if !adapter.FocusRailPageSession(tsxPageID, "sess-live-2") {
-		t.Fatal("FocusRailPageSession while mounted should dispatch live event")
+		t.Fatal("FocusRailPageSession while mounting should dispatch live event")
 	}
 	waitText("live:sess-live-2")
+	if got := adapter.consumePendingPageFocus(tsxPageID); got != "" {
+		t.Fatalf("delivered focus must not stay pending, got %q", got)
+	}
 
-	// 4. 外置 HTML 插件未挂载时排队聚焦，CleanupPlugin 后必须清空待聚焦状态且不残留泄漏。
+	// 4. 后台挂载提交后再次聚焦：继续实时投递。
+	releaseMount()
+	waitCtx, cancelWait := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelWait()
+	if _, _, err := mgr.WaitSurfaceIdentity(waitCtx, tsxPluginID, tsxPageID); err != nil {
+		t.Fatalf("mount should commit after release: %v", err)
+	}
+	if !adapter.FocusRailPageSession(tsxPageID, "sess-live-3") {
+		t.Fatal("FocusRailPageSession while mounted should dispatch live event")
+	}
+	waitText("live:sess-live-3")
+
+	// 5. 外置 HTML 插件未挂载时排队聚焦，CleanupPlugin 后必须清空待聚焦状态且不残留泄漏。
 	if !adapter.FocusRailPageSession(htmlPageID, "sess-ext-3") {
 		t.Fatal("FocusRailPageSession(html) failed")
 	}
