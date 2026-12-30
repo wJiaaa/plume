@@ -129,7 +129,7 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 			return
 		}
 		lt.lastBlk = blk
-		lt.state.choices = blk.choices
+		lt.state.choices = blk.Choices
 		lt.parseDiags = pDiags
 		lt.diags = pDiags
 	}

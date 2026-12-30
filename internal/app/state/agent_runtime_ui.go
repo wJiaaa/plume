@@ -317,10 +317,10 @@ func (a *App) SyncHumanWaitMetrics(sessionID string, now time.Time) {
 	if a.RT != nil && a.RT.Collab != nil {
 		if sr := a.RT.Collab.SpawnedReports(); sr != nil {
 			sid := sessionID
-			// 因为 ApprovalProbe 可能经 CallUI 回到主线程，已绑定 UI 调度器时须切后台执行避免主线程自锁。
-			if a.RT.HasDispatch() {
+			// 因为 ApprovalProbe 可能经 CallUI 回到主线程，异步 UI 生命周期下须切后台执行避免主线程自锁，关停后直接跳过。
+			if a.RT.AcceptsDispatch() {
 				a.RT.Spawn(func() { sr.OnApprovalChanged(sid) })
-			} else {
+			} else if !a.RT.IsAsyncUI() {
 				sr.OnApprovalChanged(sid)
 			}
 		}

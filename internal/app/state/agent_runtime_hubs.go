@@ -479,19 +479,24 @@ func (r *Runtime) WaitTurns() {
 
 // SubmitSessionWrite 在 DBWriter 上串行写库，结果仅交回主线程。无头调用在 FIFO 排空后由调用方同步收尾。
 func SubmitSessionWrite[T any](r *Runtime, write func() (T, error), finish func(T, error)) bool {
-	dispatch := r.DispatchFn()
+	asyncUI := r != nil && r.IsAsyncUI()
+	acceptsDispatch := r != nil && r.AcceptsDispatch()
 	if r == nil || r.Data == nil || r.Data.DBWriter == nil {
-		if dispatch != nil {
+		if asyncUI {
 			return false
 		}
 		finish(write())
 		return true
 	}
-	if dispatch != nil {
+	if acceptsDispatch {
 		return r.Data.DBWriter.Submit(func() {
 			result, err := write()
-			dispatch(func() { finish(result, err) })
+			r.Dispatch(func() { finish(result, err) })
 		})
+	}
+	// 异步 UI 生命周期已关停时严禁回退同步写库并内联改写 UI 状态。
+	if asyncUI {
+		return false
 	}
 	var result T
 	var err error

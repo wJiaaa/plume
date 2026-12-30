@@ -176,7 +176,7 @@ func (h *Host) PushErrorToast(msg string) {
 		return
 	}
 	rt := h.rt
-	if rt == nil || !rt.HasDispatch() {
+	if rt == nil || !rt.AcceptsDispatch() {
 		return
 	}
 	app := h.deps.App

@@ -1,6 +1,6 @@
-// dsl_parse.go 实现 ```ui 声明式 DSL 解析器（同时支持 JSX/XML 标签语法与 JSON 组件树），拒绝 HTML/脚本注入；
+// parse.go 实现 ```ui 严格模式 DSL 解析器（同时支持 JSX/XML 标签语法与 JSON 组件树），拒绝 HTML/脚本注入；
 // 并从流式未闭合的 Chart.data/Table.rows 数组中提取已写完的元素。
-package nativeui
+package dsl
 
 import (
 	"encoding/json"
@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 // Parse 解析 ```ui 源码为 AST（尚未展开 Each 与校验动态门限），遇未知组件/脚本属性/语法破损立即返回错误。
@@ -22,7 +21,7 @@ func Parse(src string) (*Block, error) {
 	if trimmed == "" {
 		return nil, errors.New("empty_block: empty ui block")
 	}
-	if executable(trimmed) {
+	if Executable(trimmed) {
 		return nil, errors.New("unsafe_payload: script or executable scheme is forbidden")
 	}
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
@@ -36,7 +35,7 @@ func parseJSONBlock(trimmed string) (*Block, error) {
 	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
 		return nil, fmt.Errorf("invalid_json: %w", err)
 	}
-	blk := &Block{Data: map[string]any{}}
+	blk := &Block{Data: map[string]any{}, FromJSON: true}
 	switch v := raw.(type) {
 	case []any:
 		for _, item := range v {
@@ -93,24 +92,25 @@ func jsonToNode(raw any, depth int) (*Node, error) {
 	if txt, ok := m["text"].(string); ok {
 		n.Text = txt
 	}
+	if err := applyJSONNodeProps(n, m); err != nil {
+		return nil, err
+	}
+	if err := parseJSONNodeChildren(n, m["children"], depth); err != nil {
+		return nil, err
+	}
+	return n, nil
+}
+
+func applyJSONNodeProps(n *Node, m map[string]any) error {
 	if props, ok := m["props"].(map[string]any); ok {
-		pKeys := make([]string, 0, len(props))
-		for k := range props {
-			pKeys = append(pKeys, k)
-		}
-		sort.Strings(pKeys)
+		pKeys := sortedMapKeys(props)
 		for _, k := range pKeys {
 			if err := setJSONProp(n, k, props[k]); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	topKeys := make([]string, 0, len(m))
-	for k := range m {
-		topKeys = append(topKeys, k)
-	}
-	sort.Strings(topKeys)
-	for _, k := range topKeys {
+	for _, k := range sortedMapKeys(m) {
 		v := m[k]
 		if k == "type" || k == "component" || k == "props" || k == "children" || k == "data" {
 			continue
@@ -122,36 +122,51 @@ func jsonToNode(raw any, depth int) (*Node, error) {
 			continue
 		}
 		if err := setJSONProp(n, k, v); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if rawKids, ok := m["children"]; ok && rawKids != nil {
-		switch kids := rawKids.(type) {
-		case string:
-			if n.Text == "" {
-				n.Text = kids
-			}
-		case []any:
-			for _, item := range kids {
-				if s, ok := item.(string); ok {
-					n.Children = append(n.Children, &Node{Type: CompText, Props: map[string]PropValue{}, Text: s, Complete: true, OpenComplete: true})
-					continue
-				}
-				child, err := jsonToNode(item, depth+1)
-				if err != nil {
-					return nil, err
-				}
-				n.Children = append(n.Children, child)
-			}
-		default:
-			return nil, errors.New("invalid_children: children must be array or string")
-		}
+	return nil
+}
+
+func parseJSONNodeChildren(n *Node, rawKids any, depth int) error {
+	if rawKids == nil {
+		return nil
 	}
-	return n, nil
+	switch kids := rawKids.(type) {
+	case string:
+		if n.Text == "" {
+			n.Text = kids
+		}
+		return nil
+	case []any:
+		for _, item := range kids {
+			if s, ok := item.(string); ok {
+				n.Children = append(n.Children, &Node{Type: CompText, Props: map[string]PropValue{}, Text: s, Complete: true, OpenComplete: true})
+				continue
+			}
+			child, err := jsonToNode(item, depth+1)
+			if err != nil {
+				return err
+			}
+			n.Children = append(n.Children, child)
+		}
+		return nil
+	default:
+		return errors.New("invalid_children: children must be array or string")
+	}
+}
+
+func sortedMapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func setJSONProp(n *Node, k string, v any) error {
-	if isForbiddenPropName(k) {
+	if IsForbiddenPropName(k) {
 		return fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
 	}
 	if s, ok := v.(string); ok && len(s) >= 2 && s[0] == '{' && s[len(s)-1] == '}' && !strings.Contains(s[1:len(s)-1], ":") {
@@ -169,14 +184,6 @@ func recordProp(n *Node, k string, pv PropValue) {
 		n.PropOrder = append(n.PropOrder, k)
 	}
 	n.Props[k] = pv
-}
-
-func isForbiddenPropName(k string) bool {
-	if forbiddenProps[k] {
-		return true
-	}
-	low := strings.ToLower(k)
-	return strings.HasPrefix(low, "on") && len(low) > 2
 }
 
 type tagParser struct {
@@ -244,31 +251,45 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 		return nil, fmt.Errorf("unknown_component: <%s> is not an allowed component", tag)
 	}
 	node := &Node{Type: tag, Props: map[string]PropValue{}}
+	selfClose, err := p.parseElementAttrs(node, tag)
+	if err != nil {
+		return nil, err
+	}
+	if selfClose {
+		return node, nil
+	}
+	if err := p.parseElementBody(node, tag, depth); err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
+func (p *tagParser) parseElementAttrs(node *Node, tag string) (bool, error) {
 	for {
 		p.skipWSAndComments()
 		if p.pos >= len(p.src) {
-			return nil, fmt.Errorf("unclosed_tag: <%s>", tag)
+			return false, fmt.Errorf("unclosed_tag: <%s>", tag)
 		}
 		if strings.HasPrefix(p.src[p.pos:], "/>") {
 			p.pos += 2
 			node.OpenComplete = true
 			node.Complete = true
-			return node, nil
+			return true, nil
 		}
 		if p.src[p.pos] == '>' {
 			p.pos++
 			node.OpenComplete = true
-			break
+			return false, nil
 		}
 		key := p.readIdentMax(maxAttrIdentBytes + 1)
 		if len(key) > maxAttrIdentBytes {
-			return nil, fmt.Errorf("invalid_attr: attribute name exceeds %d characters in <%s>", maxAttrIdentBytes, tag)
+			return false, fmt.Errorf("invalid_attr: attribute name exceeds %d characters in <%s>", maxAttrIdentBytes, tag)
 		}
 		if key == "" {
-			return nil, fmt.Errorf("invalid_attr: unexpected char %q in <%s>", p.src[p.pos], tag)
+			return false, fmt.Errorf("invalid_attr: unexpected char %q in <%s>", p.src[p.pos], tag)
 		}
-		if isForbiddenPropName(key) {
-			return nil, fmt.Errorf("unsafe_prop: attribute %q is forbidden", key)
+		if IsForbiddenPropName(key) {
+			return false, fmt.Errorf("unsafe_prop: attribute %q is forbidden", key)
 		}
 		p.skipWSAndComments()
 		if p.pos < len(p.src) && p.src[p.pos] == '=' {
@@ -276,25 +297,27 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 			p.skipWSAndComments()
 			pv, err := p.parsePropValue()
 			if err != nil {
-				return nil, fmt.Errorf("invalid_attr %s on <%s>: %w", key, tag, err)
+				return false, fmt.Errorf("invalid_attr %s on <%s>: %w", key, tag, err)
 			}
 			recordProp(node, key, pv)
-		} else {
-			recordProp(node, key, PropValue{Raw: true})
+			continue
 		}
+		recordProp(node, key, PropValue{Raw: true})
 	}
+}
 
+func (p *tagParser) parseElementBody(node *Node, tag string, depth int) error {
 	var textBuf strings.Builder
 	for {
 		if p.pos >= len(p.src) {
-			return nil, fmt.Errorf("unclosed_tag: missing </%s>", tag)
+			return fmt.Errorf("unclosed_tag: missing </%s>", tag)
 		}
 		if strings.HasPrefix(p.src[p.pos:], "</") {
 			p.pos += 2
 			closeTag := p.readIdent()
 			p.skipWSAndComments()
 			if closeTag != tag || p.pos >= len(p.src) || p.src[p.pos] != '>' {
-				return nil, fmt.Errorf("mismatched_tag: expected </%s>, got </%s>", tag, closeTag)
+				return fmt.Errorf("mismatched_tag: expected </%s>, got </%s>", tag, closeTag)
 			}
 			p.pos++
 			node.Complete = true
@@ -307,7 +330,7 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 		if p.src[p.pos] == '<' {
 			child, err := p.parseElement(depth + 1)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			node.Children = append(node.Children, child)
 			continue
@@ -325,7 +348,7 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 		}
 	}
 	node.Text = textBuf.String()
-	return node, nil
+	return nil
 }
 
 func (p *tagParser) readIdent() string {
@@ -334,28 +357,8 @@ func (p *tagParser) readIdent() string {
 
 func (p *tagParser) readIdentMax(maxBytes int) string {
 	start := p.pos
-	p.pos = wordEnd(p.src, start, min(len(p.src), start+maxBytes), true)
+	p.pos = WordEnd(p.src, start, min(len(p.src), start+maxBytes), true)
 	return p.src[start:p.pos]
-}
-
-// wordEnd 返回从 pos 起的名称在何处结束，不越过 limit；各种语言的字母与数字都算，中文列名和变量名不必加引号。
-func wordEnd(src string, pos, limit int, dash bool) int {
-	for pos < limit {
-		ch := src[pos]
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || (dash && ch == '-') {
-			pos++
-			continue
-		}
-		if ch < utf8.RuneSelf {
-			break
-		}
-		r, size := utf8.DecodeRuneInString(src[pos:limit])
-		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
-			break
-		}
-		pos += size
-	}
-	return pos
 }
 
 func (p *tagParser) parsePropValue() (PropValue, error) {
@@ -397,13 +400,13 @@ func (p *tagParser) parsePropValue() (PropValue, error) {
 }
 
 func (p *tagParser) readQuoted(quote byte) (string, error) {
-	s, next, err := scanQuoted(p.src, p.pos, quote)
+	s, next, err := ScanQuoted(p.src, p.pos, quote)
 	p.pos = next
 	return s, err
 }
 
 func (p *tagParser) readBalanced(openCh, closeCh byte) (string, error) {
-	s, next, err := scanBalanced(p.src, p.pos, openCh, closeCh)
+	s, next, err := ScanBalanced(p.src, p.pos, openCh, closeCh)
 	p.pos = next
 	return s, err
 }
@@ -430,13 +433,13 @@ func hasPartialStreamData(node *Node) bool {
 		if !ok {
 			return false
 		}
-		return pv.IsEx || len(toSlice(pv.Raw)) > 0
+		return pv.IsEx || len(ToSlice(pv.Raw)) > 0
 	case CompTable:
 		pv, ok := node.Props["rows"]
 		if !ok {
 			return false
 		}
-		return pv.IsEx || len(toSlice(pv.Raw)) > 0
+		return pv.IsEx || len(ToSlice(pv.Raw)) > 0
 	default:
 		return false
 	}
@@ -449,7 +452,7 @@ func extractCompletedArrayElements(raw string, maxElems int, limitCode string) (
 		return nil, nil
 	}
 	var out []any
-	budget := newEvalBudget(MaxEvalSteps)
+	budget := NewEvalBudget(MaxEvalSteps)
 	depth := 0
 	inQuote := byte(0)
 	elemStart := 1
@@ -491,7 +494,7 @@ func extractCompletedArrayElements(raw string, maxElems int, limitCode string) (
 						return nil, fmt.Errorf("%s: exceeds %d elements", limitCode, maxElems)
 					}
 				}
-				if budget.exhausted() {
+				if budget.Exhausted() {
 					return out, nil
 				}
 				elemStart = i + 1
@@ -501,143 +504,25 @@ func extractCompletedArrayElements(raw string, maxElems int, limitCode string) (
 	return out, nil
 }
 
-func decodeCompletedElem(seg string, budget *evalBudget) (any, bool) {
-	if budget.exhausted() {
+func decodeCompletedElem(seg string, budget *EvalBudget) (any, bool) {
+	if budget.Exhausted() {
 		return nil, false
 	}
 	s := strings.TrimSpace(seg)
 	if s == "" {
 		return nil, false
 	}
-	if err := budget.spend(len(s)/8 + 1); err != nil {
+	if err := budget.Spend(len(s)/8 + 1); err != nil {
 		return nil, false
 	}
 	var v any
 	if json.Unmarshal([]byte(s), &v) == nil {
 		return v, true
 	}
-	if val, err := evalExprWithBudget(s, nil, budget, 0); err == nil {
+	if val, err := EvalExprWithBudget(s, nil, budget, 0); err == nil {
 		return val, true
 	}
 	return nil, false
-}
-
-// parseItems 读取以逗号分隔的各项，直到 end。
-func (e *exprParser) parseItems(end string) (any, error) {
-	out := make([]any, 0)
-	if e.match(end) {
-		return out, nil
-	}
-	for {
-		if len(out) >= maxLiteralEntries {
-			return nil, fmt.Errorf("expr_literal_limit: array exceeds %d items", maxLiteralEntries)
-		}
-		v, err := e.parseTernary()
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-		if e.match(",") {
-			if e.match(end) {
-				break
-			}
-			continue
-		}
-		// 两个对象或两组坐标之间漏写逗号很常见，照样往下读。
-		if e.skipWS(); e.pos < len(e.src) && (e.src[e.pos] == '{' || e.src[e.pos] == '[') {
-			continue
-		}
-		if !e.match(end) {
-			return nil, fmt.Errorf("expected ',' or %q in list", end)
-		}
-		break
-	}
-	return out, nil
-}
-
-// parseBraced 读取不是对象的花括号：{0, 5} 是坐标，按数组读；算式外多套的一层 {a*2} 取里面的值。
-func (e *exprParser) parseBraced() (any, error) {
-	v, err := e.parseItems("}")
-	if list, ok := v.([]any); ok && err == nil && len(list) == 1 {
-		return list[0], nil
-	}
-	return v, err
-}
-
-func (e *exprParser) peekColon() bool {
-	e.skipWS()
-	return e.pos < len(e.src) && e.src[e.pos] == ':'
-}
-
-// keepName 记住 name 当前的取值，返回的函数把它恢复原样。
-func keepName(scope map[string]any, name string) func() {
-	prev, had := scope[name]
-	return func() {
-		if had {
-			scope[name] = prev
-		} else {
-			delete(scope, name)
-		}
-	}
-}
-
-// matchWord 匹配写成单词的运算符，如 not、and、or；后面还连着字母时不算。
-func (e *exprParser) matchWord(word string) bool {
-	e.skipWS()
-	if wordEnd(e.src, e.pos, len(e.src), false) != e.pos+len(word) || !strings.HasPrefix(e.src[e.pos:], word) {
-		return false
-	}
-	e.pos += len(word)
-	return true
-}
-
-// parseArgs 读取函数的参数，直到右括号。
-func (e *exprParser) parseArgs(fn string) ([]any, error) {
-	var args []any
-	if e.match(")") {
-		return nil, nil
-	}
-	for {
-		arg, err := e.parseTernary()
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, arg)
-		if e.match(",") {
-			continue
-		}
-		if !e.match(")") {
-			return nil, fmt.Errorf("unclosed call %s(", fn)
-		}
-		return args, nil
-	}
-}
-
-// scriptMembers 是模型常按脚本语言写的成员，对应到等价的内置函数；空串表示原样返回。
-var scriptMembers = map[string]string{
-	"toFixed": "round", "toUpperCase": "upper", "toLowerCase": "lower", "toString": "", "toLocaleString": "",
-}
-
-// scriptMember 处理 x.toFixed(2)、list.length 这类写法；不属于这类时 ok 为 false。
-func (e *exprParser) scriptMember(cur any, field string) (v any, ok bool, err error) {
-	if _, isMap := cur.(map[string]any); field == "length" && !isMap {
-		v, err = applyWhitelistFunc("len", []any{cur}, e.budget)
-		return v, true, err
-	}
-	fn, known := scriptMembers[field]
-	if !known || !e.match("(") {
-		return nil, false, nil
-	}
-	args, err := e.parseArgs(field)
-	if err != nil || fn == "" {
-		return cur, true, err
-	}
-	v, err = applyWhitelistFunc(fn, append([]any{cur}, args...), e.budget)
-	return v, true, err
-}
-
-func isASCIIAlpha(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 func isOpenTagPrefix(rest string) bool {

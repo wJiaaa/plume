@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -195,6 +196,32 @@ func sbplString(path string) string {
 	return `"` + escaped + `"`
 }
 
+func sbplRegex(pattern string) string {
+	// SBPL 正则字面量 #"..." 直接将单反斜杠传给正则引擎，仅需转义双引号，不可套用普通字符串的 \\ 双重转义。
+	return `#"` + strings.ReplaceAll(pattern, `"`, `\"`) + `"`
+}
+
+func seatbeltGitAdminDenyParts(wsCanon string) []string {
+	gitRoot := filepath.Join(wsCanon, ".git")
+	parts := []string{
+		fmt.Sprintf("(literal %s)", sbplString(filepath.Join(gitRoot, "config"))),
+		fmt.Sprintf("(literal %s)", sbplString(filepath.Join(gitRoot, "config.worktree"))),
+		fmt.Sprintf("(literal %s)", sbplString(filepath.Join(gitRoot, "commondir"))),
+		fmt.Sprintf("(literal %s)", sbplString(filepath.Join(gitRoot, "objects", "info", "alternates"))),
+		fmt.Sprintf("(literal %s)", sbplString(filepath.Join(gitRoot, "objects", "info", "http-alternates"))),
+		fmt.Sprintf("(subpath %s)", sbplString(filepath.Join(gitRoot, "hooks"))),
+		fmt.Sprintf(
+			"(regex %s)",
+			sbplRegex("^"+regexp.QuoteMeta(filepath.ToSlash(gitRoot))+"/(modules|worktrees)/.+/(config|config\\.worktree|commondir|hooks(/.*)?|objects/info/(alternates|http-alternates))$"),
+		),
+	}
+	// linked worktree 与 submodule 根目录下的 .git 为指针文件（或软链）而非目录时，禁止篡改其 gitdir 指向。
+	if info, err := os.Lstat(gitRoot); err == nil && !info.IsDir() {
+		parts = append(parts, fmt.Sprintf("(literal %s)", sbplString(gitRoot)))
+	}
+	return parts
+}
+
 // SeatbeltProfile 生成对应的 macOS SBPL profile 字符串。
 func SeatbeltProfile(policy Policy) string {
 	forms := []string{"(version 1)", "(allow default)"}
@@ -216,11 +243,7 @@ func SeatbeltProfile(policy Policy) string {
 			}
 			if strings.TrimSpace(policy.WorkspaceRoot) != "" {
 				wsCanon := workspace.Canonical(policy.WorkspaceRoot)
-				denyParts = append(denyParts,
-					fmt.Sprintf("(literal %s)", sbplString(filepath.Join(wsCanon, ".git", "config"))),
-					fmt.Sprintf("(literal %s)", sbplString(filepath.Join(wsCanon, ".git", "config.worktree"))),
-					fmt.Sprintf("(subpath %s)", sbplString(filepath.Join(wsCanon, ".git", "hooks"))),
-				)
+				denyParts = append(denyParts, seatbeltGitAdminDenyParts(wsCanon)...)
 			}
 			if home, err := os.UserHomeDir(); err == nil && home != "" {
 				hc := workspace.Canonical(home)

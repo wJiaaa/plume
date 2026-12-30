@@ -529,8 +529,9 @@ func openMarkdownLink(host *Host, rec *surfaceRecord, dest string) {
 	}
 	openFn := host.Interaction.OpenURL
 	onErr := host.Lifecycle.OnError
+	parentCtx := surfaceOrHostLifeCtx(rec, host)
 	go func() {
-		openCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		openCtx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
 		defer cancel()
 		if err := openFn(openCtx, pluginID, instGen, surfaceID, mountSeq, cleanURL, sessionID, false); err != nil && onErr != nil {
 			onErr(pluginID, err)

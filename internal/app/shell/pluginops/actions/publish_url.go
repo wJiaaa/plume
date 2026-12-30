@@ -128,58 +128,73 @@ func (h *Host) OpenURL(rawURL, sessionID string, forceExternal bool) error {
 	if isLocal && forceExternal {
 		return &webpage.SchemeBlockedError{Scheme: "file", RawURL: rawURL}
 	}
+	// 异步 UI 生命周期已关停时直接丢弃外链路由，绝不回退主线程同步阻塞 RPC 或拉起外部浏览器。
+	if rt := h.rt; rt != nil && rt.IsAsyncUI() && !rt.AcceptsDispatch() {
+		return nil
+	}
 	extUI := h.extUI()
 	hasExt := extUI != nil && !forceExternal && extUI.HasLinkOpener()
 	nativeOpen := h.deps.NativeOpenLink
 	hasNative := nativeOpen != nil && !forceExternal
 	if hasExt || hasNative {
-		if rt := h.rt; rt != nil && rt.HasDispatch() {
-			rt.Spawn(func() {
-				if hasExt {
-					handled, oErr := extUI.OpenLink(rawURL, sessionID, false)
-					if handled {
-						if oErr != nil {
-							h.PushErrorToast(oErr.Error())
-						}
-						return
-					}
-				}
-				if hasNative {
-					handled, nErr := nativeOpen(rawURL, sessionID, false)
-					if handled {
-						if nErr != nil {
-							h.PushErrorToast(nErr.Error())
-						}
-						return
-					}
-				}
-				if isLocal {
-					h.PushErrorToast((&webpage.SchemeBlockedError{Scheme: "file", RawURL: rawURL}).Error())
-					return
-				}
-				rt.PostUI(func() {
-					if dErr := h.DefaultOpenExternalURL(rawURL, sessionID, false); dErr != nil {
-						h.PushErrorToast(dErr.Error())
-					}
-				})
-			})
+		if rt := h.rt; rt != nil && rt.AcceptsDispatch() {
+			h.spawnOpenURL(extUI, nativeOpen, hasExt, hasNative, rawURL, sessionID, isLocal)
 			return nil
 		}
-		if hasExt {
-			if handled, oErr := extUI.OpenLink(rawURL, sessionID, false); handled {
-				return oErr
-			}
-		}
-		if hasNative {
-			if handled, nErr := nativeOpen(rawURL, sessionID, false); handled {
-				return nErr
-			}
+		if handled, oErr := tryOpenURLSync(extUI, nativeOpen, hasExt, hasNative, rawURL, sessionID); handled {
+			return oErr
 		}
 	}
 	if isLocal {
 		return &webpage.SchemeBlockedError{Scheme: "file", RawURL: rawURL}
 	}
 	return h.DefaultOpenExternalURL(rawURL, sessionID, forceExternal)
+}
+
+func (h *Host) spawnOpenURL(
+	extUI *pluginui.ExternalUIAdapter,
+	nativeOpen func(rawURL, sessionID string, forceExternal bool) (bool, error),
+	hasExt, hasNative bool,
+	rawURL, sessionID string,
+	isLocal bool,
+) {
+	rt := h.rt
+	rt.Spawn(func() {
+		if handled, oErr := tryOpenURLSync(extUI, nativeOpen, hasExt, hasNative, rawURL, sessionID); handled {
+			if oErr != nil {
+				h.PushErrorToast(oErr.Error())
+			}
+			return
+		}
+		if isLocal {
+			h.PushErrorToast((&webpage.SchemeBlockedError{Scheme: "file", RawURL: rawURL}).Error())
+			return
+		}
+		rt.PostUI(func() {
+			if dErr := h.DefaultOpenExternalURL(rawURL, sessionID, false); dErr != nil {
+				h.PushErrorToast(dErr.Error())
+			}
+		})
+	})
+}
+
+func tryOpenURLSync(
+	extUI *pluginui.ExternalUIAdapter,
+	nativeOpen func(rawURL, sessionID string, forceExternal bool) (bool, error),
+	hasExt, hasNative bool,
+	rawURL, sessionID string,
+) (bool, error) {
+	if hasExt {
+		if handled, oErr := extUI.OpenLink(rawURL, sessionID, false); handled {
+			return true, oErr
+		}
+	}
+	if hasNative {
+		if handled, nErr := nativeOpen(rawURL, sessionID, false); handled {
+			return true, nErr
+		}
+	}
+	return false, nil
 }
 
 // OpenExternalURL 供已完成进程内受信任交互核验的原生 TSX 宿主在后台协程安全打开外链；

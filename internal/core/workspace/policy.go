@@ -145,7 +145,8 @@ func IsSensitiveWritePath(cwd, target string) bool {
 func IsPersistenceOrCredWritePath(target string) bool {
 	t := Canonical(target)
 	slash := filepath.ToSlash(t)
-	if isGitAdminWritePath(t) || sshDirSegmentPattern.MatchString(slash) || agentCLICredPattern.MatchString(slash) {
+	// 同时检查规范化前后路径，阻断工作区内 .git 软链指向普通目录绕过控制文件保护。
+	if isGitAdminWritePath(t) || isGitAdminWritePath(filepath.Clean(target)) || sshDirSegmentPattern.MatchString(slash) || agentCLICredPattern.MatchString(slash) {
 		return true
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -156,7 +157,7 @@ func IsPersistenceOrCredWritePath(target string) bool {
 			}
 		}
 		if rel, ok := relWithinCaseAware(homeCanon, t); ok && !strings.ContainsRune(rel, filepath.Separator) {
-			if isHomeStartupFile(rel) {
+			if IsHomeStartupFile(rel) {
 				return true
 			}
 		}

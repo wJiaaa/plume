@@ -107,7 +107,9 @@ func ToolFilter(store *session.Store) agent.SessionToolFilter {
 		if store == nil || sid == "" {
 			return false
 		}
-		sum, err := store.Get(context.Background(), sid)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		sum, err := store.Get(ctx, sid)
 		return err == nil && isSideChatSummary(sum)
 	}
 }

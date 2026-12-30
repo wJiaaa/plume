@@ -3,6 +3,7 @@
 package pluginui
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync/atomic"
@@ -49,6 +50,8 @@ type ExternalUIAdapterConfig struct {
 	OpenModalFn func(pluginID, slotID string)
 	// EditorTheme 为外部 TSX 的 <PlumeDiff> 提供与当前代码配色一致的语法主题，未提供时回退至默认主题。
 	EditorTheme func(theme.Palette) *editor.Theme
+	// BaseCtx 返回宿主级生命周期取消上下文，供 TSX 后台挂载/通知/动作协程在停机时级联退出。
+	BaseCtx func() context.Context
 }
 
 // ExternalUIAdapter 统一承接插件第一层隔离 HTML 视图与第二层原生轻槽位，经预编译槽位索引与窄 Host 契约接入桌面壳层。

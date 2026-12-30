@@ -4,10 +4,10 @@ package nativeui
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/followup"
 	"plume/internal/ui/engines/nativeui/quiz"
 )
@@ -103,39 +103,6 @@ func RenderMarkdownForCopyAtLine(md string, stateForLine func(line int) *BlockSt
 var autoFixedDiagnostics = map[string]bool{
 	"unclosed_tag": true, "malformed_close_tag": true, "stray_close_tag": true, "mismatched_tag": true,
 	"invalid_attr": true, "unknown_attr": true, "unwrapped_tag": true,
-}
-
-// scriptScheme 匹配能执行的脚本地址：链接或属性值以它开头，或后面跟着调用、赋值；「JavaScript: 基础题」这样的标题不算。
-var scriptScheme = regexp.MustCompile(`(?i)(?:\]\(|[=:{]\s*["'])\s*(?:java|vb)script:[!-~]|(?:java|vb)script:\s*[\w$./+]*[(=%\[\x60]`)
-
-// executable 报告内容里是否夹带可执行的脚本。引号里提到 <script> 是在讲网页知识，界面只当文字画，不算。
-func executable(src string) bool {
-	if scriptScheme.MatchString(src) {
-		return true
-	}
-	low := strings.ToLower(src)
-	if !strings.Contains(low, "<script") {
-		return false
-	}
-	inTag, quote := false, byte(0)
-	for i := range len(low) {
-		ch := low[i]
-		switch {
-		case quote != 0:
-			if ch == quote && low[i-1] != '\\' {
-				quote = 0
-			}
-		case strings.HasPrefix(low[i:], "<script"):
-			return true
-		case ch == '<':
-			inTag = true
-		case ch == '>':
-			inTag = false
-		case inTag && (ch == '"' || ch == '\''):
-			quote = ch
-		}
-	}
-	return false
 }
 
 // BlockProblems 返回一块写完的界面里必须由模型更正的问题：画不出来、答案对不上选项、图形缺坐标等；没有问题返回空。
@@ -626,7 +593,7 @@ func (ec *evalContext) fillCells(v any, scope map[string]any) any {
 	case string:
 		cell = strings.TrimSuffix(cell, " ←") // 用箭头指着“看这一行”，界面里不用符号当图标
 		if strings.Contains(cell, "{") {
-			if text, err := interpolateWithBudget(cell, scope, ec.budget, false); err == nil {
+			if text, err := dsl.InterpolateWithBudget(cell, scope, ec.budget, false); err == nil {
 				return text
 			}
 		}

@@ -420,16 +420,20 @@ func (a *app) bootstrapBuiltinPlugins(pluginRT *pluginruntime.Runtime, dataDir s
 }
 
 func (a *app) runAsyncUI(bg func() func()) bool {
-	if a == nil || a.RT == nil || a.RT.DispatchFn() == nil || bg == nil {
+	if a == nil || a.RT == nil || bg == nil {
 		return false
 	}
 	rt := a.RT
-	rt.Spawn(func() {
-		if uiFn := bg(); uiFn != nil {
-			rt.PostUI(uiFn)
-		}
-	})
-	return true
+	if rt.AcceptsDispatch() {
+		rt.Spawn(func() {
+			if uiFn := bg(); uiFn != nil {
+				rt.PostUI(uiFn)
+			}
+		})
+		return true
+	}
+	// 异步 UI 已关停时返回 true 直接丢弃，阻止调用方回落至主线程同步阻塞 RPC。
+	return rt.IsAsyncUI()
 }
 
 var pluginSurfaceStaticTexts = map[pluginsurface.TextKey]func() string{

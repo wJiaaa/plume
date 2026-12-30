@@ -72,6 +72,8 @@ type TerminalBridge struct {
 
 // AdapterDeps 描述上层插件 UI 适配器创建 tsxhost.Controller 所需的窄回调集合。
 type AdapterDeps struct {
+	// BaseCtx 返回宿主级生命周期取消上下文，未注入时回退 context.Background()。
+	BaseCtx               func() context.Context
 	StagedUIAssets        func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
 	AllocateMountSeq      func() uint64
 	MountUI               func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
@@ -202,11 +204,13 @@ func buildAdapterLifecycleHost(
 				inter.SetPanelScope(pluginID, pageID, surfaceID, scope)
 			}
 		},
-		Locale: deps.Locale,
+		Locale:  deps.Locale,
+		BaseCtx: deps.BaseCtx,
 		Notify: func(pluginID, message, tone string) {
 			if deps.HostAction != nil {
+				parent := resolveBaseCtx(deps.BaseCtx)
 				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), tsxNotifyTimeout)
+					ctx, cancel := context.WithTimeout(parent, tsxNotifyTimeout)
 					defer cancel()
 					_, _ = deps.HostAction(ctx, pluginID, uischema.HostAction{ // 通知展示失败不阻断界面交互
 						Kind:    uischema.HostActionNotify,

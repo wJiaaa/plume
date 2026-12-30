@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/quiz"
 )
 
@@ -617,8 +618,8 @@ func liftFlatSliders(roots []*Node) {
 	walk(roots, 0)
 	for _, n := range sliders {
 		name, _ := n.Props["name"].Raw.(string)
-		low, _ := evalPropValueWithBudget(n.Props["min"], nil, newEvalBudget(MaxEvalSteps/20), false)
-		high, _ := evalPropValueWithBudget(n.Props["max"], nil, newEvalBudget(MaxEvalSteps/20), false)
+		low, _ := dsl.EvalPropValueWithBudget(n.Props["min"], nil, dsl.NewEvalBudget(MaxEvalSteps/20), false)
+		high, _ := dsl.EvalPropValueWithBudget(n.Props["max"], nil, dsl.NewEvalBudget(MaxEvalSteps/20), false)
 		top := chartNumber(high)
 		_, first := n.Props["default"]
 		_, value := n.Props["value"]
@@ -627,7 +628,7 @@ func liftFlatSliders(roots []*Node) {
 		}
 		flat := regexp.MustCompile(`/\s*(?:` + name + `\b|\([^()+-]*\b` + name + `\b[^()+-]*\))|^\s*` + name + `\s*\*`)
 		if slices.ContainsFunc(exprs, flat.MatchString) {
-			recordProp(n, "default", PropValue{Raw: min(1, top/2)})
+			n.SetProp("default", PropValue{Raw: min(1, top/2)})
 		}
 	}
 }

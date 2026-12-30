@@ -184,6 +184,12 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		Manager: a.pluginUIMgr, Surfaces: a.PluginSurfaces, WindowFn: a.mainWin.Load, CatalogVersionFn: pluginRT.CatalogVersion,
 		RunAsyncUI:  a.runAsyncUI,
 		EditorTheme: a.tsxEditorTheme,
+		BaseCtx: func() context.Context {
+			if a.RT != nil && a.RT.LifeCtx != nil {
+				return a.RT.LifeCtx
+			}
+			return context.Background()
+		},
 		WindowIDFn: func() string {
 			if w := a.CurrentWindow(); w != nil {
 				return w.WindowID
