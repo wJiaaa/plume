@@ -524,8 +524,8 @@ func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
 
 func TestWatchPopoutModalOpenTracksEnvCardDefaultConfirm(t *testing.T) {
 	var nilWin *WindowScope
-	if nilWin.WatchEnvCardDefaultConfirm() {
-		t.Fatal("nil WindowScope 的 WatchEnvCardDefaultConfirm 应返回 false")
+	if nilWin.WatchEnvCardGitConfirm() {
+		t.Fatal("nil WindowScope 的 WatchEnvCardGitConfirm 应返回 false")
 	}
 
 	a := &App{}
@@ -548,23 +548,24 @@ func TestWatchPopoutModalOpenTracksEnvCardDefaultConfirm(t *testing.T) {
 	}
 
 	before := hits
-	popWin.EnvCard.GitWork.ConfirmDefault = &envview.PendingDefaultBranchConfirm{
-		Action: envview.GitActionPush,
-		Branch: "main",
+	popWin.EnvCard.GitWork.ConfirmAction = &envview.PendingGitActionConfirm{
+		Action:          envview.GitActionPush,
+		Branch:          "main",
+		IsDefaultBranch: true,
 	}
 	popWin.EnvCard.Touch()
 	tt.Frame()
 	if hits != before+1 || !gotOpen || !a.HasPopoutModalOpen(popID) {
-		t.Fatalf("打开环境卡片默认分支确认框后应唤醒 WatchPopoutModalOpen: hits=%d->%d watch=%v has=%v",
+		t.Fatalf("打开环境卡片 Git 操作确认框后应唤醒 WatchPopoutModalOpen: hits=%d->%d watch=%v has=%v",
 			before, hits, gotOpen, a.HasPopoutModalOpen(popID))
 	}
 
 	before = hits
-	popWin.EnvCard.GitWork.ConfirmDefault = nil
+	popWin.EnvCard.GitWork.ConfirmAction = nil
 	popWin.EnvCard.Touch()
 	tt.Frame()
 	if hits != before+1 || gotOpen || a.HasPopoutModalOpen(popID) {
-		t.Fatalf("关闭环境卡片默认分支确认框后应回落为 false: hits=%d->%d watch=%v has=%v",
+		t.Fatalf("关闭环境卡片 Git 操作确认框后应回落为 false: hits=%d->%d watch=%v has=%v",
 			before, hits, gotOpen, a.HasPopoutModalOpen(popID))
 	}
 

@@ -210,11 +210,11 @@ func TestCardSurfaceColorAndStateReset(t *testing.T) {
 		GitActionsMenu:  true,
 		AllReferences:   true,
 		GitWork: GitWorkState{
-			InlineSuccess:  "已推送",
-			SuccessUntil:   time.Now().Add(time.Second),
-			CommitOpen:     true,
-			CommitMessage:  "wip",
-			ConfirmDefault: &PendingDefaultBranchConfirm{Action: GitActionPush, Branch: "main"},
+			InlineSuccess: "已推送",
+			SuccessUntil:  time.Now().Add(time.Second),
+			CommitOpen:    true,
+			CommitMessage: "wip",
+			ConfirmAction: &PendingGitActionConfirm{Action: GitActionPush, Branch: "main", IsDefaultBranch: true},
 		},
 	}
 	if !st.HasOpenMenu() {
@@ -234,7 +234,7 @@ func TestCardSurfaceColorAndStateReset(t *testing.T) {
 	if st.OpenInMenu || st.BranchMenu || st.GitActionsMenu || st.BranchQuery != "" || st.BranchScroll.Y() != 0 {
 		t.Fatalf("切换目录后应关闭目录关联菜单与分支搜索: %+v", st)
 	}
-	if st.GitWork.InlineSuccess != "" || st.GitWork.CommitOpen || st.GitWork.ConfirmDefault != nil {
+	if st.GitWork.InlineSuccess != "" || st.GitWork.CommitOpen || st.GitWork.ConfirmAction != nil {
 		t.Fatalf("切换目录后应清理 GitWork 瞬态: %+v", st.GitWork)
 	}
 	if !st.SectionsMenu || st.BodyScroll.Y() != 120 || !st.AllReferences {

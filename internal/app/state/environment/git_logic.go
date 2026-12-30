@@ -1,4 +1,4 @@
-// git_logic.go 实现环境卡片 Git 快捷动作、下拉菜单项、禁用原因、默认分支确认与新建分支名规范化的纯函数状态机。
+// git_logic.go 实现环境卡片 Git 快捷动作、下拉菜单项、禁用原因、操作二次确认与新建分支名规范化的纯函数状态机。
 package environment
 
 import (
@@ -40,6 +40,14 @@ type GitMenuItem struct {
 	Disabled       bool
 	DisabledReason string
 	Action         GitActionKind
+}
+
+// GitActionConfirmCopy 描述环境卡片 Git 操作二次确认弹窗的标题、说明、确认按钮文案与默认分支警示标记。
+type GitActionConfirmCopy struct {
+	Title                  string
+	Detail                 string
+	ConfirmLabel           string
+	IsDefaultBranchWarning bool
 }
 
 // SanitizeNewBranchName 规范化用户输入的新分支名并按 Git 引用规则校验合法性，不合法时返回空串。
@@ -241,8 +249,18 @@ func HasGitMenuContent(st gitutil.Status, items []GitMenuItem) bool {
 	return false
 }
 
-// RequiresDefaultBranchConfirm 报告在默认分支上执行 action 前是否需要弹出二次确认。
-// 仅向远端写入的 commit_push、push、publish 需要确认，纯本地 commit 与 pull 无需确认。
+// RequiresGitActionConfirm 报告经环境卡片直接触发的 Git 动作在执行前是否需要弹出二次确认。
+func RequiresGitActionConfirm(action GitActionKind) bool {
+	switch action {
+	case GitActionCommit, GitActionCommitPush, GitActionPush, GitActionPublish, GitActionPull:
+		return true
+	default:
+		return false
+	}
+}
+
+// RequiresDefaultBranchConfirm 报告向默认分支执行远端写入动作时是否需要展示更醒目的默认分支警示文案。
+// 仅向远端写入的 commit_push、push、publish 命中默认分支警示，本地 commit 与 pull 走常规操作确认文案。
 func RequiresDefaultBranchConfirm(action GitActionKind, isDefaultBranch bool) bool {
 	if !isDefaultBranch {
 		return false
@@ -252,6 +270,65 @@ func RequiresDefaultBranchConfirm(action GitActionKind, isDefaultBranch bool) bo
 		return true
 	default:
 		return false
+	}
+}
+
+// ResolveGitActionConfirmCopy 按待确认动作、目标分支与默认分支标记生成二次确认弹窗文案。
+func ResolveGitActionConfirmCopy(confirm PendingGitActionConfirm, m locales.Messages) GitActionConfirmCopy {
+	branch := strings.TrimSpace(confirm.Branch)
+	if RequiresDefaultBranchConfirm(confirm.Action, confirm.IsDefaultBranch) && branch != "" {
+		detail := m.EnvGitDefaultBranchPushBody(branch)
+		if confirm.Action == GitActionCommitPush {
+			detail = m.EnvGitDefaultBranchCommitPushBody(branch)
+		}
+		return GitActionConfirmCopy{
+			Title:                  m.EnvGitDefaultBranchTitle(),
+			Detail:                 detail,
+			ConfirmLabel:           m.EnvGitDefaultBranchConfirm(),
+			IsDefaultBranchWarning: true,
+		}
+	}
+
+	if confirm.Action == GitActionCommit {
+		detail := m.EnvGitConfirmCommitDetachedBody()
+		if branch != "" {
+			detail = m.EnvGitConfirmCommitBody(branch)
+		}
+		return GitActionConfirmCopy{
+			Title:        m.EnvGitConfirmCommitTitle(),
+			Detail:       detail,
+			ConfirmLabel: m.EnvGitConfirmCommitOk(),
+		}
+	}
+
+	if branch == "" {
+		branch = "HEAD"
+	}
+	switch confirm.Action {
+	case GitActionCommitPush:
+		return GitActionConfirmCopy{
+			Title:        m.EnvGitConfirmCommitPushTitle(),
+			Detail:       m.EnvGitConfirmCommitPushBody(branch),
+			ConfirmLabel: m.EnvGitConfirmCommitPushOk(),
+		}
+	case GitActionPublish:
+		return GitActionConfirmCopy{
+			Title:        m.EnvGitConfirmPublishTitle(),
+			Detail:       m.EnvGitConfirmPublishBody(branch),
+			ConfirmLabel: m.EnvGitConfirmPublishOk(),
+		}
+	case GitActionPull:
+		return GitActionConfirmCopy{
+			Title:        m.EnvGitConfirmPullTitle(),
+			Detail:       m.EnvGitConfirmPullBody(branch),
+			ConfirmLabel: m.EnvGitConfirmPullOk(),
+		}
+	default:
+		return GitActionConfirmCopy{
+			Title:        m.EnvGitConfirmPushTitle(),
+			Detail:       m.EnvGitConfirmPushBody(branch),
+			ConfirmLabel: m.EnvGitConfirmPushOk(),
+		}
 	}
 }
 

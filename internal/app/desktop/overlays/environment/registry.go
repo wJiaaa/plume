@@ -287,7 +287,7 @@ func (r *Registry) BuildCard(ctx ProviderContext, stageWidth float32) []environm
 	return sections
 }
 
-// BuildOverlays 挂载环境卡片全部子浮层（既有子菜单/右键显隐菜单/默认分支确认 + scripts 下拉菜单）。
+// BuildOverlays 挂载环境卡片全部子浮层（既有子菜单/右键显隐菜单/Git 操作确认 + scripts 下拉菜单）。
 func (r *Registry) BuildOverlays(ctx ProviderContext, sections []environment.SectionSnapshot) {
 	if ctx.EnvState == nil {
 		return

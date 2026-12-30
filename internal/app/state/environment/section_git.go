@@ -252,18 +252,19 @@ func scheduleInlineSuccessExpiry(st *State) {
 func triggerEnvGitAction(st *State, host Host, cwd string, action GitActionKind) {
 	branch := ""
 	isDefault := false
-	if host.GitStatus != nil {
+	if host.GitStatus != nil && hasCheckedOutBranch(*host.GitStatus) {
 		branch = strings.TrimSpace(host.GitStatus.Branch)
 		isDefault = host.GitStatus.IsDefaultBranch
 	}
 	if !isDefault && branch != "" && strings.TrimSpace(host.GitDefaultBranch) != "" {
 		isDefault = branch == strings.TrimSpace(host.GitDefaultBranch)
 	}
-	if RequiresDefaultBranchConfirm(action, isDefault) && branch != "" {
-		st.GitWork.ConfirmDefault = &PendingDefaultBranchConfirm{
-			Action:         action,
-			Branch:         branch,
-			IncludesCommit: action == GitActionCommitPush,
+	if RequiresGitActionConfirm(action) {
+		st.closeMenusQuiet()
+		st.GitWork.ConfirmAction = &PendingGitActionConfirm{
+			Action:          action,
+			Branch:          branch,
+			IsDefaultBranch: isDefault,
 		}
 		st.Touch()
 		return

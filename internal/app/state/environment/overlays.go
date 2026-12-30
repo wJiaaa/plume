@@ -1,4 +1,4 @@
-// overlays.go 渲染环境卡片的全部子浮层菜单与确认弹窗（打开方式、Git 分支、Git 操作、分区显隐与默认分支确认）。
+// overlays.go 渲染环境卡片的全部子浮层菜单与确认弹窗（打开方式、Git 分支、Git 操作、分区显隐与 Git 操作确认）。
 package environment
 
 import (
@@ -21,7 +21,7 @@ const (
 	sectionsMenuHeaderPad float32 = 4
 )
 
-// BuildOverlays 在顶层 Overlay 中挂载当前已打开的环境卡片子菜单与默认分支确认弹窗，由主窗口全局浮层入口统一调用。
+// BuildOverlays 在顶层 Overlay 中挂载当前已打开的环境卡片子菜单与 Git 操作确认弹窗，由主窗口全局浮层入口统一调用。
 func BuildOverlays(m locales.Messages, st *State, host Host, sections []SectionSnapshot) {
 	if st == nil {
 		return
@@ -58,9 +58,9 @@ func BuildOverlays(m locales.Messages, st *State, host Host, sections []SectionS
 	})
 	ui.Show(func() bool {
 		_ = st.Version()
-		return st.GitWork.ConfirmDefault != nil
+		return st.GitWork.ConfirmAction != nil
 	}, func() {
-		buildDefaultBranchConfirmDialog(m, st, host)
+		buildGitActionConfirmDialog(m, st, host)
 	})
 }
 

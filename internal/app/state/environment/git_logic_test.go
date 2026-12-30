@@ -362,6 +362,27 @@ func TestHasGitMenuContent(t *testing.T) {
 	}
 }
 
+func TestRequiresGitActionConfirm(t *testing.T) {
+	cases := []struct {
+		action GitActionKind
+		want   bool
+	}{
+		{GitActionCommit, true},
+		{GitActionCommitPush, true},
+		{GitActionPush, true},
+		{GitActionPublish, true},
+		{GitActionPull, true},
+		{"", false},
+		{"unknown", false},
+	}
+
+	for _, tc := range cases {
+		if got := RequiresGitActionConfirm(tc.action); got != tc.want {
+			t.Errorf("RequiresGitActionConfirm(%q) = %v, want %v", tc.action, got, tc.want)
+		}
+	}
+}
+
 func TestRequiresDefaultBranchConfirm(t *testing.T) {
 	cases := []struct {
 		action          GitActionKind
@@ -385,6 +406,112 @@ func TestRequiresDefaultBranchConfirm(t *testing.T) {
 		if got := RequiresDefaultBranchConfirm(tc.action, tc.isDefaultBranch); got != tc.want {
 			t.Errorf("RequiresDefaultBranchConfirm(%q, %v) = %v, want %v", tc.action, tc.isDefaultBranch, got, tc.want)
 		}
+	}
+}
+
+func TestResolveGitActionConfirmCopy(t *testing.T) {
+	for _, locale := range []string{"zh-Hans", "en"} {
+		t.Run(locale, func(t *testing.T) {
+			m := locales.In(locale)
+			cases := []struct {
+				name    string
+				confirm PendingGitActionConfirm
+				want    GitActionConfirmCopy
+			}{
+				{
+					name:    "default branch commit_push",
+					confirm: PendingGitActionConfirm{Action: GitActionCommitPush, Branch: "main", IsDefaultBranch: true},
+					want: GitActionConfirmCopy{
+						Title:                  m.EnvGitDefaultBranchTitle(),
+						Detail:                 m.EnvGitDefaultBranchCommitPushBody("main"),
+						ConfirmLabel:           m.EnvGitDefaultBranchConfirm(),
+						IsDefaultBranchWarning: true,
+					},
+				},
+				{
+					name:    "default branch push",
+					confirm: PendingGitActionConfirm{Action: GitActionPush, Branch: "main", IsDefaultBranch: true},
+					want: GitActionConfirmCopy{
+						Title:                  m.EnvGitDefaultBranchTitle(),
+						Detail:                 m.EnvGitDefaultBranchPushBody("main"),
+						ConfirmLabel:           m.EnvGitDefaultBranchConfirm(),
+						IsDefaultBranchWarning: true,
+					},
+				},
+				{
+					name:    "default branch publish",
+					confirm: PendingGitActionConfirm{Action: GitActionPublish, Branch: "main", IsDefaultBranch: true},
+					want: GitActionConfirmCopy{
+						Title:                  m.EnvGitDefaultBranchTitle(),
+						Detail:                 m.EnvGitDefaultBranchPushBody("main"),
+						ConfirmLabel:           m.EnvGitDefaultBranchConfirm(),
+						IsDefaultBranchWarning: true,
+					},
+				},
+				{
+					name:    "feature branch commit_push",
+					confirm: PendingGitActionConfirm{Action: GitActionCommitPush, Branch: "dev"},
+					want: GitActionConfirmCopy{
+						Title:        m.EnvGitConfirmCommitPushTitle(),
+						Detail:       m.EnvGitConfirmCommitPushBody("dev"),
+						ConfirmLabel: m.EnvGitConfirmCommitPushOk(),
+					},
+				},
+				{
+					name:    "branch commit",
+					confirm: PendingGitActionConfirm{Action: GitActionCommit, Branch: "main", IsDefaultBranch: true},
+					want: GitActionConfirmCopy{
+						Title:        m.EnvGitConfirmCommitTitle(),
+						Detail:       m.EnvGitConfirmCommitBody("main"),
+						ConfirmLabel: m.EnvGitConfirmCommitOk(),
+					},
+				},
+				{
+					name:    "detached commit",
+					confirm: PendingGitActionConfirm{Action: GitActionCommit},
+					want: GitActionConfirmCopy{
+						Title:        m.EnvGitConfirmCommitTitle(),
+						Detail:       m.EnvGitConfirmCommitDetachedBody(),
+						ConfirmLabel: m.EnvGitConfirmCommitOk(),
+					},
+				},
+				{
+					name:    "feature branch push",
+					confirm: PendingGitActionConfirm{Action: GitActionPush, Branch: "feat/a"},
+					want: GitActionConfirmCopy{
+						Title:        m.EnvGitConfirmPushTitle(),
+						Detail:       m.EnvGitConfirmPushBody("feat/a"),
+						ConfirmLabel: m.EnvGitConfirmPushOk(),
+					},
+				},
+				{
+					name:    "feature branch publish",
+					confirm: PendingGitActionConfirm{Action: GitActionPublish, Branch: "feat/new"},
+					want: GitActionConfirmCopy{
+						Title:        m.EnvGitConfirmPublishTitle(),
+						Detail:       m.EnvGitConfirmPublishBody("feat/new"),
+						ConfirmLabel: m.EnvGitConfirmPublishOk(),
+					},
+				},
+				{
+					name:    "pull on default branch",
+					confirm: PendingGitActionConfirm{Action: GitActionPull, Branch: "main", IsDefaultBranch: true},
+					want: GitActionConfirmCopy{
+						Title:        m.EnvGitConfirmPullTitle(),
+						Detail:       m.EnvGitConfirmPullBody("main"),
+						ConfirmLabel: m.EnvGitConfirmPullOk(),
+					},
+				},
+			}
+
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					if got := ResolveGitActionConfirmCopy(tc.confirm, m); got != tc.want {
+						t.Fatalf("ResolveGitActionConfirmCopy(%+v) = %+v, want %+v", tc.confirm, got, tc.want)
+					}
+				})
+			}
+		})
 	}
 }
 

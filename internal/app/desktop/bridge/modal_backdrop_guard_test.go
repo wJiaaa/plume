@@ -383,21 +383,22 @@ func TestWatchMainModalStateLightboxToAnnotateHandoffAndEnvCardConfirm(t *testin
 		t.Fatalf("关闭标注弹窗后 ExclusiveBlocking 应回落为 false：got=%+v", got)
 	}
 
-	// 3. 验证 WindowScope.WatchEnvCardDefaultConfirm 接入主窗 ExclusiveBlocking 响应式聚合。
-	a.MainWindow().EnvCard.GitWork.ConfirmDefault = &envview.PendingDefaultBranchConfirm{
-		Action: envview.GitActionPush,
-		Branch: "main",
+	// 3. 验证 WindowScope.WatchEnvCardGitConfirm 接入主窗 ExclusiveBlocking 响应式聚合。
+	a.MainWindow().EnvCard.GitWork.ConfirmAction = &envview.PendingGitActionConfirm{
+		Action:          envview.GitActionPush,
+		Branch:          "main",
+		IsDefaultBranch: true,
 	}
 	a.MainWindow().EnvCard.Touch()
 	tt.Frame()
 	if !got.ExclusiveBlocking || !got.BlocksNav(true, true) {
-		t.Fatalf("打开环境卡片默认分支确认框后 ExclusiveBlocking 应为 true：got=%+v", got)
+		t.Fatalf("打开环境卡片 Git 操作确认框后 ExclusiveBlocking 应为 true：got=%+v", got)
 	}
-	a.MainWindow().EnvCard.GitWork.ConfirmDefault = nil
+	a.MainWindow().EnvCard.GitWork.ConfirmAction = nil
 	a.MainWindow().EnvCard.Touch()
 	tt.Frame()
 	if got.ExclusiveBlocking {
-		t.Fatalf("关闭环境卡片默认分支确认框后 ExclusiveBlocking 应回落为 false：got=%+v", got)
+		t.Fatalf("关闭环境卡片 Git 操作确认框后 ExclusiveBlocking 应回落为 false：got=%+v", got)
 	}
 
 	if u := tt.Untracked(); len(u) != 0 {
