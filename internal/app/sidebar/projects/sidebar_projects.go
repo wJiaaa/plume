@@ -187,7 +187,7 @@ func (a *view) buildSidebarProjectGroup(
 							canCollapse: visible > sidebarSessionPage,
 						}
 					}, func(sk projShowMoreKey) {
-						a.buildProjectShowMore(
+						sidebarsess.BuildShowMore(
 							rowKey+"-showmore", sk.hidden, sk.canCollapse, a.app.ReduceMotion() || r.Peek().Reduced,
 							func() { a.expandProjectSessions(projID) },
 							func() { a.collapseProjectSessions(projID) },

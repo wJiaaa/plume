@@ -80,6 +80,7 @@ type SidebarGroupsCache struct {
 type ViewState struct {
 	groupsCache             SidebarGroupsCache
 	shownByGroup            map[string]int
+	looseShown              int
 	projectSortBtnHandle    ui.Element
 	sessionMenuAnchorHandle ui.Element
 	sessEls                 map[string]ui.Element
@@ -121,6 +122,21 @@ func (st *ViewState) deleteGroupShownCount(groupID string) {
 		return
 	}
 	delete(st.shownByGroup, groupID)
+}
+
+// LooseShownCount 返回侧栏「聊天」散聊区当前展开展示的顶层会话条数上限（至少为 minCount）。
+func (st *ViewState) LooseShownCount(minCount int) int {
+	if st == nil || st.looseShown < minCount {
+		return minCount
+	}
+	return st.looseShown
+}
+
+// SetLooseShownCount 更新侧栏「聊天」散聊区的分页展开条数上限。
+func (st *ViewState) SetLooseShownCount(count int) {
+	if st != nil {
+		st.looseShown = count
+	}
 }
 
 // ProjectSortBtnHandle 返回「项目」分区标题栏排序按钮的活体元素句柄。

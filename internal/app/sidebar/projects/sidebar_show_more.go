@@ -1,16 +1,12 @@
-// sidebar_show_more.go 实现项目内会话分页状态（「展开显示（N）」与「收起」）及三种形态的翻页行渲染。
+// sidebar_show_more.go 实现项目内会话分页计数状态与侧栏拖拽跟随胶囊渲染。
 package projects
 
 import (
-	"fmt"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -33,113 +29,6 @@ func (a *view) collapseProjectSessions(projectID string) {
 	}
 	st.SetShownCount(projectID, sidebarSessionPage)
 	a.app.SidebarSignals().BumpProjects()
-}
-
-// buildProjectShowMore 对齐旧版 ProjectList.tsx 的 ShowMore：
-// 只有文字、不铺底色、悬停字色加深一档；通过响应式颜色消除 hover ui.Dynamic，三种形态使用独立 key 防止悬停态串位。
-func (a *view) buildProjectShowMore(
-	keyPrefix string,
-	hidden int,
-	canCollapse, reduced bool,
-	onShowMore, onCollapse func(),
-) {
-	if hidden <= 0 && !canCollapse {
-		return
-	}
-	r := theme.Reader()
-	moreText := func() string { return locales.ShowMoreExpand(hidden) }
-	rollKey := fmt.Sprintf("%d", hidden)
-	collapseText := locales.CommonCollapse
-	linkStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		return s.Of(s.TextColor(cur.InkFaint), s.Hover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
-	})
-
-	renderMoreContent := func(hovered func() bool) {
-		fg := func() s.Color {
-			cur := r.Get()
-			if hovered() {
-				return cur.InkMuted
-			}
-			return cur.InkFaint
-		}
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-				ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12))
-			})
-			anim.PlumeRollText(keyPrefix+"-more-roll", rollKey, moreText, 13, fg, fg, false, reduced || r.Peek().Reduced)
-		})
-	}
-
-	if hidden > 0 && !canCollapse {
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:        keyPrefix + "-more",
-			Label:      moreText,
-			Tone:       primitive.ToneBare,
-			Radius:     primitive.RadiusBtn,
-			FillWidth:  true,
-			Height:     32,
-			Padding:    s.Padding(0, 8, 0, 10),
-			ExtraStyle: []s.Attr{linkStyle},
-			OnClick:    onShowMore,
-			Children:   func(st primitive.InteractiveState) { renderMoreContent(st.Hovered) },
-		})
-		return
-	}
-
-	if hidden <= 0 {
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:        keyPrefix + "-collapse",
-			Label:      collapseText,
-			Tone:       primitive.ToneBare,
-			Radius:     primitive.RadiusBtn,
-			FillWidth:  true,
-			Height:     32,
-			Padding:    s.Padding(0, 8, 0, 10),
-			ExtraStyle: []s.Attr{linkStyle},
-			OnClick:    onCollapse,
-			Children: func(_ primitive.InteractiveState) {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-						ui.Icon(icons.ChevronUp).Style(s.Width(12), s.Height(12))
-					})
-					ui.Text(collapseText).Style(s.FontSize(13), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-				})
-			},
-		})
-		return
-	}
-
-	ui.Row().Key(keyPrefix+"-split").Style(s.Width(s.Fill), s.Height(32), s.Gap(4), s.Align(s.Center)).Children(func() {
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:        keyPrefix + "-split-more",
-			Label:      moreText,
-			Tone:       primitive.ToneBare,
-			Radius:     primitive.RadiusBtn,
-			Height:     32,
-			Padding:    s.Padding(0, 6, 0, 10),
-			ExtraStyle: []s.Attr{s.Grow(1), s.MinWidth(0), linkStyle},
-			OnClick:    onShowMore,
-			Children:   func(st primitive.InteractiveState) { renderMoreContent(st.Hovered) },
-		})
-
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:        keyPrefix + "-split-collapse",
-			Label:      collapseText,
-			Tone:       primitive.ToneBare,
-			Radius:     primitive.RadiusSM,
-			Height:     32,
-			ShrinkZero: true,
-			Padding:    s.Padding(0, 6),
-			ExtraStyle: []s.Attr{linkStyle},
-			OnClick:    onCollapse,
-			Children: func(_ primitive.InteractiveState) {
-				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-					ui.Icon(icons.ChevronUp).Style(s.Width(12), s.Height(12))
-					ui.Text(collapseText).Style(s.FontSize(13), s.SingleLine(true))
-				})
-			},
-		})
-	})
 }
 
 type carriedPillKey struct {

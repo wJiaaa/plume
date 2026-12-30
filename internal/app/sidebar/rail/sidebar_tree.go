@@ -36,6 +36,21 @@ type sessionTreeSnap struct {
 	byID  map[string]sidebarsess.SessionTreeNode
 }
 
+func sessionTreeSnapEqual(a, b sessionTreeSnap) bool {
+	if len(a.nodes) != len(b.nodes) {
+		return false
+	}
+	for i := range a.nodes {
+		if !a.nodes[i].Summary.Equal(b.nodes[i].Summary) {
+			return false
+		}
+		if !slices.EqualFunc(a.nodes[i].Children, b.nodes[i].Children, session.Summary.Equal) {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *view) watchSidebarGroups() *sidebarsess.SidebarGroupsCache {
 	sb := a.app.SidebarSignals()
 	_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
@@ -95,9 +110,7 @@ func (a *view) buildLiveSessionTree(
 			}
 		}
 		return sessionTreeSnap{nodes: nodes, byID: byID}
-	}, func(_, _ sessionTreeSnap) bool {
-		return false
-	})
+	}, sessionTreeSnapEqual)
 	rootIDsMemo := ui.NewMemoFunc(func() []string {
 		return sessionTreeIDs(treeSnapMemo.Get().nodes)
 	}, slices.Equal)
@@ -212,5 +225,51 @@ func (a *view) buildLiveSessionTree(
 				ui.Show(dropAt(false), func() { sessionDropLine(keyPrefix+"drop-after-"+sid, r) })
 			}
 		})
+	})
+}
+
+const sidebarLooseSessionPage = 20
+
+// buildLooseSessionList 分页渲染侧栏「聊天」散聊区会话树及「展开显示/收起」控制行，复用侧栏公共翻页契约避免大列表全量挂载。
+func (a *view) buildLooseSessionList(
+	keyPrefix string,
+	groupsMemo *ui.Memo[sidebarGroupsSnap],
+	sessState *sidebarsess.ViewState,
+	r ui.Reader[theme.Palette],
+	now time.Time,
+) {
+	a.buildLiveSessionTree(keyPrefix+"sess-", "loose", "", func() []sidebarsess.SessionTreeNode {
+		_ = a.app.SidebarSignals().WatchSessions()
+		nodes := groupsMemo.Get().cache.LooseTree
+		limit := sessState.LooseShownCount(sidebarLooseSessionPage)
+		if len(nodes) > limit {
+			return nodes[:limit]
+		}
+		return nodes
+	}, true, now)
+	type looseShowMoreKey struct {
+		hidden      int
+		canCollapse bool
+	}
+	ui.DynamicOn(func() looseShowMoreKey {
+		_ = a.app.SidebarSignals().WatchSessions()
+		total := len(groupsMemo.Get().cache.LooseTree)
+		visible := min(total, sessState.LooseShownCount(sidebarLooseSessionPage))
+		return looseShowMoreKey{
+			hidden:      total - visible,
+			canCollapse: visible > sidebarLooseSessionPage,
+		}
+	}, func(sk looseShowMoreKey) {
+		sidebarsess.BuildShowMore(
+			keyPrefix+"loose-showmore", sk.hidden, sk.canCollapse, a.app.ReduceMotion() || r.Peek().Reduced,
+			func() {
+				sessState.SetLooseShownCount(sessState.LooseShownCount(sidebarLooseSessionPage) + sidebarLooseSessionPage)
+				a.app.SidebarSignals().BumpSessions()
+			},
+			func() {
+				sessState.SetLooseShownCount(sidebarLooseSessionPage)
+				a.app.SidebarSignals().BumpSessions()
+			},
+		)
 	})
 }

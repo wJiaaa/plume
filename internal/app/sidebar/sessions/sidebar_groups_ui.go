@@ -204,7 +204,7 @@ func (a *view) buildSidebarGroupBlock(
 							canCollapse: visible > sidebarGroupSessionPage,
 						}
 					}, func(sk groupShowMoreKey) {
-						a.buildGroupShowMore(
+						BuildShowMore(
 							rowKey+"-showmore", sk.hidden, sk.canCollapse, a.app.ReduceMotion() || r.Peek().Reduced,
 							func() { a.expandGroupSessions(groupID) },
 							func() { a.collapseGroupSessions(groupID) },
@@ -420,7 +420,8 @@ func (a *view) buildGroupHeaderShell(
 	})
 }
 
-func (a *view) buildGroupShowMore(
+// BuildShowMore 渲染侧栏分组、项目与散聊区共用的「展开显示（N）」与「收起」翻页控制行。
+func BuildShowMore(
 	keyPrefix string,
 	hidden int,
 	canCollapse, reduced bool,

@@ -338,9 +338,7 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 						)
 						registerL1(statenav.SectionKeyRecent, recentHead, recentWrap)
 						display.CollapseDynamic(keyPrefix+"col-recent", open, reducedFn, func() {
-							a.buildLiveSessionTree(keyPrefix+"sess-", "loose", "", func() []sidebarsess.SessionTreeNode {
-								return groupsMemo.Get().cache.LooseTree
-							}, true, now)
+							a.buildLooseSessionList(keyPrefix, groupsMemo, sessState, r, now)
 						})
 					})
 				})
