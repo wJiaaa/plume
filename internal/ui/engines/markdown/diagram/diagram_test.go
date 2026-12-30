@@ -2,6 +2,7 @@ package diagram
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -339,5 +340,66 @@ func TestERDiagramHidesSyntaxAndFitsText(t *testing.T) {
 	x, _ := labelSpot(user, orders)
 	if half := estimateTextWidth("1 : N  下单", 11, false) / 2; x-half < user.x+user.w || x+half > orders.x {
 		t.Errorf("连线文字被框挡住：中心 %.0f，空档 %.0f 到 %.0f", x, user.x+user.w, orders.x)
+	}
+}
+
+func TestMermaidTilesCoverOversizedDiagram(t *testing.T) {
+	ClearCaches()
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	chain := func(dir string, n int) string {
+		var sb strings.Builder
+		sb.WriteString("flowchart " + dir + "\n")
+		for i := 1; i < n; i++ {
+			fmt.Fprintf(&sb, "  N%d --> N%d\n", i, i+1)
+		}
+		return sb.String()
+	}
+
+	small, err := RenderMermaid(chain("TD", 5), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if small.Tiles != nil {
+		t.Fatalf("常规尺寸的图应整张直绘，实际切成 %d 行", len(small.Tiles))
+	}
+
+	for _, dir := range []string{"TD", "LR"} {
+		res, err := RenderMermaid(chain(dir, 45), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Tiles) == 0 {
+			t.Fatalf("%s 图 %.0f x %.0f 应切片", dir, res.Width, res.Height)
+		}
+		var height float32
+		for _, row := range res.Tiles {
+			var width float32
+			for _, tile := range row {
+				if tile.SVG == nil || tile.Width > mermaidTileSide+1 || tile.Height > mermaidTileSide+1 {
+					t.Fatalf("单片超限: %+v", tile)
+				}
+				width += tile.Width
+			}
+			if d := width - res.Width; d > 0.01 || d < -0.01 {
+				t.Fatalf("%s 图一行切片总宽 %.2f，整图宽 %.2f", dir, width, res.Width)
+			}
+			height += row[0].Height
+		}
+		if d := height - res.Height; d > 0.01 || d < -0.01 {
+			t.Fatalf("%s 图切片总高 %.2f，整图高 %.2f", dir, height, res.Height)
+		}
+	}
+
+	for _, total := range []float64{1, 1000, 1000.6, 1001, 2000.4, 4180.9} {
+		var sum float64
+		for _, span := range mermaidTileSpans(total) {
+			if span < 1 {
+				t.Fatalf("边长 %.1f 切出不足 1 DIP 的片", total)
+			}
+			sum += span
+		}
+		if math.Abs(sum-total) > 1e-6 {
+			t.Fatalf("边长 %.1f 切片合计 %.4f", total, sum)
+		}
 	}
 }
