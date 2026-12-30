@@ -417,23 +417,29 @@ func clearAutocompleteState(ac *pane.ComposerAutocompleteState) {
 	ac.Dismissed, ac.LastTriggerKey, ac.CachedItemsValid = pane.ComposerTrigger{}, "", false
 }
 
-// clearComposerTextOnly 仅清空当前激活窗格输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
-func (a *view) clearComposerTextOnly(setText func(string)) {
-	pc := a.composerBinding(a.app.ActivePane())
+// clearPaneTextOnly 清空指定窗格输入文本、历史游标与补全浮层，同步草稿池与独立会话窗，保留附件与引文。
+func (a *view) clearPaneTextOnly(pc paneComposer, setText func(string)) {
 	pc.cp.EnsureComposer().ClearText(setText)
 	a.app.SavePaneDraft(pc.cp)
-	if curID := a.app.CurrentID; curID != "" && a.host.PushDraftToSessionWindow != nil {
-		a.host.PushDraftToSessionWindow(curID, "")
-	}
+	a.syncDraftCrossWindow(pc)
 	if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
 		ps.SyncTransientComposerPopovers()
 	}
 }
 
-func (a *view) clearComposerDraft(setText func(string)) {
-	pc := a.composerBinding(a.app.ActivePane())
+// clearPaneDraft 清空指定窗格的全部草稿内容并同步清零会话草稿池与独立会话窗。
+func (a *view) clearPaneDraft(pc paneComposer, setText func(string)) {
 	pc.draft.ClearMedia()
-	a.clearComposerTextOnly(setText)
+	a.clearPaneTextOnly(pc, setText)
+}
+
+// clearComposerTextOnly 仅清空当前激活窗格输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
+func (a *view) clearComposerTextOnly(setText func(string)) {
+	a.clearPaneTextOnly(a.composerBinding(a.app.ActivePane()), setText)
+}
+
+func (a *view) clearComposerDraft(setText func(string)) {
+	a.clearPaneDraft(a.composerBinding(a.app.ActivePane()), setText)
 }
 
 // activeFollowupSuggestionFor 提取当前顶层会话末条已完成且非工具调用助手回复的 :followup[…] 幽灵建议。

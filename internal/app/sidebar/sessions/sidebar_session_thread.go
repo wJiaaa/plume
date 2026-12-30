@@ -238,7 +238,7 @@ func (a *view) cleanupDeletedSessions(ids []string, settled map[string]bool) {
 		removed[id] = true
 		a.app.HandleSplitSessionRemovalQuiet(id, false)
 		a.notifySessionArchivedOrDeleted(id, true, false)
-		a.app.SaveSessionDraft(id, state.SessionDraft{})
+		a.app.DiscardSessionDraft(id)
 	}
 	a.removeDeletedSessions(ids, removed)
 	a.app.SyncStageNav()

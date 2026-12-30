@@ -147,12 +147,45 @@ func (a *App) SavedDraftCount() int {
 
 // SavePaneDraft 在窗格重新绑定前保存正在编辑的内容。
 func (a *App) SavePaneDraft(target *pane.ChatPane) {
+	if a == nil || target == nil {
+		return
+	}
 	composer := target.EnsureComposer()
 	a.SaveSessionDraft(target.SessionID, SessionDraft{
 		Text:        composer.Input,
 		Attachments: composer.Attachments,
 		Quotes:      composer.Quotes,
 	})
+}
+
+// SaveChildPaneDraft 在可写子窗格切换会话或卸载前落存当前草稿；只读、禁用或已进入删除态的会话不写回。
+func (a *App) SaveChildPaneDraft(target *pane.ChatPane) {
+	if a == nil || target == nil || target.SessionID == "" || target.Child.ReadOnly || target.Child.ComposerDisabled {
+		return
+	}
+	sid := target.SessionID
+	if a.SessionList.PendingDeletes[sid] {
+		return
+	}
+	if v := a.Views[sid]; v != nil && v.Disposed {
+		return
+	}
+	a.SavePaneDraft(target)
+}
+
+// DiscardSessionDraft 删除指定会话的草稿槽，并清空仍挂载在主窗的活子窗格输入，避免删除收尾卸载时回写孤儿草稿。
+func (a *App) DiscardSessionDraft(sessionID string) {
+	if a == nil || sessionID == "" {
+		return
+	}
+	a.SaveSessionDraft(sessionID, SessionDraft{})
+	for _, p := range a.Composer.VisibleChildPanes {
+		if p != nil && p.SessionID == sessionID {
+			comp := p.EnsureComposer()
+			comp.ClearMedia()
+			comp.ClearText(nil)
+		}
+	}
 }
 
 // RestorePaneDraft 恢复窗格绑定的会话，丢弃上一会话尚未消费的编辑器指令。

@@ -109,8 +109,7 @@ func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 		return
 	}
 	comp := cp.EnsureComposer()
-	comp.NextQuoteID++
-	comp.Quotes = append(comp.Quotes, pane.DraftQuote{Id: fmt.Sprintf("%s-q-%d", cp.ID, comp.NextQuoteID), Text: text, From: from, PendingInsert: true})
+	comp.Quotes = append(comp.Quotes, pane.DraftQuote{Id: comp.NextUniqueQuoteID(cp.ID + "-q"), Text: text, From: from, PendingInsert: true})
 	if comp.InputHandle.Valid() {
 		comp.InputHandle.Focus()
 	}

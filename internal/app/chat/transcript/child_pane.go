@@ -61,6 +61,7 @@ type childPaneEntry struct {
 	pane          *pane.ChatPane
 	composer      *state.ComposerUIState
 	windowForPane func(*pane.ChatPane) *state.WindowScope
+	saveDraft     func(*pane.ChatPane)
 	claimedSID    string
 	claimRelease  func()
 	regGen        uint64
@@ -327,75 +328,6 @@ func (cp *ChildPane) FocusComposer(paneID string) {
 	}
 }
 
-func unregisterVisibleChildPane(comp *state.ComposerUIState, target *pane.ChatPane) {
-	if comp == nil || target == nil {
-		return
-	}
-	comp.VisibleChildPanes = slices.DeleteFunc(comp.VisibleChildPanes, func(existing *pane.ChatPane) bool {
-		return existing == target || (target.ID != "" && existing != nil && existing.ID == target.ID)
-	})
-}
-
-// Release 释放指定 PaneID 的审批认领句柄、注销可见子窗格并移除其缓存的 ChatPane 状态。
-func (cp *ChildPane) Release(paneID string) {
-	if cp == nil {
-		return
-	}
-	id := normalizeChildPaneID(paneID)
-	entry := cp.panes[id]
-	delete(cp.panes, id)
-	if entry == nil {
-		return
-	}
-	release := entry.claimRelease
-	entry.claimRelease = nil
-	entry.claimedSID = ""
-	unregisterVisibleChildPane(entry.composer, entry.pane)
-	if entry.windowForPane != nil {
-		if win := entry.windowForPane(entry.pane); win != nil {
-			win.DisposePane(id)
-		}
-	}
-	if release != nil {
-		release()
-	}
-}
-
-// ReleaseAll 释放全部子会话窗格的审批认领句柄并清空缓存（供面板关闭或宿主停用时调用）。
-func (cp *ChildPane) ReleaseAll() {
-	if cp == nil {
-		return
-	}
-	type paneDisposeTarget struct {
-		win *state.WindowScope
-		id  string
-	}
-	var releases []func()
-	var disposeTargets []paneDisposeTarget
-	for id, entry := range cp.panes {
-		if entry != nil {
-			unregisterVisibleChildPane(entry.composer, entry.pane)
-			if entry.windowForPane != nil {
-				if win := entry.windowForPane(entry.pane); win != nil {
-					disposeTargets = append(disposeTargets, paneDisposeTarget{win: win, id: id})
-				}
-			}
-			if entry.claimRelease != nil {
-				releases = append(releases, entry.claimRelease)
-				entry.claimRelease = nil
-				entry.claimedSID = ""
-			}
-		}
-		delete(cp.panes, id)
-	}
-	for _, tgt := range disposeTargets {
-		tgt.win.DisposePane(tgt.id)
-	}
-	for _, fn := range releases {
-		fn()
-	}
-}
-
 func (cp *ChildPane) syncClaim(a *state.App, entry *childPaneEntry, paneID string, opts ChildPaneOptions) {
 	onClaim := opts.OnClaim
 	if onClaim == nil && a != nil && a.RT != nil && a.RT.Collab != nil && a.RT.Collab.ApprovalClaims != nil {
@@ -443,13 +375,14 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 	entry := cp.ensureEntry(id)
 	entry.composer = &a.Composer
 	entry.windowForPane = a.WindowForPane
+	entry.saveDraft = a.SaveChildPaneDraft
 	chatPane := entry.pane
 	chatPane.Mode = pane.ModeChild
 	prevSID := chatPane.SessionID
 	if prevSID != opts.SessionID {
 		// 切换子会话前先落存旧会话草稿，再为新绑定会话回填已保存的草稿（如划选提问写入的引用草稿）。
 		if prevSID != "" {
-			a.SavePaneDraft(chatPane)
+			a.SaveChildPaneDraft(chatPane)
 		}
 		chatPane.SessionID = opts.SessionID
 		if opts.SessionID != "" {

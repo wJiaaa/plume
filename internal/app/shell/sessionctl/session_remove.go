@@ -6,7 +6,6 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
 	"plume/internal/core/session"
 	"plume/internal/plugin/runtime/capext"
 )
@@ -142,7 +141,7 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 	}
 	sidebarproj.ClearMutationGens(s.SidebarProj, deduped)
 	for id := range removed {
-		app.SaveSessionDraft(id, state.SessionDraft{})
+		app.DiscardSessionDraft(id)
 		if _, hadHint := app.AgentRuntime.MemoryPreview.SessionHint(id); hadHint {
 			app.AgentRuntime.MemoryPreview.DismissSessionHint(id)
 		}

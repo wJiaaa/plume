@@ -251,10 +251,14 @@ func (b *Bridge) initModules() {
 		IsSideVisible: func(_, sideID string) bool {
 			return b.isSideChatChildVisible(sideID)
 		},
-		OnSessionDeleted: func(_ string) {
+		OnSessionDeleted: func(sid string) {
 			app.RT.PostUI(func() {
+				b.discardSideChatChildDrafts(sid)
 				if b.deps.Sessions != nil {
+					b.deps.Sessions.CleanupDeletedSessions([]string{sid}, map[string]bool{sid: true})
 					b.deps.Sessions.ReloadSessions()
+				} else {
+					app.DiscardSessionDraft(sid)
 				}
 			})
 		},

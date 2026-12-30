@@ -388,3 +388,19 @@ func TestPlanCardStateRightPlanDockedSingleSourceReadOnly(t *testing.T) {
 		t.Fatalf("owned writes: %v", ow)
 	}
 }
+
+func TestAllocateQuoteIDSkipsExistingAndDetached(t *testing.T) {
+	var draft ComposerDraftState
+	draft.Quotes = []DraftQuote{{Id: "sq-1", Text: "已恢复引文"}}
+	draft.StashDetachedQuote(DraftQuote{Id: "sq-2", Text: "待撤销引文"})
+
+	if got := draft.NextUniqueQuoteID("sq"); got != "sq-3" {
+		t.Fatalf("NextUniqueQuoteID 应跳过已有与待撤销 ID：want=sq-3 got=%q", got)
+	}
+	if draft.NextQuoteID != 3 {
+		t.Fatalf("NextQuoteID 计数器应同步推进至 3，got=%d", draft.NextQuoteID)
+	}
+	if got := AllocateQuoteID("", []DraftQuote{{Id: "q-1"}}, nil, nil); got != "q-2" {
+		t.Fatalf("空前缀应回落 q 并跳过既有 ID：want=q-2 got=%q", got)
+	}
+}

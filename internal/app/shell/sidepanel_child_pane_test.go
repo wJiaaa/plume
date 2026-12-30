@@ -13,6 +13,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	panelframe "plume/internal/app/panel/frame"
+	panelsidechat "plume/internal/app/panel/sidechat"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
@@ -515,5 +517,169 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	h.settle()
 	if len(h.app.Composer.Attachments) != 0 {
 		t.Fatalf("拖放到只读子智能体面板应拦截，不应误挂到主聊天，mainAtts=%d", len(h.app.Composer.Attachments))
+	}
+}
+
+func TestSideChatDraftSendClearManualRemoveAndTabSwitch(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	h := newSplitE2EHarness(t)
+	_ = attachContractPluginsForCollabE2E(t, h)
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+
+	now := time.Now().UnixMilli()
+	mainSess := seedTestSession(t, h, "主会话侧聊草稿", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "主会话上下文"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "下一步最有价值的是补齐状态与事件的一致性。"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+	h.app.sessions.OpenSession(mainSess.ID)
+	waitSessionLoaded(t, h, mainSess.ID)
+	h.settle()
+
+	waitSidePane := func() *pane.ChatPane {
+		t.Helper()
+		h.applyUntil("侧边聊天可写子窗格挂载就绪", func() bool {
+			h.tester.Advance(16 * time.Millisecond)
+			h.tester.Frame()
+			tab, ok := h.activePanelTab()
+			return h.app.panelCtrl.IsPanelOpen() && ok &&
+				tab.Kind == string(statewf.PanelSideChat) &&
+				len(h.app.Composer.VisibleChildPanes) == 1 &&
+				h.app.Composer.VisibleChildPanes[0].SessionID != ""
+		})
+		return h.app.Composer.VisibleChildPanes[0]
+	}
+
+	// 1. 主对话划选提问创建侧聊并注入引文，确认引文落入侧聊输入框。
+	const quote1 = "下一步最有价值的是补齐状态与事件的一致性。"
+	h.app.nativeCollab.AskInSideChatFromSelection(mainSess.ID, quote1, "assistant")
+	sidePane := waitSidePane()
+	sideSID := sidePane.SessionID
+	sideTab, ok := h.activePanelTab()
+	if !ok || sideTab.Kind != string(statewf.PanelSideChat) {
+		t.Fatalf("应激活侧边聊天标签页，got=%+v ok=%v", sideTab, ok)
+	}
+	h.applyUntil("侧聊引文芯片完成物化", func() bool {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+		return len(sidePane.Composer.Quotes) == 1 && sidePane.Composer.Input != ""
+	})
+	if sv, _ := h.app.EnsureSessionView(sideSID); sv != nil {
+		sv.Loading = false
+	}
+
+	// 2. 在侧聊输入框发送引文：发送成功后内存与 app.drafts 均应立即清零。
+	var sentViewID string
+	var sentQuoteCount int
+	h.app.chat.composer.SendMessageToViewWithDelivery = func(v *state.SessionView, _ bool, _ string, _ []pane.PendingAttachment, qs []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
+		if v != nil {
+			sentViewID = v.Id
+		}
+		sentQuoteCount = len(qs)
+		return true
+	}
+	sidePane.Composer.InputHandle.Focus()
+	h.tester.Frame()
+	h.tester.Key(0, ui.KeyEnter)
+	h.settle()
+	if sentViewID != sideSID || sentQuoteCount != 1 {
+		t.Fatalf("侧聊发送应携带 1 条引文进入 %q，实际 view=%q quotes=%d", sideSID, sentViewID, sentQuoteCount)
+	}
+	if sidePane.Composer.Input != "" || len(sidePane.Composer.Quotes) != 0 {
+		t.Fatalf("发送后侧聊窗格应清空：input=%q quotes=%+v", sidePane.Composer.Input, sidePane.Composer.Quotes)
+	}
+	if h.app.HasSessionDraft(sideSID) {
+		t.Fatalf("发送后会话草稿池必须同步清零，实际残留=%+v", h.app.SavedSessionDraft(sideSID))
+	}
+
+	// 3. 切到其他面板 Tab 再切回侧边聊天：已发送的引文与内容绝不能复活。
+	otherTab, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
+	if !ok || otherTab.ID <= 0 {
+		t.Fatalf("打开文件面板标签失败：%v", otherTab)
+	}
+	h.settle()
+	h.app.panelCtrl.Select(sideTab.ID)
+	sidePane = waitSidePane()
+	h.settle()
+	if sidePane.Composer.Input != "" || len(sidePane.Composer.Quotes) != 0 || len(sidePane.Composer.Attachments) != 0 {
+		t.Fatalf("切 Tab 切回侧边聊天后已发送内容不得复活：input=%q quotes=%+v atts=%+v",
+			sidePane.Composer.Input, sidePane.Composer.Quotes, sidePane.Composer.Attachments)
+	}
+
+	// 4. 再次划选注入引文后不发送，手动删掉引文并切 Tab 再切回：被删引文不得复活。
+	const quote2 = "手动删除后切签不得复活的引文"
+	h.app.nativeCollab.AskInSideChatFromSelection(mainSess.ID, quote2, "assistant")
+	h.applyUntil("二次划选引文落入侧聊输入框", func() bool {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+		return len(sidePane.Composer.Quotes) == 1 && !sidePane.Composer.Quotes[0].PendingInsert
+	})
+	sidePane.Composer.InputHandle.Focus()
+	h.tester.Frame()
+	h.tester.Key(0, ui.KeyBackspace)
+	h.settle()
+	if len(sidePane.Composer.Quotes) != 0 || strings.TrimSpace(sidePane.Composer.Input) != "" {
+		t.Fatalf("退格应删除当前引文芯片：input=%q quotes=%+v", sidePane.Composer.Input, sidePane.Composer.Quotes)
+	}
+	h.app.panelCtrl.Select(otherTab.ID)
+	h.settle()
+	h.app.panelCtrl.Select(sideTab.ID)
+	sidePane = waitSidePane()
+	h.settle()
+	if len(sidePane.Composer.Quotes) != 0 || strings.TrimSpace(sidePane.Composer.Input) != "" {
+		t.Fatalf("手动删除引文并切 Tab 切回后不得复活：input=%q quotes=%+v", sidePane.Composer.Input, sidePane.Composer.Quotes)
+	}
+
+	// 5. 未发送引文+文本切 Tab 再切回：草稿应完整保留，且再次划选引用时 ID 不冲突、两条并存。
+	const quote3 = "保留中的第一条未发引文"
+	h.app.nativeCollab.AskInSideChatFromSelection(mainSess.ID, quote3, "assistant")
+	h.applyUntil("未发引文落入侧聊输入框", func() bool {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+		return len(sidePane.Composer.Quotes) == 1 && !sidePane.Composer.Quotes[0].PendingInsert
+	})
+	sidePane.Composer.InputHandle.Focus()
+	h.tester.Frame()
+	h.tester.Type(" 补充追问")
+	h.settle()
+	h.app.panelCtrl.Select(otherTab.ID)
+	h.settle()
+	h.app.panelCtrl.Select(sideTab.ID)
+	sidePane = waitSidePane()
+	h.settle()
+	if len(sidePane.Composer.Quotes) != 1 || !strings.Contains(sidePane.Composer.Input, "补充追问") {
+		t.Fatalf("切 Tab 切回后未发送草稿应完整保留：input=%q quotes=%+v", sidePane.Composer.Input, sidePane.Composer.Quotes)
+	}
+	const quote4 = "恢复后追加的第二条引文"
+	h.app.nativeCollab.AskInSideChatFromSelection(mainSess.ID, quote4, "assistant")
+	h.applyUntil("恢复后追加的第二条引文应独立物化不撞 ID", func() bool {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+		return len(sidePane.Composer.Quotes) == 2 && !sidePane.Composer.Quotes[1].PendingInsert
+	})
+	if sidePane.Composer.Quotes[0].Id == sidePane.Composer.Quotes[1].Id {
+		t.Fatalf("切 Tab 恢复后再划选引用不得产生重复 ID：quotes=%+v", sidePane.Composer.Quotes)
+	}
+
+	// 6. 删除带未发草稿的侧聊标签：关闭卸载后草稿池不得残留已删会话的孤儿草稿。
+	panelsidechat.ConfirmCloseTab(&h.app.panels.sidechat, sideTab.ID, false)
+	h.applyUntil("侧聊删除并关闭标签完成", func() bool {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+		_, exists := h.app.panelCtrl.TabByID(sideTab.ID)
+		return !exists && len(h.app.Composer.VisibleChildPanes) == 0
+	})
+	h.settle()
+	if h.app.HasSessionDraft(sideSID) {
+		t.Fatalf("删除侧聊标签后不得残留已删会话的草稿：%#v", h.app.SavedSessionDraft(sideSID))
+	}
+	if h.app.Views[sideSID] != nil {
+		t.Fatalf("删除侧聊标签后应同步清理会话视图缓存：view=%+v", h.app.Views[sideSID])
+	}
+	if got := h.tester.Untracked(); len(got) > 0 {
+		t.Fatalf("存在未追踪信号读取：%v", got)
+	}
+	if got := h.tester.StaticEffects(); len(got) > 0 {
+		t.Fatalf("存在静态 Effect 告警：%v", got)
 	}
 }

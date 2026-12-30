@@ -189,11 +189,7 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		return
 	}
 	clearDraft := func() {
-		pc.draft.ClearMedia()
-		pc.cp.EnsureComposer().ClearText(func(s string) { pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input) })
-		if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
-			ps.SyncTransientComposerPopovers()
-		}
+		a.clearPaneDraft(pc, func(s string) { pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input) })
 	}
 	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok {
 		if inv.Trigger == '/' && a.host.ExecuteSlashCommand != nil {

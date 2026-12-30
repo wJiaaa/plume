@@ -2,10 +2,54 @@
 package pane
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/engines/richinput"
 )
+
+// AllocateQuoteID 生成不与已有引文清单及撤销暂存池冲突的唯一引文 ID，并同步推进可选计数器。
+func AllocateQuoteID(prefix string, existing []DraftQuote, detached map[string]DraftQuote, counter *int) string {
+	p := strings.TrimSpace(prefix)
+	if p == "" {
+		p = "q"
+	}
+	used := make(map[string]struct{}, len(existing)+len(detached))
+	for _, q := range existing {
+		if q.Id != "" {
+			used[q.Id] = struct{}{}
+		}
+	}
+	for id := range detached {
+		if id != "" {
+			used[id] = struct{}{}
+		}
+	}
+	n := 0
+	if counter != nil && *counter > 0 {
+		n = *counter
+	}
+	for {
+		n++
+		cand := fmt.Sprintf("%s-%d", p, n)
+		if _, exists := used[cand]; !exists {
+			if counter != nil {
+				*counter = n
+			}
+			return cand
+		}
+	}
+}
+
+// NextUniqueQuoteID 为当前草稿分配不与活跃引文或撤销暂存池冲突的新引文 ID。
+func (d *ComposerDraftState) NextUniqueQuoteID(prefix string) string {
+	if d == nil {
+		return AllocateQuoteID(prefix, nil, nil, nil)
+	}
+	return AllocateQuoteID(prefix, d.Quotes, d.QuoteChips.Detached, &d.NextQuoteID)
+}
 
 // FindQuoteByID 按引文 ID 查找当前草稿中的待发引文。
 func (d *ComposerDraftState) FindQuoteByID(id string) (DraftQuote, bool) {

@@ -2,7 +2,6 @@
 package sessionctl
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -176,12 +175,11 @@ func (s *Controller) AddFileQuote(q pane.DraftQuote, sessionID string, fromPopou
 		return
 	}
 	comp := target.EnsureComposer()
-	comp.NextQuoteID++
-	quoteID := fmt.Sprintf("q-%d", comp.NextQuoteID)
+	prefix := "q"
 	if !target.IsPrimary() && target.ID != "" {
-		quoteID = fmt.Sprintf("%s-q-%d", target.ID, comp.NextQuoteID)
+		prefix = target.ID + "-q"
 	}
-	q.Id = quoteID
+	q.Id = comp.NextUniqueQuoteID(prefix)
 	q.Text = text
 	q.From = "file"
 	q.Handle = ui.Element{}
@@ -234,9 +232,8 @@ func (s *Controller) AddQuote(rawText, from string) {
 	if from != "user" {
 		from = "assistant"
 	}
-	a.Composer.NextQuoteID++
 	a.Composer.Quotes = append(a.Composer.Quotes, pane.DraftQuote{
-		Id:            fmt.Sprintf("q-%d", a.Composer.NextQuoteID),
+		Id:            a.Composer.NextUniqueQuoteID("q"),
 		Text:          text,
 		From:          from,
 		PendingInsert: true,

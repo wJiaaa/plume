@@ -907,3 +907,69 @@ func TestChildPaneVisibilityTogglesClaimAndVisibleRegistration(t *testing.T) {
 	cp.ReleaseAll()
 	assertCleanReactive(t, tester)
 }
+
+func TestChildPaneReleasePersistsDraftAndDiscardPreventsOrphan(t *testing.T) {
+	a := newWiringTestApp()
+	a.Views["s-write"] = &state.SessionView{Id: "s-write"}
+	a.Views["s-ro"] = &state.SessionView{Id: "s-ro"}
+	a.Views["s-del"] = &state.SessionView{Id: "s-del"}
+	a.SaveSessionDraft("s-ro", state.SessionDraft{Text: "保留原草稿"})
+
+	cp := NewChildPane(&Host{})
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
+	mountSig := ui.NewSignal(true)
+	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Show(mountSig.Get, func() {
+			cp.Build(a, ChildPaneOptions{PaneID: "p-write", SessionID: "s-write", Width: 320, Height: 400})
+			cp.Build(a, ChildPaneOptions{PaneID: "p-ro", SessionID: "s-ro", Width: 320, Height: 400, ReadOnly: true})
+			cp.Build(a, ChildPaneOptions{PaneID: "p-del", SessionID: "s-del", Width: 320, Height: 400})
+		})
+	}, 960, 420)
+	defer tester.Close()
+	tester.Frame()
+
+	wPane := cp.Lookup("p-write")
+	wPane.EnsureComposer().Input = "切走前的未发输入"
+	wPane.EnsureComposer().Quotes = []pane.DraftQuote{{Id: "sq-1", Text: "引文一", From: "assistant"}}
+
+	dPane := cp.Lookup("p-del")
+	dPane.EnsureComposer().Input = "即将删除的草稿"
+
+	// 1. 可写窗格 Release 必须把最新草稿同步落盘；只读窗格不得覆盖原有草稿。
+	cp.Release("p-write")
+	cp.Release("p-ro")
+	gotWrite := a.SavedSessionDraft("s-write")
+	if gotWrite.Text != "切走前的未发输入" || len(gotWrite.Quotes) != 1 || gotWrite.Quotes[0].Id != "sq-1" {
+		t.Fatalf("可写子窗格 Release 应落存当前草稿，got=%+v", gotWrite)
+	}
+	if gotRO := a.SavedSessionDraft("s-ro"); gotRO.Text != "保留原草稿" {
+		t.Fatalf("只读子窗格 Release 不得覆盖既有草稿，got=%+v", gotRO)
+	}
+
+	// 2. 删除会话先调用 DiscardSessionDraft 再 Release：绝不回写孤儿草稿。
+	cp.DiscardSessionDraft("s-del")
+	cp.Release("p-del")
+	if !cp.Empty() {
+		t.Fatal("全部释放后 ChildPane.Empty() 应返回 true")
+	}
+	if a.HasSessionDraft("s-del") {
+		t.Fatalf("已丢弃会话在 Release 后不得残留草稿，got=%+v", a.SavedSessionDraft("s-del"))
+	}
+
+	// 3. 重新挂载后恢复草稿，且再次分配引文 ID 不与已恢复引文或撤销池冲突。
+	mountSig.Set(false)
+	tester.Frame()
+	mountSig.Set(true)
+	tester.Frame()
+	rebuilt := cp.Lookup("p-write")
+	if rebuilt == nil || rebuilt.Composer.Input != "切走前的未发输入" || len(rebuilt.Composer.Quotes) != 1 {
+		t.Fatalf("重建子窗格后应完整恢复草稿：pane=%+v", rebuilt)
+	}
+	nextID := rebuilt.Composer.NextUniqueQuoteID("sq")
+	if nextID == "sq-1" {
+		t.Fatalf("恢复草稿后新分配引文 ID 不得与既有 sq-1 冲突，got=%q", nextID)
+	}
+	cp.ReleaseAll()
+	assertCleanReactive(t, tester)
+}
