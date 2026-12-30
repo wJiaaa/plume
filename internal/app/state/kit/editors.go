@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -156,6 +157,9 @@ var (
 
 	browserCacheMu   sync.RWMutex
 	browserCacheName string
+
+	// prewarmInFlight 确保全进程同一时刻最多 1 条桌面应用探测协程运行，避免重复扫盘并防止并发触发 mygo.Shell.DefaultApp 竞态。
+	prewarmInFlight atomic.Bool
 )
 
 // SetEditorsCacheForTest 允许测试注入确定性的本机编辑器缓存并返回还原闭包。
@@ -206,7 +210,11 @@ func installedEditors(allowScan bool) ([]DetectedEditor, bool) {
 
 // PrewarmDesktopAppProbes 在宿主就绪后后台扫描已装编辑器、解码图标与默认浏览器名。
 func PrewarmDesktopAppProbes(onUpdated func()) {
+	if !prewarmInFlight.CompareAndSwap(false, true) {
+		return
+	}
 	go func() {
+		defer prewarmInFlight.Store(false)
 		installedPaths := map[string]string{}
 		if apps, err := mygo.Shell.InstalledApps(); err == nil {
 			for _, app := range apps {

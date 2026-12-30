@@ -154,7 +154,9 @@ func (b *Bridge) OpenLink(rawURL, sessionID string, forceExternal bool) (bool, e
 	if !isLocal && !webpage.ShouldRouteExternalLinkInApp(rawURL, svc.BrowserSettings().Get(), forceExternal) {
 		return false, nil
 	}
-	sid := cmp.Or(strings.TrimSpace(sessionID), b.deps.App.ActiveSessionID())
+	// 因为 OpenLink 可由 pluginops/actions.Host.spawnOpenURL 在后台协程调用，所以必须经无锁 activeSessionID 读取当前会话，
+	// 严禁调用会写入主线程 Composer.Panes 的 App.ActiveSessionID()。
+	sid := cmp.Or(strings.TrimSpace(sessionID), b.activeSessionID())
 	_, err = b.panelCtrl.OpenURL(b.lifeCtx(), sid, "", rawURL, b.resolveSessionCWDSafe(b.lifeCtx(), sid), true)
 	if err == nil && b.deps.App.RT != nil {
 		b.deps.App.RT.PostUI(func() { b.panelCtrl.OpenBrowserPanel(sid) })
