@@ -5,7 +5,7 @@ import (
 	"plume/internal/app/settings/dialog/defaultmodels"
 	memset "plume/internal/app/settings/dialog/memory"
 	persview "plume/internal/app/settings/dialog/personalization"
-	searchset "plume/internal/app/settings/dialog/searchindex"
+	searchset "plume/internal/app/settings/dialog/websearch"
 )
 
 // DefaultModelsStateForTest 返回绑定在 h 上的默认模型页强类型状态，仅供同域测试使用。

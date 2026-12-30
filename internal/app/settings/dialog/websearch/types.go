@@ -1,5 +1,5 @@
 // types.go 定义网页搜索设置页的数据模型、可注入图标槽位与宿主契约。
-package searchindex
+package websearch
 
 import (
 	"github.com/egoist/mygo/ui"

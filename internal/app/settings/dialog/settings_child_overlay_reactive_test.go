@@ -163,7 +163,7 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 		)
 	})
 
-	t.Run("searchindex-confirm-clear", func(t *testing.T) {
+	t.Run("websearch-confirm-clear", func(t *testing.T) {
 		runOverlayCase(t, statenav.SecWebSearch, nil,
 			func(_ *state.App, host *Host, _ *ui.Tester) {
 				st := host.webSearchState()

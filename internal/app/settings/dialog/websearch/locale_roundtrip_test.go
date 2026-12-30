@@ -1,5 +1,5 @@
 // locale_roundtrip_test.go 验证网页搜索设置页在中文→英文→中文热切换时零重建原位更新。
-package searchindex
+package websearch
 
 import (
 	"testing"
@@ -10,8 +10,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// TestSearchIndexLocaleRoundTrip 验证 WebSearch 设置页中英双语热切时零根重建且无残留旧语种。
-func TestSearchIndexLocaleRoundTrip(t *testing.T) {
+// TestWebSearchLocaleRoundTrip 验证 WebSearch 设置页中英双语热切时零根重建且无残留旧语种。
+func TestWebSearchLocaleRoundTrip(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	zh := locales.In("zh-Hans")

@@ -1,6 +1,6 @@
 // websearch_page.go 渲染「设置 › 网页搜索」页面壳层：
 // 简洁页头、错误提示与两段式搜索源单选区块。
-package searchindex
+package websearch
 
 import (
 	"strings"

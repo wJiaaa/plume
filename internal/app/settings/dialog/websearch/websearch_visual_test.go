@@ -1,6 +1,6 @@
 // websearch_visual_test.go 验证网页搜索设置页在浅色/深色、中英文与窄窗下的真渲染几何边界，
 // 并在设置 PLUME_WEBSEARCH_SNAPSHOT_DIR 时输出视觉核对 PNG（常规 go test 不落盘）。
-package searchindex
+package websearch
 
 import (
 	"image"

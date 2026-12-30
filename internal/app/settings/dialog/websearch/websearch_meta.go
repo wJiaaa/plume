@@ -1,5 +1,5 @@
 // websearch_meta.go 定义 7 大搜索源展示元数据与基于 internal/infra/locales 的双语解析辅助。
-package searchindex
+package websearch
 
 import (
 	"plume/internal/core/agent/runtime/websearch"

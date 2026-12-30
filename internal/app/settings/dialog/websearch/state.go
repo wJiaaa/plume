@@ -1,5 +1,5 @@
 // state.go 定义「设置 › 网页搜索」页面的状态树、强类型构造、信号桥接与焦点管理。
-package searchindex
+package websearch
 
 import (
 	"time"

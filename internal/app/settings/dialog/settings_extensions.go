@@ -11,7 +11,7 @@ import (
 
 	memset "plume/internal/app/settings/dialog/memory"
 	pluginsview "plume/internal/app/settings/dialog/plugins"
-	searchset "plume/internal/app/settings/dialog/searchindex"
+	searchset "plume/internal/app/settings/dialog/websearch"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/prefs"

@@ -1,5 +1,5 @@
 // websearch_rows.go 渲染网页搜索源单选行与内联渐进展开的 Vault 密钥编辑抽屉。
-package searchindex
+package websearch
 
 import (
 	"strings"

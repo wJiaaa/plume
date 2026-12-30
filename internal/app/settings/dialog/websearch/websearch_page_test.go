@@ -1,6 +1,6 @@
-// searchindex_page_test.go 无头测试网页搜索页：
+// websearch_page_test.go 无头测试网页搜索页：
 // 7 大搜索源单选、点未配 Key 源只展开抽屉不破坏生效源、Vault 加密保存自动切换、清除当前源 Key 自动回落内置浏览器与 FocusBind 真失焦。
-package searchindex
+package websearch
 
 import (
 	"os"

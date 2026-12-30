@@ -1,5 +1,5 @@
 // websearch_ops.go 实现网页搜索源单选切换、Vault 加密密钥保存/清除与清除确认弹窗。
-package searchindex
+package websearch
 
 import (
 	"errors"
