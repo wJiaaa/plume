@@ -44,10 +44,11 @@ func TestSamePaneMultiMessageOptionsAndTableScrollIsolated(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-iso", CWD: "/tmp/proj"}},
 		Views:     map[string]*state.SessionView{"sess-iso": sv},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		OpenMarkdownImageLightbox: func(_, _, _ string, msgID int, _, _ string) {
 			gotMsgIDs = append(gotMsgIDs, msgID)
 		},
+	},
 	}
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "sess-iso"
@@ -159,8 +160,8 @@ func TestMarkdownLinkIconVerticalAlignment2x(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	releaseScanSlots()
-	waitIndexed(t, app, dir, "sess-link-align", "README.md#L20")
-	waitIndexed(t, app, dir, "sess-link-align", filelink.EncodeFileLinkDest(readmePath, 20))
+	waitIndexed(t, app, nil, dir, "sess-link-align", "README.md#L20")
+	waitIndexed(t, app, nil, dir, "sess-link-align", filelink.EncodeFileLinkDest(readmePath, 20))
 	tt.Frame()
 	tt.Frame()
 
@@ -303,7 +304,7 @@ func TestMarkdownLinkIconUsesFileLookDistinctVisuals(t *testing.T) {
 		defer tt.Close()
 		tt.SetScale(2)
 		tt.Frame()
-		waitIndexed(t, app, dir, "sess-link-icons", dest)
+		waitIndexed(t, app, nil, dir, "sess-link-icons", dest)
 		box.Repaint()
 		tt.Frame()
 		assertCleanReactive(t, tt)
@@ -368,7 +369,7 @@ func TestMarkdownLinkIconUsesFileLookDistinctVisuals(t *testing.T) {
 	}, 200, 80)
 	defer ttDup.Close()
 	ttDup.Frame()
-	waitIndexed(t, app, dir, "sess-link-icons", "dup.tsx")
+	waitIndexed(t, app, nil, dir, "sess-link-icons", "dup.tsx")
 	fl, ok := dupOpts.FileLink("dup.tsx", "dup.tsx")
 	if !ok || len(fl.Choices) != 2 {
 		t.Fatalf("同名文件 dup.tsx 应返回 2 个候选，ok=%v choices=%+v", ok, fl.Choices)
@@ -439,7 +440,7 @@ func TestMarkdownFileLinkAndInlineCodeTransitionNoWhiteBlackFlash(t *testing.T) 
 	defer tt.Close()
 
 	tt.Frame()
-	waitIndexed(t, app, dir, "sess-theme-flash", "arc_chat_experience_test.go")
+	waitIndexed(t, app, nil, dir, "sess-theme-flash", "arc_chat_experience_test.go")
 	tt.Frame()
 	tt.Frame()
 

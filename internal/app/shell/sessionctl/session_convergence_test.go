@@ -89,9 +89,9 @@ func TestSessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 		if !view1.Loading {
 			t.Fatal("指针失配的旧回包不得在校验前改写旧视图 Loading 标记")
 		}
-		if a.Views[sum.ID] != view2 || view2.Disposed || a.ErrorText != "" {
+		if a.Views[sum.ID] != view2 || view2.Disposed || a.ErrorText() != "" {
 			t.Fatalf("旧成功或旧失败回包不得破坏新视图或污染 ErrorText: same=%v disposed=%v err=%q",
-				a.Views[sum.ID] == view2, view2.Disposed, a.ErrorText)
+				a.Views[sum.ID] == view2, view2.Disposed, a.ErrorText())
 		}
 		if len(view2.Messages) != 1 || len(view2.Queue) != 1 || view2.Queue[0].ID != "q-new-view" {
 			t.Fatalf("旧回包不得污染新视图消息与队列: msgs=%d queue=%+v", len(view2.Messages), view2.Queue)
@@ -118,9 +118,9 @@ func TestSessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 		}
 		vErr.Loading = true
 		ctrl.applyLoadedSession("s-err", vErr, 0, 0, nil, nil, session.ContextRecord{}, errors.New("read failed"))
-		if vErr.Loading || !vErr.Disposed || a.Views["s-err"] != nil || a.ErrorText != "read failed" {
+		if vErr.Loading || !vErr.Disposed || a.Views["s-err"] != nil || a.ErrorText() != "read failed" {
 			t.Fatalf("加载失败应清除 Loading、标记 Disposed、摘除视图并报错: loading=%v disposed=%v inMap=%v err=%q",
-				vErr.Loading, vErr.Disposed, a.Views["s-err"] != nil, a.ErrorText)
+				vErr.Loading, vErr.Disposed, a.Views["s-err"] != nil, a.ErrorText())
 		}
 
 		// 已释放实例残留时 ShowSession 拒绝复用且不发起读取。
@@ -185,8 +185,10 @@ func TestSessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 		// 3. 无头正式删除去重 + 重复回调幂等。
 		deletedCalls := 0
 		ctrl.SidebarSess = &sidebarsess.Host{
-			OnSessionArchivedOrDeleted: func(string, bool, bool) {
-				t.Fatal("CleanupDeletedSessions 不应经 SidebarSess.OnSessionArchivedOrDeleted 回调绕回")
+			Deps: sidebarsess.Deps{
+				OnSessionArchivedOrDeleted: func(string, bool, bool) {
+					t.Fatal("CleanupDeletedSessions 不应经 SidebarSess.OnSessionArchivedOrDeleted 回调绕回")
+				},
 			},
 		}
 		ctrl.PublishSessionDeletedHook = func(string, string, string) {
@@ -231,17 +233,17 @@ func TestWorktreeArchiveLateRestoreGuardsProjectSwitchAndFields(t *testing.T) {
 	}
 	otherDir := t.TempDir()
 	app := &state.App{
-		RT:      rt,
-		DataDir: dataDir,
-		Projects: []project.Project{
-			{ID: "proj-a", Name: "ProjA", Path: repo},
-			{ID: "proj-b", Name: "ProjB", Path: otherDir},
-		},
+		RT:             rt,
+		DataDir:        dataDir,
 		Sessions:       []session.Summary{sum},
 		Views:          map[string]*state.SessionView{},
 		SessionWindows: map[string]*state.SessionPopoutWindow{},
 		SessionList:    sidebarsess.NewSessionListState(),
 	}
+	app.ReplaceProjects([]project.Project{
+		{ID: "proj-a", Name: "ProjA", Path: repo},
+		{ID: "proj-b", Name: "ProjB", Path: otherDir},
+	})
 	app.Composer.InitDefaults()
 	app.AgentRuntime.Workflow.EnsureInit()
 
@@ -282,7 +284,7 @@ func TestWorktreeArchiveLateRestoreGuardsProjectSwitchAndFields(t *testing.T) {
 		}
 
 		ctrl.SidebarProj = &sidebarproj.Host{}
-		ctrl.SidebarSess = &sidebarsess.Host{CleanupDeletedSessions: ctrl.CleanupDeletedSessions, OnSessionArchivedOrDeleted: ctrl.OnSessionArchivedOrDeleted, ReloadSessions: ctrl.ReloadSessions}
+		ctrl.SidebarSess = &sidebarsess.Host{Deps: sidebarsess.Deps{CleanupDeletedSessions: ctrl.CleanupDeletedSessions, OnSessionArchivedOrDeleted: ctrl.OnSessionArchivedOrDeleted, ReloadSessions: ctrl.ReloadSessions}}
 		notices := 0
 		ctrl.OnSessionDeletedNotify = func(string) { notices++ }
 		app.PushHistory("")
@@ -294,7 +296,7 @@ func TestWorktreeArchiveLateRestoreGuardsProjectSwitchAndFields(t *testing.T) {
 			t.Fatal("删除在途的会话不应再次打开")
 		}
 		rt.FlushDB()
-		drainDispatchUntil(t, dispatchCh, func() bool { return app.ErrorText != "" && !app.SessionList.PendingDeletes[sum.ID] }, "等待删除失败回流")
+		drainDispatchUntil(t, dispatchCh, func() bool { return app.ErrorText() != "" && !app.SessionList.PendingDeletes[sum.ID] }, "等待删除失败回流")
 		rt.FlushDB()
 		drainPendingDispatches(dispatchCh)
 		if _, err := store.Get(ctx, sum.ID); err != nil {

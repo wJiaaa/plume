@@ -12,13 +12,13 @@ import (
 	"plume/internal/core/workspace/project"
 )
 
-func waitResolveFileRefFor(t *testing.T, a *state.App, cwd, sessionID, raw string) pane.WorkspaceFileRef {
+func waitResolveFileRefFor(t *testing.T, a *state.App, h *Host, cwd, sessionID, raw string) pane.WorkspaceFileRef {
 	t.Helper()
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	deadline := time.After(3 * time.Second)
 	for {
-		ref := ResolveWorkspaceFileRefFor(a, cwd, sessionID, raw, nil)
+		ref := ResolveWorkspaceFileRefFor(a, h, cwd, sessionID, raw, nil)
 		if ref.Ok {
 			return ref
 		}
@@ -50,10 +50,6 @@ func TestMultiSessionFileRefResolutionZeroCacheEviction(t *testing.T) {
 
 	app := &state.App{
 		CurrentID: "sess-A",
-		Projects: []project.Project{
-			{ID: "proj-A", Name: "A", Path: dirA},
-			{ID: "proj-B", Name: "B", Path: dirB, Folders: []string{dirB, extraB}},
-		},
 		Sessions: []session.Summary{
 			{ID: "sess-A", ProjectID: "proj-A", CWD: dirA},
 			{ID: "sess-B", ProjectID: "proj-B", CWD: dirB},
@@ -69,9 +65,14 @@ func TestMultiSessionFileRefResolutionZeroCacheEviction(t *testing.T) {
 			},
 		},
 	}
+	app.ReplaceProjects([]project.Project{
+		{ID: "proj-A", Name: "A", Path: dirA},
+		{ID: "proj-B", Name: "B", Path: dirB, Folders: []string{dirB, extraB}},
+	})
 
-	refA := waitResolveFileRefFor(t, app, dirA, "sess-A", "shared.go:10")
-	refB := waitResolveFileRefFor(t, app, dirB, "sess-B", "shared.go:20")
+	host := &Host{}
+	refA := waitResolveFileRefFor(t, app, host, dirA, "sess-A", "shared.go:10")
+	refB := waitResolveFileRefFor(t, app, host, dirB, "sess-B", "shared.go:20")
 	if refA.AbsPath != fileA || refA.Line != 10 {
 		t.Fatalf("sess-A 解析结果异常：%+v", refA)
 	}
@@ -81,8 +82,8 @@ func TestMultiSessionFileRefResolutionZeroCacheEviction(t *testing.T) {
 
 	// 同帧交替查询两会话 50 轮，缓存槽位必须稳定为 2 且零驱逐。
 	for i := 0; i < 50; i++ {
-		aHit := ResolveWorkspaceFileRefFor(app, dirA, "sess-A", "shared.go:10", nil)
-		bHit := ResolveWorkspaceFileRefFor(app, dirB, "sess-B", "shared.go:20", nil)
+		aHit := ResolveWorkspaceFileRefFor(app, host, dirA, "sess-A", "shared.go:10", nil)
+		bHit := ResolveWorkspaceFileRefFor(app, host, dirB, "sess-B", "shared.go:20", nil)
 		if !aHit.Ok || aHit.AbsPath != fileA || aHit.Line != 10 {
 			t.Fatalf("第 %d 轮 sess-A 命中串位：%+v", i, aHit)
 		}
@@ -90,11 +91,10 @@ func TestMultiSessionFileRefResolutionZeroCacheEviction(t *testing.T) {
 			t.Fatalf("第 %d 轮 sess-B 命中串位：%+v", i, bHit)
 		}
 	}
-	if app.Composer.FileRefCache.SlotCount() != 2 {
-		t.Fatalf("双会话应各自保有独立槽位，got=%d", app.Composer.FileRefCache.SlotCount())
-	}
-	if app.Composer.FileRefCache.SlotEvictions() != 0 {
-		t.Fatalf("双会话交替解析不应产生缓存驱逐，evictions=%d", app.Composer.FileRefCache.SlotEvictions())
+	if slots, evictions := FileRefCacheStats(host); slots != 2 {
+		t.Fatalf("双会话应各自保有独立槽位，got=%d", slots)
+	} else if evictions != 0 {
+		t.Fatalf("双会话交替解析不应产生缓存驱逐，evictions=%d", evictions)
 	}
 
 	// 两会话 TouchedFiles 数量不同时，修订号必须区分。
@@ -105,21 +105,21 @@ func TestMultiSessionFileRefResolutionZeroCacheEviction(t *testing.T) {
 	}
 
 	// ParseWorkspaceFileRefForSession 应按目标会话所属项目识别额外源目录（即便 CurrentID 停在 sess-A）。
-	parsedB := ParseWorkspaceFileRefForSession(app, nil, dirB, "sess-B", "file://"+EscapeFileURLPath(extraFileB), false)
+	parsedB := ParseWorkspaceFileRefForSession(app, host, dirB, "sess-B", "file://"+EscapeFileURLPath(extraFileB), false)
 	if !parsedB.Ok || parsedB.External || parsedB.AbsPath != extraFileB {
 		t.Fatalf("sess-B 应识别项目 B 额外源目录内的 file:// 链接：%+v", parsedB)
 	}
-	parsedA := ParseWorkspaceFileRefForSession(app, nil, dirA, "sess-A", "file://"+EscapeFileURLPath(extraFileB), false)
+	parsedA := ParseWorkspaceFileRefForSession(app, host, dirA, "sess-A", "file://"+EscapeFileURLPath(extraFileB), false)
 	if parsedA.Ok {
 		t.Fatalf("sess-A 不应越界访问项目 B 额外源目录内的 file:// 链接：%+v", parsedA)
 	}
 
 	// 仅失效 dirA 槽位不应驱逐 dirB 槽位。
-	InvalidateFileExistCacheForCWD(app, nil, dirA)
-	if got := app.Composer.FileRefCache.SlotEntries(dirA, "sess-A"); got != 0 {
+	InvalidateFileExistCacheForCWD(app, host, dirA)
+	if got := host.fileRefCache.SlotEntries(dirA, "sess-A"); got != 0 {
 		t.Fatalf("dirA 槽位应被清空，got=%d", got)
 	}
-	if got := app.Composer.FileRefCache.SlotEntries(dirB, "sess-B"); got == 0 {
+	if got := host.fileRefCache.SlotEntries(dirB, "sess-B"); got == 0 {
 		t.Fatal("失效 dirA 不应清空 dirB 槽位")
 	}
 }

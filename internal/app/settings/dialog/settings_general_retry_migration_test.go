@@ -35,7 +35,7 @@ func TestBatch2RetryAndGeneralSettingsRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Projects = []project.Project{proj}
+	h.app.ReplaceProjects([]project.Project{proj})
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 	h.app.dialogHost.UIState().ProjectLayers.Loaded = false
 

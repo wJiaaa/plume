@@ -69,7 +69,8 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 	}
 
 	// 2. 进入 ask_user 等待人工回答态，推进虚拟时钟 5 分钟（300 秒）。
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req:  agent.ApprovalRequest{ID: "ask-deduct-1", SessionID: sv.Id, Title: "选哪一项？", ToolName: "ask_user"},
 		AskPayload: &workflow.AskUserInput{
@@ -79,8 +80,7 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 				Options:  []workflow.AskOption{{Label: "方案 A", Recommended: true}, {Label: "方案 B"}},
 			}},
 		},
-	}}
-	a.BumpApprovals()
+	})
 	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	if !tt.HasText("等待你的回答") {
@@ -90,14 +90,13 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 	tt.Frame()
 
 	// 3. 人工等待结束后再运行 8 秒：净耗时应为 12s + 8s = 20s，绝非 5m 20s。
-	a.AgentRuntime.Approvals = nil
+	a.AgentRuntime.ClearApprovals()
 	m1.ToolCalls = []*statetranscript.ToolCallEntry{{
 		Id:        "tc-cmd-1",
 		Name:      "bash",
 		Input:     []byte(`{"command":"make check-fast","description":"执行快速校验"}`),
 		StartedAt: c.Now(),
 	}}
-	a.BumpApprovals()
 	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Advance(8 * time.Second)
@@ -128,13 +127,13 @@ func TestSyncHumanWaitMetricsDeductsWhileSessionUnmounted(t *testing.T) {
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 
 	// 用户停留在别的会话，bg-session 运行 10s 后挂入 ask_user，等 3 分钟后超时恢复，再运行 15s。
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req:  agent.ApprovalRequest{ID: "ask-bg-1", SessionID: sv.Id, ToolName: "ask_user"},
-	}}
+	})
 	a.SyncHumanWaitMetrics(sv.Id, t0.Add(10*time.Second))
 
-	a.AgentRuntime.Approvals = nil
+	a.AgentRuntime.ClearApprovals()
 	a.SyncHumanWaitMetrics(sv.Id, t0.Add(3*time.Minute+10*time.Second))
 
 	got := sv.TurnRun.ActiveElapsed(t0, t0.Add(3*time.Minute+25*time.Second))

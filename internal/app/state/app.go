@@ -29,7 +29,8 @@ type App struct {
 	RT *Runtime
 
 	// 数据目录、偏好与模型供应商（主线程独占）
-	DataDir, ErrorText         string
+	DataDir                    string
+	errorText                  string
 	AgentRuntime               AgentRuntimeState
 	PendingToasts              []ui.Toast
 	Prefs                      prefs.Store
@@ -37,14 +38,14 @@ type App struct {
 	ProviderRegistry           *providers.Registry
 	ProviderHTTPClient         *http.Client
 	NewProviderModel           func(pane.ComposerModel) agent.Model
-	Models                     []pane.ComposerModel
+	models                     []pane.ComposerModel
 	modelCatalogRev            *ui.Signal[uint64]
 	ProjectModelOverrideFor    func(cwd string) ProjectModelOverride
-	ModelIdx                   int
+	modelIdx                   int
 
 	// 会话摘要、正式视图登记、草稿归属和导航历史由 session_collections.go 在主线程统一变更。
 	Sessions   []session.Summary
-	Projects   []project.Project
+	projects   []project.Project
 	Views      map[string]*SessionView
 	draft      *SessionView
 	drafts     map[DraftTarget]SessionDraft
@@ -73,7 +74,7 @@ type App struct {
 	windows        map[string]*WindowScope
 
 	// 用户最近一次在输入框显式选择的思考档位：跨窗格、跨新会话记忆，供草稿与无显式档位的新会话继承；不改写全局默认偏好。
-	LastChosenThinkingEffort string
+	lastChosenThinkingEffort string
 
 	// 声明式插件 UI 表面快照（仅消费不可变 uischema 快照与纯值回调）、零 IPC 插件规则索引、宿主薄外观状态与过渡期换肤工坊 UI 状态
 	PluginSurfaces *pluginsurface.State
@@ -84,19 +85,77 @@ type App struct {
 	toastOwners *toastOwnershipState
 }
 
+// ErrorText 返回应用顶部错误横幅当前文本（非追踪只读）。
+func (a *App) ErrorText() string {
+	if a == nil {
+		return ""
+	}
+	return a.errorText
+}
+
 // WatchErrorText 响应式订阅应用顶部错误横幅文本。
 func (a *App) WatchErrorText() string {
 	if a == nil {
 		return ""
 	}
-	return kit.WatchLazySignal(&a.AgentRuntime.errorTextSig, a.ErrorText)
+	return kit.WatchLazySignal(&a.AgentRuntime.errorTextSig, a.errorText)
 }
 
 // SetErrorText 在主线程更新应用顶部错误横幅文本并同步原生信号。
 func (a *App) SetErrorText(text string) {
 	if a != nil {
-		kit.SetLazySignal(&a.ErrorText, &a.AgentRuntime.errorTextSig, text)
+		kit.SetLazySignal(&a.errorText, &a.AgentRuntime.errorTextSig, text)
 	}
+}
+
+// Models 返回当前已装配的可选模型目录切片（主线程只读，禁止调用方原地修改）。
+func (a *App) Models() []pane.ComposerModel {
+	if a == nil {
+		return nil
+	}
+	return a.models
+}
+
+// ReplaceModels 在主线程原子替换可选模型目录并递增模型目录修订号。
+func (a *App) ReplaceModels(models []pane.ComposerModel) {
+	if a == nil {
+		return
+	}
+	a.models = models
+	a.BumpModelCatalogRev()
+}
+
+// ModelIdx 返回当前全局选中模型下标（非追踪只读）。
+func (a *App) ModelIdx() int {
+	if a == nil {
+		return 0
+	}
+	return a.modelIdx
+}
+
+// SetModelIdx 在主线程更新全局选中模型下标并递增模型目录修订号。
+func (a *App) SetModelIdx(idx int) {
+	if a == nil {
+		return
+	}
+	a.modelIdx = idx
+	a.BumpModelCatalogRev()
+}
+
+// LastChosenThinkingEffort 返回最近一次用户显式选择的思考档位（主线程只读）。
+func (a *App) LastChosenThinkingEffort() string {
+	if a == nil {
+		return ""
+	}
+	return a.lastChosenThinkingEffort
+}
+
+// SetLastChosenThinkingEffort 在主线程更新跨新会话继承的最近显式思考档位。
+func (a *App) SetLastChosenThinkingEffort(effort string) {
+	if a == nil {
+		return
+	}
+	a.lastChosenThinkingEffort = effort
 }
 
 // CommitActiveSession 在主线程发布当前会话，通知宿主前先同步后台读取的快照。
@@ -106,6 +165,41 @@ func (a *App) CommitActiveSession(sessionID string) {
 	a.RT.setCurrentSessionID(sessionID)
 	if changed && a.Host.OnSessionChanged != nil {
 		a.Host.OnSessionChanged(sessionID)
+	}
+}
+
+// FlushDB 阻塞等待此前提交至 Data.DBWriter 的全部串行写库任务执行完毕。
+func (r *Runtime) FlushDB() {
+	if r != nil && r.Data != nil {
+		r.Data.FlushDB()
+	}
+}
+
+// TriggerMediaGC 将最新活跃草稿媒体保留集合提交给防抖单工作协程执行孤儿媒体清理。
+func (r *Runtime) TriggerMediaGC(keep map[string]bool) {
+	if r != nil && r.Data != nil {
+		r.Data.TriggerMediaGC(keep)
+	}
+}
+
+// OnSessionStopped 在会话被用户停止时同步通知协作中枢与子任务追踪器（零锁委托）。
+func (r *Runtime) OnSessionStopped(sessionID string) {
+	if r != nil && r.Collab != nil {
+		r.Collab.OnSessionStopped(sessionID)
+	}
+}
+
+// OnSessionArchived 在会话归档时结清协作中枢投递与来信账本（零锁委托）。
+func (r *Runtime) OnSessionArchived(sessionID string) {
+	if r != nil && r.Collab != nil {
+		r.Collab.OnSessionArchived(sessionID)
+	}
+}
+
+// OnSessionDeleted 在会话永久删除时清理全部协作、审批认领与流控运行态（零锁委托）。
+func (r *Runtime) OnSessionDeleted(sessionID string) {
+	if r != nil && r.Collab != nil {
+		r.Collab.OnSessionDeleted(sessionID)
 	}
 }
 
@@ -154,6 +248,56 @@ func (a *App) SyncRuntimeConfig() {
 	if a != nil && a.RT != nil {
 		a.RT.PublishConfig(BuildRuntimeConfig(a.Prefs.Snapshot()))
 	}
+}
+
+// PublishConfig 向后台协程单向发布最新的只读运行时配置快照。
+func (r *Runtime) PublishConfig(cfg RuntimeConfig) {
+	if r == nil {
+		return
+	}
+	snap := cfg
+	r.config.Store(&snap)
+}
+
+// Config 读取最近一次由主线程发布的运行时只读配置快照。
+func (r *Runtime) Config() RuntimeConfig {
+	if r != nil {
+		if p := r.config.Load(); p != nil {
+			return *p
+		}
+	}
+	return RuntimeConfig{RetryPolicy: llm.DefaultRetryPolicy()}
+}
+
+// RetryPolicy 返回当前生效的全局重试策略快照。
+func (r *Runtime) RetryPolicy() llm.RetryPolicy {
+	return r.Config().RetryPolicy
+}
+
+func (r *Runtime) setCurrentSessionID(id string) {
+	if r == nil {
+		return
+	}
+	r.currentSessionID.Store(id)
+}
+
+// CurrentSessionID 无锁读取最近一次由主线程发布的当前活跃会话 ID；未设置或零值 Runtime 返回空串。
+func (r *Runtime) CurrentSessionID() string {
+	if r == nil {
+		return ""
+	}
+	if v, ok := r.currentSessionID.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+// Closed 返回在 Runtime.Close 开始关停时关闭的信号通道；零值 Runtime 返回 nil。
+func (r *Runtime) Closed() <-chan struct{} {
+	if r == nil || r.UI == nil {
+		return nil
+	}
+	return r.UI.Closed()
 }
 
 // SavePreferences 在主线程上同步只读配置快照并拍下当前偏好 JSON，交由后台顺序写入器落盘。

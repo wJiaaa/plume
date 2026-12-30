@@ -117,10 +117,11 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{
 			Tools: &chattools.Host{},
 		},
+	},
 	}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
@@ -149,15 +150,15 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 
 	// 1. 推入工具审批卡，验证首次弹出触发多帧入场微动效（非 1 帧硬切）。
 	const approvalTitle = "允许执行浮动动效校验命令"
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{
 			ID: "apr-motion-1", SessionID: sv.Id, ToolName: "bash",
 			Title: approvalTitle, Detail: "echo verify-float-card",
 		},
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
-	}}
-	a.BumpApprovals()
+	})
 	tt.Frame()
 	earlyImg := tt.Image()
 	earlyPix := cloneRGBA(earlyImg)
@@ -228,8 +229,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	}
 
 	// 4. 移除审批卡，验证播放多帧退场过渡（非 1 帧蒸发），结束后彻底卸载并恢复底部位置。
-	a.AgentRuntime.Approvals = nil
-	a.BumpApprovals()
+	a.AgentRuntime.ClearApprovals()
 	tt.Frame()
 	tt.Advance(45 * time.Millisecond)
 	tt.Frame()
@@ -264,19 +264,18 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	a.Prefs.SetReduceMotion("on")
 	pReduced := p
 	pReduced.Reduced = true
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req:       agent.ApprovalRequest{ID: "apr-reduced-1", SessionID: sv.Id, ToolName: "bash", Title: "减弱动效瞬切校验"},
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
-	}}
-	a.BumpApprovals()
+	})
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("减弱动效瞬切校验") {
 		t.Fatalf("ReduceMotion 下审批卡应立即可见")
 	}
-	a.AgentRuntime.Approvals = nil
-	a.BumpApprovals()
+	a.AgentRuntime.ClearApprovals()
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("减弱动效瞬切校验") {
@@ -305,7 +304,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req:  agent.ApprovalRequest{ID: "ask-stable-1", SessionID: sv.Id, ToolName: "ask_user", Title: "确认执行方案"},
 		AskPayload: &workflow.AskUserInput{
@@ -318,15 +317,17 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 			}},
 		},
 		ExpiresAt: time.Now().Add(10 * time.Minute),
-	}}
+	})
 
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{
-			Tools: &chattools.Host{
+			Tools: &chattools.Host{Deps: chattools.Deps{
 				MatchRequestCard: stubPlug.MatchRequestCard,
 				BuildRequestCard: stubPlug.BuildRequestCard,
 			},
+			},
 		},
+	},
 	}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
@@ -371,10 +372,9 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	}
 
 	// 排队数 0 -> 1 -> 2 -> 1，验证角标响应式更新且不重建、不失焦。
-	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-q-2", SessionID: sv.Id, ToolName: "bash", Title: "排队项2"},
 	})
-	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("追加第 2 条排队审批后提问卡应和批准卡一样实时显示「还有 1 条」，texts=%q", tt.Texts())
@@ -386,10 +386,9 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("extraCount 变更不得引发提问卡主体重建白闪：optRect diff=%d", d)
 	}
 
-	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-q-3", SessionID: sv.Id, ToolName: "bash", Title: "排队项3"},
 	})
-	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(2)) {
 		t.Fatalf("追加第 3 条排队审批后提问卡应实时显示「还有 2 条」，texts=%q", tt.Texts())
@@ -413,8 +412,9 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		DiffPath: "demo.go", DiffOld: oldLines.String(), DiffNew: newLines.String(),
 	}, make(chan agent.ApprovalDecision, 1), time.Now().Add(5*time.Minute))
 	// 将 Diff 审批卡置为队首。
-	a.AgentRuntime.Approvals = []*state.PendingApproval{a.AgentRuntime.Approvals[len(a.AgentRuntime.Approvals)-1]}
-	a.BumpApprovals()
+	last := a.AgentRuntime.Approvals()[len(a.AgentRuntime.Approvals())-1]
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(last)
 	advanceFrames(tt, 14, 24*time.Millisecond)
 	diffCardInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批：编辑多行文件 Diff 稳定性")
 	if !ok {
@@ -436,10 +436,9 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		ps.BumpSteward()
 		tt.Frame()
 	}
-	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-diff-q2", SessionID: sv.Id, ToolName: "bash", Title: "后续审批"},
 	})
-	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("工具审批卡应响应式刷新「还有 1 条」排队角标，texts=%q", tt.Texts())
@@ -449,11 +448,11 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	}
 
 	// 3. 切换为插件询问卡，验证插件细粒度信号与 extraCount 变更期间插件卡 BuildRequestCard 仅被调用 1 次（0 重建）。
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindOffer,
 		Req:  agent.ApprovalRequest{ID: "offer-stable-1", SessionID: sv.Id, Title: "独立新会话"},
-	}}
-	a.BumpApprovals()
+	})
 	advanceFrames(tt, 14, 24*time.Millisecond)
 	if stubPlug.buildCalls != 1 {
 		t.Fatalf("插件询问卡首次挂载应构建 1 次，got=%d", stubPlug.buildCalls)
@@ -466,10 +465,9 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		ps.BumpSteward()
 		tt.Frame()
 	}
-	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-after-offer", SessionID: sv.Id, ToolName: "bash", Title: "后续审批"},
 	})
-	a.BumpApprovals()
 	tt.Frame()
 	if stubPlug.buildCalls != 1 {
 		t.Fatalf("插件询问卡在插件细粒度信号与 extraCount 变更期间不得重建，buildCalls=%d", stubPlug.buildCalls)
@@ -510,7 +508,8 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	advanceFrames(tt, 4, 16*time.Millisecond)
 
 	// 1. 按 #006 规范：计划模式草案（RequestKindPlan）绝不得作为浮动卡片压盖在输入框上方！
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindPlan,
 		Req:  agent.ApprovalRequest{ID: "plan-float-1", SessionID: sv.Id, Title: "重构方案计划"},
 		PlanPayload: &statewf.PlanPayload{
@@ -518,15 +517,15 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 			Plan:  "# 计划\n\n- 步骤一\n- 步骤二",
 		},
 		ExpiresAt: time.Now().Add(10 * time.Minute),
-	}}
-	a.BumpApprovals()
+	})
 	advanceFrames(tt, 6, 16*time.Millisecond)
 	if tt.HasText("重构方案计划") {
 		t.Fatalf("#006 计划草案严禁浮于输入框上方，texts=%q", tt.Texts())
 	}
 
 	// 2. 回退挂载点弹出 ask_user 提问卡，验证多帧入场 + 稳态排队角标更新 + 多帧退场。
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req:  agent.ApprovalRequest{ID: "ask-float-1", SessionID: sv.Id, Title: "重构方案选型"},
 		AskPayload: &workflow.AskUserInput{
@@ -537,8 +536,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 			}},
 		},
 		ExpiresAt: time.Now().Add(10 * time.Minute),
-	}}
-	a.BumpApprovals()
+	})
 	tt.Frame()
 	if !tt.Animating() {
 		t.Fatalf("非悬浮宿主回退挂载点弹出问答卡应触发入场过渡")
@@ -549,19 +547,17 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	}
 
 	// 追加排队项：响应式显示「还有 1 条」，且不触发重建动画。
-	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-plan-q2", SessionID: sv.Id, ToolName: "bash", Title: "计划后审批"},
 	})
 	a.PluginsSignals().BumpCatalog()
-	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("问答卡应响应式显示「还有 1 条」，texts=%q", tt.Texts())
 	}
 
 	// 清空审批：验证问答卡播放多帧退场动画。
-	a.AgentRuntime.Approvals = nil
-	a.BumpApprovals()
+	a.AgentRuntime.ClearApprovals()
 	tt.Frame()
 	tt.Advance(45 * time.Millisecond)
 	tt.Frame()
@@ -574,15 +570,15 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	}
 
 	// 3. 深色模式下弹出审批卡，核验毛玻璃底缘像素贴近 p.Float 而非掉暗到 p.Shell。
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{
 			ID: "apr-dark-collapse", SessionID: sv.Id, ToolName: "bash",
 			Title: "深色毛玻璃折叠校验", Detail: strings.Repeat("line output sample\n", 8),
 		},
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
-	}}
-	a.BumpApprovals()
+	})
 	advanceFrames(tt, 14, 24*time.Millisecond)
 
 	cardInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批：深色毛玻璃折叠校验")
@@ -626,7 +622,7 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	a.CurrentID = sv.Id
 	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "工具组滚回重挂回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req:  agent.ApprovalRequest{ID: "ask-remount-1", SessionID: sv.Id, ToolName: "ask_user", Title: "滚回重挂提问"},
 		AskPayload: &workflow.AskUserInput{
@@ -637,7 +633,7 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 			}},
 		},
 		ExpiresAt: time.Now().Add(5 * time.Minute),
-	}}
+	})
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
@@ -645,7 +641,7 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
-	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+	host := &Host{Deps: Deps{Composer: &composer.Host{Tools: &chattools.Host{}}}}
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
@@ -768,10 +764,11 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{
 			Tools: &chattools.Host{},
 		},
+	},
 	}
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
@@ -808,12 +805,12 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 			},
 		},
 	}, func(mcp.ElicitAnswer) error { return nil })
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind:   statewf.RequestKindElicitation,
 		Req:    agent.ApprovalRequest{ID: "elicit-welcome-1", SessionID: "", Title: "MCP 凭据"},
 		Elicit: form,
-	}}
-	a.BumpApprovals()
+	})
 	advanceFrames(tt, 4, 16*time.Millisecond)
 	if _, ok := tt.Find("请在欢迎页填写连接地址"); !ok {
 		t.Fatalf("切回欢迎页后 Elicitation 表单横幅未挂载渲染；texts=%v", tt.Texts())
@@ -822,7 +819,7 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 	// 切回对话态（mode==1 -> mode==2），悬浮审批宿主应恢复 true 且卡片仅挂载一份（不双影）。
 	a.CommitActiveSession(sv.Id)
 	cp.SessionID = sv.Id
-	a.AgentRuntime.Approvals[0].Req.SessionID = sv.Id
+	a.AgentRuntime.Approvals()[0].Req.SessionID = sv.Id
 	a.SyncStageNav()
 	a.BumpApprovals()
 	advanceFrames(tt, 4, 16*time.Millisecond)

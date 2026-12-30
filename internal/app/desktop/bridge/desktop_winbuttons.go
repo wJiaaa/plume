@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -157,18 +156,29 @@ func (a *view) toggleSidebarClean() {
 	a.app.MainWindow().CloseTransientPopovers()
 	a.app.SetSidebarOpen(!a.app.SidebarOpen)
 	if !a.app.SidebarOpen {
-		a.app.SessionList.ProjDrag = statenav.SidebarVerticalDragState{}
-		a.app.SessionList.SessDrag = statenav.SidebarSessionDragState{}
-		a.app.SidebarSignals().BumpDrag()
+		a.app.SessionList.CancelAllDrags()
 	}
 }
 
 // buildWindowsCaptionButtons 绘制主窗口右上角最小化、最大化/还原、关闭三枚自绘按钮（每枚宽 46px）；
 // 当全局弹窗/灯箱/设置遮罩打开时按浅色 40% / 深色 50% 压暗，避免系统亮钮浮在暗幕上方突兀刺眼。
+// 因为主窗首帧可能在 SetupDesktopBridge 完成前挂载，点击时实时读取 a.app.Host 回调以避免按值捕获 nil。
 func (a *view) buildWindowsCaptionButtons(h float32) {
 	a.buildWindowsCaptionButtonsContentLive(h, kit.WindowCaptionButtonWidth, "win", a.watchModalBackdropOpen, func() bool {
 		return a.app.MainWindow().WatchMaximized()
-	}, a.app.Host.MinimizeMainWindow, a.app.Host.ToggleMaximizeMainWindow, a.app.Host.CloseMainWindow)
+	}, func() {
+		if a.app != nil && a.app.Host.MinimizeMainWindow != nil {
+			a.app.Host.MinimizeMainWindow()
+		}
+	}, func() {
+		if a.app != nil && a.app.Host.ToggleMaximizeMainWindow != nil {
+			a.app.Host.ToggleMaximizeMainWindow()
+		}
+	}, func() {
+		if a.app != nil && a.app.Host.CloseMainWindow != nil {
+			a.app.Host.CloseMainWindow()
+		}
+	})
 }
 
 func (a *view) buildWindowsCaptionButtonsForLive(
@@ -282,29 +292,43 @@ func (a *view) winCaptionBtn(key string, labelFn func() string, btnW float32, da
 	}
 }
 
-// bindPopoutWindowCaptionActions 为独立弹出窗口按可选接口绑定 Windows 自绘三钮回调，零破坏测试替身。
-func BindPopoutWindowCaptionActions(win state.PopoutWindow) (onMin, onMax, onClose func()) {
-	if win == nil {
-		return nil, nil, nil
+// BindPopoutWindowCaptionActions 为独立弹出窗口按可选接口绑定 Windows 自绘三钮回调，零破坏测试替身。
+// 通过 getWin 在点击时实时读取窗口句柄，避免建窗期视图提前挂载导致捕获 nil；
+// 还原最大化窗口优先调用 ToggleMaximize 或 Unmaximize（MyGo 的 Restore 仅对最小化窗口生效）。
+func BindPopoutWindowCaptionActions(getWin func() state.PopoutWindow) (onMin, onMax, onClose func()) {
+	resolve := func() state.PopoutWindow {
+		if getWin == nil {
+			return nil
+		}
+		return getWin()
 	}
 	onMin = func() {
-		if w, ok := win.(interface{ Minimize() }); ok {
+		if w, ok := resolve().(interface{ Minimize() }); ok {
 			w.Minimize()
 		}
 	}
 	onMax = func() {
+		win := resolve()
+		if w, ok := win.(interface{ ToggleMaximize() }); ok {
+			w.ToggleMaximize()
+			return
+		}
 		if w, ok := win.(interface {
 			IsMaximized() bool
-			Restore()
+			Unmaximize()
 			Maximize()
 		}); ok {
 			if w.IsMaximized() {
-				w.Restore()
+				w.Unmaximize()
 			} else {
 				w.Maximize()
 			}
 		}
 	}
-	onClose = func() { win.Close() }
+	onClose = func() {
+		if win := resolve(); win != nil {
+			win.Close()
+		}
+	}
 	return onMin, onMax, onClose
 }

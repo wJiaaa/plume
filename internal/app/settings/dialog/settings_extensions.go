@@ -162,8 +162,9 @@ func (a *view) runSettingsAsync(work func() error, onDone func(error)) {
 }
 
 func (a *view) memorySettingsHost() memset.Host {
-	projects := make([]memset.ProjectChoice, 0, len(a.app.Projects))
-	for _, pr := range a.app.Projects {
+	appProjects := a.app.Projects()
+	projects := make([]memset.ProjectChoice, 0, len(appProjects))
+	for _, pr := range appProjects {
 		projects = append(projects, memset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
 	}
 	disabledReason := ""
@@ -266,7 +267,7 @@ func (a *view) openPluginSettings(pluginID string) {
 			return
 		}
 	}
-	a.app.AgentRuntime.SettingsPluginsActive = true
+	a.uiState().SettingsPluginsActive = true
 	st := a.pluginsState()
 	st.ResetTransient()
 	if id != "" {
@@ -284,7 +285,7 @@ func (a *view) closePluginDetail() {
 }
 
 func (a *view) deactivatePluginsSettings() {
-	a.app.AgentRuntime.SettingsPluginsActive = false
+	a.uiState().SettingsPluginsActive = false
 	if a.host != nil && a.host.pluginsView != nil {
 		a.host.pluginsView.ResetTransient()
 	}
@@ -331,8 +332,9 @@ func (a *view) pluginsHost() pluginsview.Host {
 
 func (a *view) buildPluginsSettingsPage() {
 	st := a.pluginsState()
-	if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == statenav.SecPlugins && !a.app.AgentRuntime.SettingsPluginsActive {
-		a.app.AgentRuntime.SettingsPluginsActive = true
+	uiSt := a.uiState()
+	if a.app.Settings.IsOpen() && a.app.Settings.Section() == statenav.SecPlugins && !uiSt.SettingsPluginsActive {
+		uiSt.SettingsPluginsActive = true
 		st.ResetTransient()
 	}
 	firstSync := true

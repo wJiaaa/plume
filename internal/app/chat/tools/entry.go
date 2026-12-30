@@ -27,8 +27,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义工具调用分组、审批卡、计划审批与权限切换所需的最小跨大域回调契约。
-type Host struct {
+// Deps 定义工具调用分组、审批卡、计划审批与权限切换所需的最小跨大域回调契约。
+type Deps struct {
 	Markdown *chatmd.Host
 
 	BuildThinkingBlock      func(view *state.SessionView, m *statetranscript.ChatMessage, live bool)
@@ -48,6 +48,11 @@ type Host struct {
 	MatchRequestCard        func(stateplugins.RequestCardReq) bool
 	BuildRequestCard        func(stateplugins.RequestCardReq) bool
 	CleanupRequestCard      func(requestID string)
+}
+
+// Host 组合工具域宿主的外部依赖 Deps 与主线程独占的私有运行态。
+type Host struct {
+	Deps
 
 	askDrafts map[string]*askCardDraft
 	// otherRequestSlots 是此刻挂着的、会顺带显示别处请求的插件页请求位（SessionRequestsSpec.Others）；

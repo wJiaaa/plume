@@ -602,10 +602,10 @@ func (w *WindowScope) HasSessionDialog() bool {
 	if w == nil || w.app == nil {
 		return false
 	}
-	if r := w.app.SessionList.Rename; r != nil && w.OwnsSharedConfirm(r.WindowID) {
+	if r := w.app.SessionList.rename; r != nil && w.OwnsSharedConfirm(r.WindowID) {
 		return true
 	}
-	if d := w.app.SessionList.ConfirmDelete; d != nil && w.OwnsSharedConfirm(d.WindowID) {
+	if d := w.app.SessionList.confirmDelete; d != nil && w.OwnsSharedConfirm(d.WindowID) {
 		return true
 	}
 	return false

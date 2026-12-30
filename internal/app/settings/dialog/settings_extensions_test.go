@@ -31,11 +31,11 @@ import (
 )
 
 func TestMemorySettingsHostPassesProjects(t *testing.T) {
-	v := newView(&state.App{
-		Projects: []project.Project{
-			{ID: "p1", Name: "Plume", Path: "/tmp/plume"},
-		},
-	}, nil)
+	app := &state.App{}
+	app.ReplaceProjects([]project.Project{
+		{ID: "p1", Name: "Plume", Path: "/tmp/plume"},
+	})
+	v := newView(app, nil)
 
 	host := v.memorySettingsHost()
 	if len(host.Projects) != 1 || host.Projects[0].Name != "Plume" {
@@ -88,10 +88,6 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 				},
 			},
 		},
-		Settings: state.SettingsUIState{
-			SettingsOpen:    true,
-			SettingsSection: statenav.SecDefaultModels,
-		},
 		Providers: []llm.ProviderConfig{
 			{
 				ID: "openai", Name: "OpenAI", Enabled: true,
@@ -107,14 +103,16 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 				},
 			},
 		},
-		Models: []pane.ComposerModel{
-			{Id: "anthropic/claude-haiku-4-5", ModelID: "claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic", Window: "200K"},
-			{Id: "openai/gpt-5-mini", ModelID: "gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI", Window: "400K"},
-		},
 	}
-	v := newView(app, &Host{
-		Providers: &setproviders.Host{},
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(statenav.SecDefaultModels)
+	app.ReplaceModels([]pane.ComposerModel{
+		{Id: "anthropic/claude-haiku-4-5", ModelID: "claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic", Window: "200K"},
+		{Id: "openai/gpt-5-mini", ModelID: "gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI", Window: "400K"},
 	})
+	v := newView(app, &Host{Deps: Deps{
+		Providers: &setproviders.Host{},
+	}})
 
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -209,7 +207,7 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 	// 6. 验证原「常规」页不再出现自动标题模型和默认生图模型。
 	genApp := newNarrowSettingsApp(t)
 	genApp.Providers = app.Providers
-	genApp.Models = app.Models
+	genApp.ReplaceModels(app.Models())
 	genTester, _ := renderSettingsAt(t, genApp, statenav.SecGeneral, 960, 800)
 	if genTester.HasText(m.SettingsTitleModel()) {
 		t.Fatalf("常规页不应再渲染「%s」", m.SettingsTitleModel())
@@ -387,8 +385,8 @@ func TestPluginsDetailDrillDownBreadcrumbAndVisualSnapshots(t *testing.T) {
 
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if !app.Settings.SettingsOpen || !tester.HasText("全局截屏") || tester.HasText("Codex 引擎独立配置面板") {
-		t.Fatalf("详情页按 Escape 应退回插件列表且保持设置弹窗打开：open=%v texts=%q", app.Settings.SettingsOpen, tester.Texts())
+	if !app.Settings.IsOpen() || !tester.HasText("全局截屏") || tester.HasText("Codex 引擎独立配置面板") {
+		t.Fatalf("详情页按 Escape 应退回插件列表且保持设置弹窗打开：open=%v texts=%q", app.Settings.IsOpen(), tester.Texts())
 	}
 	assertCleanDialogInternalSignals(t, tester)
 }

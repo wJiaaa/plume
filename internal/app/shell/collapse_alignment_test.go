@@ -417,10 +417,10 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
-	h.app.Models = []pane.ComposerModel{
+	h.app.ReplaceModels([]pane.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
-	}
-	h.app.ModelIdx = 0
+	})
+	h.app.SetModelIdx(0)
 	h.notifyAll()
 	h.settle()
 	h.app.ActivePaneScope().SetContextOpen(true)
@@ -530,10 +530,10 @@ func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
-	h.app.Models = []pane.ComposerModel{
+	h.app.ReplaceModels([]pane.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
-	}
-	h.app.ModelIdx = 0
+	})
+	h.app.SetModelIdx(0)
 	h.notifyAll()
 	h.settle()
 

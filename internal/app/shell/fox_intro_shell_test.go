@@ -152,7 +152,7 @@ func TestShellFoxIntroReduceMotionBlocksReplayAndStartup(t *testing.T) {
 		h.app.mainWin.Store(sentinelWin)
 		h.app.replayFoxIntro()
 
-		if h.app.Settings.SettingsOpen {
+		if h.app.Settings.IsOpen() {
 			t.Fatal("减弱动效开启时点重看引导仍应关闭设置回到首页")
 		}
 		if h.app.foxIntro != nil && h.app.foxIntro.IsActive() {
@@ -185,7 +185,7 @@ func TestShellFoxIntroReduceMotionBlocksReplayAndStartup(t *testing.T) {
 		sentinelWin := &mygo.Window{}
 		h.app.mainWin.Store(sentinelWin)
 		h.app.replayFoxIntro()
-		if h.app.Settings.SettingsOpen {
+		if h.app.Settings.IsOpen() {
 			t.Fatal("系统减弱动效时点重看引导应关闭设置回到首页")
 		}
 		if h.app.foxIntro != nil && h.app.foxIntro.IsActive() {

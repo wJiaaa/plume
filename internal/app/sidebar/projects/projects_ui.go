@@ -11,7 +11,6 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	statenav "plume/internal/app/state/interaction/navigation"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
@@ -82,9 +81,28 @@ func cloneProjects(list []project.Project) []project.Project {
 	return out
 }
 
+func (a *view) projectSaveBlockedErr() error {
+	if a.app.RT == nil || a.app.RT.Data == nil {
+		return nil
+	}
+	return a.app.RT.Data.ProjectSaveBlockedErr()
+}
+
+func (a *view) ensureProjectSaveAllowed() bool {
+	if blockedErr := a.projectSaveBlockedErr(); blockedErr != nil {
+		// 因为启动加载 projects.json 失败且原文件未被隔离备份，所以在变更入口提前阻断，避免内存、偏好与 SQLite 产生悬空脏写。
+		a.app.PushToast(ui.Toast{Title: locales.ProjectSaveFailed(blockedErr.Error()), Type: "error"})
+		return false
+	}
+	return true
+}
+
 func (a *view) moveProject(from, to int) {
-	projs := a.app.Projects
+	projs := a.app.Projects()
 	if from < 0 || from >= len(projs) || to < 0 || to >= len(projs) || from == to {
+		return
+	}
+	if !a.ensureProjectSaveAllowed() {
 		return
 	}
 	item := projs[from]
@@ -95,14 +113,16 @@ func (a *view) moveProject(from, to int) {
 	next = append(next, rest[:to]...)
 	next = append(next, item)
 	next = append(next, rest[to:]...)
-	a.app.Projects = next
+	a.app.ReplaceProjects(next)
 	a.saveProjects()
-	a.app.SidebarSignals().BumpProjects()
 }
 
 func (a *view) reorderProjectSession(projectID string, currentRootIDs []string, from, to int) {
 	proj, idx := a.app.FindProject(projectID)
 	if proj == nil || idx < 0 || from < 0 || from >= len(currentRootIDs) || to < 0 || to >= len(currentRootIDs) || from == to {
+		return
+	}
+	if !a.ensureProjectSaveAllowed() {
 		return
 	}
 	order := append([]string(nil), currentRootIDs...)
@@ -124,10 +144,13 @@ func (a *view) reorderProjectSession(projectID string, currentRootIDs []string, 
 			}
 		}
 	}
-	a.app.Projects[idx].SessionOrder = next
-	a.app.Projects[idx].SortMode = "manual"
+	if !a.app.UpdateProject(projectID, func(p *project.Project) {
+		p.SessionOrder = next
+		p.SortMode = "manual"
+	}) {
+		return
+	}
 	a.saveProjects()
-	a.app.SidebarSignals().BumpProjects()
 }
 
 func (a *view) setGlobalProjectSortMode(mode string) {
@@ -136,26 +159,44 @@ func (a *view) setGlobalProjectSortMode(mode string) {
 	default:
 		mode = "created"
 	}
-	a.app.Prefs.SetProjectSortMode(mode)
-	a.app.SavePreferences()
-	changedProj := false
-	for i := range a.app.Projects {
-		if a.app.Projects[i].SortMode != "" {
-			a.app.Projects[i].SortMode = ""
-			changedProj = true
+	hasProjectOverride := false
+	for _, proj := range a.app.Projects() {
+		if proj.SortMode != "" {
+			hasProjectOverride = true
+			break
 		}
 	}
-	if changedProj {
-		a.saveProjects()
+	if hasProjectOverride && !a.ensureProjectSaveAllowed() {
+		return
+	}
+	a.app.Prefs.SetProjectSortMode(mode)
+	a.app.SavePreferences()
+	updatedProjects := false
+	if hasProjectOverride {
+		updatedProjects = a.app.UpdateProjects(func(list []project.Project) bool {
+			changed := false
+			for i := range list {
+				if list[i].SortMode != "" {
+					list[i].SortMode = ""
+					changed = true
+				}
+			}
+			return changed
+		})
+		if updatedProjects {
+			a.saveProjects()
+		}
 	}
 	sb := a.app.SidebarSignals()
-	sb.BumpProjects()
+	if !updatedProjects {
+		sb.BumpProjects()
+	}
 	sb.BumpMenus()
 }
 
 func (a *view) setAllProjectsCollapsed(collapsed bool) {
 	changed := false
-	for _, proj := range a.app.Projects {
+	for _, proj := range a.app.Projects() {
 		secKey := statenav.ProjectKeyPrefix + proj.ID
 		cur := sidebarsess.IsSectionCollapsed(a.app, secKey)
 		if cur != collapsed {
@@ -173,9 +214,12 @@ func (a *view) saveProjects() {
 	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.ProjectWriter == nil {
 		return
 	}
+	if !a.ensureProjectSaveAllowed() {
+		return
+	}
 	rt := a.app.RT
 	dataDir := a.app.DataDir
-	snap := cloneProjects(a.app.Projects)
+	snap := cloneProjects(a.app.Projects())
 	rt.Data.ProjectWriter.Submit(func() {
 		if err := project.Save(dataDir, snap); err != nil {
 			msg := locales.ProjectSaveFailed(err.Error())
@@ -230,15 +274,18 @@ func (a *view) createProject(name string, folders []string) *project.Project {
 		a.app.PushToast(ui.Toast{Title: locales.ProjectAlreadyExistsToast(existing.Name)})
 		return existing
 	}
-	a.app.Projects = append(a.app.Projects, created)
+	if !a.ensureProjectSaveAllowed() {
+		return nil
+	}
+	a.app.AppendProject(created)
 	a.app.SelectDraftProject(created.ID)
 	a.saveProjects()
 	a.app.SavePreferences()
 	a.onWorkspaceChanged()
 	a.app.PushToast(ui.Toast{Title: locales.ProjectAddedToast(created.Name), Type: "success"})
-	a.app.SidebarSignals().BumpProjects()
 	a.app.Workspace.BumpWorkspace()
-	return &a.app.Projects[len(a.app.Projects)-1]
+	added, _ := a.app.FindProject(created.ID)
+	return added
 }
 
 // openProjectCreateDialog 打开「创建项目」对话框（对齐旧 Plume ProjectList.tsx 的 setCreating(true)）。
@@ -312,8 +359,9 @@ func (a *view) openProjectPickerFor(cp *pane.ChatPane) {
 	win.CloseTransientPopovers()
 	a.app.Workspace.ProjectPickerOpen = true
 	a.app.Workspace.ProjectPickerWindowID = win.WindowID
-	a.app.Workspace.ProjectPickerQuery = ""
-	kit.EnsureScroll(&a.app.Workspace.ProjectPickerScroll).ScrollTo(0, 0)
+	st := a.host.ViewState()
+	st.projectPickerQuery = ""
+	st.ProjectPickerScroll().ScrollTo(0, 0)
 	win.SetAnchorPane(cp)
 	a.app.Workspace.BumpProjectPicker()
 }
@@ -324,8 +372,9 @@ func (a *view) closeProjectPickerFor(win *state.WindowScope) {
 	}
 	a.app.Workspace.ProjectPickerOpen = false
 	a.app.Workspace.ProjectPickerWindowID = ""
-	a.app.Workspace.ProjectPickerQuery = ""
-	a.app.Workspace.ProjectSearchHandle = ui.Element{}
+	st := a.host.ViewState()
+	st.projectPickerQuery = ""
+	st.projectSearchHandle = ui.Element{}
 	if win == nil {
 		win = a.app.CurrentWindow()
 	}
@@ -338,8 +387,9 @@ func (a *view) openBranchMenuFor(cp *pane.ChatPane, cwd string) {
 	win.CloseTransientPopovers()
 	a.app.Workspace.BranchMenuOpen = true
 	a.app.Workspace.BranchMenuWindowID = win.WindowID
-	a.app.Workspace.BranchMenuQuery = ""
-	a.host.ViewState().BranchMenuScroll().ScrollTo(0, 0)
+	st := a.host.ViewState()
+	st.branchMenuQuery = ""
+	st.BranchMenuScroll().ScrollTo(0, 0)
 	win.SetAnchorPane(cp)
 	a.loadBranchesFor(cwd)
 	a.app.Workspace.BumpBranchMenu()
@@ -351,8 +401,9 @@ func (a *view) closeBranchMenuFor(win *state.WindowScope) {
 	}
 	a.app.Workspace.BranchMenuOpen = false
 	a.app.Workspace.BranchMenuWindowID = ""
-	a.app.Workspace.BranchMenuQuery = ""
-	a.host.ViewState().branchSearchHandle = ui.Element{}
+	st := a.host.ViewState()
+	st.branchMenuQuery = ""
+	st.branchSearchHandle = ui.Element{}
 	if win == nil {
 		win = a.app.CurrentWindow()
 	}

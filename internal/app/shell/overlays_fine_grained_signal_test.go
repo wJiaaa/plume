@@ -79,8 +79,8 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 	a := newApp(t.TempDir(), nil, pref, nil)
 	t.Cleanup(func() { a.close() })
 
-	a.Models = seedFineGrainedOverlayModels()
-	a.ModelIdx = 0
+	a.ReplaceModels(seedFineGrainedOverlayModels())
+	a.SetModelIdx(0)
 	mainWin := a.MainWindow()
 	mainWin.LastWinW = 1280
 	a.ReplaceSessionList([]session.Summary{
@@ -235,7 +235,7 @@ func TestBatchedDomainNotificationsOpenModelSettings(t *testing.T) {
 	app, tester, probes := newFineGrainedOverlayProbeTester(t)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
-	if app.Settings.SettingsOpen {
+	if app.Settings.IsOpen() {
 		t.Fatal("首帧设置应关闭")
 	}
 	probes.ctx.Post(func() {
@@ -243,12 +243,12 @@ func TestBatchedDomainNotificationsOpenModelSettings(t *testing.T) {
 	})
 	tester.Frame()
 	tester.Advance(time.Second)
-	if !app.Settings.SettingsOpen || app.Settings.SettingsSection != statenav.SecModels || !tester.Focused("模型设置") {
-		t.Fatalf("设置应打开并聚焦模型页，实际 open=%v section=%q", app.Settings.SettingsOpen, app.Settings.SettingsSection)
+	if !app.Settings.IsOpen() || app.Settings.Section() != statenav.SecModels || !tester.Focused("模型设置") {
+		t.Fatalf("设置应打开并聚焦模型页，实际 open=%v section=%q", app.Settings.IsOpen(), app.Settings.Section())
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Advance(time.Second)
-	if app.Settings.SettingsOpen {
+	if app.Settings.IsOpen() {
 		t.Fatal("Escape 后设置应关闭")
 	}
 	assertReactiveCleanForOverlays(t, tester, "模型设置关闭")

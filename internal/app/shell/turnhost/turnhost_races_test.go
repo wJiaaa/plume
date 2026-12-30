@@ -29,11 +29,6 @@ func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 	a := &state.App{
 		RT:        &state.Runtime{Agent: &agent.Kernel{}},
 		CurrentID: "sess-a",
-		Models: []pane.ComposerModel{
-			{Id: "p/model-a", ProviderID: "p", ModelID: "model-a", Name: "Model A"},
-			{Id: "p/model-b", ProviderID: "p", ModelID: "model-b", Name: "Model B"},
-		},
-		ModelIdx: 0,
 		Sessions: []session.Summary{
 			{ID: "sess-a", Model: "p/model-a"},
 			{ID: "sess-b", Model: "p/model-b"},
@@ -43,6 +38,11 @@ func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 			"sess-b": {Id: "sess-b"},
 		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "p/model-a", ProviderID: "p", ModelID: "model-a", Name: "Model A"},
+		{Id: "p/model-b", ProviderID: "p", ModelID: "model-b", Name: "Model B"},
+	})
+	a.SetModelIdx(0)
 
 	var sentViewID, sentText string
 	th := &Host{
@@ -191,15 +191,9 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 			"sess-b": {Id: "sess-b"},
 		},
 	}
-	a.Composer.FileExistCWD = projA
-	a.Composer.FileExistCache = map[string]pane.WorkspacePathKind{"a.go": pane.WorkspacePathFile}
-	a.Composer.ExtFileExistCache = map[string]pane.WorkspacePathKind{
-		filepath.Join(canonA, "keep.go"):   pane.WorkspacePathFile,
-		filepath.Join(canonB, "change.go"): pane.WorkspacePathFile,
-	}
 	a.WorkspaceCacheEntryFor(projA).GitStatusGen = 7
-
-	// 预置两个目录的工作区索引时间戳。
+	// 预置真实 fileRefCache（projA）与两个目录的工作区索引时间戳。
+	flHost := &chatfilelink.Host{}
 	idx := &chatfilelink.MarkdownWorkspaceIndexes
 	freshAt := time.Now()
 	idx.Mu.Lock()
@@ -215,11 +209,18 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 		delete(idx.Roots, canonB)
 		idx.Mu.Unlock()
 	})
+	_ = chatfilelink.ResolveCachedExternalFileRef(a, flHost, projA, "sess-a", "ext:keep", filepath.Join(canonA, "keep.go"), 0, 0)
+	_ = chatfilelink.ResolveCachedExternalFileRef(a, flHost, projB, "sess-b", "ext:change", filepath.Join(canonB, "change.go"), 0, 0)
+	slotsBefore, _ := chatfilelink.FileRefCacheStats(flHost)
+	if slotsBefore != 2 {
+		t.Fatalf("预置 projA/projB 外部文件引用后 FileRefCache 应有 2 个槽位，got=%d", slotsBefore)
+	}
 
-	// 1. 后台会话 B 修改 projB 文件：绝不得清空 projA 的 FileExistCache 或扰动 projA 的 WorkspaceCache。
+	// 1. 后台会话 B 修改 projB 文件：应精准驱逐 projB 槽位与索引，同时保留激活会话 projA 的槽位、工作区索引与 WorkspaceCache。
 	curReplyB := &statetranscript.ChatMessage{Id: 1}
 	depsB := CallbackDeps{
 		App:               a,
+		Host:              &Host{SessionOps: SessionOps{FileLink: flHost}},
 		View:              a.Views["sess-b"],
 		CurReply:          &curReplyB,
 		ScopeCWD:          projB,
@@ -231,17 +232,20 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 		llm.Content{DiffPath: "change.go"},
 	)
 
-	if len(a.Composer.FileExistCache) != 1 || a.Composer.FileExistCache["a.go"] != pane.WorkspacePathFile || a.Composer.FileExistCWD != projA {
-		t.Fatalf("后台修改 projB 不得清空激活会话 projA 的 FileExistCache：cache=%v cwd=%q", a.Composer.FileExistCache, a.Composer.FileExistCWD)
-	}
 	if a.WorkspaceCacheEntryFor(projA).GitStatusGen != 7 {
 		t.Fatalf("后台修改 projB 不得扰动激活会话 projA 的 WorkspaceCache：gen=%d want=7", a.WorkspaceCacheEntryFor(projA).GitStatusGen)
 	}
-	if _, still := a.Composer.ExtFileExistCache[filepath.Join(canonB, "change.go")]; still {
-		t.Fatal("ExtFileExistCache 中属于 projB 的被改文件条目应精准清除")
+	if slotsAfterB, _ := chatfilelink.FileRefCacheStats(flHost); slotsAfterB != 1 {
+		t.Fatalf("后台修改 projB 应精准清除 projB 槽位且保留 projA 槽位：before=%d after=%d want=1", slotsBefore, slotsAfterB)
 	}
-	if _, kept := a.Composer.ExtFileExistCache[filepath.Join(canonA, "keep.go")]; !kept {
-		t.Fatal("ExtFileExistCache 中属于 projA 的条目不应被误删")
+	// 复查 projA 槽位仍在（重查不新增槽位）且 projB 槽位确已被驱逐（重查重新建槽使槽位数回到 2）。
+	_ = chatfilelink.ResolveCachedExternalFileRef(a, flHost, projA, "sess-a", "ext:keep", filepath.Join(canonA, "keep.go"), 0, 0)
+	if slotsStillA, _ := chatfilelink.FileRefCacheStats(flHost); slotsStillA != 1 {
+		t.Fatalf("projA 槽位应被保留而非重建：slots=%d want=1", slotsStillA)
+	}
+	_ = chatfilelink.ResolveCachedExternalFileRef(a, flHost, projB, "sess-b", "ext:change", filepath.Join(canonB, "change.go"), 0, 0)
+	if slotsRebuiltB, _ := chatfilelink.FileRefCacheStats(flHost); slotsRebuiltB != 2 {
+		t.Fatalf("projB 槽位应已被驱逐并在重新解析后重建：slots=%d want=2", slotsRebuiltB)
 	}
 	idx.Mu.Lock()
 	atA := idx.Roots[canonA].At
@@ -254,10 +258,11 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 		t.Fatal("projB 的工作区索引应被精准标过期以便按需刷新")
 	}
 
-	// 2. 激活会话 A 修改 projA 文件：应正常清空 projA 的 FileExistCache。
+	// 2. 激活会话 A 修改 projA 文件：应正常清空 FileRefCache。
 	curReplyA := &statetranscript.ChatMessage{Id: 2}
 	depsA := CallbackDeps{
 		App:               a,
+		Host:              &Host{SessionOps: SessionOps{FileLink: flHost}},
 		View:              a.Views["sess-a"],
 		CurReply:          &curReplyA,
 		ScopeCWD:          projA,
@@ -268,8 +273,8 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 		llm.Content{ID: "call-a", Name: "write", Input: []byte(`{"path":"a.go"}`)},
 		llm.Content{DiffPath: "a.go"},
 	)
-	if a.Composer.FileExistCache != nil || a.Composer.FileExistCWD != "" {
-		t.Fatalf("修改激活工作区 projA 应清空 FileExistCache：cache=%v cwd=%q", a.Composer.FileExistCache, a.Composer.FileExistCWD)
+	if slotsAfterA, _ := chatfilelink.FileRefCacheStats(flHost); slotsAfterA != 0 {
+		t.Fatalf("修改激活工作区 projA 应清空 FileRefCache：slots=%d", slotsAfterA)
 	}
 }
 
@@ -407,17 +412,17 @@ func TestRevertAndEditResendForNonActiveSessionIsolation(t *testing.T) {
 		RT:        rt,
 		DataDir:   dataDir,
 		CurrentID: sA.ID,
-		Models: []pane.ComposerModel{
-			{Id: "p/model-a", ProviderID: "p", ModelID: "model-a"},
-			{Id: "p/model-b", ProviderID: "p", ModelID: "model-b"},
-		},
-		ModelIdx: 0,
-		Sessions: []session.Summary{sA, sB},
+		Sessions:  []session.Summary{sA, sB},
 		Views: map[string]*state.SessionView{
 			sA.ID: {Id: sA.ID, Messages: []*statetranscript.ChatMessage{msgA}},
 			sB.ID: {Id: sB.ID, Messages: []*statetranscript.ChatMessage{msgB, replyB}},
 		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "p/model-a", ProviderID: "p", ModelID: "model-a"},
+		{Id: "p/model-b", ProviderID: "p", ModelID: "model-b"},
+	})
+	a.SetModelIdx(0)
 	a.AgentRuntime.Workflow.FileChanges = fcMgr
 	a.Composer.Input = "正在输入的 A 草稿"
 	a.Composer.Attachments = []pane.PendingAttachment{{Id: "att-a", Name: "a.png"}}

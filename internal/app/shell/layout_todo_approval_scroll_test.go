@@ -181,7 +181,8 @@ func TestApprovalOverlayFloatsAboveComposerWithoutCompressingTranscript(t *testi
 
 	// 弹出命令审批卡「允许运行命令？」。
 	respCh := make(chan agent.ApprovalDecision, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{
 			ID:          "appr-ui15-cmd",
 			SessionID:   sv.Id,
@@ -192,7 +193,7 @@ func TestApprovalOverlayFloatsAboveComposerWithoutCompressingTranscript(t *testi
 		},
 		RespCh:    respCh,
 		ExpiresAt: h.now().Add(5 * time.Minute),
-	}}
+	})
 	h.app.BumpApprovals()
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)

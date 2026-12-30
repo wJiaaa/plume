@@ -42,14 +42,14 @@ func TestSettingsOverlayPrewarmsOnceInvisiblyAfterStartup(t *testing.T) {
 	if *builds != 1 {
 		t.Fatalf("启动约 3 秒后应预构建一次设置页，实际 %d 次", *builds)
 	}
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("预热不得打开设置")
 	}
 	if !bytes.Equal(before, h.tester.Image().Pix) {
 		t.Fatal("预热帧不得改变任何像素")
 	}
 
-	h.app.Settings.OpenAtLoginLoaded = false
+	h.app.Settings.SetOpenAtLoginLoaded(false)
 	h.tester.Advance(10 * time.Second)
 	h.tester.Frame()
 	if *builds != 1 {
@@ -74,7 +74,7 @@ func TestSettingsOverlaySkipsPrewarmAfterRealOpen(t *testing.T) {
 		t.Fatalf("打开设置时应构建一次常规页，实际 %d 次", *builds)
 	}
 
-	h.app.Settings.OpenAtLoginLoaded = false
+	h.app.Settings.SetOpenAtLoginLoaded(false)
 	h.tester.Advance(5 * time.Second)
 	h.tester.Frame()
 	if *builds != 1 {

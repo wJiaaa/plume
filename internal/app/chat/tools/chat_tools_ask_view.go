@@ -60,7 +60,7 @@ func (a *view) buildAskOptionPreviewPane(
 	})
 	// 严格只读 Markdown 选项：allowRemote 默认 false（禁远端图），所有点击/文件签/命令回调均为 nil。
 	readOnlyOpts := &uimarkdown.Options{
-		Theme:      func() *uimarkdown.Theme { return chatmd.PreviewMarkdownTheme(a.app, pal.Get()) },
+		Theme:      func() *uimarkdown.Theme { return chatmd.PreviewMarkdownTheme(a.app, a.host.Markdown, pal.Get()) },
 		HardBreaks: true,
 	}
 	ui.Show(func() bool { return previewMemo.Get() != "" }, func() {

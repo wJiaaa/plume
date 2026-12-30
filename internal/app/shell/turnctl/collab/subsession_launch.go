@@ -571,6 +571,10 @@ func forkRecordsIntoSession(ctx context.Context, store *session.Store, srcID, ds
 	if _, err := store.Get(ctx, srcID); err != nil {
 		return err
 	}
+	srcCtx, err := store.ContextStrict(ctx, srcID)
+	if err != nil {
+		return err
+	}
 	recs, err := store.Records(ctx, srcID)
 	if err != nil {
 		return err
@@ -604,7 +608,7 @@ func forkRecordsIntoSession(ctx context.Context, store *session.Store, srcID, ds
 			return err
 		}
 	}
-	if srcCtx, err := store.Context(ctx, srcID); err == nil && !srcCtx.IsEmpty() {
+	if !srcCtx.IsEmpty() {
 		kept := session.KeptContextRecordForRecords(srcCtx, copied, true)
 		kept.Views = nil
 		kept.ViewsAt = 0

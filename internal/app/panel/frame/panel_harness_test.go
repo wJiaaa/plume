@@ -106,24 +106,30 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		return et
 	}
 	a.filesHost = panelfiles.Host{
-		OpenFilePreview: func(filePath string) {
-			panelpreview.OpenFilePreview(&a.App, &a.previewHost, filePath)
+		Deps: panelfiles.Deps{
+			OpenFilePreview: func(filePath string) {
+				panelpreview.OpenFilePreview(&a.App, &a.previewHost, filePath)
+			},
 		},
 	}
 	a.gitHost = panelgit.Host{
-		OpenFilePreview: func(filePath string) {
-			panelpreview.OpenFilePreview(&a.App, &a.previewHost, filePath)
+		Deps: panelgit.Deps{
+			OpenFilePreview: func(filePath string) {
+				panelpreview.OpenFilePreview(&a.App, &a.previewHost, filePath)
+			},
+			PlumeEditorTheme:    plumeEditorTheme,
+			RefreshGitStatusFor: func(string, bool) {},
+			LoadBranchesFor:     func(string) {},
 		},
-		PlumeEditorTheme:    plumeEditorTheme,
-		RefreshGitStatusFor: func(string, bool) {},
-		LoadBranchesFor:     func(string) {},
 	}
 	a.previewHost = panelpreview.Host{
-		ConfigureDocumentMarkdownOptions: func(_ *markdown.Options, _ theme.Palette, _, _ string) {},
-		OpenFilesPanel:                   func() { panelfiles.OpenFilesPanel(&a.App, &a.filesHost) },
-		PlumeEditorTheme:                 plumeEditorTheme,
-		ReplyMarkdownTheme: func(p theme.Palette) *markdown.Theme {
-			return markdown.DefaultTheme(&ui.Theme{Dark: p.Dark})
+		Deps: panelpreview.Deps{
+			ConfigureDocumentMarkdownOptions: func(_ *markdown.Options, _ theme.Palette, _, _ string) {},
+			OpenFilesPanel:                   func() { panelfiles.OpenFilesPanel(&a.App, &a.filesHost) },
+			PlumeEditorTheme:                 plumeEditorTheme,
+			ReplyMarkdownTheme: func(p theme.Palette) *markdown.Theme {
+				return markdown.DefaultTheme(&ui.Theme{Dark: p.Dark})
+			},
 		},
 	}
 	a.frameHost = panelframe.Host{
@@ -309,7 +315,7 @@ func TestPanelHarnessCloseAddMenuViaAppHost(t *testing.T) {
 	if err := os.WriteFile(samplePath, []byte("# Hello\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Projects = []project.Project{{ID: "p-pop", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-pop", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-pop", ProjectID: "p-pop", CWD: root, Title: "popover-test"}})
 	h.app.CommitActiveSession("s-pop")
 	h.app.SyncStageNav()

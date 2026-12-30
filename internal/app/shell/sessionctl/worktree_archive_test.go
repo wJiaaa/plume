@@ -111,12 +111,12 @@ func TestHandleWorktreeArchiveRapidArchiveRestoreDeletePreventsStaleResurrection
 	app := &state.App{
 		RT:             rt,
 		DataDir:        dataDir,
-		Projects:       []project.Project{{ID: "proj-a004", Name: "ProjA004", Path: repo}},
 		Sessions:       []session.Summary{sum},
 		Views:          map[string]*state.SessionView{},
 		SessionWindows: map[string]*state.SessionPopoutWindow{},
 		SessionList:    sidebarsess.NewSessionListState(),
 	}
+	app.ReplaceProjects([]project.Project{{ID: "proj-a004", Name: "ProjA004", Path: repo}})
 	app.Composer.InitDefaults()
 	app.AgentRuntime.Workflow.EnsureInit()
 
@@ -238,7 +238,9 @@ func TestHandleWorktreeArchiveRapidArchiveRestoreDeletePreventsStaleResurrection
 		t.Fatal(err)
 	}
 	ctrl.SidebarSess = &sidebarsess.Host{
-		OnSessionArchivedOrDeleted: ctrl.OnSessionArchivedOrDeleted,
+		Deps: sidebarsess.Deps{
+			OnSessionArchivedOrDeleted: ctrl.OnSessionArchivedOrDeleted,
+		},
 	}
 	ctrl.CleanupDeletedSessions([]string{sum.ID}, nil)
 	close(releaseRestore2)
@@ -373,7 +375,9 @@ func TestOnWorktreeCWDChangedIgnoresInvalidTargetsAndScopesWorkspaceSwitch(t *te
 	workspaceSwitches := 0
 	ctrl := New(app)
 	ctrl.SidebarProj = &sidebarproj.Host{
-		SyncOpenPanelsWorkspace: func(bool) { workspaceSwitches++ },
+		Deps: sidebarproj.Deps{
+			SyncOpenPanelsWorkspace: func(bool) { workspaceSwitches++ },
+		},
 	}
 
 	// 1. 失效目标（空 ID、未知会话、已弃置视图、已归档会话）均不得写入 WorkspaceCache 或触发工作区切换。
@@ -515,7 +519,9 @@ func TestOnSessionArchivedOrDeletedUniqueExecutionChain(t *testing.T) {
 	// 4. 删除（含 CleanupDeletedSessions 重复 ID 去重、删前快照保留与 settled 跳过 RT 清理）：按既定顺序唯一执行。
 	steps = nil
 	ctrl.SidebarSess = &sidebarsess.Host{
-		OnSessionArchivedOrDeleted: ctrl.OnSessionArchivedOrDeleted,
+		Deps: sidebarsess.Deps{
+			OnSessionArchivedOrDeleted: ctrl.OnSessionArchivedOrDeleted,
+		},
 	}
 	ctrl.CleanupDeletedSessions([]string{"s-del", "s-del", "s-settled"}, map[string]bool{"s-settled": true})
 	wantDelPrefix := []string{

@@ -314,8 +314,8 @@ func TestComposerBuiltinClearAndCommandsValidation(t *testing.T) {
 	h.tester.Type("/commands extra")
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEnter)
-	if h.app.Settings.SettingsOpen || h.app.Composer.Input != "/commands extra" {
-		t.Fatalf("/commands 带参数不应打开设置页并应保留输入：open=%v input=%q", h.app.Settings.SettingsOpen, h.app.Composer.Input)
+	if h.app.Settings.IsOpen() || h.app.Composer.Input != "/commands extra" {
+		t.Fatalf("/commands 带参数不应打开设置页并应保留输入：open=%v input=%q", h.app.Settings.IsOpen(), h.app.Composer.Input)
 	}
 	h.app.PendingToasts = nil
 	h.app.turns.SendFromComposer("/commands extra")
@@ -333,8 +333,8 @@ func TestComposerBuiltinClearAndCommandsValidation(t *testing.T) {
 	h.tester.Type("/commands")
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEnter)
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SettingsSectionID("commands") || h.app.Composer.Input != "" {
-		t.Fatalf("/commands 应清空输入并打开 commands 设置页：open=%v sec=%q input=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.app.Composer.Input)
+	if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SettingsSectionID("commands") || h.app.Composer.Input != "" {
+		t.Fatalf("/commands 应清空输入并打开 commands 设置页：open=%v sec=%q input=%q", h.app.Settings.IsOpen(), h.app.Settings.Section(), h.app.Composer.Input)
 	}
 }
 

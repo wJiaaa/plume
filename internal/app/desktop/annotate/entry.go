@@ -6,8 +6,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Host 定义看图器标注模态浮层所需的最小跨大域回调契约，并持有主线程独占的当前标注会话（零锁、零全局 map）。
-type Host struct {
+// Deps 定义看图器标注模态浮层所需的最小跨大域回调契约。
+type Deps struct {
 	ApplyComposerDraft func(sessionID, text string, appendMode bool, attachPaths []string)
 	AttachFallbackPNG  func(sessionID, outName string, raw []byte) error
 	PushToast          func(ui.Toast)
@@ -16,6 +16,11 @@ type Host struct {
 	MediaDir       func() string
 	SaveFileDialog func(mygo.SaveDialogOptions) (string, error)
 	PostUI         func(func())
+}
+
+// Host 组合看图器标注浮层的外部依赖 Deps 与主线程独占的当前标注会话（零锁、零全局 map）。
+type Host struct {
+	Deps
 
 	session    *Session
 	sessionSig *ui.Signal[*Session]

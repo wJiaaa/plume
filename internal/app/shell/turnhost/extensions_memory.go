@@ -109,15 +109,27 @@ type ExtensionOps struct {
 	CleanupRequestCard    func(requestID string)
 }
 
-// Host 组合 turnhost 包所需的四个正交跨业务域子契约及主线程扩展中心快照缓存，取代隐式 state.Bus 与 any 缓存访问。
+// Host 组合 turnhost 包所需的四个正交跨业务域子契约、扩展中心交互状态及主线程快照缓存，取代隐式 state.Bus 与 any 缓存访问。
 type Host struct {
 	SessionOps
 	TurnOps
 	WorkspaceOps
 	ExtensionOps
 
+	// extensionsHub 由 UI 主线程独占访问，承载扩展中心（技能/连接器/插件市场）的页签、搜索、弹窗与 OAuth 在途状态。
+	extensionsHub stateext.HubState
 	// extHubCache 归属 UI 主线程独占的扩展中心 2s TTL 快照缓存，通过包级 extHubCacheGen 原子世代号响应失效。
 	extHubCache *extensionsHubSnapshot
+	// extHubIconGen 记录最近一次同步清理图标负缓存与本地 file: 图标缓存时对应的 extHubCacheGen。
+	extHubIconGen uint64
+}
+
+// ExtensionsHub 返回由 Host 独占的扩展中心交互状态；nil 接收者返回 nil。
+func (h *Host) ExtensionsHub() *stateext.HubState {
+	if h == nil {
+		return nil
+	}
+	return &h.extensionsHub
 }
 
 func (h *Host) orEmpty() *Host {
@@ -366,9 +378,10 @@ func resolveMemorySummarizeTargetOnUI(s *state.App, h *Host, preferredID string)
 	if s == nil {
 		return memorySummarizeTarget{cap: stateext.ResolveMemorySummarizeCapability(false, "", false, "", "", pluginapi.EngineCapabilities{}, hasOneshot)}
 	}
+	models := s.Models()
 	findModel := func(want string) (pane.ComposerModel, bool) {
 		if w := strings.TrimSpace(want); w != "" {
-			for _, m := range s.Models {
+			for _, m := range models {
 				if m.Id == w || m.ModelID == w {
 					return m, true
 				}
@@ -383,7 +396,7 @@ func resolveMemorySummarizeTargetOnUI(s *state.App, h *Host, preferredID string)
 		return host.ResolveComposerModelPricing(m)
 	}
 	// 第一级：按 preferred -> TitleModel -> Active -> Prefs.Model -> 其余候选 查找可用直连 host_models 模型。
-	candidates := make([]pane.ComposerModel, 0, len(s.Models)+4)
+	candidates := make([]pane.ComposerModel, 0, len(models)+4)
 	for _, id := range []string{preferredID, s.Prefs.TitleModel()} {
 		if m, ok := findModel(id); ok {
 			candidates = append(candidates, m)
@@ -395,7 +408,7 @@ func resolveMemorySummarizeTargetOnUI(s *state.App, h *Host, preferredID string)
 	if m, ok := findModel(s.Prefs.Model()); ok {
 		candidates = append(candidates, m)
 	}
-	candidates = append(candidates, s.Models...)
+	candidates = append(candidates, models...)
 	for _, m := range candidates {
 		if host.CreateTurnModel == nil || !m.EngineMeta().CanDirectAPI() {
 			continue

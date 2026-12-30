@@ -59,6 +59,7 @@ import (
 	"plume/internal/app/sidebar/rail/sessioncards"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
 	statenav "plume/internal/app/state/interaction/navigation"
 	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/kit/pane"
@@ -158,6 +159,7 @@ type app struct {
 	mainWin            atomic.Pointer[mygo.Window]
 	mainFrameHandle    ui.Element
 	lastChromeRight    float32
+	columnSig          [6]float32
 	platformOS         string
 	worktreeCoord      *wt.Coordinator
 	railPanel          railPanelState
@@ -218,11 +220,9 @@ func newApp(dataDir string, store *session.Store, pref prefs.Preferences, update
 			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{},
 		},
 		SessionWindows: map[string]*state.SessionPopoutWindow{},
-		Settings: state.SettingsUIState{
-			SettingsSection: statenav.SecGeneral,
-		},
 		PluginSurfaces: pluginsurface.NewState(nil),
 	}}
+	a.Settings.SetSection(statenav.SecGeneral)
 	a.sessionCards = sessioncards.NewCoordinator(
 		&a.App,
 		func() bool { return a.Prefs.PluginEnabled(setcollab.SessionCardsPluginID, true) },
@@ -379,7 +379,7 @@ func (a *app) close() {
 			draft.Cancel()
 		}
 		deskupdater.ShutdownAndFlush(&a.App, deskupdater.DefaultShutdownFlushTimeout)
-		a.AgentRuntime.ExtensionsHub.CancelAllOAuth()
+		a.turnHost.ExtensionsHub().CancelAllOAuth()
 		a.SessionList.HoverCard.CancelLoad()
 	}, func() {
 		deskwin.CloseAllSessionTerminals(&a.App, &a.desktop.windows)
@@ -389,6 +389,18 @@ func (a *app) close() {
 			log.Printf("terminal shutdown wait timed out after 2.5s")
 		}
 	})
+}
+
+// openPluginMarket 退出独立活动栏页面，切至扩展中心并聚焦「插件市场」标签页。
+func (a *app) openPluginMarket() {
+	if a == nil {
+		return
+	}
+	a.LeavePluginRailPage()
+	a.AgentRuntime.SidebarNav.OpenExtensions(a.turnHost.ExtensionsHub(), stateext.TabPlugins)
+	a.PluginsSignals().BumpExtHub()
+	a.SyncStageNav()
+	a.SidebarSignals().BumpShortcuts()
 }
 
 // closeDeviceServices 按稳定逆序幂等回收全局热键/采屏、协作定时调度、WebView 与动作宿主。

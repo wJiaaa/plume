@@ -9,8 +9,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义外观设置页所需的跨大域回调契约，并持有本域长生命周期私有状态指针。
-type Host struct {
+// Deps 定义外观设置页所需的跨大域回调依赖契约。
+type Deps struct {
 	ActiveSkinOverride         func() *theme.SkinOverride
 	ActiveStudioSkinInfo       func() (name, base string, ok bool)
 	ApplySkinStudioID          func(id *string) bool
@@ -18,8 +18,13 @@ type Host struct {
 	SetFontSmoothingPreference func(on bool, restartToast string)
 	SetThemeSource             func(source mygo.ThemeSource)
 	SetWindowVibrancy          func(on bool)
+}
 
-	// fonts 与 ui 仅在主线程读写，私有持有避免 shell 反射接线误检并支持重接线保留。
+// Host 承载外观设置页的外部依赖（Deps）并持有本域长生命周期私有运行态指针，重装配时仅替换 Deps 即可保留状态。
+type Host struct {
+	Deps
+
+	// fonts 与 ui 仅在主线程读写，私有持有于 Host 上以便原地替换 Deps 重装配时原样保留。
 	fonts *AppearanceFontsState
 	ui    *AppearanceUIState
 }
@@ -67,15 +72,6 @@ func (h *Host) CloseTransientOverlays() {
 	if h != nil && h.ui != nil {
 		h.ui.CloseTransientOverlays()
 	}
-}
-
-// PreserveRuntimeStateFrom 在壳层重接线重建 Host 结构体时保留字体探测状态与取色器状态指针。
-func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
-	if h == nil || prev == nil {
-		return
-	}
-	h.fonts = prev.fonts
-	h.ui = prev.ui
 }
 
 func (h *Host) orEmpty() *Host {

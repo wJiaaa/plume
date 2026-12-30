@@ -406,24 +406,23 @@ func ExecuteRevertWithFiles(
 	rt.Spawn(func() { run(true) })
 }
 
-func syncExtensionsHub(s *state.App) {
+func syncExtensionsHub(s *state.App, th *Host) {
 	if s == nil {
 		return
 	}
-	sidebarext.SyncHubState(&s.AgentRuntime.ExtensionsHub)
+	if hub := th.ExtensionsHub(); hub != nil {
+		sidebarext.SyncHubState(hub)
+	}
 	s.PluginsSignals().BumpExtHub()
 }
 
 func cancelSessionElicitation(s *state.App, sessionID string) {
 	sid := strings.TrimSpace(sessionID)
-	if s == nil || sid == "" || len(s.AgentRuntime.Approvals) == 0 {
+	if s == nil || sid == "" || len(s.AgentRuntime.Approvals()) == 0 {
 		return
 	}
-	kept := s.AgentRuntime.Approvals[:0]
-	changed := false
-	for _, pa := range s.AgentRuntime.Approvals {
+	removed := s.AgentRuntime.RemoveApprovalsWhere(func(pa *state.PendingApproval) bool {
 		if pa != nil && pa.Kind == statewf.RequestKindElicitation && pa.Req.SessionID == sid {
-			changed = true
 			pa.SettleOnce.Do(func() {
 				pa.Answering = true
 				if pa.Elicit != nil {
@@ -431,16 +430,14 @@ func cancelSessionElicitation(s *state.App, sessionID string) {
 				}
 			})
 			s.ClearCollapsedApprovalID(pa.Req.ID)
-			continue
+			return true
 		}
-		kept = append(kept, pa)
-	}
-	if !changed {
+		return false
+	})
+	if removed == 0 {
 		return
 	}
-	s.AgentRuntime.Approvals = kept
 	s.SyncHumanWaitMetrics(sid, time.Now())
-	s.BumpApprovals()
 	s.ViewSignal(sid, s.Views[sid]).BumpRunning()
 }
 

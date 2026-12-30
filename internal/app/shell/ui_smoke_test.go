@@ -174,7 +174,7 @@ func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 	if !act2 || act1 {
 		t.Fatalf("应仅触发第二条 Toast 的 OnAction：act1=%v act2=%v", act1, act2)
 	}
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("常规 Toast 操作不应误关设置弹窗")
 	}
 
@@ -229,7 +229,7 @@ func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
 
 	// 带 IsDefault=true（medium）的模型在用户未手动设档时，应解析到 medium 而非被强压到 off。
 	h := newHarness(t)
-	h.app.Models = []pane.ComposerModel{{
+	h.app.ReplaceModels([]pane.ComposerModel{{
 		Id:               "p/reasoner",
 		Name:             "Reasoner",
 		SupportsThinking: true,
@@ -239,8 +239,8 @@ func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
 			{ID: llm.ThinkingMedium, IsDefault: true},
 			{ID: llm.ThinkingHigh},
 		},
-	}}
-	h.app.ModelIdx = 0
+	}})
+	h.app.SetModelIdx(0)
 	model := h.app.CurrentComposerModel(0)
 	gotEffort := llm.EffectiveThinking(chatmodelmenu.ActiveThinkingEffort(&h.app.App, &h.app.chat.modelmenu), model.SupportsThinking, model.ThinkingOptions)
 	if gotEffort != llm.ThinkingMedium {
@@ -292,8 +292,8 @@ func TestRegressionSmokeClickDoesNotLockListDrag(t *testing.T) {
 	rowRect := findSidebarSessionRow(t, h, "项目内会话一")
 	h.tester.ClickAt(ui.Point{X: rowRect.X + rowRect.W/2, Y: rowRect.Y + rowRect.H/2})
 	h.settle()
-	if h.app.SessionList.SessDrag.Active {
-		t.Fatalf("普通单击会话后 sessDrag.active 必须立刻清零，否则后续拖拽全部瘫痪：%#v", h.app.SessionList.SessDrag)
+	if h.app.SessionList.SessDrag().Active {
+		t.Fatalf("普通单击会话后 sessDrag.active 必须立刻清零，否则后续拖拽全部瘫痪：%#v", h.app.SessionList.SessDrag())
 	}
 
 	// 普通原地单击项目头，松手帧不得残留 projDrag.active。
@@ -303,8 +303,8 @@ func TestRegressionSmokeClickDoesNotLockListDrag(t *testing.T) {
 	}
 	h.tester.ClickAt(ui.Point{X: projRect.X + projRect.W/2, Y: projRect.Y + projRect.H/2})
 	h.settle()
-	if h.app.SessionList.ProjDrag.Active {
-		t.Fatalf("普通单击项目后 projDrag.active 必须立刻清零，否则后续项目拖拽瘫痪：%#v", h.app.SessionList.ProjDrag)
+	if h.app.SessionList.ProjDrag().Active {
+		t.Fatalf("普通单击项目后 projDrag.active 必须立刻清零，否则后续项目拖拽瘫痪：%#v", h.app.SessionList.ProjDrag())
 	}
 }
 
@@ -315,11 +315,11 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 	ctx := context.Background()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
-	if len(h.app.Models) < 2 {
-		t.Fatalf("testGateway 应至少提供 2 个模型，实际=%d", len(h.app.Models))
+	if len(h.app.Models()) < 2 {
+		t.Fatalf("testGateway 应至少提供 2 个模型，实际=%d", len(h.app.Models()))
 	}
-	targetModelID := h.app.Models[0].Id
-	h.app.ModelIdx = 1
+	targetModelID := h.app.Models()[0].Id
+	h.app.SetModelIdx(1)
 	s, err := h.store.Create(ctx)
 	if err != nil {
 		t.Fatal(err)

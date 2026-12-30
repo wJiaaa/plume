@@ -38,19 +38,15 @@ type userBubbleAttMenuPayload struct {
 }
 
 // BuildStaticMarkdown 使用应用当前的 Markdown 主题渲染一段只读静态 Markdown 正文（供子会话任务简报与报告卡复用）。
-func BuildStaticMarkdown(a *state.App, key, text string) {
+func BuildStaticMarkdown(a *state.App, h *Host, key, text string) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
 	opts := &markdown.Options{HardBreaks: true}
-	if a != nil {
-		if theme.IsBound() {
-			pal := theme.Reader()
-			opts.Theme = func() *markdown.Theme { return chatmd.ReplyMarkdownTheme(a, pal.Get()) }
-		} else if a.Composer.MdTheme != nil {
-			mdTheme := a.Composer.MdTheme
-			opts.Theme = func() *markdown.Theme { return mdTheme }
-		}
+	if a != nil && theme.IsBound() {
+		pal := theme.Reader()
+		mdHost := h.orEmpty().Markdown
+		opts.Theme = func() *markdown.Theme { return chatmd.ReplyMarkdownTheme(a, mdHost, pal.Get()) }
 	}
 	markdown.View(text, opts).Key(key)
 }

@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
@@ -544,9 +543,9 @@ func (a *App) DismissSessionGroupUI() {
 	g.Menu = nil
 	g.Dialog = nil
 	g.DeleteConfirm = nil
-	g.Drag = statenav.SidebarVerticalDragState{DragY: g.Drag.DragY}
-	a.SessionList.SessDrag.HoverGroupID = ""
-	a.SessionList.SessDrag.HoverUngroup = ""
+	g.Drag.ResetPreservingSignal()
+	a.SessionList.sessDrag.HoverGroupID = ""
+	a.SessionList.sessDrag.HoverUngroup = ""
 	if a.SessionList.Menu != nil && a.SessionList.Menu.Mode == "groups" {
 		a.SessionList.Menu.Mode = ""
 	}

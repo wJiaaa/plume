@@ -18,7 +18,7 @@ import (
 func (a *view) thinkingModelAndOptionsForPane(cp *pane.ChatPane) (pane.ComposerModel, []kit.ThinkingOption, int) {
 	model, ok := a.modelForPane(cp)
 	if !ok {
-		model = a.app.CurrentComposerModel(a.app.ModelIdx)
+		model = a.app.CurrentComposerModel(a.app.ModelIdx())
 	}
 	options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
 	idx := kit.ThinkingOptionIndex(a.thinkingEffortForPane(cp), options)
@@ -26,12 +26,12 @@ func (a *view) thinkingModelAndOptionsForPane(cp *pane.ChatPane) (pane.ComposerM
 }
 
 func (a *view) paneHasAdjustableThinking(cp *pane.ChatPane) bool {
-	if len(a.app.Models) == 0 {
+	if len(a.app.Models()) == 0 {
 		return false
 	}
 	model, ok := a.modelForPane(cp)
 	if !ok {
-		model = a.app.CurrentComposerModel(a.app.ModelIdx)
+		model = a.app.CurrentComposerModel(a.app.ModelIdx())
 	}
 	return kit.ModelHasAdjustableThinking(model.SupportsThinking, model.ThinkingOptions)
 }

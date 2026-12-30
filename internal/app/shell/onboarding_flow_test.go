@@ -50,7 +50,7 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 	if !replayed {
 		t.Fatal("设置页重看引导入口应触发新 3D 开场重播")
 	}
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("重播新开场应先关闭设置弹窗")
 	}
 	if h.app.MainWindow().IsOnboardingOpen() {
@@ -61,8 +61,8 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 	deskonboarding.Open(&h.app.desktop.onboarding, &h.app.onboarding, h.now())
 	h.tester.Frame()
 
-	if !h.app.MainWindow().IsOnboardingOpen() || h.app.Settings.SettingsOpen {
-		t.Fatalf("直接打开旧开始页应关闭设置并激活 Onboarding: onboarding=%v settings=%v", h.app.MainWindow().IsOnboardingOpen(), h.app.Settings.SettingsOpen)
+	if !h.app.MainWindow().IsOnboardingOpen() || h.app.Settings.IsOpen() {
+		t.Fatalf("直接打开旧开始页应关闭设置并激活 Onboarding: onboarding=%v settings=%v", h.app.MainWindow().IsOnboardingOpen(), h.app.Settings.IsOpen())
 	}
 	if h.app.onboarding.Phase != deskonboarding.PhaseLaunch {
 		t.Fatalf("打开后应直接进入 PhaseLaunch，实际 %v", h.app.onboarding.Phase)

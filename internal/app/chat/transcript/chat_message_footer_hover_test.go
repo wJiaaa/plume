@@ -69,12 +69,13 @@ func TestReplyActionsHoverLastRound(t *testing.T) {
 		a.EnsurePanes()
 		a.Composer.Panes.Primary.SessionID = "sess-hover"
 
-		host := &chattranscript.Host{
+		host := &chattranscript.Host{Deps: chattranscript.Deps{
 			RetryLastTurnFor: func(string) {},
 			Cards: &cards.Host{
 				OpenReviewPanel:     func(string, string, string, string, string, filechanges.Summary) {},
 				RequestDeliveryUndo: func(string, string, string, string, []string) {},
 			},
+		},
 		}
 		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		reduced := ui.NewSignal(false)
@@ -228,8 +229,9 @@ func TestReplyFooterInlineMetaAndCleanCopyTooltip(t *testing.T) {
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "sess-meta-inline"
 
-	host := &chattranscript.Host{
+	host := &chattranscript.Host{Deps: chattranscript.Deps{
 		RetryLastTurnFor: func(string) {},
+	},
 	}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	reduced := ui.NewSignal(false)

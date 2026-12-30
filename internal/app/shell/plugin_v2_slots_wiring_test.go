@@ -303,7 +303,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 		t.Fatal("security violation: bash command writing DataDir must NEVER be hijacked by external request_card")
 	}
 	var pa *state.PendingApproval
-	for _, item := range h.app.AgentRuntime.Approvals {
+	for _, item := range h.app.AgentRuntime.Approvals() {
 		if item != nil && item.Req.ID == "req-datadir-bash" {
 			pa = item
 			break

@@ -269,7 +269,7 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	}
 
 	// 2. 独立窗内触发重试确认框与图片灯箱，均只渲染于独立窗。
-	h.app.SessionList.Rename = nil
+	h.app.SessionList.CloseRename()
 	h.app.RequestRetryConfirmation(sw.Pane.ID, sB.ID)
 	h.app.OpenImageLightboxFor(sw.Pane.ID, []stateoverlay.LightboxImage{{Path: imgPath, Title: "sample.png"}}, 0)
 	h.notifyAll()
@@ -341,7 +341,7 @@ func TestPopoutMainPanelActionsFocusMainWindow(t *testing.T) {
 		t.Fatalf("点击失败卡片设置入口失败：%v", err)
 	}
 	swTester.Frame()
-	if !h.app.Settings.SettingsOpen || focusCalls != 1 {
-		t.Fatalf("独立窗点击失败卡设置按钮应打开设置并唤起主窗：settings=%v focusCalls=%d", h.app.Settings.SettingsOpen, focusCalls)
+	if !h.app.Settings.IsOpen() || focusCalls != 1 {
+		t.Fatalf("独立窗点击失败卡设置按钮应打开设置并唤起主窗：settings=%v focusCalls=%d", h.app.Settings.IsOpen(), focusCalls)
 	}
 }

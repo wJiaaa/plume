@@ -512,8 +512,8 @@ func (a *view) resolveWelcomeViewportHeight(cp *pane.ChatPane, winSize ui.Reader
 	if cp != nil && cp.StageH > 0 {
 		return max(float32(0), cp.StageH-bannerH)
 	}
-	if (cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit())) && a.app.ChatSplit.StageH > 0 {
-		return max(float32(0), a.app.ChatSplit.StageH-bannerH)
+	if (cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit())) && a.app.ChatSplit.StageH() > 0 {
+		return max(float32(0), a.app.ChatSplit.StageH()-bannerH)
 	}
 	if cp != nil && cp.PaneRect.H > 0 {
 		return max(float32(0), cp.PaneRect.H-bannerH)

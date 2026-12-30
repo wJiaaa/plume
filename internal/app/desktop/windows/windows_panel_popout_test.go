@@ -150,7 +150,7 @@ func TestPanelPopoutViewMountsOverlaysAndShortcuts(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-main",
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			PanelTabIcon:         func(statewf.PanelTabRef) *ui.SVG { return icons.Folder },
 			PanelTabLabel:        func(statewf.PanelTabRef, locales.Messages) string { return "项目文件" },
@@ -163,6 +163,7 @@ func TestPanelPopoutViewMountsOverlaysAndShortcuts(t *testing.T) {
 			BuildPluginPanelOverlays:   plug.buildPanelOverlays,
 			HandlePluginGlobalShortcut: plug.handleGlobalShortcut,
 		},
+	},
 	}
 
 	pw := &PanelPopoutWindow{
@@ -231,7 +232,7 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 		},
 	}
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			PanelTabIcon:         func(statewf.PanelTabRef) *ui.SVG { return icons.FileText },
 			PanelTabLabel:        func(statewf.PanelTabRef, locales.Messages) string { return "README.md" },
@@ -244,6 +245,7 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 				})
 			},
 		},
+	},
 		panelWindows: []*PanelPopoutWindow{pw},
 	}
 
@@ -289,7 +291,7 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 			"s-pop": {Id: "s-pop", Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}},
 		},
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		WindowChromeHost: WindowChromeHost{
 			BuildBackdropLayer: func(scope string) {
 				scopes = append(scopes, scope)
@@ -301,6 +303,7 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 				ui.Box().Key("stub-composer").Style(s.Height(40), s.Width(s.Fill))
 			},
 		},
+	},
 	}
 	sw := &state.SessionPopoutWindow{
 		SessionID: "s-pop",
@@ -354,10 +357,11 @@ func TestSessionPopoutReopenLateOnClosedDoesNotKillNewWindowScope(t *testing.T) 
 		wins = append(wins, w)
 		return w
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionPopoutHost: SessionPopoutHost{
 			SessionActions: &stubSessionActions{titleByID: func(string) string { return "重开会话" }},
 		},
+	},
 	}
 
 	const sid = "s-reopen"
@@ -424,10 +428,11 @@ func TestPopoutCaptionDimmingTracksWindowModalSources(t *testing.T) {
 	sw := &state.SessionPopoutWindow{SessionID: "sess-dim"}
 	swScope := sw.EnsureScope(a)
 	var swCtx *ui.Context
-	swHost := &Host{
+	swHost := &Host{Deps: Deps{
 		WindowChromeHost: WindowChromeHost{
 			PlatformOS: "windows",
 		},
+	},
 	}
 	swTester := ui.NewTester(func() {
 		swCtx = ui.Current()
@@ -479,7 +484,7 @@ func TestPopoutCaptionDimmingTracksWindowModalSources(t *testing.T) {
 	}
 	pwScope := pw.EnsureScope(a)
 	var pwCtx *ui.Context
-	pwHost := &Host{
+	pwHost := &Host{Deps: Deps{
 		WindowChromeHost: WindowChromeHost{
 			PlatformOS: "windows",
 		},
@@ -488,6 +493,7 @@ func TestPopoutCaptionDimmingTracksWindowModalSources(t *testing.T) {
 			PanelTabLabel:        func(statewf.PanelTabRef, locales.Messages) string { return "Git" },
 			PanelTabHasGitDialog: func(int) bool { return gitDialogOpen },
 		},
+	},
 	}
 	pwTester := ui.NewTester(func() {
 		pwCtx = ui.Current()
@@ -551,7 +557,7 @@ func TestPanelPopoutWindowMountsFilesConfirmDialogs(t *testing.T) {
 	}
 	pwScope := pw.EnsureScope(a)
 
-	ovHost := &overlays.Host{
+	ovHost := &overlays.Host{Deps: overlays.Deps{
 		OverlayCoreHost: overlays.OverlayCoreHost{
 			Builders: &overlays.OverlayBuilders{
 				BuildFilesConfirmDialogs: func(win *state.WindowScope) {
@@ -571,8 +577,9 @@ func TestPanelPopoutWindowMountsFilesConfirmDialogs(t *testing.T) {
 				},
 			},
 		},
+	},
 	}
-	pwHost := &Host{
+	pwHost := &Host{Deps: Deps{
 		WindowChromeHost: WindowChromeHost{
 			Overlays: ovHost,
 		},
@@ -580,6 +587,7 @@ func TestPanelPopoutWindowMountsFilesConfirmDialogs(t *testing.T) {
 			PanelTabIcon:  func(statewf.PanelTabRef) *ui.SVG { return icons.FileText },
 			PanelTabLabel: func(statewf.PanelTabRef, locales.Messages) string { return "Files" },
 		},
+	},
 	}
 
 	var pwCtx *ui.Context

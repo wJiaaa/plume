@@ -84,9 +84,9 @@ func TestConcurrentBackgroundTasksDuringLocaleSwitchNeverRemountsWindow(t *testi
 	for _, lang := range []string{"en", "zh-Hans", "en", "zh-Hans", "en", "zh-Hans"} {
 		h.tester.SetLocale(lang)
 		h.settle()
-		if h.viewRuns != before || !h.app.Settings.SettingsOpen {
+		if h.viewRuns != before || !h.app.Settings.IsOpen() {
 			t.Fatalf("后台并发读取词条期间切到 %s 触发整窗重载或状态重置：viewRuns %d->%d settingsOpen=%v",
-				lang, before, h.viewRuns, h.app.Settings.SettingsOpen)
+				lang, before, h.viewRuns, h.app.Settings.IsOpen())
 		}
 		if !h.tester.HasText(locales.In(lang).SettingsTitle()) {
 			t.Fatalf("后台并发读取词条期间切到 %s 后文案未原地更新", lang)

@@ -72,12 +72,12 @@ func TestCollapsedProjectsShowsChevronAndLongTitleClearsAge(t *testing.T) {
 			CurrentID:   "s-long",
 			SidebarOpen: true,
 			Prefs:       stateprefs.NewStore(prefs),
-			Projects:    []project.Project{{ID: "p1", Name: "示例项目", Path: "/tmp/demo"}},
 			Sessions: []session.Summary{
 				{ID: "s-proj", Title: "项目内会话", ProjectID: "p1", UpdatedAt: now.Add(-2 * time.Hour).UnixMilli()},
 				{ID: "s-long", Title: longTitle, UpdatedAt: now.Add(-4 * time.Hour).UnixMilli()},
 			},
 		}
+		a.ReplaceProjects([]project.Project{{ID: "p1", Name: "示例项目", Path: "/tmp/demo"}})
 		p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 		tt := ui.NewTester(func() {

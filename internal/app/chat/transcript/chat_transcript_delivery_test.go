@@ -836,9 +836,10 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			BuildTranscriptFor(a, &Host{Cards: &cards.Host{
+			BuildTranscriptFor(a, &Host{Deps: Deps{Cards: &cards.Host{
 				OpenReviewPanel: func(string, string, string, string, string, filechanges.Summary) {},
-			}}, sv, cp)
+			}},
+			}, sv, cp)
 		})
 	}, 820, viewH)
 	defer tt.Close()

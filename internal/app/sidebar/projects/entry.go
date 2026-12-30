@@ -18,8 +18,8 @@ import (
 	"plume/internal/ui/atoms/display"
 )
 
-// Host 定义侧栏项目分组与工作区条所需的最小跨大域回调契约。
-type Host struct {
+// Deps 定义侧栏项目分组与工作区条所需的最小跨大域回调与子宿主依赖契约。
+type Deps struct {
 	Sessions       *sidebarsess.Host
 	SessionActions statewf.SessionActions
 	Worktree       *wt.Coordinator
@@ -39,6 +39,11 @@ type Host struct {
 	SyncOpenPanelsWorkspace      func(force bool)
 	OnWorkspaceMutated           func(cwd string, paths ...string)
 	OnSessionWorkspaceCommitted  func(sessionID, prevCWD, newCWD string)
+}
+
+// Host 承载侧栏项目域的外部依赖（Deps）并私有持有视图状态与会话移项代际记录，重装配时仅替换 Deps 即可保留状态。
+type Host struct {
+	Deps
 
 	moves map[string]*sessionMove
 	state *ViewState
@@ -76,19 +81,6 @@ func (h *Host) ViewState() *ViewState {
 		h.state = &ViewState{}
 	}
 	return h.state
-}
-
-// PreserveRuntimeStateFrom 在壳层重新装配 Host 时保留长生命周期视图状态与会话移项代际记录。
-func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
-	if h == nil || prev == nil {
-		return
-	}
-	if prev.state != nil {
-		h.state = prev.state
-	}
-	if prev.moves != nil {
-		h.moves = prev.moves
-	}
 }
 
 type view struct {
@@ -162,8 +154,8 @@ func BuildProjectPickerPopoverFor(a *state.App, h *Host, win *state.WindowScope)
 }
 
 // ToggleProjectPickerFor 切换打开或关闭目标窗格的项目选择器浮层（供顶栏项目面包屑与工作区条共用）。
-func ToggleProjectPickerFor(a *state.App, cp *pane.ChatPane) {
-	v := newView(a, nil)
+func ToggleProjectPickerFor(a *state.App, h *Host, cp *pane.ChatPane) {
+	v := newView(a, h)
 	win := a.WindowForPane(cp)
 	pickerOpen := a.Workspace.ProjectPickerOpen && win != nil &&
 		((win.AnchorPaneID == "" && !win.Popout) || cp == nil || win.AnchorPaneID == cp.ID)

@@ -57,12 +57,12 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 		RT:      rt,
 		DataDir: dir,
 		Views:   map[string]*state.SessionView{},
-		Models: []pane.ComposerModel{
-			{Id: "anthropic/claude-sonnet-4", ProviderID: "anthropic", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"},
-			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
-		},
-		ModelIdx: 0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "anthropic/claude-sonnet-4", ProviderID: "anthropic", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"},
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+	})
+	a.SetModelIdx(0)
 
 	h := &sideChatHarness{
 		store: st,
@@ -918,10 +918,10 @@ func TestSideChatInheritedModelTruncationAndDestinationRetry(t *testing.T) {
 		t.Fatal("missing parent harness must fail without silent fallback to global default")
 	}
 	// 当其他供应商/引擎存在同名 ModelID 时，仍须严格遵守 parentHarness 隔离，绝不误选错误引擎。
-	h.app.Models = append(h.app.Models,
+	h.app.ReplaceModels(append(slices.Clone(h.app.Models()),
 		pane.ComposerModel{Id: "engine-a/shared-model", ProviderID: "engine-a", AgentID: "engine-a", ModelID: "shared-model", Name: "Shared A"},
 		pane.ComposerModel{Id: "engine-b/shared-model", ProviderID: "engine-b", AgentID: "engine-b", ModelID: "shared-model", Name: "Shared B"},
-	)
+	))
 	if _, err := h.svc.ResolveInheritedModel(ctx, missingCtx.ID, "shared-model", "missing-engine"); err == nil {
 		t.Fatal("missing parent harness must fail even when another engine has the same ModelID")
 	}

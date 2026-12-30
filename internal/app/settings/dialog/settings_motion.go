@@ -44,7 +44,7 @@ func (a *view) motionHost() motionview.Host {
 		},
 		EffectiveReduced: a.app.WatchReduceMotion,
 		ReadSkinView: func() appearance.View {
-			return a.app.Appearance.View
+			return a.app.Appearance.View()
 		},
 		WatchSkinRev: func() uint64 {
 			return kit.FnvMixUint64(a.app.Appearance.SkinRev(), a.app.PluginsSignals().WatchCatalog())

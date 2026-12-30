@@ -26,7 +26,7 @@ func setup018WideProjectHarness(t *testing.T) (*harness, string) {
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.setPanelOpen(false)
 	cwd := "/repo/plume-018"
-	h.app.Projects = []project.Project{{ID: "proj-018", Name: "Plume018", Path: cwd}}
+	h.app.ReplaceProjects([]project.Project{{ID: "proj-018", Name: "Plume018", Path: cwd}})
 	h.app.SetGitStatusSnapshot(cwd, gitutil.Status{IsRepo: true, Branch: "main", Upstream: "origin/main"})
 	h.app.MainWindow().EnvCard.ActiveCWD = cwd
 	h.tester.Resize(1480, 880)

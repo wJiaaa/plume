@@ -19,7 +19,11 @@ func TestRetryConfirmationRoutesAndConsumesEscapeInOwningWindow(t *testing.T) {
 	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	a.Prefs.SetReduceMotion("on")
 	var retried string
-	h := &Host{SessionActionsHost: SessionActionsHost{RetryLastTurn: func(sid string) { retried = sid }}}
+	h := &Host{
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{RetryLastTurn: func(sid string) { retried = sid }},
+		},
+	}
 	cp := pane.NewChatPane("popout:session", pane.ModeFull)
 	popWin := a.EnsureWindow(cp.ID, true)
 	popScope := popWin.EnsurePane(cp)

@@ -40,9 +40,8 @@ func makeLargeModelMenuCatalog(n int) []pane.ComposerModel {
 }
 
 func TestModelMenuViewportGeometryAndFoldedScrollContract(t *testing.T) {
-	a := &state.App{
-		Models: makeLargeModelMenuCatalog(30),
-	}
+	a := &state.App{}
+	a.ReplaceModels(makeLargeModelMenuCatalog(30))
 	v := newView(a, nil)
 
 	sections := []modelMenuSection{
@@ -152,10 +151,10 @@ func TestModelMenuViewportGeometryAndFoldedScrollContract(t *testing.T) {
 func TestModelMenuEntryKeyboardScrollSearchCollapseAndFavorites(t *testing.T) {
 	models := makeLargeModelMenuCatalog(24)
 	a := &state.App{
-		Models:    models,
 		CurrentID: "s-menu-e3",
-		ModelIdx:  0,
 	}
+	a.ReplaceModels(models)
+	a.SetModelIdx(0)
 	a.Prefs.SetReduceMotion("on")
 	a.Prefs.SetStarredModels([]string{"openai/model-00"})
 	a.EnsurePanes()
@@ -205,8 +204,8 @@ func TestModelMenuEntryKeyboardScrollSearchCollapseAndFavorites(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if ps.ModelMenu.IsOpen() || a.ModelIdx != 20 {
-		t.Fatalf("按 Enter 后应关闭菜单并切换至 model-20 (idx=20)，got open=%v idx=%d", ps.ModelMenu.IsOpen(), a.ModelIdx)
+	if ps.ModelMenu.IsOpen() || a.ModelIdx() != 20 {
+		t.Fatalf("按 Enter 后应关闭菜单并切换至 model-20 (idx=20)，got open=%v idx=%d", ps.ModelMenu.IsOpen(), a.ModelIdx())
 	}
 
 	// 重开后测试搜索收缩与高亮重置 + 收藏保留。
@@ -237,8 +236,8 @@ func TestModelMenuEntryKeyboardScrollSearchCollapseAndFavorites(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if ps.ModelMenu.IsOpen() || a.ModelIdx != 5 {
-		t.Fatalf("搜索收缩后按 Enter 应选中唯一命中 model-05 (idx=5)，got open=%v idx=%d", ps.ModelMenu.IsOpen(), a.ModelIdx)
+	if ps.ModelMenu.IsOpen() || a.ModelIdx() != 5 {
+		t.Fatalf("搜索收缩后按 Enter 应选中唯一命中 model-05 (idx=5)，got open=%v idx=%d", ps.ModelMenu.IsOpen(), a.ModelIdx())
 	}
 
 	// 验证收藏列表保持不变且仍可切换收藏。
@@ -273,10 +272,9 @@ func TestModelMenuAuxiliaryControlsPreserveKeyboardSubmitAndTabOrder(t *testing.
 		models[i].SupportsFastMode = true
 	}
 
-	a := &state.App{
-		Models:   models,
-		ModelIdx: 0,
-	}
+	a := &state.App{}
+	a.ReplaceModels(models)
+	a.SetModelIdx(0)
 	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	ps := a.PaneScopeFor(cp)
@@ -348,8 +346,8 @@ func TestModelMenuAuxiliaryControlsPreserveKeyboardSubmitAndTabOrder(t *testing.
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if ps.ModelMenu.IsOpen() || a.ModelIdx != 2 {
-		t.Fatalf("按 Enter 应提交高亮模型 gpt-5-02 并关闭菜单：open=%v idx=%d", ps.ModelMenu.IsOpen(), a.ModelIdx)
+	if ps.ModelMenu.IsOpen() || a.ModelIdx() != 2 {
+		t.Fatalf("按 Enter 应提交高亮模型 gpt-5-02 并关闭菜单：open=%v idx=%d", ps.ModelMenu.IsOpen(), a.ModelIdx())
 	}
 
 	// 2. 键盘 Tab 仍可依次到达弹层内的辅助控件，保持完整键盘可达性。
@@ -376,10 +374,9 @@ func TestModelMenuAuxiliaryControlsPreserveKeyboardSubmitAndTabOrder(t *testing.
 	tt.Frame()
 
 	// 3. 紧凑无搜索框态（< 8 个模型）：点击触发按钮打开并点击推理刻度与速度分段后，Down+Enter 应提交高亮模型而非误触外侧触发器。
-	compact := &state.App{
-		Models:   models[:3],
-		ModelIdx: 0,
-	}
+	compact := &state.App{}
+	compact.ReplaceModels(models[:3])
+	compact.SetModelIdx(0)
 	compact.Prefs.SetReduceMotion("on")
 	cpCompact := compact.EnsurePanes().Primary
 	psCompact := compact.PaneScopeFor(cpCompact)
@@ -409,8 +406,8 @@ func TestModelMenuAuxiliaryControlsPreserveKeyboardSubmitAndTabOrder(t *testing.
 	ttCompact.Frame()
 	ttCompact.Key(0, ui.KeyEnter)
 	ttCompact.Frame()
-	if psCompact.ModelMenu.IsOpen() || compact.ModelIdx != 1 {
-		t.Fatalf("紧凑态点击底栏控件后按 Down+Enter 应提交 model-01 并关闭菜单：open=%v idx=%d", psCompact.ModelMenu.IsOpen(), compact.ModelIdx)
+	if psCompact.ModelMenu.IsOpen() || compact.ModelIdx() != 1 {
+		t.Fatalf("紧凑态点击底栏控件后按 Down+Enter 应提交 model-01 并关闭菜单：open=%v idx=%d", psCompact.ModelMenu.IsOpen(), compact.ModelIdx())
 	}
 	assertModelMenuReactiveClean(t, tt)
 	assertModelMenuReactiveClean(t, ttCompact)

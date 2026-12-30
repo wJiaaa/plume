@@ -35,7 +35,7 @@ func TestQuoteActionPopoverNativeBeforeExternalOverflowClipAndRemount(t *testing
 		{Key: "ext:b:4", Label: "Ext-4"},
 	}
 	revSig := ui.NewSignal(uint64(1))
-	host := &Host{
+	host := &Host{Deps: Deps{
 		CanAskInSideChat: func(string) bool { return true },
 		AskInSideChat:    func(string, string, string) {},
 		PluginSlotsHost: PluginSlotsHost{
@@ -43,6 +43,7 @@ func TestQuoteActionPopoverNativeBeforeExternalOverflowClipAndRemount(t *testing
 				return slices.Clone(extItems)
 			},
 		},
+	},
 	}
 
 	pal := theme.Compute(false, s.RGB(37, 99, 235), 0.5)

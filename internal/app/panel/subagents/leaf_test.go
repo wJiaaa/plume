@@ -18,8 +18,10 @@ func TestSubagentsLeafLifecycleAndAutoOpen(t *testing.T) {
 	a := &state.App{CurrentID: "sess-1"}
 	var persisted []int
 	h := &Host{
-		OnPersistNeeded: func(tabID int) {
-			persisted = append(persisted, tabID)
+		Deps: Deps{
+			OnPersistNeeded: func(tabID int) {
+				persisted = append(persisted, tabID)
+			},
 		},
 	}
 	leaf := NewLeaf(a, h)

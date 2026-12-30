@@ -61,27 +61,103 @@ type StewardBannerState struct {
 
 // AgentRuntimeState 承载主线程 UI 独占的工作流、诊断、扩展中心与插件设置界面状态。
 type AgentRuntimeState struct {
-	Workflow              statewf.Runtime
-	JobsPanel             statediag.JobsPanelState
-	SetupBar              statediag.SetupStatusBar
-	Approvals             []*PendingApproval
-	RunningScripts        map[string]*envview.RunningScriptInfo
-	Steward               StewardBannerState
-	SidebarNav            stateext.SidebarNavState
-	ExtensionsHub         stateext.HubState
-	MemoryPreview         stateext.MemoryPreviewState
-	SettingsPluginsActive bool
-	PluginsReactive       *stateext.PluginsReactiveSignals
-	PanelReactive         *statewf.PanelReactiveSignals
-	sessionSignals        map[string]*SessionReactiveSignals
-	approvalsRev          *ui.Signal[uint64]
-	errorTextSig          *ui.Signal[string]
-	anyRunningSig         *ui.Signal[bool]
-	chatBannerRev         *ui.Signal[uint64]
-	viewsRev              *ui.Signal[uint64]
-	bgJobsAndWakeupsRev   *ui.Signal[uint64]
-	scriptsRev            *ui.Signal[uint64]
-	runningScriptsRev     *ui.Signal[uint64]
+	Workflow            statewf.Runtime
+	JobsPanel           statediag.JobsPanelState
+	SetupBar            statediag.SetupStatusBar
+	approvals           []*PendingApproval
+	RunningScripts      map[string]*envview.RunningScriptInfo
+	Steward             StewardBannerState
+	SidebarNav          stateext.SidebarNavState
+	MemoryPreview       stateext.MemoryPreviewState
+	PluginsReactive     *stateext.PluginsReactiveSignals
+	PanelReactive       *statewf.PanelReactiveSignals
+	sessionSignals      map[string]*SessionReactiveSignals
+	approvalsRev        *ui.Signal[uint64]
+	errorTextSig        *ui.Signal[string]
+	anyRunningSig       *ui.Signal[bool]
+	chatBannerRev       *ui.Signal[uint64]
+	viewsRev            *ui.Signal[uint64]
+	bgJobsAndWakeupsRev *ui.Signal[uint64]
+	scriptsRev          *ui.Signal[uint64]
+	runningScriptsRev   *ui.Signal[uint64]
+}
+
+// Approvals 返回当前待审批/人工问答/计划请求的只读队列切片（主线程独占，禁止调用方原地修改）。
+func (r *AgentRuntimeState) Approvals() []*PendingApproval {
+	if r == nil {
+		return nil
+	}
+	return r.approvals
+}
+
+// EnqueueApproval 在主线程向待审批队列追加一项请求并递增审批修订号。
+func (r *AgentRuntimeState) EnqueueApproval(pa *PendingApproval) {
+	if r == nil || pa == nil {
+		return
+	}
+	r.approvals = append(r.approvals, pa)
+	kit.BumpRevSignal(&r.approvalsRev)
+}
+
+// ReplaceApproval 在主线程先剔除匹配旧项再追加新审批项，并统一递增审批修订号。
+func (r *AgentRuntimeState) ReplaceApproval(match func(*PendingApproval) bool, pa *PendingApproval) {
+	if r == nil || pa == nil {
+		return
+	}
+	if match != nil && len(r.approvals) > 0 {
+		r.approvals = slices.DeleteFunc(r.approvals, match)
+	}
+	r.approvals = append(r.approvals, pa)
+	kit.BumpRevSignal(&r.approvalsRev)
+}
+
+// RemoveApprovalByID 在主线程按请求 ID 移除首个匹配项并递增审批修订号。
+func (r *AgentRuntimeState) RemoveApprovalByID(id string) (*PendingApproval, bool) {
+	if r == nil || id == "" {
+		return nil, false
+	}
+	for i, pa := range r.approvals {
+		if pa != nil && pa.Req.ID == id {
+			r.approvals = append(r.approvals[:i], r.approvals[i+1:]...)
+			kit.BumpRevSignal(&r.approvalsRev)
+			return pa, true
+		}
+	}
+	return nil, false
+}
+
+// RemoveApprovalAt 在主线程按合法下标移除审批项并递增审批修订号。
+func (r *AgentRuntimeState) RemoveApprovalAt(idx int) (*PendingApproval, bool) {
+	if r == nil || idx < 0 || idx >= len(r.approvals) {
+		return nil, false
+	}
+	removed := r.approvals[idx]
+	r.approvals = append(r.approvals[:idx], r.approvals[idx+1:]...)
+	kit.BumpRevSignal(&r.approvalsRev)
+	return removed, true
+}
+
+// RemoveApprovalsWhere 在主线程剔除全部满足谓词的审批项，并在实际移除时递增审批修订号。
+func (r *AgentRuntimeState) RemoveApprovalsWhere(pred func(*PendingApproval) bool) int {
+	if r == nil || pred == nil || len(r.approvals) == 0 {
+		return 0
+	}
+	before := len(r.approvals)
+	r.approvals = slices.DeleteFunc(r.approvals, pred)
+	removed := before - len(r.approvals)
+	if removed > 0 {
+		kit.BumpRevSignal(&r.approvalsRev)
+	}
+	return removed
+}
+
+// ClearApprovals 在主线程清空待审批队列并在非空时递增审批修订号。
+func (r *AgentRuntimeState) ClearApprovals() {
+	if r == nil || len(r.approvals) == 0 {
+		return
+	}
+	r.approvals = nil
+	kit.BumpRevSignal(&r.approvalsRev)
 }
 
 // HasPendingApproval 报告审批队列中是否存在目标会话的工具审批或人工问答请求。
@@ -268,14 +344,12 @@ func (a *App) BumpRunningScriptsRev() {
 
 // DismissApprovalsForSession 同步清除指定会话在待审批/问答/计划请求队列中的全部挂起项并唤醒阻塞通道。
 func (a *App) DismissApprovalsForSession(sessionID string) {
-	if a == nil || sessionID == "" || len(a.AgentRuntime.Approvals) == 0 {
+	if a == nil || sessionID == "" || len(a.AgentRuntime.approvals) == 0 {
 		return
 	}
-	kept := a.AgentRuntime.Approvals[:0]
-	for _, pa := range a.AgentRuntime.Approvals {
+	a.AgentRuntime.RemoveApprovalsWhere(func(pa *PendingApproval) bool {
 		if pa == nil || pa.Req.SessionID != sessionID {
-			kept = append(kept, pa)
-			continue
+			return false
 		}
 		pa.SettleOnce.Do(func() {
 			pa.Answering = true
@@ -299,12 +373,8 @@ func (a *App) DismissApprovalsForSession(sessionID string) {
 			}
 		}
 		a.ClearCollapsedApprovalID(pa.Req.ID)
-	}
-	before := len(a.AgentRuntime.Approvals)
-	a.AgentRuntime.Approvals = kept
-	if len(kept) != before {
-		a.BumpApprovals()
-	}
+		return true
+	})
 	a.SyncHumanWaitMetrics(sessionID, time.Now())
 }
 
@@ -350,7 +420,7 @@ func (a *App) SyncHumanWaitMetrics(sessionID string, now time.Time) {
 		}
 	}
 	waiting := false
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range a.AgentRuntime.approvals {
 		if pa != nil && (pa.Req.SessionID == "" || pa.Req.SessionID == sessionID) {
 			waiting = true
 			break

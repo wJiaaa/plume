@@ -128,7 +128,9 @@ func TestLargeMarkdownPreviewVirtualizesAndSurvives60Resizes(t *testing.T) {
 	}
 	h := &Host{
 		Preview: &preview.Host{
-			ReplyMarkdownTheme: func(p theme.Palette) *markdown.Theme { return markdown.DefaultTheme(ui.Current().Theme()) },
+			Deps: preview.Deps{
+				ReplyMarkdownTheme: func(p theme.Palette) *markdown.Theme { return markdown.DefaultTheme(ui.Current().Theme()) },
+			},
 		},
 		PopoutPanelTab: func(int) {},
 	}

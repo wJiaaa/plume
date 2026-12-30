@@ -33,9 +33,12 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 	b := s.RT.Ext.ExtBundle
 	personalSkillsDir := skills.PersonalSkillsDir(s.DataDir)
 	mktDeps := marketOpsDeps(s, th)
+	hub := th.ExtensionsHub()
 	currentSkillCWD := func() string {
-		if chosen := s.AgentRuntime.ExtensionsHub.Market.ResolveProject(marketops.CollectProjectOptions(s)); chosen != nil {
-			return chosen.Path
+		if hub != nil {
+			if chosen := hub.Market.ResolveProject(marketops.CollectProjectOptions(s)); chosen != nil {
+				return chosen.Path
+			}
 		}
 		return ""
 	}
@@ -45,7 +48,7 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 			return loadExtensionsHubSnapshot(s, th, currentSkillCWD())
 		})
 	}
-	notify := func() { syncExtensionsHub(s) }
+	notify := func() { syncExtensionsHub(s, th) }
 	invalidateHub := func() { InvalidateExtensionsHubCache(s) }
 	invalidateSkills := func() {
 		InvalidateExtensionsHubCache(s)
@@ -55,10 +58,10 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 	}
 
 	return sidebarext.HubHost{
-		WorkspaceContextHost: buildHubWorkspaceContext(s, currentSkillCWD(), notify, invalidateHub, invalidateSkills),
+		WorkspaceContextHost: buildHubWorkspaceContext(s, th, currentSkillCWD(), notify, invalidateHub, invalidateSkills),
 		MarketOpsHost:        buildHubMarketOps(s, th, mktDeps, loadSnap, notify),
 		MarketSourcesHost:    buildHubMarketSources(s, mktDeps),
-		SkillsOpsHost:        buildHubSkillsOps(s, b, personalSkillsDir, mktDeps, currentSkillCWD, loadSnap, notify, invalidateSkills),
+		SkillsOpsHost:        buildHubSkillsOps(s, th, b, personalSkillsDir, mktDeps, currentSkillCWD, loadSnap, notify, invalidateSkills),
 		MCPConnectorsHost:    buildHubMCPConnectors(s, th, b, loadSnap, notify, invalidateHub),
 		PluginsOpsHost:       buildHubPluginsOps(s, th, b, mktDeps, eager, loadSnap, notify, invalidateHub),
 	}
@@ -66,6 +69,7 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 
 func buildHubWorkspaceContext(
 	s *state.App,
+	th *Host,
 	workspaceDir string,
 	notify, invalidateHub, invalidateSkills func(),
 ) sidebarext.WorkspaceContextHost {
@@ -84,7 +88,9 @@ func buildHubWorkspaceContext(
 		OnOpenPath:      s.Host.OpenLocalPathChecked,
 		OnOpenURL: func(rawURL string) {
 			if err := mygo.Shell.OpenExternal(rawURL); err != nil {
-				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				if hub := th.ExtensionsHub(); hub != nil {
+					hub.ActionError = err.Error()
+				}
 				notify()
 			}
 		},
@@ -104,29 +110,30 @@ func buildHubMarketOps(
 	loadSnap func() *extensionsHubSnapshot,
 	notify func(),
 ) sidebarext.MarketOpsHost {
+	hub := th.ExtensionsHub()
 	ops := sidebarext.MarketOpsHost{
 		PluginSources:          func() []coremarket.ResolvedPluginSource { return loadSnap().pluginSources },
 		PluginMeta:             func() map[string]stateext.InstalledPluginMeta { return loadSnap().pluginMeta },
-		OnEnsureMarketCatalog:  func(force bool) { marketops.EnsureCatalogAsync(s, force, notify) },
+		OnEnsureMarketCatalog:  func(force bool) { marketops.EnsureCatalogAsync(s, hub, force, notify) },
 		OnInstallMarketEntry:   func(entry coremarket.Entry) { marketops.InstallEntryAsync(s, mktDeps, entry) },
 		OnUninstallMarketEntry: func(entry coremarket.Entry) { marketops.UninstallEntry(s, mktDeps, entry) },
 		OnLoadMarketReadme: func(entry coremarket.Entry) {
 			if strings.TrimSpace(entry.ReadmeURL) == "" {
 				if dir := loadSnap().pluginMeta[entry.ID].Dir; dir != "" {
-					if raw, ok := readSafePluginFile(dir, "README.md", 512*1024); ok {
-						s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
-						s.AgentRuntime.ExtensionsHub.Market.Readmes[entry.ID+"@"+entry.Version] = string(raw)
+					if raw, ok := readSafePluginFile(dir, "README.md", 512*1024); ok && hub != nil {
+						hub.Market.EnsureInit()
+						hub.Market.Readmes[entry.ID+"@"+entry.Version] = string(raw)
 						notify()
 					}
 				}
 				return
 			}
-			marketops.LoadReadmeAsync(s, entry, notify)
+			marketops.LoadReadmeAsync(s, hub, entry, notify)
 		},
 		OnUpdateAllMarket:    func() { marketops.RunUpdateAllAsync(s, mktDeps) },
 		OnTryMarketPrompt:    func(prompt string) { marketops.StartPromptInNewChat(s, mktDeps, prompt) },
 		OnCreatePluginWithAI: func() { marketops.StartPromptInNewChat(s, mktDeps, "$plume-plugin ") },
-		OnPickLocalPluginDir: func(cb func(string)) { marketops.PickLocalPluginDirAsync(s, cb, notify) },
+		OnPickLocalPluginDir: func(cb func(string)) { marketops.PickLocalPluginDirAsync(s, hub, cb, notify) },
 		OnConfirmLocalUpload: func(a sidebarext.LocalUploadApproval) error {
 			return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval(a))
 		},
@@ -138,24 +145,26 @@ func buildHubMarketOps(
 }
 
 // EnsureMarketCatalogForCmdK 在命令面板打开且市场目录尚未冷启动加载时，静默触发一次后台目录拉取。
-func EnsureMarketCatalogForCmdK(s *state.App) {
-	if s == nil {
+func EnsureMarketCatalogForCmdK(s *state.App, h *Host) {
+	hub := h.ExtensionsHub()
+	if s == nil || hub == nil {
 		return
 	}
-	mkt := &s.AgentRuntime.ExtensionsHub.Market
+	mkt := &hub.Market
 	if mkt.Catalog.Loaded || mkt.CatalogLoading || mkt.Catalog.CatalogError != "" {
 		return
 	}
-	marketops.EnsureCatalogAsync(s, false, func() { syncExtensionsHub(s) })
+	marketops.EnsureCatalogAsync(s, hub, false, func() { syncExtensionsHub(s, h) })
 }
 
 // UninstalledMarketCmdKEntries 从已加载的市场目录中筛选尚未安装的官方插件条目，
 // 供 Cmd+K 检索时补齐已外置功能的直达安装入口，点击后直接跳往对应插件的市场详情页。
 func UninstalledMarketCmdKEntries(s *state.App, th *Host, m locales.Messages) []stateplugins.PluginCmdKEntry {
-	if s == nil {
+	hub := th.ExtensionsHub()
+	if s == nil || hub == nil {
 		return nil
 	}
-	catalog := s.AgentRuntime.ExtensionsHub.Market.Catalog
+	catalog := hub.Market.Catalog
 	if !catalog.Loaded || len(catalog.Entries) == 0 {
 		return nil
 	}
@@ -204,10 +213,10 @@ func UninstalledMarketCmdKEntries(s *state.App, th *Host, m locales.Messages) []
 				s.LeavePluginRailPage()
 				s.MainWindow().CloseTransientPopovers()
 				s.AgentRuntime.SidebarNav.SwitchTo(stateext.PageExtensions)
-				s.AgentRuntime.ExtensionsHub.SetTab(stateext.TabPlugins)
-				s.AgentRuntime.ExtensionsHub.Market.OpenDetailFromSource(entry.EffectiveSourceID(), entry.ID)
-				marketops.LoadReadmeAsync(s, entry, func() { syncExtensionsHub(s) })
-				syncExtensionsHub(s)
+				hub.SetTab(stateext.TabPlugins)
+				hub.Market.OpenDetailFromSource(entry.EffectiveSourceID(), entry.ID)
+				marketops.LoadReadmeAsync(s, hub, entry, func() { syncExtensionsHub(s, th) })
+				syncExtensionsHub(s, th)
 				s.SyncStageNav()
 				s.SidebarSignals().BumpShortcuts()
 			},
@@ -235,6 +244,7 @@ func buildHubMarketSources(s *state.App, mktDeps marketops.Deps) sidebarext.Mark
 
 func buildHubSkillsOps(
 	s *state.App,
+	th *Host,
 	b *toolsext.Bundle,
 	personalSkillsDir string,
 	mktDeps marketops.Deps,
@@ -253,12 +263,16 @@ func buildHubSkillsOps(
 				return
 			}
 			if err := os.MkdirAll(personalSkillsDir, 0o700); err != nil {
-				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				if hub := th.ExtensionsHub(); hub != nil {
+					hub.ActionError = err.Error()
+				}
 				notify()
 				return
 			}
 			if err := s.Host.OpenLocalPathChecked(personalSkillsDir); err != nil {
-				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				if hub := th.ExtensionsHub(); hub != nil {
+					hub.ActionError = err.Error()
+				}
 				notify()
 			}
 		},
@@ -342,7 +356,7 @@ func buildHubMCPConnectors(
 		invalidateHub()
 		return err
 	}
-	ops.OnReconnectServer = func(serverID string) error { return reconnectMCPServer(s, b, serverID, notify) }
+	ops.OnReconnectServer = func(serverID string) error { return reconnectMCPServer(s, th, b, serverID, notify) }
 	ops.OnSaveServer = func(scope store.ConfigScope, editingID string, draft mcp.ServerDraft) error {
 		if err := saveMCPServerDraft(s, s.CurrentSessionCWD(), scope, editingID, draft); err != nil {
 			return err
@@ -358,8 +372,8 @@ func buildHubMCPConnectors(
 		return nil
 	}
 	ops.OnOAuthLogin = func(serverID string) error { return triggerMCPOAuthLogin(s, th, b, serverID, notify) }
-	ops.OnCancelOAuth = func(serverID string) error { return cancelMCPOAuthLogin(s, serverID, notify) }
-	ops.OnOAuthLogout = func(serverID string) error { return triggerMCPOAuthLogout(s, b, serverID, notify) }
+	ops.OnCancelOAuth = func(serverID string) error { return cancelMCPOAuthLogin(th, serverID, notify) }
+	ops.OnOAuthLogout = func(serverID string) error { return triggerMCPOAuthLogout(s, th, b, serverID, notify) }
 	return ops
 }
 
@@ -400,10 +414,11 @@ func hubHasModalOpen(st *stateext.HubState) bool {
 
 // BuildExtensionsTopBar 在窗口顶行渲染 Electron 风格「插件市场」面包屑（轻量构建，不重复扫盘）。
 func BuildExtensionsTopBar(s *state.App, h *Host) {
-	if s == nil {
+	hub := h.ExtensionsHub()
+	if s == nil || hub == nil {
 		return
 	}
-	sidebarext.BuildHubTopBar(&s.AgentRuntime.ExtensionsHub, sidebarext.HubHost{
+	sidebarext.BuildHubTopBar(hub, sidebarext.HubHost{
 		WorkspaceContextHost: sidebarext.WorkspaceContextHost{
 			Revision: s.PluginsSignals().ExtHubRev,
 		},
@@ -416,14 +431,15 @@ func BuildExtensionsTopBar(s *state.App, h *Host) {
 // BuildExtensionsHubPage 渲染活动栏切换到「插件市场」页后的主工作区内容。
 // 可选 liveWidth 提供宿主同帧容器内宽，避免跨筛选折叠断点拖窗时滞后一帧。
 func BuildExtensionsHubPage(s *state.App, h *Host, liveWidth ...func() float32) {
-	if s == nil {
+	hub := h.ExtensionsHub()
+	if s == nil || hub == nil {
 		return
 	}
 	hubHost := buildExtensionsHubHost(s, h, true)
 	if len(liveWidth) > 0 && liveWidth[0] != nil {
 		hubHost.LiveWidth = liveWidth[0]
 	}
-	sidebarext.BuildHubPage(&s.AgentRuntime.ExtensionsHub, hubHost)
+	sidebarext.BuildHubPage(hub, hubHost)
 }
 
 // BuildExtensionsOverlays 挂载扩展中心弹窗与记忆文件只读弹窗。
@@ -432,8 +448,10 @@ func BuildExtensionsOverlays(s *state.App, h *Host) {
 	if s == nil {
 		return
 	}
-	hubHost := buildExtensionsHubHost(s, h, false)
-	sidebarext.BuildHubOverlays(&s.AgentRuntime.ExtensionsHub, hubHost)
+	if hub := h.ExtensionsHub(); hub != nil {
+		hubHost := buildExtensionsHubHost(s, h, false)
+		sidebarext.BuildHubOverlays(hub, hubHost)
+	}
 	sidebarext.BuildMemoryFileModal(&s.AgentRuntime.MemoryPreview, sidebarext.MemoryModalHost{
 		Revision:   s.AgentRuntime.MemoryPreview.HintRevSignal(),
 		OnOpenPath: s.Host.OpenLocalPathChecked,
@@ -484,10 +502,10 @@ func OpenMemoryFilePreview(s *state.App, path, title string) {
 }
 
 // HasExtensionsModalOpen 报告 Phase 6 扩展中心或对话区扩展模态弹窗当前是否处于打开态。
-func HasExtensionsModalOpen(s *state.App) bool {
+func HasExtensionsModalOpen(s *state.App, h *Host) bool {
 	if s == nil {
 		return false
 	}
-	return hubHasModalOpen(&s.AgentRuntime.ExtensionsHub) ||
+	return hubHasModalOpen(h.ExtensionsHub()) ||
 		s.AgentRuntime.MemoryPreview.Open
 }

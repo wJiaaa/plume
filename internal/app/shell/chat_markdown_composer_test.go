@@ -32,7 +32,7 @@ func TestBodyMarkdownFontSizeIsInterfacePlusOneAndWideChatScalesWithWindow(t *te
 
 	// 默认界面字号 14 -> 正文阅读字号 14，行高与间距遵循默认「通透」阅读排版预设。
 	defProf := markdownstyle.DefaultProfile()
-	th := chatmd.ReplyMarkdownTheme(&h.app.App, p)
+	th := chatmd.ReplyMarkdownTheme(&h.app.App, &h.app.chat.markdown, p)
 	if th.FontSize != 14 || th.LineHeight != defProf.LineHeight || th.LetterSpacing != 0 || th.StrongWeight != 600 {
 		t.Fatalf("默认正文主题参数不符：size=%v lh=%v ls=%v weight=%v wantLH=%v",
 			th.FontSize, th.LineHeight, th.LetterSpacing, th.StrongWeight, defProf.LineHeight)
@@ -40,7 +40,7 @@ func TestBodyMarkdownFontSizeIsInterfacePlusOneAndWideChatScalesWithWindow(t *te
 	if th.BlockSpacing != defProf.BlockSpacing || th.ItemSpacing != defProf.ItemSpacing || th.ListIndent != defProf.ListIndent {
 		t.Fatalf("正文段距、列表项间距与缩进不符：%v %v %v", th.BlockSpacing, th.ItemSpacing, th.ListIndent)
 	}
-	bth := chatmd.BubbleMarkdownTheme(&h.app.App, p)
+	bth := chatmd.BubbleMarkdownTheme(&h.app.App, &h.app.chat.markdown, p)
 	if bth.FontSize != 14 {
 		t.Fatalf("用户气泡字号应保持界面字号 14，got=%v", bth.FontSize)
 	}
@@ -49,12 +49,12 @@ func TestBodyMarkdownFontSizeIsInterfacePlusOneAndWideChatScalesWithWindow(t *te
 	}
 
 	h.app.Prefs.SetFontSize(16)
-	th16 := chatmd.ReplyMarkdownTheme(&h.app.App, p)
+	th16 := chatmd.ReplyMarkdownTheme(&h.app.App, &h.app.chat.markdown, p)
 	if th16.FontSize != 16 || th16.CodeSize != th.CodeSize || th16.BlockSpacing != th.BlockSpacing {
 		t.Fatalf("正文调至 16 时行内代码和段距应同比缩放：%v %v %v", th16.FontSize, th16.CodeSize, th16.BlockSpacing)
 	}
 	h.app.Prefs.SetCodeFontSize(13)
-	custom := chatmd.ReplyMarkdownTheme(&h.app.App, p)
+	custom := chatmd.ReplyMarkdownTheme(&h.app.App, &h.app.chat.markdown, p)
 	if custom.Em(custom.CodeSize) != 13 {
 		t.Fatalf("显式选择代码字号 13 应覆盖随正文缩放的默认值，实际 %v", custom.Em(custom.CodeSize))
 	}

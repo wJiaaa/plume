@@ -351,15 +351,15 @@ func resolveTodoModelBrand(a *state.App, msgModelID string) (string, string) {
 		return modelID, ""
 	}
 	if modelID != "" {
-		for _, m := range a.Models {
+		for _, m := range a.Models() {
 			if m.ModelID == modelID || m.Id == modelID {
 				return modelID, m.Name
 			}
 		}
 		return modelID, ""
 	}
-	if a.ModelIdx >= 0 && a.ModelIdx < len(a.Models) {
-		return a.Models[a.ModelIdx].ModelID, a.Models[a.ModelIdx].Name
+	if a.ModelIdx() >= 0 && a.ModelIdx() < len(a.Models()) {
+		return a.Models()[a.ModelIdx()].ModelID, a.Models()[a.ModelIdx()].Name
 	}
 	return "", ""
 }

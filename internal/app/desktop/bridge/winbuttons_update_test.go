@@ -265,3 +265,49 @@ func TestMainWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
 		t.Fatalf("存在静态无依赖 Effect：%v", got)
 	}
 }
+
+func TestMainWindowsCaptionButtonsDispatchLateBoundHostCallbacks(t *testing.T) {
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
+	b := NewDesktopBridge(nil, a, nil)
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	// 复现主窗口首帧挂载早于 SetupDesktopBridge 绑定 Host 回调的场景：构建阶段三个回调均为 nil。
+	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(p))
+		ui.Row().Style(s.Width(s.Fill), s.Height(kit.MainToolbarHeight), s.Justify(s.End), s.Background(p.Shell)).Children(func() {
+			b.view.buildWindowsCaptionButtons(kit.MainToolbarHeight)
+		})
+	}, 240, 60)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	minCalls, maxCalls, closeCalls := 0, 0, 0
+	a.Host.MinimizeMainWindow = func() { minCalls++ }
+	a.Host.ToggleMaximizeMainWindow = func() { maxCalls++ }
+	a.Host.CloseMainWindow = func() { closeCalls++ }
+
+	zh := locales.In("zh-Hans")
+	if err := tt.Click(zh.WindowMinimizeLabel()); err != nil {
+		t.Fatalf("点击最小化按钮失败：%v", err)
+	}
+	if err := tt.Click(zh.WindowMaximizeLabel()); err != nil {
+		t.Fatalf("点击最大化按钮失败：%v", err)
+	}
+	if err := tt.Click(zh.WindowCloseLabel()); err != nil {
+		t.Fatalf("点击关闭按钮失败：%v", err)
+	}
+	if minCalls != 1 || maxCalls != 1 || closeCalls != 1 {
+		t.Fatalf("延后绑定的主窗控制钮回调未生效：min=%d max=%d close=%d", minCalls, maxCalls, closeCalls)
+	}
+	if got := tt.Untracked(); len(got) != 0 {
+		t.Fatalf("存在未跟踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) != 0 {
+		t.Fatalf("存在构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) != 0 {
+		t.Fatalf("存在静态无依赖 Effect：%v", got)
+	}
+}

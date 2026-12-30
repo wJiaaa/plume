@@ -133,7 +133,7 @@ func (a *view) hasPendingApproval(id string) bool {
 	if a.host.HasPendingApprovalForSession != nil {
 		return a.host.HasPendingApprovalForSession(id)
 	}
-	for _, pa := range a.app.AgentRuntime.Approvals {
+	for _, pa := range a.app.AgentRuntime.Approvals() {
 		if pa != nil && pa.Req.SessionID == id {
 			return true
 		}

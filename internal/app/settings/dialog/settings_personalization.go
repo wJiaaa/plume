@@ -113,7 +113,7 @@ func (a *view) buildPersonalizationSettingsPage() {
 	st := a.personalizationState()
 	host := a.personalizationHost()
 	uiSt := a.uiState()
-	if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == statenav.SecPersonalization && !uiSt.SettingsPersonalizationActive {
+	if a.app.Settings.IsOpen() && a.app.Settings.Section() == statenav.SecPersonalization && !uiSt.SettingsPersonalizationActive {
 		uiSt.SettingsPersonalizationActive = true
 		st.InstructionsLoaded = false
 		st.PresetsLoaded = false

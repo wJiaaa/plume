@@ -323,7 +323,7 @@ func RefreshWorkspaceAfterDiskChange(a *state.App, h *Host, scopeCWD, touchedPat
 	if activeWorkspaceMatchesDiskChange(a, cleanScope, absTouched) {
 		chatfilelink.InvalidateFileExistCache(a, host.FileLink)
 	} else {
-		invalidateExternalAndIndexForCWD(a, cleanScope, absTouched)
+		invalidateExternalAndIndexForCWD(host, cleanScope)
 	}
 
 	curCWD := canonicalWorkspaceDir(a.CurrentSessionCWD())
@@ -344,11 +344,10 @@ func activeWorkspaceMatchesDiskChange(a *state.App, cleanScope, absTouched strin
 		return true
 	}
 	curCWD := canonicalWorkspaceDir(a.CurrentSessionCWD())
-	existCWD := canonicalWorkspaceDir(a.Composer.FileExistCWD)
-	if dirsOverlap(cleanScope, curCWD) || dirsOverlap(cleanScope, existCWD) {
+	if dirsOverlap(cleanScope, curCWD) {
 		return true
 	}
-	if absTouched != "" && (dirsOverlap(absTouched, curCWD) || dirsOverlap(absTouched, existCWD)) {
+	if absTouched != "" && dirsOverlap(absTouched, curCWD) {
 		return true
 	}
 	if proj := a.CurrentProject(); proj != nil {
@@ -379,22 +378,13 @@ func activePanelWorkspaceMatches(a *state.App, cleanScope string) bool {
 	return false
 }
 
-func invalidateExternalAndIndexForCWD(a *state.App, cleanScope, absTouched string) {
-	if a.Composer.ExtFileExistCache != nil {
-		if absTouched != "" {
-			delete(a.Composer.ExtFileExistCache, absTouched)
-		}
-		if cleanScope != "" {
-			for p := range a.Composer.ExtFileExistCache {
-				if dirsOverlap(cleanScope, canonicalWorkspaceDir(p)) {
-					delete(a.Composer.ExtFileExistCache, p)
-				}
-			}
-		}
-	}
+func invalidateExternalAndIndexForCWD(host *Host, cleanScope string) {
 	if cleanScope == "" {
 		return
 	}
+	chatfilelink.ResetFileRefCacheWhere(host.FileLink, func(cwd string) bool {
+		return dirsOverlap(cleanScope, canonicalWorkspaceDir(cwd))
+	})
 	idx := &chatfilelink.MarkdownWorkspaceIndexes
 	idx.Mu.Lock()
 	for root, entry := range idx.Roots {

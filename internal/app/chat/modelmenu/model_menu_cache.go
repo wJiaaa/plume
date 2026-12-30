@@ -21,12 +21,12 @@ func (a *view) ensureModelMenuCache() *pane.ModelMenuCache {
 }
 
 // ensureModelMenuCacheFor 校验并在模型目录变化时重建指定窗格的派生元数据，由索引持有品牌与搜索词。
-// 除全局 ModelCatalogRev 修订号外还核对切片首址、长度与首尾 id，确保单测直接改写 a.Models 时也会自动失效重建。
+// 除全局 ModelCatalogRev 修订号外还核对切片首址、长度与首尾 id，确保目录切片变化时也会自动失效重建。
 func (a *view) ensureModelMenuCacheFor(ps *state.PaneScope) *pane.ModelMenuCache {
 	if ps == nil {
 		ps = a.app.ActivePaneScope()
 	}
-	models := a.app.Models
+	models := a.app.Models()
 	var ptr *pane.ComposerModel
 	var firstID, lastID string
 	n := len(models)

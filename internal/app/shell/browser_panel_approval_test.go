@@ -67,7 +67,7 @@ func TestBrowserPanelApprovalBannerGuardsMetadataAndAllowOnce(t *testing.T) {
 	var metaPending []webtools.PendingApproval
 	h.applyUntil("等待云元数据审批横幅与待审卡入队", func() bool {
 		metaPending = h.app.nativeWeb.Tools().PendingApprovals(sid)
-		return len(metaPending) == 1 && len(h.app.AgentRuntime.Approvals) == 1
+		return len(metaPending) == 1 && len(h.app.AgentRuntime.Approvals()) == 1
 	})
 	if metaPending[0].AllowAlways {
 		t.Fatal("云元数据审批横幅严禁提供 AllowAlways")
@@ -92,7 +92,7 @@ func TestBrowserPanelApprovalBannerGuardsMetadataAndAllowOnce(t *testing.T) {
 	var secondPending []webtools.PendingApproval
 	h.applyUntil("等待二次云元数据访问重新触发审批", func() bool {
 		secondPending = h.app.nativeWeb.Tools().PendingApprovals(sid)
-		return len(secondPending) == 1 && len(h.app.AgentRuntime.Approvals) == 1
+		return len(secondPending) == 1 && len(h.app.AgentRuntime.Approvals()) == 1
 	})
 	if err := h.app.panels.browser.ResolveApproval(sid, secondPending[0].ApprovalID, false, false); err != nil {
 		t.Fatalf("面板横幅拒绝云元数据失败: %v", err)

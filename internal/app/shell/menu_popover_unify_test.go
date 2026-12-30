@@ -94,7 +94,7 @@ func TestMenuUnifySettingsDropdownsAndComposerContextMenu(t *testing.T) {
 			}
 			// 准备多项目供「已归档」项目筛选下拉验证长列表滚动。
 			for i := 1; i <= 14; i++ {
-				h.app.Projects = append(h.app.Projects, project.Project{
+				h.app.AppendProject(project.Project{
 					ID:   fmt.Sprintf("proj-%02d", i),
 					Name: fmt.Sprintf("Project Workspace %02d", i),
 					Path: fmt.Sprintf("/virtual/project-%02d", i),

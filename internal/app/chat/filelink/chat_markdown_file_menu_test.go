@@ -94,13 +94,13 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 		Line:       42,
 		Candidates: []string{"/tmp/repo/a/main.go", "/tmp/repo/b/main.go"},
 	})
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PreviewRelPath: func(p string) string { return p },
 		OpenFilePreviewAtLine: func(p string, line int) {
 			openedPath = p
 			openedLine = line
 		},
-	}
+	}}
 
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true

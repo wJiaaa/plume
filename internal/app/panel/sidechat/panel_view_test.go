@@ -57,42 +57,44 @@ func TestSideChatPaneUnboundPendingComposerAndBindChild(t *testing.T) {
 	}
 
 	host := &Host{
-		WatchLocal: func(_ *ui.Context, fn func()) func() {
-			watchRefresh = fn
-			return func() { watchRefresh = nil }
-		},
-		Snapshot: func(_ int, _, childID string) collabdata.SideChatPanelSnapshot {
-			cp := liveSnap
-			cp.ChildSessionID = childID
-			return cp
-		},
-		BuildPendingComposer: func() {
-			pendingMounted = true
-			ui.OnCleanup(func() { pendingMounted = false })
-			ui.Text("PENDING_COMPOSER_ZERO_FOCUS")
-		},
-		BuildChild: func(_ statewf.PanelTabRef, childID string, aboveComposer func()) bool {
-			childMounts++
-			ui.Column().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-				ui.Text("CHILD_PANE:" + childID)
-				if aboveComposer != nil {
-					aboveComposer()
-				}
-			})
-			return true
-		},
-		AddChildQuote: func(_ int, childID, quote, role string) bool {
-			deliveredQuotes = append(deliveredQuotes, childID+"|"+role+"|"+quote)
-			return true
-		},
-		RefillChildDraft: func(_ int, childID, draft string) bool {
-			refilledDrafts = append(refilledDrafts, childID+"|"+draft)
-			return true
-		},
-		DispatchAction: func(req collabdata.SideChatDispatchActionRequest, done func(collabdata.SideChatDispatchActionResult, error)) {
-			lastAction = req
-			liveSnap.Dispatches = nil
-			done(collabdata.SideChatDispatchActionResult{Draft: req.Instruction}, nil)
+		Deps: Deps{
+			WatchLocal: func(_ *ui.Context, fn func()) func() {
+				watchRefresh = fn
+				return func() { watchRefresh = nil }
+			},
+			Snapshot: func(_ int, _, childID string) collabdata.SideChatPanelSnapshot {
+				cp := liveSnap
+				cp.ChildSessionID = childID
+				return cp
+			},
+			BuildPendingComposer: func() {
+				pendingMounted = true
+				ui.OnCleanup(func() { pendingMounted = false })
+				ui.Text("PENDING_COMPOSER_ZERO_FOCUS")
+			},
+			BuildChild: func(_ statewf.PanelTabRef, childID string, aboveComposer func()) bool {
+				childMounts++
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+					ui.Text("CHILD_PANE:" + childID)
+					if aboveComposer != nil {
+						aboveComposer()
+					}
+				})
+				return true
+			},
+			AddChildQuote: func(_ int, childID, quote, role string) bool {
+				deliveredQuotes = append(deliveredQuotes, childID+"|"+role+"|"+quote)
+				return true
+			},
+			RefillChildDraft: func(_ int, childID, draft string) bool {
+				refilledDrafts = append(refilledDrafts, childID+"|"+draft)
+				return true
+			},
+			DispatchAction: func(req collabdata.SideChatDispatchActionRequest, done func(collabdata.SideChatDispatchActionResult, error)) {
+				lastAction = req
+				liveSnap.Dispatches = nil
+				done(collabdata.SideChatDispatchActionResult{Draft: req.Instruction}, nil)
+			},
 		},
 	}
 
@@ -178,14 +180,16 @@ func TestSideChatPaneCloseConfirmModalInteraction(t *testing.T) {
 	closedTab := 0
 
 	host := &Host{
-		ConfirmCloseEnabled:    func() bool { return confirmPref },
-		SetConfirmCloseEnabled: func(on bool) error { confirmPref = on; return nil },
-		SideSessionHasMessages: func(string) bool { return true },
-		DeleteSideChat: func(cid string, done func(error)) {
-			deleted = cid
-			done(nil)
+		Deps: Deps{
+			ConfirmCloseEnabled:    func() bool { return confirmPref },
+			SetConfirmCloseEnabled: func(on bool) error { confirmPref = on; return nil },
+			SideSessionHasMessages: func(string) bool { return true },
+			DeleteSideChat: func(cid string, done func(error)) {
+				deleted = cid
+				done(nil)
+			},
+			ForceClosePanelTab: func(tid int) { closedTab = tid },
 		},
-		ForceClosePanelTab: func(tid int) { closedTab = tid },
 	}
 	ref := makeSideChatRef(42, "parent-42")
 	palSig := ui.NewSignal(newPaneTestPalette(false))
@@ -233,12 +237,14 @@ func TestSideChatPaneCloseConfirmModalInteraction(t *testing.T) {
 func TestSideChatPaneDeleteFailurePreservesTabAndShowsError(t *testing.T) {
 	closedTab := 0
 	host := &Host{
-		ConfirmCloseEnabled:    func() bool { return true },
-		SideSessionHasMessages: func(string) bool { return true },
-		DeleteSideChat: func(_ string, done func(error)) {
-			done(errors.New("sqlite database locked"))
+		Deps: Deps{
+			ConfirmCloseEnabled:    func() bool { return true },
+			SideSessionHasMessages: func(string) bool { return true },
+			DeleteSideChat: func(_ string, done func(error)) {
+				done(errors.New("sqlite database locked"))
+			},
+			ForceClosePanelTab: func(tid int) { closedTab = tid },
 		},
-		ForceClosePanelTab: func(tid int) { closedTab = tid },
 	}
 	ref := makeSideChatRef(43, "parent-43")
 	palSig := ui.NewSignal(newPaneTestPalette(false))
@@ -279,16 +285,18 @@ func TestSideChatPaneDeleteFailurePreservesTabAndShowsError(t *testing.T) {
 func TestSideChatPaneUnavailableChildFallsBackToStartAction(t *testing.T) {
 	created := 0
 	host := &Host{
-		BuildChild: func(_ statewf.PanelTabRef, childID string, _ func()) bool {
-			if childID == "deleted-child" {
-				return false
-			}
-			ui.Text("CHILD_PANE:" + childID)
-			return true
-		},
-		CreateSideChat: func(_ string, _ string, done func(string, error)) {
-			created++
-			done("fresh-child-1", nil)
+		Deps: Deps{
+			BuildChild: func(_ statewf.PanelTabRef, childID string, _ func()) bool {
+				if childID == "deleted-child" {
+					return false
+				}
+				ui.Text("CHILD_PANE:" + childID)
+				return true
+			},
+			CreateSideChat: func(_ string, _ string, done func(string, error)) {
+				created++
+				done("fresh-child-1", nil)
+			},
 		},
 	}
 	ref := makeSideChatRef(44, "parent-44")

@@ -42,16 +42,16 @@ func TestFloatingApprovalCardMatchesComposerOnWideChatToggleAndZoom(t *testing.T
 	cp.SessionID = sv.Id
 
 	const approvalTitle = "宽屏切换对齐校验命令"
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{
 			ID: "apr-wide-1", SessionID: sv.Id, ToolName: "bash",
 			Title: approvalTitle, Detail: "echo wide-align",
 		},
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
-	}}
+	})
 
-	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+	host := &Host{Deps: Deps{Composer: &composer.Host{Tools: &chattools.Host{}}}}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
@@ -114,11 +114,12 @@ func TestComposerMatchesTranscriptWithRightDockAndStaleStageW(t *testing.T) {
 	a.Composer.Panes.Secondary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{Tools: &chattools.Host{}},
 		BuildEnvironmentCard: func(_ *state.SessionView, _ float32) {
 			ui.Box().Key("mock-env-dock-card").Style(s.Width(s.Fill), s.Height(160))
 		},
+	},
 	}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
@@ -159,7 +160,7 @@ func TestNarrowResizeAcross520Keeps24pxInsetsContinuous(t *testing.T) {
 	cp.SessionID = sv.Id
 	cp.SetStageW(524)
 
-	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+	host := &Host{Deps: Deps{Composer: &composer.Host{Tools: &chattools.Host{}}}}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
@@ -171,7 +172,7 @@ func TestNarrowResizeAcross520Keeps24pxInsetsContinuous(t *testing.T) {
 
 	for _, w := range []float32{524, 516, 420, 524} {
 		cp.SetStageW(w)
-		a.ChatSplit.StageW = w
+		a.ChatSplit.SetStageWidth(w)
 		tt.Resize(w, 720)
 		advanceFrames(tt, 4, 16*time.Millisecond)
 

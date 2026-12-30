@@ -15,12 +15,12 @@ import (
 
 func newTestModelApp() *state.App {
 	a := &state.App{
-		Models: []pane.ComposerModel{
-			{Id: "magpie/company/a", ProviderID: "magpie", Provider: "Magpie", ModelID: "company/a", Name: "模型 A", ContextTokens: 400_000},
-			{Id: "magpie/company/b", ProviderID: "magpie", Provider: "Magpie", ModelID: "company/b", Name: "模型 B"},
-		},
 		Prefs: prefs.NewStore(prefs.Preferences{Model: "magpie/company/b"}),
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "magpie/company/a", ProviderID: "magpie", Provider: "Magpie", ModelID: "company/a", Name: "模型 A", ContextTokens: 400_000},
+		{Id: "magpie/company/b", ProviderID: "magpie", Provider: "Magpie", ModelID: "company/b", Name: "模型 B"},
+	})
 	a.EnsurePanes()
 	return a
 }
@@ -35,7 +35,7 @@ func TestModelForSessionActiveVsInactiveFallback(t *testing.T) {
 	a.CurrentID = "s-active"
 	a.Composer.Panes.Primary.SessionID = "s-active"
 	// 模拟单屏或兼容调用方直接设置当前激活会话的 ModelIdx=1。
-	a.ModelIdx = 1
+	a.SetModelIdx(1)
 
 	gotActive, ok := a.ModelForSession("s-active")
 	if !ok || gotActive.Id != "magpie/company/b" {
@@ -50,8 +50,8 @@ func TestModelForSessionActiveVsInactiveFallback(t *testing.T) {
 	a.CurrentID = "s-other"
 	a.Composer.Panes.Primary.SessionID = "s-other"
 	a.SyncSessionModelAndEffortOnSwitch()
-	if a.ModelIdx != 0 {
-		t.Fatalf("切到未保存模型的 s-other 后 ModelIdx 应重置为网关默认 0，got=%d", a.ModelIdx)
+	if a.ModelIdx() != 0 {
+		t.Fatalf("切到未保存模型的 s-other 后 ModelIdx 应重置为网关默认 0，got=%d", a.ModelIdx())
 	}
 }
 
@@ -83,8 +83,8 @@ func TestChooseModelAndThinkingForChildPaneDoesNotPolluteActivePane(t *testing.T
 	if eff := ThinkingEffortForPane(a, nil, a.Composer.Panes.Primary); eff != llm.ThinkingLow {
 		t.Fatalf("主窗格思考档位不应被子窗格修改污染，got=%q", eff)
 	}
-	if a.ModelIdx != 0 {
-		t.Fatalf("子窗格切模型不应改写主窗口 ModelIdx，got=%d", a.ModelIdx)
+	if a.ModelIdx() != 0 {
+		t.Fatalf("子窗格切模型不应改写主窗口 ModelIdx，got=%d", a.ModelIdx())
 	}
 }
 
@@ -100,7 +100,7 @@ func TestChooseModelForActiveSessionConnectingTriggersConfirmWhenModelIdxDiffers
 	}
 	a.CurrentID = "s1"
 	a.Composer.Panes.Primary.SessionID = "s1"
-	a.ModelIdx = 0
+	a.SetModelIdx(0)
 
 	ChooseModel(a, nil, 1)
 	if a.MainWindow().Confirms.PeekModelSwitch() == nil || a.MainWindow().Confirms.PeekModelSwitch().SessionID != "s1" {
@@ -123,7 +123,7 @@ func TestConfirmModelSwitchForInactiveSessionPreservesActiveModelIdx(t *testing.
 	}
 	a.CurrentID = "s2"
 	a.Composer.Panes.Primary.SessionID = "s2"
-	a.ModelIdx = 0
+	a.SetModelIdx(0)
 	a.MainWindow().Confirms.SetModelSwitch(&stateoverlay.ModelSwitchConfirmState{
 		SessionID: "s1",
 		ModelID:   "magpie/company/b",
@@ -135,18 +135,14 @@ func TestConfirmModelSwitchForInactiveSessionPreservesActiveModelIdx(t *testing.
 	if sum1, ok := a.FindSession("s1"); !ok || sum1.Model != "magpie/company/b" {
 		t.Fatalf("s1 应切换至 company/b，got=%+v", sum1)
 	}
-	if a.ModelIdx != 0 {
-		t.Fatalf("非激活会话确认切模型不应覆盖激活会话 ModelIdx，got=%d want=0", a.ModelIdx)
+	if a.ModelIdx() != 0 {
+		t.Fatalf("非激活会话确认切模型不应覆盖激活会话 ModelIdx，got=%d want=0", a.ModelIdx())
 	}
 }
 
 func TestModelMenuFallbackUsesPatchSessionSummaryAndPreservesOtherFields(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		Models: []pane.ComposerModel{
-			{Id: "native/a", Name: "Model A"},
-			{Id: "native/b", Name: "Model B"},
-		},
 		Sessions: []session.Summary{
 			{
 				ID:        "s1",
@@ -159,6 +155,10 @@ func TestModelMenuFallbackUsesPatchSessionSummaryAndPreservesOtherFields(t *test
 			},
 		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "native/a", Name: "Model A"},
+		{Id: "native/b", Name: "Model B"},
+	})
 	a.EnsurePanes().Primary.SessionID = "s1"
 
 	rev0 := a.SessionListRevision()

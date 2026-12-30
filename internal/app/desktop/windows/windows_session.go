@@ -162,11 +162,7 @@ func (a *view) openSessionWindow(sessionID string) {
 		factory = DefaultPopoutWindowFactory
 	}
 	win := factory(opts)
-	if a.effectivePopoutOS() == "windows" {
-		if mw, ok := win.(interface{ SetAutoHideMenuBar(bool) }); ok {
-			mw.SetAutoHideMenuBar(true)
-		}
-	}
+	// 先写入句柄与窗口表，再注册聚焦监听（IsFocused 会触发 settleShow 并同步挂载首帧视图）。
 	sw.Win = win
 	swScope.Win = win
 	sessWins[sessionID] = sw
@@ -359,7 +355,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 				})
 			}
 		})
-		a.mountPopoutCaptionButtons("sw-"+sw.SessionID, sw.Win, headerHFn, func() bool {
+		a.mountPopoutCaptionButtons("sw-"+sw.SessionID, func() state.PopoutWindow { return sw.Win }, headerHFn, func() bool {
 			return a.app.WatchPopoutModalOpen(swScope.WindowID)
 		}, maxSig)
 	})

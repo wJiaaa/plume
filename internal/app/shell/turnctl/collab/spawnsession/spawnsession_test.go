@@ -53,10 +53,10 @@ func newSpawnTestHarness(t *testing.T) *spawnTestHarness {
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []pane.ComposerModel{
-			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
-		},
 	}
+	app.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+	})
 	h := &spawnTestHarness{store: store, app: app, rt: rt, reg: reg}
 	h.now.Store(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC).UnixMilli())
 	h.autoSpawn.Store(true)
@@ -374,19 +374,19 @@ func TestSpawnOfferUnifiedQueueAndExpiry(t *testing.T) {
 	if offer.OfferID != "offer-dismiss" {
 		t.Fatalf("unexpected offer id: %+v", offer)
 	}
-	if len(h.app.AgentRuntime.Approvals) != 1 || h.app.AgentRuntime.Approvals[0].Kind != statewf.RequestKindOffer {
-		t.Fatalf("expected RequestKindOffer in unified approvals, got %+v", h.app.AgentRuntime.Approvals)
+	if approvals := h.app.AgentRuntime.Approvals(); len(approvals) != 1 || approvals[0].Kind != statewf.RequestKindOffer {
+		t.Fatalf("expected RequestKindOffer in unified approvals, got %+v", approvals)
 	}
 	if _, ok := mod.PendingOfferForSession(top.ID); !ok {
 		t.Fatal("expected PendingOfferForSession present")
 	}
-	h.app.AgentRuntime.Approvals[0].OnDismiss()
+	h.app.AgentRuntime.Approvals()[0].OnDismiss()
 	dismissOut := <-outCh
 	if !dismissOut.IsError {
 		t.Fatalf("dismissed offer should return error output: %+v", dismissOut)
 	}
-	if len(h.app.AgentRuntime.Approvals) != 0 {
-		t.Fatalf("OfferResolved must clean approval queue, left=%d", len(h.app.AgentRuntime.Approvals))
+	if len(h.app.AgentRuntime.Approvals()) != 0 {
+		t.Fatalf("OfferResolved must clean approval queue, left=%d", len(h.app.AgentRuntime.Approvals()))
 	}
 
 	// 2. 超时自动过期并清理队列。
@@ -400,8 +400,8 @@ func TestSpawnOfferUnifiedQueueAndExpiry(t *testing.T) {
 	if !expOut.IsError {
 		t.Fatalf("expired offer should return error output: %+v", expOut)
 	}
-	if len(h.app.AgentRuntime.Approvals) != 0 {
-		t.Fatalf("expired offer must clean approval queue, left=%d", len(h.app.AgentRuntime.Approvals))
+	if len(h.app.AgentRuntime.Approvals()) != 0 {
+		t.Fatalf("expired offer must clean approval queue, left=%d", len(h.app.AgentRuntime.Approvals()))
 	}
 
 	// 3. NeverAsk 持久化关闭开关，后续 Offer 不再入队直接拒绝。

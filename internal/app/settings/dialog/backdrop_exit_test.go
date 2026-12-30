@@ -226,7 +226,7 @@ func TestSettingsPrewarmAndExitBackdropDoNotBlockUnderlyingWebView(t *testing.T)
 	tester.Press(outerPt, 0)
 	tester.Release(outerPt)
 	tester.Frame()
-	if app.Settings.SettingsOpen {
+	if app.Settings.IsOpen() {
 		t.Fatal("半途重开后点击暗幕外围应关闭设置弹窗")
 	}
 	tester.Advance(300 * time.Millisecond)

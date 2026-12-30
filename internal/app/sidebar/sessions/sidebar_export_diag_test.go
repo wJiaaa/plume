@@ -19,12 +19,12 @@ func TestSidebarSessionMenuExportsDiagnosticBundle(t *testing.T) {
 		RT:          &state.Runtime{},
 	}
 	exportedID := ""
-	h := &Host{
+	h := &Host{Deps: Deps{
 		OpenSessionWindow:       func(string) {},
 		ExportSessionDiagnostic: func(id string) { exportedID = id },
 		ExportSessionSQLite:     func(string) {},
 		ExportSessionMarkdown:   func(string) {},
-	}
+	}}
 	tt := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Key("row-anchor").Style(s.Width(28), s.Height(28)).Ref(h.ViewState().SessionMenuAnchorHandleRef())

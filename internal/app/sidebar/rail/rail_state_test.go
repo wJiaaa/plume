@@ -8,33 +8,39 @@ import (
 )
 
 func TestHostScrollSharingAndViewStatePreserveAcrossRewire(t *testing.T) {
-	prevSess := &sidebarsess.Host{}
-	prevRail := &Host{Sessions: prevSess}
+	sessHost := &sidebarsess.Host{}
+	railHost := &Host{Deps: Deps{Sessions: sessHost}}
 
-	sharedScroll := prevRail.ScrollState()
-	if sharedScroll != prevSess.ScrollState() {
-		t.Fatalf("rail.Host 与 sessions.Host 必须共享同一 SidebarScrollState：rail=%p sess=%p", sharedScroll, prevSess.ScrollState())
+	sharedScroll := railHost.ScrollState()
+	if sharedScroll != sessHost.ScrollState() {
+		t.Fatalf("rail.Host 与 sessions.Host 必须共享同一 SidebarScrollState：rail=%p sess=%p", sharedScroll, sessHost.ScrollState())
 	}
 	mainScroll := sharedScroll.Main()
 
-	prevView := prevRail.ViewState()
+	prevView := railHost.ViewState()
 	prevView.orderTrack = []string{"ext", "gallery"}
 
-	nextSess := &sidebarsess.Host{}
-	nextSess.PreserveRuntimeStateFrom(prevSess)
-	nextRail := &Host{Sessions: nextSess}
-	nextRail.PreserveRuntimeStateFrom(prevRail)
+	sessHost.Deps = sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}
+	cmdKToggled := false
+	railHost.Deps = Deps{
+		Sessions:   sessHost,
+		ToggleCmdK: func() { cmdKToggled = true },
+	}
 
-	if nextRail.ScrollState() != sharedScroll || nextSess.ScrollState() != sharedScroll {
-		t.Fatalf("重接线后两宿主应继续共享原滚动指针：want=%p rail=%p sess=%p", sharedScroll, nextRail.ScrollState(), nextSess.ScrollState())
+	if railHost.ScrollState() != sharedScroll || sessHost.ScrollState() != sharedScroll {
+		t.Fatalf("重接线后两宿主应继续共享原滚动指针：want=%p rail=%p sess=%p", sharedScroll, railHost.ScrollState(), sessHost.ScrollState())
 	}
-	if nextRail.ScrollState().PeekMain() != mainScroll {
-		t.Fatalf("重接线后滚动状态实例不应丢失：want=%p got=%p", mainScroll, nextRail.ScrollState().PeekMain())
+	if railHost.ScrollState().PeekMain() != mainScroll {
+		t.Fatalf("重接线后滚动状态实例不应丢失：want=%p got=%p", mainScroll, railHost.ScrollState().PeekMain())
 	}
-	if nextRail.ViewState() != prevView {
-		t.Fatalf("重接线后 rail.ViewState 应复用原指针：want=%p got=%p", prevView, nextRail.ViewState())
+	if railHost.ViewState() != prevView {
+		t.Fatalf("重接线后 rail.ViewState 应复用原指针：want=%p got=%p", prevView, railHost.ViewState())
 	}
-	if got := nextRail.ViewState().OrderTrack(); len(got) != 2 || got[0] != "ext" || got[1] != "gallery" {
+	if got := railHost.ViewState().OrderTrack(); len(got) != 2 || got[0] != "ext" || got[1] != "gallery" {
 		t.Fatalf("重接线后 OrderTrack 应保留：got=%v", got)
+	}
+	railHost.ToggleCmdK()
+	if !cmdKToggled {
+		t.Fatal("替换 Deps 后新依赖未生效")
 	}
 }

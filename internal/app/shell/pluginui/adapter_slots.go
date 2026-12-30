@@ -342,7 +342,7 @@ func (a *ExternalUIAdapter) FocusRailPageSession(pageID, sessionID string) bool 
 func (a *ExternalUIAdapter) dispatchPageFocus(e ExternalSlotEntry, pageID string, raw json.RawMessage) bool {
 	const focusEvent = "host.focus_session"
 	// 因为页面已上屏后不会再读取初始上下文，所以 TSX 页即使仍在等待插件子进程启动，也必须直接投递，否则本次跳转会丢失。
-	if a.tsxHost != nil && a.tsxHost.EmitHostEventToSurface(e.PluginID, pageID, focusEvent, raw) {
+	if ctrl := a.tsxHost.Load(); ctrl != nil && ctrl.EmitHostEventToSurface(e.PluginID, pageID, focusEvent, raw) {
 		return true
 	}
 	if a.cfg.Manager == nil {

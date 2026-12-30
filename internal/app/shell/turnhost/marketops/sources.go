@@ -13,10 +13,11 @@ import (
 
 // AddSourceAsync 后台探测并校验自定义市场源地址，成功后写入配置、聚合目录并异步补全图标。
 func AddSourceAsync(s *state.App, deps Deps, rawInput, displayName string) {
-	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
+	if s == nil || deps.Hub == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
 		return
 	}
-	modal := &s.AgentRuntime.ExtensionsHub.Market.SourcesModal
+	m := &deps.Hub.Market
+	modal := &m.SourcesModal
 	if modal.Adding {
 		return
 	}
@@ -28,7 +29,6 @@ func AddSourceAsync(s *state.App, deps Deps, rawInput, displayName string) {
 	spawnBG(s, func() {
 		saved, snap, err := mgr.ProbeAndAddSource(pctx, rawInput, displayName)
 		postUI(s, func() {
-			m := &s.AgentRuntime.ExtensionsHub.Market
 			m.SourcesModal.Adding = false
 			if err != nil {
 				m.SourcesModal.Error = err.Error()
@@ -40,7 +40,7 @@ func AddSourceAsync(s *state.App, deps Deps, rawInput, displayName string) {
 			m.SourcesModal.Error = ""
 			m.Catalog = snap
 			notifyMarketUI(s, deps)
-			EnsureMissingIconsAsync(s, snap.Entries, deps.SyncHubState)
+			EnsureMissingIconsAsync(s, deps.Hub, snap.Entries, deps.SyncHubState)
 			s.PushToast(ui.Toast{Title: locales.ExtMarketSourceAddedToast(saved.Name), Type: "info"})
 		})
 	})
@@ -48,14 +48,14 @@ func AddSourceAsync(s *state.App, deps Deps, rawInput, displayName string) {
 
 // RemoveSourceAsync 删除指定自定义市场源配置并重建目录（严格保留已安装扩展进入孤立态）。
 func RemoveSourceAsync(s *state.App, deps Deps, sourceID string) {
-	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
+	if s == nil || deps.Hub == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
 		return
 	}
+	m := &deps.Hub.Market
 	mgr := s.RT.Ext.MarketManager
 	spawnBG(s, func() {
 		snap, err := mgr.RemoveSource(sourceID)
 		postUI(s, func() {
-			m := &s.AgentRuntime.ExtensionsHub.Market
 			if err != nil {
 				m.SourcesModal.Error = err.Error()
 				notifyMarketUI(s, deps)
@@ -77,9 +77,10 @@ func RemoveSourceAsync(s *state.App, deps Deps, sourceID string) {
 
 // ToggleSourceAsync 切换指定市场源（含官方源）的启用态，重新启用时自动触发后台拉取。
 func ToggleSourceAsync(s *state.App, deps Deps, sourceID string, enabled bool) {
-	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
+	if s == nil || deps.Hub == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
 		return
 	}
+	m := &deps.Hub.Market
 	mgr, pctx := s.RT.Ext.MarketManager, lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		snap, err := mgr.SetSourceEnabled(sourceID, enabled)
@@ -87,7 +88,6 @@ func ToggleSourceAsync(s *state.App, deps Deps, sourceID string, enabled bool) {
 			snap, _ = mgr.RefreshSource(pctx, sourceID)
 		}
 		postUI(s, func() {
-			m := &s.AgentRuntime.ExtensionsHub.Market
 			if err != nil {
 				m.SourcesModal.Error = err.Error()
 				notifyMarketUI(s, deps)
@@ -99,17 +99,18 @@ func ToggleSourceAsync(s *state.App, deps Deps, sourceID string, enabled bool) {
 			}
 			m.Catalog = snap
 			notifyMarketUI(s, deps)
-			EnsureMissingIconsAsync(s, snap.Entries, deps.SyncHubState)
+			EnsureMissingIconsAsync(s, deps.Hub, snap.Entries, deps.SyncHubState)
 		})
 	})
 }
 
 // RefreshSourceAsync 强制刷新指定市场源（空串刷新全部启用源）并清理图标负缓存。
 func RefreshSourceAsync(s *state.App, deps Deps, sourceID string) {
-	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
+	if s == nil || deps.Hub == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
 		return
 	}
-	modal := &s.AgentRuntime.ExtensionsHub.Market.SourcesModal
+	m := &deps.Hub.Market
+	modal := &m.SourcesModal
 	if modal.RefreshingID != "" {
 		return
 	}
@@ -120,31 +121,31 @@ func RefreshSourceAsync(s *state.App, deps Deps, sourceID string) {
 		modal.RefreshingID = target
 	}
 	modal.Error = ""
-	ClearIconNegativeCache(s, false, deps.SyncHubState)
+	ClearIconNegativeCache(s, deps.Hub, false, deps.SyncHubState)
 	notifyMarketUI(s, deps)
 
 	mgr, pctx := s.RT.Ext.MarketManager, lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		snap, err := mgr.RefreshSource(pctx, target)
 		postUI(s, func() {
-			m := &s.AgentRuntime.ExtensionsHub.Market
 			m.SourcesModal.RefreshingID = ""
 			if err != nil {
 				m.SourcesModal.Error = err.Error()
 			}
 			m.Catalog = snap
 			notifyMarketUI(s, deps)
-			EnsureMissingIconsAsync(s, snap.Entries, deps.SyncHubState)
+			EnsureMissingIconsAsync(s, deps.Hub, snap.Entries, deps.SyncHubState)
 		})
 	})
 }
 
 // SetOfficialURLAsync 设置或重置内置官方源的自定义镜像 URL（空串恢复默认），随后强制刷新官方目录。
 func SetOfficialURLAsync(s *state.App, deps Deps, rawURL string) {
-	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
+	if s == nil || deps.Hub == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
 		return
 	}
-	modal := &s.AgentRuntime.ExtensionsHub.Market.SourcesModal
+	m := &deps.Hub.Market
+	modal := &m.SourcesModal
 	modal.RefreshingID = "official"
 	modal.Error = ""
 	notifyMarketUI(s, deps)
@@ -157,7 +158,6 @@ func SetOfficialURLAsync(s *state.App, deps Deps, rawURL string) {
 		}
 		override := mgr.OfficialURLOverride()
 		postUI(s, func() {
-			m := &s.AgentRuntime.ExtensionsHub.Market
 			m.SourcesModal.RefreshingID = ""
 			m.SourcesModal.OfficialURLDraft = override
 			if err != nil {
@@ -170,7 +170,7 @@ func SetOfficialURLAsync(s *state.App, deps Deps, rawURL string) {
 			m.SourcesModal.Error = ""
 			m.Catalog = snap
 			notifyMarketUI(s, deps)
-			EnsureMissingIconsAsync(s, snap.Entries, deps.SyncHubState)
+			EnsureMissingIconsAsync(s, deps.Hub, snap.Entries, deps.SyncHubState)
 			s.PushToast(ui.Toast{Title: locales.ExtMarketOfficialURLUpdatedToast(), Type: "info"})
 		})
 	})

@@ -40,14 +40,14 @@ func saveModelSwitchPNG(t *testing.T, name string, tt *ui.Tester) {
 
 func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	a := &state.App{
-		Models: []pane.ComposerModel{
-			{Id: "qwen/qwen4", ProviderID: "qwen", Provider: "Qwen", ModelID: "qwen4", Name: "qwen4", ContextTokens: 128_000},
-			{Id: "openai/gpt-6-astra", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6-astra", Name: "gpt-6-astra", ContextTokens: 400_000},
-			{Id: "openai/gpt-5.6-sol", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.6-sol", Name: "gpt-5.6-sol", ContextTokens: 256_000},
-		},
 		CurrentID: "s-model-switch",
-		ModelIdx:  0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "qwen/qwen4", ProviderID: "qwen", Provider: "Qwen", ModelID: "qwen4", Name: "qwen4", ContextTokens: 128_000},
+		{Id: "openai/gpt-6-astra", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6-astra", Name: "gpt-6-astra", ContextTokens: 400_000},
+		{Id: "openai/gpt-5.6-sol", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.6-sol", Name: "gpt-5.6-sol", ContextTokens: 256_000},
+	})
+	a.SetModelIdx(0)
 	a.Prefs.SetReduceMotion("off")
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "s-model-switch"
@@ -185,18 +185,18 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 
 func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 	a := &state.App{
-		Models: []pane.ComposerModel{
-			{Id: "qwen/qwen4", ProviderID: "qwen", Provider: "Qwen", ModelID: "qwen4", Name: "qwen4", ContextTokens: 128_000},
-			{Id: "openai/gpt-6-astra", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6-astra", Name: "gpt-6-astra", ContextTokens: 400_000},
-			{Id: "openai/gpt-5.6-sol", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.6-sol", Name: "gpt-5.6-sol", ContextTokens: 256_000},
-		},
 		Sessions: []session.Summary{
 			{ID: "s-short", Model: "qwen/qwen4"},
 			{ID: "s-long", Model: "openai/gpt-6-astra"},
 		},
 		CurrentID: "s-short",
-		ModelIdx:  0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "qwen/qwen4", ProviderID: "qwen", Provider: "Qwen", ModelID: "qwen4", Name: "qwen4", ContextTokens: 128_000},
+		{Id: "openai/gpt-6-astra", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6-astra", Name: "gpt-6-astra", ContextTokens: 400_000},
+		{Id: "openai/gpt-5.6-sol", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.6-sol", Name: "gpt-5.6-sol", ContextTokens: 256_000},
+	})
+	a.SetModelIdx(0)
 	a.Prefs.SetReduceMotion("off")
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "s-short"

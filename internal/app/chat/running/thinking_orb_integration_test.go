@@ -177,12 +177,12 @@ func TestRunningMoodAndSpinnerAlignment(t *testing.T) {
 func TestRunningIndicatorAndEffortMenuReactiveLifecycle(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-run-smoke",
-		Models: []pane.ComposerModel{{
-			Id: "anthropic/claude-sonnet-4", ModelID: "claude-sonnet-4", Name: "Claude Sonnet",
-			Provider: "Anthropic", SupportsThinking: true,
-		}},
-		ModelIdx: 0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{{
+		Id: "anthropic/claude-sonnet-4", ModelID: "claude-sonnet-4", Name: "Claude Sonnet",
+		Provider: "Anthropic", SupportsThinking: true,
+	}})
+	a.SetModelIdx(0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-run-smoke"
 	sv := &state.SessionView{Id: "s-run-smoke"}

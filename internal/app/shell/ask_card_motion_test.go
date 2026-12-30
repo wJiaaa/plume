@@ -119,7 +119,8 @@ func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
 				// 单题单选已改为点击直达提交；用双题向导第 1 题验收单选勾选态缩放淡入与固定槽位零回流。
 				pa = makeAskWizardSinglePA("ask-chk-"+mode, sess.ID, "请确认同步方案", opts)
 			}
-			h.app.AgentRuntime.Approvals = []*state.PendingApproval{pa}
+			h.app.AgentRuntime.ClearApprovals()
+			h.app.AgentRuntime.EnqueueApproval(pa)
 			h.app.BumpApprovals()
 			notifyTestChatSignals(&h.app.App)
 			h.notifyAll()
@@ -272,12 +273,11 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 	skipVisualRasterTestUnderRace(t, "提问卡键帽按压逐帧像素断言")
 	t.Run("repeat_selected_and_extend_timer", func(t *testing.T) {
 		h, sess, _ := setupSwapSession(t, true)
-		h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-			makeAskWizardSinglePA("ask-key-repeat", sess.ID, "请选择一项", []workflow.AskOption{
-				{Label: "方案 A"},
-				{Label: "方案 B"},
-			}),
-		}
+		h.app.AgentRuntime.ClearApprovals()
+		h.app.AgentRuntime.EnqueueApproval(makeAskWizardSinglePA("ask-key-repeat", sess.ID, "请选择一项", []workflow.AskOption{
+			{Label: "方案 A"},
+			{Label: "方案 B"},
+		}))
 		h.app.BumpApprovals()
 		notifyTestChatSignals(&h.app.App)
 		h.notifyAll()
@@ -319,12 +319,11 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 
 	t.Run("fast_switch_keys_independent", func(t *testing.T) {
 		h, sess, _ := setupSwapSession(t, true)
-		h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-			makeAskCardPA("ask-key-switch", sess.ID, "多选快切", "multi", false, []workflow.AskOption{
-				{Label: "第一项"},
-				{Label: "第二项"},
-			}),
-		}
+		h.app.AgentRuntime.ClearApprovals()
+		h.app.AgentRuntime.EnqueueApproval(makeAskCardPA("ask-key-switch", sess.ID, "多选快切", "multi", false, []workflow.AskOption{
+			{Label: "第一项"},
+			{Label: "第二项"},
+		}))
 		h.app.BumpApprovals()
 		notifyTestChatSignals(&h.app.App)
 		h.notifyAll()
@@ -379,9 +378,8 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 			for i := range tc.optCount {
 				opts[i] = workflow.AskOption{Label: fmt.Sprintf("选项 %d", i+1)}
 			}
-			h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-				makeAskCardPA("ask-map-"+tc.name, sess.ID, "测试自定义映射", "single", true, opts),
-			}
+			h.app.AgentRuntime.ClearApprovals()
+			h.app.AgentRuntime.EnqueueApproval(makeAskCardPA("ask-map-"+tc.name, sess.ID, "测试自定义映射", "single", true, opts))
 			h.app.BumpApprovals()
 			notifyTestChatSignals(&h.app.App)
 			h.notifyAll()
@@ -402,9 +400,8 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 			h.settle()
 			settled := cloneImage(h.tester.Image())
 			// 重新挂载卡片（未选中态）以测试按键直接聚焦「其他」卸载快捷键子树后定时器仍能复位。
-			h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-				makeAskCardPA("ask-map-clean-"+tc.name, sess.ID, "测试自定义映射", "single", true, opts),
-			}
+			h.app.AgentRuntime.ClearApprovals()
+			h.app.AgentRuntime.EnqueueApproval(makeAskCardPA("ask-map-clean-"+tc.name, sess.ID, "测试自定义映射", "single", true, opts))
 			h.app.BumpApprovals()
 			notifyTestChatSignals(&h.app.App)
 			h.notifyAll()
@@ -432,17 +429,16 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 
 	t.Run("cleanup_on_card_switch_and_reduced_no_press", func(t *testing.T) {
 		h, sess, _ := setupSwapSession(t, true)
-		h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-			makeAskWizardSinglePA("ask-clean-1", sess.ID, "第一张卡", []workflow.AskOption{{Label: "甲"}}),
-			makeAskWizardSinglePA("ask-clean-2", sess.ID, "第二张卡", []workflow.AskOption{{Label: "乙"}}),
-		}
+		h.app.AgentRuntime.ClearApprovals()
+		h.app.AgentRuntime.EnqueueApproval(makeAskWizardSinglePA("ask-clean-1", sess.ID, "第一张卡", []workflow.AskOption{{Label: "甲"}}))
+		h.app.AgentRuntime.EnqueueApproval(makeAskWizardSinglePA("ask-clean-2", sess.ID, "第二张卡", []workflow.AskOption{{Label: "乙"}}))
 		h.app.BumpApprovals()
 		notifyTestChatSignals(&h.app.App)
 		h.notifyAll()
 		h.settle()
 		h.tester.Key(0, ui.Key1)
 		// 未到 150ms 直接换卡并推进 300ms，验证定时器安全清理无异常。
-		h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
+		h.app.AgentRuntime.RemoveApprovalAt(0)
 		h.app.BumpApprovals()
 		notifyTestChatSignals(&h.app.App)
 		h.notifyAll()

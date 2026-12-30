@@ -43,21 +43,21 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 		},
 		SessionList: sidebarsess.NewSessionListState(),
 	}
-	a.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"}},
-	}
-	sessHost := &sidebarsess.Host{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"},
+	})
+	sessHost := &sidebarsess.Host{Deps: sidebarsess.Deps{
 		WatchAnyOverlayOpen: func() bool { return false },
 		HasPendingApprovalForSession: func(sid string) bool {
-			for _, pa := range a.AgentRuntime.Approvals {
+			for _, pa := range a.AgentRuntime.Approvals() {
 				if pa.Req.SessionID == sid {
 					return true
 				}
 			}
 			return false
 		},
-	}
-	h := &Host{
+	}}
+	h := &Host{Deps: Deps{
 		Sessions: sessHost,
 		OpenSession: func(sid string) {
 			opened = append(opened, sid)
@@ -66,7 +66,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 			sidebarsess.MarkSessionViewed(a, sessHost, sid)
 		},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
-	}
+	}}
 
 	// 1. 验证子会话过滤与顶层 SpawnedFrom 会话按 CreatedAt 升序嵌套展开。
 	groups := sidebarsess.SidebarGroups(a, sessHost)
@@ -100,7 +100,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	}
 
 	// 清除子会话审批后降级为 GroupMarkRunning（来自隐藏子会话 sub-active）。
-	a.AgentRuntime.Approvals = nil
+	a.AgentRuntime.ClearApprovals()
 	rollupRun := sidebarsess.SessionStatusRollup(a, sessHost, "s-parent")
 	if rollupRun.Mark != sidebarsess.GroupMarkRunning || rollupRun.RunningCount != 1 {
 		t.Fatalf("清除子会话审批后应降级为 GroupMarkRunning，got=%+v", rollupRun)
@@ -120,9 +120,9 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	}
 
 	// 恢复子会话待审批，验证侧栏真渲染：不恢复「进行中」分区（遵循 4447191e）、隐藏子会话不可见、折叠「聊天」分组展示待审批徽章。
-	a.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"}},
-	}
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"},
+	})
 	a.Prefs.SetCollapsedSections([]string{statenav.SectionKeyRecent})
 
 	tester := ui.NewTester(func() {
@@ -200,21 +200,21 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 		SessionList: sidebarsess.NewSessionListState(),
 		RT:          &state.Runtime{Ext: &state.ExtensionHub{BgJobs: mgr}},
 	}
-	sessHost := &sidebarsess.Host{
+	sessHost := &sidebarsess.Host{Deps: sidebarsess.Deps{
 		WatchAnyOverlayOpen: func() bool { return false },
 		HasPendingApprovalForSession: func(sid string) bool {
-			for _, pa := range a.AgentRuntime.Approvals {
+			for _, pa := range a.AgentRuntime.Approvals() {
 				if pa != nil && pa.Req.SessionID == sid {
 					return true
 				}
 			}
 			return false
 		},
-	}
-	h := &Host{
+	}}
+	h := &Host{Deps: Deps{
 		Sessions:                      sessHost,
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
-	}
+	}}
 
 	// 注意此处刻意开启 Reduced=false，以真实校验运行中开钟与结束后严格停钟（NeedsFrame 归零）。
 	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
@@ -254,11 +254,11 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 	}
 
 	// 验证状态优先级：PendingApproval > Running > Failed > Done > Idle。
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "s-bg-done"}}}
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "s-bg-done"}})
 	if st := sidebarsess.SessionStatusRollup(a, sessHost, "s-bg-done"); st.WaitingCount != 1 || st.Mark != sidebarsess.GroupMarkApproval {
 		t.Fatalf("待审批优先级应高于 Done，got=%+v", st)
 	}
-	a.AgentRuntime.Approvals = nil
+	a.AgentRuntime.ClearApprovals()
 	sidebarsess.SetSessionActivity(a, "s-bg-done", statenav.ActivityFailed)
 	if st := sidebarsess.SessionStatusRollup(a, sessHost, "s-bg-done"); !st.HasFailed || st.Mark != sidebarsess.GroupMarkFailed {
 		t.Fatalf("失败态优先级应高于 Done 且不被后台进程遮蔽，got=%+v", st)

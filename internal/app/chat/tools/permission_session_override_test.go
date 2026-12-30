@@ -22,7 +22,7 @@ func TestPermissionSessionScopedOverrideAndBypassConfirm(t *testing.T) {
 		choice agent.PermissionMode
 	}
 	var defaultCalls []agent.PermissionMode
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SetSessionPermission: func(sid string, choice agent.PermissionMode) {
 			sessionCalls = append(sessionCalls, struct {
 				sid    string
@@ -34,6 +34,7 @@ func TestPermissionSessionScopedOverrideAndBypassConfirm(t *testing.T) {
 			defaultCalls = append(defaultCalls, mode)
 			a.Prefs.SetPermissionMode(string(mode))
 		},
+	},
 	}
 	v := newView(a, h)
 

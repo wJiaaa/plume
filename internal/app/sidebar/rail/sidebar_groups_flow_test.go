@@ -25,7 +25,6 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	a := &state.App{
 		SidebarOpen: true,
 		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
-		Projects:    []project.Project{{ID: "p1", Name: "PlumeRepo", Path: "/workspace/plume"}},
 		Sessions: []session.Summary{
 			{ID: "s-pin", Title: "置顶会话", Pinned: true, MessageCount: 1, UpdatedAt: now - 1000},
 			{ID: "s-g1", Title: "组内会话一", GroupID: "g1", MessageCount: 1, UpdatedAt: now - 2000},
@@ -35,6 +34,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 		},
 		SessionList: sidebarsess.NewSessionListState(),
 	}
+	a.ReplaceProjects([]project.Project{{ID: "p1", Name: "PlumeRepo", Path: "/workspace/plume"}})
 	a.SessionList.Groups.Items = []session.Group{
 		{ID: "g1", Name: "冲刺组"},
 		{ID: "g2", Name: "调研组"},
@@ -43,14 +43,14 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	a.Prefs.SetCollapsedSections([]string{statenav.GroupKeyPrefix + "g2"})
 
 	var railHost Host
-	sessHost := &sidebarsess.Host{
+	sessHost := &sidebarsess.Host{Deps: sidebarsess.Deps{
 		HasPendingApprovalForSession: func(string) bool { return false },
 		WatchAnyOverlayOpen:          func() bool { return false },
-	}
-	projHost := &sidebarproj.Host{
+	}}
+	projHost := &sidebarproj.Host{Deps: sidebarproj.Deps{
 		Sessions: sessHost,
-	}
-	railHost = Host{
+	}}
+	railHost = Host{Deps: Deps{
 		Projects: projHost,
 		Sessions: sessHost,
 		OpenSession: func(sid string) {
@@ -58,7 +58,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 			a.SyncStageNav()
 		},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
-	}
+	}}
 
 	sidebarNotifies := 0
 	tester := ui.NewTester(func() {
@@ -114,15 +114,15 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	tester.Press(start, 0)
 	tester.MoveTo(ui.Point{X: start.X, Y: start.Y - 8})
 	tester.Frame()
-	if !a.SessionList.SessDrag.Started {
+	if !a.SessionList.SessDrag().Started {
 		t.Fatal("越过阈值后项目内单条会话应启动跨区拖拽")
 	}
 	// 悬停在 g2 内部连续微移：确认命中 g2 且同目标微移零侧栏信号风暴。
 	g2Target := g2Rect.Center()
 	tester.MoveTo(g2Target)
 	tester.Frame()
-	if a.SessionList.SessDrag.HoverGroupID != "g2" {
-		t.Fatalf("拖至「调研组」上应高亮 g2，实际 HoverGroupID=%q", a.SessionList.SessDrag.HoverGroupID)
+	if got := a.SessionList.SessDrag().HoverGroupID; got != "g2" {
+		t.Fatalf("拖至「调研组」上应高亮 g2，实际 HoverGroupID=%q", got)
 	}
 	notifiesAfterHit := sidebarNotifies
 	if notifiesAfterHit == 0 {
@@ -179,8 +179,8 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	tester.Frame()
 	tester.MoveTo(projDrop.Center())
 	tester.Frame()
-	if a.SessionList.SessDrag.HoverUngroup != "projects" {
-		t.Fatalf("拖到「项目」区应进入移出分组高亮态，实际 HoverUngroup=%q", a.SessionList.SessDrag.HoverUngroup)
+	if got := a.SessionList.SessDrag().HoverUngroup; got != "projects" {
+		t.Fatalf("拖到「项目」区应进入移出分组高亮态，实际 HoverUngroup=%q", got)
 	}
 	tester.Release(projDrop.Center())
 	tester.Frame()
@@ -275,12 +275,12 @@ func TestSidebarGroupPagination(t *testing.T) {
 	}
 	a.SessionList.Groups.Items = []session.Group{{ID: "g1", Name: "分页分组"}}
 
-	sessHost := &sidebarsess.Host{
+	sessHost := &sidebarsess.Host{Deps: sidebarsess.Deps{
 		HasPendingApprovalForSession: func(string) bool { return false },
 		WatchAnyOverlayOpen:          func() bool { return false },
-	}
-	projHost := &sidebarproj.Host{Sessions: sessHost}
-	railHost := &Host{Projects: projHost, Sessions: sessHost}
+	}}
+	projHost := &sidebarproj.Host{Deps: sidebarproj.Deps{Sessions: sessHost}}
+	railHost := &Host{Deps: Deps{Projects: projHost, Sessions: sessHost}}
 
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true

@@ -624,7 +624,7 @@ func (c *Controller) hasFocusBlocker() bool {
 	if c == nil {
 		return false
 	}
-	if c.app.Settings.SettingsOpen {
+	if c.app.Settings.IsOpen() {
 		return true
 	}
 	if mainWin := c.app.MainWindow(); mainWin != nil && (mainWin.HasAnyPaneModelMenuOpen() || mainWin.HasSessionDialog()) {

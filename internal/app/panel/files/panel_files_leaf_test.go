@@ -41,10 +41,10 @@ func TestFilesLeafLifecycleRestoreSnapshotSetVisibleDisposeAndOwnerUpdate(t *tes
 		Sessions: []session.Summary{
 			{ID: "sess-1", CWD: mainDir, ProjectID: "proj-1"},
 		},
-		Projects: []project.Project{
-			{ID: "proj-1", Name: "Demo", Path: mainDir, Folders: []string{mainDir, extraDir}},
-		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "proj-1", Name: "Demo", Path: mainDir, Folders: []string{mainDir, extraDir}},
+	})
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 
 	h := &Host{}
@@ -220,8 +220,10 @@ func TestFilesConflictConfirmWithoutStFieldAndPreviewTreeLifecycle(t *testing.T)
 	a := &state.App{}
 	var repathedOld, repathedNew string
 	h := &Host{
-		RepathPreviewTabs: func(oldPath, newPath string) {
-			repathedOld, repathedNew = oldPath, newPath
+		Deps: Deps{
+			RepathPreviewTabs: func(oldPath, newPath string) {
+				repathedOld, repathedNew = oldPath, newPath
+			},
 		},
 	}
 	leaf := NewLeaf(a, h)
@@ -419,10 +421,10 @@ func TestFilesWatcherRefreshesBoundDirNotCurrentSessionCWD(t *testing.T) {
 			{ID: "sess-bound", CWD: boundDir, ProjectID: "proj-bound"},
 			{ID: "sess-other", CWD: otherSessionDir},
 		},
-		Projects: []project.Project{
-			{ID: "proj-bound", Name: "Bound", Path: boundDir, Folders: []string{boundDir, extraDir}},
-		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "proj-bound", Name: "Bound", Path: boundDir, Folders: []string{boundDir, extraDir}},
+	})
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 
 	type gitRefreshCall struct {
@@ -431,8 +433,10 @@ func TestFilesWatcherRefreshesBoundDirNotCurrentSessionCWD(t *testing.T) {
 	}
 	var calls []gitRefreshCall
 	h := &Host{
-		RefreshGitStatusFor: func(cwd string, force bool) {
-			calls = append(calls, gitRefreshCall{cwd: cwd, force: force})
+		Deps: Deps{
+			RefreshGitStatusFor: func(cwd string, force bool) {
+				calls = append(calls, gitRefreshCall{cwd: cwd, force: force})
+			},
 		},
 	}
 	leaf := NewLeaf(a, h)

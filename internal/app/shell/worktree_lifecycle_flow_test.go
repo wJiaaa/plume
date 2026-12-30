@@ -159,7 +159,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	// 全局权限设为 auto，但仓库 .plume/config.json 收紧为 ask，用于验证新工作树首轮权限重算生效。
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 	proj := project.Project{ID: "proj-p09", Name: "Plan09Repo", Path: repo}
-	h.app.Projects = []project.Project{proj}
+	h.app.ReplaceProjects([]project.Project{proj})
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
 
 	toolModel := &plan09ToolCallModel{}
@@ -173,7 +173,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 
 	h.sendByEnter("首轮工作树权限重算验证")
 	h.applyUntil("新工作树 .plume/config.json 收紧权限触发审批拦截", func() bool {
-		return len(h.app.AgentRuntime.Approvals) > 0
+		return len(h.app.AgentRuntime.Approvals()) > 0
 	})
 	sid := h.app.CurrentID
 	if sid == "" {
@@ -194,7 +194,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 		t.Fatalf("持久化会话 CWD 应已更新为工作树目录 %q，实际=%+v err=%v", wtCWD, persisted, err)
 	}
 	// 拒绝该审批单并等待首轮自然完成。
-	reqID := h.app.AgentRuntime.Approvals[0].Req.ID
+	reqID := h.app.AgentRuntime.Approvals()[0].Req.ID
 	chattools.ResolveApproval(&h.app.App, reqID, agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman})
 	h.applyUntil("首轮在拒批后收尾完成", func() bool {
 		v := h.app.Views[sid]
@@ -249,14 +249,14 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	}
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, sum)
 	h.applyUntil("启用态删会话确认框后台探测完成", func() bool {
-		return h.app.SessionList.ConfirmDelete != nil && !h.app.SessionList.ConfirmDelete.Probing
+		cd := h.app.SessionList.ConfirmDelete()
+		return cd != nil && !cd.Probing
 	})
-	if h.app.SessionList.ConfirmDelete == nil || !h.app.SessionList.ConfirmDelete.HasWorktree ||
-		!slices.Contains(h.app.SessionList.ConfirmDelete.WorktreeUncommitted, "dirty_plan09.txt") {
-		t.Fatalf("启用态删会话确认框应包含脏工作树文件告警，实际=%+v", h.app.SessionList.ConfirmDelete)
+	if cd := h.app.SessionList.ConfirmDelete(); cd == nil || !cd.HasWorktree ||
+		!slices.Contains(cd.WorktreeUncommitted, "dirty_plan09.txt") {
+		t.Fatalf("启用态删会话确认框应包含脏工作树文件告警，实际=%+v", cd)
 	}
-	h.app.SessionList.ConfirmDelete = nil
-	h.app.SidebarSignals().BumpMenus()
+	h.app.SessionList.CloseDeleteConfirm()
 
 	// 热停用 plume.worktree：验证删会话告警仍由宿主 Coordinator 兜底触发，且既有工作树会话可继续正常聊天。
 	if err := h.app.actions.SetPluginEnabled(setworktree.PluginID, false); err != nil {
@@ -266,18 +266,18 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, sum)
 	h.applyUntil("停用态删会话确认框后台探测完成", func() bool {
-		return h.app.SessionList.ConfirmDelete != nil && !h.app.SessionList.ConfirmDelete.Probing
+		cd := h.app.SessionList.ConfirmDelete()
+		return cd != nil && !cd.Probing
 	})
-	if h.app.SessionList.ConfirmDelete == nil || !h.app.SessionList.ConfirmDelete.HasWorktree ||
-		!slices.Contains(h.app.SessionList.ConfirmDelete.WorktreeUncommitted, "dirty_plan09.txt") {
-		t.Fatalf("停用 plume.worktree 后删会话确认框仍应告警脏文件，实际=%+v", h.app.SessionList.ConfirmDelete)
+	if cd := h.app.SessionList.ConfirmDelete(); cd == nil || !cd.HasWorktree ||
+		!slices.Contains(cd.WorktreeUncommitted, "dirty_plan09.txt") {
+		t.Fatalf("停用 plume.worktree 后删会话确认框仍应告警脏文件，实际=%+v", cd)
 	}
 	h.settle()
 	if !h.tester.HasText("dirty_plan09.txt") {
 		t.Fatalf("删除确认弹窗 UI 应渲染未提交文件名 dirty_plan09.txt，texts=%q", h.tester.Texts())
 	}
-	h.app.SessionList.ConfirmDelete = nil
-	h.app.SidebarSignals().BumpMenus()
+	h.app.SessionList.CloseDeleteConfirm()
 	h.settle()
 
 	// 停用 plume.worktree 后，既有工作树会话继续正常聊天且保持在工作树目录。
@@ -355,7 +355,7 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 	h, _ := setupPlan09Harness(t, nil)
 
 	proj := project.Project{ID: "proj-resize", Name: "ResizeRepo", Path: repo}
-	h.app.Projects = []project.Project{proj}
+	h.app.ReplaceProjects([]project.Project{proj})
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
 
 	// 创建真实工作树并预热探针快照。

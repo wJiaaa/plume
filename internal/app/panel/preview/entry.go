@@ -29,8 +29,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义文件预览与交付审核面板所需的最小跨大域回调契约，并按 tabID 自治持有私有运行态。
-type Host struct {
+// Deps 定义文件预览与交付审核面板向宿主申请的最小跨大域回调契约。
+type Deps struct {
 	AddFileQuote                     func(q pane.DraftQuote, sessionID string, fromPopout bool)
 	BuildDocumentViewer              func(req stateplugins.DocumentViewerReq) bool
 	BuildPreviewFileTree             func(keyPrefix, treeKey, openPath string, onPick func(path string))
@@ -58,6 +58,11 @@ type Host struct {
 		fallback func(mygo.WebViewOptions) (*mygo.WebView, error),
 	) (popout bool, windowID string, sessionID string, newWV func(mygo.WebViewOptions) *mygo.WebView)
 	SetPreviewFileTreeQuery func(treeKey, query string)
+}
+
+// Host 嵌入 Deps 依赖契约，并按 tabID 自治持有文件预览与交付审核私有运行态。
+type Host struct {
+	Deps
 
 	tabs           map[int]*TabState
 	reviews        map[int]*ReviewTabState

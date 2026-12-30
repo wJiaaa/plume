@@ -310,7 +310,7 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 			}
 		},
 	}, "project", "folder")
-	for _, proj := range a.app.Projects {
+	for _, proj := range a.app.Projects() {
 		prj := proj
 		col.add(CmdKEntry{
 			ID: "proj-" + prj.ID, Group: m.CmdKGroupProject(), Title: m.SidebarProjectNewSessionLabel(prj.Name), Subtitle: display.ShortPath(prj.Path, 0), Icon: icons.FolderOpen,

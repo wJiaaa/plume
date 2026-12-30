@@ -61,15 +61,15 @@ func TestSendToSessionValidationDeliveryModesAndDirectAcceptance(t *testing.T) {
 	}
 
 	// 2. 无可用模型、忙碌态与撤销锁校验（且拒绝时不得污染 a.Views）。
-	savedModels := a.Models
-	a.Models = nil
+	savedModels := a.Models()
+	a.ReplaceModels(nil)
 	if _, err := tc.SendToSession("s-nomodel", "hello", commands.DeliveryDefault); err == nil {
 		t.Fatal("无可用模型应报错")
 	}
 	if a.Views["s-nomodel"] != nil {
 		t.Fatal("无模型拒启不得在 a.Views 残留空壳视图")
 	}
-	a.Models = savedModels
+	a.ReplaceModels(savedModels)
 
 	sum, err := st.CreateWithOptions(ctx, session.CreateOptions{
 		Model:     engModel.Id,

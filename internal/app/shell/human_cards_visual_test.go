@@ -81,21 +81,20 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	}()
 	// 1. 浅色模式：运行命令授权弹窗（对照用户截图 2 场景），核验紧凑高度、28px 胶囊按钮、8px 与输入框间距及悬停/折叠/批准交互。
 	apprCh := make(chan agent.ApprovalDecision, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{
-			Req: agent.ApprovalRequest{
-				ID:          "ap-compact-1",
-				SessionID:   sess.ID,
-				ToolName:    "bash",
-				Title:       "允许运行命令？",
-				Reason:      "当前为「请求批准」模式，非只读命令需确认",
-				Detail:      `if [ -n "$ORCA_CLI_COMMAND" ]; then "$ORCA_CLI_COMMAND" skills get computer-use; elif [ -n "$ORCA_DEV_REPO_ROOT" ]; then orca-dev skills get computer-use; else orca skills get computer-use; fi`,
-				AllowAlways: true,
-			},
-			RespCh:    apprCh,
-			ExpiresAt: h.now().Add(4*time.Minute + 57*time.Second),
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Req: agent.ApprovalRequest{
+			ID:          "ap-compact-1",
+			SessionID:   sess.ID,
+			ToolName:    "bash",
+			Title:       "允许运行命令？",
+			Reason:      "当前为「请求批准」模式，非只读命令需确认",
+			Detail:      `if [ -n "$ORCA_CLI_COMMAND" ]; then "$ORCA_CLI_COMMAND" skills get computer-use; elif [ -n "$ORCA_DEV_REPO_ROOT" ]; then orca-dev skills get computer-use; else orca skills get computer-use; fi`,
+			AllowAlways: true,
 		},
-	}
+		RespCh:    apprCh,
+		ExpiresAt: h.now().Add(4*time.Minute + 57*time.Second),
+	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
@@ -151,42 +150,41 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	h.app.Views[sess.ID].Cancel = nil
 
 	askSingleCh := make(chan workflow.HumanResponse, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{
-			Kind: statewf.RequestKindQuestion,
-			Req: agent.ApprovalRequest{
-				ID:        "ask-single-1",
-				SessionID: sess.ID,
-				Title:     "本次 Plume 全局图标库按哪个方案立即重构？",
-				ToolName:  "ask_user",
-			},
-			HumanRespCh: askSingleCh,
-			AskPayload: &workflow.AskUserInput{
-				Questions: []workflow.AskQuestion{{
-					Question:         "本次 Plume 全局图标库按哪个方案立即重构？",
-					SelectionMode:    "single",
-					AllowCustomInput: true,
-					AllowSkip:        true,
-					Options: []workflow.AskOption{
-						{Label: "Satin 标准 Solar Icons 全仓 202 枚替换 + 部件级分段弹簧微动效", Recommended: true},
-						{Label: "仅对齐 Satin 标准 Solar Icons 全仓 202 枚（纯静态 + 统一悬停按压反馈）"},
-						{Label: "恢复并扩展昨天选定的 Lucide Animated 路径级分段微动效方案"},
-					},
-				}},
-			},
-			ExpiresAt: h.now().Add(29*time.Minute + 58*time.Second),
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind: statewf.RequestKindQuestion,
+		Req: agent.ApprovalRequest{
+			ID:        "ask-single-1",
+			SessionID: sess.ID,
+			Title:     "本次 Plume 全局图标库按哪个方案立即重构？",
+			ToolName:  "ask_user",
 		},
-		{
-			Kind: statewf.RequestKindQuestion,
-			Req:  agent.ApprovalRequest{ID: "ask-single-2", SessionID: sess.ID, Title: "第二个排队问题", ToolName: "ask_user"},
-			AskPayload: &workflow.AskUserInput{
-				Questions: []workflow.AskQuestion{{
-					Question: "第二个排队问题",
-					Options:  []workflow.AskOption{{Label: "继续"}},
-				}},
-			},
+		HumanRespCh: askSingleCh,
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question:         "本次 Plume 全局图标库按哪个方案立即重构？",
+				SelectionMode:    "single",
+				AllowCustomInput: true,
+				AllowSkip:        true,
+				Options: []workflow.AskOption{
+					{Label: "Satin 标准 Solar Icons 全仓 202 枚替换 + 部件级分段弹簧微动效", Recommended: true},
+					{Label: "仅对齐 Satin 标准 Solar Icons 全仓 202 枚（纯静态 + 统一悬停按压反馈）"},
+					{Label: "恢复并扩展昨天选定的 Lucide Animated 路径级分段微动效方案"},
+				},
+			}},
 		},
-	}
+		ExpiresAt: h.now().Add(29*time.Minute + 58*time.Second),
+	})
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind: statewf.RequestKindQuestion,
+		Req:  agent.ApprovalRequest{ID: "ask-single-2", SessionID: sess.ID, Title: "第二个排队问题", ToolName: "ask_user"},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question: "第二个排队问题",
+				Options:  []workflow.AskOption{{Label: "继续"}},
+			}},
+		},
+	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
@@ -237,32 +235,31 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 		h.tester.Frame()
 	}
 	askMultiCh := make(chan workflow.HumanResponse, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{
-			Kind: statewf.RequestKindQuestion,
-			Req: agent.ApprovalRequest{
-				ID:        "ask-multi-1",
-				SessionID: sess.ID,
-				Title:     "请选择需要同步更新的目标模块？",
-				ToolName:  "ask_user",
-			},
-			HumanRespCh: askMultiCh,
-			AskPayload: &workflow.AskUserInput{
-				Questions: []workflow.AskQuestion{{
-					Question:         "请选择需要同步更新的目标模块？",
-					SelectionMode:    "multi",
-					AllowCustomInput: true,
-					AllowSkip:        true,
-					Options: []workflow.AskOption{
-						{Label: "授权审批浮卡", Description: "去除间隔线并收紧字阶与按钮尺寸", Recommended: true},
-						{Label: "单选 / 多选问答卡", Description: "支持数字键帽、多选勾选框与无框高亮条"},
-						{Label: "计划与补充信息卡", Description: "统一圆角、描边与按钮体量"},
-					},
-				}},
-			},
-			ExpiresAt: h.now().Add(29*time.Minute + 45*time.Second),
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind: statewf.RequestKindQuestion,
+		Req: agent.ApprovalRequest{
+			ID:        "ask-multi-1",
+			SessionID: sess.ID,
+			Title:     "请选择需要同步更新的目标模块？",
+			ToolName:  "ask_user",
 		},
-	}
+		HumanRespCh: askMultiCh,
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question:         "请选择需要同步更新的目标模块？",
+				SelectionMode:    "multi",
+				AllowCustomInput: true,
+				AllowSkip:        true,
+				Options: []workflow.AskOption{
+					{Label: "授权审批浮卡", Description: "去除间隔线并收紧字阶与按钮尺寸", Recommended: true},
+					{Label: "单选 / 多选问答卡", Description: "支持数字键帽、多选勾选框与无框高亮条"},
+					{Label: "计划与补充信息卡", Description: "统一圆角、描边与按钮体量"},
+				},
+			}},
+		},
+		ExpiresAt: h.now().Add(29*time.Minute + 45*time.Second),
+	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
@@ -318,19 +315,18 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 
 	// 4. 验证右上角关闭按钮「取消」点击可提交 Declined=true。
 	declineCh := make(chan workflow.HumanResponse, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{
-			Kind:        statewf.RequestKindQuestion,
-			Req:         agent.ApprovalRequest{ID: "ask-close-1", SessionID: sess.ID, Title: "是否继续？", ToolName: "ask_user"},
-			HumanRespCh: declineCh,
-			AskPayload: &workflow.AskUserInput{
-				Questions: []workflow.AskQuestion{{
-					Question: "是否继续？",
-					Options:  []workflow.AskOption{{Label: "是"}, {Label: "否"}},
-				}},
-			},
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind:        statewf.RequestKindQuestion,
+		Req:         agent.ApprovalRequest{ID: "ask-close-1", SessionID: sess.ID, Title: "是否继续？", ToolName: "ask_user"},
+		HumanRespCh: declineCh,
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question: "是否继续？",
+				Options:  []workflow.AskOption{{Label: "是"}, {Label: "否"}},
+			}},
 		},
-	}
+	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()

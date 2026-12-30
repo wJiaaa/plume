@@ -96,7 +96,6 @@ func (a *app) wireHosts() {
 			a.panelCtrl.CloseAddMenu()
 		}
 	}
-	s.Host.IsPluginFooterPopoverOpen = func() bool { return a.extUI.HasFooterPopoverOpen() }
 	s.Host.ClosePluginFooterPopover = func() { a.extUI.DismissFooterPopover() }
 	a.wireSettingsHosts()
 	a.wirePanelHosts()

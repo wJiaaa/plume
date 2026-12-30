@@ -231,7 +231,7 @@ func TestProviderTitleInlineRename(t *testing.T) {
 		if key == ui.KeyEnter {
 			want = "新名称"
 		}
-		if h.app.providersHost.ModelsState().Renaming || !h.app.Settings.SettingsOpen || h.app.Providers[0].Name != want {
+		if h.app.providersHost.ModelsState().Renaming || !h.app.Settings.IsOpen() || h.app.Providers[0].Name != want {
 			t.Fatalf("结束编辑后应留在设置页并显示 %q，实际 %q", want, h.app.Providers[0].Name)
 		}
 	}

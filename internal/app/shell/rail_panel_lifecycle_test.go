@@ -182,7 +182,7 @@ func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 		t.Fatal("设置页叠加子弹窗时 SlotSettings 与 SlotPanel 均须被遮挡")
 	}
 	h.app.triggerCmdKShortcut()
-	if h.app.MainWindow().CmdK.IsOpen() || !h.app.Settings.SettingsOpen {
+	if h.app.MainWindow().CmdK.IsOpen() || !h.app.Settings.IsOpen() {
 		t.Fatal("设置页有二级子弹窗时 Cmd+K 不得顶掉设置页")
 	}
 	h.app.settings.providers.ModelsState().SetFetchModal(nil)
@@ -199,7 +199,7 @@ func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 		t.Fatal("更新重启确认框打开时必须遮挡 SlotSettings")
 	}
 	h.app.triggerCmdKShortcut()
-	if h.app.MainWindow().CmdK.IsOpen() || !h.app.Settings.SettingsOpen {
+	if h.app.MainWindow().CmdK.IsOpen() || !h.app.Settings.IsOpen() {
 		t.Fatal("更新重启确认框打开时 Cmd+K 不得顶掉设置页")
 	}
 	h.app.HostRuntime.Upd.RelaunchConfirmOpen = false
@@ -209,8 +209,8 @@ func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 	// 4. 清除子模态后，Cmd+K 可干净切出设置页并打开 Cmd+K，此时 SlotSettings/SlotPanel 仍受 Cmd+K 遮挡。
 	h.app.triggerCmdKShortcut()
 	h.settle()
-	if h.app.Settings.SettingsOpen || !h.app.MainWindow().CmdK.IsOpen() {
-		t.Fatalf("无阻塞子模态时 Cmd+K 应切出设置页并打开命令面板：settings=%v cmdk=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.IsOpen())
+	if h.app.Settings.IsOpen() || !h.app.MainWindow().CmdK.IsOpen() {
+		t.Fatalf("无阻塞子模态时 Cmd+K 应切出设置页并打开命令面板：settings=%v cmdk=%v", h.app.Settings.IsOpen(), h.app.MainWindow().CmdK.IsOpen())
 	}
 	if !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) || !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
 		t.Fatal("Cmd+K 打开时应遮挡主窗与设置槽位 WebView")

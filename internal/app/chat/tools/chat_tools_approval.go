@@ -33,9 +33,8 @@ func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.Appr
 	if req.DiffPath != "" && (req.DiffOld != "" || req.DiffNew != "") {
 		pa.DiffDoc, pa.DiffFits = buildInlineDiffDoc(req.DiffPath, req.DiffOld, req.DiffNew)
 	}
-	a.app.AgentRuntime.Approvals = append(a.app.AgentRuntime.Approvals, pa)
+	a.app.AgentRuntime.EnqueueApproval(pa)
 	a.app.SyncHumanWaitMetrics(req.SessionID, time.Now())
-	a.app.BumpApprovals()
 	a.app.NotifyApprovalDesktop(
 		req.SessionID,
 		cmp.Or(strings.TrimSpace(req.CallID), strings.TrimSpace(req.ID)),
@@ -45,8 +44,14 @@ func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.Appr
 }
 
 func (a *view) removeApprovalAt(i int, id string) {
-	reqSID := a.app.AgentRuntime.Approvals[i].Req.SessionID
-	a.app.AgentRuntime.Approvals = append(a.app.AgentRuntime.Approvals[:i], a.app.AgentRuntime.Approvals[i+1:]...)
+	removed, ok := a.app.AgentRuntime.RemoveApprovalAt(i)
+	if !ok {
+		return
+	}
+	reqSID := ""
+	if removed != nil {
+		reqSID = removed.Req.SessionID
+	}
 	if a.host != nil && a.host.askDrafts != nil {
 		delete(a.host.askDrafts, id)
 	}
@@ -55,11 +60,10 @@ func (a *view) removeApprovalAt(i int, id string) {
 	if a.host != nil && a.host.CleanupRequestCard != nil {
 		a.host.CleanupRequestCard(id)
 	}
-	a.app.BumpApprovals()
 }
 
 func (a *view) cancelApproval(id string) {
-	for i, pa := range a.app.AgentRuntime.Approvals {
+	for i, pa := range a.app.AgentRuntime.Approvals() {
 		if pa.Req.ID != id {
 			continue
 		}
@@ -78,7 +82,7 @@ func (a *view) cancelApproval(id string) {
 }
 
 func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
-	for i, pa := range a.app.AgentRuntime.Approvals {
+	for i, pa := range a.app.AgentRuntime.Approvals() {
 		if pa.Req.ID != id {
 			continue
 		}
@@ -102,11 +106,11 @@ func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
 }
 
 func (a *view) hasPendingApprovalForSession(sessionID string) bool {
-	return sessionID != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool { return pa.Req.SessionID == sessionID })
+	return sessionID != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals(), func(pa *state.PendingApproval) bool { return pa.Req.SessionID == sessionID })
 }
 
 func (a *view) hasPendingApprovalForCall(callID string) bool {
-	return callID != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool { return pa.Req.CallID == callID })
+	return callID != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals(), func(pa *state.PendingApproval) bool { return pa.Req.CallID == callID })
 }
 
 type approvalBannerKey struct {
@@ -120,12 +124,12 @@ type approvalBannerKey struct {
 
 // HasVisibleApprovalBannerFor 报告指定窗格当前是否存在活跃待展示的审批/问答/表单/他话待审卡（含内联与浮动）。
 func HasVisibleApprovalBannerFor(a *state.App, cp *pane.ChatPane) bool {
-	return a != nil && len(a.AgentRuntime.Approvals) > 0 && newView(a, nil).computeApprovalBannerKey(cp, false).mode != 0
+	return a != nil && len(a.AgentRuntime.Approvals()) > 0 && newView(a, nil).computeApprovalBannerKey(cp, false).mode != 0
 }
 
 // HasInlineRequestFor 报告启用消息流内联宿主的窗格当前是否存在本会话待处理请求卡。
 func HasInlineRequestFor(a *state.App, cp *pane.ChatPane) bool {
-	if a == nil || cp == nil || !cp.WatchInlineRequestHost() || len(a.AgentRuntime.Approvals) == 0 {
+	if a == nil || cp == nil || !cp.WatchInlineRequestHost() || len(a.AgentRuntime.Approvals()) == 0 {
 		return false
 	}
 	return newView(a, nil).computeApprovalBannerKey(cp, false).mode == 2
@@ -145,7 +149,7 @@ func HasInlineRequestOrExitingFor(a *state.App, cp *pane.ChatPane) bool {
 
 // HasVisibleFloatingBannerFor 报告输入框上方浮动槽位此刻是否实际显示着浮卡或跨会话提示条。
 func HasVisibleFloatingBannerFor(a *state.App, cp *pane.ChatPane) bool {
-	if a == nil || len(a.AgentRuntime.Approvals) == 0 {
+	if a == nil || len(a.AgentRuntime.Approvals()) == 0 {
 		return false
 	}
 	key := newView(a, nil).computeApprovalBannerKey(cp, false)
@@ -166,7 +170,7 @@ func ApprovalBannerSuppressesInlineCard(a *state.App, cp *pane.ChatPane) bool {
 }
 
 func (a *view) computeApprovalBannerKey(cp *pane.ChatPane, checkPlugin bool) approvalBannerKey {
-	if len(a.app.AgentRuntime.Approvals) == 0 {
+	if len(a.app.AgentRuntime.Approvals()) == 0 {
 		return approvalBannerKey{}
 	}
 	sid, isActive := a.paneSessionID(cp), a.app.IsActivePane(cp)
@@ -395,7 +399,7 @@ func (a *view) renderOtherSessionApprovalBanner(rowKey, btnKey string, other *st
 
 // unclaimedApproval 返回第一条没有任何界面认领的待处理请求。
 func (a *view) unclaimedApproval() *state.PendingApproval {
-	for _, pa := range a.app.AgentRuntime.Approvals {
+	for _, pa := range a.app.AgentRuntime.Approvals() {
 		if pa == nil || pa.Req.ID == "" {
 			continue
 		}
@@ -424,7 +428,7 @@ func (a *view) renderUnclaimedApproval(pa *state.PendingApproval, key string, re
 			}
 			return a.approvalSourceLabel("", reqSID)
 		}
-		a.renderApprovalHeadCard(nil, pa, srcFn, func() int { return countOtherRequests(a.app.AgentRuntime.Approvals, pa.Req.ID) }, "", pal)
+		a.renderApprovalHeadCard(nil, pa, srcFn, func() int { return countOtherRequests(a.app.AgentRuntime.Approvals(), pa.Req.ID) }, "", pal)
 		return
 	}
 	a.renderOtherSessionApprovalBanner(key+"-banner", key+"-jump", pa, pal)
@@ -482,8 +486,8 @@ func approvalShownSummary(req agent.ApprovalRequest, hasDiff bool) string {
 
 // rejudgeApprovals 撤下 match 命中的待审工具审批卡，发送 VerdictRejudge 交由发起方按最新权限或授权状态重判。
 func (a *view) rejudgeApprovals(match func(pa *state.PendingApproval) bool) {
-	for i := len(a.app.AgentRuntime.Approvals) - 1; i >= 0; i-- {
-		pa := a.app.AgentRuntime.Approvals[i]
+	for i := len(a.app.AgentRuntime.Approvals()) - 1; i >= 0; i-- {
+		pa := a.app.AgentRuntime.Approvals()[i]
 		if pa == nil {
 			continue
 		}

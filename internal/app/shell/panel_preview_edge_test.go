@@ -45,7 +45,7 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	bannerPath := filepath.Join(root, "resize.png")
 	writeCenterBoxTransparentPNG(t, bannerPath, 1600, 900)
 
-	h.app.Projects = []project.Project{{ID: "p-rsz", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-rsz", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-rsz", ProjectID: "p-rsz", CWD: root, Title: "rsz-test"}})
 	h.app.CommitActiveSession("s-rsz")
 	h.app.SyncStageNav()
@@ -127,7 +127,7 @@ func TestPreviewRevealHighlightClearsOnTailSlice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.Projects = []project.Project{{ID: "p-big", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-big", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-big", ProjectID: "p-big", CWD: root, Title: "big-test"}})
 	h.app.CommitActiveSession("s-big")
 	h.app.SyncStageNav()
@@ -187,7 +187,7 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.Projects = []project.Project{{ID: "p-srch", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-srch", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-srch", ProjectID: "p-srch", CWD: root, Title: "srch-test"}})
 	h.app.CommitActiveSession("s-srch")
 	h.app.SyncStageNav()
@@ -268,7 +268,7 @@ func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.Projects = []project.Project{{ID: "p-md", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-md", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-md", ProjectID: "p-md", CWD: root, Title: "md-test"}})
 	h.app.CommitActiveSession("s-md")
 	h.app.SyncStageNav()

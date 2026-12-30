@@ -163,7 +163,7 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 			}
 			return
 		}
-		ref := filelink.ResolveWorkspaceFileRefFor(a.app, cwd, sessionID, dest, ctx)
+		ref := filelink.ResolveWorkspaceFileRefFor(a.app, a.host.FileLink, cwd, sessionID, dest, ctx)
 		if !ref.Ok {
 			// 点击为低频交互：若后台工作区索引尚未扫完，回落到同步安全路径校验，避免点击落空。
 			ref = filelink.ParseWorkspaceFileRefForSession(a.app, a.host.FileLink, cwd, sessionID, dest, false)
@@ -223,7 +223,7 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 			filelink.BuildMarkdownLinkContextMenuFor(a.app, a.host.FileLink, m, dest, cwd, sessionID)
 			return
 		}
-		ref := filelink.ResolveWorkspaceFileRefFor(a.app, cwd, sessionID, dest, ctx)
+		ref := filelink.ResolveWorkspaceFileRefFor(a.app, a.host.FileLink, cwd, sessionID, dest, ctx)
 		if !ref.Ok {
 			ref = filelink.ParseWorkspaceFileRefForSession(a.app, a.host.FileLink, cwd, sessionID, dest, false)
 		}

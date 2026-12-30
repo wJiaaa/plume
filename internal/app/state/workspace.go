@@ -46,16 +46,11 @@ type WorkspaceUIState struct {
 	ProjectPickerHandle                       ui.Element
 	ProjectPickerOpen                         bool
 	ProjectPickerWindowID, BranchMenuWindowID string
-	ProjectPickerQuery, ProjectFoldersModal   string
-	ProjectSearchHandle                       ui.Element
-	ProjectPickerScroll                       *ui.ScrollState
-	ProjectEditName                           string
+	ProjectFoldersModal                       string
 	ProjectRemoveConfirm                      *statenav.ProjectRemoveState
 	ProjectCreate                             *statenav.ProjectCreateState
 	BranchMenuOpen, BranchSwitching           bool
 	branchSwitchingSig                        *ui.Signal[bool]
-	BranchChipHandle                          ui.Element
-	BranchMenuQuery                           string
 	WorkspaceCache                            map[string]*WorkspaceCacheEntry
 	projectPickerRev                          *ui.Signal[uint64]
 	branchMenuRev                             *ui.Signal[uint64]
@@ -107,14 +102,78 @@ func (w *WorkspaceUIState) BumpWorkspace() {
 	}
 }
 
+// Projects 返回当前注册项目列表切片（主线程只读，禁止调用方原地修改）。
+func (a *App) Projects() []project.Project {
+	if a == nil {
+		return nil
+	}
+	return a.projects
+}
+
+// ReplaceProjects 在主线程整体替换项目列表并递增侧栏项目修订号。
+func (a *App) ReplaceProjects(projects []project.Project) {
+	if a == nil {
+		return
+	}
+	a.projects = projects
+	a.SidebarSignals().BumpProjects()
+}
+
+// AppendProject 在主线程追加单个项目并递增侧栏项目修订号。
+func (a *App) AppendProject(p project.Project) {
+	if a == nil {
+		return
+	}
+	a.projects = append(a.projects, p)
+	a.SidebarSignals().BumpProjects()
+}
+
+// RemoveProjectAt 在主线程按合法下标移除项目并递增侧栏项目修订号。
+func (a *App) RemoveProjectAt(idx int) (project.Project, bool) {
+	if a == nil || idx < 0 || idx >= len(a.projects) {
+		return project.Project{}, false
+	}
+	removed := a.projects[idx]
+	a.projects = append(a.projects[:idx], a.projects[idx+1:]...)
+	a.SidebarSignals().BumpProjects()
+	return removed, true
+}
+
+// UpdateProject 在主线程按项目 ID 原地更新单条项目配置并递增侧栏项目修订号。
+func (a *App) UpdateProject(id string, fn func(*project.Project)) bool {
+	if a == nil || id == "" || fn == nil {
+		return false
+	}
+	for i := range a.projects {
+		if a.projects[i].ID == id {
+			fn(&a.projects[i])
+			a.SidebarSignals().BumpProjects()
+			return true
+		}
+	}
+	return false
+}
+
+// UpdateProjects 在主线程批量更新项目列表；仅当 fn 返回 true 时递增侧栏项目修订号。
+func (a *App) UpdateProjects(fn func([]project.Project) bool) bool {
+	if a == nil || fn == nil || len(a.projects) == 0 {
+		return false
+	}
+	if !fn(a.projects) {
+		return false
+	}
+	a.SidebarSignals().BumpProjects()
+	return true
+}
+
 // FindProject 按 ID 查找项目配置及下标。
 func (a *App) FindProject(id string) (*project.Project, int) {
 	if id == "" {
 		return nil, -1
 	}
-	for i := range a.Projects {
-		if a.Projects[i].ID == id {
-			return &a.Projects[i], i
+	for i := range a.projects {
+		if a.projects[i].ID == id {
+			return &a.projects[i], i
 		}
 	}
 	return nil, -1
@@ -123,9 +182,9 @@ func (a *App) FindProject(id string) (*project.Project, int) {
 // FindProjectByPath 按归一化主目录路径查找项目配置及下标。
 func (a *App) FindProjectByPath(dir string) (*project.Project, int) {
 	clean := filepath.Clean(dir)
-	for i := range a.Projects {
-		if filepath.Clean(a.Projects[i].Path) == clean {
-			return &a.Projects[i], i
+	for i := range a.projects {
+		if filepath.Clean(a.projects[i].Path) == clean {
+			return &a.projects[i], i
 		}
 	}
 	return nil, -1

@@ -48,7 +48,7 @@ func TestElementLevelFileDropRouting(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "right"}}, Timestamp: now - 1000},
 	})
 	h.app.PatchSessionSummary(sLeft.ID, func(sum *session.Summary) { sum.CWD = workDir })
-	h.app.Projects = []project.Project{{ID: "p1", Name: "demo", Path: workDir}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p1", Name: "demo", Path: workDir}})
 
 	h.app.sessions.OpenSession(sLeft.ID)
 	waitSessionLoaded(t, h, sLeft.ID)

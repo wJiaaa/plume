@@ -60,7 +60,7 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	})
 	h.app.sessions.OpenSession(s.ID)
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0) // company/a 带 400K 上下文窗口，使上下文圆环按钮显示
-	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects[0].ID)
+	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects()[0].ID)
 	h.applyUntil("会话与项目配置加载完成", func() bool {
 		v := h.app.Views[s.ID]
 		eff, tightened, _ := sidebarproj.EffectivePermission(&h.app.App)
@@ -370,7 +370,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 		}
 		sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dir)
 	}
-	pA := h.app.Projects[0]
+	pA := h.app.Projects()[0]
 
 	now := time.Now().UnixMilli()
 	s := seedTestSession(t, h, "移到项目子菜单测试", []llm.Message{

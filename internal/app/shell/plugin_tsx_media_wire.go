@@ -129,7 +129,7 @@ func (a *app) bindTSXMedia(extUI *pluginui.ExternalUIAdapter, store *session.Sto
 			return rev
 		},
 		ImportImage: func(owner, generation, surfaceID string, droppedPaths []string, deliver func(status, imageRef, fileName, errMsg string)) {
-			appearancehost.StartAsyncPluginImageImport(&a.App, owner, generation, surfaceID, droppedPaths, extUI.IsAnyPluginSurfaceAlive, deliver)
+			appearancehost.StartAsyncPluginImageImport(&a.App, &a.appearanceHost, owner, generation, surfaceID, droppedPaths, extUI.IsAnyPluginSurfaceAlive, deliver)
 		},
 		AnnotateMedia: func(owner, generation, surfaceID, sessionID, mediaRef string, deliver func(pluginui.TSXMediaAnnotateResult)) {
 			a.startTSXAnnotateMedia(extUI, mediaStore, &pendingAnnotate, owner, generation, surfaceID, sessionID, mediaRef, deliver)
@@ -220,6 +220,10 @@ func (a *app) startTSXAnnotateMedia(
 		}
 	}
 	if err != nil || absPath == "" {
+		if workCtx.Err() != nil {
+			deliverOnce(pluginui.TSXMediaAnnotateResult{Status: "canceled"})
+			return
+		}
 		deliverOnce(pluginui.TSXMediaAnnotateResult{Status: "error", Error: "media reference unauthorized or unavailable"})
 		return
 	}
@@ -275,7 +279,9 @@ func (a *app) startTSXAnnotateMedia(
 				deliverOnce(pluginui.TSXMediaAnnotateResult{Status: "saved", MediaRef: derivedRef})
 			}
 			if rt != nil {
-				rt.Spawn(saveWork)
+				if !rt.TrySpawn(saveWork) {
+					deliverOnce(pluginui.TSXMediaAnnotateResult{Status: "canceled"})
+				}
 				return
 			}
 			saveWork()
@@ -290,11 +296,23 @@ func (a *app) startTSXAnnotateMedia(
 		entry.sess = openedSess
 		pendingAnnotate.Store(entry)
 	}
-	if rt != nil && rt.HasDispatch() {
-		rt.PostUI(openOnUI)
-		return
+	if !rt.CallUI(workCtx, openOnUI) {
+		deliverOnce(pluginui.TSXMediaAnnotateResult{Status: "canceled"})
 	}
-	openOnUI()
+}
+
+func buildTSXPathPickResult(paths []string, err error, expectDir bool) pluginui.TSXPathPickResult {
+	if err != nil {
+		return pluginui.TSXPathPickResult{Status: "error", Error: err.Error()}
+	}
+	if len(paths) == 0 {
+		return pluginui.TSXPathPickResult{Status: "canceled"}
+	}
+	verified, vErr := pluginui.ValidateTSXSelectedPaths(paths, expectDir)
+	if vErr != nil {
+		return pluginui.TSXPathPickResult{Status: "error", Error: vErr.Error()}
+	}
+	return pluginui.TSXPathPickResult{Status: "ok", Paths: verified}
 }
 
 func resolveTSXTerminalFont(a *app, fontSize float32) terminal.Font {
@@ -414,7 +432,7 @@ func (a *app) tsxModelCatalog() pluginui.TSXModelCatalogSnapshot {
 		defModel = strings.TrimSpace(m.Id)
 	}
 	return pluginui.TSXModelCatalogSnapshot{
-		Models:        state.ComposerModelPickerOptions(a.Models),
+		Models:        state.ComposerModelPickerOptions(a.Models()),
 		DefaultModel:  defModel,
 		DefaultEffort: strings.TrimSpace(a.Prefs.ThinkingEffort()),
 	}

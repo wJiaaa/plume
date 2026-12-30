@@ -101,26 +101,26 @@ func ComposerModelPickerOptions(models []pane.ComposerModel) []kit.ModelPickerOp
 
 // CurrentComposerModel 按越界安全下标返回候选模型条目。
 func (a *App) CurrentComposerModel(idx int) pane.ComposerModel {
-	if len(a.Models) == 0 {
+	if len(a.models) == 0 {
 		return pane.ComposerModel{}
 	}
-	if idx < 0 || idx >= len(a.Models) {
+	if idx < 0 || idx >= len(a.models) {
 		idx = 0
 	}
-	return a.Models[idx]
+	return a.models[idx]
 }
 
 // ActiveModel 返回当前选中的模型；无可用模型时 ok 为 false。
 func (a *App) ActiveModel() (pane.ComposerModel, bool) {
-	if len(a.Models) == 0 {
+	if len(a.models) == 0 {
 		return pane.ComposerModel{}, false
 	}
-	return a.CurrentComposerModel(a.ModelIdx), true
+	return a.CurrentComposerModel(a.modelIdx), true
 }
 
 // ModelIndexByID 返回模型 ID 在当前可选模型切片中的下标，未找到返回 -1。
 func (a *App) ModelIndexByID(id string) int {
-	for i, m := range a.Models {
+	for i, m := range a.models {
 		if m.Id == id {
 			return i
 		}
@@ -175,9 +175,9 @@ func (a *App) sessionModelIDFor(sessionID string) string {
 	return a.Prefs.Model()
 }
 
-// defaultModelIndexForSession 按「会话独立记忆 -> 项目默认 -> 全局偏好 -> 首项」确定性解析模型下标，绝不读取全局 a.ModelIdx。
+// defaultModelIndexForSession 按「会话独立记忆 -> 项目默认 -> 全局偏好 -> 首项」确定性解析模型下标，绝不读取全局 a.modelIdx。
 func (a *App) defaultModelIndexForSession(sessionID string) int {
-	if len(a.Models) == 0 {
+	if len(a.models) == 0 {
 		return -1
 	}
 	if idx := a.ModelIndexByID(a.sessionModelIDFor(sessionID)); idx >= 0 {
@@ -190,16 +190,16 @@ func (a *App) defaultModelIndexForSession(sessionID string) int {
 }
 
 // ModelIndexForSession 解析目标会话应使用的模型下标：
-// 显式指定了会话/草稿/项目模型时严格命中；非激活会话走确定性默认链防止跨屏串台；未显式指定模型的激活会话尊重当前 a.ModelIdx。
+// 显式指定了会话/草稿/项目模型时严格命中；非激活会话走确定性默认链防止跨屏串台；未显式指定模型的激活会话尊重当前 a.modelIdx。
 func (a *App) ModelIndexForSession(sessionID string) int {
-	if len(a.Models) == 0 {
+	if len(a.models) == 0 {
 		return -1
 	}
 	if idx := a.ModelIndexByID(a.ExplicitSessionModelIDFor(sessionID)); idx >= 0 {
 		return idx
 	}
-	if sessionID == a.ActiveSessionID() && a.ModelIdx >= 0 && a.ModelIdx < len(a.Models) {
-		return a.ModelIdx
+	if sessionID == a.ActiveSessionID() && a.modelIdx >= 0 && a.modelIdx < len(a.models) {
+		return a.modelIdx
 	}
 	return a.defaultModelIndexForSession(sessionID)
 }
@@ -229,8 +229,8 @@ func (a *App) thinkingEffortForSessionDepth(sessionID string, depth int) llm.Thi
 			}
 		}
 	}
-	if sessionID == "" && a.LastChosenThinkingEffort != "" { // 无项目覆写时，新会话继承最近一次显式选择的档位
-		return parseThinkingEffort(a.LastChosenThinkingEffort, a.Prefs.ResolvedThinkingEffort())
+	if sessionID == "" && a.lastChosenThinkingEffort != "" { // 无项目覆写时，新会话继承最近一次显式选择的档位
+		return parseThinkingEffort(a.lastChosenThinkingEffort, a.Prefs.ResolvedThinkingEffort())
 	}
 	return a.Prefs.ResolvedThinkingEffort()
 }
@@ -271,12 +271,12 @@ func (a *App) serviceTierForSessionDepth(sessionID string, depth int) llm.Servic
 // SyncSessionModelAndEffortOnSwitch 在切换会话或刷新网关后同步激活会话的模型下标与思考滑杆，不污染全局默认偏好。
 func (a *App) SyncSessionModelAndEffortOnSwitch() {
 	if idx := a.defaultModelIndexForSession(a.CurrentID); idx >= 0 {
-		a.ModelIdx = idx
+		a.SetModelIdx(idx)
 	}
 	curEffort := a.ThinkingEffortForSession(a.CurrentID)
 	options := kit.ThinkingOptions
-	if len(a.Models) > 0 {
-		m := a.CurrentComposerModel(a.ModelIdx)
+	if len(a.models) > 0 {
+		m := a.CurrentComposerModel(a.modelIdx)
 		options = kit.ThinkingOptionsForModel(m.SupportsThinking, m.ThinkingOptions)
 	}
 	if ps := a.ActivePaneScope(); ps != nil {
@@ -309,13 +309,13 @@ func (a *App) ResolveSessionModel(id string) (pane.ComposerModel, error) {
 	idx := a.ModelIndexForSession(id)
 	if id != "" {
 		if summary, ok := a.FindSession(id); ok {
-			return ResolveBoundModel(a.Models, idx, summary.HarnessID, summary.Model, summary.Owner)
+			return ResolveBoundModel(a.models, idx, summary.HarnessID, summary.Model, summary.Owner)
 		}
 	}
 	if idx < 0 {
 		return pane.ComposerModel{}, nil
 	}
-	return a.Models[idx], nil
+	return a.models[idx], nil
 }
 
 // ModelForSession 供队列、续跑与重试在消费输入前检查目标模型。
@@ -339,7 +339,7 @@ func (a *App) ResolveMessageModel(cp *pane.ChatPane, view *SessionView, msgs ...
 	pick := func(id string) (string, string) {
 		if id = strings.TrimSpace(id); id != "" && a != nil {
 			if idx := a.ModelIndexByID(id); idx >= 0 {
-				return id, a.Models[idx].Name
+				return id, a.models[idx].Name
 			}
 		}
 		return id, ""

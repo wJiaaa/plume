@@ -148,7 +148,7 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 		Sessions:  []session.Summary{sum},
 		Views:     map[string]*state.SessionView{sid: view},
 	}
-	host := &Host{SaveNativeUIState: saveFn}
+	host := &Host{Deps: Deps{SaveNativeUIState: saveFn}}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 
@@ -296,11 +296,12 @@ func TestNativeUIOver2500BytesZeroNodeRebuildAndRectStable(t *testing.T) {
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
 	var sendCalls int
-	host := &Host{
+	host := &Host{Deps: Deps{
 		SendNativeUIMessage: func(_, _, _, _ string, _ uint64) bool {
 			sendCalls++
 			return true
 		},
+	},
 	}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
@@ -382,8 +383,9 @@ func TestNativeUIJSONPlaceholderAndClosedDiagnosticsMerged(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		RecordNativeUIDiagnostic: func(_, _, m string) { diags = append(diags, m) },
+	},
 	}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
@@ -653,7 +655,7 @@ func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 		var sends int
 		sv := &state.SessionView{Id: "stopped", Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true, Stopped: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 		app := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences()), Sessions: []session.Summary{{ID: "stopped"}}, Views: map[string]*state.SessionView{"stopped": sv}}
-		host := &Host{SendNativeUIMessage: func(_, _, _, _ string, _ uint64) bool { sends++; return true }}
+		host := &Host{Deps: Deps{SendNativeUIMessage: func(_, _, _, _ string, _ uint64) bool { sends++; return true }}}
 		tt := ui.NewTester(func() {
 			theme.Bind(theme.StaticReader(pal))
 			uimd.View(uiMD, OptionsForSession(app, host, pal, "", "stopped", 1, KindReply)).Key("stp")

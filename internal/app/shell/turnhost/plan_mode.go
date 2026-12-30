@@ -398,17 +398,18 @@ func composerModelHarnessID(m pane.ComposerModel) string {
 
 func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (pane.ComposerModel, bool) {
 	wantModel, wantHarness = strings.TrimSpace(wantModel), strings.TrimSpace(wantHarness)
-	if a == nil || len(a.Models) == 0 {
+	models := a.Models()
+	if a == nil || len(models) == 0 {
 		return pane.ComposerModel{}, false
 	}
 	if wantHarness != "" {
-		for _, mdl := range a.Models {
+		for _, mdl := range models {
 			if composerModelHarnessID(mdl) == wantHarness && (wantModel == "" || mdl.Id == wantModel || mdl.ModelID == wantModel) {
 				return mdl, true
 			}
 		}
 		if wantModel == "" {
-			for _, mdl := range a.Models {
+			for _, mdl := range models {
 				if composerModelHarnessID(mdl) == wantHarness {
 					return mdl, true
 				}
@@ -420,9 +421,9 @@ func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (pane.Comp
 		return pane.ComposerModel{}, false
 	}
 	if idx := a.ModelIndexByID(wantModel); idx >= 0 {
-		return a.Models[idx], true
+		return models[idx], true
 	}
-	for _, mdl := range a.Models {
+	for _, mdl := range models {
 		if mdl.ModelID == wantModel {
 			return mdl, true
 		}
@@ -452,15 +453,16 @@ func pushEngineWarningToast(a *state.App, sessionID, raw string) {
 }
 
 func resolvePlanRequestID(a *state.App, sid string) string {
+	approvals := a.AgentRuntime.Approvals()
 	if st := a.AgentRuntime.Workflow.Plans.Get(sid); st != nil && strings.TrimSpace(st.RequestID) != "" {
 		want := strings.TrimSpace(st.RequestID)
-		for _, pa := range a.AgentRuntime.Approvals {
+		for _, pa := range approvals {
 			if pa != nil && pa.Kind == statewf.RequestKindPlan && pa.Req.ID == want {
 				return want
 			}
 		}
 	}
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range approvals {
 		if pa != nil && pa.Kind == statewf.RequestKindPlan && (pa.Req.SessionID == sid || pa.Req.SessionID == "") {
 			return pa.Req.ID
 		}
@@ -478,7 +480,7 @@ func RecoverReviewingOnTurnEnd(a *state.App, sid string) {
 	if pst == nil || pst.Plan == nil || pst.Plan.Phase != workflow.PhaseReviewing {
 		return
 	}
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range a.AgentRuntime.Approvals() {
 		if pa != nil && pa.Kind == statewf.RequestKindPlan && (pa.Req.SessionID == sid || pa.Req.SessionID == "") {
 			return
 		}

@@ -375,7 +375,7 @@ func (a *view) buildStickyL1Header(sticky *layout.TwoLevelStickyController, l1ID
 			openFn(statenav.SectionKeyProjects),
 			func() ([]session.Summary, int) {
 				g := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
-				return g.AllProjectSessions, len(a.app.Projects)
+				return g.AllProjectSessions, len(a.app.Projects())
 			},
 			toggleL1(statenav.SectionKeyProjects),
 			locales.SidebarNewProject,

@@ -145,13 +145,13 @@ func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 	// 2. 验证真实 approver 计时器（统一 5 分钟超时契约）超时自动拒绝并清空待审批列表。
 	h.app.turns.ApprovalTimeout = 60 * time.Millisecond
 	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return &approvalTestModel{} }
-	h.app.turns.StartTurn(h.app.Views[s1.ID], "run", nil, false, h.app.Models[0])
+	h.app.turns.StartTurn(h.app.Views[s1.ID], "run", nil, false, h.app.Models()[0])
 
 	h.applyUntil("approval timeout", func() bool {
-		return !h.app.IsRunning(s1.ID) && len(h.app.AgentRuntime.Approvals) == 0
+		return !h.app.IsRunning(s1.ID) && len(h.app.AgentRuntime.Approvals()) == 0
 	})
-	if len(h.app.AgentRuntime.Approvals) != 0 {
-		t.Fatalf("超时后待审批队列应自动清空，剩余 %d 条", len(h.app.AgentRuntime.Approvals))
+	if len(h.app.AgentRuntime.Approvals()) != 0 {
+		t.Fatalf("超时后待审批队列应自动清空，剩余 %d 条", len(h.app.AgentRuntime.Approvals()))
 	}
 	if h.app.IsRunning(s1.ID) {
 		t.Fatal("超时自动拒绝后本轮应正常收尾结束")

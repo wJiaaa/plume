@@ -55,12 +55,12 @@ func readSafeLocalIconFile(dir, name string) ([]byte, bool) {
 	return raw, true
 }
 
-func commitDecodedIcons(s *state.App, attempted []string, decoded map[string]*ui.Bitmap, decodedSVG map[string]*ui.SVG, syncHub func()) {
-	if s == nil || s.RT == nil || !s.RT.HasDispatch() || len(attempted) == 0 {
+func commitDecodedIcons(s *state.App, hub *stateext.HubState, attempted []string, decoded map[string]*ui.Bitmap, decodedSVG map[string]*ui.SVG, syncHub func()) {
+	if s == nil || hub == nil || s.RT == nil || !s.RT.HasDispatch() || len(attempted) == 0 {
 		return
 	}
 	postUI(s, func() {
-		mkt := &s.AgentRuntime.ExtensionsHub.Market
+		mkt := &hub.Market
 		mkt.EnsureInit()
 		for _, k := range attempted {
 			delete(mkt.IconsLoading, k)
@@ -87,14 +87,14 @@ type decodedIconItem struct {
 }
 
 // EnsureMissingIconsAsync 按当前标签优先流式拉取并解码缺失的市场远程图标，完成后通过 syncHub 递增 HubSignals.Rev。
-func EnsureMissingIconsAsync(s *state.App, entries []coremarket.Entry, syncHub func()) {
-	if s == nil || s.RT == nil || !s.RT.HasDispatch() || s.RT.Ext.MarketManager == nil || len(entries) == 0 {
+func EnsureMissingIconsAsync(s *state.App, hub *stateext.HubState, entries []coremarket.Entry, syncHub func()) {
+	if s == nil || hub == nil || s.RT == nil || !s.RT.HasDispatch() || s.RT.Ext.MarketManager == nil || len(entries) == 0 {
 		return
 	}
-	mkt := &s.AgentRuntime.ExtensionsHub.Market
+	mkt := &hub.Market
 	mkt.EnsureInit()
 	wantKind := coremarket.KindPlugin
-	switch s.AgentRuntime.ExtensionsHub.ActiveTab {
+	switch hub.ActiveTab {
 	case stateext.TabSkills:
 		wantKind = coremarket.KindSkill
 	case stateext.TabConnectors:
@@ -154,7 +154,7 @@ func EnsureMissingIconsAsync(s *state.App, entries []coremarket.Entry, syncHub f
 			for k := range outSVG {
 				keys = append(keys, k)
 			}
-			commitDecodedIcons(s, keys, out, outSVG, syncHub)
+			commitDecodedIcons(s, hub, keys, out, outSVG, syncHub)
 		}
 		for item := range ch {
 			if item.bmp != nil {
@@ -176,16 +176,16 @@ func EnsureMissingIconsAsync(s *state.App, entries []coremarket.Entry, syncHub f
 				failed = append(failed, u)
 			}
 		}
-		commitDecodedIcons(s, failed, nil, nil, syncHub)
+		commitDecodedIcons(s, hub, failed, nil, nil, syncHub)
 	})
 }
 
 // LoadLocalBundleIconsAsync 异步读取本地技能与原生插件目录下的 icon.png（缺省时回退 icon.svg），完成后通过 syncHub 刷新界面。
-func LoadLocalBundleIconsAsync(s *state.App, skillRes skills.SkillLoadResult, pluginSources []coremarket.ResolvedPluginSource, syncHub func()) {
-	if s == nil || s.RT == nil || !s.RT.HasDispatch() {
+func LoadLocalBundleIconsAsync(s *state.App, hub *stateext.HubState, skillRes skills.SkillLoadResult, pluginSources []coremarket.ResolvedPluginSource, syncHub func()) {
+	if s == nil || hub == nil || s.RT == nil || !s.RT.HasDispatch() {
 		return
 	}
-	mkt := &s.AgentRuntime.ExtensionsHub.Market
+	mkt := &hub.Market
 	mkt.EnsureInit()
 	var missing []string
 	seen := map[string]bool{}
@@ -235,6 +235,6 @@ func LoadLocalBundleIconsAsync(s *state.App, skillRes skills.SkillLoadResult, pl
 				}
 			}
 		}
-		commitDecodedIcons(s, keys, decoded, decodedSVG, syncHub)
+		commitDecodedIcons(s, hub, keys, decoded, decodedSVG, syncHub)
 	})
 }

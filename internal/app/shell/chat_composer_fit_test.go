@@ -66,7 +66,7 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
-	h.app.Models = []pane.ComposerModel{
+	h.app.ReplaceModels([]pane.ComposerModel{
 		{
 			Id:               "deepseek/deepseek-reasoner",
 			Name:             "deepseek-reasoner-long-v3",
@@ -76,8 +76,8 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 			ContextTokens:    128000,
 			SupportsThinking: true,
 		},
-	}
-	h.app.ModelIdx = 0
+	})
+	h.app.SetModelIdx(0)
 	h.app.Prefs.SetThinkingEffort(string(llm.ThinkingHigh))
 
 	// 造一条带 usage 的已完成会话，确保上下文圆环渲染出来（复现截图完整控件集合）。

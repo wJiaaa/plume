@@ -84,7 +84,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	h.app.SetSidebarOpen(false)
 
 	proj := project.Project{ID: "proj-wt", Name: "plume", Path: repo}
-	h.app.Projects = []project.Project{proj}
+	h.app.ReplaceProjects([]project.Project{proj})
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
 	h.app.CommitActiveSession("")
 	h.app.SyncStageNav()

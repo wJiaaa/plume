@@ -45,8 +45,8 @@ func (a *view) paneInitialWidth(cp *pane.ChatPane, fallback float32) float32 {
 	if cp.StageW > 0 {
 		return cp.StageW
 	}
-	if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() && a.app.ChatSplit.StageW > 0 {
-		return a.app.ChatSplit.StageW
+	if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() && a.app.ChatSplit.StageW() > 0 {
+		return a.app.ChatSplit.StageW()
 	}
 	if cp.PaneRect.W > 0 {
 		return cp.PaneRect.W

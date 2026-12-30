@@ -41,8 +41,8 @@ type TabState struct {
 // PageAction 是一个要等网页截图或加载的动作：宿主在后台执行，结果确定后回到界面线程调用一次 done。
 type PageAction func(sessionID, snapshotID string, done func(error))
 
-// Host 是侧栏向宿主申请的最小能力，并私有托管按 tabID 索引的运行态表（主线程独占、零锁）。
-type Host struct {
+// Deps 是网页内容侧栏向宿主申请的最小回调能力契约。
+type Deps struct {
 	ListSnapshots func(sessionID string) []Snapshot
 	WatchLocal    func(c *ui.Context, fn func()) func()
 	WatchTheme    func() // 让已打开的网页跟随主题，须在构建期调用
@@ -59,6 +59,11 @@ type Host struct {
 	ReturnToChat func(snapshotID string) // 关掉标签时把网页放回对话
 
 	OnPersistNeeded func(tabID int)
+}
+
+// Host 嵌入 Deps 依赖契约，并私有托管按 tabID 索引的网页预览运行态表（主线程独占、零锁）。
+type Host struct {
+	Deps
 
 	tabs map[int]*TabState
 }

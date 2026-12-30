@@ -204,7 +204,7 @@ func (a *view) buildPlanApprovalCardFor(cp *pane.ChatPane, pa *state.PendingAppr
 			renderInlineHairlineDivider(st.pal, func() float32 { return planCardMainPadX })
 		})
 		a.buildPlanActions(st)
-		if len(a.app.Models) > 0 {
+		if len(a.app.Models()) > 0 {
 			a.buildPlanHandoffModelMenu(st)
 		}
 		a.registerPlanCardShortcuts(st, card)
@@ -497,7 +497,7 @@ func (a *view) buildPlanActions(st *planCardState) {
 
 func (a *view) buildPlanHandoffSplit(st *planCardState, m locales.Messages, planBtn planActionBtnFunc) {
 	handoffLabel, tip := m.PlanHandoffButton(), m.PlanHandoffModelDetail()
-	models := a.app.Models
+	models := a.app.Models()
 	var chosen *pane.ComposerModel
 	for i := range models {
 		if st.rev.HandoffModel != "" && (models[i].Id == st.rev.HandoffModel || models[i].ModelID == st.rev.HandoffModel) {

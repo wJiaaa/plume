@@ -44,10 +44,10 @@ func newWiringTestApp() *state.App {
 	a := &state.App{
 		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Views: map[string]*state.SessionView{},
-		Models: []pane.ComposerModel{
-			{Id: "claude-sonnet", Name: "Claude Sonnet", ContextTokens: 200000},
-		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "claude-sonnet", Name: "Claude Sonnet", ContextTokens: 200000},
+	})
 	a.Composer.Panes.EnsureInit()
 	return a
 }
@@ -145,13 +145,13 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	leftAskCh := make(chan workflow.HumanResponse, 1)
 	rightAskCh := make(chan workflow.HumanResponse, 1)
 	var resolved []string
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{
-			Tools: &chattools.Host{
+			Tools: &chattools.Host{Deps: chattools.Deps{
 				ResolveAskUser: func(id string, reply workflow.AskUserReply) {
 					val := ""
 					if len(reply.Answers) > 0 && len(reply.Answers[0].Selected) > 0 {
-						for _, ap := range a.AgentRuntime.Approvals {
+						for _, ap := range a.AgentRuntime.Approvals() {
 							if ap.Req.ID == id && ap.AskPayload != nil && len(ap.AskPayload.Questions) > 0 {
 								idx := reply.Answers[0].Selected[0]
 								if idx >= 0 && idx < len(ap.AskPayload.Questions[0].Options) {
@@ -161,46 +161,42 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 						}
 					}
 					resolved = append(resolved, id+":"+val)
-					for i, ap := range a.AgentRuntime.Approvals {
-						if ap.Req.ID == id {
-							a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals[:i], a.AgentRuntime.Approvals[i+1:]...)
-							break
-						}
-					}
+					a.AgentRuntime.RemoveApprovalByID(id)
 				},
 			},
-		},
-	}
-	a.AgentRuntime.Approvals = []*state.PendingApproval{
-		{
-			Kind:        statewf.RequestKindQuestion,
-			Req:         agent.ApprovalRequest{ID: "ask-left", SessionID: "sess-left", Title: "左屏确认方案", ToolName: "ask_user"},
-			HumanRespCh: leftAskCh,
-			AskPayload: &workflow.AskUserInput{
-				Questions: []workflow.AskQuestion{{
-					ID:            "q1",
-					Question:      "左屏选哪项？",
-					SelectionMode: "single",
-					Options:       []workflow.AskOption{{Label: "左方案A"}, {Label: "左方案B"}},
-				}},
 			},
-			ExpiresAt: time.Now().Add(10 * time.Minute),
 		},
-		{
-			Kind:        statewf.RequestKindQuestion,
-			Req:         agent.ApprovalRequest{ID: "ask-right", SessionID: "sess-right", Title: "右屏确认方案", ToolName: "ask_user"},
-			HumanRespCh: rightAskCh,
-			AskPayload: &workflow.AskUserInput{
-				Questions: []workflow.AskQuestion{{
-					ID:            "q1",
-					Question:      "右屏选哪项？",
-					SelectionMode: "single",
-					Options:       []workflow.AskOption{{Label: "右方案A"}, {Label: "右方案B"}},
-				}},
-			},
-			ExpiresAt: time.Now().Add(10 * time.Minute),
-		},
+	},
 	}
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind:        statewf.RequestKindQuestion,
+		Req:         agent.ApprovalRequest{ID: "ask-left", SessionID: "sess-left", Title: "左屏确认方案", ToolName: "ask_user"},
+		HumanRespCh: leftAskCh,
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:            "q1",
+				Question:      "左屏选哪项？",
+				SelectionMode: "single",
+				Options:       []workflow.AskOption{{Label: "左方案A"}, {Label: "左方案B"}},
+			}},
+		},
+		ExpiresAt: time.Now().Add(10 * time.Minute),
+	})
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind:        statewf.RequestKindQuestion,
+		Req:         agent.ApprovalRequest{ID: "ask-right", SessionID: "sess-right", Title: "右屏确认方案", ToolName: "ask_user"},
+		HumanRespCh: rightAskCh,
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:            "q1",
+				Question:      "右屏选哪项？",
+				SelectionMode: "single",
+				Options:       []workflow.AskOption{{Label: "右方案A"}, {Label: "右方案B"}},
+			}},
+		},
+		ExpiresAt: time.Now().Add(10 * time.Minute),
+	})
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	tester := ui.NewTester(func() {
@@ -262,12 +258,13 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	a := newWiringTestApp()
 	workspaceBarCalls := 0
-	childHost := &Host{
+	childHost := &Host{Deps: Deps{
 		Composer: &composer.Host{
 			BuildComposerWorkspaceBar: func() {
 				workspaceBarCalls++
 			},
 		},
+	},
 	}
 	a.ReplaceSessionList([]session.Summary{{ID: "sess-child", Title: "子会话", CWD: "/tmp/proj-child"}})
 	child := pane.NewChatPane("side-child", pane.ModeChild)
@@ -479,11 +476,12 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 			MentionItems:        plug.MentionItems,
 		},
 	}
-	slotsHost := &Host{
+	slotsHost := &Host{Deps: Deps{
 		Composer: compHost,
 		PluginSlotsHost: PluginSlotsHost{
 			SelectionActions: plug.SelectionActions,
 		},
+	},
 	}
 
 	dualTester := ui.NewTester(func() {

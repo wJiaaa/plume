@@ -44,15 +44,15 @@ func setupRevealHandoffEnv(t *testing.T, model agent.Model) (*Controller, *state
 		DataDir:          dir,
 		Prefs:            stateprefs.NewStore(prefs),
 		NewProviderModel: func(pane.ComposerModel) agent.Model { return model },
-		Models: []pane.ComposerModel{{
-			Id:         "magpie/fast",
-			Name:       "Fast Model",
-			ProviderID: "magpie",
-			ModelID:    "fast",
-		}},
-		ModelIdx: 0,
-		Views:    map[string]*state.SessionView{},
+		Views:            map[string]*state.SessionView{},
 	}
+	a.ReplaceModels([]pane.ComposerModel{{
+		Id:         "magpie/fast",
+		Name:       "Fast Model",
+		ProviderID: "magpie",
+		ModelID:    "fast",
+	}})
+	a.SetModelIdx(0)
 	a.PushHistory("")
 	sc := sessionctl.New(a)
 	tc := New(a, sc)

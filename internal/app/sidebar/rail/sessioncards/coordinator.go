@@ -144,8 +144,9 @@ func (c *Coordinator) SyncApprovals() {
 		return
 	}
 	now := time.Now()
-	curWaiting := make(map[string]struct{}, len(c.app.AgentRuntime.Approvals))
-	for _, pa := range c.app.AgentRuntime.Approvals {
+	approvals := c.app.AgentRuntime.Approvals()
+	curWaiting := make(map[string]struct{}, len(approvals))
+	for _, pa := range approvals {
 		if pa == nil || pa.Answering {
 			continue
 		}

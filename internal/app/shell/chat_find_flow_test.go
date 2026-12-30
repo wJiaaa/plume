@@ -210,7 +210,7 @@ func TestChatFindFocusArbitrationWithTerminalAndExtensions(t *testing.T) {
 	}
 
 	// 3. 切到扩展页按 Cmd/Ctrl+F：不得打开会话查找条。
-	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabSkills)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
 	h.settle()

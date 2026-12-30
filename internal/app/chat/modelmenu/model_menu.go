@@ -94,7 +94,7 @@ func (a *view) favouriteIndices(groups []pane.ModelGroup, starred []string) []in
 	if len(starred) == 0 {
 		return nil
 	}
-	models := a.app.Models
+	models := a.app.Models()
 	inGroups := map[string]int{}
 	for _, g := range groups {
 		for _, idx := range g.Models {
@@ -143,7 +143,7 @@ func (a *view) composerModelTriggerLabelFor(cp *pane.ChatPane) (pane.ComposerMod
 	cache := a.ensureModelMenuCache()
 	model, ok := a.modelForPane(cp)
 	if !ok {
-		model = a.app.CurrentComposerModel(a.app.ModelIdx)
+		model = a.app.CurrentComposerModel(a.app.ModelIdx())
 	}
 	label := model.Name
 	if cache.Clashes[strings.ToLower(strings.TrimSpace(model.Name))] {

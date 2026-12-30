@@ -90,7 +90,7 @@ func TestPopoutPanelTabDetachesKeepsIdentityAndBindsWebViewFactory(t *testing.T)
 	var boundFactory func(mygo.WebViewOptions) (*mygo.WebView, error)
 	a.Host.ClosePanelAddMenu = func() { addMenuClosed++ }
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
 				if tabID == 999 {
@@ -116,6 +116,7 @@ func TestPopoutPanelTabDetachesKeepsIdentityAndBindsWebViewFactory(t *testing.T)
 				return ref.Key
 			},
 		},
+	},
 	}
 
 	// 未命中或不可弹出的标签不应分配窗口句柄或创建 OS 窗口。
@@ -178,7 +179,7 @@ func TestDockPanelWindowKeepsLiveTabAndPreservesDraftOwner(t *testing.T) {
 		},
 	}
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		WindowChromeHost: WindowChromeHost{
 			Bridge: &bridge.Host{
 				HasPluginModalOpen:      func() bool { return hasBlockingModal },
@@ -221,6 +222,7 @@ func TestDockPanelWindowKeepsLiveTabAndPreservesDraftOwner(t *testing.T) {
 				}
 			},
 		},
+	},
 	}
 
 	// 1. 存在阻塞导航模态框时拦截回停靠并仅聚焦主窗。
@@ -296,7 +298,7 @@ func TestPanelPopoutOnCloseConfirmSetsTabIDWithoutPopoutPointer(t *testing.T) {
 		},
 	}
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
@@ -310,6 +312,7 @@ func TestPanelPopoutOnCloseConfirmSetsTabIDWithoutPopoutPointer(t *testing.T) {
 				return "构建终端"
 			},
 		},
+	},
 	}
 
 	PopoutPanelTab(a, h, 77)
@@ -345,7 +348,7 @@ func TestPanelPopoutOnClosedAndClosePanelWindowSingleDispose(t *testing.T) {
 
 	var closedCalls []int
 	var unbindCalls []int
-	h := &Host{
+	h := &Host{Deps: Deps{
 		WindowChromeHost: WindowChromeHost{Bridge: newCleanBridgeHost()},
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
@@ -367,6 +370,7 @@ func TestPanelPopoutOnClosedAndClosePanelWindowSingleDispose(t *testing.T) {
 				}
 			},
 		},
+	},
 	}
 
 	// 1. 原生关窗触发 OnClosed：排空未消费 Toast 回主窗（保留同 ID 计数不翻倍）、销毁 WindowScope、移除运行表、解绑 WebView 工厂并调用一次 ClosePanelTab。
@@ -437,7 +441,7 @@ func TestPanelPopoutQueriesFocusOwnerUpdatePreviewRefreshAndCleanup(t *testing.T
 	var deletedSessionIDs []string
 	var closeAllCalls int
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionPopoutHost: SessionPopoutHost{
 			SessionActions: &stubSessionActions{
 				titleByID: func(id string) string { return id },
@@ -473,6 +477,7 @@ func TestPanelPopoutQueriesFocusOwnerUpdatePreviewRefreshAndCleanup(t *testing.T
 				closeAllCalls++
 			},
 		},
+	},
 	}
 
 	PopoutPanelTab(a, h, 1)
@@ -571,7 +576,7 @@ func TestPanelPopoutNilFactoryRecoversOrDisposesAndOnClosePostUIGuardsStaleState
 			NewPopoutWindow: func(mygo.WindowOptions) state.PopoutWindow { return nil },
 		},
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
@@ -590,6 +595,7 @@ func TestPanelPopoutNilFactoryRecoversOrDisposesAndOnClosePostUIGuardsStaleState
 				}
 			},
 		},
+	},
 	}
 
 	PopoutPanelTab(a, h, 51)
@@ -628,7 +634,7 @@ func TestPanelPopoutNilFactoryRecoversOrDisposesAndOnClosePostUIGuardsStaleState
 			},
 		},
 	}
-	h2 := &Host{
+	h2 := &Host{Deps: Deps{
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
@@ -640,6 +646,7 @@ func TestPanelPopoutNilFactoryRecoversOrDisposesAndOnClosePostUIGuardsStaleState
 			PanelTabNeedsCloseConfirm: func(int) bool { return true },
 			PanelTabLabel:             func(statewf.PanelTabRef, locales.Messages) string { return "终端" },
 		},
+	},
 	}
 
 	PopoutPanelTab(a2, h2, 61)
@@ -693,7 +700,7 @@ func TestPanelPopoutNativeCloseRoutesContractPluginThroughCloseGuard(t *testing.
 	var closeCalls []closeCall
 	var unbindCalls []int
 	var docked []int
-	h := &Host{
+	h := &Host{Deps: Deps{
 		WindowChromeHost: WindowChromeHost{Bridge: newCleanBridgeHost()},
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
@@ -716,6 +723,7 @@ func TestPanelPopoutNativeCloseRoutesContractPluginThroughCloseGuard(t *testing.
 				}
 			},
 		},
+	},
 	}
 
 	// 1. 弹出侧聊契约面板后点击原生关闭按钮：必须 PreventDefault，不立即销毁窗口，而是投递 force=false 走关闭守卫。

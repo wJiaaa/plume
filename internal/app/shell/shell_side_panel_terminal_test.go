@@ -198,8 +198,8 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 	projDir := t.TempDir()
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	projID := ""
-	if len(h.app.Projects) > 0 {
-		projID = h.app.Projects[len(h.app.Projects)-1].ID
+	if projects := h.app.Projects(); len(projects) > 0 {
+		projID = projects[len(projects)-1].ID
 	}
 	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: "s-add-menu", Title: "菜单测试会话", ProjectID: projID, CWD: projDir}))
 	h.app.CommitActiveSession("s-add-menu")

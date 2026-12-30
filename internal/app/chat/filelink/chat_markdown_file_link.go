@@ -50,14 +50,28 @@ func (a *view) resolveWorkspaceFileRefFor(cwd, sessionID, raw string, ctx *ui.Co
 	if view := a.sessionViewFor(sessionID); view != nil {
 		touched = len(view.TouchedFiles)
 	}
-	if cached, ok := a.app.Composer.FileRefCache.Lookup(cwd, rev, sessionID, touched, raw); ok {
+	if cached, ok := a.host.fileRefCache.Lookup(cwd, rev, sessionID, touched, raw); ok {
 		return cached
 	}
 	ref, ready := a.resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw, ctx)
 	if ready {
-		a.app.Composer.FileRefCache.Store(cwd, rev, sessionID, touched, raw, ref)
+		a.host.fileRefCache.Store(cwd, rev, sessionID, touched, raw, ref)
 	}
 	return ref
+}
+
+func (a *view) resolveCachedExternalFileRef(cwd, sessionID, cacheKey, pathPart string, line, endLine int) pane.WorkspaceFileRef {
+	rev := MarkdownWorkspaceIndexes.Revision.Load()
+	touched := 0
+	if view := a.sessionViewFor(sessionID); view != nil {
+		touched = len(view.TouchedFiles)
+	}
+	if cached, ok := a.host.fileRefCache.Lookup(cwd, rev, sessionID, touched, cacheKey); ok {
+		return cached
+	}
+	extRef := a.resolveAbsoluteLocalFileRef(pathPart, line, endLine)
+	a.host.fileRefCache.Store(cwd, rev, sessionID, touched, cacheKey, extRef)
+	return extRef
 }
 
 func workspaceRelativePath(cwd, path string) (string, bool) {

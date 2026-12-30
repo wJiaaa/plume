@@ -115,8 +115,8 @@ type StartPageHost struct {
 	OnEngineChanged     func()
 }
 
-// Host 定义内置浏览器叶子面板向宿主申请的最小强类型依赖契约，并私有托管按 tabID 索引的运行态表（主线程独占、零锁）。
-type Host struct {
+// Deps 定义内置浏览器叶子面板向宿主申请的最小强类型依赖契约与配置项。
+type Deps struct {
 	InlineHeaderTabs bool
 	WatchLocal       func(c *ui.Context, fn func()) func()
 	Snapshot         func(tabID int, sessionID string) PanelSnapshot
@@ -159,6 +159,11 @@ type Host struct {
 	OnNewWindow     func(sessionID string)
 	OnPersistNeeded func(tabID int)
 	StartPage       *StartPageHost
+}
+
+// Host 嵌入 Deps 依赖契约，并私有托管按 tabID 索引的内置浏览器运行态表（主线程独占、零锁）。
+type Host struct {
+	Deps
 
 	tabs           map[int]*TabState
 	nextLocalTabID int

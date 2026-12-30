@@ -158,7 +158,7 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
-	h.app.Models = []pane.ComposerModel{{
+	h.app.ReplaceModels([]pane.ComposerModel{{
 		Id:               "deepseek/deepseek-reasoner-extremely-long",
 		Name:             "deepseek-reasoner-extremely-long-v3",
 		Provider:         "DeepSeek",
@@ -166,8 +166,8 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 		Window:           "128K",
 		ContextTokens:    128000,
 		SupportsThinking: true,
-	}}
-	h.app.ModelIdx = 0
+	}})
+	h.app.SetModelIdx(0)
 	h.app.Prefs.SetThinkingEffort(string(llm.ThinkingHigh))
 	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
@@ -224,7 +224,7 @@ func TestMarkdownTableMeasureCacheInvalidatesOnCodeSizeImageRevAndCWD(t *testing
 			cwd := cwdSig.Get()
 			imageRev := imageRevSig.Get()
 			p := appearancehost.ResolvedThemePalette(&h.app.App, &h.app.appearanceHost)
-			th := chatmd.ReplyMarkdownTheme(&h.app.App, p)
+			th := chatmd.ReplyMarkdownTheme(&h.app.App, &h.app.chat.markdown, p)
 			th.CodeSize = codeSize
 			var opts markdown.Options
 			opts.Theme = func() *markdown.Theme { return th }

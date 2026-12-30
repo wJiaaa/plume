@@ -92,14 +92,14 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 			},
 		},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		CleanupDeletedSessions: func(ids []string) {
 			mu.Lock()
 			cleaned = append(cleaned, ids...)
 			mu.Unlock()
 			doneOnce.Do(func() { close(doneCh) })
 		},
-	}
+	}}
 	v := newView(a, host)
 
 	// 1. 先打开清理确认弹窗并等待只读预览回调落地，断言准确算出 1 个顶层会话 + 1 个子会话。

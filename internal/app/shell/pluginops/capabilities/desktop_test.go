@@ -68,7 +68,7 @@ func TestPendingApprovalPrivatePreview(t *testing.T) {
 	app := &state.App{RT: rt}
 	d := NewDesktop(nil, DesktopDeps{App: app, Steward: NewSteward(StewardDeps{App: app})})
 	const sample = "token=private-sample"
-	app.AgentRuntime.Approvals = []*state.PendingApproval{
+	for _, pa := range []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{SessionID: "s", ID: "done"}, Answering: true},
 		{Req: agent.ApprovalRequest{SessionID: "other", ID: "other"}},
 		{Req: agent.ApprovalRequest{SessionID: "s", ID: "guard", Title: sample, Summary: sample, IsEscalation: true, MustAskHuman: true, AllowAlways: true}},
@@ -77,6 +77,8 @@ func TestPendingApprovalPrivatePreview(t *testing.T) {
 			AskPayload: &workflow.AskUserInput{Questions: []workflow.AskQuestion{{Question: sample}}}},
 		{Req: agent.ApprovalRequest{SessionID: "s", ID: "proposal"}, Kind: statewf.RequestKindPlan,
 			PlanPayload: &statewf.PlanPayload{Plan: sample + strings.Repeat("字", 500)}},
+	} {
+		app.AgentRuntime.EnqueueApproval(pa)
 	}
 	raw, err := d.PendingApproval(context.Background(), "s")
 	if err != nil {

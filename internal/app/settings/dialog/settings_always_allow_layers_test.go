@@ -77,8 +77,8 @@ func TestAlwaysAllowEscapeAndOutsideClickCloseTopLayerOnly(t *testing.T) {
 		}
 		way.close()
 		h.settle()
-		if listed() || !h.app.Settings.SettingsOpen {
-			t.Fatalf("再一次%s应只关管理弹窗、留着设置：管理弹窗=%v 设置=%v", way.name, listed(), h.app.Settings.SettingsOpen)
+		if listed() || !h.app.Settings.IsOpen() {
+			t.Fatalf("再一次%s应只关管理弹窗、留着设置：管理弹窗=%v 设置=%v", way.name, listed(), h.app.Settings.IsOpen())
 		}
 	}
 	if n := grantsLeft(h); n != 2 {
@@ -86,7 +86,7 @@ func TestAlwaysAllowEscapeAndOutsideClickCloseTopLayerOnly(t *testing.T) {
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("子弹窗都关掉后，Escape 应关闭设置")
 	}
 }
@@ -150,7 +150,7 @@ func TestAlwaysAllowConfirmFollowsExternalClear(t *testing.T) {
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.tester.HasText("已没有记住的授权") || !h.app.Settings.SettingsOpen {
+	if h.tester.HasText("已没有记住的授权") || !h.app.Settings.IsOpen() {
 		t.Fatal("确认框收起后，Escape 应能关掉管理弹窗且不关设置")
 	}
 }
@@ -174,7 +174,7 @@ func TestAlwaysAllowClearFailureKeepsDialog(t *testing.T) {
 	if h.tester.HasText("撤销全部 2 项授权？") {
 		t.Fatal("写盘失败后应收起确认框")
 	}
-	if !h.tester.HasText("make check") || !h.app.Settings.SettingsOpen {
+	if !h.tester.HasText("make check") || !h.app.Settings.IsOpen() {
 		t.Fatal("写盘失败时管理弹窗和设置都应留着")
 	}
 }

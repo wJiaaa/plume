@@ -130,7 +130,7 @@ func (a *view) buildLiveOutputScroll(key string, tc *statetranscript.ToolCallEnt
 			if haveCache && hash == cacheHash && (cur.Animating || (!cacheAnimating && cur == cacheTheme)) {
 				return cacheSpans
 			}
-			spans := codeview.FormatOutput(tail, tc.Name, false, 0, "", codeFont, codeSize, chatmd.ReplyMarkdownTheme(a.app, cur).CodeColors, cur).Spans
+			spans := codeview.FormatOutput(tail, tc.Name, false, 0, "", codeFont, codeSize, chatmd.ReplyMarkdownTheme(a.app, a.host.Markdown, cur).CodeColors, cur).Spans
 			cacheHash = hash
 			cacheTheme = cur
 			cacheAnimating = cur.Animating
@@ -175,7 +175,7 @@ func (a *view) buildToolCallDetail(sv *state.SessionView, sessionID, itemKey str
 		ui.DynamicOn(snapMemo.Get, func(sn toolDetailSnap) {
 			m, lb := locales.In(sn.locale), codeviewLabelsForLocale(sn.locale)
 			curP, rawInput := pal.Peek(), tc.EffectiveInput()
-			codeTheme := ui.Untrack(func() *editor.Theme { return chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors })
+			codeTheme := ui.Untrack(func() *editor.Theme { return chatmd.ReplyMarkdownTheme(a.app, a.host.Markdown, curP).CodeColors })
 			if sn.hasDiff {
 				a.buildToolDiffCard(itemKey, tc, cwd, codeFont, codeSize, m, pal)
 				return
@@ -466,7 +466,7 @@ func (a *view) buildSnippetCodeBox(key, raw string, isShell, softFill bool, maxH
 			return codeview.CodeBoxSpec{
 				Key: key, Raw: raw, IsShell: isShell, IsJSON: !isShell, SoftFill: softFill, MaxHeight: maxH,
 				FontFamily: a.app.ResolvedCodeFont(), FontSize: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
-				CodeTheme: chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors, Reduced: a.app.ReduceMotion() || curP.Reduced,
+				CodeTheme: chatmd.ReplyMarkdownTheme(a.app, a.host.Markdown, curP).CodeColors, Reduced: a.app.ReduceMotion() || curP.Reduced,
 				Labels: codeviewLabelsForLocale(loc),
 			}
 		}))
@@ -541,7 +541,7 @@ func (a *view) buildSpecializedToolMetaRows(sessionID, itemKey string, tc *state
 }
 
 func (a *view) buildPlanHandoffModelMenu(st *planCardState) {
-	models := a.app.Models
+	models := a.app.Models()
 	opts := make([]kit.ModelPickerOption, 0, len(models))
 	for _, mdl := range models {
 		if id := strings.TrimSpace(mdl.Id); id != "" {

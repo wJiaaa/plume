@@ -389,7 +389,7 @@ func (a *view) buildWorkspaceGitChip(
 			cp.BranchChipHandle = gBtn
 		}
 		if cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()) {
-			a.app.Workspace.BranchChipHandle = gBtn
+			a.host.ViewState().branchChipHandle = gBtn
 		}
 		return
 	}

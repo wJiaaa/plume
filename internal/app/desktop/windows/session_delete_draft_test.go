@@ -21,9 +21,10 @@ func TestSidebarDeleteDiscardsDirtyPopoutBeforeClosing(t *testing.T) {
 	a.SaveSessionDraft(sid, state.SessionDraft{Text: "旧快照"})
 	win := &racePopoutWin{}
 	a.Host.NewPopoutWindow = func(mygo.WindowOptions) state.PopoutWindow { return win }
-	h := &Host{SessionPopoutHost: SessionPopoutHost{
+	h := &Host{Deps: Deps{SessionPopoutHost: SessionPopoutHost{
 		SessionActions: &stubSessionActions{titleByID: func(string) string { return "会话" }},
-	}}
+	}},
+	}
 	OpenSessionWindow(a, h, sid)
 	sw := a.SessionWindows[sid]
 	sw.EnsurePane().Composer.Input = "副窗尚未提交的输入"
@@ -37,8 +38,10 @@ func TestSidebarDeleteDiscardsDirtyPopoutBeforeClosing(t *testing.T) {
 	closed := 0
 	win.OnClosed(func() { closed++ })
 	sidebarHost := &sidebarsess.Host{
-		OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
-			OnSessionArchivedOrDeleted(a, h, id, deleted, wasArchived)
+		Deps: sidebarsess.Deps{
+			OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
+				OnSessionArchivedOrDeleted(a, h, id, deleted, wasArchived)
+			},
 		},
 	}
 
@@ -73,9 +76,10 @@ func TestSessionPopoutCloseAndArchiveKeepDirtyDraft(t *testing.T) {
 			a := &state.App{CurrentID: "other-session", Sessions: []session.Summary{{ID: sid}}}
 			win := &racePopoutWin{}
 			a.Host.NewPopoutWindow = func(mygo.WindowOptions) state.PopoutWindow { return win }
-			h := &Host{SessionPopoutHost: SessionPopoutHost{
+			h := &Host{Deps: Deps{SessionPopoutHost: SessionPopoutHost{
 				SessionActions: &stubSessionActions{titleByID: func(string) string { return "会话" }},
-			}}
+			}},
+			}
 			OpenSessionWindow(a, h, sid)
 			sw := a.SessionWindows[sid]
 			sw.Pane.Composer.Input = "保留未发送输入"
@@ -89,8 +93,10 @@ func TestSessionPopoutCloseAndArchiveKeepDirtyDraft(t *testing.T) {
 				win.Close()
 			case "archive":
 				sidebarsess.SetSessionArchived(a, &sidebarsess.Host{
-					OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
-						OnSessionArchivedOrDeleted(a, h, id, deleted, wasArchived)
+					Deps: sidebarsess.Deps{
+						OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
+							OnSessionArchivedOrDeleted(a, h, id, deleted, wasArchived)
+						},
 					},
 				}, sid, true)
 			}

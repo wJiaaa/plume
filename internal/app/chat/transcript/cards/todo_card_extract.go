@@ -166,8 +166,8 @@ func computeTodoTimelineSignature(a *state.App, view *state.SessionView) string 
 	if lastAssistant != nil {
 		failSig = fmt.Sprintf("%d:%t:%d:%t", lastAssistant.Id, lastAssistant.Done, len(lastAssistant.Failed), lastAssistant.Stopped)
 	}
-	if lastModelID == "" && a != nil && a.ModelIdx >= 0 && a.ModelIdx < len(a.Models) {
-		lastModelID = a.Models[a.ModelIdx].ModelID
+	if lastModelID == "" && a != nil && a.ModelIdx() >= 0 && a.ModelIdx() < len(a.Models()) {
+		lastModelID = a.Models()[a.ModelIdx()].ModelID
 	}
 	return fmt.Sprintf(
 		"t:%d:%d:%d:%s:%x:%d:%d:%d|%s|%s",
@@ -509,7 +509,7 @@ func FindPendingPlanForSession(a *state.App, sid string) *state.PendingApproval 
 	if a == nil {
 		return nil
 	}
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range a.AgentRuntime.Approvals() {
 		if pa != nil && pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil && (pa.Req.SessionID == "" || pa.Req.SessionID == sid) {
 			return pa
 		}

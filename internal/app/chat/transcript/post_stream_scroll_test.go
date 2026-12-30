@@ -156,7 +156,7 @@ func setupPostStreamLongChatPane(t *testing.T, id string) (*state.App, *state.Se
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
-	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+	host := &Host{Deps: Deps{Composer: &composer.Host{Tools: &chattools.Host{}}}}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	var readNow func() time.Time
 	tt := ui.NewTester(func() {

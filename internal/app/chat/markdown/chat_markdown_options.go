@@ -168,26 +168,13 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		if !markdown.IsPlausibleFileCode(code) {
 			return "", false
 		}
-		if ref := filelink.ResolveWorkspaceFileRefFor(a.app, cwd, sessionID, code, c); ref.Ok {
+		if ref := filelink.ResolveWorkspaceFileRefFor(a.app, a.host.FileLink, cwd, sessionID, code, c); ref.Ok {
 			return filelink.EncodeWorkspaceFileQuery(code), true
 		}
 		// 工作区外本机绝对路径（含 ~/）按绑定会话的 (cwd, sessionID, touched) 维度走多槽缓存，避免跨分屏互相驱逐。
 		pathPart, line, endLine := markdown.SplitFilePathAndLine(strings.TrimSpace(code))
 		if filepath.IsAbs(pathPart) || strings.HasPrefix(pathPart, "~/") || strings.HasPrefix(pathPart, `~\`) {
-			cacheKey := "ext:" + code
-			rev := filelink.MarkdownWorkspaceIndexes.Revision.Load()
-			touched := 0
-			if view := a.resolveSessionView(sessionID); view != nil {
-				touched = len(view.TouchedFiles)
-			}
-			if cached, ok := a.app.Composer.FileRefCache.Lookup(cwd, rev, sessionID, touched, cacheKey); ok {
-				if cached.Ok {
-					return filelink.EncodeLocalFileLinkDest(cached), true
-				}
-				return "", false
-			}
-			extRef := filelink.ResolveAbsoluteLocalFileRef(a.app, pathPart, line, endLine)
-			a.app.Composer.FileRefCache.Store(cwd, rev, sessionID, touched, cacheKey, extRef)
+			extRef := filelink.ResolveCachedExternalFileRef(a.app, a.host.FileLink, cwd, sessionID, "ext:"+code, pathPart, line, endLine)
 			if extRef.Ok {
 				return filelink.EncodeLocalFileLinkDest(extRef), true
 			}
@@ -205,7 +192,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		} else if clean := strings.TrimSpace(dest); strings.HasPrefix(clean, "media://") && !strings.Contains(clean, "..") && a.host.OpenMediaRef != nil {
 			iconPath = strings.TrimPrefix(clean, "media://")
 		} else {
-			ref := filelink.ResolveWorkspaceFileRefFor(a.app, cwd, sessionID, dest, c)
+			ref := filelink.ResolveWorkspaceFileRefFor(a.app, a.host.FileLink, cwd, sessionID, dest, c)
 			if !ref.Ok {
 				return markdown.InlineObject{}, false
 			}
@@ -245,7 +232,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		if fl, ok, handled := a.sessionFileLinkFor(dest, label, c, fromPopout); handled {
 			return fl, ok
 		}
-		ref := filelink.ResolveWorkspaceFileRefFor(a.app, cwd, sessionID, dest, c)
+		ref := filelink.ResolveWorkspaceFileRefFor(a.app, a.host.FileLink, cwd, sessionID, dest, c)
 		if !ref.Ok {
 			return markdown.FileLink{}, false
 		}
@@ -282,7 +269,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		return file, true
 	}
 	opts.Preview = func(dest string) func(tip ui.Element) {
-		return filelink.BuildFileRefPreviewTooltipFor(a.app, dest, cwd, sessionID)
+		return filelink.BuildFileRefPreviewTooltipFor(a.app, a.host.FileLink, dest, cwd, sessionID)
 	}
 	opts.OpenImage = func(info markdown.ImageInfo) {
 		title := info.Alt

@@ -63,8 +63,7 @@ func (a *view) clearSessionConfirmTarget(win *state.WindowScope) {
 func (a *view) openSessionRenameFor(sum session.Summary, popoutPaneID string) {
 	a.app.CloseSessionMenu()
 	win := a.setSessionConfirmTarget(popoutPaneID, sum.ID)
-	a.app.SessionList.Rename = &statenav.SessionRenameState{SessionID: sum.ID, WindowID: win.WindowID, Draft: sum.Title}
-	a.app.SidebarSignals().BumpMenus()
+	a.app.SessionList.OpenRename(&statenav.SessionRenameState{SessionID: sum.ID, WindowID: win.WindowID, Draft: sum.Title})
 }
 
 func (a *view) openSessionDeleteConfirm(sum session.Summary) { a.openSessionDeleteConfirmFor(sum, "") }
@@ -112,18 +111,16 @@ func (a *view) openSessionDeleteConfirmFor(sum session.Summary, popoutPaneID str
 	// 无头同步测试未绑定异步派发器时沿用内联探测，运行态则交由受控后台协程探测后切回 UI 线程原位回填。
 	if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
 		applySessionDeleteProbeResult(delState, probeSessionDeleteRisk(baseCtx, coord, sid, checkChatWS, cwd))
-		a.app.SessionList.ConfirmDelete = delState
-		a.app.SidebarSignals().BumpMenus()
+		a.app.SessionList.OpenDeleteConfirm(delState)
 		return
 	}
 	delState.Probing = true
-	a.app.SessionList.ConfirmDelete = delState
-	a.app.SidebarSignals().BumpMenus()
+	a.app.SessionList.OpenDeleteConfirm(delState)
 	rt := a.app.RT
 	rt.Spawn(func() {
 		res := probeSessionDeleteRisk(baseCtx, coord, sid, checkChatWS, cwd)
 		rt.PostUI(func() {
-			if a.app.SessionList.ConfirmDelete != delState {
+			if a.app.SessionList.ConfirmDelete() != delState {
 				return
 			}
 			if applySessionDeleteProbeResult(delState, res) {
@@ -413,7 +410,7 @@ func ApplyCommittedArchive(app *state.App, host *Host, change session.ArchiveCha
 }
 
 func (a *view) submitSessionRenameFor(win *state.WindowScope) {
-	st := a.app.SessionList.Rename
+	st := a.app.SessionList.Rename()
 	if st == nil || st.Saving {
 		return
 	}
@@ -423,11 +420,10 @@ func (a *view) submitSessionRenameFor(win *state.WindowScope) {
 	}
 	id := st.SessionID
 	closeRename := func() {
-		if a.app.SessionList.Rename == st {
+		if a.app.SessionList.Rename() == st {
 			st.Saving = false
-			a.app.SessionList.Rename = nil
 			a.clearSessionConfirmTarget(win)
-			a.app.SidebarSignals().BumpMenus()
+			a.app.SessionList.CloseRenameIf(st)
 		}
 	}
 	if _, exists := a.app.FindSession(id); !exists {
@@ -441,7 +437,7 @@ func (a *view) submitSessionRenameFor(win *state.WindowScope) {
 			return
 		}
 		if err != nil {
-			if a.app.SessionList.Rename == st {
+			if a.app.SessionList.Rename() == st {
 				st.Saving = false
 				st.ErrText = err.Error()
 				a.app.SidebarSignals().BumpMenus()

@@ -468,7 +468,7 @@ func TestEngineAutoTitleTriggerCleaningAndTitleEditedGuard(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
 		tc, _, a, _, _, engModel := newEngineTestHarness(t, runner)
 		fastModel := pane.ComposerModel{Id: "p/fast", ProviderID: "p", ModelID: "fast", Name: "Fast"}
-		a.Models = []pane.ComposerModel{engModel, fastModel}
+		a.ReplaceModels([]pane.ComposerModel{engModel, fastModel})
 		longText := "请帮我详细梳理一次高并发会话生命周期管理方案"
 
 		a.Prefs.SetTitleModel(fastModel.Id)
@@ -731,10 +731,10 @@ func TestSharedSendAndDequeueRefuseFallbackOnRemovedExternalEngine(t *testing.T)
 	}
 	a.ReplaceSessionList([]session.Summary{sum})
 	a.CurrentID = sum.ID
-	a.Models = []pane.ComposerModel{
+	a.ReplaceModels([]pane.ComposerModel{
 		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "Paid GPT-5"},
-	}
-	a.ModelIdx = 0
+	})
+	a.SetModelIdx(0)
 	view := &state.SessionView{
 		Id:    sum.ID,
 		Queue: []session.QueueItem{{ID: "q-1", Text: "queued follow-up"}},
@@ -763,7 +763,7 @@ func TestSharedSendAndDequeueRefuseFallbackOnRemovedExternalEngine(t *testing.T)
 func TestRetryAndContinueRejectRemovedEngineBeforeTruncation(t *testing.T) {
 	_, _, a, _, _, _ := newEngineTestHarness(t, newMockActionResetEngineRunner())
 	a.ReplaceSessionList([]session.Summary{{ID: "bound", Model: "external/old", HarnessID: "external"}})
-	a.Models = []pane.ComposerModel{{Id: "native/other"}}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "native/other"}})
 	a.Views["bound"] = &state.SessionView{Id: "bound", Messages: []*statetranscript.ChatMessage{{Mine: true, Seq: 0, Text: "原始输入"}}}
 	sessionops.RetryLastTurnFor(a, "bound", func(_ *state.SessionView, _ int, _ string, _ []llm.Content, _ pane.ComposerModel, _ ...llm.FileAttachment) {
 		t.Error("引擎已移除，仍触发截断")
@@ -778,7 +778,7 @@ func TestRemovedEngineKeepsComposerAndPendingQueue(t *testing.T) {
 	tc, _, a, _, _, _ := newEngineTestHarness(t, newMockActionResetEngineRunner())
 	a.CurrentID = "bound"
 	a.ReplaceSessionList([]session.Summary{{ID: a.CurrentID, Model: "external/old", HarnessID: "external"}})
-	a.Models = []pane.ComposerModel{{Id: "native/other"}}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "native/other"}})
 	view := &state.SessionView{Id: a.CurrentID}
 	a.Views[view.Id] = view
 	a.Composer.Input = "保留待发送的内容"

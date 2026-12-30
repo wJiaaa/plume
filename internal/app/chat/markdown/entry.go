@@ -19,8 +19,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义 Markdown 渲染、选择卡、灯箱与命令执行所需的最小跨大域回调契约。
-type Host struct {
+// Deps 定义 Markdown 渲染、选择卡、灯箱与命令执行所需的最小跨大域回调契约。
+type Deps struct {
 	FileLink *filelink.Host
 
 	DismissChoiceCard                 func(sessionID, cardKey string)
@@ -45,8 +45,28 @@ type Host struct {
 	SaveNativeUIState                 func(sessionID, blockKey string, stateJSON json.RawMessage)
 	SendChoiceCardMessage             func(sessionID, cardKey, text string, reply workflow.OutcomeReply)
 	SendNativeUIMessage               func(sessionID, blockKey, displayText, modelText string, proposalEpoch uint64) bool
+}
+
+// markdownCacheState 保存主线程独占的 Markdown 主题派生缓存、明暗过渡量化色板与表格换行偏好（零互斥锁）。
+type markdownCacheState struct {
+	baseMDTheme     *markdown.Theme
+	mdTheme         *markdown.Theme
+	bubbleMDTheme   *markdown.Theme
+	thinkingMDTheme *markdown.Theme
+	documentMDTheme *markdown.Theme
+	mdThemeKey      pane.MdThemeKey
+	mdAnimPalKey    pane.MdAnimPaletteKey
+	mdAnimPal       theme.Palette
+	mdAnimPalValid  bool
+	mdTableWrap     map[string]bool
+}
+
+// Host 组合 Markdown 域宿主的外部依赖 Deps 与主线程独占的内联视频管理器、主题与表格换行缓存。
+type Host struct {
+	Deps
 
 	inlineVideos *InlineVideoManager
+	cache        markdownCacheState
 }
 
 func (h *Host) orEmpty() *Host {
@@ -65,8 +85,9 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
-func BubbleMarkdownTheme(a *state.App, p theme.Palette) *markdown.Theme {
-	return newView(a, nil).bubbleMarkdownTheme(p)
+// BubbleMarkdownTheme 返回用户消息气泡使用的 Markdown 主题（缓存于主线程独占的 Host）。
+func BubbleMarkdownTheme(a *state.App, h *Host, p theme.Palette) *markdown.Theme {
+	return newView(a, h).bubbleMarkdownTheme(p)
 }
 
 func BuildDocumentMarkdown(a *state.App, h *Host, key, text, docDir string) {
@@ -107,20 +128,21 @@ func PlumeEditorTheme(a *state.App, p theme.Palette, bg s.Color) *editor.Theme {
 }
 
 // DocumentMarkdownTheme 返回计划面板与文档卡片使用的文档模式 Markdown 主题（对齐 .markdown-document）。
-func DocumentMarkdownTheme(a *state.App, p theme.Palette) *markdown.Theme {
-	return newView(a, nil).documentMarkdownTheme(p)
+func DocumentMarkdownTheme(a *state.App, h *Host, p theme.Palette) *markdown.Theme {
+	return newView(a, h).documentMarkdownTheme(p)
 }
 
 // PreviewMarkdownTheme 供文件面板独立预览，避免套用助手回复的章节与代码间距。
-func PreviewMarkdownTheme(a *state.App, p theme.Palette) *markdown.Theme {
-	return newView(a, nil).baseMarkdownTheme(p)
+func PreviewMarkdownTheme(a *state.App, h *Host, p theme.Palette) *markdown.Theme {
+	return newView(a, h).baseMarkdownTheme(p)
 }
 
-func ReplyMarkdownTheme(a *state.App, p theme.Palette) *markdown.Theme {
-	return newView(a, nil).replyMarkdownTheme(p)
+// ReplyMarkdownTheme 返回助手回复正文使用的 Markdown 主题（缓存于主线程独占的 Host）。
+func ReplyMarkdownTheme(a *state.App, h *Host, p theme.Palette) *markdown.Theme {
+	return newView(a, h).replyMarkdownTheme(p)
 }
 
 // ResolveWorkspaceFileRefFor 委托 filelink 解析当前工作区内的文件或目录引用（供气泡内联 @文件芯片复用）。
-func ResolveWorkspaceFileRefFor(a *state.App, cwd, sessionID, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
-	return filelink.ResolveWorkspaceFileRefFor(a, cwd, sessionID, raw, ctx)
+func ResolveWorkspaceFileRefFor(a *state.App, h *Host, cwd, sessionID, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
+	return filelink.ResolveWorkspaceFileRefFor(a, h.orEmpty().FileLink, cwd, sessionID, raw, ctx)
 }

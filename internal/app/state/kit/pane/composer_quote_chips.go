@@ -43,12 +43,26 @@ func AllocateQuoteID(prefix string, existing []DraftQuote, detached map[string]D
 	}
 }
 
+// AllocAttachmentID 在当前草稿内分配单调递增的附件唯一 ID。
+func (d *ComposerDraftState) AllocAttachmentID() string {
+	if d == nil {
+		return "att-1"
+	}
+	d.nextAttachmentID++
+	return fmt.Sprintf("att-%d", d.nextAttachmentID)
+}
+
+// AllocQuoteID 为当前草稿分配默认 "q-" 前缀且不与活跃引文或撤销暂存池冲突的新引文 ID。
+func (d *ComposerDraftState) AllocQuoteID() string {
+	return d.NextUniqueQuoteID("q")
+}
+
 // NextUniqueQuoteID 为当前草稿分配不与活跃引文或撤销暂存池冲突的新引文 ID。
 func (d *ComposerDraftState) NextUniqueQuoteID(prefix string) string {
 	if d == nil {
 		return AllocateQuoteID(prefix, nil, nil, nil)
 	}
-	return AllocateQuoteID(prefix, d.Quotes, d.QuoteChips.Detached, &d.NextQuoteID)
+	return AllocateQuoteID(prefix, d.Quotes, d.QuoteChips.Detached, &d.nextQuoteID)
 }
 
 // FindQuoteByID 按引文 ID 查找当前草稿中的待发引文。

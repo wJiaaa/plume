@@ -41,13 +41,15 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 	a := &state.App{}
 	closedID := 0
 	h := &Host{
-		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
-			opts.Command = []string{"/bin/sh"}
-			opts.Dir = dir
-			opts.ShellIntegration = false
-			return terminal.New(opts)
+		Deps: Deps{
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				opts.Command = []string{"/bin/sh"}
+				opts.Dir = dir
+				opts.ShellIntegration = false
+				return terminal.New(opts)
+			},
+			ForceClosePanelTab: func(id int) { closedID = id },
 		},
-		ForceClosePanelTab: func(id int) { closedID = id },
 	}
 	ref := statewf.PanelTabRef{
 		ID:    1,
@@ -150,11 +152,13 @@ func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
 		}),
 	}
 	h := &Host{
-		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
-			opts.Command = []string{"/bin/sh"}
-			opts.Dir = dir
-			opts.ShellIntegration = false
-			return terminal.New(opts)
+		Deps: Deps{
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				opts.Command = []string{"/bin/sh"}
+				opts.Dir = dir
+				opts.ShellIntegration = false
+				return terminal.New(opts)
+			},
 		},
 	}
 	ref := statewf.PanelTabRef{
@@ -211,12 +215,14 @@ func TestTerminalThemeAnimationQuantizationAndTitleDedup(t *testing.T) {
 	popoutCalls := 0
 	a.Host.NotifyPopoutWindows = func() { popoutCalls++ }
 	h := &Host{
-		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
-			capturedOpts = opts
-			opts.Command = []string{"/bin/sh"}
-			opts.Dir = dir
-			opts.ShellIntegration = false
-			return terminal.New(opts)
+		Deps: Deps{
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				capturedOpts = opts
+				opts.Command = []string{"/bin/sh"}
+				opts.Dir = dir
+				opts.ShellIntegration = false
+				return terminal.New(opts)
+			},
 		},
 	}
 	ref := statewf.PanelTabRef{
@@ -297,11 +303,13 @@ func TestTerminalHandlesViewMenuZoomCommands(t *testing.T) {
 		Prefs: prefs.NewStore(prefs.Preferences{CodeFontSize: 13}),
 	}
 	h := &Host{
-		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
-			opts.Command = []string{"/bin/sh"}
-			opts.Dir = dir
-			opts.ShellIntegration = false
-			return terminal.New(opts)
+		Deps: Deps{
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				opts.Command = []string{"/bin/sh"}
+				opts.Dir = dir
+				opts.ShellIntegration = false
+				return terminal.New(opts)
+			},
 		},
 	}
 	ref := statewf.PanelTabRef{

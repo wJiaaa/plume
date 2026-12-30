@@ -24,10 +24,6 @@ func TestSidebarSessionRenameAndMutationsKeepSiblingRowIdentity(t *testing.T) {
 	a := &state.App{
 		SidebarOpen: true,
 		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
-		Projects: []project.Project{
-			{ID: "p1", Name: "工程甲", Path: "/tmp/p1"},
-			{ID: "p2", Name: "工程乙", Path: "/tmp/p2"},
-		},
 		Sessions: []session.Summary{
 			{ID: "s-pin", Title: "置顶任务", Pinned: true, MessageCount: 1, UpdatedAt: now - 1000},
 			{ID: "s-g1", Title: "组会话一", GroupID: "g1", MessageCount: 1, UpdatedAt: now - 2000},
@@ -45,21 +41,25 @@ func TestSidebarSessionRenameAndMutationsKeepSiblingRowIdentity(t *testing.T) {
 		},
 		SessionList: sidebarsess.NewSessionListState(),
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p1", Name: "工程甲", Path: "/tmp/p1"},
+		{ID: "p2", Name: "工程乙", Path: "/tmp/p2"},
+	})
 	a.SessionList.Groups.Items = []session.Group{
 		{ID: "g1", Name: "迭代组"},
 		{ID: "g2", Name: "归档前组"},
 	}
 
 	var h *Host
-	sessHost := &sidebarsess.Host{
+	sessHost := &sidebarsess.Host{Deps: sidebarsess.Deps{
 		WatchAnyOverlayOpen:          func() bool { return false },
 		HasPendingApprovalForSession: func(string) bool { return false },
-	}
-	projHost := &sidebarproj.Host{Sessions: sessHost}
-	h = &Host{
+	}}
+	projHost := &sidebarproj.Host{Deps: sidebarproj.Deps{Sessions: sessHost}}
+	h = &Host{Deps: Deps{
 		Projects: projHost,
 		Sessions: sessHost,
-	}
+	}}
 
 	tester := newPermanentSidebarTester(t, a, h, true, 260)
 
@@ -230,21 +230,21 @@ func TestSidebarStickyLifecycleAndProjectReorderOrder(t *testing.T) {
 	a := &state.App{
 		SidebarOpen: true,
 		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
-		Projects: []project.Project{
-			{ID: "p1", Name: "吸顶项目甲", Path: "/tmp/p1"},
-			{ID: "p2", Name: "吸顶项目乙", Path: "/tmp/p2"},
-		},
 		Sessions:    sessions,
 		SessionList: sidebarsess.NewSessionListState(),
 	}
-	sessHost := &sidebarsess.Host{
+	a.ReplaceProjects([]project.Project{
+		{ID: "p1", Name: "吸顶项目甲", Path: "/tmp/p1"},
+		{ID: "p2", Name: "吸顶项目乙", Path: "/tmp/p2"},
+	})
+	sessHost := &sidebarsess.Host{Deps: sidebarsess.Deps{
 		WatchAnyOverlayOpen:          func() bool { return false },
 		HasPendingApprovalForSession: func(string) bool { return false },
-	}
-	h := &Host{
-		Projects: &sidebarproj.Host{Sessions: sessHost},
+	}}
+	h := &Host{Deps: Deps{
+		Projects: &sidebarproj.Host{Deps: sidebarproj.Deps{Sessions: sessHost}},
 		Sessions: sessHost,
-	}
+	}}
 
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true

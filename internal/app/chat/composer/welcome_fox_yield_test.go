@@ -266,16 +266,15 @@ func TestWelcomeFoxNormalMotionYieldFrameByFrame(t *testing.T) {
 	// 2. 注入批准条 → 按 16ms 逐帧检查每帧批准条区域内狐狸像素为 0、alpha 单向平滑下降。
 	h.cp.SessionID = "s-welcome-approve-normal"
 	h.app.CurrentID = "s-welcome-approve-normal"
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{
-			Req: agent.ApprovalRequest{
-				ID:        "ap-normal-1",
-				SessionID: "s-welcome-approve-normal",
-				ToolName:  "bash",
-				Title:     "需要批准执行命令",
-			},
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Req: agent.ApprovalRequest{
+			ID:        "ap-normal-1",
+			SessionID: "s-welcome-approve-normal",
+			ToolName:  "bash",
+			Title:     "需要批准执行命令",
 		},
-	}
+	})
 	h.syncSignals()
 	h.tt.Frame()
 
@@ -322,7 +321,7 @@ func TestWelcomeFoxNormalMotionYieldFrameByFrame(t *testing.T) {
 	}
 
 	// 清除批准条 → 按 16ms 逐帧检查透明度单向平滑恢复（等待批准条退场后再淡入）。
-	h.app.AgentRuntime.Approvals = nil
+	h.app.AgentRuntime.ClearApprovals()
 	h.syncSignals()
 	h.tt.Frame()
 	prevAlpha = welcomeFoxAlphaFor(h.app, h.cp)

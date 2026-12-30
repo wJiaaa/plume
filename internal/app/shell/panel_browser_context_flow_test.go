@@ -562,8 +562,8 @@ func TestPanelBrowserContextSendExternalEngine(t *testing.T) {
 		EngineModelMode: pluginapi.EngineModelModeOwnModels,
 		EngineCaps:      pluginapi.EngineCapabilities{MCPBridge: true},
 	}
-	h.app.Models = append([]pane.ComposerModel{extModel}, h.app.Models...)
-	h.app.ModelIdx = 0
+	h.app.ReplaceModels(append([]pane.ComposerModel{extModel}, h.app.Models()...))
+	h.app.SetModelIdx(0)
 
 	sessX, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{
 		Model:     extModel.Id,

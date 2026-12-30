@@ -47,7 +47,7 @@ func (a *app) wireDesktopHosts() {
 	if saveDlg == nil {
 		saveDlg = mygo.Dialog.Save
 	}
-	a.desktop.annotate = deskannotate.Host{
+	a.desktop.annotate.Deps = deskannotate.Deps{
 		ApplyComposerDraft: a.sessions.ApplyComposerDraft,
 		AttachFallbackPNG: func(sessionID, outName string, raw []byte) error {
 			att, err := deskmedia.SaveImageAttachment(s, outName, raw, "image/png")
@@ -110,10 +110,8 @@ func (a *app) wireDesktopHosts() {
 		ResolvedThemePalette: bind0HR(s, &a.appearanceHost, appearancehost.ResolvedThemePalette),
 	}
 	a.desktop.bridge = a.buildDesktopBridgeHost()
-	prevOverlays := a.desktop.overlays
-	a.desktop.overlays = a.buildDesktopOverlaysHost()
-	a.desktop.overlays.PreserveRuntimeStateFrom(&prevOverlays)
-	a.desktop.windows = a.buildDesktopWindowsHost()
+	a.desktop.overlays.Deps = a.buildDesktopOverlaysDeps()
+	a.desktop.windows.Deps = a.buildDesktopWindowsDeps()
 	a.desktop.stage = deskstage.Host{
 		IsPanelOpen:                 func() bool { return a.panelCtrl.IsPanelOpen() },
 		OnPaneFocusChanged:          a.sessions.PublishPaneFocusChanged,
@@ -152,7 +150,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		CloseAllSessionTerminals: func() { deskwin.CloseAllSessionTerminals(s, &a.desktop.windows) },
 		HasAnnotateModalOpen:     func() bool { return deskannotate.WatchActive(&a.desktop.annotate) != nil },
 		HasDiagnosticsModalOpen:  bind0R(s, panelframe.HasDiagnosticsModalOpen),
-		HasExtensionsModalOpen:   bind0R(s, turnhost.HasExtensionsModalOpen),
+		HasExtensionsModalOpen:   bind0HR(s, &a.turnHost, turnhost.HasExtensionsModalOpen),
 		HasFocusedPopoutWindow:   s.HasFocusedPopoutAtomic,
 		HasMainGitDialog: func() bool {
 			return panelgit.HasMainGitDialog(&a.panels.git, a.panelCtrl.MainTabIDsByKind(statewf.PanelGit))
@@ -178,9 +176,9 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 	}
 }
 
-func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
+func (a *app) buildDesktopOverlaysDeps() deskoverlays.Deps {
 	s := &a.App
-	return deskoverlays.Host{
+	return deskoverlays.Deps{
 		OverlayCoreHost: deskoverlays.OverlayCoreHost{
 			Builders:                    &a.overlayBuilders,
 			Annotate:                    &a.desktop.annotate,
@@ -264,13 +262,13 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 	}
 }
 
-func (a *app) buildDesktopWindowsHost() deskwin.Host {
+func (a *app) buildDesktopWindowsDeps() deskwin.Deps {
 	s := &a.App
-	return deskwin.Host{
+	return deskwin.Deps{
 		WindowChromeHost: deskwin.WindowChromeHost{
 			Bridge:               &a.desktop.bridge,
 			Overlays:             &a.desktop.overlays,
-			ActiveSkinOverride:   bind0R(s, appearancehost.ActiveSkinOverride),
+			ActiveSkinOverride:   bind0HR(s, &a.appearanceHost, appearancehost.ActiveSkinOverride),
 			BuildBackdropLayer:   bind1H(s, &a.appearanceHost, appearancehost.BuildBackdropLayer),
 			EffectiveDarkTarget:  func() bool { return appearancehost.EffectiveDarkTarget(s, &a.appearanceHost) },
 			ResolvedDarkTarget:   bind0R(s, appearancehost.ResolvedDarkTarget),

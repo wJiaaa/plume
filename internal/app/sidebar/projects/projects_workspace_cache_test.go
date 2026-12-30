@@ -33,15 +33,15 @@ func TestWorkspaceCacheIsolatesDualPaneGitAndConfig(t *testing.T) {
 
 	a := &state.App{
 		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
-		Projects: []project.Project{
-			{ID: "p-a", Name: "AlphaRepo", Path: dirA, Folders: []string{dirA}},
-			{ID: "p-b", Name: "BetaRepo", Path: dirB, Folders: []string{dirB}},
-		},
 		Sessions: []session.Summary{
 			{ID: "sess-a", ProjectID: "p-a", CWD: dirA},
 			{ID: "sess-b", ProjectID: "p-b", CWD: dirB},
 		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p-a", Name: "AlphaRepo", Path: dirA, Folders: []string{dirA}},
+		{ID: "p-b", Name: "BetaRepo", Path: dirB, Folders: []string{dirB}},
+	})
 	a.WorkspaceCacheEntryFor(dirA).GitStatus = gitutil.Status{IsRepo: true, Branch: "main-alpha"}
 	a.WorkspaceCacheEntryFor(dirA).HasGit = true
 	a.WorkspaceCacheEntryFor(dirB).GitStatus = gitutil.Status{IsRepo: true, Branch: "feat-beta"}
@@ -347,19 +347,19 @@ func TestCurrentScopeRootsPrimaryFirstSkipsEmptyAndDedups(t *testing.T) {
 	extraA := t.TempDir()
 	extraB := t.TempDir()
 	a := &state.App{
-		Projects: []project.Project{
-			{
-				ID:      "p-multi",
-				Name:    "MultiRoot",
-				Path:    mainDir,
-				Folders: []string{mainDir, "", extraA, mainDir, extraB, extraA},
-			},
-		},
 		Sessions: []session.Summary{
 			{ID: "sess-1", ProjectID: "p-multi", CWD: mainDir},
 		},
 		CurrentID: "sess-1",
 	}
+	a.ReplaceProjects([]project.Project{
+		{
+			ID:      "p-multi",
+			Name:    "MultiRoot",
+			Path:    mainDir,
+			Folders: []string{mainDir, "", extraA, mainDir, extraB, extraA},
+		},
+	})
 
 	got := CurrentScopeRoots(a)
 	want := []string{mainDir, extraA, extraB}

@@ -48,10 +48,8 @@ type TabState struct {
 	onStateChange func()
 }
 
-// Host 汇集原生侧聊叶子面板与宿主协作模块、ChildPane 及 Prefs 交互的窄回调契约。
-type Host struct {
-	tabs map[int]*TabState
-
+// Deps 汇集原生侧聊叶子面板与宿主协作模块、ChildPane 及 Prefs 交互的窄回调契约。
+type Deps struct {
 	// WatchLocal 订阅宿主侧聊状态变更通知，返回幂等取消函数。
 	WatchLocal func(c *ui.Context, fn func()) func()
 	// Snapshot 读取指定侧聊标签当前的纯值面板快照（零 pluginapi / 零 KV 重复状态）。
@@ -89,6 +87,13 @@ type Host struct {
 	OnPersistNeeded func(tabID int)
 	// NotifyOverlayOpen 在关闭确认弹窗开合时通知宿主避免键盘或滚轮穿透。
 	NotifyOverlayOpen func(tabID int, open bool)
+}
+
+// Host 嵌入 Deps 依赖契约，并私有托管按 tabID 索引的侧聊标签运行态表（主线程独占、零锁）。
+type Host struct {
+	Deps
+
+	tabs map[int]*TabState
 }
 
 func (h *Host) orEmpty() *Host {

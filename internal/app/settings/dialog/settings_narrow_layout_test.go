@@ -31,10 +31,6 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 	now := time.Now().UnixMilli()
 	app := &state.App{
 		DataDir: dir,
-		Settings: state.SettingsUIState{
-			SettingsOpen:    true,
-			SettingsSection: statenav.SecGeneral,
-		},
 		Providers: []llm.ProviderConfig{{
 			ID:      "anthropic",
 			Name:    "Anthropic",
@@ -49,14 +45,16 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 				{ModelID: "gemini-3.1-pro", Name: "Gemini 3.1 Pro", ContextWindow: 1000000},
 			},
 		}},
-		Projects: []project.Project{
-			{ID: "p1", Name: "Plume Workspace", Path: "/tmp/plume-ws"},
-		},
 		Sessions: []session.Summary{
 			{ID: "a1", Title: "历史归档会话一", ProjectID: "p1", Archived: true, MessageCount: 6, UpdatedAt: now - 3600_000},
 			{ID: "a2", Title: "历史归档会话二", ProjectID: "p1", Archived: true, MessageCount: 4, UpdatedAt: now - 7200_000},
 		},
 	}
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(statenav.SecGeneral)
+	app.ReplaceProjects([]project.Project{
+		{ID: "p1", Name: "Plume Workspace", Path: "/tmp/plume-ws"},
+	})
 	app.RT = &state.Runtime{Data: &state.DataHub{AlwaysAllow: agent.NewAlwaysAllowStore(dir)}}
 	app.Prefs.SetReduceMotion("on")
 	return app
@@ -64,11 +62,11 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 
 func newNarrowSettingsHost() *Host {
 	prov := &setproviders.Host{}
-	stHost := &storage.Host{
+	stHost := &storage.Host{Deps: storage.Deps{
 		AppVersionString:    func() string { return "0.9.0" },
 		UpdateProgressRatio: func() float32 { return 0 },
 		CheckForUpdates:     func(bool) {},
-	}
+	}}
 	st := stHost.State()
 	st.StorageLoaded = true
 	st.StorageStats = session.StorageStats{
@@ -78,11 +76,11 @@ func newNarrowSettingsHost() *Host {
 		ArchivedCount: 8,
 		MessageCount:  512,
 	}
-	return &Host{
-		Appearance: &appearance.Host{
+	return &Host{Deps: Deps{
+		Appearance: &appearance.Host{Deps: appearance.Deps{
 			ResolvedDarkTarget: func() bool { return true },
 			ActiveSkinOverride: func() *theme.SkinOverride { return nil },
-		},
+		}},
 		Models:               &models.Host{Providers: prov},
 		Providers:            prov,
 		Storage:              stHost,
@@ -90,7 +88,7 @@ func newNarrowSettingsHost() *Host {
 		ChangeLocale:         func(string) {},
 		HasBlockingNavModal:  func(bool, bool) bool { return false },
 		SetDefaultPermission: func(agent.PermissionMode) {},
-	}
+	}}
 }
 
 func assertCleanDialogInternalSignals(t *testing.T, tester *ui.Tester) {
@@ -310,10 +308,10 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 		t.Run("default_models", func(t *testing.T) {
 			app := newNarrowSettingsApp(t)
-			app.Models = []pane.ComposerModel{
+			app.ReplaceModels([]pane.ComposerModel{
 				{Id: "magpie/claude-opus-4-6", ModelID: "claude-opus-4-6", Name: "Claude Opus 4.6", Provider: "Magpie", Window: "200K"},
 				{Id: "magpie/gpt-5.4", ModelID: "gpt-5.4", Name: "GPT-5.4", Provider: "Magpie", Window: "400K"},
-			}
+			})
 			tester, dlg := renderSettingsAt(t, app, statenav.SecDefaultModels, w, h)
 			for _, label := range []string{"默认对话模型", "自动标题模型"} {
 				title, ok := tester.Find(label)
@@ -376,9 +374,9 @@ func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 		m := locales.In("en")
 		for _, sec := range []statenav.SettingsSectionID{statenav.SecGeneral, statenav.SecAbout, statenav.SecModels, statenav.SecDefaultModels} {
 			app := newNarrowSettingsApp(t)
-			app.Models = []pane.ComposerModel{
+			app.ReplaceModels([]pane.ComposerModel{
 				{Id: "magpie/claude-opus-4-6", ModelID: "claude-opus-4-6", Name: "Claude Opus 4.6", Provider: "Magpie", Window: "200K"},
-			}
+			})
 			tester, dlg := renderSettingsInLocale(t, app, sec, "en", 760, 640)
 			switch sec {
 			case statenav.SecGeneral:

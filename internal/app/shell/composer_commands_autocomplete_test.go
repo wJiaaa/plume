@@ -116,12 +116,12 @@ func TestComposerBuiltinPopupPreservesTrailingArgs(t *testing.T) {
 	h.app.Composer.Ac.Open = true
 	h.app.Composer.Ac.Trigger = pane.ComposerTrigger{Kind: pane.TriggerSlash, StartRune: 0, EndRune: len([]rune("/commands")), Query: "commands"}
 	chatcomposer.ApplyAutocompleteFromClick(&h.app.App, &h.app.chat.composer, pane.AcItem{Id: "cmd-commands", Kind: pane.AcKindManage, Title: "/commands"})
-	if h.app.Settings.SettingsOpen || h.app.Composer.Input != "/commands 多余的话" {
-		t.Fatalf("点击 /commands 应仅填词而不打开设置并保留输入：open=%v input=%q", h.app.Settings.SettingsOpen, h.app.Composer.Input)
+	if h.app.Settings.IsOpen() || h.app.Composer.Input != "/commands 多余的话" {
+		t.Fatalf("点击 /commands 应仅填词而不打开设置并保留输入：open=%v input=%q", h.app.Settings.IsOpen(), h.app.Composer.Input)
 	}
 	h.app.turns.SubmitComposer(h.app.Composer.Input, false, nil)
-	if h.app.Settings.SettingsOpen || h.app.Composer.Input != "/commands 多余的话" {
-		t.Fatalf("带尾部参数提交 /commands 应拒绝打开设置并保留输入：open=%v input=%q", h.app.Settings.SettingsOpen, h.app.Composer.Input)
+	if h.app.Settings.IsOpen() || h.app.Composer.Input != "/commands 多余的话" {
+		t.Fatalf("带尾部参数提交 /commands 应拒绝打开设置并保留输入：open=%v input=%q", h.app.Settings.IsOpen(), h.app.Composer.Input)
 	}
 }
 
@@ -216,8 +216,8 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 		t.Fatalf("点击 /commands 失败：%v", err)
 	}
 	h.tester.Frame()
-	if h.app.Composer.Input != "/commands " || h.app.Settings.SettingsOpen || !h.tester.Focused("消息") {
-		t.Fatalf("点击 /commands 应仅填词不打开设置且保持聚焦：input=%q settingsOpen=%v focused=%v", h.app.Composer.Input, h.app.Settings.SettingsOpen, h.tester.Focused("消息"))
+	if h.app.Composer.Input != "/commands " || h.app.Settings.IsOpen() || !h.tester.Focused("消息") {
+		t.Fatalf("点击 /commands 应仅填词不打开设置且保持聚焦：input=%q settingsOpen=%v focused=%v", h.app.Composer.Input, h.app.Settings.IsOpen(), h.tester.Focused("消息"))
 	}
 
 	// 未打全 /co 按 Enter 仅填词为 "/commands "，再次按 Enter 才打开命令设置。
@@ -229,13 +229,13 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEnter)
 	h.tester.Frame()
-	if h.app.Composer.Input != "/commands " || h.app.Settings.SettingsOpen {
-		t.Fatalf("未打全 /co 按 Enter 应仅填词：input=%q open=%v", h.app.Composer.Input, h.app.Settings.SettingsOpen)
+	if h.app.Composer.Input != "/commands " || h.app.Settings.IsOpen() {
+		t.Fatalf("未打全 /co 按 Enter 应仅填词：input=%q open=%v", h.app.Composer.Input, h.app.Settings.IsOpen())
 	}
 	h.tester.Key(0, ui.KeyEnter)
 	h.tester.Frame()
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands {
-		t.Fatalf("补全为 /commands 后再按 Enter 应打开命令设置：open=%v sec=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
+	if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SecCommands {
+		t.Fatalf("补全为 /commands 后再按 Enter 应打开命令设置：open=%v sec=%q", h.app.Settings.IsOpen(), h.app.Settings.Section())
 	}
 	h.app.CloseSettings()
 	h.notifyAll()

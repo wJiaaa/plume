@@ -57,7 +57,7 @@ func (a *app) wireChatHosts() {
 		return s.ActiveSessionID()
 	}
 
-	a.chat.filelink = chatfilelink.Host{
+	a.chat.filelink.Deps = chatfilelink.Deps{
 		IsPluginEnabled:       a.actions.IsPluginEnabled,
 		OpenFilePreviewAtLine: a.openChatFilePreviewAtLine, OpenURL: a.actions.OpenURL,
 		PreviewRelPath: bind1R(s, panelpreview.PreviewRelPath),
@@ -73,7 +73,7 @@ func (a *app) wireChatHosts() {
 		SaveSelection: a.sessions.SaveSelection, Resend: a.turns.ExecuteModelResend,
 		OpenProviderSettings: bind0H(s, &a.settings.dialog, setdialog.OpenProviderSettings),
 	}
-	a.chat.markdown = a.buildChatMarkdownHost()
+	a.chat.markdown.Deps = a.buildChatMarkdownDeps()
 	a.chat.cards = chattranscript.CardsHost{
 		BuildMarkdown:  bind3H(s, &a.chat.markdown, chatmd.BuildDocumentMarkdown),
 		CarryOnSession: a.turns.CarryOnSession, ContinueCurrent: a.turns.ContinueCurrent,
@@ -105,7 +105,7 @@ func (a *app) wireChatHosts() {
 		MatchDeliveryRow: a.nativeCollab.MatchChatDeliveryRow,
 		BuildDeliveryRow: a.nativeCollab.BuildChatDeliveryRow,
 	}
-	a.chat.tools = a.buildChatToolsHost()
+	a.chat.tools.Deps = a.buildChatToolsDeps()
 	a.chat.running = chatrun.Host{
 		HasWelcomeLine:     func() bool { return a.extUI.HasWelcomeLine() },
 		CurrentWelcomeLine: func(locale string) (string, bool) { return a.extUI.CurrentWelcomeLine(locale) },
@@ -113,7 +113,7 @@ func (a *app) wireChatHosts() {
 		HomeBackdrop:       func() *backdrop.Scene { return a.extUI.CurrentHomeBackdrop() },
 	}
 	a.chat.composer = a.buildComposerHost(mediaThumb, paneSID)
-	a.chat.transcript = chattranscript.Host{
+	a.chat.transcript.Deps = chattranscript.Deps{
 		FocusPane: a.sessions.FocusPane, Composer: &a.chat.composer, Markdown: &a.chat.markdown,
 		Running: &a.chat.running, Tools: &a.chat.tools, Cards: &a.chat.cards,
 		AddQuote:                a.sessions.AddQuote,
@@ -160,9 +160,9 @@ func (a *app) wireChatHosts() {
 	}
 }
 
-func (a *app) buildChatMarkdownHost() chatmd.Host {
+func (a *app) buildChatMarkdownDeps() chatmd.Deps {
 	s := &a.App
-	return chatmd.Host{
+	return chatmd.Deps{
 		FileLink: &a.chat.filelink, IsPluginEnabled: a.actions.IsPluginEnabled,
 		HandlesOwnedSessionLinks: func(owner string) bool { return a.extUI != nil && a.extUI.HandlesOwnedSessionLinks(owner) },
 		MatchCodeBlock:           func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.MatchCodeBlock(req) },
@@ -199,10 +199,10 @@ func (a *app) buildChatMarkdownHost() chatmd.Host {
 	}
 }
 
-func (a *app) buildChatToolsHost() chattools.Host {
+func (a *app) buildChatToolsDeps() chattools.Deps {
 	s := &a.App
 	resolvePlanApproval := bind2H(s, &a.turnHost, turnhost.ResolvePlanApproval)
-	return chattools.Host{
+	return chattools.Deps{
 		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),
 		EffectivePermission: a.turns.EffectivePermissionForSession, OverlayState: a.overlayState(),
 		OpenBrowserPanel:        a.nativeWeb.OpenChatBrowserPanel,

@@ -312,8 +312,8 @@ func bindDockWidthAndOwnership(
 			return cp.StageW
 		}
 		useSplitStageW := cp.IsPrimary() && !app.Composer.Panes.IsSplit()
-		if useSplitStageW && app.ChatSplit.StageW > 0 {
-			return app.ChatSplit.StageW
+		if useSplitStageW && app.ChatSplit.StageW() > 0 {
+			return app.ChatSplit.StageW()
 		}
 		if pw > 0 {
 			return pw

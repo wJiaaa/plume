@@ -60,9 +60,9 @@ func newMemoryTestApp(t *testing.T, models []pane.ComposerModel) (*state.App, *s
 	a := &state.App{
 		RT:        rt,
 		CurrentID: sess.ID,
-		Models:    models,
-		ModelIdx:  0,
 	}
+	a.ReplaceModels(models)
+	a.SetModelIdx(0)
 	return a, store, sess.ID
 }
 

@@ -466,7 +466,7 @@ func buildApprovalSourceBadge(key string, labelFn func() string) {
 func (a *view) collectPaneApprovals(cp *pane.ChatPane, sid string, isActive bool) (current []*state.PendingApproval, other *state.PendingApproval) {
 	isChild, isPopout := cp != nil && cp.IsChild(), cp != nil && cp.IsPopout()
 	visibleIDs := a.app.Composer.Panes.VisibleSessionIDs()
-	for _, pa := range a.app.AgentRuntime.Approvals {
+	for _, pa := range a.app.AgentRuntime.Approvals() {
 		reqSID := pa.Req.SessionID
 		belongsHere := (reqSID == "" && !isPopout && (!a.app.Composer.Panes.IsSplit() || isActive)) ||
 			(reqSID != "" && reqSID == sid) ||
@@ -493,7 +493,7 @@ func (a *view) collectPaneApprovals(cp *pane.ChatPane, sid string, isActive bool
 // paneApprovalExtraCount 数这个窗格里除了 reqID 自己还排着几条。按「除了自己」数而不是「总数减一」：
 // 换下一条时旧卡还要淡出 100ms，它那条已经处理掉了，总数减一会让它的「还有 N 条」在淡出第一帧就变掉。
 func (a *view) paneApprovalExtraCount(cp *pane.ChatPane, reqID string) int {
-	if len(a.app.AgentRuntime.Approvals) == 0 {
+	if len(a.app.AgentRuntime.Approvals()) == 0 {
 		return 0
 	}
 	sid, isActive := a.paneSessionID(cp), a.app.IsActivePane(cp)
@@ -561,7 +561,7 @@ func (a *view) canConsumeHumanCardShortcutForPane(cp *pane.ChatPane) bool {
 // decideApproval 回应一条批准请求；这个会话（或全部）没有待批准的了就把焦点还给输入框。
 func (a *view) decideApproval(cp *pane.ChatPane, reqID, sid string, dec agent.ApprovalDecision) {
 	a.resolveApproval(reqID, dec)
-	if (!a.hasPendingApprovalForSession(sid) && len(a.app.AgentRuntime.Approvals) == 0) || (sid != "" && !a.hasPendingApprovalForSession(sid)) {
+	if (!a.hasPendingApprovalForSession(sid) && len(a.app.AgentRuntime.Approvals()) == 0) || (sid != "" && !a.hasPendingApprovalForSession(sid)) {
 		a.focusPaneComposerInput(cp)
 	}
 }
@@ -571,7 +571,7 @@ func ActiveHumanRequestWaitingForSession(a *state.App, sessionID string) (statew
 	if a == nil {
 		return "", ""
 	}
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range a.AgentRuntime.Approvals() {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
 			return cmp.Or(pa.Kind, statewf.RequestKindApproval), strings.TrimSpace(pa.WaitingText)
 		}
@@ -593,7 +593,7 @@ func HasActiveHumanCardForCurrent(a *state.App) bool {
 		return false
 	}
 	activePane := a.ActivePane()
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range a.AgentRuntime.Approvals() {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
 			collapsed := pa.Req.ID != "" && activePane != nil && pa.Req.ID == activePane.CollapsedApprovalID
 			switch cmp.Or(pa.Kind, statewf.RequestKindApproval) {

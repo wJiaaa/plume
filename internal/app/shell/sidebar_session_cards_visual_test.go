@@ -60,9 +60,8 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	h.app.sessionCards.RecordTurnStarted("sc-done-1", doneStart)
 	h.app.sessionCards.RecordTurnFinished("sc-done-1", true, doneEnd)
 
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "sc-wait-1", ToolName: "bash"}},
-	}
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "sc-wait-1", ToolName: "bash"}})
 	h.notifyAll()
 	h.applyUntil("待审批 01:43 与已完成 02:27 胶囊渲染就绪", func() bool {
 		return h.tester.HasText("01:43") && h.tester.HasText("02:27")
@@ -162,10 +161,8 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	if dec := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true); dec.Status != sessioncards.Running || dec.PillText != "" {
 		t.Fatalf("回合启动应处于 Running 无胶囊，实际=%+v", dec)
 	}
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Req: agent.ApprovalRequest{ID: "nat-ap-1", SessionID: sBg.ID, ToolName: "bash"}},
-	}
-	h.app.BumpApprovals()
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Req: agent.ApprovalRequest{ID: "nat-ap-1", SessionID: sBg.ID, ToolName: "bash"}})
 	h.applyUntil("审批队列入队后进入 WaitingApproval", func() bool {
 		return h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true).Status == sessioncards.WaitingApproval
 	})
@@ -177,14 +174,13 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	}
 
 	// 审批进入 Answering 态时应立即退出 WaitingApproval，不等条目从队列移除。
-	h.app.AgentRuntime.Approvals[0].Answering = true
+	h.app.AgentRuntime.Approvals()[0].Answering = true
 	h.app.BumpApprovals()
 	h.applyUntil("审批标记 Answering 后立即恢复 Running", func() bool {
 		return h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true).Status == sessioncards.Running
 	})
 
-	h.app.AgentRuntime.Approvals = nil
-	h.app.BumpApprovals()
+	h.app.AgentRuntime.ClearApprovals()
 	h.tester.Frame()
 
 	h.app.sessionCards.RecordTurnStarted(sBg.ID, now.Add(-72*time.Second))
@@ -328,10 +324,13 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 		TurnRun: statetranscript.TurnRunMetrics{StartedAt: hotRunStart},
 	})
 	vHotDisposed.Disposed = true
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
+	h.app.AgentRuntime.ClearApprovals()
+	for _, pa := range []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "hot-ap-1", SessionID: sHotWait.ID, ToolName: "bash"}},
 		{Req: agent.ApprovalRequest{ID: "hot-ap-2", SessionID: sHotWaitNoView.ID, ToolName: "bash"}},
 		{Req: agent.ApprovalRequest{ID: "hot-ap-3", SessionID: sHotAnswering.ID, ToolName: "bash"}, Answering: true},
+	} {
+		h.app.AgentRuntime.EnqueueApproval(pa)
 	}
 	if err := h.app.actions.SetPluginEnabled(setcollab.SessionCardsPluginID, true); err != nil {
 		t.Fatalf("热启用失败: %v", err)
@@ -355,11 +354,10 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	if dec := h.app.sidebar.rail.SessionCardDecoration(sHotRun.ID, true, true); dec.Status != sessioncards.Done || dec.PillText == "" || dec.PillText == "00:00" {
 		t.Fatalf("热启用回灌的运行中会话结束后应保留真实起点耗时，实际=%+v", dec)
 	}
-	h.app.AgentRuntime.Approvals = nil
+	h.app.AgentRuntime.ClearApprovals()
 	h.app.Views[sHotRun.ID].Cancel = nil
 	h.app.Views[sHotWait.ID].Cancel = nil
 	h.app.Views[sHotDisposed.ID].Cancel = nil
-	h.app.BumpApprovals()
 	h.settle()
 	assertPlan13DiagnosticsClean(t, "原生会话状态卡片全链路与设置页", h.tester)
 }

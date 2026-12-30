@@ -192,13 +192,15 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	if b.BuildSessionRenameDialog != nil {
 		a.showByCond(func() { b.BuildSessionRenameDialog(win) }, func() bool {
 			_ = sb.WatchMenus()
-			return a.app.SessionList.Rename != nil && win.OwnsSharedConfirm(a.app.SessionList.Rename.WindowID)
+			rn := a.app.SessionList.Rename()
+			return rn != nil && win.OwnsSharedConfirm(rn.WindowID)
 		})
 	}
 	if b.BuildSessionDeleteDialog != nil {
 		a.showByCond(func() { b.BuildSessionDeleteDialog(win) }, func() bool {
 			_ = sb.WatchMenus()
-			return a.app.SessionList.ConfirmDelete != nil && win.OwnsSharedConfirm(a.app.SessionList.ConfirmDelete.WindowID)
+			dl := a.app.SessionList.ConfirmDelete()
+			return dl != nil && win.OwnsSharedConfirm(dl.WindowID)
 		})
 	}
 	a.showByCond(b.BuildGroupDialog, func() bool {
@@ -366,13 +368,15 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 	if b.BuildSessionRenameDialog != nil {
 		a.showByCond(func() { b.BuildSessionRenameDialog(win) }, func() bool {
 			_ = sb.WatchMenus()
-			return a.app.SessionList.Rename != nil && win.OwnsSharedConfirm(a.app.SessionList.Rename.WindowID)
+			rn := a.app.SessionList.Rename()
+			return rn != nil && win.OwnsSharedConfirm(rn.WindowID)
 		})
 	}
 	if b.BuildSessionDeleteDialog != nil {
 		a.showByCond(func() { b.BuildSessionDeleteDialog(win) }, func() bool {
 			_ = sb.WatchMenus()
-			return a.app.SessionList.ConfirmDelete != nil && win.OwnsSharedConfirm(a.app.SessionList.ConfirmDelete.WindowID)
+			dl := a.app.SessionList.ConfirmDelete()
+			return dl != nil && win.OwnsSharedConfirm(dl.WindowID)
 		})
 	}
 	a.buildImageLightboxFor(win, func(lb *stateoverlay.ImageLightboxState) bool {

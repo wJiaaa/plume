@@ -94,8 +94,8 @@ func TestKnowledgeDialogsFromEnvironmentCard(t *testing.T) {
 	h.settle()
 	h.app.Prefs.SetPersonalization(&prefs.PersonalizationPrefs{CustomInstructions: "## 回答方式\n- **先说结论**，再给理由\n- 命令用 `代码` 标出来\n"})
 	h.mustClick(t, "所有项目通用的规范")
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecPersonalization {
-		t.Fatalf("应打开设置的个性化页：open=%v section=%s", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
+	if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SecPersonalization {
+		t.Fatalf("应打开设置的个性化页：open=%v section=%s", h.app.Settings.IsOpen(), h.app.Settings.Section())
 	}
 	snap("shell-settings-rules")
 	h.mustClick(t, "预览")
@@ -116,8 +116,8 @@ func TestKnowledgeDialogsFromEnvironmentCard(t *testing.T) {
 	h.settle()
 	snap("shell-memory")
 	h.mustClick(t, "去设置更改")
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecMemory {
-		t.Fatalf("应打开设置的记忆页：open=%v section=%s", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
+	if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SecMemory {
+		t.Fatalf("应打开设置的记忆页：open=%v section=%s", h.app.Settings.IsOpen(), h.app.Settings.Section())
 	}
 	snap("shell-settings-memory")
 	h.mustClick(t, "开关：自动记忆")

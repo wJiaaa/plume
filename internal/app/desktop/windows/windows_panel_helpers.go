@@ -39,6 +39,8 @@ func (a *view) applyPopoutPlatformWindowOptions(opts *mygo.WindowOptions) {
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
 	case "windows":
 		opts.HideWindowButtons = true
+		// 建窗选项直接声明自动隐藏菜单栏，避免建窗后再调 SetAutoHideMenuBar 提前触发 settleShow 挂载视图。
+		opts.AutoHideMenuBar = true
 	}
 }
 
@@ -67,11 +69,11 @@ func (a *view) bindPopoutMaximizeWatcher(win state.PopoutWindow, scope *state.Wi
 	return sig
 }
 
-func (a *view) mountPopoutCaptionButtons(keyPrefix string, win state.PopoutWindow, headerHFn func() float32, dimmedFn func() bool, maxSig *ui.Signal[bool]) {
+func (a *view) mountPopoutCaptionButtons(keyPrefix string, getWin func() state.PopoutWindow, headerHFn func() float32, dimmedFn func() bool, maxSig *ui.Signal[bool]) {
 	if !kit.ResolveWindowChrome(a.effectivePopoutOS(), ui.TitleBar{}).CustomButtons {
 		return
 	}
-	onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(win)
+	onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(getWin)
 	ui.Box().Key(keyPrefix+"-caption-host").Style(
 		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Height(headerHFn), s.ZIndex(30),
 	).Children(func() {

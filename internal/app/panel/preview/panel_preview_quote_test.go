@@ -116,8 +116,10 @@ func TestPreviewMarkdownSmallDragSelectionQuotesToMainSession(t *testing.T) {
 	var got []capturedFileQuote
 	a := &state.App{}
 	h := &Host{
-		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
-			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
+		Deps: Deps{
+			AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
+				got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
+			},
 		},
 	}
 	tabID, st := openAndWaitPreview(t, a, h, mdPath, 0)
@@ -182,8 +184,10 @@ func TestPreviewMarkdownChunkedSelectionQuotesToMainSession(t *testing.T) {
 	var got []capturedFileQuote
 	a := &state.App{}
 	h := &Host{
-		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
-			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
+		Deps: Deps{
+			AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
+				got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
+			},
 		},
 	}
 	tabID, st := openAndWaitPreview(t, a, h, mdPath, 0)
@@ -226,8 +230,10 @@ func TestPreviewCodeEditorSelectionQuotesWithLineRangeAndRightClick(t *testing.T
 	var got []capturedFileQuote
 	a := &state.App{}
 	h := &Host{
-		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
-			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
+		Deps: Deps{
+			AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
+				got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
+			},
 		},
 	}
 	tabID, st := openAndWaitPreview(t, a, h, codePath, 3)
@@ -314,9 +320,11 @@ func TestPreviewSelectionQuoteOverlayGuardAndPopoutRouting(t *testing.T) {
 	var got []capturedFileQuote
 	a := &state.App{}
 	h := &Host{
-		OverlayState: stubOverlayState{watchAny: func() bool { return overlayOpen }},
-		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
-			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
+		Deps: Deps{
+			OverlayState: stubOverlayState{watchAny: func() bool { return overlayOpen }},
+			AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
+				got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
+			},
 		},
 	}
 	tabID, st := openAndWaitPreview(t, a, h, mdPath, 0)
@@ -429,8 +437,10 @@ func TestPreviewMarkdownSourceModeQuotesWithLineRange(t *testing.T) {
 	var got []capturedFileQuote
 	a := &state.App{}
 	h := &Host{
-		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
-			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
+		Deps: Deps{
+			AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
+				got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
+			},
 		},
 	}
 	tabID, st := openAndWaitPreview(t, a, h, mdPath, 0)
@@ -479,7 +489,7 @@ func TestPreviewMarkdownDragSelectionAutoScrollsAndQuoteBarScrolls(t *testing.T)
 	}
 
 	a := &state.App{}
-	h := &Host{AddFileQuote: func(pane.DraftQuote, string, bool) {}}
+	h := &Host{Deps: Deps{AddFileQuote: func(pane.DraftQuote, string, bool) {}}}
 	tabID, st := openAndWaitPreview(t, a, h, mdPath, 0)
 	if st.MdPrepared == nil || st.MdPrepared.ChunkCount() <= 1 {
 		t.Fatalf("样本应命中分块 Markdown 虚拟列表，prep=%v", st.MdPrepared)

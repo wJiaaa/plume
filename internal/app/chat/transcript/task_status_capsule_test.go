@@ -279,7 +279,7 @@ func TestTaskStatusCapsuleLocalAndProviderNativeAnchoringClickAndStop(t *testing
 	var opened []string
 	var stopped []string
 	selectedID := ""
-	h := &Host{
+	h := &Host{Deps: Deps{
 		Composer:       &composer.Host{},
 		TaskProjection: prov,
 		OnOpenTask: func(sessionID, taskID string) {
@@ -295,6 +295,7 @@ func TestTaskStatusCapsuleLocalAndProviderNativeAnchoringClickAndStop(t *testing
 			}
 			return ""
 		},
+	},
 	}
 
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
@@ -493,7 +494,7 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 	t.Cleanup(func() { testTaskCapsuleObserver = prevObs })
 
 	selectedID := ""
-	h := &Host{
+	h := &Host{Deps: Deps{
 		Composer:       &composer.Host{},
 		TaskProjection: prov,
 		SelectedTaskID: func(sessionID string) string {
@@ -502,6 +503,7 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 			}
 			return ""
 		},
+	},
 	}
 
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)

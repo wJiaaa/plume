@@ -65,7 +65,9 @@ func TestGitDiffSelectionCommentTargetsLiveStateAndClearsHighlight(t *testing.T)
 
 	a := &state.App{}
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+		Deps: Deps{
+			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+		},
 	}
 	h.setTabState(3, st)
 	ref := statewf.PanelTabRef{ID: 3, Kind: string(statewf.PanelGit)}
@@ -183,8 +185,10 @@ func TestGitDiffSplitThreshold720AndCleanRemount(t *testing.T) {
 	wrap := true
 	a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{DiffSplit: true, DiffWrap: &wrap})}
 	h := &Host{
-		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
-			return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
+		Deps: Deps{
+			PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
+				return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
+			},
 		},
 	}
 	h.setTabState(4, st)
@@ -301,8 +305,10 @@ func TestGitDualPaneSharedDiffDocIndependentLayoutScrollAndComments(t *testing.T
 	wrap := true
 	a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{DiffSplit: true, DiffWrap: &wrap})}
 	h := &Host{
-		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
-			return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
+		Deps: Deps{
+			PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
+				return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
+			},
 		},
 	}
 	h.setTabState(9, st)

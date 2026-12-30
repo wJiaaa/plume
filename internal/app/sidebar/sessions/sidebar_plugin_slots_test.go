@@ -34,7 +34,7 @@ func TestSidebarGroupsShowsSecondaryAndStageVisibleEmptySession(t *testing.T) {
 		SessionList: NewSessionListState(),
 		RT:          &state.Runtime{},
 	}
-	h := &Host{HasPendingApprovalForSession: func(string) bool { return false }}
+	h := &Host{Deps: Deps{HasPendingApprovalForSession: func(string) bool { return false }}}
 
 	// 未在任何窗格或舞台打开时，两个空壳新会话均被隐藏。
 	g0 := SidebarGroups(a, h)
@@ -69,7 +69,7 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 		SessionList: NewSessionListState(),
 		RT:          &state.Runtime{},
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		OpenSessionWindow:     func(string) {},
 		ExportSessionSQLite:   func(string) {},
 		ExportSessionMarkdown: func(string) {},
@@ -95,7 +95,7 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 			}
 			return items
 		},
-	}
+	}}
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -154,7 +154,7 @@ func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
 		SessionList: NewSessionListState(),
 		RT:          &state.Runtime{},
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		ForgetSessionScratchAsync: func(...string) {},
 		PublishSessionLifecycle: func(kind, sessionID, parentID, projectID, cwd string, deleted, archived bool) {
 			events = append(events, capturedSessionLifecycle{
@@ -167,7 +167,7 @@ func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
 				archived:  archived,
 			})
 		},
-	}
+	}}
 
 	// Host.OnSessionArchivedOrDeleted 为 nil 时（独立测试/未走 shell 接线），应直接向插件发布归档与删除事件。
 	SetSessionArchived(a, h, "s2", true)
@@ -222,9 +222,9 @@ func TestDeleteDiscardsDraftRestoredByWindowClose(t *testing.T) {
 	app := &state.App{
 		Sessions: []session.Summary{{ID: "deleted"}},
 	}
-	host := &Host{OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
+	host := &Host{Deps: Deps{OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
 		app.SaveSessionDraft(id, state.SessionDraft{Text: "关窗写回"})
-	}}
+	}}}
 	DeleteSession(app, host, "deleted")
 	if app.HasSessionDraft("deleted") {
 		t.Fatal("关窗写回的草稿不应在删除后残留")
@@ -238,12 +238,12 @@ func TestSidebarOpenInSubmenuBuiltInSplitEntry(t *testing.T) {
 		SessionList: NewSessionListState(),
 	}
 	var splitOpened []string
-	h := &Host{
+	h := &Host{Deps: Deps{
 		OpenSessionWindow:     func(string) {},
 		OpenSplitSession:      func(sid string) { splitOpened = append(splitOpened, sid) },
 		ExportSessionSQLite:   func(string) {},
 		ExportSessionMarkdown: func(string) {},
-	}
+	}}
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Key("title-anchor").Style(s.Width(28), s.Height(28)).Ref(&a.ChatTitleMenuHandle)

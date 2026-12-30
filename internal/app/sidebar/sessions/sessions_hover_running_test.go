@@ -125,10 +125,10 @@ func TestSessionHoverCardOmitsPluginGridAndShowsMinimalSummary(t *testing.T) {
 		default:
 		}
 	})
-	h := &Host{
+	h := &Host{Deps: Deps{
 		WatchAnyOverlayOpen: func() bool { return false },
 		AllDisplayProviders: func() []llm.ProviderConfig { return nil },
-	}
+	}}
 	a.SessionList.HoverCard.ShownKind = statenav.HoverCardSession
 	a.SessionList.HoverCard.ShownID = parentSum.ID
 	a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
@@ -273,8 +273,8 @@ func TestBindSessionRowDragReorderAndZeroPxClickCleanup(t *testing.T) {
 	// 1. 0px 原地单击：不应启动拖拽、不应抑制点击、松手后 SessDrag 干净清零。
 	tester.ClickAt(ui.Point{X: 110, Y: 16})
 	tester.Frame()
-	if clicks != 1 || len(reorders) != 0 || a.SessionList.SessDrag.Active || a.SessionList.SessDrag.Started {
-		t.Fatalf("0px 单击应正常触发点击并清态：clicks=%d reorders=%v drag=%+v", clicks, reorders, a.SessionList.SessDrag)
+	if d := a.SessionList.SessDrag(); clicks != 1 || len(reorders) != 0 || d.Active || d.Started {
+		t.Fatalf("0px 单击应正常触发点击并清态：clicks=%d reorders=%v drag=%+v", clicks, reorders, d)
 	}
 
 	// 2. 真实拖动越过第二行中线并松手：触发重排 (0 -> 1)、抑制紧随点击、松手后 SessDrag 彻底清零。
@@ -283,8 +283,8 @@ func TestBindSessionRowDragReorderAndZeroPxClickCleanup(t *testing.T) {
 	if clicks != 1 || len(reorders) != 1 || reorders[0] != [2]int{0, 1} {
 		t.Fatalf("拖拽重排结果不符：clicks=%d reorders=%v", clicks, reorders)
 	}
-	if a.SessionList.SessDrag.Active || a.SessionList.SessDrag.Started {
-		t.Fatalf("拖拽松手后 SessDrag 必须彻底清零：%+v", a.SessionList.SessDrag)
+	if d := a.SessionList.SessDrag(); d.Active || d.Started {
+		t.Fatalf("拖拽松手后 SessDrag 必须彻底清零：%+v", d)
 	}
 	assertCleanSessionSignals(t, tester)
 }

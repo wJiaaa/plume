@@ -198,7 +198,7 @@ func (a *view) isHomeActive() bool {
 }
 
 func (a *view) isShortcutActive(id string) bool {
-	if a.app.Settings.SettingsOpen {
+	if a.app.Settings.IsOpen() {
 		return false
 	}
 	page := a.app.MainWindow().ActivePluginRailPage

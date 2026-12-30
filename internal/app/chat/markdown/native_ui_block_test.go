@@ -43,11 +43,12 @@ func mountBlockReply(t *testing.T, reply string, later ...*statetranscript.ChatM
 	h.app = &state.App{CurrentID: "sess", Sessions: []session.Summary{{ID: "sess"}}, Views: map[string]*state.SessionView{"sess": view}}
 	h.app.Host.WriteClipboardImage = func(raw []byte) error { h.image = raw; return nil }
 	h.app.Host.WriteClipboardText = func(text string) { h.text = text }
-	host := &Host{
+	host := &Host{Deps: Deps{
 		SaveNativeUIState: func(string, string, json.RawMessage) { h.saves++ },
 		OpenBlockInPanel: func(_, id, title string, build func()) {
 			h.panelID, h.panelTitle, h.panelBuild = id, title, build
 		},
+	},
 	}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	h.Tester = ui.NewTester(func() {

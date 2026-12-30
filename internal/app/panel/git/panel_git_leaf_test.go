@@ -178,15 +178,17 @@ func TestGitHostHelpersEnvCommitAndVisibleLookup(t *testing.T) {
 	menuClosed := false
 	a.Host.ClosePanelAddMenu = func() { menuClosed = true }
 	h := &Host{
-		OnPersistNeeded: func(tabID int) { persistedID = tabID },
-		EnsureGitTab: func() (statewf.PanelTabRef, bool) {
-			return statewf.PanelTabRef{
-				ID:    5,
-				Kind:  string(statewf.PanelGit),
-				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-main"},
-			}, true
+		Deps: Deps{
+			OnPersistNeeded: func(tabID int) { persistedID = tabID },
+			EnsureGitTab: func() (statewf.PanelTabRef, bool) {
+				return statewf.PanelTabRef{
+					ID:    5,
+					Kind:  string(statewf.PanelGit),
+					Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-main"},
+				}, true
+			},
+			VisibleTabIDs: func() []int { return []int{5} },
 		},
-		VisibleTabIDs: func() []int { return []int{5} },
 	}
 
 	OpenGitPanelFor(a, h, repo)
@@ -521,7 +523,7 @@ func TestEnvironmentGitHostBranchLoadingPerDir(t *testing.T) {
 	a.WorkspaceCacheEntryFor(dirA).BranchLoading = true
 
 	var loaded []string
-	h := &Host{LoadBranchesFor: func(cwd string) { loaded = append(loaded, cwd) }}
+	h := &Host{Deps: Deps{LoadBranchesFor: func(cwd string) { loaded = append(loaded, cwd) }}}
 
 	var envA, envB envview.Host
 	PopulateEnvironmentGitHost(a, h, &envA, dirA)

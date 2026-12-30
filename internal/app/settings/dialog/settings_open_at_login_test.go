@@ -44,29 +44,29 @@ func TestSettingsGeneralOpenAtLoginExternalDesyncResyncsWithTray(t *testing.T) {
 	}
 	// 按 updater.isOpenAtLogin 相同契约注入懒缓存查询与切换，避免测试跨垂直域引入 desktop/updater。
 	h.app.dialogHost.IsOpenAtLogin = func() bool {
-		if !h.app.Settings.OpenAtLoginLoaded {
+		if !h.app.Settings.OpenAtLoginLoaded() {
 			val := h.app.Host.OpenAtLogin()
-			h.app.Settings.OpenAtLoginLoaded = true
 			if c := theme.TryCurrentUI(); c != nil {
-				h.app.Settings.OpenAtLoginState = val
+				h.app.Settings.CacheOpenAtLoginQuiet(val)
 				c.Post(func() {
-					h.app.Settings.SetOpenAtLogin(h.app.Settings.OpenAtLoginState)
+					h.app.Settings.SetOpenAtLogin(h.app.Settings.OpenAtLogin())
 				})
 			} else {
+				h.app.Settings.SetOpenAtLoginLoaded(true)
 				h.app.Settings.SetOpenAtLogin(val)
 			}
 		}
-		return h.app.Settings.OpenAtLoginState
+		return h.app.Settings.OpenAtLogin()
 	}
 	h.app.dialogHost.ToggleOpenAtLogin = func(enabled bool) {
 		if err := h.app.Host.SetOpenAtLogin(enabled); err != nil {
 			return
 		}
-		if h.app.Settings.OpenAtLoginState != enabled {
-			h.app.Settings.SetOpenAtLogin(h.app.Settings.OpenAtLoginState)
+		if h.app.Settings.OpenAtLogin() != enabled {
+			h.app.Settings.SetOpenAtLogin(h.app.Settings.OpenAtLogin())
 		}
 		h.app.Settings.SetOpenAtLogin(enabled)
-		h.app.Settings.OpenAtLoginLoaded = true
+		h.app.Settings.SetOpenAtLoginLoaded(true)
 	}
 
 	// 1. 首次进入常规页（OS=true）：仅查询 1 次 OS，开关为开启态，滚动不重复查询。

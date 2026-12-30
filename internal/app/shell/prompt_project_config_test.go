@@ -48,10 +48,10 @@ func TestProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.Models = []pane.ComposerModel{
+	h.app.ReplaceModels([]pane.ComposerModel{
 		{Id: "p/global-model", ProviderID: "p", ModelID: "global-model", Name: "Global"},
 		{Id: "p/proj-model", ProviderID: "p", ModelID: "proj-model", Name: "Proj"},
-	}
+	})
 	h.app.Prefs.SetModel("p/global-model")
 	h.app.Prefs.SetThinkingEffort("low")
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))

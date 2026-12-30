@@ -72,8 +72,8 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 
 	a := &state.App{
 		CurrentID: "s-seven",
-		Models:    []pane.ComposerModel{{Id: "anthropic/claude", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"}},
 	}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "anthropic/claude", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"}})
 	view := &state.SessionView{
 		Id:     "s-seven",
 		Cancel: func() {},

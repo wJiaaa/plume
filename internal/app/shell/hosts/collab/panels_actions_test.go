@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,11 +55,11 @@ func newBridgeTestState(t *testing.T, store *session.Store) (*state.App, *state.
 		DataDir: dataDir,
 		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 		Views:   map[string]*state.SessionView{},
-		Models: []pane.ComposerModel{
-			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
-		},
-		ModelIdx: 0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+	})
+	a.SetModelIdx(0)
 	return a, rt
 }
 
@@ -444,5 +445,87 @@ func TestSideChatBridgeGuardsPaneGenOverlayAndTruncateIsolation(t *testing.T) {
 	a.InsertSessionSummary(spawnEmpty, 0)
 	if _, err := br.ResolveTurnModelOnUI("", spawnEmpty.ID, parent.ID, "missing-engine", false); err == nil {
 		t.Fatal("spawned session with empty own model/harness must not bypass missing parent harness guard")
+	}
+}
+
+func TestSubagentModelEntriesAsyncUIDispatchAndSyncFallback(t *testing.T) {
+	// 1. 同步无头模式（!IsAsyncUI）直接读取 App.Models。
+	storeSync := newBridgeTestStore(t)
+	aSync, _ := newBridgeTestState(t, storeSync)
+	brSync := New(Deps{App: aSync})
+	t.Cleanup(brSync.Close)
+
+	syncEntries := brSync.subagentModelEntries()
+	if len(syncEntries) != 1 || syncEntries[0].ID != "openai/gpt-5" {
+		t.Fatalf("同步模式 subagentModelEntries 返回异常: %+v", syncEntries)
+	}
+
+	// 2. 异步 UI 模式：UI 泵并发改写 App.Models，多后台协程并发读取必须经 CallUI 串行化零竞态。
+	storeAsync := newBridgeTestStore(t)
+	uiCh := make(chan func(), 64)
+	stopPump := make(chan struct{})
+	pumpDone := make(chan struct{})
+	rtAsync := state.NewRuntime(state.RuntimeOptions{
+		DataDir:  t.TempDir(),
+		Store:    storeAsync,
+		Dispatch: func(fn func()) { uiCh <- fn },
+	})
+	aAsync := &state.App{
+		RT:    rtAsync,
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
+		Views: map[string]*state.SessionView{},
+	}
+	aAsync.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5", SupportsThinking: true},
+	})
+	brAsync := New(Deps{App: aAsync, LifeCtx: func() context.Context { return rtAsync.LifeCtx }})
+	t.Cleanup(brAsync.Close)
+
+	go func() {
+		defer close(pumpDone)
+		toggle := false
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case fn := <-uiCh:
+				fn()
+			case <-tick.C:
+				toggle = !toggle
+				if toggle {
+					aAsync.ReplaceModels([]pane.ComposerModel{
+						{Id: "anthropic/claude", ProviderID: "anthropic", ModelID: "claude", Name: "Claude"},
+					})
+				} else {
+					aAsync.ReplaceModels([]pane.ComposerModel{
+						{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5", SupportsThinking: true},
+					})
+				}
+			case <-stopPump:
+				return
+			}
+		}
+	}()
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 20 {
+				entries := brAsync.subagentModelEntries()
+				if len(entries) != 1 || entries[0].ID == "" {
+					t.Errorf("异步 UI 读取 subagentModelEntries 返回异常: %+v", entries)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(stopPump)
+	<-pumpDone
+
+	// 3. Runtime.Close 后不得在后台线程内联读 App.Models，必须直接返回 nil。
+	rtAsync.Close(time.Second, nil, nil)
+	if got := brAsync.subagentModelEntries(); got != nil {
+		t.Fatalf("Runtime.Close 后 subagentModelEntries 应返回 nil，实际=%+v", got)
 	}
 }

@@ -339,8 +339,8 @@ func (a *ExternalUIAdapter) cleanupTSXPlugin(pluginID, reason string) {
 	if a == nil {
 		return
 	}
-	if a.tsxHost != nil {
-		a.tsxHost.UnmountPlugin(pluginID, reason)
+	if ctrl := a.tsxHost.Load(); ctrl != nil {
+		ctrl.UnmountPlugin(pluginID, reason)
 		return
 	}
 	if a.tsxKeepAlive != nil {
@@ -352,13 +352,14 @@ func (a *ExternalUIAdapter) cleanupTSXPluginBefore(pluginID string, maxMountSeq 
 	if a == nil {
 		return true
 	}
-	if a.tsxHost == nil {
+	ctrl := a.tsxHost.Load()
+	if ctrl == nil {
 		if a.tsxKeepAlive != nil {
 			a.tsxKeepAlive.DropPlugin(pluginID)
 		}
 		return true
 	}
-	return a.tsxHost.UnmountPluginBefore(pluginID, maxMountSeq, reason)
+	return ctrl.UnmountPluginBefore(pluginID, maxMountSeq, reason)
 }
 
 func (a *ExternalUIAdapter) declarativeNativeSettingsSlots(pluginID string) []ExternalSlotEntry {
@@ -524,8 +525,8 @@ func (a *ExternalUIAdapter) SyncToolCard(req stateplugins.ToolCardReq) bool {
 			return true
 		}
 	}
-	if a.tsxHost != nil {
-		handled, _ := a.tsxHost.UpdateToolCardContext(sid, initCtx)
+	if ctrl := a.tsxHost.Load(); ctrl != nil {
+		handled, _ := ctrl.UpdateToolCardContext(sid, initCtx)
 		return handled
 	}
 	return false

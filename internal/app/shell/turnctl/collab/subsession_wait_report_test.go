@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 func TestSubsessionReportPopulatesSessionSnapshotAndRedactsStopError(t *testing.T) {
@@ -162,5 +163,44 @@ func TestSubsessionWaitFallsBackToDeliveryBusOnIdle(t *testing.T) {
 		doneRes.SessionReport.MessageCount != 1 ||
 		doneRes.SessionReport.LastReply != "第二轮答复" {
 		t.Fatalf("unexpected Wait SessionReport: %+v", doneRes.SessionReport)
+	}
+}
+
+func TestForkRecordsIntoSessionFailsClosedOnCorruptParentContext(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	src, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, src.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "parent msg"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 经独立连接写入损坏的父会话 context，模拟磁盘/升级损坏。
+	rawEng, err := sqlitedb.Open(ctx, sqlitedb.Config{Path: store.Path()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rawEng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, e := rw.Execute(ctx, `UPDATE sessions SET context = '{"withheld":["tu-1"' WHERE id = ?`, src.ID)
+		return e
+	}); err != nil {
+		_ = rawEng.Close()
+		t.Fatal(err)
+	}
+	_ = rawEng.Close()
+
+	if err := forkRecordsIntoSession(ctx, store, src.ID, dst.ID, 0, ""); err == nil {
+		t.Fatal("父会话 context 损坏时 forkRecordsIntoSession 必须报错中止，不得建出丢失上下文约束的子会话")
+	}
+	if dstRecs, err := store.Records(ctx, dst.ID); err != nil || len(dstRecs) != 0 {
+		t.Fatalf("中止后不得向目标子会话写入半成品消息，got=%d err=%v", len(dstRecs), err)
 	}
 }

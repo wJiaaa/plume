@@ -86,7 +86,7 @@ func (a *app) canStartSwipeNavAt(vs *shellViewState, x, y float32) bool {
 		if g.slide.WantMax {
 			return false
 		}
-		if a.ChatSplit.StageH > 0 && y > ls.topInsetH+a.ChatSplit.StageH {
+		if a.ChatSplit.StageH() > 0 && y > ls.topInsetH+a.ChatSplit.StageH() {
 			return false
 		}
 	}

@@ -438,7 +438,7 @@ func (b *Bridge) subagentChildLiveMeta(childSessionID string) collabdata.ChildLi
 	if v := app.Views[sid]; v != nil {
 		msgs = v.Messages
 	}
-	meta := deriveChildLiveMeta(sid, app.AgentRuntime.Approvals, msgs)
+	meta := deriveChildLiveMeta(sid, app.AgentRuntime.Approvals(), msgs)
 	meta.CurrentActivity = cmp.Or(chattranscript.SessionToolActivity(app, sid), meta.CurrentActivity)
 	return meta
 }

@@ -114,7 +114,7 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	// 通过 Esc 关闭设置弹窗并再次打开个性化页：未保存脏草稿必须被丢弃并还原为持久化内容。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("按 Esc 应关闭设置弹窗")
 	}
 	h.app.Settings.SetSection(statenav.SecPersonalization)
@@ -142,7 +142,7 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("记忆页按 Esc 应关闭设置弹窗")
 	}
 	h.app.Settings.SetSection(statenav.SecMemory)
@@ -239,8 +239,8 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 	// 3. 打开状态下 Cmd+K 应关闭设置并触发 ToggleCmdK；Cmd+N 应关闭设置并触发新建会话。
 	tester.Key(ui.Cmd, ui.KeyK)
 	tester.Frame()
-	if app.Settings.SettingsOpen || cmdKCount != 1 {
-		t.Fatalf("设置弹窗内按 Cmd+K 应关闭设置并呼出命令面板：open=%v cmdKCount=%d", app.Settings.SettingsOpen, cmdKCount)
+	if app.Settings.IsOpen() || cmdKCount != 1 {
+		t.Fatalf("设置弹窗内按 Cmd+K 应关闭设置并呼出命令面板：open=%v cmdKCount=%d", app.Settings.IsOpen(), cmdKCount)
 	}
 
 	tester.Advance(200 * time.Millisecond)
@@ -249,8 +249,8 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 
 	tester.Key(ui.Cmd, ui.KeyN)
 	tester.Frame()
-	if app.Settings.SettingsOpen || newSessionCount != 1 {
-		t.Fatalf("设置弹窗内按 Cmd+N 应关闭设置并新建会话：open=%v newSessionCount=%d", app.Settings.SettingsOpen, newSessionCount)
+	if app.Settings.IsOpen() || newSessionCount != 1 {
+		t.Fatalf("设置弹窗内按 Cmd+N 应关闭设置并新建会话：open=%v newSessionCount=%d", app.Settings.IsOpen(), newSessionCount)
 	}
 
 	// 4. 开启态点击暗幕不会穿透到底层按钮；进入退场淡出期（仅推进 32ms，远小于 120ms 动画）后立即卸掉 .Modal()，底层窗口按钮立刻可点。
@@ -260,8 +260,8 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 
 	tester.ClickAt(ui.Point{X: 30, Y: 16})
 	tester.Frame()
-	if bgClicks != 0 || app.Settings.SettingsOpen {
-		t.Fatalf("打开态点暗幕应拦截底层点击并关闭设置：bgClicks=%d open=%v", bgClicks, app.Settings.SettingsOpen)
+	if bgClicks != 0 || app.Settings.IsOpen() {
+		t.Fatalf("打开态点暗幕应拦截底层点击并关闭设置：bgClicks=%d open=%v", bgClicks, app.Settings.IsOpen())
 	}
 
 	// 此时正处于 120ms 退场淡出期（仅推进 32ms），.Modal() 与暗幕拦截已立即卸除，底层按钮应立刻响应。

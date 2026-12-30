@@ -122,8 +122,8 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 
 	h.tester.SetLocale("en")
 	h.settle()
-	if h.viewRuns != rootBefore || !h.app.Settings.SettingsOpen {
-		t.Fatalf("打开源码预览切英文发生整窗重载或状态重置：viewRuns %d->%d settingsOpen=%v", rootBefore, h.viewRuns, h.app.Settings.SettingsOpen)
+	if h.viewRuns != rootBefore || !h.app.Settings.IsOpen() {
+		t.Fatalf("打开源码预览切英文发生整窗重载或状态重置：viewRuns %d->%d settingsOpen=%v", rootBefore, h.viewRuns, h.app.Settings.IsOpen())
 	}
 	if !h.tester.HasText(locales.In("en").SettingsTitle()) {
 		t.Fatalf("设置弹窗切英文后未原地更新文案")

@@ -229,7 +229,7 @@ func pendingPlanForSession(ar *state.AgentRuntimeState, sessionID string) *state
 	if ar == nil {
 		return nil
 	}
-	for _, pa := range ar.Approvals {
+	for _, pa := range ar.Approvals() {
 		if pa != nil && pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
 			if sessionID == "" || pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
 				return pa

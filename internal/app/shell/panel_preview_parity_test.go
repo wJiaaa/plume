@@ -107,7 +107,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	iconPath := filepath.Join(assetsDir, "tiny.png")
 	writeCenterBoxTransparentPNG(t, iconPath, 32, 32)
 
-	h.app.Projects = []project.Project{{ID: "p-img", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-img", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-img", ProjectID: "p-img", CWD: root, Title: "img-test"}})
 	h.app.CommitActiveSession("s-img")
 	h.app.SyncStageNav()
@@ -327,7 +327,7 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.Projects = []project.Project{{ID: "p-tree", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-tree", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-tree", ProjectID: "p-tree", CWD: root, Title: "tree-test"}})
 	h.app.CommitActiveSession("s-tree")
 	h.app.SyncStageNav()
@@ -440,7 +440,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.Projects = []project.Project{{ID: "p-rev", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-rev", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-rev", ProjectID: "p-rev", CWD: root, Title: "rev-test"}})
 	h.app.CommitActiveSession("s-rev")
 	h.app.SyncStageNav()
@@ -540,7 +540,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	writeCenterBoxTransparentPNG(t, imgPath, 64, 64)
 	missingPath := filepath.Join(root, "later.txt")
 
-	h.app.Projects = []project.Project{{ID: "p-ref", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-ref", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-ref", ProjectID: "p-ref", CWD: root, Title: "ref-test"}})
 	h.app.CommitActiveSession("s-ref")
 	h.app.SyncStageNav()

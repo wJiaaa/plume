@@ -154,8 +154,8 @@ func TestDraftAdoptConflictIdempotenceAndSendRejection(t *testing.T) {
 		a.RT.FlushDB()
 		drainUpdates(updates)
 
-		if !strings.Contains(a.ErrorText, "disk_err_orphan_delete") || len(a.PendingToasts) == 0 {
-			t.Fatalf("孤儿删库失败应上报错误并触发对账: errText=%q toasts=%+v", a.ErrorText, a.PendingToasts)
+		if !strings.Contains(a.ErrorText(), "disk_err_orphan_delete") || len(a.PendingToasts) == 0 {
+			t.Fatalf("孤儿删库失败应上报错误并触发对账: errText=%q toasts=%+v", a.ErrorText(), a.PendingToasts)
 		}
 		if len(a.Sessions) != 1 {
 			t.Fatalf("删库失败触发重读后应真实反映磁盘现存会话，got=%d", len(a.Sessions))

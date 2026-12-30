@@ -15,8 +15,27 @@ import (
 	"plume/internal/infra/locales"
 )
 
+func (a *view) groupSaveBlockedErr() error {
+	if a.app.RT == nil || a.app.RT.Data == nil {
+		return nil
+	}
+	return a.app.RT.Data.GroupSaveBlockedErr()
+}
+
+func (a *view) ensureGroupSaveAllowed() bool {
+	if blockedErr := a.groupSaveBlockedErr(); blockedErr != nil {
+		// 因为启动加载 session_groups.json 失败且原文件未被隔离备份，所以在变更入口提前阻断，避免内存与 SQLite 产生悬空分组引用。
+		a.app.PushToast(ui.Toast{Title: locales.GroupSaveFailedToast(blockedErr.Error()), Type: "error"})
+		return false
+	}
+	return true
+}
+
 func (a *view) saveGroups() {
 	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.GroupWriter == nil {
+		return
+	}
+	if !a.ensureGroupSaveAllowed() {
 		return
 	}
 	rt := a.app.RT
@@ -124,6 +143,9 @@ func (a *view) submitGroupDialog() {
 }
 
 func (a *view) createGroup(name, attachSessionID string) *session.Group {
+	if !a.ensureGroupSaveAllowed() {
+		return nil
+	}
 	created, err := session.NewGroup(name)
 	if err != nil {
 		a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -146,7 +168,7 @@ func (a *view) createGroup(name, attachSessionID string) *session.Group {
 func (a *view) renameGroup(groupID, newName string) {
 	grp, _ := a.app.FindGroup(groupID)
 	trimmed := strings.TrimSpace(newName)
-	if grp == nil || trimmed == "" || grp.Name == trimmed {
+	if grp == nil || trimmed == "" || grp.Name == trimmed || !a.ensureGroupSaveAllowed() {
 		return
 	}
 	grp.Name = trimmed
@@ -158,7 +180,7 @@ func (a *view) renameGroup(groupID, newName string) {
 
 func (a *view) moveGroup(from, to int) {
 	items := a.app.SessionList.Groups.Items
-	if from < 0 || from >= len(items) || to < 0 || to >= len(items) || from == to {
+	if from < 0 || from >= len(items) || to < 0 || to >= len(items) || from == to || !a.ensureGroupSaveAllowed() {
 		return
 	}
 	moved := items[from]
@@ -177,6 +199,9 @@ func (a *view) moveGroup(from, to int) {
 func (a *view) reorderGroupSession(groupID string, currentRootIDs []string, from, to int) {
 	grp, idx := a.app.FindGroup(groupID)
 	if grp == nil || idx < 0 || from < 0 || from >= len(currentRootIDs) || to < 0 || to >= len(currentRootIDs) || from == to {
+		return
+	}
+	if !a.ensureGroupSaveAllowed() {
 		return
 	}
 	order := append([]string(nil), currentRootIDs...)
@@ -208,7 +233,7 @@ func (a *view) reorderGroupSession(groupID string, currentRootIDs []string, from
 // deleteGroup 安全删除逻辑分组：仅解除该分组名下会话的逻辑归类（退回原项目或「聊天」），绝不删除或归档会话。
 func (a *view) deleteGroup(groupID string) {
 	grp, idx := a.app.FindGroup(groupID)
-	if grp == nil || idx < 0 {
+	if grp == nil || idx < 0 || !a.ensureGroupSaveAllowed() {
 		return
 	}
 	name := grp.Name
@@ -262,6 +287,9 @@ func (a *view) deleteGroup(groupID string) {
 }
 
 func (a *view) syncGroupManualOrderOnMove(sessionID, prevGroupID, nextGroupID string) {
+	if a.groupSaveBlockedErr() != nil {
+		return
+	}
 	changed := false
 	if prevGroupID != "" && prevGroupID != nextGroupID {
 		if prevGrp, idx := a.app.FindGroup(prevGroupID); prevGrp != nil && idx >= 0 && len(prevGrp.SessionOrder) > 0 {

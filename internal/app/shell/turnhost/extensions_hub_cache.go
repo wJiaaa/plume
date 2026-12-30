@@ -54,14 +54,15 @@ func ExtensionsHubCacheGen() uint64 {
 	return extHubCacheGen.Load()
 }
 
-// InvalidateExtensionsHubCache 递增扩展中心快照缓存世代号以立即失效缓存，下次渲染重新加载技能与 MCP 状态。
+// InvalidateExtensionsHubCache 递增扩展中心快照缓存世代号并推进 ExtHubRev，下次渲染重新加载技能、MCP 与图标缓存。
 func InvalidateExtensionsHubCache(s *state.App) {
 	if s == nil {
 		return
 	}
-	// 因为失效触发点分布于壳层、插件动作与市场异步回调，所以经包级原子世代号驱动 turnhost.Host.extHubCache 失效（零互斥锁）。
+	// 因为失效触发点分布于壳层、插件动作与市场异步回调，所以经包级原子世代号驱动 turnhost.Host.extHubCache
+	// 与图标负缓存在下次 loadExtensionsHubSnapshot 时失效（零互斥锁）。
 	extHubCacheGen.Add(1)
-	marketops.ClearIconNegativeCache(s, true, func() { syncExtensionsHub(s) })
+	s.PluginsSignals().BumpExtHub()
 }
 
 func loadExtensionsHubSnapshot(s *state.App, th *Host, cwd string) *extensionsHubSnapshot {
@@ -76,6 +77,12 @@ func loadExtensionsHubSnapshot(s *state.App, th *Host, cwd string) *extensionsHu
 		if cache.valid && cache.cacheGen == wantGen && cache.cwd == cleanCWD && now.Sub(cache.fetchedAt) < extensionsHubCacheTTL {
 			return cache
 		}
+	}
+	if th != nil && th.extHubIconGen != wantGen {
+		th.extHubIconGen = wantGen
+		// 因为 InvalidateExtensionsHubCache 不持有 Host 指针，所以在世代号推进后的首次重建无信号清理图标负缓存与 file: 图标，
+		// 避免在视图构建期间再次 BumpExtHub 触发多余重绘。
+		marketops.ResetIconCache(&th.extensionsHub, true)
 	}
 
 	var b *toolsext.Bundle
@@ -105,7 +112,7 @@ func loadExtensionsHubSnapshot(s *state.App, th *Host, cwd string) *extensionsHu
 	if th != nil {
 		th.extHubCache = snap
 	}
-	marketops.LoadLocalBundleIconsAsync(s, skillRes, snap.pluginSources, func() { syncExtensionsHub(s) })
+	marketops.LoadLocalBundleIconsAsync(s, th.ExtensionsHub(), skillRes, snap.pluginSources, func() { syncExtensionsHub(s, th) })
 	return snap
 }
 
@@ -216,9 +223,9 @@ func isSafePlaceholderHeader(val string) bool {
 	return false
 }
 
-func cancelMCPOAuthLogin(s *state.App, serverID string, notify func()) error {
-	if s != nil {
-		s.AgentRuntime.ExtensionsHub.CancelOAuth(serverID)
+func cancelMCPOAuthLogin(th *Host, serverID string, notify func()) error {
+	if hub := th.ExtensionsHub(); hub != nil {
+		hub.CancelOAuth(serverID)
 	}
 	if notify != nil {
 		notify()
@@ -227,10 +234,14 @@ func cancelMCPOAuthLogin(s *state.App, serverID string, notify func()) error {
 }
 
 func triggerMCPOAuthLogin(s *state.App, th *Host, b *toolsext.Bundle, serverID string, notify func()) error {
+	hub := th.ExtensionsHub()
+	if hub == nil {
+		return errors.New("扩展中心状态未初始化")
+	}
 	if b == nil || b.MCP == nil {
 		return errors.New("MCP 运行时未初始化")
 	}
-	if s.AgentRuntime.ExtensionsHub.IsOAuthInFlight(serverID) {
+	if hub.IsOAuthInFlight(serverID) {
 		return nil
 	}
 	srv, ok := findMCPServerConfig(s, serverID)
@@ -242,7 +253,7 @@ func triggerMCPOAuthLogin(s *state.App, th *Host, b *toolsext.Bundle, serverID s
 		parentCtx = s.RT.LifeCtx
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
-	gen := s.AgentRuntime.ExtensionsHub.BeginOAuth(serverID, cancel)
+	gen := hub.BeginOAuth(serverID, cancel)
 	notify()
 	openAuthURL := mygo.Shell.OpenExternal
 	if th != nil && th.OpenURL != nil {
@@ -268,19 +279,19 @@ func triggerMCPOAuthLogin(s *state.App, th *Host, b *toolsext.Bundle, serverID s
 		_, err := b.MCP.LoginDefault(ctx, srv, openAuthURL)
 		postUI(s, func() {
 			// 仅当未启动新一代登录流时才清理在途状态与提示，避免取消后立即重连被旧协程误清状态。
-			if !s.AgentRuntime.ExtensionsHub.FinishOAuth(serverID, gen) {
+			if !hub.FinishOAuth(serverID, gen) {
 				return
 			}
 			InvalidateExtensionsHubCache(s)
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
-					s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+					hub.ActionError = err.Error()
 				}
 			} else {
-				s.AgentRuntime.ExtensionsHub.ActionError = ""
+				hub.ActionError = ""
 				s.PushToast(ui.Toast{Title: "已完成 OAuth 授权并重新连接：" + srv.Name, Type: "success"})
 			}
-			syncExtensionsHub(s)
+			syncExtensionsHub(s, th)
 		})
 	}
 	if s.RT != nil {
@@ -291,18 +302,22 @@ func triggerMCPOAuthLogin(s *state.App, th *Host, b *toolsext.Bundle, serverID s
 	return nil
 }
 
-func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, notify func()) error {
+func triggerMCPOAuthLogout(s *state.App, th *Host, b *toolsext.Bundle, serverID string, notify func()) error {
+	hub := th.ExtensionsHub()
+	if hub == nil {
+		return errors.New("扩展中心状态未初始化")
+	}
 	if b == nil || b.MCP == nil {
 		return errors.New("MCP 运行时未初始化")
 	}
-	if s.AgentRuntime.ExtensionsHub.IsOAuthInFlight(serverID) {
+	if hub.IsOAuthInFlight(serverID) {
 		return nil
 	}
 	srv, ok := findMCPServerConfig(s, serverID)
 	if !ok {
 		return fmt.Errorf("未找到 MCP 服务器：%s", serverID)
 	}
-	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, true)
+	hub.SetOAuthInFlight(serverID, true)
 	notify()
 	parentCtx := s.RT.LifeCtx
 	if parentCtx == nil {
@@ -313,15 +328,15 @@ func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, no
 		defer cancel()
 		err := b.MCP.Logout(ctx, srv)
 		postUI(s, func() {
-			s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, false)
+			hub.SetOAuthInFlight(serverID, false)
 			InvalidateExtensionsHubCache(s)
 			if err != nil {
-				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				hub.ActionError = err.Error()
 			} else {
-				s.AgentRuntime.ExtensionsHub.ActionError = ""
+				hub.ActionError = ""
 				s.PushToast(ui.Toast{Title: "已退出 OAuth 授权：" + srv.Name, Type: "success"})
 			}
-			syncExtensionsHub(s)
+			syncExtensionsHub(s, th)
 		})
 	}
 	if s.RT != nil {
@@ -367,24 +382,27 @@ func savePluginMCPVars(s *state.App, serverID string, vars []mcp.VarDraft) error
 	return nil
 }
 
-func reconnectMCPServer(s *state.App, b *toolsext.Bundle, serverID string, notify func()) error {
+func reconnectMCPServer(s *state.App, th *Host, b *toolsext.Bundle, serverID string, notify func()) error {
 	rt := s.RT
 	parentCtx := rt.LifeCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	hub := th.ExtensionsHub()
 	run := func(async bool) {
 		ctx, cancel := context.WithTimeout(parentCtx, 20*time.Second)
 		defer cancel()
 		err := b.MCP.Reconnect(ctx, serverID)
 		finish := func() {
 			InvalidateExtensionsHubCache(s)
-			if err != nil {
-				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
-			} else {
-				s.AgentRuntime.ExtensionsHub.ActionError = ""
+			if hub != nil {
+				if err != nil {
+					hub.ActionError = err.Error()
+				} else {
+					hub.ActionError = ""
+				}
 			}
-			syncExtensionsHub(s)
+			syncExtensionsHub(s, th)
 		}
 		if async {
 			rt.Dispatch(finish)

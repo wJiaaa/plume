@@ -508,10 +508,11 @@ func generateCommitMessageThreeTier(
 }
 
 func (a *view) directCommitModelCandidates() []pane.ComposerModel {
-	out := make([]pane.ComposerModel, 0, len(a.app.Models)+3)
+	models := a.app.Models()
+	out := make([]pane.ComposerModel, 0, len(models)+3)
 	addByID := func(want string) {
 		if w := strings.TrimSpace(want); w != "" {
-			for _, m := range a.app.Models {
+			for _, m := range models {
 				if m.Id == w || m.ModelID == w {
 					out = append(out, m)
 					return
@@ -524,7 +525,7 @@ func (a *view) directCommitModelCandidates() []pane.ComposerModel {
 	}
 	addByID(a.app.Prefs.TitleModel())
 	addByID(a.app.Prefs.Model())
-	return append(out, a.app.Models...)
+	return append(out, models...)
 }
 
 func (a *view) buildGitCompareBranchPicker(tabID int, st *TabState, isBase bool, currentBranch string) {

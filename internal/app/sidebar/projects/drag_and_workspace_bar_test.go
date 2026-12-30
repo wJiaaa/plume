@@ -17,12 +17,11 @@ import (
 )
 
 func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
-	a := &state.App{
-		Projects: []project.Project{
-			{ID: "p1", Name: "项目一", Path: "/tmp/p1"},
-			{ID: "p2", Name: "项目二", Path: "/tmp/p2"},
-		},
-	}
+	a := &state.App{}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p1", Name: "项目一", Path: "/tmp/p1"},
+		{ID: "p2", Name: "项目二", Path: "/tmp/p2"},
+	})
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	type dragSignalSnap struct {
@@ -55,8 +54,9 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 		})
 		projIDsMemo := ui.NewMemoFunc(func() []string {
 			_ = sb.WatchProjects()
-			ids := make([]string, len(a.Projects))
-			for i, pr := range a.Projects {
+			projs := a.Projects()
+			ids := make([]string, len(projs))
+			for i, pr := range projs {
 				ids[i] = pr.ID
 			}
 			return ids
@@ -92,8 +92,8 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	tester.Press(startPt, 0)
 	tester.MoveTo(ui.Point{X: startPt.X, Y: startPt.Y + 6})
 	tester.Frame()
-	if !a.SessionList.ProjDrag.Started || a.SessionList.ProjDrag.DragY == nil {
-		t.Fatalf("项目拖拽越过阈值应启动并初始化 DragY：%+v", a.SessionList.ProjDrag)
+	if d := a.SessionList.ProjDrag(); !d.Started || d.DragY == nil {
+		t.Fatalf("项目拖拽越过阈值应启动并初始化 DragY：%+v", d)
 	}
 	if signalNotifies == 0 {
 		t.Fatal("启动拖拽必须触发真实侧栏信号通知（禁止永零假绿）")
@@ -105,7 +105,7 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 		y := startPt.Y + dy
 		tester.MoveTo(ui.Point{X: startPt.X, Y: y})
 		tester.Frame()
-		if got := a.SessionList.ProjDrag.DragY.Peek(); got != y {
+		if got := a.SessionList.ProjDrag().DragY.Peek(); got != y {
 			t.Fatalf("ProjDrag.DragY 未跟手更新：want=%.1f got=%.1f", y, got)
 		}
 	}
@@ -119,8 +119,8 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	tester.Frame()
 	tester.Release(dropPt)
 	tester.Frame()
-	if a.Projects[0].ID != "p2" || a.Projects[1].ID != "p1" {
-		t.Fatalf("基于 ProjEls.Bounds() 重排失败：got=[%s, %s]", a.Projects[0].ID, a.Projects[1].ID)
+	if projs := a.Projects(); projs[0].ID != "p2" || projs[1].ID != "p1" {
+		t.Fatalf("基于 ProjEls.Bounds() 重排失败：got=[%s, %s]", projs[0].ID, projs[1].ID)
 	}
 	assertCleanProjectSignals(t, tester)
 }
@@ -128,11 +128,11 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 func TestProjectDragPointerCancelClearsState(t *testing.T) {
 	a := &state.App{
 		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
-		Projects: []project.Project{
-			{ID: "p1", Name: "项目甲", Path: "/tmp/p1"},
-			{ID: "p2", Name: "项目乙", Path: "/tmp/p2"},
-		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p1", Name: "项目甲", Path: "/tmp/p1"},
+		{ID: "p2", Name: "项目乙", Path: "/tmp/p2"},
+	})
 	h := &Host{}
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
@@ -141,8 +141,9 @@ func TestProjectDragPointerCancelClearsState(t *testing.T) {
 		theme.Bind(theme.StaticReader(pal))
 		projIDsMemo := ui.NewMemoFunc(func() []string {
 			_ = a.SidebarSignals().WatchProjects()
-			ids := make([]string, len(a.Projects))
-			for i, pr := range a.Projects {
+			projs := a.Projects()
+			ids := make([]string, len(projs))
+			for i, pr := range projs {
 				ids[i] = pr.ID
 			}
 			return ids
@@ -168,17 +169,17 @@ func TestProjectDragPointerCancelClearsState(t *testing.T) {
 	tester.Press(start, 0)
 	tester.MoveTo(ui.Point{X: start.X, Y: start.Y + 12})
 	tester.Frame()
-	if !a.SessionList.ProjDrag.Active || !a.SessionList.ProjDrag.Started {
-		t.Fatalf("越过阈值后项目拖拽应启动：%+v", a.SessionList.ProjDrag)
+	if d := a.SessionList.ProjDrag(); !d.Active || !d.Started {
+		t.Fatalf("越过阈值后项目拖拽应启动：%+v", d)
 	}
 
 	tester.CancelPress()
 	tester.Frame()
-	if a.SessionList.ProjDrag.Active || a.SessionList.ProjDrag.Started {
-		t.Fatalf("PointerCancel 后项目拖拽态必须彻底清零防卡死：%+v", a.SessionList.ProjDrag)
+	if d := a.SessionList.ProjDrag(); d.Active || d.Started {
+		t.Fatalf("PointerCancel 后项目拖拽态必须彻底清零防卡死：%+v", d)
 	}
-	if a.Projects[0].ID != "p1" || a.Projects[1].ID != "p2" {
-		t.Fatalf("PointerCancel 后项目顺序不得变动：got=[%s, %s]", a.Projects[0].ID, a.Projects[1].ID)
+	if projs := a.Projects(); projs[0].ID != "p1" || projs[1].ID != "p2" {
+		t.Fatalf("PointerCancel 后项目顺序不得变动：got=[%s, %s]", projs[0].ID, projs[1].ID)
 	}
 	assertCleanProjectSignals(t, tester)
 }
@@ -186,9 +187,9 @@ func TestProjectDragPointerCancelClearsState(t *testing.T) {
 func TestWorkspaceBarPreservesAnchorOnComposerNotify(t *testing.T) {
 	repoDir := t.TempDir()
 	a := &state.App{
-		Projects: []project.Project{{ID: "p1", Name: "Repo", Path: repoDir}},
-		Prefs:    prefs.NewStore(prefs.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 	}
+	a.ReplaceProjects([]project.Project{{ID: "p1", Name: "Repo", Path: repoDir}})
 	a.Prefs.SetSelectedProjectID("p1")
 	a.Workspace.WorkspaceCache = map[string]*state.WorkspaceCacheEntry{
 		repoDir: {
@@ -200,9 +201,10 @@ func TestWorkspaceBarPreservesAnchorOnComposerNotify(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
+	h := &Host{}
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(600), s.Height(60)).Children(func() {
-			BuildComposerWorkspaceBar(a, &Host{})
+			BuildComposerWorkspaceBar(a, h)
 		})
 	}, 640, 80)
 	tester.SetLocale("zh-Hans")
@@ -210,7 +212,7 @@ func TestWorkspaceBarPreservesAnchorOnComposerNotify(t *testing.T) {
 	tester.Frame()
 
 	beforeProj := a.Workspace.ProjectPickerHandle
-	beforeBranch := a.Workspace.BranchChipHandle
+	beforeBranch := h.ViewState().branchChipHandle
 	if !beforeProj.Valid() || !beforeBranch.Valid() {
 		t.Fatalf("工作区条应挂载有效项目/分支锚点：proj=%v branch=%v", beforeProj.Valid(), beforeBranch.Valid())
 	}
@@ -220,7 +222,7 @@ func TestWorkspaceBarPreservesAnchorOnComposerNotify(t *testing.T) {
 		a.PrimaryPane().EnsureComposer().ComposerSignals().BumpDraft()
 		tester.Frame()
 	}
-	if a.Workspace.ProjectPickerHandle != beforeProj || a.Workspace.BranchChipHandle != beforeBranch {
+	if a.Workspace.ProjectPickerHandle != beforeProj || h.ViewState().branchChipHandle != beforeBranch {
 		t.Fatal("无关输入框草稿刷新不得重建工作区条或替换锚点句柄")
 	}
 	assertCleanProjectSignals(t, tester)

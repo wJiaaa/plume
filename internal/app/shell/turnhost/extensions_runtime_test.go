@@ -152,10 +152,10 @@ func TestWebFetchBlockPrivateAndIdleSummarizerWired(t *testing.T) {
 	s := &state.App{
 		RT:      rt,
 		DataDir: dataDir,
-		Models: []pane.ComposerModel{
-			{Id: "test/mini", ProviderID: "test", ModelID: "mini", Name: "Mini"},
-		},
 	}
+	s.ReplaceModels([]pane.ComposerModel{
+		{Id: "test/mini", ProviderID: "test", ModelID: "mini", Name: "Mini"},
+	})
 	s.Prefs.SetModel("test/mini")
 	th := &Host{
 		TurnOps: TurnOps{
@@ -335,16 +335,17 @@ func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 		}
 	}
 	waitUI(func() bool {
-		return len(s.AgentRuntime.Approvals) == 1 &&
-			s.AgentRuntime.Approvals[0].Kind == statewf.RequestKindElicitation &&
-			s.AgentRuntime.Approvals[0].Elicit != nil &&
-			s.AgentRuntime.Approvals[0].Elicit.Req.ServerID == "srv-1"
+		approvals := s.AgentRuntime.Approvals()
+		return len(approvals) == 1 &&
+			approvals[0].Kind == statewf.RequestKindElicitation &&
+			approvals[0].Elicit != nil &&
+			approvals[0].Elicit.Req.ServerID == "srv-1"
 	})
 
 	// 验证审批探针可感知 Elicitation 挂起状态（WaitingApproval=true）。
 	probeOK := make(chan bool, 1)
 	s.RT.Dispatch(func() {
-		probeOK <- state.HasPendingApproval(s.AgentRuntime.Approvals, "sess-1")
+		probeOK <- state.HasPendingApproval(s.AgentRuntime.Approvals(), "sess-1")
 	})
 	if !<-probeOK {
 		t.Fatal("Elicitation 入队后 HasPendingApproval/ApprovalProbe 必须返回 WaitingApproval=true")
@@ -355,7 +356,7 @@ func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 		_, err := handleMCPElicitation(s, ctx2, req2)
 		err2Ch <- err
 	}()
-	waitUI(func() bool { return len(s.AgentRuntime.Approvals) == 2 })
+	waitUI(func() bool { return len(s.AgentRuntime.Approvals()) == 2 })
 
 	// 取消 req2 的 ctx：精准摘除队列中的 req2，不得影响活跃的 req1。
 	cancel2()
@@ -368,14 +369,15 @@ func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 		t.Fatalf("等待 req2 取消返回超时")
 	}
 	waitUI(func() bool {
-		return len(s.AgentRuntime.Approvals) == 1 &&
-			s.AgentRuntime.Approvals[0].Elicit != nil &&
-			s.AgentRuntime.Approvals[0].Elicit.Req.ServerID == "srv-1"
+		approvals := s.AgentRuntime.Approvals()
+		return len(approvals) == 1 &&
+			approvals[0].Elicit != nil &&
+			approvals[0].Elicit.Req.ServerID == "srv-1"
 	})
 
 	// 通过 ResolveElicitation 提交 req1：应单次结算并唤醒第一个协程返回 ElicitAccept。
 	s.RT.Dispatch(func() {
-		pa := s.AgentRuntime.Approvals[0]
+		pa := s.AgentRuntime.Approvals()[0]
 		pa.Elicit.SetTextDraft("k1", "val1")
 		ans, ok := pa.Elicit.TryAccept()
 		if !ok {
@@ -394,7 +396,7 @@ func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatalf("等待 req1 决议超时")
 	}
-	waitUI(func() bool { return len(s.AgentRuntime.Approvals) == 0 })
+	waitUI(func() bool { return len(s.AgentRuntime.Approvals()) == 0 })
 }
 
 // TestExtensionsHubCachePluginDataSkillsAndMemoryLimit 验证扩展中心 2s TTL 缓存、插件数据目录技能发现与 512KiB 记忆截断。
@@ -412,13 +414,13 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
-	rt.Ext.PluginSkillSources = func() []state.PluginSkillSource {
+	rt.Ext.SetPluginSkillSources(func() []state.PluginSkillSource {
 		return []state.PluginSkillSource{{
 			ID:    "com.example.demo",
 			Label: "Demo Plugin",
 			Root:  pluginRoot,
 		}}
-	}
+	})
 	s := &state.App{RT: rt, DataDir: dataDir}
 	th := &Host{}
 	InitExtensionsRuntime(s, th, nil)
@@ -490,14 +492,15 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 	}
 
 	// 4. 验证 OAuth 登出异步非阻塞与防重入。
-	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight("srv-busy", true)
+	hub := th.ExtensionsHub()
+	hub.SetOAuthInFlight("srv-busy", true)
 	if err := triggerMCPOAuthLogin(s, th, s.RT.Ext.ExtBundle, "srv-busy", func() {}); err != nil {
 		t.Fatalf("OAuth 登录进行中重入应静默跳过而非报错，实际=%v", err)
 	}
-	if err := triggerMCPOAuthLogout(s, s.RT.Ext.ExtBundle, "srv-busy", func() {}); err != nil {
+	if err := triggerMCPOAuthLogout(s, th, s.RT.Ext.ExtBundle, "srv-busy", func() {}); err != nil {
 		t.Fatalf("OAuth 登出进行中重入应静默跳过而非报错，实际=%v", err)
 	}
-	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight("srv-busy", false)
+	hub.SetOAuthInFlight("srv-busy", false)
 
 	// 验证 OAuth 登出确实异步执行并在收尾清零 OAuthInFlight（以一个已保存的远程连接器触发）。
 	remoteCfg := store.ConfigFile{
@@ -515,7 +518,7 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 	doneLogout := make(chan struct{})
 	s.RT.BindDispatch(func(fn func()) {
 		fn()
-		if !s.AgentRuntime.ExtensionsHub.IsOAuthInFlight("srv-oauth-demo") {
+		if !hub.IsOAuthInFlight("srv-oauth-demo") {
 			select {
 			case <-doneLogout:
 			default:
@@ -523,7 +526,7 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 			}
 		}
 	})
-	if err := triggerMCPOAuthLogout(s, s.RT.Ext.ExtBundle, "srv-oauth-demo", func() {}); err != nil {
+	if err := triggerMCPOAuthLogout(s, th, s.RT.Ext.ExtBundle, "srv-oauth-demo", func() {}); err != nil {
 		t.Fatalf("异步触发 OAuth 登出失败: %v", err)
 	}
 	select {
@@ -578,7 +581,7 @@ func TestArchiveSessionAsyncCleanupDoesNotBlockUI(t *testing.T) {
 		}
 		return nil
 	})
-	s.AgentRuntime.Approvals = append(s.AgentRuntime.Approvals, &state.PendingApproval{
+	s.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindElicitation,
 		Req: agent.ApprovalRequest{
 			ID:        "elicit-arch-1",
@@ -598,8 +601,8 @@ func TestArchiveSessionAsyncCleanupDoesNotBlockUI(t *testing.T) {
 	if rem := s.RT.Ext.Wakeups.List("s-arch-slow"); len(rem) != 0 {
 		t.Fatalf("归档返回瞬间应已同步取消 Wakeups，剩余=%d", len(rem))
 	}
-	if len(s.AgentRuntime.Approvals) != 0 {
-		t.Fatalf("归档返回瞬间应已同步取消待答 Elicitation，剩余=%d", len(s.AgentRuntime.Approvals))
+	if len(s.AgentRuntime.Approvals()) != 0 {
+		t.Fatalf("归档返回瞬间应已同步取消待答 Elicitation，剩余=%d", len(s.AgentRuntime.Approvals()))
 	}
 	select {
 	case ans := <-elicitCh:

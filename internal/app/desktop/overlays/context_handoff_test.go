@@ -38,11 +38,13 @@ func TestContextPopoverNearLimitHandoffButton(t *testing.T) {
 	}
 	var handedOffID string
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			ContextUsageForSession: func(string) (statediag.ContextUsageInfo, bool) { return usage, true },
-		},
-		SessionMetaHost: SessionMetaHost{
-			HandoffToNewSession: func(sid string) { handedOffID = sid },
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				ContextUsageForSession: func(string) (statediag.ContextUsageInfo, bool) { return usage, true },
+			},
+			SessionMetaHost: SessionMetaHost{
+				HandoffToNewSession: func(sid string) { handedOffID = sid },
+			},
 		},
 	}
 	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
@@ -99,11 +101,13 @@ func TestContextPopoverHidesHandoffForChildSession(t *testing.T) {
 
 	usage := statediag.ContextUsageInfo{UsedTokens: 90000, WindowTotal: 100000, Ratio: 0.90, Measured: true}
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			ContextUsageForSession: func(string) (statediag.ContextUsageInfo, bool) { return usage, true },
-		},
-		SessionMetaHost: SessionMetaHost{
-			HandoffToNewSession: func(string) {},
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				ContextUsageForSession: func(string) (statediag.ContextUsageInfo, bool) { return usage, true },
+			},
+			SessionMetaHost: SessionMetaHost{
+				HandoffToNewSession: func(string) {},
+			},
 		},
 	}
 	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
@@ -156,8 +160,10 @@ func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 		},
 	}
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			CurrentContextUsage: func() (statediag.ContextUsageInfo, bool) { return usage, true },
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				CurrentContextUsage: func() (statediag.ContextUsageInfo, bool) { return usage, true },
+			},
 		},
 	}
 	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))

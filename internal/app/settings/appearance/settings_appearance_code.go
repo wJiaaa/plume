@@ -235,7 +235,7 @@ func (a *view) buildReadingEntryRow() {
 			ui.Text(func() string {
 				_ = a.app.Appearance.SkinRev()
 				snap := a.app.Prefs.MarkdownStyleSnapshot()
-				_, meta := prefs.ResolveMarkdownStyleSnapshot(snap, a.app.Appearance.View)
+				_, meta := prefs.ResolveMarkdownStyleSnapshot(snap, a.app.Appearance.View())
 				if meta.EffectiveSource == prefs.MarkdownCustom {
 					return locales.SettingsReadingPresetCustom()
 				}

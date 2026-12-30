@@ -32,7 +32,7 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 
 	ui.DynamicOn(func() *statenav.SessionRenameState {
 		_ = a.app.SidebarSignals().WatchMenus()
-		return a.app.SessionList.Rename
+		return a.app.SessionList.Rename()
 	}, func(st *statenav.SessionRenameState) {
 		if st == nil {
 			return
@@ -50,9 +50,8 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 			if st.Saving {
 				return
 			}
-			a.app.SessionList.Rename = nil
 			a.clearSessionConfirmTarget(win)
-			a.app.SidebarSignals().BumpMenus()
+			a.app.SessionList.CloseRename()
 		}
 
 		overlay.ModalDialog(overlay.ModalDialogSpec{
@@ -165,7 +164,7 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 
 	ui.DynamicOn(func() *statenav.SessionDeleteState {
 		_ = a.app.SidebarSignals().WatchMenus()
-		return a.app.SessionList.ConfirmDelete
+		return a.app.SessionList.ConfirmDelete()
 	}, func(st *statenav.SessionDeleteState) {
 		if st == nil {
 			return
@@ -173,9 +172,8 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 		sessionID := st.SessionID
 		descendants := append([]string(nil), st.Descendants...)
 		closeDialog := func() {
-			a.app.SessionList.ConfirmDelete = nil
 			a.clearSessionConfirmTarget(win)
-			a.app.SidebarSignals().BumpMenus()
+			a.app.SessionList.CloseDeleteConfirm()
 		}
 		confirm := func(includeDescendants bool) {
 			approvedDir := ""

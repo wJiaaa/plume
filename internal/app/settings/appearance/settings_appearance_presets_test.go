@@ -36,7 +36,7 @@ func newAppearanceTestApp(darkTarget *bool) (*state.App, *Host, *[]bool) {
 	a.Host.SetFontSmoothing = func(on bool) {
 		fontSmoothCalls = append(fontSmoothCalls, on)
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		ActiveStudioSkinInfo: func() (string, string, bool) { return "", "", false },
 		ActiveSkinOverride:   func() *theme.SkinOverride { return nil },
 		ApplySkinStudioID:    func(*string) bool { return false },
@@ -49,7 +49,7 @@ func newAppearanceTestApp(darkTarget *bool) (*state.App, *Host, *[]bool) {
 		SetWindowVibrancy: func(on bool) {
 			a.Prefs.SetVibrancy(prefs.BoolPtr(on))
 		},
-	}
+	}}
 	return a, host, &fontSmoothCalls
 }
 

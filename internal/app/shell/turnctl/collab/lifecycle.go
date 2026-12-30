@@ -312,14 +312,12 @@ func (s *Service) OfferPending(ctx context.Context, req OfferPendingRequest) err
 			},
 			OnDismiss: onDismiss,
 		}
-		s.app.AgentRuntime.Approvals = slices.DeleteFunc(s.app.AgentRuntime.Approvals, func(cur *state.PendingApproval) bool {
+		s.app.AgentRuntime.ReplaceApproval(func(cur *state.PendingApproval) bool {
 			return cur != nil && cur.Req.ID == offerID
-		})
-		s.app.AgentRuntime.Approvals = append(s.app.AgentRuntime.Approvals, pa)
+		}, pa)
 		s.app.SyncHumanWaitMetrics(sid, s.now())
 		s.app.NotifyApprovalDesktop(sid, offerID, locales.NotifyDesktopApprovalTitle(), cmp.Or(title, waitingText))
 		s.app.SidebarSignals().BumpSessions()
-		s.app.BumpApprovals()
 		if sig := s.app.SessionSignal(sid); sig != nil {
 			sig.BumpMeta()
 		}
@@ -364,8 +362,7 @@ func (s *Service) removePendingApprovalsByIDs(ctx context.Context, offerIDs []st
 			return
 		}
 		affected := map[string]bool{}
-		before := len(s.app.AgentRuntime.Approvals)
-		s.app.AgentRuntime.Approvals = slices.DeleteFunc(s.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool {
+		removed := s.app.AgentRuntime.RemoveApprovalsWhere(func(pa *state.PendingApproval) bool {
 			if pa != nil && idSet[pa.Req.ID] {
 				if pa.Req.SessionID != "" {
 					affected[pa.Req.SessionID] = true
@@ -375,7 +372,7 @@ func (s *Service) removePendingApprovalsByIDs(ctx context.Context, offerIDs []st
 			}
 			return false
 		})
-		if len(s.app.AgentRuntime.Approvals) == before {
+		if removed == 0 {
 			return
 		}
 		now := s.now()
@@ -386,7 +383,6 @@ func (s *Service) removePendingApprovalsByIDs(ctx context.Context, offerIDs []st
 			}
 		}
 		s.app.SidebarSignals().BumpSessions()
-		s.app.BumpApprovals()
 	})
 }
 

@@ -182,7 +182,7 @@ func (a *view) buildKeepAwakePolicyRow() {
 func (a *view) buildOpenAtLoginRow() {
 	readOpenAtLogin := func() bool {
 		if a.host.IsOpenAtLogin == nil {
-			return a.app.Settings.OpenAtLoginState
+			return a.app.Settings.OpenAtLogin()
 		}
 		return a.host.IsOpenAtLogin()
 	}
@@ -296,7 +296,7 @@ func (a *view) buildThinkingEffortRow() {
 	applyEffort := func(val string) {
 		a.app.Prefs.SetThinkingEffort(val)
 		// 因为用户已在设置中显式修改全局默认思考档位，所以清空跨会话记忆，让后续新会话立即生效新默认。
-		a.app.LastChosenThinkingEffort = ""
+		a.app.SetLastChosenThinkingEffort("")
 		a.app.SavePreferences()
 		if a.app != nil {
 			a.app.SyncSessionModelAndEffortOnSwitch()

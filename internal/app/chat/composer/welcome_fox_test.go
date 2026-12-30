@@ -456,16 +456,15 @@ func TestWelcomeFoxYieldsToAutocompleteAndApproval(t *testing.T) {
 	// 场景 B：注入待审批项使批准条出现在输入框上方。
 	h.cp.SessionID = "s-welcome-approve"
 	h.app.CurrentID = "s-welcome-approve"
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{
-			Req: agent.ApprovalRequest{
-				ID:        "ap-1",
-				SessionID: "s-welcome-approve",
-				ToolName:  "bash",
-				Title:     "需要批准执行命令",
-			},
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Req: agent.ApprovalRequest{
+			ID:        "ap-1",
+			SessionID: "s-welcome-approve",
+			ToolName:  "bash",
+			Title:     "需要批准执行命令",
 		},
-	}
+	})
 	h.syncSignals()
 	for range 8 {
 		h.tt.Advance(50 * time.Millisecond)
@@ -479,7 +478,7 @@ func TestWelcomeFoxYieldsToAutocompleteAndApproval(t *testing.T) {
 	}
 
 	// 清除批准条 → 狐狸回来。
-	h.app.AgentRuntime.Approvals = nil
+	h.app.AgentRuntime.ClearApprovals()
 	h.syncSignals()
 	for range 8 {
 		h.tt.Advance(50 * time.Millisecond)
@@ -728,7 +727,10 @@ func TestWelcomeFoxCatchesUpAfterHoverCard(t *testing.T) {
 	changeWhileHovering := func(approvals ...*state.PendingApproval) float64 {
 		hover.Set(statenav.HoverCardSession)
 		h.pumpFrames(2, 16*time.Millisecond)
-		h.app.AgentRuntime.Approvals = approvals
+		h.app.AgentRuntime.ClearApprovals()
+		for _, pa := range approvals {
+			h.app.AgentRuntime.EnqueueApproval(pa)
+		}
 		h.syncSignals()
 		h.pumpFrames(8, 50*time.Millisecond)
 		hover.Set(statenav.HoverCardNone)

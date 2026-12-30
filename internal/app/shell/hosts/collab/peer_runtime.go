@@ -94,8 +94,9 @@ func (b *Bridge) fillPeerLiveStatusesOnUI(sessionIDs []string, wantIDs map[strin
 		}
 		out[sid] = info
 	}
-	approvalSIDs := make(map[string]bool, len(app.AgentRuntime.Approvals))
-	for _, pa := range app.AgentRuntime.Approvals {
+	approvals := app.AgentRuntime.Approvals()
+	approvalSIDs := make(map[string]bool, len(approvals))
+	for _, pa := range approvals {
 		if pa == nil {
 			continue
 		}

@@ -68,9 +68,10 @@ func (a *view) buildProjectPickerPopover(win *state.WindowScope) {
 		_ = a.app.Workspace.WatchProjectPickerRev()
 		return a.app.Workspace.ProjectPickerOpen
 	}, func() {
-		querySig := ui.NewSignal(a.app.Workspace.ProjectPickerQuery)
-		ui.Watch(querySig.Get, func(v, _ string) { a.app.Workspace.ProjectPickerQuery = v })
-		scrollSt := kit.EnsureScroll(&a.app.Workspace.ProjectPickerScroll)
+		st := a.host.ViewState()
+		querySig := ui.NewSignal(st.projectPickerQuery)
+		ui.Watch(querySig.Get, func(v, _ string) { st.projectPickerQuery = v })
+		scrollSt := st.ProjectPickerScroll()
 
 		anchorHandle := win.AnchorButtonHandle(func(cp *pane.ChatPane) ui.Element { return cp.ProjectPickerHandle }, a.app.Workspace.ProjectPickerHandle)
 		placement := overlay.PlacementTop
@@ -105,7 +106,7 @@ func (a *view) buildProjectPickerPopover(win *state.WindowScope) {
 				})
 			},
 			Header: func() {
-				kit.BuildPopoverSearchBar("ppick-search", querySig, &a.app.Workspace.ProjectSearchHandle, locales.ProjectPickerSearchPlaceholder, closePicker)
+				kit.BuildPopoverSearchBar("ppick-search", querySig, &st.projectSearchHandle, locales.ProjectPickerSearchPlaceholder, closePicker)
 			},
 			Body: func(_ ui.Element) {
 				type pickerBodyKey struct {
@@ -129,11 +130,12 @@ func (a *view) buildProjectPickerPopover(win *state.WindowScope) {
 						needle:      strings.ToLower(strings.TrimSpace(querySig.Get())),
 					}
 				}, func(k pickerBodyKey) {
-					listed := filterProjects(a.app.Projects, k.needle)
+					projs := a.app.Projects()
+					listed := filterProjects(projs, k.needle)
 					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 						if len(listed) == 0 {
 							emptyText := locales.ProjectPickerEmpty
-							if len(a.app.Projects) > 0 && k.needle != "" {
+							if len(projs) > 0 && k.needle != "" {
 								emptyText = locales.ProjectPickerNoMatch
 							}
 							overlay.MenuEmpty(emptyText)
@@ -202,16 +204,16 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 		return cwd != "" && gitSt != nil && gitSt.IsRepo
 	}, func() {
 		cwd := ui.Untrack(func() string { return a.app.SessionCWD(win.AnchorSessionID()) })
-		querySig := ui.NewSignal(a.app.Workspace.BranchMenuQuery)
-		ui.Watch(querySig.Get, func(v, _ string) { a.app.Workspace.BranchMenuQuery = v })
 		st := a.host.ViewState()
+		querySig := ui.NewSignal(st.branchMenuQuery)
+		ui.Watch(querySig.Get, func(v, _ string) { st.branchMenuQuery = v })
 		scrollSt := st.BranchMenuScroll()
 		closeBranch := func() { a.closeBranchMenuFor(win) }
 
 		overlay.Popover(overlay.PopoverSpec{
 			Key:          "branch-menu-popover",
 			Column:       win.AnchorPaneHandle(),
-			Anchor:       win.AnchorButtonHandle(func(cp *pane.ChatPane) ui.Element { return cp.BranchChipHandle }, a.app.Workspace.BranchChipHandle),
+			Anchor:       win.AnchorButtonHandle(func(cp *pane.ChatPane) ui.Element { return cp.BranchChipHandle }, st.branchChipHandle),
 			Placement:    overlay.PlacementTop,
 			Align:        overlay.AlignStart,
 			Width:        overlay.PopoverWidthWide,
@@ -413,7 +415,7 @@ func (a *view) buildProjectMenu() {
 			sidebarsess.SessionMenuItem("pmenu-folders", icons.Pencil, locales.ProjectMenuEdit, false, func() {
 				a.app.Workspace.ProjectMenu = nil
 				a.app.Workspace.ProjectFoldersModal = projCopy.ID
-				a.app.Workspace.ProjectEditName = projCopy.Name
+				a.host.ViewState().projectEditName = projCopy.Name
 				sb := a.app.SidebarSignals()
 				sb.BumpMenus()
 				sb.BumpProjects()

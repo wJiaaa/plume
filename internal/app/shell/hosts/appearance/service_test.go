@@ -87,7 +87,7 @@ func TestActiveSkinOverrideCacheAndReconcile(t *testing.T) {
 	h := &Host{}
 	Init(a, h)
 
-	view, err := a.Appearance.Service.SetRuntimeOverride("com.plumeai.skin-studio", sampleValidSkin("studio-dark", "dark"))
+	view, err := h.service.SetRuntimeOverride("com.plumeai.skin-studio", sampleValidSkin("studio-dark", "dark"))
 	if err != nil {
 		t.Fatalf("ApplyRuntimeOverride failed: %v", err)
 	}
@@ -96,8 +96,8 @@ func TestActiveSkinOverrideCacheAndReconcile(t *testing.T) {
 	if appliedSource != mygo.ThemeDark {
 		t.Fatalf("expected native ThemeDark, got %v", appliedSource)
 	}
-	ov1 := ActiveSkinOverride(a)
-	ov2 := ActiveSkinOverride(a)
+	ov1 := ActiveSkinOverride(a, h)
+	ov2 := ActiveSkinOverride(a, h)
 	if ov1 == nil || ov1 != ov2 {
 		t.Fatalf("expected cached pointer reuse on identical key, got %p vs %p", ov1, ov2)
 	}
@@ -106,7 +106,7 @@ func TestActiveSkinOverrideCacheAndReconcile(t *testing.T) {
 	ReconcileFromRuntime(a, h, []pluginruntime.PluginEntry{
 		{ID: "com.plumeai.skin-studio", Status: "enabled", DesiredEnabled: true, Phase: "stopped"},
 	})
-	if !a.Appearance.View.Active.HasSkin() {
+	if !a.Appearance.View().Active.HasSkin() {
 		t.Fatal("idle onDemand plugin should keep committed appearance")
 	}
 
@@ -114,15 +114,15 @@ func TestActiveSkinOverrideCacheAndReconcile(t *testing.T) {
 	ReconcileFromRuntime(a, h, []pluginruntime.PluginEntry{
 		{ID: "com.plumeai.skin-studio", Status: "disabled", DesiredEnabled: false, Phase: "stopped"},
 	})
-	if a.Appearance.View.Active.HasSkin() {
+	if a.Appearance.View().Active.HasSkin() {
 		t.Fatal("disabled plugin should clear appearance override")
 	}
-	if ActiveSkinOverride(a) != nil {
+	if ActiveSkinOverride(a, h) != nil {
 		t.Fatal("expected nil ActiveSkinOverride after clear")
 	}
 
 	// 切换系统主题会先清除覆写再更新主题源。
-	view, err = a.Appearance.Service.SetRuntimeOverride("com.plumeai.skin-studio", sampleValidSkin("studio-dark-2", "dark"))
+	view, err = h.service.SetRuntimeOverride("com.plumeai.skin-studio", sampleValidSkin("studio-dark-2", "dark"))
 	if err != nil {
 		t.Fatalf("ApplyRuntimeOverride 2 failed: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestActiveSkinOverrideCacheAndReconcile(t *testing.T) {
 	if err := SwitchSystemTheme(a, h, mygo.ThemeLight); err != nil {
 		t.Fatalf("SwitchSystemTheme failed: %v", err)
 	}
-	if a.Appearance.View.Active.HasSkin() {
+	if a.Appearance.View().Active.HasSkin() {
 		t.Fatal("SwitchSystemTheme should clear active override")
 	}
 	if a.Prefs.Theme() != string(mygo.ThemeLight) || appliedSource != mygo.ThemeLight {
@@ -143,18 +143,19 @@ func TestActiveSkinOverrideCacheAndReconcile(t *testing.T) {
 
 func BenchmarkAppearanceOverrideCacheHit(b *testing.B) {
 	a := &state.App{DataDir: b.TempDir()}
-	Init(a, nil)
-	view, err := a.Appearance.Service.SetRuntimeOverride("com.plumeai.skin-studio", sampleValidSkin("bench-dark", "dark"))
+	h := &Host{}
+	Init(a, h)
+	view, err := h.service.SetRuntimeOverride("com.plumeai.skin-studio", sampleValidSkin("bench-dark", "dark"))
 	if err != nil {
 		b.Fatal(err)
 	}
-	CommitView(a, nil, view, false)
-	_ = ActiveSkinOverride(a)
+	CommitView(a, h, view, false)
+	_ = ActiveSkinOverride(a, h)
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if ov := ActiveSkinOverride(a); ov == nil {
+		if ov := ActiveSkinOverride(a, h); ov == nil {
 			b.Fatal("expected override")
 		}
 	}
@@ -162,19 +163,19 @@ func BenchmarkAppearanceOverrideCacheHit(b *testing.B) {
 
 func BenchmarkAppearanceOverrideCacheMiss(b *testing.B) {
 	a := &state.App{DataDir: b.TempDir()}
-	Init(a, nil)
-	view, err := a.Appearance.Service.SetRuntimeOverride("com.plumeai.skin-studio", sampleValidSkin("bench-dark", "dark"))
+	h := &Host{}
+	Init(a, h)
+	view, err := h.service.SetRuntimeOverride("com.plumeai.skin-studio", sampleValidSkin("bench-dark", "dark"))
 	if err != nil {
 		b.Fatal(err)
 	}
-	CommitView(a, nil, view, false)
+	CommitView(a, h, view, false)
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		a.Appearance.OverrideKey = ""
-		a.Appearance.OverrideVal = nil
-		if ov := ActiveSkinOverride(a); ov == nil {
+		h.resetOverrideCache()
+		if ov := ActiveSkinOverride(a, h); ov == nil {
 			b.Fatal("expected override")
 		}
 	}
@@ -225,7 +226,7 @@ func TestResolvedDarkTargetFixedAndSystemTheme(t *testing.T) {
 
 	// 验证 Host.ResolvedDarkTarget 绑定到 ResolvedDarkTarget 时不会产生循环递归。
 	a.Prefs.SetTheme(string(mygo.ThemeDark))
-	h := &Host{ResolvedDarkTarget: func() bool { return ResolvedDarkTarget(a) }}
+	h := &Host{Deps: Deps{ResolvedDarkTarget: func() bool { return ResolvedDarkTarget(a) }}}
 	if !EffectiveDarkTarget(a, h) {
 		t.Fatal("绑定 ResolvedDarkTarget 后 EffectiveDarkTarget 应返回 true 且无循环调用")
 	}

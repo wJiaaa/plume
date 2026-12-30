@@ -108,7 +108,7 @@ func (a *view) buildLiveSessionTree(
 			dropAt := func(before bool) func() bool {
 				return func() bool {
 					_ = a.app.SidebarSignals().WatchDrag()
-					d := a.app.SessionList.SessDrag
+					d := a.app.SessionList.SessDrag()
 					if !d.Started || d.HoverGroupID != "" || d.HoverUngroup != "" ||
 						d.SourceKind != sourceKind || d.ProjectID != containerID ||
 						d.To < 0 || d.To >= len(d.RootIDs) || d.RootIDs[d.To] != sid {

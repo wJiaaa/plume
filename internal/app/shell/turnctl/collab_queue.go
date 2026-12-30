@@ -478,7 +478,7 @@ func (t *Controller) StopSessionExpectedTurnOnUI(sessionID, expectedTurnID strin
 		return false, errors.New("turn controller unavailable")
 	}
 	a := t.App
-	if state.HasPendingApproval(a.AgentRuntime.Approvals, sid) {
+	if state.HasPendingApproval(a.AgentRuntime.Approvals(), sid) {
 		return false, pluginapi.NewError(pluginapi.CodePermissionDenied, "session is waiting for human approval")
 	}
 	v := a.Views[sid]
@@ -520,7 +520,7 @@ func (t *Controller) PrepareNonHumanSubsessionSteerOnUI(sessionID, callerPluginI
 		return SubsessionSteerPlan{}, errors.New("subsession steer requires non-empty sessionId and prompt")
 	}
 	a := t.App
-	if state.HasPendingApproval(a.AgentRuntime.Approvals, sid) {
+	if state.HasPendingApproval(a.AgentRuntime.Approvals(), sid) {
 		return SubsessionSteerPlan{}, errors.New("subsession is waiting for human approval")
 	}
 	v := a.Views[sid]

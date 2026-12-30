@@ -40,10 +40,11 @@ func (a *view) buildProjectFoldersDialog() {
 			return
 		}
 		projID := proj.ID
-		nameSig := ui.NewSignal(a.app.Workspace.ProjectEditName)
+		st := a.host.ViewState()
+		nameSig := ui.NewSignal(st.projectEditName)
 		closeDialog := func() {
 			a.app.Workspace.ProjectFoldersModal = ""
-			a.app.Workspace.ProjectEditName = ""
+			st.projectEditName = ""
 			a.app.SidebarSignals().BumpProjects()
 		}
 
@@ -72,15 +73,15 @@ func (a *view) buildProjectFoldersDialog() {
 						box, _ := form.TextField(form.TextFieldSpec{
 							InputKey:    "pedit-name-in",
 							Value:       nameSig,
-							Ref:         &a.host.ViewState().projectEditInput,
+							Ref:         &st.projectEditInput,
 							Label:       func() string { return nameLabel },
 							Placeholder: func() string { return nameLabel },
 							Height:      30,
 							FontSize:    13,
-							OnChange:    func(v string) { a.app.Workspace.ProjectEditName = v },
+							OnChange:    func(v string) { st.projectEditName = v },
 							OnTextKey: func(k ui.TextKey) bool {
 								if k.Mods == 0 && k.Key == ui.KeyEnter {
-									a.renameProject(projID, a.app.Workspace.ProjectEditName)
+									a.renameProject(projID, st.projectEditName)
 									return true
 								}
 								return false
@@ -88,7 +89,7 @@ func (a *view) buildProjectFoldersDialog() {
 						})
 						box.Style(s.Grow(1), s.MinWidth(0))
 						overlay.DialogActionButton("pedit-save-name", locales.ProjectEditSave, overlay.DialogToneSecondary, false, func() {
-							a.renameProject(projID, a.app.Workspace.ProjectEditName)
+							a.renameProject(projID, st.projectEditName)
 						})
 					})
 				})
@@ -180,7 +181,7 @@ func (a *view) buildProjectFoldersDialog() {
 					})
 					ui.Spacer()
 					overlay.DialogActionButton("pfolders-done", locales.CommonDone, overlay.DialogTonePrimary, false, func() {
-						a.renameProject(projID, a.app.Workspace.ProjectEditName)
+						a.renameProject(projID, st.projectEditName)
 						closeDialog()
 					})
 				})

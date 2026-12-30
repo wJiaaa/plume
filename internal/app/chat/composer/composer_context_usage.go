@@ -2,7 +2,6 @@
 package composer
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 
@@ -343,8 +342,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		if len(entry.Attachments) > 0 {
 			restored := make([]pane.PendingAttachment, len(entry.Attachments))
 			for i, att := range entry.Attachments {
-				a.app.Composer.NextAttachmentID++
-				att.Id = fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID)
+				att.Id = a.app.Composer.AllocAttachmentID()
 				restored[i] = att
 			}
 			pc.draft.Attachments = restored

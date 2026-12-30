@@ -447,7 +447,7 @@ func (a *view) watchComposerWelcomeFocus(c *ui.Context, pc paneComposer, reactiv
 			if !a.app.IsActivePane(pc.cp) || pc.inputEl == nil {
 				return
 			}
-			hasHumanCard := cur.sid != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool {
+			hasHumanCard := cur.sid != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals(), func(pa *state.PendingApproval) bool {
 				return pa != nil && pa.Req.SessionID == cur.sid
 			})
 			if hasHumanCard {

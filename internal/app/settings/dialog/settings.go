@@ -46,8 +46,8 @@ func (a *view) buildSettingsOverlay() {
 	dialog := overlay.BindDialogHost(track, openReader, reducedFn)
 	mounted := dialog.Mounted
 	a.host.overlayMounted = mounted.Peek
-	prewarm := useSettingsPrewarm(openReader, func() bool { return a.app.Settings.SettingsOpen }, &a.host.prewarmDone, func() {
-		a.app.Settings.SetOpen(a.app.Settings.SettingsOpen)
+	prewarm := useSettingsPrewarm(openReader, a.app.Settings.IsOpen, &a.host.prewarmDone, func() {
+		a.app.Settings.SetOpen(a.app.Settings.IsOpen())
 	})
 	winSize := ui.Current().Size()
 
@@ -69,13 +69,13 @@ func (a *view) buildSettingsOverlay() {
 			if w := winSize.Peek().Width; w > 0 && w < kit.CompactWindowWidth && a.app.SidebarOpen {
 				a.app.SetSidebarOpen(false)
 			}
-			if a.app.Settings.SettingsSection == statenav.SecGeneral {
+			if a.app.Settings.Section() == statenav.SecGeneral {
 				a.activateGeneralSection(inBuild)
 			}
 		}
 	})
 	ui.Watch(mounted.Get, func(isMounted, prevMounted bool) {
-		if prevMounted && !isMounted && !a.app.Settings.SettingsOpen {
+		if prevMounted && !isMounted && !a.app.Settings.IsOpen() {
 			a.deactivateAllSettingsSections()
 			if fn := a.host.afterClosed; fn != nil {
 				a.host.afterClosed = nil
@@ -133,7 +133,7 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 				uiSt.SettingsOverlay.SuppressBackdropPress = false
 				return
 			}
-			if !a.app.Settings.SettingsOpen {
+			if !a.app.Settings.IsOpen() {
 				return
 			}
 			if a.hasSettingsChildOverlay() {
@@ -174,25 +174,25 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 		if !prewarmOnly {
 			ui.Show(openReader, func() {
 				card.OverlayShortcut(0, ui.KeyEscape, func() {
-					if !a.app.Settings.SettingsOpen {
+					if !a.app.Settings.IsOpen() {
 						return
 					}
 					// 因为微型工作台内部的局部菜单与确认卡渲染在设置弹窗卡片内而非独立 Modal，
 					// 外层 OverlayShortcut 会优先拦截 Escape，所以先由交互动效页逐层收起，不误关设置。
-					if a.app.Settings.SettingsSection == statenav.SecMotion && a.motionState().CloseInternalOverlay() {
+					if a.app.Settings.Section() == statenav.SecMotion && a.motionState().CloseInternalOverlay() {
 						return
 					}
 					if a.hasSettingsChildOverlay() {
 						return
 					}
-					if a.app.Settings.SettingsSection == statenav.SecPlugins && a.pluginsState().InDetail() {
+					if a.app.Settings.Section() == statenav.SecPlugins && a.pluginsState().InDetail() {
 						a.closePluginDetail()
 						return
 					}
 					closeSettings()
 				})
 				canRunNavShortcut := func() bool {
-					return a.app.Settings.SettingsOpen && !a.hasSettingsChildOverlay() &&
+					return a.app.Settings.IsOpen() && !a.hasSettingsChildOverlay() &&
 						(a.host.HasBlockingNavModal == nil || !a.host.HasBlockingNavModal(true, true))
 				}
 				card.OverlayShortcut(ui.Cmd, ui.KeyK, func() {
@@ -270,7 +270,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 			}
 			dir := a.settingsSectionSwitchDirFor(lastSec, next)
 			lastSec = next
-			if !a.app.Settings.SettingsOpen {
+			if !a.app.Settings.IsOpen() {
 				contentReveal.Reset()
 				return
 			}
@@ -370,7 +370,7 @@ func (a *view) buildSettingsBreadcrumb() {
 			dir = -1
 		}
 		lastCrumb = next
-		if !a.app.Settings.SettingsOpen {
+		if !a.app.Settings.IsOpen() {
 			crumbReveal.Reset()
 			return
 		}
@@ -415,7 +415,7 @@ func (a *view) buildSettingsBreadcrumb() {
 					Justify:    s.Center,
 					ShrinkZero: true,
 					OnClick: func() {
-						if a.app.Settings.SettingsOpen {
+						if a.app.Settings.IsOpen() {
 							a.closePluginDetail()
 						}
 					},

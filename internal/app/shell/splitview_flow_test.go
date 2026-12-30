@@ -515,9 +515,9 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 	h.app.Composer.Panes.Secondary.Composer.Input = "/commands"
 	h.app.turns.SubmitComposer("/commands", false, nil)
 	h.settle()
-	if !h.app.Settings.SettingsOpen || h.app.Composer.Panes.Secondary.Composer.Input != "" {
+	if !h.app.Settings.IsOpen() || h.app.Composer.Panes.Secondary.Composer.Input != "" {
 		t.Fatalf("分屏激活窗格执行 /commands 应打开命令设置并清空该窗格输入: settingsOpen=%v input=%q",
-			h.app.Settings.SettingsOpen, h.app.Composer.Panes.Secondary.Composer.Input)
+			h.app.Settings.IsOpen(), h.app.Composer.Panes.Secondary.Composer.Input)
 	}
 	h.app.CloseSettings()
 	h.notifyAll()

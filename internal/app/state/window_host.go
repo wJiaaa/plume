@@ -51,7 +51,6 @@ type HostBridgeState struct {
 	PushPanelWindowToast                       func(ui.Toast) bool
 	IsPanelAddMenuOpen                         func() bool
 	ClosePanelAddMenu                          func()
-	IsPluginFooterPopoverOpen                  func() bool
 	ClosePluginFooterPopover                   func()
 	HasActiveTerminals                         func() bool
 }

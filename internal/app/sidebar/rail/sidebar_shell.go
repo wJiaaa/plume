@@ -63,15 +63,13 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 		h := kit.FnvMixUint64(kit.FnvMixUint64(sb.WatchSessions(), sb.WatchProjects()), sb.WatchGroups())
 		return kit.FnvMixBool(h, a.app.IsSessionGroupsEnabled())
 	})
-	timeTickSig := a.app.SessionList.TimeTickSig
-	if timeTickSig == nil {
-		timeTickSig = ui.NewSignal[uint64](0)
-		a.app.SessionList.TimeTickSig = timeTickSig
+	timeTickSig := a.host.sessionsHost().TimeTickSignal()
+	// 因为相对时间文本仅影响各行尾部局部读数，所以定时器只推进 timeTickSig 供行尾细粒度订阅，绝不触发整棵侧栏树重建。
+	if timeTickSig != nil {
+		kit.StartIntervalTicker(c, sidebarsess.SessionTimeRefreshStep, nil, func(_ time.Time) {
+			timeTickSig.Set(timeTickSig.Peek() + 1)
+		})
 	}
-	// 因为相对时间文本仅影响各行尾部局部读数，所以定时器只推进 TimeTickSig 供行尾细粒度订阅，绝不触发整棵侧栏树重建。
-	kit.StartIntervalTicker(c, sidebarsess.SessionTimeRefreshStep, nil, func(_ time.Time) {
-		timeTickSig.Set(timeTickSig.Peek() + 1)
-	})
 
 	sectionOpen := func(secKey string) func() bool {
 		return func() bool {
@@ -135,7 +133,7 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 	}, slices.Equal)
 	projectIDsMemo := ui.NewMemoFunc(func() []string {
 		_ = a.app.SidebarSignals().WatchProjects()
-		projs := a.app.Projects
+		projs := a.app.Projects()
 		if len(projs) == 0 {
 			return nil
 		}
@@ -276,7 +274,7 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 						open,
 						func() ([]session.Summary, int) {
 							g := groupsMemo.Get().cache
-							return g.AllProjectSessions, len(a.app.Projects)
+							return g.AllProjectSessions, len(a.app.Projects())
 						},
 						func() { sidebarsess.ToggleSectionCollapsed(a.app, statenav.SectionKeyProjects) },
 						locales.SidebarNewProject,
@@ -284,7 +282,7 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 						func() { a.buildProjectSortAction(keyPrefix) },
 						func() bool {
 							_ = a.app.SidebarSignals().WatchDrag()
-							d := a.app.SessionList.SessDrag
+							d := a.app.SessionList.SessDrag()
 							return a.app.IsSessionGroupsEnabled() && d.Started && d.HoverUngroup == "projects"
 						},
 					)
@@ -334,7 +332,7 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 							nil,
 							func() bool {
 								_ = a.app.SidebarSignals().WatchDrag()
-								d := a.app.SessionList.SessDrag
+								d := a.app.SessionList.SessDrag()
 								return a.app.IsSessionGroupsEnabled() && d.Started && d.HoverUngroup == "loose"
 							},
 						)

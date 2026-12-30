@@ -18,8 +18,8 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// Host 定义侧栏会话列表与操作菜单所需的最小跨大域回调契约。
-type Host struct {
+// Deps 定义侧栏会话列表与操作菜单所需的最小跨大域回调与子依赖契约。
+type Deps struct {
 	Worktree *wt.Coordinator
 
 	AllDisplayProviders          func() []llm.ProviderConfig
@@ -41,6 +41,11 @@ type Host struct {
 	SetAllProjectsCollapsed      func(collapsed bool)
 	SetGlobalProjectSortMode     func(mode string)
 	SidebarMenuItems             func(req stateplugins.SidebarSessionReq, m locales.Messages) []stateplugins.SidebarMenuItem
+}
+
+// Host 承载侧栏会话域的外部依赖（Deps）并私有持有滚动态、视图缓存、行卡片与代际记录，重装配时仅替换 Deps 即可保留状态。
+type Host struct {
+	Deps
 
 	pinnedGen        map[string]uint64
 	unreadGen        map[string]uint64
@@ -51,9 +56,10 @@ type Host struct {
 	hoverOpenCancel  func()
 	hoverLeaveCancel func()
 	// rowCards 是插件侧栏行登记的悬停卡片内容，按行 Key 索引（见 RegisterRowCard）。
-	rowCards map[string]*rowCardEntry
-	scroll   *SidebarScrollState
-	state    *ViewState
+	rowCards    map[string]*rowCardEntry
+	scroll      *SidebarScrollState
+	state       *ViewState
+	timeTickSig *ui.Signal[uint64]
 }
 
 func (h *Host) cancelHoverOpen() {
@@ -126,44 +132,15 @@ func (h *Host) ViewState() *ViewState {
 	return h.state
 }
 
-// PreserveRuntimeStateFrom 在壳层重新装配 Host 时保留长生命周期滚动态、视图缓存、行卡片与代际记录。
-func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
-	if h == nil || prev == nil {
-		return
+// TimeTickSignal 返回侧栏相对时间刷新信号，首次访问时懒初始化并复用同一指针；h 为 nil 时安全返回 nil。
+func (h *Host) TimeTickSignal() *ui.Signal[uint64] {
+	if h == nil {
+		return nil
 	}
-	if prev.scroll != nil {
-		h.scroll = prev.scroll
+	if h.timeTickSig == nil {
+		h.timeTickSig = ui.NewSignal[uint64](0)
 	}
-	if prev.state != nil {
-		h.state = prev.state
-	}
-	if prev.pinnedGen != nil {
-		h.pinnedGen = prev.pinnedGen
-	}
-	if prev.unreadGen != nil {
-		h.unreadGen = prev.unreadGen
-	}
-	if prev.archivedGen != nil {
-		h.archivedGen = prev.archivedGen
-	}
-	if prev.renameGen != nil {
-		h.renameGen = prev.renameGen
-	}
-	if prev.stewardGen != nil {
-		h.stewardGen = prev.stewardGen
-	}
-	if prev.groupGen != nil {
-		h.groupGen = prev.groupGen
-	}
-	if prev.hoverOpenCancel != nil {
-		h.hoverOpenCancel = prev.hoverOpenCancel
-	}
-	if prev.hoverLeaveCancel != nil {
-		h.hoverLeaveCancel = prev.hoverLeaveCancel
-	}
-	if prev.rowCards != nil {
-		h.rowCards = prev.rowCards
-	}
+	return h.timeTickSig
 }
 
 type view struct {

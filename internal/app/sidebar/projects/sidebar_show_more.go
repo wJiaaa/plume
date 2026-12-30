@@ -156,19 +156,20 @@ func (a *view) buildSidebarCarriedPill() {
 	r := theme.Reader()
 	winSize := c.Size()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
-	projDragY := sidebarsess.EnsureDragY(&a.app.SessionList.ProjDrag.DragY, 0)
+	projDragY := sidebarsess.EnsureDragY(&a.app.SessionList.ProjDragRef().DragY, 0)
 	grpDragY := sidebarsess.EnsureDragY(&a.app.SessionList.Groups.Drag.DragY, 0)
-	sessDragY := sidebarsess.EnsureDragY(&a.app.SessionList.SessDrag.DragY, 0)
+	sessDragY := sidebarsess.EnsureDragY(&a.app.SessionList.SessDragRef().DragY, 0)
 
 	ui.DynamicOn(func() carriedPillKey {
 		_ = a.app.SidebarSignals().WatchDrag()
+		pd := a.app.SessionList.ProjDrag()
+		sd := a.app.SessionList.SessDrag()
 		switch {
-		case a.app.SessionList.ProjDrag.Started && a.app.SessionList.ProjDrag.Title != "":
-			return carriedPillKey{active: true, kind: "project", title: a.app.SessionList.ProjDrag.Title}
+		case pd.Started && pd.Title != "":
+			return carriedPillKey{active: true, kind: "project", title: pd.Title}
 		case a.app.SessionList.Groups.Drag.Started && a.app.SessionList.Groups.Drag.Title != "":
 			return carriedPillKey{active: true, kind: "group", title: a.app.SessionList.Groups.Drag.Title}
-		case a.app.SessionList.SessDrag.Started && a.app.SessionList.SessDrag.Title != "":
-			sd := a.app.SessionList.SessDrag
+		case sd.Started && sd.Title != "":
 			hint := ""
 			hoverUngroup := false
 			if sd.HoverGroupID != "" {
@@ -198,10 +199,10 @@ func (a *view) buildSidebarCarriedPill() {
 		}
 		readPos := func() (float32, float32) {
 			py := dragY.Get()
-			px := a.app.SessionList.SessDrag.PointerX
+			px := a.app.SessionList.SessDrag().PointerX
 			switch k.kind {
 			case "project":
-				px = a.app.SessionList.ProjDrag.PointerX
+				px = a.app.SessionList.ProjDrag().PointerX
 			case "group":
 				px = a.app.SessionList.Groups.Drag.PointerX
 			}

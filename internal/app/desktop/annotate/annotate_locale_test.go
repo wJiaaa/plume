@@ -16,7 +16,7 @@ func TestAnnotateToolbarFollowsLiveLocale(t *testing.T) {
 	imgPath := filepath.Join(dir, "live-locale.png")
 	writeSamplePNGFile(t, imgPath)
 
-	h := &Host{MediaDir: func() string { return dir }}
+	h := &Host{Deps: Deps{MediaDir: func() string { return dir }}}
 	Open(h, imgPath, true, "sess-locale")
 	if !HasOpen(h) {
 		t.Fatal("标注浮层应处于打开态")

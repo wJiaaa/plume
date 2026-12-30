@@ -103,6 +103,14 @@ type SidebarVerticalDragState struct {
 	DragY                          *ui.Signal[float32]
 }
 
+// ResetPreservingSignal 清空垂直拖拽瞬态字段并保留复用的 DragY 信号指针，避免切断已建立的视图订阅。
+func (d *SidebarVerticalDragState) ResetPreservingSignal() {
+	if d == nil {
+		return
+	}
+	*d = SidebarVerticalDragState{DragY: d.DragY}
+}
+
 // SidebarSessionDragState 追踪侧栏会话行跨分组/项目/散落区的拖拽排序态。
 type SidebarSessionDragState struct {
 	Active, Started                bool
@@ -115,6 +123,14 @@ type SidebarSessionDragState struct {
 	PointerX, PointerY             float32
 	RootIDs                        []string
 	DragY                          *ui.Signal[float32]
+}
+
+// ResetPreservingSignal 清空会话拖拽瞬态字段并保留复用的 DragY 信号指针，避免切断已建立的视图订阅。
+func (d *SidebarSessionDragState) ResetPreservingSignal() {
+	if d == nil {
+		return
+	}
+	*d = SidebarSessionDragState{DragY: d.DragY}
 }
 
 // SessionGroupMenuState 描述侧栏逻辑分组的右键或更多操作菜单状态。

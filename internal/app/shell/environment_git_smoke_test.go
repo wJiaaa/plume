@@ -81,7 +81,7 @@ func seedEnvProjectSession(t *testing.T, h *harness, title, cwd string, withProj
 	projID := ""
 	if withProject {
 		projID = "proj-" + filepath.Base(cwd)
-		h.app.Projects = append(h.app.Projects, project.Project{
+		h.app.AppendProject(project.Project{
 			ID:   projID,
 			Name: filepath.Base(cwd),
 			Path: cwd,
@@ -161,7 +161,7 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.notifyAll()
-	h.app.Models = nil
+	h.app.ReplaceModels(nil)
 	if _, ok := h.app.ActiveModel(); ok {
 		t.Fatalf("测试夹具应处于无可用模型状态")
 	}

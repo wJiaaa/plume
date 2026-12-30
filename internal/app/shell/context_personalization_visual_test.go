@@ -64,7 +64,7 @@ func TestContextPopoverNoFileExpansion(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
-	h.app.ModelIdx = 0 // 选中带 ContextTokens=400_000 的模型 A
+	h.app.SetModelIdx(0) // 选中带 ContextTokens=400_000 的模型 A
 	h.notifyAll()
 	h.tester.Frame()
 	h.app.ActivePaneScope().SetContextOpen(true)
@@ -124,7 +124,7 @@ func TestContextPopoverOmitsRecordedKernelManifest(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
-	h.app.ModelIdx = 0
+	h.app.SetModelIdx(0)
 	h.notifyAll()
 	h.tester.Frame()
 	h.app.ActivePaneScope().SetContextOpen(true)
@@ -216,7 +216,7 @@ func TestPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 	if st.Editor != nil {
 		t.Fatal("按 Esc 后新建预设子弹窗应关闭")
 	}
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("按 Esc 关闭个性化子浮层时绝不能误关外层主设置窗口")
 	}
 }
@@ -232,7 +232,7 @@ func TestGeneralProjectLayerCards(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projDir, ".plume", "config.json"), []byte(cfgJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Projects = []project.Project{{ID: "proj-1", Name: "DemoRepo", Path: projDir}}
+	h.app.ReplaceProjects([]project.Project{{ID: "proj-1", Name: "DemoRepo", Path: projDir}})
 	h.app.Prefs.SetSelectedProjectID("proj-1")
 	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
@@ -366,9 +366,9 @@ func TestPopoutWindowContextAndDividersParity(t *testing.T) {
 		},
 	}
 	attachTestSessionView(&h.app.App, s.ID, view)
-	h.app.Models = []pane.ComposerModel{
+	h.app.ReplaceModels([]pane.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "M1", ContextTokens: 32_000},
-	}
+	})
 
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.SessionWindows[s.ID]
@@ -406,7 +406,7 @@ func TestPopoutWindowContextAndDividersParity(t *testing.T) {
 	swWin.ClearAnchorPane()
 
 	// 无可用模型时，独立窗输入 @compact 后发送按钮仍必须可用；对无可压缩短会话点击后，提示 Toast 落在独立窗而非主窗。
-	h.app.Models = nil
+	h.app.ReplaceModels(nil)
 	sw.EnsurePane().Composer.Input = "@compact"
 	h.app.PendingToasts = nil
 	sw.PendingToasts = nil
@@ -504,7 +504,7 @@ func TestPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testing.T) {
 	// 3. 主窗与独立窗对 `@Compact　保留重点`（大写 + 全角空格）离线状态一致触发本地压缩校验，绝不静默失效。
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
-	h.app.Models = nil
+	h.app.ReplaceModels(nil)
 	h.app.PendingToasts = nil
 	h.app.turns.SubmitComposer("@Compact\u3000保留重点", false, nil)
 	h.applyUntil("主窗 @Compact 全角空格触发压缩校验", func() bool { return !view.Compacting && len(h.app.PendingToasts) > 0 })
@@ -560,10 +560,10 @@ func TestContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
-	h.app.Models = []pane.ComposerModel{
+	h.app.ReplaceModels([]pane.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
-	}
-	h.app.ModelIdx = 0
+	})
+	h.app.SetModelIdx(0)
 	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
 	h.notifyAll()
@@ -669,7 +669,9 @@ func TestContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	}
 
 	// 验证极低用量（0.0%，119 / 1.0M）下 100.0% 完整展示不截断。
-	h.app.Models[0].ContextTokens = 1_000_000
+	models := append([]pane.ComposerModel(nil), h.app.Models()...)
+	models[0].ContextTokens = 1_000_000
+	h.app.ReplaceModels(models)
 	view.CompactionRuns = nil
 	view.Messages[1].Usage = &llm.Usage{Input: 119, Output: 0, CacheRead: 0, Total: 119}
 	view.ContextEstimate = &session.ContextEstimate{Tools: 50, SystemPrompt: 30, Conventions: 25, Messages: 14}

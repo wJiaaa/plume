@@ -3,7 +3,6 @@ package media
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -100,9 +99,8 @@ func (a *view) finalizeImageAttachment(name, filename string, raw []byte, mediaT
 	if name == "" {
 		name = locales.AttachClipboardName() + extForImageMediaType(mediaType)
 	}
-	a.app.Composer.NextAttachmentID++
 	return pane.PendingAttachment{
-		Id:        fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
+		Id:        a.app.Composer.AllocAttachmentID(),
 		Name:      name,
 		Kind:      kit.AttachmentKindImage,
 		IsImage:   true,
@@ -153,9 +151,8 @@ func (a *view) loadFileAttachment(path string) (pane.PendingAttachment, error) {
 	}
 	name := filepath.Base(cleanPath)
 	if info.IsDir() {
-		a.app.Composer.NextAttachmentID++
 		return pane.PendingAttachment{
-			Id:         fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
+			Id:         a.app.Composer.AllocAttachmentID(),
 			Name:       name,
 			Kind:       kit.AttachmentKindFolder,
 			IsFolder:   true,
@@ -199,9 +196,8 @@ func (a *view) loadFileAttachment(path string) (pane.PendingAttachment, error) {
 		var att pane.PendingAttachment
 		if strings.EqualFold(filepath.Ext(name), ".svg") && len(raw) <= maxTextAttachmentBytes && utf8.Valid(raw) && !kit.LooksBinary(raw) {
 			text, truncated, totalChars := doctext.TruncateMaxChars(string(raw), doctext.MaxChars)
-			a.app.Composer.NextAttachmentID++
 			att = pane.PendingAttachment{
-				Id: fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID), Name: name, Kind: kit.AttachmentKindImage,
+				Id: a.app.Composer.AllocAttachmentID(), Name: name, Kind: kit.AttachmentKindImage,
 				MediaType: "image/svg+xml", SourcePath: cleanPath, TextBody: text, TotalChars: totalChars,
 				Truncated: truncated || totalChars > InlineTextChars,
 			}
@@ -233,9 +229,8 @@ func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.At
 		if err != nil || res == nil {
 			return a.makeBodilessAttachment(name, kind, mimeType, cleanPath), nil
 		}
-		a.app.Composer.NextAttachmentID++
 		att := pane.PendingAttachment{
-			Id:         fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
+			Id:         a.app.Composer.AllocAttachmentID(),
 			Name:       name,
 			Kind:       kind,
 			MediaType:  mimeType,
@@ -291,9 +286,8 @@ func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.At
 
 	// 纯文本 / 代码 / CSV：抽取至 12 万字，超 3 万字在发送时智能截断为 4000 字 + 磁盘路径。
 	text, truncated, totalChars := doctext.TruncateMaxChars(string(raw), doctext.MaxChars)
-	a.app.Composer.NextAttachmentID++
 	return pane.PendingAttachment{
-		Id:         fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
+		Id:         a.app.Composer.AllocAttachmentID(),
 		Name:       name,
 		Kind:       kind,
 		MediaType:  "text/plain",
@@ -305,7 +299,6 @@ func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.At
 }
 
 func (a *view) makeBodilessAttachment(name string, kind kit.AttachmentKind, mimeType, cleanPath string) pane.PendingAttachment {
-	a.app.Composer.NextAttachmentID++
 	if kind == "" {
 		kind = kit.AttachmentKindBinary
 	}
@@ -313,7 +306,7 @@ func (a *view) makeBodilessAttachment(name string, kind kit.AttachmentKind, mime
 		mimeType = "application/octet-stream"
 	}
 	return pane.PendingAttachment{
-		Id:         fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
+		Id:         a.app.Composer.AllocAttachmentID(),
 		Name:       name,
 		Kind:       kind,
 		Bodiless:   true,

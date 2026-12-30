@@ -178,10 +178,10 @@ func TestSessionOpenInSubmenuLocalLeaveTimerGraceAndCleanup(t *testing.T) {
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
-		BuildSessionMenu(a, &Host{
+		BuildSessionMenu(a, &Host{Deps: Deps{
 			OpenSessionWindow: func(string) {},
 			OpenSplitSession:  func(string) {},
-		})
+		}})
 	}, 640, 480)
 	defer tt.Close()
 	defer tt.SetLocale("")

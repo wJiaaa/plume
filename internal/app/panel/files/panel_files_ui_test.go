@@ -79,9 +79,11 @@ func TestFilesPaneTreeCreateRenameConfirmAndPreviewTree(t *testing.T) {
 	var openedPath, pickedPath string
 	a := &state.App{}
 	h := &Host{
-		OpenFilePreview: func(fp string) { openedPath = fp },
-		tabs:            map[int]*TabState{1: st},
-		previewTrees:    map[string]*TabState{"prev-1": st},
+		Deps: Deps{
+			OpenFilePreview: func(fp string) { openedPath = fp },
+		},
+		tabs:         map[int]*TabState{1: st},
+		previewTrees: map[string]*TabState{"prev-1": st},
 	}
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0.5)
 	p.Reduced = true
@@ -213,8 +215,10 @@ func TestFilesTreeBaseKeyboardNavigationAndA11y(t *testing.T) {
 	var openedPath string
 	a := &state.App{}
 	h := &Host{
-		OpenFilePreview: func(fp string) { openedPath = fp },
-		tabs:            map[int]*TabState{9: st},
+		Deps: Deps{
+			OpenFilePreview: func(fp string) { openedPath = fp },
+		},
+		tabs: map[int]*TabState{9: st},
 	}
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0.5)
 	p.Reduced = true

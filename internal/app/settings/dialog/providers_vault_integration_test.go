@@ -166,8 +166,8 @@ func TestRootManagedChatGPTPlanReadOnlyAndAutoPause(t *testing.T) {
 
 	// 验证外部插件 chatgpt-plan 模型进入全局列表且携带 route，增删模型写回插件源并强制全 0 定价。
 	idx := h.app.ModelIndexByID("chatgpt/gpt-5.4")
-	if idx < 0 || h.app.Models[idx].Route != llm.ProviderRouteChatGPTPlan {
-		t.Fatalf("ChatGPT 订阅模型未携带 chatgpt-plan route：%+v", h.app.Models)
+	if idx < 0 || h.app.Models()[idx].Route != llm.ProviderRouteChatGPTPlan {
+		t.Fatalf("ChatGPT 订阅模型未携带 chatgpt-plan route：%+v", h.app.Models())
 	}
 	added := catalog.DefaultProviderModel(providers.ChatGPTBaseURL, "gpt-5.4-mini")
 	added.Pricing = &llm.ModelPricing{Input: 99, Output: 199}

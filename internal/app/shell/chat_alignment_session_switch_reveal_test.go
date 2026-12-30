@@ -253,7 +253,7 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "查看状态"}}, Timestamp: now - 5000},
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "好的"}}, StopReason: llm.StopDone, Timestamp: now - 2000},
 		})
-		sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects[0].ID)
+		sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects()[0].ID)
 		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载仓库会话", func() bool {
 			v := h.app.CurrentView()

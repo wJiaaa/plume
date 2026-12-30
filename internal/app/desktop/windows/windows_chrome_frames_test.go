@@ -339,12 +339,13 @@ func TestPopoutWindowsFramesAllPlatforms(t *testing.T) {
 				Prefs:     stateprefs.NewStore(prefs),
 				Views:     map[string]*state.SessionView{"s-pop": {Id: "s-pop", Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}}},
 			}
-			hSess := &Host{
+			hSess := &Host{Deps: Deps{
 				WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},
 				SessionPopoutHost: SessionPopoutHost{
 					SessionActions:   &stubSessionActions{titleByID: func(string) string { return title }},
 					BuildChatPaneFor: func(_ *state.WindowScope, _ *state.PaneScope) { body() },
 				},
+			},
 			}
 			sw := &state.SessionPopoutWindow{SessionID: "s-pop", Win: &maxStatePopoutWin{}}
 			vSess := newView(aSess, hSess)
@@ -362,7 +363,7 @@ func TestPopoutWindowsFramesAllPlatforms(t *testing.T) {
 					Win:      &maxStatePopoutWin{},
 					TabRef:   statewf.PanelTabRef{ID: 3, Kind: string(statewf.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(3), SessionID: "s-main"}},
 				}
-				hp := &Host{
+				hp := &Host{Deps: Deps{
 					WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},
 					PanelPopoutMetaHost: PanelPopoutMetaHost{
 						PanelTabIcon:  func(statewf.PanelTabRef) *ui.SVG { return icons.FileText },
@@ -382,6 +383,7 @@ func TestPopoutWindowsFramesAllPlatforms(t *testing.T) {
 						},
 						BuildSinglePanelTabContent: func(_ *state.WindowScope, _ statewf.PanelTabRef, _ float32) { body() },
 					},
+				},
 					panelWindows: []*PanelPopoutWindow{pw},
 				}
 				vp := newView(ap, hp)

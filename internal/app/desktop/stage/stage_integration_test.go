@@ -241,12 +241,14 @@ func TestSidebarDeleteAndArchiveKeepOnlyExpectedSplitDrafts(t *testing.T) {
 					var sessHost *sidebarsess.Host
 					if wired {
 						sessHost = &sidebarsess.Host{
-							OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
-								if deleted {
-									h.stage.OnSessionDeleted(id)
-								} else if !wasArchived {
-									h.stage.OnSessionArchived(id, true)
-								}
+							Deps: sidebarsess.Deps{
+								OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
+									if deleted {
+										h.stage.OnSessionDeleted(id)
+									} else if !wasArchived {
+										h.stage.OnSessionArchived(id, true)
+									}
+								},
 							},
 						}
 					}

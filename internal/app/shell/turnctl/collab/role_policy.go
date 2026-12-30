@@ -205,11 +205,12 @@ func (s *Service) FindModelByIDOrModelID(id string) (pane.ComposerModel, bool) {
 		return pane.ComposerModel{}, false
 	}
 	if id = strings.TrimSpace(id); id != "" {
+		models := s.app.Models()
 		if idx := s.app.ModelIndexByID(id); idx >= 0 {
-			return s.app.Models[idx], true
+			return models[idx], true
 		}
-		if idx := slices.IndexFunc(s.app.Models, func(m pane.ComposerModel) bool { return m.ModelID == id }); idx >= 0 {
-			return s.app.Models[idx], true
+		if idx := slices.IndexFunc(models, func(m pane.ComposerModel) bool { return m.ModelID == id }); idx >= 0 {
+			return models[idx], true
 		}
 	}
 	return pane.ComposerModel{}, false
@@ -235,7 +236,7 @@ func (s *Service) ResolveTopLevelSpawnModel(sessionID, pinnedID string) (pane.Co
 	}
 	for _, cand := range []string{own, proj, strings.TrimSpace(s.app.Prefs.Model())} {
 		if idx := s.app.ModelIndexByID(cand); cand != "" && idx >= 0 {
-			return s.app.Models[idx], true
+			return s.app.Models()[idx], true
 		}
 	}
 	return s.app.ActiveModel()
@@ -273,7 +274,7 @@ func (s *Service) ResolveTurnModelOnUI(
 		return pane.ComposerModel{}, errors.New("collab: no model configured to run subsession")
 	}
 	if wantHarness != "" {
-		return resolveModelForHarness(s.app.Models, wantHarness, parentModel)
+		return resolveModelForHarness(s.app.Models(), wantHarness, parentModel)
 	}
 	for _, cand := range []string{sessionID, parentID} {
 		if m, ok := s.app.ModelForSession(cand); cand != "" && ok {
@@ -321,7 +322,7 @@ func (s *Service) ResolveInheritedModel(
 		}
 		// 存在父 Harness 时必须走严格引擎作用域匹配，避免同名 ModelID 绕过缺引擎守卫误选其他供应商。
 		if wantHarness != "" {
-			mdl, err = resolveModelForHarness(s.app.Models, wantHarness, strings.TrimSpace(parentModel))
+			mdl, err = resolveModelForHarness(s.app.Models(), wantHarness, strings.TrimSpace(parentModel))
 			return
 		}
 		mdl, err = s.ResolveTurnModelOnUI(parentModel, "", parentID, "", false)

@@ -51,7 +51,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-choice"}},
 		Views:     map[string]*state.SessionView{"sess-choice": view},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		SendChoiceCardMessage: func(_ string, cardKey, text string, reply workflow.OutcomeReply) {
 			lastCardKey = cardKey
 			lastReply = reply
@@ -70,6 +70,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 			app.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
 		},
 		DismissChoiceCard: func(_ string, _ string) {},
+	},
 	}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 
@@ -185,11 +186,12 @@ func TestChoiceCardPersistedInteractionCardAndStructuredOutcome(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-card"}},
 		Views:     map[string]*state.SessionView{"sess-card": view},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		SendChoiceCardMessage: func(_ string, _, _ string, reply workflow.OutcomeReply) {
 			gotReply = reply
 		},
 		DismissChoiceCard: func(string, string) {},
+	},
 	}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 	tester := ui.NewTester(func() {
@@ -248,9 +250,10 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-steward-choice"}},
 		Views:     map[string]*state.SessionView{"sess-steward-choice": view},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		SendChoiceCardMessage: func(string, string, string, workflow.OutcomeReply) {},
 		DismissChoiceCard:     func(string, string) {},
+	},
 	}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 

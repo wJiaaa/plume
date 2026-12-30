@@ -26,11 +26,12 @@ func TestAskUserWizardBackReviseAndSubmit(t *testing.T) {
 
 	var resolved workflow.AskUserReply
 	resolvedCount := 0
-	h := &Host{
+	h := &Host{Deps: Deps{
 		ResolveAskUser: func(_ string, reply workflow.AskUserReply) {
 			resolved = reply
 			resolvedCount++
 		},
+	},
 	}
 	pa := &state.PendingApproval{
 		Req:  agent.ApprovalRequest{ID: "req-ask-wiz-1", SessionID: cp.SessionID},
@@ -190,11 +191,12 @@ func TestAskUserWizardJumpAheadAndCollapsePreservesDraft(t *testing.T) {
 
 	var resolved workflow.AskUserReply
 	resolvedCount := 0
-	h := &Host{
+	h := &Host{Deps: Deps{
 		ResolveAskUser: func(_ string, reply workflow.AskUserReply) {
 			resolved = reply
 			resolvedCount++
 		},
+	},
 	}
 	pa := &state.PendingApproval{
 		Req:  agent.ApprovalRequest{ID: "req-ask-wiz-2", SessionID: cp.SessionID},

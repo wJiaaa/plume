@@ -103,7 +103,9 @@ func TestPanelMaximizeSmoothlyReflowsMarkdownWithoutRebuild(t *testing.T) {
 	}
 	h := &Host{
 		Preview: &preview.Host{
-			ReplyMarkdownTheme: func(theme.Palette) *markdown.Theme { return markdown.DefaultTheme(ui.Current().Theme()) },
+			Deps: preview.Deps{
+				ReplyMarkdownTheme: func(theme.Palette) *markdown.Theme { return markdown.DefaultTheme(ui.Current().Theme()) },
+			},
 		},
 		PopoutPanelTab: func(int) {},
 	}

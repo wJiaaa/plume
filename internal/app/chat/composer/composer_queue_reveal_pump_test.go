@@ -28,9 +28,9 @@ func TestComposerQueueStripKeepsWaitingStatusDuringRevealPump(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-reveal-pump-strip",
 		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
-		Models:    []pane.ComposerModel{{Id: "m1", Name: "Claude", Provider: "Anthropic", ContextTokens: 200000}},
 		Views:     map[string]*state.SessionView{"s-reveal-pump-strip": sv},
 	}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "m1", Name: "Claude", Provider: "Anthropic", ContextTokens: 200000}})
 	v := newView(a, &Host{})
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-reveal-pump-strip"

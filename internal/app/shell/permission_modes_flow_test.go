@@ -65,11 +65,11 @@ func (c *modeChat) run(cmd string) *statetranscript.ToolCallEntry {
 	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return &approvalTestModel{command: cmd, reply: ranReply}
 	}
-	h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
+	h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models()[0])
 	var bash *statetranscript.ToolCallEntry
 	h.applyUntil("这一轮收尾", func() bool {
-		if len(h.app.AgentRuntime.Approvals) > 0 {
-			c.t.Fatalf("不应出批准卡：%+v", h.app.AgentRuntime.Approvals[0].Req)
+		if len(h.app.AgentRuntime.Approvals()) > 0 {
+			c.t.Fatalf("不应出批准卡：%+v", h.app.AgentRuntime.Approvals()[0].Req)
 		}
 		for _, msg := range h.app.Views[c.sid].Messages {
 			for _, tc := range msg.ToolCalls {
@@ -129,14 +129,14 @@ func TestMainChatAutoAsksRiskyWithCard(t *testing.T) {
 			h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 				return &approvalTestModel{command: cmdOf(c), reply: ranReply}
 			}
-			h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
+			h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models()[0])
 			var reqID string
 			h.applyUntil("危险命令应弹出人工审批卡", func() bool {
 				h.tester.Frame()
-				if len(h.app.AgentRuntime.Approvals) == 0 {
+				if len(h.app.AgentRuntime.Approvals()) == 0 {
 					return false
 				}
-				reqID = h.app.AgentRuntime.Approvals[0].Req.ID
+				reqID = h.app.AgentRuntime.Approvals()[0].Req.ID
 				return h.tester.HasText(m.ApprovalAllowOnce())
 			})
 			chattools.ResolveApproval(&h.app.App, reqID, agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman})
@@ -228,26 +228,26 @@ func TestMainChatSwitchToFullAccessMidTurn(t *testing.T) {
 	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return &approvalTestModel{command: "echo hi && printf ok > first.txt", more: []string{"printf ok > second.txt"}, reply: ranReply}
 	}
-	h.app.turns.StartTurn(h.app.CurrentView(), "跑两条", nil, false, h.app.Models[0])
+	h.app.turns.StartTurn(h.app.CurrentView(), "跑两条", nil, false, h.app.Models()[0])
 	var cardID string
 	h.applyUntil("第一条命令出批准卡", func() bool {
 		h.tester.Frame()
-		if len(h.app.AgentRuntime.Approvals) == 0 {
+		if len(h.app.AgentRuntime.Approvals()) == 0 {
 			return false
 		}
-		cardID = h.app.AgentRuntime.Approvals[0].Req.ID
+		cardID = h.app.AgentRuntime.Approvals()[0].Req.ID
 		return h.tester.HasText(m.ApprovalAllowOnce())
 	})
 	dumpSwitchShot(t, h, "main-switch-before")
 	switchToFullAccess(t, h, m.SettingsPermissionAsk())
 	h.applyUntil("卡消失、这一轮收尾", func() bool {
 		h.tester.Frame()
-		for _, pa := range h.app.AgentRuntime.Approvals {
+		for _, pa := range h.app.AgentRuntime.Approvals() {
 			if pa.Req.ID != cardID {
 				t.Fatalf("切到完全访问后不应再出批准卡：%+v", pa.Req)
 			}
 		}
-		return len(h.app.AgentRuntime.Approvals) == 0 && !h.app.IsRunning(c.sid)
+		return len(h.app.AgentRuntime.Approvals()) == 0 && !h.app.IsRunning(c.sid)
 	})
 	h.settle()
 	if h.tester.HasText(m.ApprovalAllowOnce()) {

@@ -113,180 +113,182 @@ func (h *panelTestHarness) notifySettings() {
 
 func (h *panelTestHarness) host(inlineHeaderTabs bool) *Host {
 	return &Host{
-		InlineHeaderTabs: inlineHeaderTabs,
-		WatchLocal: func(c *ui.Context, fn func()) func() {
-			wrapped := func() {
-				if c != nil {
-					c.Post(fn)
-					return
+		Deps: Deps{
+			InlineHeaderTabs: inlineHeaderTabs,
+			WatchLocal: func(c *ui.Context, fn func()) func() {
+				wrapped := func() {
+					if c != nil {
+						c.Post(fn)
+						return
+					}
+					fn()
 				}
-				fn()
-			}
-			h.localListeners = append(h.localListeners, wrapped)
-			return func() {}
-		},
-		Snapshot: func(_ int, _ string) PanelSnapshot {
-			return h.snap
-		},
-		WebViewAvailable: func() bool { return true },
-		Focused:          func(_ int) bool { return !h.snap.Blurred },
-		SyncMount: func(info MountInfo) (bool, error) {
-			h.mounts = append(h.mounts, info)
-			return false, nil
-		},
-		OnVisibilityChange: func(_ int, shown bool) {
-			h.visibilities = append(h.visibilities, shown)
-		},
-		Navigate: func(_ int, _, webTabID, op string, done func(error)) {
-			h.navOps = append(h.navOps, [2]string{webTabID, op})
-			if op == "reload" {
-				h.snap.RedirectLoopBlocked = false
-			}
-			if done != nil {
-				done(nil)
-			}
-		},
-		OpenFromOmnibox: func(tabID int, sessionID, cwd, input string, newTab bool, done func(error)) {
-			h.omniboxCalls = append(h.omniboxCalls, recordedOmniboxCall{
-				tabID: tabID, sessionID: sessionID, cwd: cwd, input: input, newTab: newTab,
-			})
-			if done != nil {
-				done(nil)
-			}
-		},
-		SwitchTab: func(_ int, _, webTabID string) error {
-			h.switchCalls = append(h.switchCalls, webTabID)
-			h.snap.ActiveTabID = webTabID
-			for i := range h.snap.Tabs {
-				h.snap.Tabs[i].ActiveForUser = h.snap.Tabs[i].ID == webTabID
-			}
-			return nil
-		},
-		CloseTab: func(_ int, _, webTabID string) error {
-			h.closeCalls = append(h.closeCalls, webTabID)
-			next := make([]WebTab, 0, len(h.snap.Tabs))
-			for _, t := range h.snap.Tabs {
-				if t.ID != webTabID {
-					next = append(next, t)
+				h.localListeners = append(h.localListeners, wrapped)
+				return func() {}
+			},
+			Snapshot: func(_ int, _ string) PanelSnapshot {
+				return h.snap
+			},
+			WebViewAvailable: func() bool { return true },
+			Focused:          func(_ int) bool { return !h.snap.Blurred },
+			SyncMount: func(info MountInfo) (bool, error) {
+				h.mounts = append(h.mounts, info)
+				return false, nil
+			},
+			OnVisibilityChange: func(_ int, shown bool) {
+				h.visibilities = append(h.visibilities, shown)
+			},
+			Navigate: func(_ int, _, webTabID, op string, done func(error)) {
+				h.navOps = append(h.navOps, [2]string{webTabID, op})
+				if op == "reload" {
+					h.snap.RedirectLoopBlocked = false
 				}
-			}
-			h.snap.Tabs = next
-			return nil
-		},
-		WakeTab: func(_ int, _, webTabID string, done func(error)) {
-			h.wakeCalls = append(h.wakeCalls, webTabID)
-			for i := range h.snap.Tabs {
-				if h.snap.Tabs[i].ID == webTabID {
-					h.snap.Tabs[i].Sleeping = false
-					h.snap.Tabs[i].Loaded = true
+				if done != nil {
+					done(nil)
 				}
-			}
-			if done != nil {
-				done(nil)
-			}
-		},
-		SetViewport: func(_ int, _, webTabID string, vp browserdata.ViewportSpec, done func(error)) {
-			h.viewportCalls = append(h.viewportCalls, vp)
-			for i := range h.snap.Tabs {
-				if h.snap.Tabs[i].ID == webTabID {
-					h.snap.Tabs[i].Viewport = vp
+			},
+			OpenFromOmnibox: func(tabID int, sessionID, cwd, input string, newTab bool, done func(error)) {
+				h.omniboxCalls = append(h.omniboxCalls, recordedOmniboxCall{
+					tabID: tabID, sessionID: sessionID, cwd: cwd, input: input, newTab: newTab,
+				})
+				if done != nil {
+					done(nil)
 				}
-			}
-			if done != nil {
-				done(nil)
-			}
-		},
-		OpenDevTools: func(_ int, _, webTabID string) error {
-			h.devToolsCalls = append(h.devToolsCalls, webTabID)
-			return nil
-		},
-		OpenExternal: func(rawURL string) error {
-			h.externalCalls = append(h.externalCalls, rawURL)
-			return nil
-		},
-		RecoverCrash: func(_ int, _, webTabID string) error {
-			h.crashRecovers = append(h.crashRecovers, webTabID)
-			h.snap.Crashed = false
-			return nil
-		},
-		ToggleInspect: func(_ int, _, _ string, active bool) error {
-			h.inspectToggles = append(h.inspectToggles, active)
-			h.snap.InspectActive = active
-			if !active {
+			},
+			SwitchTab: func(_ int, _, webTabID string) error {
+				h.switchCalls = append(h.switchCalls, webTabID)
+				h.snap.ActiveTabID = webTabID
+				for i := range h.snap.Tabs {
+					h.snap.Tabs[i].ActiveForUser = h.snap.Tabs[i].ID == webTabID
+				}
+				return nil
+			},
+			CloseTab: func(_ int, _, webTabID string) error {
+				h.closeCalls = append(h.closeCalls, webTabID)
+				next := make([]WebTab, 0, len(h.snap.Tabs))
+				for _, t := range h.snap.Tabs {
+					if t.ID != webTabID {
+						next = append(next, t)
+					}
+				}
+				h.snap.Tabs = next
+				return nil
+			},
+			WakeTab: func(_ int, _, webTabID string, done func(error)) {
+				h.wakeCalls = append(h.wakeCalls, webTabID)
+				for i := range h.snap.Tabs {
+					if h.snap.Tabs[i].ID == webTabID {
+						h.snap.Tabs[i].Sleeping = false
+						h.snap.Tabs[i].Loaded = true
+					}
+				}
+				if done != nil {
+					done(nil)
+				}
+			},
+			SetViewport: func(_ int, _, webTabID string, vp browserdata.ViewportSpec, done func(error)) {
+				h.viewportCalls = append(h.viewportCalls, vp)
+				for i := range h.snap.Tabs {
+					if h.snap.Tabs[i].ID == webTabID {
+						h.snap.Tabs[i].Viewport = vp
+					}
+				}
+				if done != nil {
+					done(nil)
+				}
+			},
+			OpenDevTools: func(_ int, _, webTabID string) error {
+				h.devToolsCalls = append(h.devToolsCalls, webTabID)
+				return nil
+			},
+			OpenExternal: func(rawURL string) error {
+				h.externalCalls = append(h.externalCalls, rawURL)
+				return nil
+			},
+			RecoverCrash: func(_ int, _, webTabID string) error {
+				h.crashRecovers = append(h.crashRecovers, webTabID)
+				h.snap.Crashed = false
+				return nil
+			},
+			ToggleInspect: func(_ int, _, _ string, active bool) error {
+				h.inspectToggles = append(h.inspectToggles, active)
+				h.snap.InspectActive = active
+				if !active {
+					h.snap.Inspect = nil
+				}
+				return nil
+			},
+			SendInspect: func(tabID int, sessionID, webTabID string, captureScreenshot bool) error {
+				h.inspectSends = append(h.inspectSends, recordedInspectSend{
+					tabID: tabID, sessionID: sessionID, webTabID: webTabID, captureScreenshot: captureScreenshot,
+				})
 				h.snap.Inspect = nil
-			}
-			return nil
-		},
-		SendInspect: func(tabID int, sessionID, webTabID string, captureScreenshot bool) error {
-			h.inspectSends = append(h.inspectSends, recordedInspectSend{
-				tabID: tabID, sessionID: sessionID, webTabID: webTabID, captureScreenshot: captureScreenshot,
-			})
-			h.snap.Inspect = nil
-			h.snap.InspectActive = false
-			return nil
-		},
-		DismissInspect: func(_ int, _, _ string) error {
-			h.inspectDismiss++
-			h.snap.Inspect = nil
-			h.snap.InspectActive = false
-			return nil
-		},
-		ResolveApproval: func(sessionID, approvalID string, approved, always bool) error {
-			h.approvals = append(h.approvals, recordedApproval{
-				sessionID: sessionID, approvalID: approvalID, approved: approved, always: always,
-			})
-			next := make([]Approval, 0, len(h.snap.Approvals))
-			for _, a := range h.snap.Approvals {
-				if a.ID != approvalID {
-					next = append(next, a)
+				h.snap.InspectActive = false
+				return nil
+			},
+			DismissInspect: func(_ int, _, _ string) error {
+				h.inspectDismiss++
+				h.snap.Inspect = nil
+				h.snap.InspectActive = false
+				return nil
+			},
+			ResolveApproval: func(sessionID, approvalID string, approved, always bool) error {
+				h.approvals = append(h.approvals, recordedApproval{
+					sessionID: sessionID, approvalID: approvalID, approved: approved, always: always,
+				})
+				next := make([]Approval, 0, len(h.snap.Approvals))
+				for _, a := range h.snap.Approvals {
+					if a.ID != approvalID {
+						next = append(next, a)
+					}
 				}
-			}
-			h.snap.Approvals = next
-			return nil
+				h.snap.Approvals = next
+				return nil
+			},
+			StopTakeover: func(_ string) error {
+				h.stopTakeovers++
+				h.snap.AgentLock = browserdata.AgentLockState{}
+				h.snap.ActiveTabLock = browserdata.AgentLockState{}
+				return nil
+			},
+			TrustCert: func(_, webTabID string) error {
+				h.trustCerts = append(h.trustCerts, webTabID)
+				h.snap.CertErr = nil
+				h.snap.LoadErr = ""
+				h.notifyLocal()
+				return nil
+			},
+			DismissCertErr: func(_, webTabID string) {
+				h.dismissCerts = append(h.dismissCerts, webTabID)
+				h.snap.CertErr = nil
+				h.notifyLocal()
+			},
+			SubmitAuth: func(sessionID, webTabID, username, password string) error {
+				h.authSubmits = append(h.authSubmits, recordedAuthSubmit{
+					sessionID: sessionID, webTabID: webTabID, username: username, password: password,
+				})
+				h.snap.AuthPrompt = nil
+				h.notifyLocal()
+				return nil
+			},
+			DismissAuth: func(_, webTabID string) {
+				h.authDismisses = append(h.authDismisses, webTabID)
+				h.snap.AuthPrompt = nil
+				h.notifyLocal()
+			},
+			GrantPermission: func(_, _ string, reload bool) error {
+				h.permGrants = append(h.permGrants, reload)
+				h.snap.PermPrompt = nil
+				h.notifyLocal()
+				return nil
+			},
+			DenyPermission: func(_, webTabID string) {
+				h.permDenies = append(h.permDenies, webTabID)
+				h.snap.PermPrompt = nil
+				h.notifyLocal()
+			},
+			StartPage: h.startPageHost(),
 		},
-		StopTakeover: func(_ string) error {
-			h.stopTakeovers++
-			h.snap.AgentLock = browserdata.AgentLockState{}
-			h.snap.ActiveTabLock = browserdata.AgentLockState{}
-			return nil
-		},
-		TrustCert: func(_, webTabID string) error {
-			h.trustCerts = append(h.trustCerts, webTabID)
-			h.snap.CertErr = nil
-			h.snap.LoadErr = ""
-			h.notifyLocal()
-			return nil
-		},
-		DismissCertErr: func(_, webTabID string) {
-			h.dismissCerts = append(h.dismissCerts, webTabID)
-			h.snap.CertErr = nil
-			h.notifyLocal()
-		},
-		SubmitAuth: func(sessionID, webTabID, username, password string) error {
-			h.authSubmits = append(h.authSubmits, recordedAuthSubmit{
-				sessionID: sessionID, webTabID: webTabID, username: username, password: password,
-			})
-			h.snap.AuthPrompt = nil
-			h.notifyLocal()
-			return nil
-		},
-		DismissAuth: func(_, webTabID string) {
-			h.authDismisses = append(h.authDismisses, webTabID)
-			h.snap.AuthPrompt = nil
-			h.notifyLocal()
-		},
-		GrantPermission: func(_, _ string, reload bool) error {
-			h.permGrants = append(h.permGrants, reload)
-			h.snap.PermPrompt = nil
-			h.notifyLocal()
-			return nil
-		},
-		DenyPermission: func(_, webTabID string) {
-			h.permDenies = append(h.permDenies, webTabID)
-			h.snap.PermPrompt = nil
-			h.notifyLocal()
-		},
-		StartPage: h.startPageHost(),
 	}
 }
 

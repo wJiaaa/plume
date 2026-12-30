@@ -107,7 +107,7 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-ui"}},
 		Views:     map[string]*state.SessionView{"sess-ui": view},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		SendNativeUIMessage: func(_, _, disp, model string, _ uint64) bool {
 			gotDisp = disp
 			gotModel = model
@@ -117,6 +117,7 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 			savedKey = key
 			savedRaw = append(json.RawMessage(nil), raw...)
 		},
+	},
 	}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 
@@ -196,7 +197,7 @@ func TestNativeUIBlockPreservesCapturedEpochAcrossPluginNotifications(t *testing
 
 	var gotEpoch uint64
 	var gotAuthExecuted bool
-	host := &Host{
+	host := &Host{Deps: Deps{
 		SendNativeUIMessage: func(sid, key, disp, model string, proposalEpoch uint64) bool {
 			gotEpoch = proposalEpoch
 			return app.AuthorizeNativeUISend(sid, key, disp, model, "auto", proposalEpoch, func() bool {
@@ -204,6 +205,7 @@ func TestNativeUIBlockPreservesCapturedEpochAcrossPluginNotifications(t *testing
 				return true
 			})
 		},
+	},
 	}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	tt := ui.NewTester(func() {
@@ -263,7 +265,7 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 		Sessions:  []session.Summary{{ID: "sess-guard"}},
 		Views:     map[string]*state.SessionView{"sess-guard": view},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		RecordNativeUIDiagnostic: func(_, _, msg string) {
 			diags = append(diags, msg)
 		},
@@ -271,6 +273,7 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 			sentCount++
 			return true
 		},
+	},
 	}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 
@@ -324,10 +327,11 @@ func TestNativeUIBlockUnrecoverableRendersFallbackAndReportsDiag(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-fallback"}},
 		Views:     map[string]*state.SessionView{"sess-fallback": view},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		RecordNativeUIDiagnostic: func(_, _, msg string) {
 			diags = append(diags, msg)
 		},
+	},
 	}
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 
@@ -491,10 +495,11 @@ func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "s-diag"}},
 		Views:     map[string]*state.SessionView{"s-diag": sv},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		RecordNativeUIDiagnostic: func(_, blockKey, _ string) {
 			seenKeys[blockKey]++
 		},
+	},
 	}
 	tt := ui.NewTester(func() {
 		opts := OptionsForSession(app, host, lightPal, "", "s-diag", msg.Id, KindReply)

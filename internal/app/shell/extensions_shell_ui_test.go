@@ -151,7 +151,7 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "好的。"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
 	proj := project.Project{ID: "proj-wave4b-scripts", Name: "Wave4B Scripts", Path: cwd}
-	h.app.Projects = append(h.app.Projects, proj)
+	h.app.AppendProject(proj)
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
 	h.app.PatchSessionSummary(sid, func(s *session.Summary) {
 		s.ProjectID = proj.ID
@@ -304,7 +304,7 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	// 3. 验证 UI P1-5：s1 的 Elicitation 在当前停留在 s2 时不串显表单，仅显示「前往处理」，点击后切回 s1 显示表单。
 	h.app.sessions.OpenSession(s2)
 	h.settle()
-	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindElicitation,
 		Req:  agent.ApprovalRequest{ID: "elicit-iso-1", SessionID: s1, Title: "IsoMCP", ToolName: "mcp_elicitation"},
 		Elicit: stateext.NewElicitationForm(mcp.ElicitContext{
@@ -340,7 +340,7 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	if !slices.Contains(h.tester.Texts(), "仅属于会话一的敏感表单") {
 		t.Fatalf("切回源会话后应渲染完整 Elicitation 表单，画面=%q", h.tester.Texts())
 	}
-	h.app.AgentRuntime.Approvals = nil
+	h.app.AgentRuntime.ClearApprovals()
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
@@ -432,7 +432,7 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "hi"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
 	proj := project.Project{ID: "proj-wave4b-ext", Name: "Wave4B Ext", Path: cwd}
-	h.app.Projects = append(h.app.Projects, proj)
+	h.app.AppendProject(proj)
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
 	h.app.PatchSessionSummary(sid, func(s *session.Summary) {
 		s.ProjectID = proj.ID
@@ -443,7 +443,7 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	// 1. UI P1-3：切至扩展页，顶栏与扩展主区不得残留旧对话标题（收起常驻侧栏后全画面彻底不见），Esc 不得触发 stopCurrent。
 	stopped := false
 	h.app.Views[sid].Cancel = func() { stopped = true }
-	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabSkills)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
 	notifyTestChatSignals(&h.app.App)
@@ -481,7 +481,7 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	}
 
 	// 扩展页下 openSession 自动切回 PageChats。
-	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabConnectors)
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabConnectors)
 	h.app.sessions.OpenSession("")
 	h.settle()
 	if h.app.AgentRuntime.SidebarNav.IsExtensions() {
@@ -609,7 +609,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	if _, ok := h.tester.Find(m.SidebarNavLabel()); !ok {
 		t.Fatalf("窄窗对话页开启侧栏时应渲染侧栏抽屉")
 	}
-	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabSkills)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
 	h.notifyAll()
@@ -636,7 +636,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	}
 
 	// 2. 切到扩展页后按终端搜索快捷键（macOS ⌘F / 其他 Ctrl+Shift+F）：应留在扩展页且不打开隐藏的终端搜索栏。
-	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabSkills)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
 	h.notifyAll()
@@ -669,7 +669,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 		{"Cmd+Alt+P", ui.Cmd | ui.Alt, ui.KeyP},
 	}
 	for _, tc := range cases {
-		h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+		h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabSkills)
 		h.app.SyncStageNav()
 		h.notifyAll()
 		h.settle()
@@ -679,7 +679,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 			t.Fatalf("扩展页按 %s 后应自动退出扩展页切回对话页", tc.name)
 		}
 	}
-	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabSkills)
 	h.app.SetSidebarOpen(true)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
@@ -702,7 +702,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	if h.app.CurrentID != "" {
 		t.Fatalf("前置应位于欢迎页，实际 CurrentID=%q", h.app.CurrentID)
 	}
-	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindElicitation,
 		Req:  agent.ApprovalRequest{ID: "elicit-welcome-1", SessionID: s1, Title: "WelcomeIsoMCP", ToolName: "mcp_elicitation"},
 		Elicit: stateext.NewElicitationForm(mcp.ElicitContext{
@@ -738,6 +738,6 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	if !slices.Contains(h.tester.Texts(), "欢迎页绝不可直接展示的后台会话敏感表单") {
 		t.Fatalf("切回源会话 %q 后应渲染完整 Elicitation 表单卡，画面=%q", s1, h.tester.Texts())
 	}
-	h.app.AgentRuntime.Approvals = nil
+	h.app.AgentRuntime.ClearApprovals()
 	h.app.BumpApprovals()
 }

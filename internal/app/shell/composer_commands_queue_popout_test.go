@@ -69,8 +69,8 @@ func TestComposerClearInheritsProjectManagePreservesAttachmentsAndAsyncAbort(t *
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).DeleteTarget = &commands.DiskCommand{Name: "x"}
 
 	h.app.turns.SubmitComposer("/commands", false, nil)
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands || h.app.Composer.Input != "" {
-		t.Fatalf("/commands 应清空文本并打开命令设置：open=%v sec=%q input=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.app.Composer.Input)
+	if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SecCommands || h.app.Composer.Input != "" {
+		t.Fatalf("/commands 应清空文本并打开命令设置：open=%v sec=%q input=%q", h.app.Settings.IsOpen(), h.app.Settings.Section(), h.app.Composer.Input)
 	}
 	if len(h.app.Composer.Attachments) != 1 || len(h.app.Composer.Quotes) != 1 {
 		t.Fatalf("/commands 不应丢弃附件或引文：atts=%d quotes=%d", len(h.app.Composer.Attachments), len(h.app.Composer.Quotes))
@@ -261,7 +261,7 @@ func TestComposerQueueOrderStoppedConsecutiveSteerAndResend(t *testing.T) {
 
 	h.app.turns.SendFromComposer("待重发原始消息")
 	h.applyUntil("原始轮次启动", func() bool { return len(om2.promptsCopy()) == 1 })
-	view.PendingResend = &state.PendingModelResend{ModelID: h.app.Models[0].Id, Text: "重发替换消息"}
+	view.PendingResend = &state.PendingModelResend{ModelID: h.app.Models()[0].Id, Text: "重发替换消息"}
 	view.PendingSendNow = &session.QueueItem{ID: "steer-during-resend", Text: "重发期纠偏"}
 	view.Cancel()
 
@@ -285,7 +285,7 @@ func TestComposerSubmitGuardsAcrossWindows(t *testing.T) {
 			t.Run(window+"/"+strings.TrimPrefix(raw, "/"), func(t *testing.T) {
 				h := newHarness(t)
 				seedPopoutParityModels(h.app)
-				s, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{Model: h.app.Models[0].Id})
+				s, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{Model: h.app.Models()[0].Id})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -309,7 +309,7 @@ func TestComposerSubmitGuardsAcrossWindows(t *testing.T) {
 				submit(raw, false, nil)
 				if raw == "/commands" {
 					draft.Text = ""
-					if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands {
+					if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SecCommands {
 						t.Error("应打开命令设置")
 					}
 					h.app.CloseSettings()
@@ -388,15 +388,15 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 	swDraft := sw.EnsurePane().EnsureComposer()
 	swDraft.Input = "/commands extra"
 	deskwin.SubmitSessionWindowComposer(&h.app.App, &h.app.desktop.windows, sw, swDraft.Input, false, nil)
-	if h.app.Settings.SettingsOpen || swDraft.Input != "/commands extra" || len(sw.PendingToasts) == 0 || sw.PendingToasts[0].Type != "error" || sw.PendingToasts[0].Title != m.CmdNoArgs() {
-		t.Fatalf("独立窗 /commands 带参应弹 error Toast 并保留输入：settings=%v input=%q toasts=%+v", h.app.Settings.SettingsOpen, swDraft.Input, sw.PendingToasts)
+	if h.app.Settings.IsOpen() || swDraft.Input != "/commands extra" || len(sw.PendingToasts) == 0 || sw.PendingToasts[0].Type != "error" || sw.PendingToasts[0].Title != m.CmdNoArgs() {
+		t.Fatalf("独立窗 /commands 带参应弹 error Toast 并保留输入：settings=%v input=%q toasts=%+v", h.app.Settings.IsOpen(), swDraft.Input, sw.PendingToasts)
 	}
 	sw.PendingToasts = nil
 
 	swDraft.Input = "/commands"
 	deskwin.SubmitSessionWindowComposer(&h.app.App, &h.app.desktop.windows, sw, swDraft.Input, false, nil)
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands || swDraft.Input != "" || mainFocused == 0 {
-		t.Fatalf("独立窗 /commands 无参（无模型）应清输入、打开命令设置并聚焦主窗：open=%v sec=%q input=%q focused=%d", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, swDraft.Input, mainFocused)
+	if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SecCommands || swDraft.Input != "" || mainFocused == 0 {
+		t.Fatalf("独立窗 /commands 无参（无模型）应清输入、打开命令设置并聚焦主窗：open=%v sec=%q input=%q focused=%d", h.app.Settings.IsOpen(), h.app.Settings.Section(), swDraft.Input, mainFocused)
 	}
 	h.app.CloseSettings()
 

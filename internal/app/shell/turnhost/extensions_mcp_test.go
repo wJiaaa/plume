@@ -35,12 +35,12 @@ func TestPluginMCPDiscoveryAndIndependentState(t *testing.T) {
 		t.Fatal(err)
 	}
 	enabled := true
-	rt.Ext.PluginMCPDirs = func() []store.PluginDir {
+	rt.Ext.SetPluginMCPDirs(func() []store.PluginDir {
 		if !enabled {
 			return nil
 		}
 		return []store.PluginDir{{Name: "com.example.fixture", Dir: pluginDir}}
-	}
+	})
 	cfg := store.ConfigFile{Servers: []store.ServerConfig{{ID: "manual", Name: "manual", Transport: store.TransportStdio, Command: "/usr/bin/false"}}}
 	if err := writeUserMCPConfig(s, userMCPConfigPath(s), cfg); err != nil {
 		t.Fatal(err)
@@ -197,9 +197,6 @@ func TestExtensionsHubConnectorOAuthLoginTriggersAuthURL(t *testing.T) {
 	})
 
 	s := &state.App{RT: rt, DataDir: dataDir}
-	s.AgentRuntime.ExtensionsHub.ActiveTab = stateext.TabConnectors
-	s.AgentRuntime.ExtensionsHub.EnsureInit()
-
 	authURLCh := make(chan string, 2)
 	th := &Host{
 		WorkspaceOps: WorkspaceOps{
@@ -212,6 +209,9 @@ func TestExtensionsHubConnectorOAuthLoginTriggersAuthURL(t *testing.T) {
 			},
 		},
 	}
+	hub := th.ExtensionsHub()
+	hub.ActiveTab = stateext.TabConnectors
+	hub.EnsureInit()
 	InitExtensionsRuntime(s, th, nil)
 	t.Cleanup(func() {
 		lifeCancel()
@@ -286,10 +286,10 @@ func TestExtensionsHubConnectorOAuthLoginTriggersAuthURL(t *testing.T) {
 	}
 	tester.Frame()
 
-	if !s.AgentRuntime.ExtensionsHub.IsOAuthInFlight(srvCfg.ID) {
+	if !hub.IsOAuthInFlight(srvCfg.ID) {
 		t.Fatal("点击 OAuth 登录按钮后应进入 OAuthInFlight 状态")
 	}
-	if s.AgentRuntime.ExtensionsHub.OAuthCancels[srvCfg.ID] == nil {
+	if hub.OAuthCancels[srvCfg.ID] == nil {
 		t.Fatal("点击 OAuth 登录按钮后必须经宿主 BeginOAuth 登记取消句柄，而非仅 UI 置位导致宿主跳过")
 	}
 
@@ -305,7 +305,7 @@ func TestExtensionsHubConnectorOAuthLoginTriggersAuthURL(t *testing.T) {
 			openedAuthURL = u
 		case <-deadline.C:
 			t.Fatalf("等待打开 OAuth 授权页超时：inflight=%v actionErr=%q",
-				s.AgentRuntime.ExtensionsHub.IsOAuthInFlight(srvCfg.ID), s.AgentRuntime.ExtensionsHub.ActionError)
+				hub.IsOAuthInFlight(srvCfg.ID), hub.ActionError)
 		}
 	}
 
@@ -347,18 +347,18 @@ func TestExtensionsHubConnectorOAuthLoginTriggersAuthURL(t *testing.T) {
 
 	finishDeadline := time.NewTimer(3 * time.Second)
 	defer finishDeadline.Stop()
-	for s.AgentRuntime.ExtensionsHub.IsOAuthInFlight(srvCfg.ID) {
+	for hub.IsOAuthInFlight(srvCfg.ID) {
 		select {
 		case fn := <-uiTasks:
 			fn()
 			tester.Frame()
 		case <-finishDeadline.C:
-			t.Fatalf("等待 OAuth 登录收尾超时：actionErr=%q", s.AgentRuntime.ExtensionsHub.ActionError)
+			t.Fatalf("等待 OAuth 登录收尾超时：actionErr=%q", hub.ActionError)
 		}
 	}
 
-	if s.AgentRuntime.ExtensionsHub.ActionError != "" {
-		t.Fatalf("OAuth 登录后不应产生错误横幅: %q", s.AgentRuntime.ExtensionsHub.ActionError)
+	if hub.ActionError != "" {
+		t.Fatalf("OAuth 登录后不应产生错误横幅: %q", hub.ActionError)
 	}
 	foundToast := false
 	for _, toast := range s.PendingToasts {

@@ -192,9 +192,9 @@ func TestCapextCompleteAndAgentRegistrySynthesisGuard(t *testing.T) {
 		t.Fatalf("探测后应缓存该目录斜杠命令，实际：%#v", gotCmds)
 	}
 
-	// 2. 验证 a.Models 已单向合成直连 API + Magpie + AgentRegistry 外部模型。
+	// 2. 验证 a.Models() 已单向合成直连 API + Magpie + AgentRegistry 外部模型。
 	var hasDirect, hasMagpie, hasCodex bool
-	for _, m := range a.Models {
+	for _, m := range a.Models() {
 		switch m.Id {
 		case "openai/gpt-5":
 			hasDirect = m.EngineMeta().CanDirectAPI()
@@ -205,7 +205,7 @@ func TestCapextCompleteAndAgentRegistrySynthesisGuard(t *testing.T) {
 		}
 	}
 	if !hasDirect || !hasMagpie || !hasCodex {
-		t.Fatalf("合成模型集合不完整: direct=%v magpie=%v codex=%v models=%+v", hasDirect, hasMagpie, hasCodex, a.Models)
+		t.Fatalf("合成模型集合不完整: direct=%v magpie=%v codex=%v models=%+v", hasDirect, hasMagpie, hasCodex, a.Models())
 	}
 
 	// 3. capabilities.Desktop.Complete 严格拒绝外部 CLI 引擎，仅放行 host_models 真 API 与 Magpie。

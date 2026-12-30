@@ -530,7 +530,7 @@ func (s *Service) peerLiveStatuses(ctx context.Context, ids []string) map[string
 			if v := s.app.Views[id]; v != nil {
 				info.Running = v.Cancel != nil
 			}
-			info.WaitingApproval = state.HasPendingApproval(s.app.AgentRuntime.Approvals, id)
+			info.WaitingApproval = state.HasPendingApproval(s.app.AgentRuntime.Approvals(), id)
 			if s.turns != nil {
 				info.ActiveTurnID = s.turns.ActiveTurnID(id)
 				perm, _, _ := s.turns.EffectivePermissionForSession(id)

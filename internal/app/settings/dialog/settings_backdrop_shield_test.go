@@ -71,7 +71,7 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 		for _, tc := range pts {
 			h.tester.ClickAt(tc.pt)
 			h.tester.Frame()
-			if !h.app.Settings.SettingsOpen {
+			if !h.app.Settings.IsOpen() {
 				t.Fatalf("[%s] 点击设置主弹窗%s（%v）不应穿透关闭设置弹窗", stage, tc.name, tc.pt)
 			}
 		}
@@ -127,9 +127,9 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 		for _, tc := range pts {
 			h.tester.ClickAt(tc.pt)
 			h.tester.Frame()
-			if h.app.providersHost.ModelsState().AddModal == nil || !h.app.Settings.SettingsOpen {
+			if h.app.providersHost.ModelsState().AddModal == nil || !h.app.Settings.IsOpen() {
 				t.Fatalf("[%s] 点击%s（%v）不应关闭二级弹窗或设置主弹窗：childOpen=%v settingsOpen=%v",
-					stage, tc.name, tc.pt, h.app.providersHost.ModelsState().AddModal != nil, h.app.Settings.SettingsOpen)
+					stage, tc.name, tc.pt, h.app.providersHost.ModelsState().AddModal != nil, h.app.Settings.IsOpen())
 			}
 		}
 	}
@@ -147,7 +147,7 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 	if h.app.providersHost.ModelsState().AddModal != nil {
 		t.Fatal("点击二级弹窗外部暗幕应关闭添加模型供应商弹窗")
 	}
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("点击二级弹窗外部暗幕绝不应穿透关闭底层设置主弹窗")
 	}
 
@@ -157,7 +157,7 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 	h.tester.Press(ui.Point{X: 8, Y: 8}, 0)
 	h.tester.Release(ui.Point{X: 8, Y: 8})
 	h.settle()
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("点击设置主弹窗外部暗幕 (8, 8) 应关闭设置主弹窗")
 	}
 	assertCleanDialogTestSignals(t, h.tester)

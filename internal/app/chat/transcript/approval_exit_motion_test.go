@@ -99,7 +99,7 @@ func setupApprovalExitHarness(t *testing.T, dark bool, reduced string, stageW, s
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
-	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+	host := &Host{Deps: Deps{Composer: &composer.Host{Tools: &chattools.Host{}}}}
 	p := theme.Compute(dark, s.RGB(59, 130, 246), 0.6)
 	p.Reduced = reduced == "on"
 
@@ -138,8 +138,8 @@ func TestApprovalExitZeroGhostDropDragAndScrollJumpWithInlineTodos(t *testing.T)
 
 	// 弹出展开态审批卡（此时内联待办卡片被抑制隐藏）。
 	pa := makeBashApprovalForExitTest(sv.Id, "apr-009-main", title)
-	a.AgentRuntime.Approvals = []*state.PendingApproval{pa}
-	a.BumpApprovals()
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(pa)
 	advanceFrames(tt, 16, 16*time.Millisecond)
 
 	if tt.HasText("撰写儿童教育论文第 01 章核心论点与实证案例") {
@@ -311,8 +311,8 @@ func TestApprovalExpandFirstFramesNoTranscriptOverlap(t *testing.T) {
 	baseDockH := cp.EnsureComposerDockH().Peek()
 
 	pa := makeBashApprovalForExitTest(sv.Id, "apr-009-expand", title)
-	a.AgentRuntime.Approvals = []*state.PendingApproval{pa}
-	a.BumpApprovals()
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(pa)
 	advanceFrames(tt, 16, 16*time.Millisecond)
 
 	// 展开「添加备注」输入抽屉，逐帧核验卡片不压盖输入框且 EffDockH 不受卡片高度影响。
@@ -388,16 +388,15 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 		}
 
 		for _, tc := range cases {
-			a.AgentRuntime.Approvals = []*state.PendingApproval{tc.pa}
-			a.BumpApprovals()
+			a.AgentRuntime.ClearApprovals()
+			a.AgentRuntime.EnqueueApproval(tc.pa)
 			advanceFrames(tt, 16, 16*time.Millisecond)
 
 			steadyImg := tt.Image()
 			steadyPix := cloneRGBA(steadyImg)
 
 			// 模拟点击关闭/解决，逐帧核验输入框核心区域绝不被退场卡片砸中覆盖。
-			a.AgentRuntime.Approvals = nil
-			a.BumpApprovals()
+			a.AgentRuntime.ClearApprovals()
 			for frame := 0; frame < 16; frame++ {
 				tt.Frame()
 				curImg := tt.Image()
@@ -450,8 +449,8 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 		// 2. 端到端验证：退场第 1 帧即可点击底部输入框立即聚焦且键入文字（IgnoreInput 生效），且退场期强拉 dockH+300 零双重计费上跳。
 		a, sv, cp, _, tt, _ := setupApprovalExitHarness(t, false, "off", 860, 720, false)
 		pa := makeBashApprovalForExitTest(sv.Id, "apr-009-freeze", "冻结锚点防反拉校验")
-		a.AgentRuntime.Approvals = []*state.PendingApproval{pa}
-		a.BumpApprovals()
+		a.AgentRuntime.ClearApprovals()
+		a.AgentRuntime.EnqueueApproval(pa)
 		advanceFrames(tt, 16, 16*time.Millisecond)
 
 		baseDockH := cp.EnsureComposerDockH().Peek()
@@ -483,8 +482,8 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 	t.Run("reduced_motion_instant_handoff_no_jump", func(t *testing.T) {
 		a, sv, cp, _, tt, _ := setupApprovalExitHarness(t, false, "on", 680, 820, true)
 		pa := makeBashApprovalForExitTest(sv.Id, "apr-009-red", "减弱动效审批卡")
-		a.AgentRuntime.Approvals = []*state.PendingApproval{pa}
-		a.BumpApprovals()
+		a.AgentRuntime.ClearApprovals()
+		a.AgentRuntime.EnqueueApproval(pa)
 		advanceFrames(tt, 4, 16*time.Millisecond)
 
 		const lastSentinel = "等待你的确认：准备执行论文大纲校验命令并继续后续章节。"

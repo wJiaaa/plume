@@ -78,12 +78,12 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 				child.ID: {Id: child.ID, Cancel: func() { record("cancel:" + child.ID) }},
 			},
 		}
-		host := &Host{
+		host := &Host{Deps: Deps{
 			CleanupDeletedSessions:    func(ids []string) { cleaned = append(cleaned, ids...) },
 			ForgetSessionScratchAsync: func(ids ...string) { scratched = append(scratched, ids...) },
 			GarbageCollectMediaAsync:  func() { gcCount++ },
 			ReloadSessions:            func() { reloadCount++ },
-		}
+		}}
 
 		// 卡住 DBWriter：若 executePurgeSessions 仍绕开 DBWriter 裸起协程，db-delete 会越过 barrier 先执行。
 		barrier := make(chan struct{})
@@ -172,12 +172,12 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 				arch.ID: {Id: arch.ID, Cancel: func() { record("cancel:" + arch.ID) }},
 			},
 		}
-		host := &Host{
+		host := &Host{Deps: Deps{
 			CleanupDeletedSessions:    func(ids []string) { cleaned = append(cleaned, ids...) },
 			ForgetSessionScratchAsync: func(ids ...string) { scratched = append(scratched, ids...) },
 			GarbageCollectMediaAsync:  func() { gcCount++ },
 			ReloadSessions:            func() { reloadCount++ },
-		}
+		}}
 		st := host.State()
 		st.ArchivedSelectMode = true
 		st.ArchivedSelected = map[string]bool{arch.ID: true}
@@ -262,12 +262,12 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 				child1.ID: {Id: child1.ID, Cancel: func() { record("cancel:" + child1.ID) }},
 			},
 		}
-		host := &Host{
+		host := &Host{Deps: Deps{
 			CleanupDeletedSessions:    func(ids []string) { cleaned = append(cleaned, ids...) },
 			ForgetSessionScratchAsync: func(ids ...string) { scratched = append(scratched, ids...) },
 			GarbageCollectMediaAsync:  func() { gcCount++ },
 			ReloadSessions:            func() { reloadCount++ },
-		}
+		}}
 		st := host.State()
 		st.ArchivedSelectMode = true
 		st.ArchivedSelected = map[string]bool{arch1.ID: true}
@@ -342,9 +342,9 @@ func TestStorageThreeBatchDeletePathsDBWriterRejectionResetsBusyFlags(t *testing
 		RT:       rt,
 		Sessions: []session.Summary{created},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		CleanupDeletedSessions: func([]string) { cleanupCalls++ },
-	}
+	}}
 	st := host.State()
 	st.ArchivedSelectMode = true
 	st.ArchivedSelected = map[string]bool{created.ID: true}

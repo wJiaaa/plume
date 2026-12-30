@@ -370,21 +370,20 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 
 	// 2. 同一会话内审批卡弹出与关闭：审批移除后中段帧应进入受控退场（ApprovalExiting=true），结束后清零。
 	cp := h.app.PrimaryPane()
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{
 			ID: "apr-031-same", SessionID: sid, ToolName: "bash",
 			Title: aprTitle, Detail: "echo ok",
 		},
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
-	}}
-	h.app.BumpApprovals()
+	})
 	h.settle()
 	if !h.tester.HasText(aprTitle) {
 		t.Fatalf("同一会话内审批卡应正常弹出显示，画面=%q", h.tester.Texts())
 	}
-	h.app.AgentRuntime.Approvals = nil
-	h.app.BumpApprovals()
+	h.app.AgentRuntime.ClearApprovals()
 	h.tester.Frame()
 	h.tester.Frame()
 	if !cp.EnsureApprovalExiting().Peek() {

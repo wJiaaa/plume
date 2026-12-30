@@ -393,7 +393,9 @@ func TestPreviewEditorRevealScrollAndPDFBitmapKey(t *testing.T) {
 	}
 	a := &state.App{}
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+		Deps: Deps{
+			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+		},
 	}
 	h.setTabState(11, st)
 	ref := statewf.PanelTabRef{ID: 11, Kind: string(statewf.PanelPreview)}
@@ -543,7 +545,7 @@ func TestPreviewCodeContextMenuAndStyle(t *testing.T) {
 				Wrap:    true,
 			}
 			a := &state.App{}
-			h := &Host{PlumeEditorTheme: buildTheme}
+			h := &Host{Deps: Deps{PlumeEditorTheme: buildTheme}}
 			h.setTabState(19, st)
 			ref := statewf.PanelTabRef{ID: 19, Kind: string(statewf.PanelPreview)}
 
@@ -641,8 +643,10 @@ func TestPreviewDualPaneSharedBufferIndependentScrollSelectionWrapAndJump(t *tes
 	}
 	a := &state.App{}
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme {
-			return &editor.Theme{Background: bg, Text: p.Ink}
+		Deps: Deps{
+			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme {
+				return &editor.Theme{Background: bg, Text: p.Ink}
+			},
 		},
 	}
 	h.setTabState(25, st)
@@ -769,8 +773,10 @@ func TestPreviewScrollReturnToTopPersistsZeroAcrossRemountAndSnapshot(t *testing
 	}
 	a := &state.App{}
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme {
-			return &editor.Theme{Background: bg, Text: p.Ink}
+		Deps: Deps{
+			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme {
+				return &editor.Theme{Background: bg, Text: p.Ink}
+			},
 		},
 	}
 	h.setTabState(26, st)

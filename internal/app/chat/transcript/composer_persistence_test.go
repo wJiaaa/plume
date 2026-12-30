@@ -46,7 +46,7 @@ func TestChatPaneComposerPersistsAcrossWelcomeToChatTransition(t *testing.T) {
 	composerMounts := 0
 	composerCleanups := 0
 	var submitted []string
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{
 			ChromeHost: composer.ChromeHost{
 				Tools: &chattools.Host{},
@@ -76,6 +76,7 @@ func TestChatPaneComposerPersistsAcrossWelcomeToChatTransition(t *testing.T) {
 				},
 			},
 		},
+	},
 	}
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
@@ -251,7 +252,7 @@ func TestDualSplitChatPanesPersistComposersIndependently(t *testing.T) {
 	a.CurrentID = "split-left"
 
 	right.EnsureComposer().Input = "右侧独立草稿"
-	host := &Host{Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}}}
+	host := &Host{Deps: Deps{Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}}}}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
@@ -343,16 +344,16 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 		a.Composer.Panes.ActiveID = cp.ID
 		a.CurrentID = sid
 
-		a.AgentRuntime.Approvals = []*state.PendingApproval{{
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Kind: statewf.RequestKindApproval,
 			Req: agent.ApprovalRequest{
 				ID: "req-host-1", SessionID: sid, ToolName: "bash",
 				Title: "允许执行归属校验命令", Summary: "echo check-host", Detail: "echo check-host",
 			},
 			RespCh: make(chan agent.ApprovalDecision, 1),
-		}}
+		})
 
-		host := &Host{Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}}}
+		host := &Host{Deps: Deps{Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}}}}
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 		tt := ui.NewTester(func() {
 			a.BindWindowMotion(ui.Current())
@@ -437,7 +438,7 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 			},
 		}
 
-		child := NewChildPane(&Host{Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}}})
+		child := NewChildPane(&Host{Deps: Deps{Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}}}})
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 		tt := ui.NewTester(func() {
 			a.BindWindowMotion(ui.Current())
@@ -468,15 +469,15 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 		comp0 := cp.EnsureComposer().ComposerHandle
 
 		// 依次挂载审批卡与提问卡，验证嵌入式子窗格连续多帧高度与纵坐标零震荡。
-		a.AgentRuntime.Approvals = []*state.PendingApproval{{
+		a.AgentRuntime.ClearApprovals()
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Kind: statewf.RequestKindApproval,
 			Req: agent.ApprovalRequest{
 				ID: "child-req-1", SessionID: sid, ToolName: "bash",
 				Title: "子会话执行确认", Summary: "echo child-ok", Detail: "echo child-ok",
 			},
 			RespCh: make(chan agent.ApprovalDecision, 1),
-		}}
-		a.BumpApprovals()
+		})
 		advanceFrames(tt, 6, 16*time.Millisecond)
 		if !tt.HasText("echo child-ok") {
 			t.Fatalf("嵌入式子会话应显示审批卡，texts=%q", tt.Texts())
@@ -499,7 +500,8 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 		}
 		assertSteadyBounds("child-approval")
 
-		a.AgentRuntime.Approvals = []*state.PendingApproval{{
+		a.AgentRuntime.ClearApprovals()
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Kind:        statewf.RequestKindQuestion,
 			Req:         agent.ApprovalRequest{ID: "child-ask-1", SessionID: sid, ToolName: "ask_user", Title: "选择子任务策略"},
 			HumanRespCh: make(chan workflow.HumanResponse, 1),
@@ -509,8 +511,7 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 					Options: []workflow.AskOption{{Label: "方案 A"}, {Label: "方案 B"}},
 				}},
 			},
-		}}
-		a.BumpApprovals()
+		})
 		advanceFrames(tt, 6, 16*time.Millisecond)
 		if !tt.HasText("选择子任务策略") {
 			t.Fatalf("嵌入式子会话应切换到提问卡，texts=%q", tt.Texts())
@@ -538,7 +539,7 @@ func TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount(t *testing.T) {
 
 	var seenDocked []bool
 	var seenSID []string
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}},
 		BuildEnvironmentCard: func(sv *state.SessionView, _ float32) {
 			env := a.EnvCardStateFor(cp)
@@ -552,6 +553,7 @@ func TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount(t *testing.T) {
 			}
 			ui.Text("docked-env-ready")
 		},
+	},
 	}
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)

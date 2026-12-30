@@ -57,7 +57,7 @@ func (a *view) readingHost() readingview.Host {
 			return a.app.Prefs.UiFontStackFor(dark)
 		},
 		ReadSkinView: func() coreappearance.View {
-			return a.app.Appearance.View
+			return a.app.Appearance.View()
 		},
 		WatchSkinRev: func() uint64 {
 			return kit.FnvMixUint64(a.app.Appearance.SkinRev(), a.app.PluginsSignals().WatchCatalog())

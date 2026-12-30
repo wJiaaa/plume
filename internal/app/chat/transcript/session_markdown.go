@@ -374,7 +374,7 @@ func (a *view) attachUserBubbleInlineTokens(opts *markdown.Options, spec userBub
 					continue
 				}
 				cleanTarget := strings.TrimRight(sp.Target, `/\`)
-				ref := chatmd.ResolveWorkspaceFileRefFor(a.app, spec.cwd, spec.sid, cleanTarget, c)
+				ref := chatmd.ResolveWorkspaceFileRefFor(a.app, a.host.Markdown, spec.cwd, spec.sid, cleanTarget, c)
 				if ref.Ok || kit.LooksLikeFileMentionTarget(sp.Target) {
 					isDir := ref.IsDir || strings.HasSuffix(sp.Target, "/") || strings.HasSuffix(sp.Target, `\`)
 					label := filepath.Base(cleanTarget)

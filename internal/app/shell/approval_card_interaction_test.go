@@ -63,7 +63,7 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 			}
 			respCh := make(chan agent.ApprovalDecision, 1)
 			const reqID = "approve-keys-1"
-			h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+			h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 				Kind: statewf.RequestKindApproval,
 				Req: agent.ApprovalRequest{
 					ID: reqID, SessionID: sess.ID, ToolName: "bash",
@@ -94,7 +94,7 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 				t.Fatalf("输入框获焦时卡片不该回应：%v", dec)
 			default:
 			}
-			if len(h.app.AgentRuntime.Approvals) != 1 {
+			if len(h.app.AgentRuntime.Approvals()) != 1 {
 				t.Fatalf("输入框获焦时请求应还在")
 			}
 
@@ -121,7 +121,7 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 			default:
 				t.Fatalf("没有输入框获焦时按键应回应批准卡")
 			}
-			if len(h.app.AgentRuntime.Approvals) != 0 {
+			if len(h.app.AgentRuntime.Approvals()) != 0 {
 				t.Fatalf("回应后请求应移出队列")
 			}
 		})
@@ -138,7 +138,7 @@ func TestApprovalCardCollapsedReleasesGlobalEsc(t *testing.T) {
 	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID})
 	h.app.CommitActiveSession(sess.ID)
 	h.app.SyncStageNav()
-	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req:    agent.ApprovalRequest{ID: "approve-collapsed-1", SessionID: sess.ID, ToolName: "bash", Title: locales.In("zh-Hans").ToolAskBashTitle()},
 		RespCh: make(chan agent.ApprovalDecision, 1),
 	})
@@ -192,7 +192,7 @@ func TestApprovalCardQueuedMoreRolls(t *testing.T) {
 			h.app.CommitActiveSession(sess.ID)
 			h.app.SyncStageNav()
 			add := func(id string) {
-				h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+				h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 					Kind: statewf.RequestKindApproval,
 					Req: agent.ApprovalRequest{
 						ID: id, SessionID: sess.ID, ToolName: "bash",
@@ -455,7 +455,7 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 				},
 			}},
 		}
-		h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+		h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Req: agent.ApprovalRequest{
 				ID:        "req-ssh-ask",
 				CallID:    "call-ssh-ask-1",

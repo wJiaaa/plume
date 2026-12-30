@@ -345,11 +345,11 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			handoverOn:    !g.slide.SingleStacked && !g.slide.FullyMaximized && !ls.inStandalonePage,
 		}
 	}, func(cur, _ geomSyncKey) {
-		a.ChatSplit.ColumnSig = cur.colSig
+		a.columnSig = cur.colSig
 		if cur.stageW > 0 && !a.Composer.Panes.IsSplit() {
-			a.ChatSplit.StageW = cur.stageW
+			a.ChatSplit.SetStageWidth(cur.stageW)
 			if cur.stageH > 0 {
-				a.ChatSplit.StageH = cur.stageH
+				a.ChatSplit.SetStageHeight(cur.stageH)
 			}
 			judgeW := cur.targetStageW
 			if judgeW <= 0 {

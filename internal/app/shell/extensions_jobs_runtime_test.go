@@ -102,22 +102,23 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	h.settle()
 
 	// 3. 切换活动栏至「扩展」中心页，验证三类独立搜索互不串扰与真渲染。
-	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	hub := h.app.turnHost.ExtensionsHub()
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(hub, stateext.TabSkills)
 	h.app.SyncStageNav()
-	h.app.AgentRuntime.ExtensionsHub.SetQuery(stateext.TabSkills, "demo")
+	hub.SetQuery(stateext.TabSkills, "demo")
 	h.settle()
 
-	h.app.AgentRuntime.ExtensionsHub.SetTab(stateext.TabConnectors)
-	h.app.AgentRuntime.ExtensionsHub.SetQuery(stateext.TabConnectors, "github")
+	hub.SetTab(stateext.TabConnectors)
+	hub.SetQuery(stateext.TabConnectors, "github")
 	h.settle()
 
-	h.app.AgentRuntime.ExtensionsHub.SetTab(stateext.TabPlugins)
-	h.app.AgentRuntime.ExtensionsHub.SetQuery(stateext.TabPlugins, "future-plugin")
+	hub.SetTab(stateext.TabPlugins)
+	hub.SetQuery(stateext.TabPlugins, "future-plugin")
 	h.settle()
 
-	if h.app.AgentRuntime.ExtensionsHub.QueryFor(stateext.TabSkills) != "demo" ||
-		h.app.AgentRuntime.ExtensionsHub.QueryFor(stateext.TabConnectors) != "github" ||
-		h.app.AgentRuntime.ExtensionsHub.QueryFor(stateext.TabPlugins) != "future-plugin" {
+	if hub.QueryFor(stateext.TabSkills) != "demo" ||
+		hub.QueryFor(stateext.TabConnectors) != "github" ||
+		hub.QueryFor(stateext.TabPlugins) != "future-plugin" {
 		t.Fatalf("扩展中心三类搜索词必须独立保存互不串扰")
 	}
 
@@ -140,7 +141,7 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 		resolved = ans
 		return nil
 	})
-	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind:   statewf.RequestKindElicitation,
 		Req:    agent.ApprovalRequest{ID: "elicit-demo-1", SessionID: sid, Title: "Demo MCP", ToolName: "mcp_elicitation"},
 		Elicit: elicitForm,
@@ -165,7 +166,7 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	}
 	turnhost.OpenMemoryFilePreview(&h.app.App, memPath, "用户记忆")
 	h.settle()
-	if !h.app.AgentRuntime.MemoryPreview.Open || !turnhost.HasExtensionsModalOpen(&h.app.App) {
+	if !h.app.AgentRuntime.MemoryPreview.Open || !turnhost.HasExtensionsModalOpen(&h.app.App, &h.app.turnHost) {
 		t.Fatalf("OpenMemoryFilePreview 应打开只读预览弹窗并令 HasExtensionsModalOpen 返回 true")
 	}
 	h.app.AgentRuntime.MemoryPreview.Close()
@@ -235,8 +236,8 @@ func TestJobsRuntimeEndToEndWiring(t *testing.T) {
 	// 3. 打开设置 › 代码与版本控制 › 项目脚本页真渲染。
 	setdialog.OpenScriptsSettings(&h.app.App, &h.app.settings.dialog, "")
 	h.settle()
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecScripts {
-		t.Fatalf("期望打开 SecScripts 设置页，实际 open=%v sec=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
+	if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SecScripts {
+		t.Fatalf("期望打开 SecScripts 设置页，实际 open=%v sec=%v", h.app.Settings.IsOpen(), h.app.Settings.Section())
 	}
 	h.app.CloseSettings()
 	h.notifyAll()
@@ -326,7 +327,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	})
 
 	// 打开扩展中心 -> 插件市场 -> 插件详情页，走真实 shell -> turnhost.BuildExtensionsHubPage 视图链。
-	hub := &h.app.AgentRuntime.ExtensionsHub
+	hub := h.app.turnHost.ExtensionsHub()
 	hub.Market.EnsureInit()
 	hub.Market.Catalog = coremarket.CatalogSnapshot{
 		Loaded: true,
@@ -344,7 +345,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 			demoID: {ID: demoID, Kind: coremarket.KindPlugin, Version: "1.0.0"},
 		},
 	}
-	h.app.OpenPluginMarket()
+	h.app.openPluginMarket()
 	hub.Market.OpenDetail(demoID)
 	turnhost.InvalidateExtensionsHubCache(&h.app.App)
 	h.notifyAll()

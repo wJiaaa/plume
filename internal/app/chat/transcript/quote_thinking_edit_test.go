@@ -35,7 +35,7 @@ func TestSelectionQuotePopoverScrollsWithoutRebuild(t *testing.T) {
 	palSig := ui.NewSignal(p)
 	scrollY := ui.NewSignal(float32(0))
 	var quotes []string
-	host := &Host{AddQuote: func(rawText, from string) { quotes = append(quotes, from+":"+rawText) }}
+	host := &Host{Deps: Deps{AddQuote: func(rawText, from string) { quotes = append(quotes, from+":"+rawText) }}}
 
 	tt := ui.NewTester(func() {
 		theme.Bind(palSig)
@@ -132,7 +132,7 @@ func TestInlineEditEscapeCancelsWithoutGlobalShortcutHijack(t *testing.T) {
 	a.Views["sess-edit"] = sv
 
 	canceled := false
-	host := &Host{CancelInlineEdit: func(m *statetranscript.ChatMessage) { canceled = true; m.InlineEditing = false }}
+	host := &Host{Deps: Deps{CancelInlineEdit: func(m *statetranscript.ChatMessage) { canceled = true; m.InlineEditing = false }}}
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func() {
@@ -173,7 +173,7 @@ func setupDragSelectionScrollChatPane(t *testing.T, id string) (*pane.ChatPane, 
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
-	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+	host := &Host{Deps: Deps{Composer: &composer.Host{Tools: &chattools.Host{}}}}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
 		c := ui.Current()

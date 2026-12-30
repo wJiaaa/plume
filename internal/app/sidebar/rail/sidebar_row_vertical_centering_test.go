@@ -79,9 +79,6 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 	cards.OnTurnFinished("s-done", true, now)
 	a := &state.App{
 		SidebarOpen: true,
-		Projects: []project.Project{
-			{ID: "p-1", Name: "Plume 核心工程", Path: "/tmp/plume"},
-		},
 		Sessions: []session.Summary{
 			{ID: "s-plain", Title: "普通运行会话 English", MessageCount: 1, UpdatedAt: now.Add(-4 * time.Minute).UnixMilli()},
 			{ID: "s-approval", Title: "待审批卡片任务 05:03", MessageCount: 1, UpdatedAt: now.Add(-6 * time.Minute).UnixMilli()},
@@ -93,16 +90,19 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 		SessionList: sidebarsess.NewSessionListState(),
 		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p-1", Name: "Plume 核心工程", Path: "/tmp/plume"},
+	})
 	a.SessionList.Activity["s-done"] = statenav.ActivityDone
 
-	sessHost := &sidebarsess.Host{
+	sessHost := &sidebarsess.Host{Deps: sidebarsess.Deps{
 		HasPendingApprovalForSession: func(sid string) bool { return sid == "s-approval" },
 		WatchAnyOverlayOpen:          func() bool { return false },
-	}
-	projHost := &projects.Host{
+	}}
+	projHost := &projects.Host{Deps: projects.Deps{
 		Sessions: sessHost,
-	}
-	h := &Host{
+	}}
+	h := &Host{Deps: Deps{
 		SessionCardDecoration: cards.DecorationFor,
 		Projects:              projHost,
 		Sessions:              sessHost,
@@ -117,7 +117,7 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 			},
 		},
 		IsSessionHighlightedInSidebar: func(string) bool { return false },
-	}
+	}}
 
 	var plainHost, approvalHost, doneHost, projRowHost ui.Element
 	pal := theme.Compute(true, prefs.AccentPresets[0].Color, 0.5)
@@ -136,7 +136,7 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 				buildStaticSessionTreeNodes(a, h, "t-", "", []sidebarsess.SessionTreeNode{{Summary: a.Sessions[2]}}, false, now)
 			})
 			ui.Box().Key("wrap-proj").Style(s.Width(s.Fill)).Ref(&projRowHost).Children(func() {
-				projects.BuildSidebarProjectStickyHeader(a, projHost, "tp-", a.Projects[0].ID, nil)
+				projects.BuildSidebarProjectStickyHeader(a, projHost, "tp-", a.Projects()[0].ID, nil)
 			})
 		})
 	}, 300, 320)
@@ -240,29 +240,29 @@ func TestSidebarFullChromeRowsVerticalCentering(t *testing.T) {
 	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	a := &state.App{
 		SidebarOpen: true,
-		Projects: []project.Project{
-			{ID: "p-1", Name: "Plume 核心工程", Path: "/tmp/plume"},
-		},
 		Sessions: []session.Summary{
 			{ID: "s-loose", Title: "常规聊天会话", MessageCount: 1, UpdatedAt: now.Add(-3 * time.Minute).UnixMilli()},
 		},
 		SessionList: sidebarsess.NewSessionListState(),
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p-1", Name: "Plume 核心工程", Path: "/tmp/plume"},
+	})
 	topNav := []string{prefs.SidebarTopNavHome}
 	shortcuts := []string{prefs.SidebarShortcutExtensions, testSidebarShortcutScheduled, testSidebarShortcutGallery}
 	a.Prefs.SetSidebarTopNav(topNav)
 	a.Prefs.SetSidebarShortcuts(shortcuts)
-	sessHost := &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }}
+	sessHost := &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}}
 	slotsHost := fx.pluginSlotsHost()
 	slotsHost.BuildFooterPluginButtons = func(keyPrefix string) {
 		ui.ButtonBase().Key(keyPrefix+"footer-plugin-probe").Style(s.Width(30), s.Height(30)).Label("插件底栏项")
 	}
-	h := &Host{
-		Projects:                      &projects.Host{Sessions: sessHost},
+	h := &Host{Deps: Deps{
+		Projects:                      &projects.Host{Deps: projects.Deps{Sessions: sessHost}},
 		Sessions:                      sessHost,
 		PluginSlotsHost:               slotsHost,
 		IsSessionHighlightedInSidebar: func(string) bool { return false },
-	}
+	}}
 	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 

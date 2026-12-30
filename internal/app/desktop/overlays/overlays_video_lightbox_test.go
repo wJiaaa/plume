@@ -74,9 +74,11 @@ func TestVideoLightboxMutuallyExclusiveAndHandoffToPreview(t *testing.T) {
 	var previewPos time.Duration
 	var previewAuto bool
 	h := &Host{
-		OverlayCoreHost: OverlayCoreHost{
-			OpenFilePreviewAtTime: func(path string, pos time.Duration, autoplay bool) {
-				previewPath, previewPos, previewAuto = path, pos, autoplay
+		Deps: Deps{
+			OverlayCoreHost: OverlayCoreHost{
+				OpenFilePreviewAtTime: func(path string, pos time.Duration, autoplay bool) {
+					previewPath, previewPos, previewAuto = path, pos, autoplay
+				},
 			},
 		},
 	}

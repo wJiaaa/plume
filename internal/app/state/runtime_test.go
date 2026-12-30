@@ -535,3 +535,81 @@ func TestUIDispatcherAsyncStatesAndSubmitSessionWrite(t *testing.T) {
 		t.Fatal("异步 UI Close 后 SubmitSessionWrite 不得同步回落执行 write/finish")
 	}
 }
+
+func TestRuntimeCloseConcurrentSpawnAndTrackTurnStress(t *testing.T) {
+	// 1. 高并发交错压测：多协程同时 Spawn/TrySpawn/TrackTurn/WaitTurns 与 Runtime.Close 竞争，零竞态零 panic。
+	for range 8 {
+		rt := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
+		start := make(chan struct{})
+		var producers sync.WaitGroup
+		for range 8 {
+			producers.Go(func() {
+				<-start
+				for range 40 {
+					rt.Spawn(func() {})
+					done := rt.TrackTurn()
+					done()
+					done() // 幂等重复释放不得导致计数下溢
+				}
+			})
+		}
+		waiterDone := make(chan struct{})
+		go func() {
+			defer close(waiterDone)
+			<-start
+			rt.WaitTurns()
+		}()
+		close(start)
+		rt.Close(time.Second, nil, nil)
+		producers.Wait()
+		<-waiterDone
+
+		ranAfterClose := false
+		if rt.TrySpawn(func() { ranAfterClose = true }) {
+			t.Fatal("Runtime.Close 后 TrySpawn 必须返回 false")
+		}
+		rt.Spawn(func() { ranAfterClose = true })
+		rt.WaitTurns()
+		if ranAfterClose {
+			t.Fatal("Runtime.Close 后 Spawn/TrySpawn 不得执行新任务")
+		}
+	}
+
+	// 2. 超时排空安全：单个滞留任务超时后 Close 立即返回，后续并发 Spawn/TrackTurn 安全拒绝，滞留任务稍后退出零竞态。
+	rt := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
+	releaseSlow := make(chan struct{})
+	slowDone := rt.TrackTurn()
+	started := make(chan struct{})
+	go func() {
+		close(started)
+		<-releaseSlow
+		slowDone()
+	}()
+	<-started
+
+	t0 := time.Now()
+	rt.Close(30*time.Millisecond, nil, nil)
+	if elapsed := time.Since(t0); elapsed > time.Second {
+		t.Fatalf("滞留任务超时排空耗时过长: %v", elapsed)
+	}
+	if rt.TrySpawn(func() { t.Error("Close 超时返回后仍不得启动新任务") }) {
+		t.Fatal("Close 超时返回后 TrySpawn 必须返回 false")
+	}
+	lateDone := rt.TrackTurn()
+	lateDone()
+	close(releaseSlow)
+	rt.WaitTurns()
+
+	// 3. 零值 Runtime 同样支持 Spawn/TrackTurn/WaitTurns/Close。
+	var zeroRT Runtime
+	var zeroRan atomic.Bool
+	zeroRT.Spawn(func() { zeroRan.Store(true) })
+	zeroRT.WaitTurns()
+	if !zeroRan.Load() {
+		t.Fatal("零值 Runtime 应支持 Spawn 与 WaitTurns")
+	}
+	zeroRT.Close(time.Second, nil, nil)
+	if zeroRT.TrySpawn(func() {}) {
+		t.Fatal("零值 Runtime Close 后 TrySpawn 应返回 false")
+	}
+}

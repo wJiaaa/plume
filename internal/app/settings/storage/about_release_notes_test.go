@@ -36,11 +36,11 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 	}
 	a.HostRuntime.Upd.Status = stateupd.UpdateIdle // 无待安装新版本时也必须常驻展示当前版本更新日志
-	host := &Host{
+	host := &Host{Deps: Deps{
 		AppVersionString:    func() string { return "0.1.0" },
 		UpdateProgressRatio: func() float32 { return 0 },
 		CheckForUpdates:     func(bool) {},
-	}
+	}}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true

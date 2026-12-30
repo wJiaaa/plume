@@ -85,7 +85,8 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 		}},
 	}
 	v.Messages = append(v.Messages, htmlMathMsg)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		AllowFeedback: true,
 		Req: agent.ApprovalRequest{
 			ID: "ap-t4-1", SessionID: sid, ToolName: "bash",
@@ -93,7 +94,7 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 		},
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: now.Add(3 * time.Minute),
-	}}
+	})
 	h.app.SessionSignal(sid).BumpMessages()
 	h.app.BumpApprovals()
 	h.settle()
@@ -223,7 +224,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		h := newT4Harness(t)
 		projDir := t.TempDir()
 		proj := project.Project{ID: "proj-t4", Name: "AlphaProj", Path: projDir}
-		h.app.Projects = []project.Project{proj}
+		h.app.ReplaceProjects([]project.Project{proj})
 		h.app.ReplaceSessionList([]session.Summary{{ID: "s-p1", Title: "Project Chat", ProjectID: proj.ID, UpdatedAt: time.Now().UnixMilli()}})
 		h.app.Workspace.ProjectMenu = &statenav.ProjectMenuState{
 			ProjectID: proj.ID, FromPoint: true, Point: ui.Point{X: 160, Y: 180},
@@ -265,7 +266,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 	t.Run("会话删除确认含工作树与临时工作区往返与Escape", func(t *testing.T) {
 		h := newT4Harness(t)
 		h.app.ReplaceSessionList([]session.Summary{{ID: "s-del", Title: "Delete Probe", UpdatedAt: time.Now().UnixMilli()}})
-		h.app.SessionList.ConfirmDelete = &statenav.SessionDeleteState{
+		h.app.SessionList.OpenDeleteConfirm(&statenav.SessionDeleteState{
 			SessionID:              "s-del",
 			Title:                  "Delete Probe",
 			Messages:               4,
@@ -276,7 +277,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 			ChatWorkspacePath:      t.TempDir(),
 			ChatWorkspaceFileCount: 3,
 			DeleteChatWorkspace:    true,
-		}
+		})
 		h.app.SidebarSignals().BumpMenus()
 		h.settle()
 
@@ -287,10 +288,10 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 
 		h.tester.SetLocale("en")
 		h.settle()
-		if h.viewRuns != rootBefore || h.app.SessionList.ConfirmDelete == nil || !h.app.SessionList.ConfirmDelete.DeleteChatWorkspace {
+		if h.viewRuns != rootBefore || h.app.SessionList.ConfirmDelete() == nil || !h.app.SessionList.ConfirmDelete().DeleteChatWorkspace {
 			t.Fatalf("删除确认切英文异常：root=%d->%d open=%v checked=%v",
-				rootBefore, h.viewRuns, h.app.SessionList.ConfirmDelete != nil,
-				h.app.SessionList.ConfirmDelete != nil && h.app.SessionList.ConfirmDelete.DeleteChatWorkspace)
+				rootBefore, h.viewRuns, h.app.SessionList.ConfirmDelete() != nil,
+				h.app.SessionList.ConfirmDelete() != nil && h.app.SessionList.ConfirmDelete().DeleteChatWorkspace)
 		}
 		assertT4HasAnyTextOrLabel(t, "删除确认-英文", h.tester,
 			en.SessionDeleteTitle(), en.CommonDelete(), "Scratch workspace contains 3 file(s)",
@@ -298,14 +299,14 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 
 		h.tester.SetLocale("zh-Hans")
 		h.settle()
-		if h.viewRuns != rootBefore || h.app.SessionList.ConfirmDelete == nil {
+		if h.viewRuns != rootBefore || h.app.SessionList.ConfirmDelete() == nil {
 			t.Fatalf("删除确认切回中文异常：root=%d->%d", rootBefore, h.viewRuns)
 		}
 		assertT4HasAnyTextOrLabel(t, "删除确认-恢复中文", h.tester, zh.SessionDeleteTitle(), "临时工作区包含 3 个文件")
 
 		h.tester.Key(0, ui.KeyEscape)
 		h.settle()
-		if h.app.SessionList.ConfirmDelete != nil {
+		if h.app.SessionList.ConfirmDelete() != nil {
 			t.Fatalf("按 Escape 应关闭会话删除确认框；texts=%q", h.tester.Texts())
 		}
 		assertT4CleanSignals(t, "矩阵2-会话删除确认", h.tester)
@@ -339,9 +340,9 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 			en.SettingsTitle(), en.SettingsNavModels(), en.ModelSettingsAddProvider(),
 		)
 		if modelsState.AddModal == nil || modelsState.AddModal.Name != "MyGateway" ||
-			modelsState.SelectedID != "prov-t4" || !h.app.Settings.SettingsOpen {
+			modelsState.SelectedID != "prov-t4" || !h.app.Settings.IsOpen() {
 			t.Fatalf("切英文丢失二级弹窗草稿或选中状态：modal=%+v selected=%q settingsOpen=%v",
-				modelsState.AddModal, modelsState.SelectedID, h.app.Settings.SettingsOpen)
+				modelsState.AddModal, modelsState.SelectedID, h.app.Settings.IsOpen())
 		}
 
 		// 英文 → 中文
@@ -360,7 +361,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		if modelsState.AddModal != nil {
 			t.Fatal("第一次 Escape 应关闭添加供应商二级弹窗")
 		}
-		if !h.app.Settings.SettingsOpen {
+		if !h.app.Settings.IsOpen() {
 			t.Fatal("第一次 Escape 不应误关外层设置主弹窗")
 		}
 		if modelsState.SelectedID != "prov-t4" {
@@ -407,7 +408,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		// 第 2 次 Escape 关闭设置主弹窗。
 		h.tester.Key(0, ui.KeyEscape)
 		h.settle()
-		if h.app.Settings.SettingsOpen {
+		if h.app.Settings.IsOpen() {
 			t.Fatal("第二次 Escape 应关闭设置主弹窗")
 		}
 		assertT4CleanSignals(t, "矩阵2-设置分页", h.tester)

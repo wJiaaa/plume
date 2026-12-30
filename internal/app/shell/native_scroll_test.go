@@ -273,7 +273,7 @@ func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SetSidebarOpen(false)
 
-	hub := &h.app.AgentRuntime.ExtensionsHub
+	hub := h.app.turnHost.ExtensionsHub()
 	hub.EnsureInit()
 	entries := make([]coremarket.Entry, 78)
 	for i := range entries {

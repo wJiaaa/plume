@@ -16,9 +16,11 @@ func TestWebPreviewLeafLifecycleAndHelpers(t *testing.T) {
 	var returned []string
 	var persisted []int
 	h := &Host{
-		ReturnToChat: func(snapshotID string) { returned = append(returned, snapshotID) },
-		OnPersistNeeded: func(tabID int) {
-			persisted = append(persisted, tabID)
+		Deps: Deps{
+			ReturnToChat: func(snapshotID string) { returned = append(returned, snapshotID) },
+			OnPersistNeeded: func(tabID int) {
+				persisted = append(persisted, tabID)
+			},
 		},
 	}
 	leaf := NewLeaf(a, h)

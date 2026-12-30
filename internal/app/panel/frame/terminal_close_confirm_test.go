@@ -70,12 +70,14 @@ func TestTerminalProcessTitleLinksAndCloseConfirm(t *testing.T) {
 		RT:      rt,
 	}
 	termHost := &panelterminal.Host{
-		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
-			// 通过真实 OSC 0 序列上报前台进程标题并保持运行，验证 PTY OnTitle -> TabDisplayLabel -> NeedsCloseConfirm 全链路。
-			opts.Command = []string{"/bin/sh", "-c", "printf '\\033]0;node — ~/repo\\007'; exec sleep 30"}
-			opts.Dir = mainDir
-			opts.ShellIntegration = false
-			return terminal.New(opts)
+		Deps: panelterminal.Deps{
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				// 通过真实 OSC 0 序列上报前台进程标题并保持运行，验证 PTY OnTitle -> TabDisplayLabel -> NeedsCloseConfirm 全链路。
+				opts.Command = []string{"/bin/sh", "-c", "printf '\\033]0;node — ~/repo\\007'; exec sleep 30"}
+				opts.Dir = mainDir
+				opts.ShellIntegration = false
+				return terminal.New(opts)
+			},
 		},
 	}
 	frameHost := &panelframe.Host{
@@ -106,7 +108,7 @@ func TestTerminalProcessTitleLinksAndCloseConfirm(t *testing.T) {
 	}
 
 	proj := project.Project{ID: "p1", Name: "P1", Path: mainDir, Folders: []string{mainDir, extraDir}}
-	a.Projects = []project.Project{proj}
+	a.ReplaceProjects([]project.Project{proj})
 	a.Prefs.SetSelectedProjectID(proj.ID)
 
 	// 运行中终端经 Controller.Open 启动后，等待真实 PTY 上报 OSC 标题，再验证展示文案、链接解析与关闭确认。

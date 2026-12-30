@@ -15,7 +15,13 @@ type ViewState struct {
 	projEls                 map[string]ui.Element
 	projRects               map[string]ui.Rect
 	projectMenuAnchorHandle ui.Element
+	projectPickerQuery      string
+	projectSearchHandle     ui.Element
+	projectPickerScroll     *ui.ScrollState
+	projectEditName         string
 	projectEditInput        ui.Element
+	branchChipHandle        ui.Element
+	branchMenuQuery         string
 	branchMenuScroll        *ui.ScrollState
 	branchSearchHandle      ui.Element
 }
@@ -84,6 +90,29 @@ func (st *ViewState) ProjectFallbackRectCount() int {
 		return 0
 	}
 	return len(st.projRects)
+}
+
+// ProjectPickerScroll 返回工作区项目选择器弹层的滚动状态，首次访问时惰性创建。
+func (st *ViewState) ProjectPickerScroll() *ui.ScrollState {
+	if st == nil {
+		return ui.NewScrollState()
+	}
+	return kit.EnsureScroll(&st.projectPickerScroll)
+}
+
+// ProjectEditName 返回项目编辑弹窗当前输入的名称草稿。
+func (st *ViewState) ProjectEditName() string {
+	if st == nil {
+		return ""
+	}
+	return st.projectEditName
+}
+
+// SetProjectEditName 更新项目编辑弹窗当前输入的名称草稿。
+func (st *ViewState) SetProjectEditName(name string) {
+	if st != nil {
+		st.projectEditName = name
+	}
 }
 
 // BranchMenuScroll 返回 Git 分支切换弹层的滚动状态，首次访问时惰性创建。

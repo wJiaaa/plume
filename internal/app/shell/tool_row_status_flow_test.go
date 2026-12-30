@@ -50,12 +50,12 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 			h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 				return &approvalTestModel{command: cmd, reply: ranReply}
 			}
-			h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
+			h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models()[0])
 			var tc *statetranscript.ToolCallEntry
 			h.applyUntil("命令出批准卡", func() bool {
 				h.tester.Frame()
 				tc = bashCall(h, c.sid)
-				return tc != nil && len(h.app.AgentRuntime.Approvals) > 0 && h.tester.HasText(m.ApprovalAllowOnce())
+				return tc != nil && len(h.app.AgentRuntime.Approvals()) > 0 && h.tester.HasText(m.ApprovalAllowOnce())
 			})
 			h.settle()
 			done, running := chattools.FormatToolCallLabelFor(m, tc, false, c.dir), chattools.FormatToolCallLabelFor(m, tc, true, c.dir)
@@ -86,7 +86,7 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 				h.tester.Frame()
 				_, ok := row(running)
 				cur := bashCall(h, c.sid)
-				return ok && len(h.app.AgentRuntime.Approvals) == 0 && cur != nil && !cur.Done
+				return ok && len(h.app.AgentRuntime.Approvals()) == 0 && cur != nil && !cur.Done
 			})
 			if g := okPixels(h.tester.Image(), slot); g != 0 {
 				t.Fatalf("转圈时图标槽里不该有绿色：%d", g)
@@ -311,8 +311,8 @@ func TestMainChatBlockedReasonWrapsUnderTitle(t *testing.T) {
 		t.Fatal("启动无人值守定时唤醒回合失败")
 	}
 	h.applyUntil("无人值守高危命令被拦下并收尾", func() bool {
-		if len(h.app.AgentRuntime.Approvals) > 0 {
-			t.Fatalf("无人值守不应出批准卡：%+v", h.app.AgentRuntime.Approvals[0].Req)
+		if len(h.app.AgentRuntime.Approvals()) > 0 {
+			t.Fatalf("无人值守不应出批准卡：%+v", h.app.AgentRuntime.Approvals()[0].Req)
 		}
 		for _, msg := range h.app.Views[c.sid].Messages {
 			for _, tc := range msg.ToolCalls {

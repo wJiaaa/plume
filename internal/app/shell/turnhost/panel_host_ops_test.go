@@ -26,14 +26,16 @@ func TestOpenPlanPanelActivatesCurrentSessionScopeBeforeOpening(t *testing.T) {
 	var ensuredSID string
 	var scopeAtEnsure string
 	planHost := &panelplan.Host{
-		EnsurePlanTab: func(sessionID string) (statewf.PanelTabRef, bool) {
-			ensuredSID = sessionID
-			scopeAtEnsure = ctrl.CurrentScope().SessionID
-			return statewf.PanelTabRef{
-				ID:    11,
-				Kind:  string(statewf.PanelPlan),
-				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sessionID},
-			}, false
+		Deps: panelplan.Deps{
+			EnsurePlanTab: func(sessionID string) (statewf.PanelTabRef, bool) {
+				ensuredSID = sessionID
+				scopeAtEnsure = ctrl.CurrentScope().SessionID
+				return statewf.PanelTabRef{
+					ID:    11,
+					Kind:  string(statewf.PanelPlan),
+					Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sessionID},
+				}, false
+			},
 		},
 	}
 

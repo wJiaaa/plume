@@ -58,8 +58,8 @@ type PaneOptions struct {
 	Shown  ui.Reader[bool]
 }
 
-// Host 定义子智能体叶子面板向宿主申请的最小强类型依赖契约，并私有托管标签运行态表与多轮自动展板跟踪器（主线程独占、零锁）。
-type Host struct {
+// Deps 定义子智能体叶子面板向宿主申请的最小强类型依赖契约。
+type Deps struct {
 	// LoadSnapshot 读取指定父会话与绑定任务 ID 对应的当前子智能体面板纯值快照。
 	LoadSnapshot func(parentSessionID, boundTaskID string) collabdata.SubagentPanelSnapshot
 	// WatchTasks 订阅任务账本或子会话实时态变化通知，返回幂等取消函数。
@@ -80,6 +80,11 @@ type Host struct {
 	OnSelectedTask func(parentSessionID, taskID string)
 	// OnPersistNeeded 在标签绑定任务或标题变更时通知宿主持久化面板快照。
 	OnPersistNeeded func(tabID int)
+}
+
+// Host 嵌入 Deps 依赖契约，并私有托管标签运行态表与多轮自动展板跟踪器（主线程独占、零锁）。
+type Host struct {
+	Deps
 
 	tabs     map[int]*TabState
 	autoOpen *collabdata.AutoOpenTracker

@@ -72,11 +72,17 @@ func (c *WorkspaceFileRefCache) Reset() {
 
 // ResetForCWD 仅清理与指定工作目录匹配的槽位，避免一个项目的工具改动清掉另一分屏项目的热缓存。
 func (c *WorkspaceFileRefCache) ResetForCWD(cwd string) {
-	if c.slots != nil {
-		for k := range c.slots {
-			if k.cwd == cwd {
-				delete(c.slots, k)
-			}
+	c.ResetWhere(func(slotCWD string) bool { return slotCWD == cwd })
+}
+
+// ResetWhere 按目录谓词精准清理匹配的槽位（用于跨符号链接/子目录归属的后台工作区变更失效）。
+func (c *WorkspaceFileRefCache) ResetWhere(match func(cwd string) bool) {
+	if c.slots == nil || match == nil {
+		return
+	}
+	for k := range c.slots {
+		if match(k.cwd) {
+			delete(c.slots, k)
 		}
 	}
 }

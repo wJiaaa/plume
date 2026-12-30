@@ -24,7 +24,7 @@ func TestHoverCardSameNodeFadeOutAndPreScrolledMountNoDismiss(t *testing.T) {
 		},
 		SessionList: NewSessionListState(),
 	}
-	h := &Host{WatchAnyOverlayOpen: func() bool { return false }}
+	h := &Host{Deps: Deps{WatchAnyOverlayOpen: func() bool { return false }}}
 	// 挂载前侧栏已发生滚动：首次挂载同步 LastScrollY 不得误判滚动位移而关闭悬停卡。
 	h.ScrollState().Main().ScrollTo(0, 180)
 	a.SessionList.HoverCard.ShownKind = statenav.HoverCardSession
@@ -143,8 +143,8 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	tester.Press(ui.Point{X: 110, Y: 16}, 0)
 	tester.MoveTo(ui.Point{X: 110, Y: 22})
 	tester.Frame()
-	if !a.SessionList.SessDrag.Started || a.SessionList.SessDrag.DragY == nil {
-		t.Fatalf("越过拖拽阈值应启动拖拽并初始化 DragY：%+v", a.SessionList.SessDrag)
+	if d := a.SessionList.SessDrag(); !d.Started || d.DragY == nil {
+		t.Fatalf("越过拖拽阈值应启动拖拽并初始化 DragY：%+v", d)
 	}
 	if signalNotifies == 0 {
 		t.Fatal("启动拖拽必须触发真实侧栏信号通知（禁止永零假绿）")
@@ -155,7 +155,7 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	for _, y := range []float32{24, 26, 28, 30} {
 		tester.MoveTo(ui.Point{X: 110, Y: y})
 		tester.Frame()
-		if got := a.SessionList.SessDrag.DragY.Peek(); got != y {
+		if got := a.SessionList.SessDrag().DragY.Peek(); got != y {
 			t.Fatalf("DragY 未跟手更新：want=%.1f got=%.1f", y, got)
 		}
 	}
@@ -171,8 +171,8 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	if len(reorders) != 1 || reorders[0] != [2]int{0, 1} {
 		t.Fatalf("基于 SessEls.Bounds() 拖拽重排失败：reorders=%v", reorders)
 	}
-	if a.SessionList.SessDrag.Active || a.SessionList.SessDrag.Started {
-		t.Fatalf("松手后 SessDrag 应彻底清零：%+v", a.SessionList.SessDrag)
+	if d := a.SessionList.SessDrag(); d.Active || d.Started {
+		t.Fatalf("松手后 SessDrag 应彻底清零：%+v", d)
 	}
 	assertCleanSessionSignals(t, tester)
 }
@@ -182,7 +182,7 @@ func TestRenameDialogReactiveSavingAndErrText(t *testing.T) {
 	a := &state.App{
 		SessionList: NewSessionListState(),
 	}
-	a.SessionList.Rename = st
+	a.SessionList.OpenRename(st)
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 

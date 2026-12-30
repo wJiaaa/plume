@@ -89,7 +89,7 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 				AskPayload: askPayload, AskMeta: askMeta, PlanPayload: planPayload, ExpiresAt: now.Add(timeout),
 				Req: agent.ApprovalRequest{ID: reqCopy.ID, CallID: reqCopy.CallID, SessionID: reqCopy.SessionID, Title: reqCopy.Title, ToolName: reqToolName},
 			}
-			a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, pa)
+			a.AgentRuntime.EnqueueApproval(pa)
 			a.SyncHumanWaitMetrics(reqCopy.SessionID, now)
 			if kind == statewf.RequestKindPlan && planPayload != nil {
 				a.AgentRuntime.Workflow.PlanReviews[reqCopy.ID] = &statewf.PlanReviewState{SessionID: reqCopy.SessionID, RequestID: reqCopy.ID}
@@ -102,7 +102,6 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 				a.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(reqCopy.SessionID, reqCopy.ID, mName, pID, planPayload)
 				a.AgentRuntime.Workflow.BumpPlanModeRev()
 			}
-			a.BumpApprovals()
 			a.ViewSignal(reqCopy.SessionID, a.Views[reqCopy.SessionID]).BumpRunning()
 			title := locales.NotifyDesktopQuestionTitle()
 			if kind == statewf.RequestKindPlan {
@@ -159,25 +158,19 @@ func removePendingHumanRequest(a *state.App, h *Host, id string) {
 	}
 	a.RT.Dispatch(func() {
 		reqSID := ""
-		for i, pa := range a.AgentRuntime.Approvals {
-			if pa.Req.ID != id {
-				continue
-			}
+		if pa, ok := a.AgentRuntime.RemoveApprovalByID(id); ok {
 			reqSID = pa.Req.SessionID
 			pa.SettleOnce.Do(func() { pa.Answering = true })
-			a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals[:i], a.AgentRuntime.Approvals[i+1:]...)
 			a.SyncHumanWaitMetrics(reqSID, time.Now())
 			a.ClearCollapsedApprovalID(id)
 			if h != nil && h.CleanupRequestCard != nil {
 				h.CleanupRequestCard(id)
 			}
-			break
 		}
 		delete(a.AgentRuntime.Workflow.PlanReviews, id)
 		if reqSID != "" {
 			a.AgentRuntime.Workflow.Plans.ClearRequestID(reqSID, id)
 		}
-		a.BumpApprovals()
 		a.AgentRuntime.Workflow.BumpPlanModeRev()
 		if reqSID != "" {
 			a.ViewSignal(reqSID, a.Views[reqSID]).BumpRunning()
@@ -207,7 +200,7 @@ func TryAnswerPendingQuestionFromChat(a *state.App, h *Host, sessionID, text str
 	if a.AgentRuntime.Workflow.PendingOutcomeReply != nil && a.AgentRuntime.Workflow.PendingOutcomeReply[sid] != nil {
 		return false
 	}
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range a.AgentRuntime.Approvals() {
 		if pa == nil || pa.Kind != statewf.RequestKindQuestion || pa.Answering || pa.Req.SessionID != sid {
 			continue
 		}
@@ -226,7 +219,7 @@ func ResolveElicitation(a *state.App, h *Host, id string, ans mcp.ElicitAnswer) 
 	if a == nil {
 		return nil
 	}
-	for i, pa := range a.AgentRuntime.Approvals {
+	for i, pa := range a.AgentRuntime.Approvals() {
 		if pa == nil || pa.Req.ID != id || pa.Kind != statewf.RequestKindElicitation {
 			continue
 		}
@@ -238,7 +231,7 @@ func ResolveElicitation(a *state.App, h *Host, id string, ans mcp.ElicitAnswer) 
 		if !settled {
 			return nil
 		}
-		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals[:i], a.AgentRuntime.Approvals[i+1:]...)
+		a.AgentRuntime.RemoveApprovalAt(i)
 		a.SyncHumanWaitMetrics(pa.Req.SessionID, time.Now())
 		a.ClearCollapsedApprovalID(id)
 		if h != nil && h.CleanupRequestCard != nil {
@@ -248,7 +241,6 @@ func ResolveElicitation(a *state.App, h *Host, id string, ans mcp.ElicitAnswer) 
 		if pa.Elicit != nil {
 			err = pa.Elicit.Resolve(ans)
 		}
-		a.BumpApprovals()
 		a.ViewSignal(pa.Req.SessionID, a.Views[pa.Req.SessionID]).BumpRunning()
 		deskwin.NotifyPopoutWindows(a)
 		return err
@@ -260,7 +252,7 @@ func ResolveElicitation(a *state.App, h *Host, id string, ans mcp.ElicitAnswer) 
 func ResolvePlanApproval(a *state.App, h *Host, id string, reply statewf.PlanReply) {
 	stewardActive := false
 	if a != nil {
-		for _, pending := range a.AgentRuntime.Approvals {
+		for _, pending := range a.AgentRuntime.Approvals() {
 			if pending != nil && pending.Req.ID == id {
 				stewardActive = a.IsSessionStewardActive(pending.Req.SessionID)
 				break
@@ -279,7 +271,7 @@ func ResolvePlanApproval(a *state.App, h *Host, id string, reply statewf.PlanRep
 	}
 	if a != nil && a.AgentRuntime.Workflow.Plans != nil {
 		var reqSID string
-		for _, pa := range a.AgentRuntime.Approvals {
+		for _, pa := range a.AgentRuntime.Approvals() {
 			if pa != nil && pa.Req.ID == id && pa.Req.SessionID != "" {
 				reqSID = pa.Req.SessionID
 				break
@@ -307,7 +299,7 @@ func ResolvePlanApproval(a *state.App, h *Host, id string, reply statewf.PlanRep
 
 func applyHandoffEnableAutoOverride(a *state.App, h *Host, reqID string) {
 	var sid string
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range a.AgentRuntime.Approvals() {
 		if pa != nil && pa.Req.ID == reqID {
 			sid = strings.TrimSpace(pa.Req.SessionID)
 			break
@@ -334,7 +326,7 @@ func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanRes
 	if a == nil {
 		return false
 	}
-	for i, pa := range a.AgentRuntime.Approvals {
+	for i, pa := range a.AgentRuntime.Approvals() {
 		if pa.Req.ID != id {
 			continue
 		}
@@ -346,7 +338,7 @@ func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanRes
 		if !settled {
 			return false
 		}
-		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals[:i], a.AgentRuntime.Approvals[i+1:]...)
+		a.AgentRuntime.RemoveApprovalAt(i)
 		a.SyncHumanWaitMetrics(pa.Req.SessionID, time.Now())
 		a.ClearCollapsedApprovalID(id)
 		if h != nil && h.CleanupRequestCard != nil {
@@ -359,7 +351,6 @@ func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanRes
 			default:
 			}
 		}
-		a.BumpApprovals()
 		if pa.Kind == statewf.RequestKindPlan {
 			a.AgentRuntime.Workflow.BumpPlanModeRev()
 		}

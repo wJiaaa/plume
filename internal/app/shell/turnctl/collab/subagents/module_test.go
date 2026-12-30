@@ -45,11 +45,11 @@ func newTestCollabEnv(t *testing.T, onStartTurn func(sid, prompt string, isConti
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []pane.ComposerModel{
-			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
-		},
-		ModelIdx: 0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+	})
+	a.SetModelIdx(0)
 	parent, err := store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", CWD: dataDir, Title: "Parent"})
 	if err != nil {
 		t.Fatalf("create parent session: %v", err)

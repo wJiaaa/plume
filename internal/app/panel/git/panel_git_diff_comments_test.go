@@ -81,7 +81,9 @@ func TestGitPanelImageDiffAndRenameSubtitle(t *testing.T) {
 	}
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+		Deps: Deps{
+			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+		},
 	}
 	st := &TabState{
 		Cwd:    repo,
@@ -144,9 +146,11 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	var sentSession, sentPrompt string
 	var sentPopout bool
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
-		SendDiffCommentsToAgent: func(sessionID, prompt string, fromPopout bool) {
-			sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
+		Deps: Deps{
+			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+			SendDiffCommentsToAgent: func(sessionID, prompt string, fromPopout bool) {
+				sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
+			},
 		},
 	}
 
@@ -299,9 +303,11 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	var sentSession, sentPrompt string
 	var sentPopout bool
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
-		SendDiffCommentsToAgent: func(sessionID, prompt string, fromPopout bool) {
-			sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
+		Deps: Deps{
+			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+			SendDiffCommentsToAgent: func(sessionID, prompt string, fromPopout bool) {
+				sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
+			},
 		},
 	}
 
@@ -477,9 +483,11 @@ func TestGitPanelDiffCommentsFallbackToAppendComposerPromptWhenCallbackNil(t *te
 	a := &state.App{CurrentID: "sess-fallback"}
 	var appended []string
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
-		AppendComposerPrompt: func(prompt string) {
-			appended = append(appended, prompt)
+		Deps: Deps{
+			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+			AppendComposerPrompt: func(prompt string) {
+				appended = append(appended, prompt)
+			},
 		},
 	}
 	st, ref := newDiffCommentDeliveryFixture(t, h, repo, 21, statewf.PanelOwnerKey{WindowID: state.MainWindowID})
@@ -569,13 +577,15 @@ func TestGitPanelDiffCommentsRouteMainWindowAndPopoutWithoutWorktreeCoupling(t *
 	// 故意保持 RT 为 nil（无任何插件注册表或 worktree 插件实例），验证评论投递完全面向通用宿主回调。
 	a := &state.App{CurrentID: "sess-main-active"}
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
-		SendDiffCommentsToAgent: func(sessionID, prompt string, fromPopout bool) {
-			records = append(records, deliveryRecord{
-				sessionID:  sessionID,
-				prompt:     prompt,
-				fromPopout: fromPopout,
-			})
+		Deps: Deps{
+			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+			SendDiffCommentsToAgent: func(sessionID, prompt string, fromPopout bool) {
+				records = append(records, deliveryRecord{
+					sessionID:  sessionID,
+					prompt:     prompt,
+					fromPopout: fromPopout,
+				})
+			},
 		},
 	}
 	_, ref := newDiffCommentDeliveryFixture(t, h, repo, 22, statewf.PanelOwnerKey{WindowID: state.MainWindowID})

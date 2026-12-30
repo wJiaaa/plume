@@ -58,7 +58,7 @@ func TestThinkingOptionIndexMatchesResolveThinkingOption(t *testing.T) {
 
 func TestSendQueueItemNowGuardsMissingModelAndDoubleClick(t *testing.T) {
 	h := newHarness(t)
-	h.app.Models = nil
+	h.app.ReplaceModels(nil)
 	view := &state.SessionView{
 		Id: "s-q",
 		Queue: []session.QueueItem{
@@ -72,7 +72,7 @@ func TestSendQueueItemNowGuardsMissingModelAndDoubleClick(t *testing.T) {
 	}
 
 	// 已有 pendingSendNow 时再次点击不应覆盖第一条。
-	h.app.Models = []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}}
+	h.app.ReplaceModels([]pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}})
 	view.PendingSendNow = &session.QueueItem{ID: "q0", Text: "正在切发的上一条"}
 	h.app.turns.SendQueueItemNow(view, "q1")
 	if view.PendingSendNow.ID != "q0" || len(view.Queue) != 2 {
@@ -82,11 +82,11 @@ func TestSendQueueItemNowGuardsMissingModelAndDoubleClick(t *testing.T) {
 
 func TestConfirmModelSwitchReResolvesByModelID(t *testing.T) {
 	h := newHarness(t)
-	h.app.Models = []pane.ComposerModel{
+	h.app.ReplaceModels([]pane.ComposerModel{
 		{Id: "p/m-new-0", ProviderID: "p", ModelID: "m-new-0"},
 		{Id: "p/m-target", ProviderID: "p", ModelID: "m-target"},
-	}
-	h.app.ModelIdx = 0
+	})
+	h.app.SetModelIdx(0)
 	// 弹窗开启时旧下标为 0，随后列表变化使 p/m-target 移动到下标 1。
 	h.app.MainWindow().Confirms.SetModelSwitch(&stateoverlay.ModelSwitchConfirmState{
 		SessionID: "",
@@ -94,7 +94,7 @@ func TestConfirmModelSwitchReResolvesByModelID(t *testing.T) {
 		ModelID:   "p/m-target",
 	})
 	chatmodelmenu.ConfirmModelSwitchAndResend(&h.app.App, &h.app.chat.modelmenu)
-	if h.app.ModelIdx != 1 {
-		t.Fatalf("confirmModelSwitchAndResend 应按 modelID 重新解析下标为 1，实际 %d", h.app.ModelIdx)
+	if h.app.ModelIdx() != 1 {
+		t.Fatalf("confirmModelSwitchAndResend 应按 modelID 重新解析下标为 1，实际 %d", h.app.ModelIdx())
 	}
 }

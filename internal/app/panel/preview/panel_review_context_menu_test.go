@@ -23,9 +23,11 @@ import (
 func TestReviewDiffUpdatesForBatchWidthAndTheme(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetDiffSplit(true)
-	v := newView(a, &Host{PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
-		return &editor.Theme{Background: bg}
-	}})
+	v := newView(a, &Host{
+		Deps: Deps{PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
+			return &editor.Theme{Background: bg}
+		}},
+	})
 	st := &ReviewTabState{DiffDocs: map[string]*statewf.DiffDocument{}}
 	before, after := "旧行", "新行"
 	file := filechanges.ChangedFile{Path: "sample.txt", Before: &before, After: &after}
@@ -74,10 +76,12 @@ func TestReviewPaneFileItemRightClickOpensContextMenu(t *testing.T) {
 	a := &state.App{}
 	var undoCalled bool
 	h := &Host{
-		RequestDeliveryUndo: func(_, _, _, singlePath string, ids []string) {
-			if singlePath == "src/app.go" && len(ids) == 1 && ids[0] == "chg-1" {
-				undoCalled = true
-			}
+		Deps: Deps{
+			RequestDeliveryUndo: func(_, _, _, singlePath string, ids []string) {
+				if singlePath == "src/app.go" && len(ids) == 1 && ids[0] == "chg-1" {
+					undoCalled = true
+				}
+			},
 		},
 	}
 	rst := &ReviewTabState{
@@ -173,9 +177,11 @@ func TestReviewPaneNarrowWidthDefaultsUnifiedAndRemountsOnThresholdCross(t *test
 
 	// 1. 窄宽（680px < 720px）且 Prefs.DiffSplit=true：首帧即走统一视图，工具栏隐藏分栏按钮且无旧侧残留。
 	wrap := true
-	h := &Host{PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
-		return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
-	}}
+	h := &Host{
+		Deps: Deps{PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
+			return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
+		}},
+	}
 	v := newView(&state.App{Prefs: prefs.NewStore(prefs.Preferences{DiffSplit: true, DiffWrap: &wrap})}, h)
 	pal := ui.NewSignal(theme.Compute(true, theme.AccentBlue, 0.5))
 	widthSig := ui.NewSignal(float32(680))

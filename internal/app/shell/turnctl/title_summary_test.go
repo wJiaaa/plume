@@ -41,7 +41,7 @@ func TestLateAutoTitlePreservesNewerSessionFields(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				a.Models = []pane.ComposerModel{{Id: original.Model}, external}
+				a.ReplaceModels([]pane.ComposerModel{{Id: original.Model}, external})
 				a.ReplaceSessionList([]session.Summary{original})
 				a.CurrentID = original.ID
 				a.EnsurePanes().Primary.SessionID = original.ID
@@ -85,7 +85,7 @@ func TestLateAutoTitlePreservesNewerSessionFields(t *testing.T) {
 				if got := a.Sessions[0]; !reflect.DeepEqual(got, want) {
 					t.Fatalf("晚到标题覆盖了较新会话字段: got=%+v want=%+v", got, want)
 				}
-				if a.ModelIdx != 1 || a.ThinkingEffortForSession(original.ID) != llm.ThinkingHigh {
+				if a.ModelIdx() != 1 || a.ThinkingEffortForSession(original.ID) != llm.ThinkingHigh {
 					t.Fatal("晚到标题改变了输入框的模型或思考档位")
 				}
 			})
@@ -217,7 +217,7 @@ func TestInitialSessionTitleInExistingEmptySessionAndSmartUpgrade(t *testing.T) 
 	nativeModel := pane.ComposerModel{
 		Id: "native/chat", ProviderID: "native", ModelID: "chat", Name: "Native Chat",
 	}
-	a.Models = []pane.ComposerModel{nativeModel}
+	a.ReplaceModels([]pane.ComposerModel{nativeModel})
 	a.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return blockingDirectModel{started: started, release: release}
 	}

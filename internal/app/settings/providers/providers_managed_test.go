@@ -134,7 +134,7 @@ func TestManagedPluginProviderLifecycleAndTokenSource(t *testing.T) {
 		ProviderRegistry:   reg,
 		ProviderHTTPClient: srv.Client(),
 	}
-	host := &setproviders.Host{
+	host := &setproviders.Host{Deps: setproviders.Deps{
 		ExternalEngines: &setproviders.ExternalEngineSource{
 			Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
 				return []setproviders.ExternalEngineModel{{
@@ -146,11 +146,11 @@ func TestManagedPluginProviderLifecycleAndTokenSource(t *testing.T) {
 				}}, false
 			},
 		},
-	}
+	}}
 	setproviders.SyncPluginProviders(a, host)
 
 	if len(a.PluginProviders) != 1 || a.ModelIndexByID("ext-sub/gpt-5.4") < 0 || a.ModelIndexByID("ext-cli/agent-1") < 0 {
-		t.Fatalf("expected plugin provider and external engine models in catalog: providers=%+v models=%+v", a.PluginProviders, a.Models)
+		t.Fatalf("expected plugin provider and external engine models in catalog: providers=%+v models=%+v", a.PluginProviders, a.Models())
 	}
 
 	// 1. 测速应经 Registry 的 TokenSource 注入动态 Bearer 令牌。
@@ -186,17 +186,17 @@ func TestManagedPluginProviderLifecycleAndTokenSource(t *testing.T) {
 		Code: llm.FailureCodeProviderUsageLimit,
 	})
 	if a.ModelIndexByID("ext-cli/agent-1") < 0 || a.ModelIndexByID("ext-sub/gpt-5.4") < 0 {
-		t.Fatalf("nil Host 不应触发目录重建擦除外部引擎模型或误改状态：models=%+v", a.Models)
+		t.Fatalf("nil Host 不应触发目录重建擦除外部引擎模型或误改状态：models=%+v", a.Models())
 	}
 	setproviders.HandleTurnProviderFailure(a, host, "ext-sub", llm.Failure{
 		Kind: llm.FailureFatal,
 		Code: llm.FailureCodeProviderUsageLimit,
 	})
 	if a.ModelIndexByID("ext-sub/gpt-5.4") >= 0 || a.PluginProviders[0].Enabled {
-		t.Fatalf("expected fatal usage-limit to pause managed provider: providers=%+v models=%+v", a.PluginProviders, a.Models)
+		t.Fatalf("expected fatal usage-limit to pause managed provider: providers=%+v models=%+v", a.PluginProviders, a.Models())
 	}
 	if a.ModelIndexByID("ext-cli/agent-1") < 0 {
-		t.Fatalf("故障处理后必须保留外部引擎模型 ext-cli/agent-1，models=%+v", a.Models)
+		t.Fatalf("故障处理后必须保留外部引擎模型 ext-cli/agent-1，models=%+v", a.Models())
 	}
 	if afterPageRev := ui.Untrack(host.ModelsState().WatchPageRev); afterPageRev <= beforePageRev {
 		t.Fatalf("故障处理后必须刷新真实 SettingsModelsState.PageRev：before=%d after=%d", beforePageRev, afterPageRev)

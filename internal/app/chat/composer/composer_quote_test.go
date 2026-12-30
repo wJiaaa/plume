@@ -72,9 +72,8 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 	settle()
 
 	// 2. 模拟划词引用第 1 段，校验自动在光标处落位行内引文芯片且无顶部独立引用条。
-	a.Composer.NextQuoteID++
 	a.Composer.Quotes = append(a.Composer.Quotes, pane.DraftQuote{
-		Id:            "q-1",
+		Id:            a.Composer.AllocQuoteID(),
 		Text:          "临时副本中还原这两处后，阶段 1 静态门禁已全部通过，目前正在跑阶段 2 双模块全量无头单测与 Windows 交叉编译，等跑完后查看完整结果。",
 		From:          "assistant",
 		PendingInsert: true,
@@ -99,9 +98,8 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 		tt.Type(string(r))
 	}
 	settle()
-	a.Composer.NextQuoteID++
 	a.Composer.Quotes = append(a.Composer.Quotes, pane.DraftQuote{
-		Id:            "q-2",
+		Id:            a.Composer.AllocQuoteID(),
 		Text:          "在干净的临时 worktree 中跑 make check 拦住了一个严重的编译问题：HEAD (2c8b6ab3) 在 internal/app/shell/view.go:180",
 		From:          "assistant",
 		PendingInsert: true,

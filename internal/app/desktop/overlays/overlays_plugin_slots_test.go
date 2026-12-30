@@ -44,11 +44,13 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 		Prefs:     prefs.NewStore(prefs.Preferences{ReduceMotion: "on"}),
 	}
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			ProjectNameForSession: func(session.Summary) string { return "" },
-		},
-		PluginSlotsHost: PluginSlotsHost{
-			CmdKEntries: stub.cmdKEntries,
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				ProjectNameForSession: func(session.Summary) string { return "" },
+			},
+			PluginSlotsHost: PluginSlotsHost{
+				CmdKEntries: stub.cmdKEntries,
+			},
 		},
 	}
 
@@ -117,9 +119,11 @@ func TestNotificationSuppressesSplitVisibleSessions(t *testing.T) {
 	ctrl.SelectSession("s-right", "s-left")
 
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			HasPendingApprovalForSession: func(string) bool { return false },
-			IsSessionVisible:             func(sid string) bool { return sid == a.CurrentID },
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				HasPendingApprovalForSession: func(string) bool { return false },
+				IsSessionVisible:             func(sid string) bool { return sid == a.CurrentID },
+			},
 		},
 	}
 
@@ -198,11 +202,13 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 		},
 	}
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			OpenSession: func(string) {},
-		},
-		PluginSlotsHost: PluginSlotsHost{
-			EnvironmentSections: plug.environmentSections,
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				OpenSession: func(string) {},
+			},
+			PluginSlotsHost: PluginSlotsHost{
+				EnvironmentSections: plug.environmentSections,
+			},
 		},
 	}
 	a.MainWindow().EnvCard.SectionsMenu = false
@@ -311,13 +317,15 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 		},
 	}
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			HasPendingApprovalForSession: func(sid string) bool { return sid == "sub-child" },
-			IsSessionVisible:             func(sid string) bool { return sid == a.CurrentID },
-			OpenSession:                  func(sid string) { opened = append(opened, sid) },
-		},
-		PluginSlotsHost: PluginSlotsHost{
-			NotificationItems: plug.notificationItems,
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				HasPendingApprovalForSession: func(sid string) bool { return sid == "sub-child" },
+				IsSessionVisible:             func(sid string) bool { return sid == a.CurrentID },
+				OpenSession:                  func(sid string) { opened = append(opened, sid) },
+			},
+			PluginSlotsHost: PluginSlotsHost{
+				NotificationItems: plug.notificationItems,
+			},
 		},
 	}
 

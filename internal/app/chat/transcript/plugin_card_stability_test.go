@@ -43,11 +43,12 @@ func TestPluginToolCardsSurviveUnrelatedDomainChatBroadcasts(t *testing.T) {
 	}
 
 	pal := theme.Compute(false, style.Color{}, 0)
-	v := newView(a, &Host{
+	v := newView(a, &Host{Deps: Deps{
 		Cards: &CardsHost{
 			MatchToolCard: plug.MatchToolCard,
 			BuildToolCard: plug.BuildToolCard,
 		},
+	},
 	})
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
@@ -95,11 +96,12 @@ func TestPluginToolCardsSurviveContinuousWidthResize(t *testing.T) {
 
 	widthSig := ui.NewSignal[float32](720)
 	pal := theme.Compute(false, style.Color{}, 0)
-	v := newView(a, &Host{
+	v := newView(a, &Host{Deps: Deps{
 		Cards: &CardsHost{
 			MatchToolCard: plug.MatchToolCard,
 			BuildToolCard: plug.BuildToolCard,
 		},
+	},
 	})
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
@@ -151,11 +153,12 @@ func TestMixedPluginCardAndToolGroupVerticalSpacing(t *testing.T) {
 	}
 
 	pal := theme.Compute(false, style.Color{}, 0)
-	v := newView(a, &Host{
+	v := newView(a, &Host{Deps: Deps{
 		Cards: &CardsHost{
 			MatchToolCard: plug.MatchToolCard,
 			BuildToolCard: plug.BuildToolCard,
 		},
+	},
 	})
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))

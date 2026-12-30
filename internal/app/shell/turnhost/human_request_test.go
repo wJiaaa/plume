@@ -34,11 +34,11 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 			Views:     map[string]*state.SessionView{"sess-empty-cwd": {Id: "sess-empty-cwd"}},
 		}
 		respCh := make(chan workflow.HumanResponse, 1)
-		a.AgentRuntime.Approvals = []*state.PendingApproval{{
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Kind:        statewf.RequestKindPlan,
 			Req:         agent.ApprovalRequest{ID: "plan-empty-cwd", SessionID: "sess-empty-cwd"},
 			HumanRespCh: respCh,
-		}}
+		})
 
 		ResolvePlanApproval(a, nil, "plan-empty-cwd", statewf.PlanReply{
 			Accept:     true,
@@ -72,11 +72,11 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 		e.ProjectCfg = project.ProjectConfig{PermissionMode: string(agent.PermissionAsk)}
 
 		respCh := make(chan workflow.HumanResponse, 1)
-		a.AgentRuntime.Approvals = []*state.PendingApproval{{
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Kind:        statewf.RequestKindPlan,
 			Req:         agent.ApprovalRequest{ID: "plan-locked", SessionID: "sess-locked"},
 			HumanRespCh: respCh,
-		}}
+		})
 
 		ResolvePlanApproval(a, nil, "plan-locked", statewf.PlanReply{
 			Accept:     true,
@@ -195,8 +195,8 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 			return reply.RevealGate.FastTail
 		})
 		drainPendingUI(uiCh)
-		if len(a.AgentRuntime.Approvals) != 0 {
-			t.Fatalf("流式正文尚未播完前提问卡不应提前入队，got=%d", len(a.AgentRuntime.Approvals))
+		if len(a.AgentRuntime.Approvals()) != 0 {
+			t.Fatalf("流式正文尚未播完前提问卡不应提前入队，got=%d", len(a.AgentRuntime.Approvals()))
 		}
 		if reply.Done {
 			t.Fatal("等待提问卡播尾期间不应提前将回复置为 Done")
@@ -207,7 +207,7 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		reply.SetLiveRevealSettled(true, nil)
 
 		drainUIUntil(t, uiCh, "等待播完后提问卡入队", func() bool {
-			return len(a.AgentRuntime.Approvals) == 1
+			return len(a.AgentRuntime.Approvals()) == 1
 		})
 		ResolveAskUser(a, nil, "ask-reveal-1", workflow.AskUserReply{
 			Outcome: workflow.AskOutcomeAnswered,
@@ -255,8 +255,8 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 			return reply.RevealGate.FastTail
 		})
 		drainPendingUI(uiCh)
-		if len(a.AgentRuntime.Approvals) != 0 {
-			t.Fatalf("流式正文尚未播完前计划审批卡不应提前入队，got=%d", len(a.AgentRuntime.Approvals))
+		if len(a.AgentRuntime.Approvals()) != 0 {
+			t.Fatalf("流式正文尚未播完前计划审批卡不应提前入队，got=%d", len(a.AgentRuntime.Approvals()))
 		}
 		if a.AgentRuntime.Workflow.Plans != nil && a.AgentRuntime.Workflow.Plans.Get("sess-plan-reveal") != nil {
 			t.Fatal("流式正文尚未播完前不应提前载入计划草案")
@@ -267,11 +267,11 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		reply.SetLiveRevealSettled(true, nil)
 
 		drainUIUntil(t, uiCh, "等待播完后计划卡入队", func() bool {
-			return len(a.AgentRuntime.Approvals) == 1 && a.AgentRuntime.Workflow.Plans.Get("sess-plan-reveal") != nil
+			return len(a.AgentRuntime.Approvals()) == 1 && a.AgentRuntime.Workflow.Plans.Get("sess-plan-reveal") != nil
 		})
 		cancel()
 		drainUIUntil(t, uiCh, "等待取消后清理计划卡", func() bool {
-			return len(a.AgentRuntime.Approvals) == 0
+			return len(a.AgentRuntime.Approvals()) == 0
 		})
 		select {
 		case err := <-doneCh:
@@ -312,8 +312,8 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 			return reply.RevealGate.FastTail
 		})
 		drainPendingUI(uiCh)
-		if len(a.AgentRuntime.Approvals) != 0 {
-			t.Fatalf("流式正文尚未播完前审批卡不应提前入队，got=%d", len(a.AgentRuntime.Approvals))
+		if len(a.AgentRuntime.Approvals()) != 0 {
+			t.Fatalf("流式正文尚未播完前审批卡不应提前入队，got=%d", len(a.AgentRuntime.Approvals()))
 		}
 
 		reply.Pace = nil
@@ -321,9 +321,9 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		reply.SetLiveRevealSettled(true, nil)
 
 		drainUIUntil(t, uiCh, "等待播完后审批卡入队", func() bool {
-			return len(a.AgentRuntime.Approvals) == 1
+			return len(a.AgentRuntime.Approvals()) == 1
 		})
-		a.AgentRuntime.Approvals[0].RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
+		a.AgentRuntime.Approvals()[0].RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
 
 		select {
 		case out := <-doneCh:
@@ -337,7 +337,7 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		// 等待播尾期间上下文取消不得遗留幽灵审批卡。
 		reply2 := newMountedPacingReplyForTest(strings.Repeat("第二段说明，", 24))
 		view.Messages = append(view.Messages, reply2)
-		a.AgentRuntime.Approvals = nil
+		a.AgentRuntime.ClearApprovals()
 		ctx, cancel := context.WithCancel(context.Background())
 		cancelOut := make(chan aprOut, 1)
 		go func() {
@@ -361,8 +361,8 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 			t.Fatal("取消审批等待超时")
 		}
 		drainPendingUI(uiCh)
-		if len(a.AgentRuntime.Approvals) != 0 {
-			t.Fatalf("等待播尾期间取消绝不可弹出幽灵审批卡，got=%d", len(a.AgentRuntime.Approvals))
+		if len(a.AgentRuntime.Approvals()) != 0 {
+			t.Fatalf("等待播尾期间取消绝不可弹出幽灵审批卡，got=%d", len(a.AgentRuntime.Approvals()))
 		}
 	})
 
@@ -394,8 +394,8 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 			t.Fatal("取消提问等待超时")
 		}
 		drainPendingUI(uiCancel)
-		if len(aCancel.AgentRuntime.Approvals) != 0 {
-			t.Fatalf("取消后不应残留提问卡，got=%d", len(aCancel.AgentRuntime.Approvals))
+		if len(aCancel.AgentRuntime.Approvals()) != 0 {
+			t.Fatalf("取消后不应残留提问卡，got=%d", len(aCancel.AgentRuntime.Approvals()))
 		}
 
 		// 2. 切走会话卸载（ReleaseLiveRevealMount）立即释放，卡片正常入队。
@@ -416,7 +416,7 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		})
 		replyUnmount.ReleaseLiveRevealMount(nil)
 		drainUIUntil(t, uiUnmount, "卸载后提问卡应立即入队", func() bool {
-			return len(aUnmount.AgentRuntime.Approvals) == 1
+			return len(aUnmount.AgentRuntime.Approvals()) == 1
 		})
 		uCancel()
 
@@ -441,7 +441,7 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 				})
 			}()
 			drainUIUntil(t, uiFast, tc.name+" 应直接入队", func() bool {
-				return len(aFast.AgentRuntime.Approvals) == 1
+				return len(aFast.AgentRuntime.Approvals()) == 1
 			})
 			if replyFast.RevealGate.FastTail {
 				fCancel()
@@ -467,7 +467,7 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 			})
 		}()
 		drainUIUntil(t, uiTimeout, "等待兜底超时后提问卡自动入队", func() bool {
-			return len(aTimeout.AgentRuntime.Approvals) == 1
+			return len(aTimeout.AgentRuntime.Approvals()) == 1
 		})
 		if !replyTimeout.RevealGate.FastTail {
 			t.Fatal("兜底超时路径前应已触发快收尾")
@@ -499,7 +499,7 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 			return reply.RevealGate.FastTail
 		})
 		drainPendingUI(uiCh)
-		if len(a.AgentRuntime.Approvals) != 0 {
+		if len(a.AgentRuntime.Approvals()) != 0 {
 			t.Fatal("流式正文尚未播完前 MCP Elicitation 表单卡不应提前弹出")
 		}
 
@@ -508,12 +508,13 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		reply.SetLiveRevealSettled(true, nil)
 
 		drainUIUntil(t, uiCh, "等待播完后 MCP 表单卡入队", func() bool {
-			return len(a.AgentRuntime.Approvals) == 1 &&
-				a.AgentRuntime.Approvals[0].Kind == statewf.RequestKindElicitation &&
-				a.AgentRuntime.Approvals[0].Elicit != nil &&
-				a.AgentRuntime.Approvals[0].Elicit.Req.ServerID == "srv-reveal"
+			approvals := a.AgentRuntime.Approvals()
+			return len(approvals) == 1 &&
+				approvals[0].Kind == statewf.RequestKindElicitation &&
+				approvals[0].Elicit != nil &&
+				approvals[0].Elicit.Req.ServerID == "srv-reveal"
 		})
-		pa := a.AgentRuntime.Approvals[0]
+		pa := a.AgentRuntime.Approvals()[0]
 		pa.Elicit.SetTextDraft("env", "staging")
 		ans, ok := pa.Elicit.TryAccept()
 		if !ok {
@@ -580,8 +581,8 @@ func TestAskUserUnifiedTimeoutAutoExpires(t *testing.T) {
 				resCh <- resp
 			}()
 
-			drainUIUntil(t, uiCh, "提问卡入队", func() bool { return len(a.AgentRuntime.Approvals) == 1 })
-			if a.AgentRuntime.Approvals[0].ExpiresAt.IsZero() {
+			drainUIUntil(t, uiCh, "提问卡入队", func() bool { return len(a.AgentRuntime.Approvals()) == 1 })
+			if a.AgentRuntime.Approvals()[0].ExpiresAt.IsZero() {
 				t.Fatalf("%s 提问卡必须带非零超时截止时间", mode)
 			}
 			select {
@@ -592,7 +593,7 @@ func TestAskUserUnifiedTimeoutAutoExpires(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Fatalf("%s 等待超时返回失败", mode)
 			}
-			drainUIUntil(t, uiCh, "超时后移除提问卡", func() bool { return len(a.AgentRuntime.Approvals) == 0 })
+			drainUIUntil(t, uiCh, "超时后移除提问卡", func() bool { return len(a.AgentRuntime.Approvals()) == 0 })
 			if got := notified.Load(); got != 1 {
 				t.Fatalf("%s 提问卡应仅发 1 次入队通知，got=%d", mode, got)
 			}

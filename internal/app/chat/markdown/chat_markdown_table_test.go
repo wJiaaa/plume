@@ -229,7 +229,8 @@ func TestMarkdownTableInitialWrapModeHasNoPhantomScrollbar(t *testing.T) {
 			cp := app.EnsurePanes().Primary
 			cp.SessionID = sessionID
 			tableKey := formatTableKey(cp.ID, sessionID, tc.msgID, 0)
-			app.Composer.MdTableWrap = map[string]bool{tableKey: true}
+			host := &Host{}
+			host.cache.mdTableWrap = map[string]bool{tableKey: true}
 			pal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 
 			var opts *uimd.Options
@@ -237,7 +238,7 @@ func TestMarkdownTableInitialWrapModeHasNoPhantomScrollbar(t *testing.T) {
 			tt := ui.NewTester(func() {
 				theme.Bind(theme.StaticReader(pal))
 				ui.Current().Root().Style(s.Background(pal.Shell))
-				opts = OptionsForPane(app, nil, cp, pal, "/tmp/proj", tc.msgID, KindReply)
+				opts = OptionsForPane(app, host, cp, pal, "/tmp/proj", tc.msgID, KindReply)
 				hostEl = ui.Column().Style(s.Width(tc.width), s.Padding(16)).Selectable()
 				hostEl.Children(func() {
 					uimd.View(tblMD, opts).Key("tbl-init-wrap-" + tc.name)

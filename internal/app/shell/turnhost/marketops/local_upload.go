@@ -48,13 +48,15 @@ type LocalUploadApproval struct {
 }
 
 // PickLocalPluginDirAsync 通过宿主原生目录选择器异步选取本地 v2 插件目录并回主线程回调。
-func PickLocalPluginDirAsync(s *state.App, onPicked func(dir string), syncHub func()) {
+func PickLocalPluginDirAsync(s *state.App, hub *stateext.HubState, onPicked func(dir string), syncHub func()) {
 	if s == nil || onPicked == nil {
 		return
 	}
 	dlg := s.Host.OpenDirDialog
 	if dlg == nil {
-		s.AgentRuntime.ExtensionsHub.ActionError = "当前环境不支持目录选择对话框"
+		if hub != nil {
+			hub.ActionError = "当前环境不支持目录选择对话框"
+		}
 		notifyExtHub(s, syncHub)
 		return
 	}
@@ -70,17 +72,18 @@ func PickLocalPluginDirAsync(s *state.App, onPicked func(dir string), syncHub fu
 
 // InspectLocalDirAsync 在后台协程调用宿主唯一真源 InspectLocalDir，校验完毕后回主线程填充审阅弹窗或错误提示。
 func InspectLocalDirAsync(s *state.App, deps Deps, dir string) {
-	if s == nil {
+	hub := deps.Hub
+	if s == nil || hub == nil {
 		return
 	}
 	cleanDir := strings.TrimSpace(dir)
 	if cleanDir == "" {
-		s.AgentRuntime.ExtensionsHub.OpenLocalUploadError(dir, "未选择有效的本地插件目录")
+		hub.OpenLocalUploadError(dir, "未选择有效的本地插件目录")
 		notifyMarketUI(s, deps)
 		return
 	}
 	if deps.InspectLocalDir == nil {
-		s.AgentRuntime.ExtensionsHub.OpenLocalUploadError(cleanDir, "当前宿主尚未接入本地插件校验器")
+		hub.OpenLocalUploadError(cleanDir, "当前宿主尚未接入本地插件校验器")
 		notifyMarketUI(s, deps)
 		return
 	}
@@ -88,7 +91,6 @@ func InspectLocalDirAsync(s *state.App, deps Deps, dir string) {
 	spawnBG(s, func() {
 		info, err := inspect(cleanDir)
 		postUI(s, func() {
-			hub := &s.AgentRuntime.ExtensionsHub
 			if !hub.LocalUpload.Open || filepath.Clean(strings.TrimSpace(hub.LocalUpload.Preview.SrcDir)) != filepath.Clean(cleanDir) {
 				return
 			}
@@ -142,7 +144,10 @@ func InstallLocalPluginAsync(s *state.App, deps Deps, approval LocalUploadApprov
 	if srcDir == "" {
 		return errors.New("未指定本地插件目录")
 	}
-	hub := &s.AgentRuntime.ExtensionsHub
+	hub := deps.Hub
+	if hub == nil {
+		return errors.New("扩展中心状态未初始化")
+	}
 	hub.LocalUpload.Submitting = true
 	hub.LocalUpload.Error = ""
 	hub.ActionError = ""
@@ -233,6 +238,7 @@ func UninstallLocalPluginAsync(s *state.App, deps Deps, pluginID string) error {
 	if mktStore == nil {
 		return errors.New("插件市场存储未初始化")
 	}
+	hub := deps.Hub
 	pctx := lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		restored, err := mktStore.UninstallLocalPlugin(pluginID)
@@ -250,7 +256,9 @@ func UninstallLocalPluginAsync(s *state.App, deps Deps, pluginID string) error {
 		}
 		installed := mktStore.ListInstalled()
 		postUI(s, func() {
-			hub := &s.AgentRuntime.ExtensionsHub
+			if hub == nil {
+				return
+			}
 			hub.Market.Catalog.Installed = installed
 			if err != nil {
 				hub.ActionError = err.Error()

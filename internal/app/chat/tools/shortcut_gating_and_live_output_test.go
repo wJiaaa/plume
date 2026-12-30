@@ -42,11 +42,12 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 
 	var resolved workflow.AskUserReply
 	resolvedCount := 0
-	h := &Host{
+	h := &Host{Deps: Deps{
 		ResolveAskUser: func(_ string, reply workflow.AskUserReply) {
 			resolved = reply
 			resolvedCount++
 		},
+	},
 	}
 	pa := &state.PendingApproval{
 		Req:  agent.ApprovalRequest{ID: "req-ask-p4", SessionID: cp.SessionID},
@@ -148,11 +149,12 @@ func TestPlanApprovalShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 
 	var gotReply statewf.PlanReply
 	resolved := 0
-	h := &Host{
+	h := &Host{Deps: Deps{
 		ResolvePlanApproval: func(_ string, reply statewf.PlanReply) {
 			gotReply = reply
 			resolved++
 		},
+	},
 	}
 	pa := &state.PendingApproval{
 		Req:  agent.ApprovalRequest{ID: "req-plan-p4", SessionID: cp.SessionID},
@@ -370,10 +372,11 @@ func TestAskUserShortcutUnmountedWhenApprovalExiting(t *testing.T) {
 	a.CurrentID = cp.SessionID
 
 	resolvedCount := 0
-	h := &Host{
+	h := &Host{Deps: Deps{
 		ResolveAskUser: func(_ string, _ workflow.AskUserReply) {
 			resolvedCount++
 		},
+	},
 	}
 	pa := &state.PendingApproval{
 		Req:  agent.ApprovalRequest{ID: "req-ask-exiting", SessionID: cp.SessionID},

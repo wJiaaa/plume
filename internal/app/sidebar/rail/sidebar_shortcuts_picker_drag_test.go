@@ -32,10 +32,10 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts, "top-only"})
 	a.Prefs.SetSidebarShortcuts([]string{stateprefs.SidebarShortcutExtensions, testSidebarShortcutGallery, "list-only"})
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
@@ -174,10 +174,10 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	a := &state.App{SidebarOpen: true}
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
 	a.Prefs.SetSidebarShortcuts([]string{stateprefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 

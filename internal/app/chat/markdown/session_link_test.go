@@ -78,12 +78,13 @@ func TestInlineSessionLinkRenderClickSplitLiveRenameAndInertDegrade(t *testing.T
 			{ID: "sess-child", ParentSessionID: "sess-main", Owner: "plume.subagents", Title: "子代理"},
 		},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		OpenSession: func(sid string) { opened = append(opened, sid) },
 		OpenSplitSession: func(sid string) bool {
 			splitOpened = append(splitOpened, sid)
 			return true
 		},
+	},
 	}
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "sess-main"

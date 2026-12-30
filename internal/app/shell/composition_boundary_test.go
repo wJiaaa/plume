@@ -1272,7 +1272,7 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	// 旧接线 unreg1 的幂等重复调用不得误伤第二次生效的运行时接线。
 	unreg1()
 	unreg1()
-	if a.RT.Ext.DynamicMCPServers == nil || a.RT.Ext.PluginMCPDirs == nil {
+	if a.RT.Ext.DynamicMCPServers() == nil || a.RT.Ext.PluginMCPDirs() == nil {
 		t.Fatal("A019: 调用旧接线 unreg1 不得清空第二次 wirePluginRuntimeV2 的活跃 MCP 钩子")
 	}
 	if a.settings.providers.ExternalEngines != src2 {
@@ -1300,7 +1300,7 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	if !a.RT.Agent.SessionToolFilter()(sid, tool) {
 		t.Fatal("A019：解绑后应恢复基础过滤器")
 	}
-	if a.RT.Ext.DynamicMCPServers != nil || a.RT.Ext.PluginMCPDirs != nil {
+	if a.RT.Ext.DynamicMCPServers() != nil || a.RT.Ext.PluginMCPDirs() != nil {
 		t.Fatal("A019: unreg2 摘除后仍残留未释放的 rt.Ext MCP 钩子")
 	}
 	if a.settings.providers.ExternalEngines != nil {
@@ -1353,7 +1353,7 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	}
 	// 注入可立即触发的 ready 批次验证：旧代捕获的 gen0Wake/gen0Loaded 是 no-op，
 	// 而活跃代 OnSessionLoaded 仅在 hub.ReadyCount(sid) > 0 时尝试唤醒。
-	a.Models = []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}})
 	sWake, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "r7-wake-target"})
 	if err != nil {
 		t.Fatalf("create sWake: %v", err)
@@ -1482,7 +1482,7 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		if !slices.Equal(events, wantEvents) {
 			t.Fatalf("A020: 绑定执行序列不符，got=%v want=%v", events, wantEvents)
 		}
-		if a.RT.Ext.DynamicMCPServers != nil || a.RT.Ext.PluginMCPDirs != nil {
+		if a.RT.Ext.DynamicMCPServers() != nil || a.RT.Ext.PluginMCPDirs() != nil {
 			t.Fatal("A020: Bind 失败回滚后 rt.Ext MCP 钩子必须恢复为空")
 		}
 		if err := a.steward.Claim("com.example.a020"); err == nil {
@@ -1540,7 +1540,7 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		if a.settings.providers.ExternalEngines != prevEngines {
 			t.Fatal("A020: wirePluginRuntimeV2 在 Bind 前失败回滚不得残留或篡改 ExternalEngines")
 		}
-		if a.RT.Ext.DynamicMCPServers != nil || a.RT.Ext.PluginMCPDirs != nil {
+		if a.RT.Ext.DynamicMCPServers() != nil || a.RT.Ext.PluginMCPDirs() != nil {
 			t.Fatal("A020: wirePluginRuntimeV2 失败回滚后 rt.Ext MCP 钩子必须恢复为空")
 		}
 		s, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "a020-closed-rt"})
@@ -1586,7 +1586,7 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		})
 		a.RT.Collab.Coordinator = coord
 		a.RT.Collab.Waiters = coord
-		a.Models = []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
+		a.ReplaceModels([]pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}})
 		sRoll, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "r7-lifo-rollback"})
 		if err != nil {
 			t.Fatalf("create sRoll: %v", err)

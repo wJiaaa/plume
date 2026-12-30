@@ -121,7 +121,7 @@ func TestQuestionNavNarrowWindowHideAndWideLeftAlignment(t *testing.T) {
 			cp.SessionID = "sess-qnav-align"
 			cp.StageW = tc.width
 
-			host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+			host := &Host{Deps: Deps{Composer: &composer.Host{Tools: &chattools.Host{}}}}
 			p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 			p.Reduced = true
 
@@ -251,11 +251,12 @@ func TestQuestionNavAutoHidesWhenRightDockShrinksGutter(t *testing.T) {
 	a.Composer.Panes.Secondary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{Tools: &chattools.Host{}},
 		BuildEnvironmentCard: func(_ *state.SessionView, _ float32) {
 			ui.Box().Key("mock-env-dock-card").Style(s.Width(s.Fill), s.Height(160))
 		},
+	},
 	}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	p.Reduced = true

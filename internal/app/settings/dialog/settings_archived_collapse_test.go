@@ -25,10 +25,10 @@ func archivedChevronRect(rowRect ui.Rect) image.Rectangle {
 
 func seedArchivedCollapseGroups(h *settingsHarness) {
 	now := time.Now().UnixMilli()
-	h.app.Projects = []project.Project{
+	h.app.ReplaceProjects([]project.Project{
 		{ID: "proj-plume", Name: "plume"},
 		{ID: "proj-eim", Name: "Eim"},
-	}
+	})
 	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "arch-p1", Title: "归档对话一", ProjectID: "proj-plume", MessageCount: 4, Archived: true, UpdatedAt: now - 1000},
 		{ID: "arch-p2", Title: "归档对话二", ProjectID: "proj-plume", MessageCount: 2, Archived: true, UpdatedAt: now - 2000},
@@ -251,9 +251,9 @@ func TestSettingsArchivedGroupReduceMotionThreeStates(t *testing.T) {
 func TestSettingsArchivedLargeGroupScrollSearchAndRemoveFirstGroup(t *testing.T) {
 	h := newSettingsHarness(t)
 	now := time.Now().UnixMilli()
-	h.app.Projects = []project.Project{
+	h.app.ReplaceProjects([]project.Project{
 		{ID: "proj-top", Name: "顶部项目"},
-	}
+	})
 	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 		ID:           "arch-top-1",
 		Title:        "顶部单条归档",
@@ -329,10 +329,10 @@ func TestSettingsArchivedLargeGroupScrollSearchAndRemoveFirstGroup(t *testing.T)
 func TestSettingsArchivedStickyHeaderScrollPushAndCollapse(t *testing.T) {
 	h := newSettingsHarness(t)
 	now := time.Now().UnixMilli()
-	h.app.Projects = []project.Project{
+	h.app.ReplaceProjects([]project.Project{
 		{ID: "proj-plume", Name: "plume"},
 		{ID: "proj-eim", Name: "Eim"},
-	}
+	})
 	for i := 0; i < 14; i++ {
 		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID:           fmt.Sprintf("sticky-p-%02d", i),

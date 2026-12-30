@@ -59,7 +59,7 @@ func hoverCardNow(c *ui.Context) time.Time {
 }
 
 func (a *view) isSidebarDragging() bool {
-	return a.app.SessionList.ProjDrag.Started || a.app.SessionList.SessDrag.Started || a.app.SessionList.Groups.Drag.Started
+	return a.app.SessionList.ProjDrag().Started || a.app.SessionList.SessDrag().Started || a.app.SessionList.Groups.Drag.Started
 }
 
 func (a *view) isWindowFocused() bool {

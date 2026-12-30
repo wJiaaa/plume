@@ -21,43 +21,42 @@ import (
 )
 
 func TestModelMenuEffortFooterVisibilityAndDirectStopSelection(t *testing.T) {
-	a := &state.App{
-		Models: []pane.ComposerModel{
-			{
-				Id:               "deepseek/deepseek-v3",
-				ProviderID:       "deepseek",
-				Provider:         "DeepSeek",
-				ModelID:          "deepseek-v3",
-				Name:             "DeepSeek V3",
-				SupportsThinking: false,
-			},
-			{
-				Id:               "anthropic/claude-opus-4-7",
-				ProviderID:       "anthropic",
-				Provider:         "Anthropic",
-				ModelID:          "claude-opus-4-7",
-				Name:             "Claude Opus 4.7",
-				SupportsThinking: true,
-				ThinkingOptions: []llm.ThinkingOption{
-					{ID: llm.ThinkingLow},
-					{ID: llm.ThinkingMedium},
-					{ID: llm.ThinkingHigh, IsDefault: true},
-					{ID: llm.ThinkingXHigh},
-					{ID: llm.ThinkingMax},
-				},
-			},
-			{
-				Id:               "fixed/single-level",
-				ProviderID:       "fixed",
-				Provider:         "Fixed",
-				ModelID:          "single-level",
-				Name:             "Fixed High",
-				SupportsThinking: true,
-				ThinkingOptions:  []llm.ThinkingOption{{ID: llm.ThinkingHigh, IsDefault: true}},
+	a := &state.App{}
+	a.ReplaceModels([]pane.ComposerModel{
+		{
+			Id:               "deepseek/deepseek-v3",
+			ProviderID:       "deepseek",
+			Provider:         "DeepSeek",
+			ModelID:          "deepseek-v3",
+			Name:             "DeepSeek V3",
+			SupportsThinking: false,
+		},
+		{
+			Id:               "anthropic/claude-opus-4-7",
+			ProviderID:       "anthropic",
+			Provider:         "Anthropic",
+			ModelID:          "claude-opus-4-7",
+			Name:             "Claude Opus 4.7",
+			SupportsThinking: true,
+			ThinkingOptions: []llm.ThinkingOption{
+				{ID: llm.ThinkingLow},
+				{ID: llm.ThinkingMedium},
+				{ID: llm.ThinkingHigh, IsDefault: true},
+				{ID: llm.ThinkingXHigh},
+				{ID: llm.ThinkingMax},
 			},
 		},
-		ModelIdx: 0,
-	}
+		{
+			Id:               "fixed/single-level",
+			ProviderID:       "fixed",
+			Provider:         "Fixed",
+			ModelID:          "single-level",
+			Name:             "Fixed High",
+			SupportsThinking: true,
+			ThinkingOptions:  []llm.ThinkingOption{{ID: llm.ThinkingHigh, IsDefault: true}},
+		},
+	})
+	a.SetModelIdx(0)
 	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	ps := a.ActivePaneScope()
@@ -137,19 +136,18 @@ func TestModelMenuRailedMinimalEffortFooter(t *testing.T) {
 		{ID: llm.ThinkingXHigh},
 		{ID: llm.ThinkingMax},
 	}
-	a := &state.App{
-		Models: []pane.ComposerModel{
-			{Id: "company/gpt-6.2", ProviderID: "company", Provider: "公司", ModelID: "gpt-6.2-sol", Name: "gpt-6.2-sol", SupportsThinking: true, ThinkingOptions: fiveOpts},
-			{Id: "company/gpt-6.3", ProviderID: "company", Provider: "公司", ModelID: "gpt-6.3-astra", Name: "gpt-6.3-astra", SupportsThinking: true, ThinkingOptions: fiveOpts},
-			{Id: "magpie/claude-opus", ProviderID: "magpie", Provider: "Magpie", ModelID: "claude-opus-4-7", Name: "Claude Opus 4.7", SupportsThinking: true, ThinkingOptions: fiveOpts},
-			{Id: "magpie/claude-sonnet", ProviderID: "magpie", Provider: "Magpie", ModelID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", SupportsThinking: true, ThinkingOptions: fiveOpts},
-			{Id: "magpie/deepseek-v4", ProviderID: "magpie", Provider: "Magpie", ModelID: "deepseek-v4.1-flash", Name: "deepseek-v4.1-flash"},
-			{Id: "magpie/glm-5", ProviderID: "magpie", Provider: "Magpie", ModelID: "glm-5.3-flash", Name: "glm-5.3-flash"},
-			{Id: "acp/gemini-neon", ProviderID: "acp", Provider: "Antigravity (ACP)", ModelID: "gemini-neon", Name: "Gemini Neon", SupportsThinking: true, ThinkingOptions: fiveOpts},
-			{Id: "acp/gemini-carbon", ProviderID: "acp", Provider: "Antigravity (ACP)", ModelID: "gemini-carbon", Name: "Gemini Carbon", SupportsThinking: true, ThinkingOptions: fiveOpts},
-		},
-		ModelIdx: 0,
-	}
+	a := &state.App{}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "company/gpt-6.2", ProviderID: "company", Provider: "公司", ModelID: "gpt-6.2-sol", Name: "gpt-6.2-sol", SupportsThinking: true, ThinkingOptions: fiveOpts},
+		{Id: "company/gpt-6.3", ProviderID: "company", Provider: "公司", ModelID: "gpt-6.3-astra", Name: "gpt-6.3-astra", SupportsThinking: true, ThinkingOptions: fiveOpts},
+		{Id: "magpie/claude-opus", ProviderID: "magpie", Provider: "Magpie", ModelID: "claude-opus-4-7", Name: "Claude Opus 4.7", SupportsThinking: true, ThinkingOptions: fiveOpts},
+		{Id: "magpie/claude-sonnet", ProviderID: "magpie", Provider: "Magpie", ModelID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", SupportsThinking: true, ThinkingOptions: fiveOpts},
+		{Id: "magpie/deepseek-v4", ProviderID: "magpie", Provider: "Magpie", ModelID: "deepseek-v4.1-flash", Name: "deepseek-v4.1-flash"},
+		{Id: "magpie/glm-5", ProviderID: "magpie", Provider: "Magpie", ModelID: "glm-5.3-flash", Name: "glm-5.3-flash"},
+		{Id: "acp/gemini-neon", ProviderID: "acp", Provider: "Antigravity (ACP)", ModelID: "gemini-neon", Name: "Gemini Neon", SupportsThinking: true, ThinkingOptions: fiveOpts},
+		{Id: "acp/gemini-carbon", ProviderID: "acp", Provider: "Antigravity (ACP)", ModelID: "gemini-carbon", Name: "Gemini Carbon", SupportsThinking: true, ThinkingOptions: fiveOpts},
+	})
+	a.SetModelIdx(0)
 	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	ps := a.ActivePaneScope()
@@ -247,19 +245,18 @@ func TestModelMenuEffortFooterPersistentSevenStops(t *testing.T) {
 		{ID: llm.ThinkingUltra},
 		{ID: llm.ThinkingPersistent},
 	}
-	a := &state.App{
-		Models: []pane.ComposerModel{
-			{Id: "codex/gpt-6.3-astra", ProviderID: "codex", Provider: "Codex CLI", ModelID: "gpt-6.3-astra", Name: "GPT-6.3-Astra", SupportsThinking: true, ThinkingOptions: sevenOpts},
-			{Id: "anthropic/claude-sonnet-5.5", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-sonnet-5.5", Name: "Claude Sonnet 5.5", SupportsThinking: true, ThinkingOptions: sevenOpts},
-			{Id: "anthropic/claude-opus-5", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-opus-5", Name: "Claude Opus 5", SupportsThinking: true, ThinkingOptions: sevenOpts},
-			{Id: "openai/gpt-6.2", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6.2", Name: "GPT-6.2", SupportsThinking: true, ThinkingOptions: sevenOpts},
-			{Id: "openai/gpt-6.1", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6.1", Name: "GPT-6.1", SupportsThinking: true, ThinkingOptions: sevenOpts},
-			{Id: "google/gemini-3", ProviderID: "google", Provider: "Google", ModelID: "gemini-3", Name: "Gemini 3", SupportsThinking: true, ThinkingOptions: sevenOpts},
-			{Id: "deepseek/v4", ProviderID: "deepseek", Provider: "DeepSeek", ModelID: "deepseek-v4", Name: "DeepSeek V4"},
-			{Id: "zai/glm-5", ProviderID: "zai", Provider: "ZAI", ModelID: "glm-5", Name: "GLM-5"},
-		},
-		ModelIdx: 0,
-	}
+	a := &state.App{}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "codex/gpt-6.3-astra", ProviderID: "codex", Provider: "Codex CLI", ModelID: "gpt-6.3-astra", Name: "GPT-6.3-Astra", SupportsThinking: true, ThinkingOptions: sevenOpts},
+		{Id: "anthropic/claude-sonnet-5.5", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-sonnet-5.5", Name: "Claude Sonnet 5.5", SupportsThinking: true, ThinkingOptions: sevenOpts},
+		{Id: "anthropic/claude-opus-5", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-opus-5", Name: "Claude Opus 5", SupportsThinking: true, ThinkingOptions: sevenOpts},
+		{Id: "openai/gpt-6.2", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6.2", Name: "GPT-6.2", SupportsThinking: true, ThinkingOptions: sevenOpts},
+		{Id: "openai/gpt-6.1", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6.1", Name: "GPT-6.1", SupportsThinking: true, ThinkingOptions: sevenOpts},
+		{Id: "google/gemini-3", ProviderID: "google", Provider: "Google", ModelID: "gemini-3", Name: "Gemini 3", SupportsThinking: true, ThinkingOptions: sevenOpts},
+		{Id: "deepseek/v4", ProviderID: "deepseek", Provider: "DeepSeek", ModelID: "deepseek-v4", Name: "DeepSeek V4"},
+		{Id: "zai/glm-5", ProviderID: "zai", Provider: "ZAI", ModelID: "glm-5", Name: "GLM-5"},
+	})
+	a.SetModelIdx(0)
 	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	ps := a.ActivePaneScope()
@@ -313,20 +310,20 @@ func TestModelMenuEffortNextTurnHintLifecycleAndSplitIsolation(t *testing.T) {
 		{ID: llm.ThinkingMax},
 	}
 	a := &state.App{
-		Models: []pane.ComposerModel{
-			{
-				Id:               "anthropic/claude-opus-4-7",
-				ProviderID:       "anthropic",
-				Provider:         "Anthropic",
-				ModelID:          "claude-opus-4-7",
-				Name:             "Claude Opus 4.7",
-				SupportsThinking: true,
-				ThinkingOptions:  fiveOpts,
-			},
-		},
 		CurrentID: "s-main",
-		ModelIdx:  0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{
+			Id:               "anthropic/claude-opus-4-7",
+			ProviderID:       "anthropic",
+			Provider:         "Anthropic",
+			ModelID:          "claude-opus-4-7",
+			Name:             "Claude Opus 4.7",
+			SupportsThinking: true,
+			ThinkingOptions:  fiveOpts,
+		},
+	})
+	a.SetModelIdx(0)
 	a.Prefs.SetReduceMotion("on")
 	a.ReplaceSessionList([]session.Summary{
 		{ID: "s-main", Model: "anthropic/claude-opus-4-7"},
@@ -459,14 +456,14 @@ func TestModelMenuEffortHintVisualShots(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &state.App{
-				Models: []pane.ComposerModel{
-					{Id: "openai/gpt-5.4", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.4", Name: "GPT-5.4", ContextTokens: 400_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
-					{Id: "anthropic/claude-opus-4-7", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-opus-4-7", Name: "Claude Opus 4.7", ContextTokens: 200_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
-					{Id: "anthropic/claude-sonnet-4-6", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", ContextTokens: 200_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
-				},
 				CurrentID: "s-shot",
-				ModelIdx:  0,
 			}
+			a.ReplaceModels([]pane.ComposerModel{
+				{Id: "openai/gpt-5.4", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.4", Name: "GPT-5.4", ContextTokens: 400_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
+				{Id: "anthropic/claude-opus-4-7", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-opus-4-7", Name: "Claude Opus 4.7", ContextTokens: 200_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
+				{Id: "anthropic/claude-sonnet-4-6", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", ContextTokens: 200_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
+			})
+			a.SetModelIdx(0)
 			a.Prefs.SetReduceMotion("on")
 			a.ReplaceSessionList([]session.Summary{{ID: "s-shot", Model: "openai/gpt-5.4"}})
 			sv := &state.SessionView{Id: "s-shot"}

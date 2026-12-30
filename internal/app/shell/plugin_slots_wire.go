@@ -359,7 +359,7 @@ func (a *app) desktopOverlaysPluginSlots() deskoverlays.PluginSlotsHost {
 		UninstalledMarketCmdKEntries: func(m locales.Messages) []stateplugins.PluginCmdKEntry {
 			return turnhost.UninstalledMarketCmdKEntries(&a.App, &a.turnHost, m)
 		},
-		OnCmdKOpened:       func() { turnhost.EnsureMarketCatalogForCmdK(&a.App) },
+		OnCmdKOpened:       func() { turnhost.EnsureMarketCatalogForCmdK(&a.App, &a.turnHost) },
 		RailPages:          func(m locales.Messages) []stateplugins.RailPageSpec { return a.extUI.RailPages(m) },
 		SettingsNavEntries: func(m locales.Messages) []stateplugins.SettingsNavEntry { return a.extUI.SettingsNavEntries(m) },
 		NotificationItems:  a.actions.NotificationItems,

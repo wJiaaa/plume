@@ -68,7 +68,7 @@ func TestTranscriptRoutesSubagentDeliveryVsRelayUserBubbles(t *testing.T) {
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
 	builtBySeq := map[int]stateplugins.DeliveryRowReq{}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Cards: &CardsHost{
 			MatchDeliveryRow: func(_ stateplugins.DeliveryRowReq) bool { return true },
 			BuildDeliveryRow: func(req stateplugins.DeliveryRowReq) {
@@ -76,6 +76,7 @@ func TestTranscriptRoutesSubagentDeliveryVsRelayUserBubbles(t *testing.T) {
 				ui.Text("DELIV_ROW:" + req.ToolCallID)
 			},
 		},
+	},
 	}
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id

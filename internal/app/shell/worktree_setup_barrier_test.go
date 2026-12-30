@@ -37,7 +37,7 @@ func TestFirstTurnRespectsWorktreeInitialization(t *testing.T) {
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			autoTitle := false
 			h.app.Prefs.SetAutoTitle(&autoTitle)
-			h.app.Projects = []project.Project{{ID: "project", Name: "Project", Path: initTempGitRepo(t)}}
+			h.app.ReplaceProjects([]project.Project{{ID: "project", Name: "Project", Path: initTempGitRepo(t)}})
 			h.app.Prefs.SetSelectedProjectID("project")
 			exec := &setupTerminal{started: make(chan bgjobs.TerminalRunOptions, 1), exit: make(chan bgjobs.TerminalExitResult, 1)}
 			ext := h.app.RT.Ext
@@ -59,7 +59,7 @@ func TestFirstTurnRespectsWorktreeInitialization(t *testing.T) {
 			h.settle()
 			h.sendByEnter("检查初始化顺序")
 			h.applyUntil("脚本启动", func() bool { return len(exec.started) > 0 })
-			if opts := <-exec.started; opts.WaitForExit != tc.wait || opts.CWD == h.app.Projects[0].Path {
+			if opts := <-exec.started; opts.WaitForExit != tc.wait || opts.CWD == h.app.Projects()[0].Path {
 				t.Fatalf("初始化模式或工作树目录错误：%+v", opts)
 			}
 			if tc.wait {

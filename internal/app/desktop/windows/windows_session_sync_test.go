@@ -33,7 +33,7 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	}
 	sw.EnsurePane().Composer.Input = "/hello"
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionPopoutHost: SessionPopoutHost{},
 		SessionTurnHost: SessionTurnHost{
 			ModelForSession: func(string) (pane.ComposerModel, bool) {
@@ -50,6 +50,7 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 				return "", "", "", true
 			},
 		},
+	},
 	}
 
 	SubmitSessionWindowComposer(a, h, sw, "/hello", false, nil)
@@ -126,7 +127,7 @@ func TestSubmitSessionWindowComposerCarriesAttachmentsAndQuotes(t *testing.T) {
 	cp.Composer.Attachments = []pane.PendingAttachment{{Id: "att-1", Name: "shot.png", IsImage: true}}
 	cp.Composer.Quotes = []pane.DraftQuote{{Id: "q-1", Text: "参考内容", From: "assistant"}}
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionTurnHost: SessionTurnHost{
 			ModelForSession: func(string) (pane.ComposerModel, bool) {
 				return pane.ComposerModel{Id: "m1"}, true
@@ -138,6 +139,7 @@ func TestSubmitSessionWindowComposerCarriesAttachmentsAndQuotes(t *testing.T) {
 				return true
 			},
 		},
+	},
 	}
 
 	// 允许空文本但携带附件/引文直接发送，发送后清空独立窗格附件与引文。
@@ -164,7 +166,7 @@ func TestSubmitSessionWindowComposerAsyncAbortsOnAttachmentOrQuoteChange(t *test
 	cp.Composer.Attachments = []pane.PendingAttachment{{Id: "a1", Name: "first.png", IsImage: true}}
 	cp.Composer.Quotes = []pane.DraftQuote{{Id: "q1", Text: "quote 1", From: "assistant"}}
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionTurnHost: SessionTurnHost{
 			ModelForSession: func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true },
 			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
@@ -176,6 +178,7 @@ func TestSubmitSessionWindowComposerAsyncAbortsOnAttachmentOrQuoteChange(t *test
 				return "", "", "", true
 			},
 		},
+	},
 	}
 
 	// 仅修改附件（正文不变）：异步展开回调到达时不得清空新附件或发送旧内容。
@@ -234,7 +237,7 @@ func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *
 	a.SessionWindows["s-shared"] = sw
 
 	// 1. 独立窗发送后清空输入：即使主窗正展示同一会话，也不得将主窗旧附件/引用回写到草稿，并应同步清空主窗媒体。
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionTurnHost: SessionTurnHost{
 			ModelForSession: func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true },
 			ExpandComposerForSessionAsync: func(_ string, raw string, _ func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
@@ -244,6 +247,7 @@ func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *
 				return true
 			},
 		},
+	},
 	}
 	SubmitSessionWindowComposer(a, h, sw, "hello", false, nil)
 	if a.SavedDraftCount() != 0 {
@@ -285,7 +289,7 @@ func TestClearSessionWindowInputNotifiesComposerAndClearsStalePendingDraft(t *te
 	a.SessionWindows["s-pop-only"] = sw
 
 	var pendingDone func(string, commands.Delivery, string)
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionTurnHost: SessionTurnHost{
 			ModelForSession: func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true },
 			ExpandComposerForSessionAsync: func(_ string, _ string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
@@ -296,6 +300,7 @@ func TestClearSessionWindowInputNotifiesComposerAndClearsStalePendingDraft(t *te
 				return true
 			},
 		},
+	},
 	}
 
 	// 1. 主窗未打开同会话（main == nil）时，异步发送成功后清空输入必须立即递增窗格细粒度输入/同步指令信号，
@@ -394,7 +399,7 @@ func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
 	// 5. 异步展开保护（覆盖 windows_session_submit.go 调用点）：顺序变化中止发送；语义等价正常发送。
 	var sent []string
 	var pendingDone func(string, commands.Delivery, string)
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionTurnHost: SessionTurnHost{
 			ModelForSession: func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true },
 			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
@@ -406,6 +411,7 @@ func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
 				return "", "", "", true
 			},
 		},
+	},
 	}
 
 	cp.Composer.Input = "/cmd"
@@ -459,7 +465,7 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 			ReduceMotion:     "on",
 		}),
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		WindowChromeHost: WindowChromeHost{
 			ResolvedDarkTarget:  func() bool { return darkTarget },
 			EffectiveDarkTarget: func() bool { return darkTarget },
@@ -471,6 +477,7 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 		PluginSlotsHost: PluginSlotsHost{
 			BuildSessionToolbar: plug.buildSessionToolbar,
 		},
+	},
 	}
 
 	sw := &state.SessionPopoutWindow{SessionID: "s-pop"}
@@ -526,7 +533,7 @@ func TestPopoutComposerSettlesPendingQuestionAndIgnoresSpecialPrefixes(t *testin
 
 	var answered []string
 	var sent []string
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionTurnHost: SessionTurnHost{
 			ModelForSession: func(string) (pane.ComposerModel, bool) { return pane.ComposerModel{Id: "m1"}, true },
 			TryAnswerPendingQuestionFromChat: func(sid, text string) bool {
@@ -541,6 +548,7 @@ func TestPopoutComposerSettlesPendingQuestionAndIgnoresSpecialPrefixes(t *testin
 				return raw, commands.DeliveryDefault, "", false
 			},
 		},
+	},
 	}
 
 	// 1. 纯文本人类输入应走 TryAnswerPendingQuestionFromChat 结算挂起提问并清空草稿，不发新轮。

@@ -15,8 +15,8 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// Host 定义文件树面板所需的最小跨大域回调契约，并私有持有按 tabID / treeKey 索引的运行态表（主线程独占，零锁）。
-type Host struct {
+// Deps 定义文件树面板向宿主申请的最小跨大域回调契约。
+type Deps struct {
 	CurrentScope          func() workspace.Scope
 	OpenFilePreview       func(filePath string)
 	PreviewRelPath        func(clean string) string
@@ -27,6 +27,11 @@ type Host struct {
 	RefreshGitStatusFor   func(cwd string, force bool)
 	EnsureFilesTab        func() (statewf.PanelTabRef, bool)
 	OnPersistNeeded       func(tabID int)
+}
+
+// Host 嵌入 Deps 依赖契约，并私有持有按 tabID / treeKey 索引的文件树运行态表（主线程独占，零锁）。
+type Host struct {
+	Deps
 
 	tabs                map[int]*TabState
 	previewTrees        map[string]*TabState

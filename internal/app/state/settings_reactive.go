@@ -17,10 +17,10 @@ import (
 
 // SettingsUIState 封装设置浮层跨业务域共享的开关、激活分组、开机自启态与实时预览草稿状态。
 type SettingsUIState struct {
-	SettingsOpen      bool
-	SettingsSection   statenav.SettingsSectionID
-	OpenAtLoginState  bool
-	OpenAtLoginLoaded bool
+	open              bool
+	section           statenav.SettingsSectionID
+	openAtLogin       bool
+	openAtLoginLoaded bool
 
 	openSig               *ui.Signal[bool]
 	sectionSig            *ui.Signal[statenav.SettingsSectionID]
@@ -39,19 +39,32 @@ type SettingsUIState struct {
 	memoryAutoEnabledSig  *ui.Signal[bool]
 }
 
+// IsOpen 返回设置浮层当前打开态（非追踪只读）。
+func (s *SettingsUIState) IsOpen() bool {
+	return s != nil && s.open
+}
+
 // WatchOpen 响应式订阅设置浮层打开态。
 func (s *SettingsUIState) WatchOpen() bool {
 	if s == nil {
 		return false
 	}
-	return kit.WatchLazySignal(&s.openSig, s.SettingsOpen)
+	return kit.WatchLazySignal(&s.openSig, s.open)
 }
 
 // SetOpen 在主线程更新设置浮层打开态并同步原生信号。
 func (s *SettingsUIState) SetOpen(open bool) {
 	if s != nil {
-		kit.SetLazySignal(&s.SettingsOpen, &s.openSig, open)
+		kit.SetLazySignal(&s.open, &s.openSig, open)
 	}
+}
+
+// Section 返回设置弹窗当前激活分组（非追踪只读）。
+func (s *SettingsUIState) Section() statenav.SettingsSectionID {
+	if s == nil {
+		return ""
+	}
+	return s.section
 }
 
 // WatchSection 响应式订阅设置弹窗当前激活分组。
@@ -59,13 +72,13 @@ func (s *SettingsUIState) WatchSection() statenav.SettingsSectionID {
 	if s == nil {
 		return ""
 	}
-	return kit.WatchLazySignal(&s.sectionSig, s.SettingsSection)
+	return kit.WatchLazySignal(&s.sectionSig, s.section)
 }
 
 // SetSection 在主线程更新设置弹窗当前激活分组并同步原生信号。
 func (s *SettingsUIState) SetSection(sec statenav.SettingsSectionID) {
 	if s != nil {
-		kit.SetLazySignal(&s.SettingsSection, &s.sectionSig, sec)
+		kit.SetLazySignal(&s.section, &s.sectionSig, sec)
 	}
 }
 
@@ -84,18 +97,49 @@ func (s *SettingsUIState) BumpPluginDetailRev() {
 	}
 }
 
+// OpenAtLogin 返回开机自启开关缓存的运行时状态（非追踪只读）。
+func (s *SettingsUIState) OpenAtLogin() bool {
+	return s != nil && s.openAtLogin
+}
+
+// OpenAtLoginLoaded 报告本轮会话是否已完成过系统开机自启状态探测。
+func (s *SettingsUIState) OpenAtLoginLoaded() bool {
+	return s != nil && s.openAtLoginLoaded
+}
+
+// SetOpenAtLoginLoaded 更新开机自启状态已探测标记（供重新打开设置页时失效缓存）。
+func (s *SettingsUIState) SetOpenAtLoginLoaded(loaded bool) {
+	if s != nil {
+		s.openAtLoginLoaded = loaded
+	}
+}
+
+// CacheOpenAtLoginQuiet 仅在构建期惰性探测时静默缓存开机自启状态并置位已加载标记，不触发信号写入以避免 OwnedWrites；
+// 调用方须随后经 c.Post 调用 SetOpenAtLogin 对齐响应式信号。
+func (s *SettingsUIState) CacheOpenAtLoginQuiet(on bool) {
+	if s == nil {
+		return
+	}
+	s.openAtLogin = on
+	s.openAtLoginLoaded = true
+}
+
 // WatchOpenAtLogin 响应式订阅开机自启开关的原生运行时状态。
 func (s *SettingsUIState) WatchOpenAtLogin() bool {
 	if s == nil {
 		return false
 	}
-	return kit.WatchLazySignal(&s.openAtLoginSig, s.OpenAtLoginState)
+	return kit.WatchLazySignal(&s.openAtLoginSig, s.openAtLogin)
 }
 
-// SetOpenAtLogin 在主线程更新开机自启运行时状态并同步原生信号。
+// SetOpenAtLogin 在主线程更新开机自启运行时状态并同步原生信号（即使缓存值已由 CacheOpenAtLoginQuiet 预写入，只要信号未对齐仍强制同步）。
 func (s *SettingsUIState) SetOpenAtLogin(on bool) {
-	if s != nil {
-		kit.SetLazySignal(&s.OpenAtLoginState, &s.openAtLoginSig, on)
+	if s == nil {
+		return
+	}
+	s.openAtLogin = on
+	if s.openAtLoginSig != nil && s.openAtLoginSig.Peek() != on {
+		s.openAtLoginSig.Set(on)
 	}
 }
 
@@ -257,7 +301,7 @@ func (a *App) bindWindowAppearanceInternal(palette ui.Reader[theme.Palette], acc
 	readAppearanceView := func() appearance.View {
 		_ = a.Appearance.SkinRev()
 		_ = a.PluginsSignals().WatchCatalog()
-		return a.Appearance.View
+		return a.Appearance.View()
 	}
 	pointerMemo := ui.NewMemo(func() bool {
 		return a.Prefs.UsePointerCursorEnabled()
@@ -270,39 +314,28 @@ func (a *App) bindWindowAppearanceInternal(palette ui.Reader[theme.Palette], acc
 	)
 }
 
-// ReconcileSkinMotionOwner 在外部插件完成皮肤热同步或卸载后对账，若当前绑定的插件动效已失效则平滑回退本地方案并持久化。
-func (a *App) ReconcileSkinMotionOwner(owner string) {
-	if a == nil {
-		return
-	}
-	view := a.Appearance.View
-	if a.Appearance.Service != nil {
-		latest := a.Appearance.Service.View()
-		view = latest
-		a.Appearance.View = latest
-		a.Appearance.BumpSkin()
-	}
-	motionChanged := a.Prefs.ReconcileMotionPluginOwner(owner, view)
-	mdChanged := a.Prefs.ReconcileMarkdownPluginOwner(owner, view)
-	if motionChanged || mdChanged {
-		a.SavePreferences()
-	}
-}
-
-// AppearanceState 保存宿主本体的薄外观服务句柄、不可变视图快照、主线程色板覆写缓存与细粒度外观修订信号（主线程独占，零互斥锁）。
+// AppearanceState 保存跨业务域共享的不可变外观视图快照与细粒度外观修订信号（主线程独占，零互斥锁）。
 type AppearanceState struct {
-	Service            *appearance.Service
-	View               appearance.View
-	LastRevision       uint64
-	OverrideSource     appearance.OverrideSourceKind
-	OverrideOwner      string
-	OverrideSkinID     string
-	OverrideRev        uint64
-	OverrideKey        string
-	OverrideVal        *theme.SkinOverride
+	view               appearance.View
 	skinRev            *ui.Signal[uint64]
 	backdropRev        *ui.Signal[uint64]
 	contrastPreviewRev *ui.Signal[uint64]
+}
+
+// View 返回当前已提交的不可变外观视图快照（主线程只读）。
+func (s *AppearanceState) View() appearance.View {
+	if s == nil {
+		return appearance.View{}
+	}
+	return s.view
+}
+
+// SetView 在主线程更新当前外观视图快照。
+func (s *AppearanceState) SetView(view appearance.View) {
+	if s == nil {
+		return
+	}
+	s.view = view
 }
 
 // SkinRev 返回当前激活皮肤与静态皮肤注册表的单调修订号并建立响应式订阅。

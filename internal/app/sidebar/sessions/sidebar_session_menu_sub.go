@@ -70,8 +70,9 @@ func (a *view) buildProjectSortMenu() {
 				}
 				ui.DynamicOn(func() sortBodyKey {
 					_ = a.app.SidebarSignals().WatchProjects()
-					allCollapsed := len(a.app.Projects) > 0
-					for _, proj := range a.app.Projects {
+					projs := a.app.Projects()
+					allCollapsed := len(projs) > 0
+					for _, proj := range projs {
 						if !a.isSectionCollapsed(statenav.ProjectKeyPrefix + proj.ID) {
 							allCollapsed = false
 							break
@@ -80,7 +81,7 @@ func (a *view) buildProjectSortMenu() {
 					return sortBodyKey{
 						mode:         a.app.Prefs.ResolvedProjectSortMode(),
 						allCollapsed: allCollapsed,
-						projCount:    len(a.app.Projects),
+						projCount:    len(projs),
 					}
 				}, func(sk sortBodyKey) {
 					overlay.MenuSection("psort-label", locales.ProjectSortBy, 4)
@@ -234,7 +235,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *statenav.SessionMenuState, sum
 	})
 	overlay.MenuSeparator()
 
-	for _, proj := range a.app.Projects {
+	for _, proj := range a.app.Projects() {
 		prj := proj
 		isCurrent := summary.ProjectID == prj.ID
 		var trailing func() string

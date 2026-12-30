@@ -122,8 +122,8 @@ func TestSessionMoveKeepsCWDBlocksRunningArchiveKeepsRunningAndDeleteDescendants
 
 	// 3. 删除确认框递归收集后续派生会话 [B, C]。
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, gotA)
-	if h.app.SessionList.ConfirmDelete == nil || len(h.app.SessionList.ConfirmDelete.Descendants) != 2 {
-		t.Fatalf("应识别 2 条后续派生会话，got=%+v", h.app.SessionList.ConfirmDelete)
+	if h.app.SessionList.ConfirmDelete() == nil || len(h.app.SessionList.ConfirmDelete().Descendants) != 2 {
+		t.Fatalf("应识别 2 条后续派生会话，got=%+v", h.app.SessionList.ConfirmDelete())
 	}
 	h.app.SaveSessionDraft(sA.ID, state.SessionDraft{Text: "待删除"})
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sA.ID})
@@ -165,8 +165,8 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 	// 按会话独立记忆模型与思考档位，切换会话自动恢复。
 	dir := t.TempDir()
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "PlumeRepo", []string{dir})
-	s1 := session.Summary{ID: "sess-1", Title: "会话1", ProjectID: proj.ID, Model: h.app.Models[0].Id, ThinkingEffort: string(llm.ThinkingLow), MessageCount: 3}
-	s2 := session.Summary{ID: "sess-2", Title: "会话2", ProjectID: proj.ID, Model: h.app.Models[1].Id, ThinkingEffort: string(llm.ThinkingHigh), MessageCount: 2}
+	s1 := session.Summary{ID: "sess-1", Title: "会话1", ProjectID: proj.ID, Model: h.app.Models()[0].Id, ThinkingEffort: string(llm.ThinkingLow), MessageCount: 3}
+	s2 := session.Summary{ID: "sess-2", Title: "会话2", ProjectID: proj.ID, Model: h.app.Models()[1].Id, ThinkingEffort: string(llm.ThinkingHigh), MessageCount: 2}
 	h.app.ReplaceSessionList([]session.Summary{s1, s2})
 
 	h.app.sessions.OpenSession(s1.ID)

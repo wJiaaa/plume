@@ -104,7 +104,7 @@ func (a *view) isHTMLWebViewSettingsSection(sec statenav.SettingsSectionID) bool
 const settingsPrewarmDelay = 3 * time.Second
 
 // useSettingsPrewarm 在关闭态延迟触发一次不可见的单帧预挂载，提前热身文本排版与字形缓存；
-// 用户提前打开设置或作用域清理时立即取消定时器；若外部静默改写了 SettingsOpen 却未发信号，触发 onLateOpen 补齐同步。
+// 用户提前打开设置或作用域清理时立即取消定时器；若外部静默改写了设置打开态却未发信号，触发 onLateOpen 补齐同步。
 func useSettingsPrewarm(openReader, rawOpen func() bool, doneFlag *bool, onLateOpen func()) ui.Reader[bool] {
 	c := ui.Current()
 	prewarmSig := ui.NewSignal(false)
@@ -187,7 +187,7 @@ func (a *view) activateGeneralSection(inBuild bool) {
 	}
 	// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 或项目配置盘扫描。
 	uiSt.SettingsGeneralActive = true
-	a.app.Settings.OpenAtLoginLoaded = false
+	a.app.Settings.SetOpenAtLoginLoaded(false)
 	uiSt.ProjectLayers.Loaded = false
 	// 非构建期激活（切换分组或重新打开设置）时立即刷新并经 SetOpenAtLogin 对齐信号，
 	// 防止离开常规页后外部修改系统登录项导致 openAtLoginSig 滞留旧值。
@@ -345,10 +345,10 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 				},
 				OnHover: func(in bool) { hovered.Set(in) },
 				OnClick: func() {
-					if !a.app.Settings.SettingsOpen {
+					if !a.app.Settings.IsOpen() {
 						return
 					}
-					if a.app.Settings.SettingsSection != id {
+					if a.app.Settings.Section() != id {
 						a.switchSettingsSection(id)
 					} else if id == statenav.SecPlugins && a.pluginsState().InDetail() {
 						a.closePluginDetail()
@@ -390,7 +390,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 				spec.Tooltip = label
 			}
 			btn := primitive.ClickableBox(spec)
-			if ui.Untrack(isSel) && a.app.Settings.SettingsOpen {
+			if ui.Untrack(isSel) && a.app.Settings.IsOpen() {
 				btn.AutoFocus()
 			}
 		}
@@ -535,7 +535,7 @@ func (a *view) archivedGroupKeyFor(sess session.Summary) string {
 
 func (a *view) archivedSessionsCached(query, projectFilter string) (int, []session.Summary) {
 	st := a.storageState()
-	sig := archivedSessionsSignature(a.app.Sessions, a.app.Projects, query, projectFilter)
+	sig := archivedSessionsSignature(a.app.Sessions, a.app.Projects(), query, projectFilter)
 	if st.ArchivedCacheValid && st.ArchivedCacheSig == sig && st.ArchivedCacheCount == len(a.app.Sessions) {
 		return st.ArchivedAllCount, st.ArchivedFiltered
 	}
@@ -570,7 +570,7 @@ func (a *view) buildArchivedGroups(items []session.Summary) []archivedProjectGro
 		byKey[k] = append(byKey[k], sess)
 	}
 	var groups []archivedProjectGroup
-	for _, pr := range a.app.Projects {
+	for _, pr := range a.app.Projects() {
 		if list := byKey[pr.ID]; len(list) > 0 {
 			groups = append(groups, archivedProjectGroup{key: pr.ID, label: pr.Name, sessions: list})
 			delete(byKey, pr.ID)

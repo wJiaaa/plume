@@ -2,6 +2,9 @@ package sessions
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -49,7 +52,6 @@ func TestLogicalGroupsPriorityPinAndSafeDelete(t *testing.T) {
 	a := &state.App{
 		RT:       rt,
 		DataDir:  dataDir,
-		Projects: []project.Project{{ID: "p1", Name: "Alpha", Path: "/workspace/p1"}},
 		Sessions: []session.Summary{sProj, sLoose, sStayProj},
 		Views: map[string]*state.SessionView{
 			// 模拟 sProj 正在运行中：移入逻辑分组必须放行，不能因运行态被拦截。
@@ -57,6 +59,7 @@ func TestLogicalGroupsPriorityPinAndSafeDelete(t *testing.T) {
 		},
 		SessionList: NewSessionListState(),
 	}
+	a.ReplaceProjects([]project.Project{{ID: "p1", Name: "Alpha", Path: "/workspace/p1"}})
 	a.PushHistory("")
 	host := &Host{}
 
@@ -182,12 +185,12 @@ func TestSessionMenuMoveToGroupRunningAndQuickCreate(t *testing.T) {
 		Sessions: []session.Summary{
 			{ID: "s-run", Title: "运行中讨论", ProjectID: "p1", CWD: "/workspace/p1", MessageCount: 2, UpdatedAt: time.Now().UnixMilli()},
 		},
-		Projects: []project.Project{{ID: "p1", Name: "Repo", Path: "/workspace/p1"}},
 		Views: map[string]*state.SessionView{
 			"s-run": {Id: "s-run", Cancel: func() {}},
 		},
 		SessionList: NewSessionListState(),
 	}
+	a.ReplaceProjects([]project.Project{{ID: "p1", Name: "Repo", Path: "/workspace/p1"}})
 	a.SessionList.Groups.Items = []session.Group{
 		{ID: "g1", Name: "冲刺组"},
 	}
@@ -291,14 +294,14 @@ func TestMoveSessionToGroupAsyncGenerationAndRollback(t *testing.T) {
 func TestSessionGroupsDisabledPreservesDataAndHidesMenuEntry(t *testing.T) {
 	now := time.Now().UnixMilli()
 	a := &state.App{
-		Prefs:    prefs.NewStore(prefs.DefaultPreferences()),
-		Projects: []project.Project{{ID: "p1", Name: "Repo", Path: "/workspace/p1"}},
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{ID: "s-proj", Title: "项目会话", GroupID: "g1", ProjectID: "p1", CWD: "/workspace/p1", MessageCount: 1, UpdatedAt: now},
 			{ID: "s-loose", Title: "散聊会话", GroupID: "g1", MessageCount: 1, UpdatedAt: now - 1000},
 		},
 		SessionList: NewSessionListState(),
 	}
+	a.ReplaceProjects([]project.Project{{ID: "p1", Name: "Repo", Path: "/workspace/p1"}})
 	a.SessionList.Groups.Items = []session.Group{{ID: "g1", Name: "重点"}}
 	host := &Host{}
 
@@ -351,5 +354,58 @@ func TestSessionGroupsDisabledPreservesDataAndHidesMenuEntry(t *testing.T) {
 	}
 	if se := tester.StaticEffects(); len(se) > 0 {
 		t.Fatalf("unexpected static effects: %v", se)
+	}
+}
+
+func TestSaveGroupsBlockedAfterUnquarantinedLoadError(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store := openSessionTestStore(t)
+	s1, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupsPath := filepath.Join(dataDir, "session_groups.json")
+	const originalRaw = `{"groups":[{"id":"orig","name":"原分组"}]}`
+	if err := os.WriteFile(groupsPath, []byte(originalRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: store})
+	defer rt.Close(time.Second, nil, nil)
+	rt.Data.BlockGroupSave(errors.New("permission denied"))
+
+	a := &state.App{
+		RT:          rt,
+		DataDir:     dataDir,
+		Sessions:    []session.Summary{s1},
+		SessionList: NewSessionListState(),
+	}
+	// 1. 入口层拦截 CreateGroup：不改内存、不把悬空 GroupID 写入 SQLite、只弹 1 条 error Toast。
+	if created := CreateGroup(a, nil, "被阻断分组", s1.ID); created != nil {
+		t.Fatalf("写盘阻断期间 CreateGroup 必须返回 nil，got=%+v", created)
+	}
+	if len(a.SessionList.Groups.Items) != 0 {
+		t.Fatalf("写盘阻断期间不得修改内存 Groups，got=%+v", a.SessionList.Groups.Items)
+	}
+	if len(a.PendingToasts) != 1 || a.PendingToasts[0].Type != "error" {
+		t.Fatalf("CreateGroup 阻断时应仅弹出 1 条 error Toast，got=%+v", a.PendingToasts)
+	}
+	rt.Data.FlushDB()
+	if gotSum, gerr := store.Get(ctx, s1.ID); gerr != nil || gotSum.GroupID != "" {
+		t.Fatalf("写盘阻断期间不得将悬空 GroupID 写入 SQLite: got=%+v err=%v", gotSum, gerr)
+	}
+
+	// 2. 直接 saveGroups 同样被拦截且不覆写磁盘原文件。
+	a.PendingToasts = nil
+	a.SessionList.Groups.Items = []session.Group{{ID: "new", Name: "新分组"}}
+	newView(a, nil).saveGroups()
+	rt.Data.GroupWriter.Flush()
+
+	afterRaw, err := os.ReadFile(groupsPath)
+	if err != nil || string(afterRaw) != originalRaw {
+		t.Fatalf("写盘阻断期间不得覆写 session_groups.json: got=%q err=%v", afterRaw, err)
+	}
+	if len(a.PendingToasts) != 1 || a.PendingToasts[0].Type != "error" {
+		t.Fatalf("写盘阻断时应弹出错误提示 Toast，got=%+v", a.PendingToasts)
 	}
 }

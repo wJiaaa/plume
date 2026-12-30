@@ -6,6 +6,7 @@ package shell
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -39,6 +40,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
 	"plume/internal/infra/storage/applog"
+	"plume/internal/infra/storage/jsonstore"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -144,7 +146,7 @@ func Run() {
 	if builtinInitErr != nil {
 		// 插件装配失败时撤销该实例，桌面主窗仍可显示错误并处理普通会话。
 		log.Printf("builtin plugins init error: %v", builtinInitErr)
-		a.SetErrorText(cmp.Or(a.ErrorText, builtinInitErr.Error()))
+		a.SetErrorText(cmp.Or(a.ErrorText(), builtinInitErr.Error()))
 		a.pluginRT.Store(nil)
 		a.PluginSurfaces.SetActionCallback(nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -157,17 +159,8 @@ func Run() {
 		pluginRT = nil
 	}
 	linkBundledPluginCLI(dataDir)
-	if projects, projErr := project.Load(dataDir); projErr != nil {
-		a.SetErrorText(projErr.Error())
-	} else {
-		a.Projects = projects
-	}
-	if groups, grpErr := session.LoadGroups(dataDir); grpErr != nil && a.ErrorText == "" {
-		a.SetErrorText(grpErr.Error())
-	} else if grpErr == nil {
-		a.SessionList.Groups.Items = groups
-	}
-	if provErr := setproviders.LoadProviders(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
+	loadStartupLists(a, dataDir)
+	if provErr := setproviders.LoadProviders(&a.App, &a.settings.providers); provErr != nil && a.ErrorText() == "" {
 		a.SetErrorText(provErr.Error())
 	}
 	a.wirePluginProviders(pluginRT)
@@ -221,13 +214,16 @@ func Run() {
 			// MyGo beta.14 起隐藏标题栏会在 macOS 自动按 TitleBarHeight 垂直居中红绿灯并沿用原生水平缩进。
 			options.TitleBarStyle = mygo.TitleBarHiddenInset
 		} else if runtime.GOOS == "windows" {
-			// Windows 使用自绘三枚原生风控制钮，保留 TitleBarHidden + HideWindowButtons（严禁改为 Frameless）。
+			// Windows 使用自绘三枚原生风控制钮，保留 TitleBarHidden + HideWindowButtons（严禁改为 Frameless），
+			// 同时建窗期启用 AutoHideMenuBar 避免按 Alt 误弹原生菜单栏。
 			options.HideWindowButtons = true
+			options.AutoHideMenuBar = true
 		}
 		vibrancyPlan := deskbridge.PrepareMainWindowVibrancy(&options, prefs.VibrancyEnabled(), keepHidden)
 		deskweb.RegisterProtocols()
 		win := mygo.NewWindow(options)
-		placeMain(win)
+		// 因为 placeMain 调用 win.Bounds()/SetBounds() 在未隐藏建窗或改尺寸时会立即触发 settleShow 并同步挂载首帧视图，
+		// 所以先完成主窗句柄、调度器、Steward 与面板作用域初始化，再执行归位与桌面桥接。
 		a.mainWin.Store(win)
 		a.RT.BindDispatch(win.Update)
 		if builtinInitErr != nil {
@@ -240,6 +236,7 @@ func Run() {
 		// 窗口就绪后立即拉取一次 Steward 状态，防止窗口创建前发生的代管切换丢失。
 		a.steward.SyncBannerFromRuntime()
 		a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID})
+		placeMain(win)
 		_ = deskbridge.SetupDesktopBridge(win, &a.App, &a.desktop.bridge, pluginRT, deepLinks)
 		deskbridge.BindMainWindowVibrancy(win, &a.App, vibrancyPlan)
 		if playIntro {
@@ -292,7 +289,7 @@ func Run() {
 		// 在主线程提取前几个常用工作区目录后交由后台单协程按序预热，减少冷启动首次点开会话时的索引等待与重排。
 		chatfilelink.MarkdownWorkspaceIndexes.PrewarmRootsAsync(
 			appCtx,
-			collectStartupWorkspaceCWDs(a.Projects, a.Sessions, startupPrewarmWorkspaceLimit),
+			collectStartupWorkspaceCWDs(a.Projects(), a.Sessions, startupPrewarmWorkspaceLimit),
 		)
 		setproviders.StartModelCatalogSync(&a.App, &a.settings.providers, appCtx)
 	})
@@ -460,4 +457,36 @@ func tryRunUtilityCLI(args []string, stdout, stderr io.Writer) (bool, int) {
 	}
 	fmt.Fprintf(stdout, "OK  wrote tsx plugin type definitions to %s\n", outPath)
 	return true, 0
+}
+
+// loadStartupLists 在启动阶段加载项目与逻辑分组列表；若读盘失败且原文件未被隔离备份，则登记写盘阻断防覆写。
+func loadStartupLists(a *app, dataDir string) {
+	if projects, projErr := project.Load(dataDir); projErr != nil {
+		a.SetErrorText(projErr.Error())
+		if shouldBlockListSaveAfterLoadErr(projErr, filepath.Join(dataDir, "projects.json")) {
+			a.RT.Data.BlockProjectSave(projErr)
+		}
+	} else {
+		a.ReplaceProjects(projects)
+	}
+	if groups, grpErr := session.LoadGroups(dataDir); grpErr != nil {
+		if a.ErrorText() == "" {
+			a.SetErrorText(grpErr.Error())
+		}
+		if shouldBlockListSaveAfterLoadErr(grpErr, filepath.Join(dataDir, "session_groups.json")) {
+			a.RT.Data.BlockGroupSave(grpErr)
+		}
+	} else {
+		a.SessionList.Groups.Items = groups
+	}
+}
+
+// shouldBlockListSaveAfterLoadErr 报告列表文件加载失败后原文件是否仍停留在磁盘上（非损坏 I/O 错或损坏隔离失败），
+// 此时必须阻断后续写盘，严禁用空内存列表覆写尚未留证的原文件。
+func shouldBlockListSaveAfterLoadErr(loadErr error, path string) bool {
+	if !errors.Is(loadErr, jsonstore.ErrCorruptData) {
+		return true
+	}
+	_, statErr := os.Stat(path)
+	return !errors.Is(statErr, os.ErrNotExist)
 }

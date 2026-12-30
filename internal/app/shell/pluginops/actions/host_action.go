@@ -240,7 +240,7 @@ func (h *Host) handleOpenPanelOnUI(
 		}
 		line := parseHostPositiveInt(payload, "line")
 		// 因为从设置页内触发文件预览时预览面板位于设置弹窗底层，所以打开前先收起设置浮层。
-		if h.deps.App != nil && h.deps.App.Settings.SettingsOpen {
+		if h.deps.App != nil && h.deps.App.Settings.IsOpen() {
 			h.deps.App.CloseSettings()
 			h.deps.App.AgentRuntime.LeaveExtensions()
 			h.deps.App.SyncStageNav()

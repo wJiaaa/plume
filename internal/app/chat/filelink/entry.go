@@ -10,12 +10,19 @@ import (
 	"plume/internal/app/state/kit/pane"
 )
 
-// Host 定义文件签解析、预览打开与多窗口刷新所需的最小跨大域回调契约。
-type Host struct {
+// Deps 定义文件签解析、预览打开与多窗口刷新所需的最小跨大域回调契约。
+type Deps struct {
 	IsPluginEnabled       func(pluginID string) bool
 	OpenFilePreviewAtLine func(filePath string, line int)
 	OpenURL               func(rawURL, sessionID string, forceExternal bool) error
 	PreviewRelPath        func(clean string) string
+}
+
+// Host 组合 filelink 域宿主的外部依赖 Deps 与主线程独占的多槽文件签解析缓存（零互斥锁）。
+type Host struct {
+	Deps
+
+	fileRefCache pane.WorkspaceFileRefCache
 }
 
 func (h *Host) orEmpty() *Host {
@@ -44,9 +51,9 @@ func BuildFileCandidatesPopoverFor(a *state.App, h *Host, win *state.WindowScope
 	newView(a, h).buildFileCandidatesPopoverFor(win)
 }
 
-// BuildFileRefPreviewTooltipFor 按显式 (cwd, sessionID) 构建文件签悬停提示。
-func BuildFileRefPreviewTooltipFor(a *state.App, dest, cwd, sessionID string) func(tip ui.Element) {
-	return newView(a, nil).buildFileRefPreviewTooltipFor(dest, cwd, sessionID)
+// BuildFileRefPreviewTooltipFor 按显式 (cwd, sessionID) 构建文件签悬停提示（命中 Host 多槽缓存）。
+func BuildFileRefPreviewTooltipFor(a *state.App, h *Host, dest, cwd, sessionID string) func(tip ui.Element) {
+	return newView(a, h).buildFileRefPreviewTooltipFor(dest, cwd, sessionID)
 }
 
 // BuildMarkdownLinkContextMenuFor 按显式 (cwd, sessionID) 构建文件签或外链右键菜单。
@@ -69,9 +76,25 @@ func HandleMarkdownLinkClickFor(a *state.App, h *Host, dest, cwd, sessionID stri
 	newView(a, h).handleMarkdownLinkClickFor(dest, cwd, sessionID)
 }
 
-// InvalidateFileExistCache 全量失效文件存在性与文件签解析缓存并触发后台索引刷新。
+// InvalidateFileExistCache 全量失效文件签解析缓存并触发后台索引刷新。
 func InvalidateFileExistCache(a *state.App, h *Host) {
 	newView(a, h).invalidateFileExistCache()
+}
+
+// ResetFileRefCacheWhere 按目录谓词精准清理多槽文件签解析缓存（主线程调用，不清空无关项目槽位）。
+func ResetFileRefCacheWhere(h *Host, match func(cwd string) bool) {
+	if h == nil {
+		return
+	}
+	h.fileRefCache.ResetWhere(match)
+}
+
+// FileRefCacheStats 返回文件签多槽缓存当前的活跃槽位数与累计 LRU 驱逐次数（h 为 nil 时返回 0, 0）。
+func FileRefCacheStats(h *Host) (slots, evictions int) {
+	if h == nil {
+		return 0, 0
+	}
+	return h.fileRefCache.SlotCount(), h.fileRefCache.SlotEvictions()
 }
 
 // InvalidateFileExistCacheForCWD 仅失效指定工作目录对应的缓存槽位并触发后台索引刷新。
@@ -104,14 +127,19 @@ func ResolveAbsoluteLocalFileRef(a *state.App, rawPath string, line, endLine int
 	return newView(a, nil).resolveAbsoluteLocalFileRef(rawPath, line, endLine)
 }
 
+// ResolveCachedExternalFileRef 按绑定会话的 (cwd, sessionID, touched) 多槽缓存解析工作区外本机绝对路径文件签。
+func ResolveCachedExternalFileRef(a *state.App, h *Host, cwd, sessionID, cacheKey, pathPart string, line, endLine int) pane.WorkspaceFileRef {
+	return newView(a, h).resolveCachedExternalFileRef(cwd, sessionID, cacheKey, pathPart, line, endLine)
+}
+
 // ResolveWorkspaceFileRef 按激活窗格会话走多槽缓存与后台索引解析文件签。
-func ResolveWorkspaceFileRef(a *state.App, cwd, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
-	return newView(a, nil).resolveWorkspaceFileRef(cwd, raw, ctx)
+func ResolveWorkspaceFileRef(a *state.App, h *Host, cwd, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
+	return newView(a, h).resolveWorkspaceFileRef(cwd, raw, ctx)
 }
 
 // ResolveWorkspaceFileRefFor 按显式 (cwd, sessionID) 走多槽缓存与后台索引解析文件签。
-func ResolveWorkspaceFileRefFor(a *state.App, cwd, sessionID, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
-	return newView(a, nil).resolveWorkspaceFileRefFor(cwd, sessionID, raw, ctx)
+func ResolveWorkspaceFileRefFor(a *state.App, h *Host, cwd, sessionID, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
+	return newView(a, h).resolveWorkspaceFileRefFor(cwd, sessionID, raw, ctx)
 }
 
 // WorkspaceResolveRevisionFor 返回指定 sessionID 对应的文件解析修订号。

@@ -70,7 +70,9 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 	mktMgr := coremarket.NewManager(mktStore, coremarket.ManagerOptions{})
 	s.RT.Ext.MarketStore = mktStore
 	s.RT.Ext.MarketManager = mktMgr
-	s.AgentRuntime.ExtensionsHub.Market.Catalog = mktMgr.Cached()
+	if h != nil {
+		h.extensionsHub.Market.Catalog = mktMgr.Cached()
+	}
 
 	host := h.orEmpty()
 	cfg := toolsext.BundleConfig{
@@ -80,15 +82,17 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 		TrashFunc: mygo.Shell.TrashItem,
 		PluginsFn: func() []skills.PluginBundle {
 			out := mktStore.SkillPluginBundles()
-			if s.RT != nil && s.RT.Ext != nil && s.RT.Ext.PluginSkillSources != nil {
-				for _, src := range s.RT.Ext.PluginSkillSources() {
-					out = append(out, skills.PluginBundle{
-						ID:          src.ID,
-						Label:       src.Label,
-						Description: src.Description,
-						Root:        src.Root,
-						Builtin:     false,
-					})
+			if s.RT != nil && s.RT.Ext != nil {
+				if sourcesFn := s.RT.Ext.PluginSkillSources(); sourcesFn != nil {
+					for _, src := range sourcesFn() {
+						out = append(out, skills.PluginBundle{
+							ID:          src.ID,
+							Label:       src.Label,
+							Description: src.Description,
+							Root:        src.Root,
+							Builtin:     false,
+						})
+					}
 				}
 			}
 			return out
@@ -250,10 +254,9 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 				ToolName:  toolName,
 			},
 		}
-		s.AgentRuntime.Approvals = append(s.AgentRuntime.Approvals, pa)
+		s.AgentRuntime.EnqueueApproval(pa)
 		s.SyncHumanWaitMetrics(pa.Req.SessionID, now)
 		s.NotifyApprovalDesktop(pa.Req.SessionID, reqID, locales.NotifyDesktopQuestionTitle(), title)
-		s.BumpApprovals()
 		s.ViewSignal(pa.Req.SessionID, s.Views[pa.Req.SessionID]).BumpRunning()
 		deskwin.NotifyPopoutWindows(s)
 	}); err != nil {
@@ -265,22 +268,18 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 		return ans, nil
 	case <-ctx.Done():
 		s.RT.Dispatch(func() {
-			for i, pa := range s.AgentRuntime.Approvals {
-				if pa != nil && pa.Req.ID == reqID {
-					pa.SettleOnce.Do(func() {
-						pa.Answering = true
-						if pa.Elicit != nil {
-							pa.Elicit.Cancel()
-						}
-					})
-					s.AgentRuntime.Approvals = append(s.AgentRuntime.Approvals[:i], s.AgentRuntime.Approvals[i+1:]...)
-					s.SyncHumanWaitMetrics(pa.Req.SessionID, time.Now())
-					s.ClearCollapsedApprovalID(reqID)
-					s.BumpApprovals()
-					s.ViewSignal(pa.Req.SessionID, s.Views[pa.Req.SessionID]).BumpRunning()
-					deskwin.NotifyPopoutWindows(s)
-					return
-				}
+			if pa, ok := s.AgentRuntime.RemoveApprovalByID(reqID); ok {
+				pa.SettleOnce.Do(func() {
+					pa.Answering = true
+					if pa.Elicit != nil {
+						pa.Elicit.Cancel()
+					}
+				})
+				s.SyncHumanWaitMetrics(pa.Req.SessionID, time.Now())
+				s.ClearCollapsedApprovalID(reqID)
+				s.ViewSignal(pa.Req.SessionID, s.Views[pa.Req.SessionID]).BumpRunning()
+				deskwin.NotifyPopoutWindows(s)
+				return
 			}
 			form.Cancel()
 		})
@@ -335,6 +334,7 @@ func loadSkillsForWorkspace(b *toolsext.Bundle, cwd string) skills.SkillLoadResu
 func marketOpsDeps(s *state.App, th *Host) marketops.Deps {
 	host := th.orEmpty()
 	return marketops.Deps{
+		Hub:                          th.ExtensionsHub(),
 		InvalidateCache:              InvalidateExtensionsHubCache,
 		InvalidateAutocompleteCaches: host.InvalidateAutocompleteCaches,
 		OpenSession:                  host.OpenSession,
@@ -345,7 +345,7 @@ func marketOpsDeps(s *state.App, th *Host) marketops.Deps {
 		RefreshPlugins:      host.RefreshPlugins,
 		InspectLocalDir:     host.InspectLocalDir,
 		OnPluginUninstalled: host.OnPluginUninstalled,
-		SyncHubState:        func() { syncExtensionsHub(s) },
+		SyncHubState:        func() { syncExtensionsHub(s, th) },
 	}
 }
 

@@ -15,12 +15,12 @@ import (
 func TestDefaultModelsHostSyncKeepsBatchedDomainVersions(t *testing.T) {
 	app := &state.App{
 		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
-		Models: []pane.ComposerModel{
-			{Id: "test/first", Name: "First model"},
-			{Id: "test/second", Name: "Second model"},
-			{Id: "test/final", Name: "Final model"},
-		},
 	}
+	app.ReplaceModels([]pane.ComposerModel{
+		{Id: "test/first", Name: "First model"},
+		{Id: "test/second", Name: "Second model"},
+		{Id: "test/final", Name: "Final model"},
+	})
 	app.Prefs.SetModel("test/first")
 	app.Prefs.SetReduceMotion("on")
 	v := newView(app, &Host{})

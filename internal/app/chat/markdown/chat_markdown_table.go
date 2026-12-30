@@ -298,7 +298,7 @@ func (a *view) buildMarkdownTable(
 	})
 	tableKey := formatTableKey(paneID, sessionID, msgID, b.Start)
 	initWrapped := true
-	if saved, ok := a.app.Composer.MdTableWrap[tableKey]; ok {
+	if saved, ok := a.host.cache.mdTableWrap[tableKey]; ok {
 		initWrapped = saved
 	}
 	readRed := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(pal)() }

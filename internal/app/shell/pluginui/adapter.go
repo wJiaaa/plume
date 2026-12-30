@@ -70,12 +70,13 @@ type ExternalUIAdapter struct {
 	pendingPageFocus  map[string]string
 	nativeSlots       *nativeslots.Controller
 	homeBackdrop      nativeslots.HomeBackdropCompiler
-	tsxHost           *tsxhost.Controller
-	tsxKeepAlive      *tsxhost.PageKeepAlive
-	tsxMedia          TSXMediaHooks
-	tsxInteraction    TSXInteractionHooks
-	tsxChatPane       TSXChatPaneHooks
-	tsxTerminal       TSXTerminalHooks
+	// tsxHost 仅在 UI 主线程按需初始化与置空；采用 atomic.Pointer 供后台实例停止回调与存活校验无锁并发安全读取。
+	tsxHost        atomic.Pointer[tsxhost.Controller]
+	tsxKeepAlive   *tsxhost.PageKeepAlive
+	tsxMedia       TSXMediaHooks
+	tsxInteraction TSXInteractionHooks
+	tsxChatPane    TSXChatPaneHooks
+	tsxTerminal    TSXTerminalHooks
 }
 
 // NewExternalUIAdapter 构造插件双层 UI 预编译槽位适配器。
@@ -85,8 +86,8 @@ func NewExternalUIAdapter(cfg ExternalUIAdapterConfig) *ExternalUIAdapter {
 		modalRev: ui.NewSignal(uint64(0)),
 	}
 	a.tsxKeepAlive = tsxhost.NewPageKeepAlive(func(surfaceID string, visible bool) {
-		if a.tsxHost != nil {
-			a.tsxHost.SetSurfaceVisible(surfaceID, visible)
+		if ctrl := a.tsxHost.Load(); ctrl != nil {
+			ctrl.SetSurfaceVisible(surfaceID, visible)
 		}
 	})
 	if a.cfg.OpenModalFn == nil {

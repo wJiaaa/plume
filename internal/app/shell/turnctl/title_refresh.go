@@ -105,7 +105,7 @@ func (t *Controller) resolveTitleRefreshTarget(mainModel pane.ComposerModel) (ti
 			log.Printf("plume: configured titleModel %q is unavailable; skipping title refresh without fallback", prefID)
 			return titleRefreshTarget{}, false
 		}
-		chosen := a.Models[idx]
+		chosen := a.Models()[idx]
 		if !chosen.EngineMeta().CanDirectAPI() {
 			return titleRefreshTarget{}, false
 		}

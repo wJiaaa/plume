@@ -327,51 +327,61 @@ func TestSettingsHostChildOverlayAggregationAndClose(t *testing.T) {
 func TestSettingsHostsPreserveRuntimeStateAcrossRewire(t *testing.T) {
 	dataDir := t.TempDir()
 
-	prevProv := &setproviders.Host{}
-	prevModels := prevProv.ModelsState()
+	provHost := &setproviders.Host{}
+	prevModels := provHost.ModelsState()
 	prevModels.DraftAPIKey = "sk-keep"
-	prevStore := prevProv.EnsureStore(dataDir)
-	nextProv := &setproviders.Host{}
-	nextProv.PreserveRuntimeStateFrom(prevProv)
-	if nextProv.ModelsState() != prevModels || nextProv.EnsureStore(dataDir) != prevStore {
-		t.Fatal("providers.Host.PreserveRuntimeStateFrom 未保留 ModelsState 或 ProviderStore 实例")
+	prevStore := provHost.EnsureStore(dataDir)
+	nextExt := &setproviders.ExternalEngineSource{}
+	provHost.Deps = setproviders.Deps{ExternalEngines: nextExt}
+	if provHost.ModelsState() != prevModels || provHost.EnsureStore(dataDir) != prevStore || provHost.ModelsState().DraftAPIKey != "sk-keep" {
+		t.Fatal("替换 providers.Host.Deps 后未保留 ModelsState 或 ProviderStore 实例")
+	}
+	if provHost.ExternalEngines != nextExt {
+		t.Fatal("替换 providers.Host.Deps 后新依赖未生效")
 	}
 
-	prevApp := &appearance.Host{}
-	prevFonts := prevApp.FontsState()
-	prevAppUI := prevApp.UIState()
+	appHost := &appearance.Host{}
+	prevFonts := appHost.FontsState()
+	prevAppUI := appHost.UIState()
 	prevAppUI.SetColorPickerKey("set-color-accent")
-	nextApp := &appearance.Host{}
-	nextApp.PreserveRuntimeStateFrom(prevApp)
-	if nextApp.FontsState() != prevFonts || nextApp.UIState() != prevAppUI || !nextApp.HasChildOverlay() {
-		t.Fatal("appearance.Host.PreserveRuntimeStateFrom 未保留 FontsState 或 UIState 实例")
+	appHost.Deps = appearance.Deps{ResolvedDarkTarget: func() bool { return true }}
+	if appHost.FontsState() != prevFonts || appHost.UIState() != prevAppUI || !appHost.HasChildOverlay() {
+		t.Fatal("替换 appearance.Host.Deps 后未保留 FontsState 或 UIState 实例")
+	}
+	if appHost.ResolvedDarkTarget == nil || !appHost.ResolvedDarkTarget() {
+		t.Fatal("替换 appearance.Host.Deps 后新依赖未生效")
 	}
 
-	prevStorage := &storage.Host{}
-	prevStorageSt := prevStorage.State()
+	storageHost := &storage.Host{}
+	prevStorageSt := storageHost.State()
 	prevStorageSt.SetArchivedClearConfirm(true)
-	nextStorage := &storage.Host{}
-	nextStorage.PreserveRuntimeStateFrom(prevStorage)
-	if nextStorage.State() != prevStorageSt || !nextStorage.HasChildOverlay() {
-		t.Fatal("storage.Host.PreserveRuntimeStateFrom 未保留 StorageUIState 实例")
+	storageHost.Deps = storage.Deps{AppVersionString: func() string { return "2.0.0" }}
+	if storageHost.State() != prevStorageSt || !storageHost.HasChildOverlay() {
+		t.Fatal("替换 storage.Host.Deps 后未保留 StorageUIState 实例")
+	}
+	if storageHost.AppVersionString == nil || storageHost.AppVersionString() != "2.0.0" {
+		t.Fatal("替换 storage.Host.Deps 后新依赖未生效")
 	}
 
-	prevDialog := &Host{
-		Appearance: prevApp,
-		Providers:  prevProv,
-		Storage:    prevStorage,
-	}
-	prevDialogUI := prevDialog.UIState()
-	prevScripts := prevDialog.ScriptsState()
+	dialogHost := &Host{Deps: Deps{
+		Appearance: appHost,
+		Providers:  provHost,
+		Storage:    storageHost,
+	}}
+	prevDialogUI := dialogHost.UIState()
+	prevScripts := dialogHost.ScriptsState()
 	prevScripts.Editor.OpenCreate()
-	nextDialog := &Host{
-		Appearance: nextApp,
-		Providers:  nextProv,
-		Storage:    nextStorage,
+	dialogHost.Deps = Deps{
+		Appearance:          appHost,
+		Providers:           provHost,
+		Storage:             storageHost,
+		CurrentChosenLocale: func() string { return "en" },
 	}
-	nextDialog.PreserveRuntimeStateFrom(prevDialog)
-	if nextDialog.UIState() != prevDialogUI || nextDialog.ScriptsState() != prevScripts || !nextDialog.ScriptsState().HasChildOverlay() {
-		t.Fatal("dialog.Host.PreserveRuntimeStateFrom 未保留 DialogUIState 或 ScriptsSettingsState 实例")
+	if dialogHost.UIState() != prevDialogUI || dialogHost.ScriptsState() != prevScripts || !dialogHost.ScriptsState().HasChildOverlay() {
+		t.Fatal("替换 dialog.Host.Deps 后未保留 DialogUIState 或 ScriptsSettingsState 实例")
+	}
+	if dialogHost.CurrentChosenLocale == nil || dialogHost.CurrentChosenLocale() != "en" {
+		t.Fatal("替换 dialog.Host.Deps 后新依赖未生效")
 	}
 
 	// 验证设置从关闭态打开时会自动清理遗留的取色器与日期日历瞬态浮层。

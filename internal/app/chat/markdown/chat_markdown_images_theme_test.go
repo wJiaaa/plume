@@ -191,7 +191,7 @@ func TestDocumentMarkdownOptionsOpensMultiImageLightboxForLocalImages(t *testing
 
 	var gotRoot, gotText, gotDest, gotAlt string
 	var openedURL string
-	v := newView(&state.App{}, &Host{
+	v := newView(&state.App{}, &Host{Deps: Deps{
 		OpenDocumentMarkdownImageLightbox: func(root, text, dest, alt string) {
 			gotRoot, gotText, gotDest, gotAlt = root, text, dest, alt
 		},
@@ -199,6 +199,7 @@ func TestDocumentMarkdownOptionsOpensMultiImageLightboxForLocalImages(t *testing
 			openedURL = rawURL
 			return nil
 		},
+	},
 	})
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	var docOpts uimd.Options

@@ -22,10 +22,10 @@ func TestSessionMenuPopoverHostInPlaceProjectsSwitchAndSortMenu(t *testing.T) {
 		Sessions: []session.Summary{
 			{ID: "sess-host-1", Title: "主线任务"},
 		},
-		Projects: []project.Project{
-			{ID: "proj-a", Name: "工程甲"},
-		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "proj-a", Name: "工程甲"},
+	})
 	h := &Host{}
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 

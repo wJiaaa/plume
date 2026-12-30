@@ -1415,7 +1415,7 @@ func TestMarketFiltersNoLateFrameWhileResizing(t *testing.T) {
 	h, _, _, _ := setupChromeHarness(t, mainChromeProfiles[0])
 	h.app.Prefs.SetReduceMotion("off")
 	h.app.SetSidebarOpen(true)
-	hub := &h.app.AgentRuntime.ExtensionsHub
+	hub := h.app.turnHost.ExtensionsHub()
 	hub.EnsureInit()
 	cats := []string{"开发", "效率", "设计", "数据", "协作", "运维"}
 	var entries []coremarket.Entry

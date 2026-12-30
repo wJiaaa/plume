@@ -63,6 +63,7 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	})
 
 	a := &state.App{RT: rt, DataDir: dir}
+	hub := &stateext.HubState{}
 	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
 	sigStage := a.LayoutSignals().StageNav
 	sigSidebar := a.SidebarSignals().SessionsRev
@@ -74,6 +75,7 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	sigTabMeta := a.PanelSignals().TabMetaRev
 	var syncHits int
 	deps := Deps{
+		Hub:          hub,
 		SyncHubState: func() { syncHits++ },
 	}
 
@@ -90,10 +92,10 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 
 	beforeExtHub := sigExtHub.Peek()
 	beforeSync := syncHits
-	a.AgentRuntime.ExtensionsHub.Market.EnsureInit()
-	a.AgentRuntime.ExtensionsHub.Market.IconsFailed["file:/tmp/x"] = true
-	ClearIconNegativeCache(a, true, deps.SyncHubState)
-	if sigExtHub.Peek() <= beforeExtHub || syncHits <= beforeSync || len(a.AgentRuntime.ExtensionsHub.Market.IconsFailed) != 0 {
+	hub.Market.EnsureInit()
+	hub.Market.IconsFailed["file:/tmp/x"] = true
+	ClearIconNegativeCache(a, hub, true, deps.SyncHubState)
+	if sigExtHub.Peek() <= beforeExtHub || syncHits <= beforeSync || len(hub.Market.IconsFailed) != 0 {
 		t.Fatalf("ClearIconNegativeCache 应清空负缓存并递增 ExtHubRev 与 SyncHubState")
 	}
 
@@ -109,11 +111,12 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	beforeExtHub = sigExtHub.Peek()
 	beforeSync = syncHits
 	rt.CallUI(context.Background(), func() {
-		a.AgentRuntime.ExtensionsHub.LocalUpload = stateext.LocalPluginUploadState{
+		hub.LocalUpload = stateext.LocalPluginUploadState{
 			Open:    true,
 			Preview: stateext.LocalPluginPreview{SrcDir: srcDir},
 		}
 		InspectLocalDirAsync(a, Deps{
+			Hub:          hub,
 			SyncHubState: deps.SyncHubState,
 			InspectLocalDir: func(d string) (LocalInspectInfo, error) {
 				return LocalInspectInfo{
@@ -130,7 +133,7 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	var gotID string
 	var afterExtHub uint64
 	rt.CallUI(context.Background(), func() {
-		gotID = a.AgentRuntime.ExtensionsHub.LocalUpload.Preview.ID
+		gotID = hub.LocalUpload.Preview.ID
 		afterExtHub = sigExtHub.Peek()
 	})
 	if gotID != "demo.plugin" || afterExtHub <= beforeExtHub || syncHits <= beforeSync {
@@ -142,12 +145,12 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	beforeExtHub = afterExtHub
 	beforeSync = syncHits
 	rt.CallUI(context.Background(), func() {
-		LoadLocalBundleIconsAsync(a, skills.SkillLoadResult{}, []coremarket.ResolvedPluginSource{{ID: "demo.plugin", Dir: srcDir}}, deps.SyncHubState)
+		LoadLocalBundleIconsAsync(a, hub, skills.SkillLoadResult{}, []coremarket.ResolvedPluginSource{{ID: "demo.plugin", Dir: srcDir}}, deps.SyncHubState)
 	})
 	rt.WaitTurns()
 	var hasBmp bool
 	rt.CallUI(context.Background(), func() {
-		hasBmp = a.AgentRuntime.ExtensionsHub.Market.Icons["file:"+filepath.Clean(srcDir)] != nil
+		hasBmp = hub.Market.Icons["file:"+filepath.Clean(srcDir)] != nil
 		afterExtHub = sigExtHub.Peek()
 	})
 	if !hasBmp || afterExtHub <= beforeExtHub || syncHits <= beforeSync {
@@ -168,12 +171,12 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	}
 	beforeSync = syncHits
 	rt.CallUI(context.Background(), func() {
-		LoadLocalBundleIconsAsync(a, skills.SkillLoadResult{}, []coremarket.ResolvedPluginSource{{ID: "svg.plugin", Dir: svgDir}}, deps.SyncHubState)
+		LoadLocalBundleIconsAsync(a, hub, skills.SkillLoadResult{}, []coremarket.ResolvedPluginSource{{ID: "svg.plugin", Dir: svgDir}}, deps.SyncHubState)
 	})
 	rt.WaitTurns()
 	var hasSVG bool
 	rt.CallUI(context.Background(), func() {
-		hasSVG = a.AgentRuntime.ExtensionsHub.Market.IconSVGs["file:"+filepath.Clean(svgDir)] != nil
+		hasSVG = hub.Market.IconSVGs["file:"+filepath.Clean(svgDir)] != nil
 	})
 	if !hasSVG || syncHits <= beforeSync {
 		t.Fatalf("LoadLocalBundleIconsAsync 应解析 icon.svg 并触发 SyncHubState: hasSVG=%v sync=%d->%d", hasSVG, beforeSync, syncHits)
@@ -251,16 +254,17 @@ func TestSyncUpdateCheckResultAndRemoveSourceAsync(t *testing.T) {
 	rt.Ext.MarketStore = st
 	rt.Ext.MarketManager = mgr
 	app := &state.App{RT: rt}
-	app.AgentRuntime.ExtensionsHub.Market.SelectedSourceID = src.ID
+	hub := &stateext.HubState{}
+	hub.Market.SelectedSourceID = src.ID
 
 	syncHits := 0
-	deps := Deps{SyncHubState: func() { syncHits++ }}
+	deps := Deps{Hub: hub, SyncHubState: func() { syncHits++ }}
 	rt.CallUI(context.Background(), func() {
 		SyncUpdateCheckResult(app, deps, mgr.Cached())
 	})
-	if len(app.AgentRuntime.ExtensionsHub.Market.Catalog.Sources) != 2 || syncHits == 0 {
+	if len(hub.Market.Catalog.Sources) != 2 || syncHits == 0 {
 		t.Fatalf("SyncUpdateCheckResult 应同步多源快照：sources=%+v syncHits=%d",
-			app.AgentRuntime.ExtensionsHub.Market.Catalog.Sources, syncHits)
+			hub.Market.Catalog.Sources, syncHits)
 	}
 
 	rt.CallUI(context.Background(), func() {
@@ -273,8 +277,8 @@ func TestSyncUpdateCheckResultAndRemoveSourceAsync(t *testing.T) {
 		sourceCount   int
 	)
 	rt.CallUI(context.Background(), func() {
-		selectedAfter = app.AgentRuntime.ExtensionsHub.Market.SelectedSourceID
-		sourceCount = len(app.AgentRuntime.ExtensionsHub.Market.Catalog.Sources)
+		selectedAfter = hub.Market.SelectedSourceID
+		sourceCount = len(hub.Market.Catalog.Sources)
 	})
 	if selectedAfter != "" || sourceCount != 1 {
 		t.Fatalf("移除选中自定义源后应清空 SelectedSourceID 并仅剩官方源：selected=%q count=%d", selectedAfter, sourceCount)
@@ -339,11 +343,13 @@ func TestUninstallEntryWaitsForRefreshPluginsAndLocalizesToast(t *testing.T) {
 	})
 	rt.Ext.MarketStore = st
 	app := &state.App{RT: rt, DataDir: dir}
-	app.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = st.ListInstalled()
+	hub := &stateext.HubState{}
+	hub.Market.Catalog.Installed = st.ListInstalled()
 
 	refreshEntered := make(chan struct{})
 	releaseRefresh := make(chan struct{})
 	deps := Deps{
+		Hub: hub,
 		RefreshPlugins: func(context.Context) error {
 			close(refreshEntered)
 			<-releaseRefresh
@@ -363,7 +369,7 @@ func TestUninstallEntryWaitsForRefreshPluginsAndLocalizesToast(t *testing.T) {
 	var busyBefore string
 	var toastsBefore int
 	rt.CallUI(context.Background(), func() {
-		busyBefore = app.AgentRuntime.ExtensionsHub.Market.BusyEntryID
+		busyBefore = hub.Market.BusyEntryID
 		toastsBefore = len(app.PendingToasts)
 	})
 	if busyBefore != "com.plumeai.demo" || toastsBefore != 0 {
@@ -377,8 +383,8 @@ func TestUninstallEntryWaitsForRefreshPluginsAndLocalizesToast(t *testing.T) {
 	var installedAfter int
 	var toastTitle string
 	rt.CallUI(context.Background(), func() {
-		busyAfter = app.AgentRuntime.ExtensionsHub.Market.BusyEntryID
-		installedAfter = len(app.AgentRuntime.ExtensionsHub.Market.Catalog.Installed)
+		busyAfter = hub.Market.BusyEntryID
+		installedAfter = len(hub.Market.Catalog.Installed)
 		if len(app.PendingToasts) > 0 {
 			toastTitle = app.PendingToasts[0].Title
 		}

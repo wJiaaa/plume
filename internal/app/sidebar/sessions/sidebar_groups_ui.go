@@ -245,7 +245,7 @@ func (a *view) buildGroupHeaderShell(
 	}
 	dropTarget := func() bool {
 		_ = a.app.SidebarSignals().WatchDrag()
-		d := a.app.SessionList.SessDrag
+		d := a.app.SessionList.SessDrag()
 		return d.Started && d.HoverGroupID == gid
 	}
 

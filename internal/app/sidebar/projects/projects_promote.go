@@ -75,6 +75,12 @@ func (a *view) promoteChatWorkspaceToDir(sessionID, chatDir, targetDir string) (
 	if dst == "" {
 		return nil, 0, errors.New("目标目录不能为空")
 	}
+	if existing, _ := a.app.FindProjectByPath(dst); existing == nil {
+		if blockedErr := a.projectSaveBlockedErr(); blockedErr != nil {
+			// 避免迁移文件后因 projects.json 写盘阻断导致无法登记新项目。
+			return nil, 0, blockedErr
+		}
+	}
 	src := filepath.Clean(strings.TrimSpace(chatDir))
 	copied := 0
 	if src != "" && !workspace.SameFilePath(workspace.Canonical(src), workspace.Canonical(dst)) {

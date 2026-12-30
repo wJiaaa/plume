@@ -70,7 +70,7 @@ func TestTSXChatPaneTurnToolsAndRequestsRejectForeignSessions(t *testing.T) {
 				Done:  true,
 			}},
 		})
-		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Kind: statewf.RequestKindApproval,
 			Req: agent.ApprovalRequest{
 				ID:        "ap-" + sid,
@@ -82,7 +82,6 @@ func TestTSXChatPaneTurnToolsAndRequestsRejectForeignSessions(t *testing.T) {
 			ExpiresAt: now.Add(time.Hour),
 		})
 	}
-	a.BumpApprovals()
 
 	extUI := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{})
 	hooks := a.bindTSXChatPane(extUI, func(fn func()) { t.Cleanup(fn) })
@@ -270,7 +269,7 @@ func TestTSXModelCatalogAndMarkdownSessionLinkRouting(t *testing.T) {
 	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { fn() })
 	t.Cleanup(a.close)
 
-	a.Models = []pane.ComposerModel{
+	a.ReplaceModels([]pane.ComposerModel{
 		{
 			Id:               "gpt-5",
 			ModelID:          "gpt-5",
@@ -286,7 +285,7 @@ func TestTSXModelCatalogAndMarkdownSessionLinkRouting(t *testing.T) {
 			Provider: "Harness",
 			AgentID:  "claude-code",
 		},
-	}
+	})
 	a.Prefs.SetModel("gpt-5")
 	a.Prefs.SetThinkingEffort("high")
 

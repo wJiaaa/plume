@@ -117,15 +117,15 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 
 	projDir := t.TempDir()
 	a := &state.App{
-		DataDir:  t.TempDir(),
-		Prefs:    prefs.NewStore(prefs.Preferences{PanelWidth: 420}),
-		Projects: []project.Project{{ID: "p1", Name: "Demo", Path: projDir}},
+		DataDir: t.TempDir(),
+		Prefs:   prefs.NewStore(prefs.Preferences{PanelWidth: 420}),
 		Sessions: []session.Summary{
 			{ID: "s-noproj", Title: "散聊"},
 			{ID: "s-proj", Title: "项目会话", ProjectID: "p1", CWD: projDir},
 		},
 		RT: &state.Runtime{},
 	}
+	a.ReplaceProjects([]project.Project{{ID: "p1", Name: "Demo", Path: projDir}})
 	h := &Host{
 		PluginSlotsHost: plug.pluginSlotsHost(),
 		PopoutPanelTab:  func(int) {},

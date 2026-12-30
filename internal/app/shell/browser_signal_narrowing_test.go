@@ -19,6 +19,7 @@ import (
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webprev "plume/internal/app/desktop/bridge/web/preview"
 	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	statewf "plume/internal/app/state/workflow"
@@ -63,13 +64,13 @@ func TestIsSessionRunningAsync_FailClosedOnTimeoutOrCancel(t *testing.T) {
 		t.Fatal("超时 ctx 下 IsWorktreeSessionRunning 必须 fail-closed 返回 true")
 	}
 
-	origRT := h.app.RT
-	h.app.RT = nil
-	defer func() { h.app.RT = origRT }()
-	if !h.app.sessions.IsWorktreeSessionRunning(context.Background(), "s-idle") {
+	// 用独立零 RT 实例校验 RT == nil 分支，避免在带后台协作协程的活 harness 上改写 h.app.RT 引发测试竞态。
+	nilRTApp := &state.App{Views: map[string]*state.SessionView{"s-idle": {Id: "s-idle"}}}
+	nilRTCtl := sessionctl.New(nilRTApp)
+	if !nilRTCtl.IsWorktreeSessionRunning(context.Background(), "s-idle") {
 		t.Fatal("a.RT == nil 时 IsWorktreeSessionRunning 必须 fail-closed 返回 true")
 	}
-	if h.app.sessions.IsWorktreeSessionRunning(context.Background(), "") {
+	if nilRTCtl.IsWorktreeSessionRunning(context.Background(), "") {
 		t.Fatal("a.RT == nil 但 sid == \"\" 时应返回 false")
 	}
 }

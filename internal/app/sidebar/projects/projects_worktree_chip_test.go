@@ -75,7 +75,6 @@ func TestNativeWorktreeChipMenuMergeRevealAndDisableToggle(t *testing.T) {
 	}
 
 	a := &state.App{
-		Projects: []project.Project{{ID: "p-git", Name: "GitProj", Path: repo}},
 		Sessions: []session.Summary{{ID: "sess-wt", ProjectID: "p-git", CWD: prep.CWD}},
 		Workspace: state.WorkspaceUIState{
 			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{
@@ -83,13 +82,14 @@ func TestNativeWorktreeChipMenuMergeRevealAndDisableToggle(t *testing.T) {
 			},
 		},
 	}
+	a.ReplaceProjects([]project.Project{{ID: "p-git", Name: "GitProj", Path: repo}})
 	a.CommitActiveSession("sess-wt")
 	a.SyncStageNav()
 
 	var revealed []string
 	mutated := 0
 	pluginOn := true
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Worktree: coord,
 		IsPluginEnabled: func(pid string) bool {
 			return pid == "plume.worktree" && pluginOn
@@ -103,7 +103,7 @@ func TestNativeWorktreeChipMenuMergeRevealAndDisableToggle(t *testing.T) {
 			mutated++
 			a.Workspace.BumpWorkspace()
 		},
-	}
+	}}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -180,18 +180,18 @@ func TestNativeWorktreeChipFailedErrorDismissAndConflictResolve(t *testing.T) {
 	}, nil)
 
 	a := &state.App{
-		Projects: []project.Project{{ID: "p-git", Name: "GitProj", Path: repo}},
 		Sessions: []session.Summary{{ID: "sess-fail", ProjectID: "p-git"}},
 	}
+	a.ReplaceProjects([]project.Project{{ID: "p-git", Name: "GitProj", Path: repo}})
 	a.CommitActiveSession("sess-fail")
 	a.SyncStageNav()
 
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Worktree: coord,
 		OnWorktreeMutated: func(string) {
 			a.Workspace.BumpWorkspace()
 		},
-	}
+	}}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	v := newView(a, host)

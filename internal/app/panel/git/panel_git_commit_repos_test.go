@@ -95,8 +95,8 @@ func TestCommitDialogEmptyAutoGenerateWithLanguageChoice(t *testing.T) {
 	a := &state.App{
 		RT:        &state.Runtime{Agent: &agent.Kernel{}},
 		CurrentID: "s1",
-		Models:    []pane.ComposerModel{{ProviderID: "p1", ModelID: "m1"}},
 	}
+	a.ReplaceModels([]pane.ComposerModel{{ProviderID: "p1", ModelID: "m1"}})
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
 
 	st := &TabState{
@@ -108,7 +108,7 @@ func TestCommitDialogEmptyAutoGenerateWithLanguageChoice(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	v := newView(a, &Host{CreateTurnModel: func(pane.ComposerModel) agent.Model { return model }})
+	v := newView(a, &Host{Deps: Deps{CreateTurnModel: func(pane.ComposerModel) agent.Model { return model }}})
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Show(func() bool {

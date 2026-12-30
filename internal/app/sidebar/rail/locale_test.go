@@ -19,7 +19,7 @@ func TestSidebarEnglishCustomizerActionsAndLocaleSwitch(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
 	a.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutScheduled, testSidebarShortcutHosts})
-	h := &Host{PluginSlotsHost: fx.pluginSlotsHost()}
+	h := &Host{Deps: Deps{PluginSlotsHost: fx.pluginSlotsHost()}}
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
 		rootBuilds++
@@ -157,7 +157,7 @@ func TestSidebarEnglishOverflowMenusAndCompactDrawer(t *testing.T) {
 			testRailPageEntry{id: "plume.kb", specs: []stateplugins.RailPageSpec{{ID: "kb", Title: "Knowledge", Icon: icons.FileText}}},
 		)
 		a := &state.App{SidebarOpen: true}
-		h := &Host{PluginSlotsHost: fx.pluginSlotsHost()}
+		h := &Host{Deps: Deps{PluginSlotsHost: fx.pluginSlotsHost()}}
 		a.Prefs.SetSidebarTopNav([]string{
 			prefs.SidebarTopNavHome,
 			testSidebarShortcutScheduled,

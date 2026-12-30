@@ -19,13 +19,13 @@ func TestSubmitProjectCreateOpensNewChatInCreatedProject(t *testing.T) {
 
 	a := &state.App{
 		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
-		Projects: []project.Project{
-			{ID: "p-old", Name: "OldProj", Path: appDir, Folders: []string{appDir}},
-		},
 		Sessions: []session.Summary{
 			{ID: "sess-old", ProjectID: "p-old", CWD: appDir},
 		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p-old", Name: "OldProj", Path: appDir, Folders: []string{appDir}},
+	})
 	left := pane.NewChatPane("left", pane.ModeFull)
 	left.SessionID = "sess-old"
 	a.Composer.Panes.Primary = left
@@ -34,17 +34,18 @@ func TestSubmitProjectCreateOpensNewChatInCreatedProject(t *testing.T) {
 	a.Workspace.ProjectCreate = &statenav.ProjectCreateState{Name: "FreshProj", Folders: []string{projDir}}
 
 	var opened []string
-	h := &Host{SessionActions: &stubSessionActions{openSession: func(sessionID string) { opened = append(opened, sessionID) }}}
+	h := &Host{Deps: Deps{SessionActions: &stubSessionActions{openSession: func(sessionID string) { opened = append(opened, sessionID) }}}}
 	v := newView(a, h)
 	v.submitProjectCreate()
 
 	if a.Workspace.ProjectCreate != nil {
 		t.Fatalf("创建成功后对话框应关闭")
 	}
-	if len(a.Projects) != 2 {
-		t.Fatalf("应新增一个项目，got=%d", len(a.Projects))
+	projs := a.Projects()
+	if len(projs) != 2 {
+		t.Fatalf("应新增一个项目，got=%d", len(projs))
 	}
-	created := a.Projects[1]
+	created := projs[1]
 	// macOS t.TempDir 经 /var 软链，project.New 会解析为 /private/var 真实路径。
 	realProjDir, err := filepath.EvalSymlinks(projDir)
 	if err != nil {

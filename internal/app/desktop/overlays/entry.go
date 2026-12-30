@@ -151,8 +151,8 @@ type PluginSlotsHost struct {
 	NotificationItems            func(locales.Messages) []stateplugins.NotificationItem
 }
 
-// Host 组合全局浮层、命令面板、通知中心与环境卡片所需的五个正交子契约、插件槽位及跨大域窄回调。
-type Host struct {
+// Deps 声明全局浮层、命令面板、通知中心与环境卡片所需的五个正交子契约、插件槽位及跨大域窄回调。
+type Deps struct {
 	OverlayCoreHost
 	SessionActionsHost
 	SessionMetaHost
@@ -161,6 +161,11 @@ type Host struct {
 	PluginSlotsHost
 
 	WatchArchivedClearConfirm func() bool
+}
+
+// Host 组合全局浮层宿主的外部依赖 Deps 与主线程独占的私有运行态。
+type Host struct {
+	Deps
 
 	envRegistry    *envreg.Registry
 	cmdKTrack      theme.DialogMotionTrack
@@ -178,24 +183,6 @@ func (h *Host) RepoScriptsCache() *RepoScriptsCacheState {
 		h.repoScripts = &RepoScriptsCacheState{}
 	}
 	return h.repoScripts
-}
-
-// PreserveRuntimeStateFrom 在主壳重接线前继承既有长生命周期运行态指针与动效状态，避免重接线清空仓库脚本缓存或重置浮层状态。
-func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
-	if h == nil || prev == nil {
-		return
-	}
-	if prev.envRegistry != nil {
-		h.envRegistry = prev.envRegistry
-	}
-	h.cmdKTrack = prev.cmdKTrack
-	h.lightboxMotion = prev.lightboxMotion
-	if prev.repoScripts != nil {
-		h.repoScripts = prev.repoScripts
-	}
-	if prev.knowledge != nil {
-		h.knowledge = prev.knowledge
-	}
 }
 
 func (h *Host) orEmpty() *Host {

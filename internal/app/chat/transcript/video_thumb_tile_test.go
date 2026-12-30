@@ -29,12 +29,14 @@ func TestSentAttachmentsVideoTileOpensVideoLightbox(t *testing.T) {
 	bmp := ui.NewBitmap(img)
 
 	a := &state.App{CurrentID: "sess-vid-tile"}
-	h := &Host{
-		Markdown: &chatmd.Host{
+	h := &Host{Deps: Deps{
+		Markdown: &chatmd.Host{Deps: chatmd.Deps{
 			VideoThumbState: func(string, int) (pane.VideoThumbMeta, bool) {
 				return pane.VideoThumbMeta{Bitmap: bmp, Width: 1280, Height: 720, Duration: 14 * time.Second}, false
 			},
 		},
+		},
+	},
 	}
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	tt := ui.NewTester(func() {

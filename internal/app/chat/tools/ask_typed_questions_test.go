@@ -25,11 +25,12 @@ func TestAskUserMultiKindChoiceTextNumberPreviewAndHeaderPills(t *testing.T) {
 
 	var resolved workflow.AskUserReply
 	resolvedCount := 0
-	h := &Host{
+	h := &Host{Deps: Deps{
 		ResolveAskUser: func(_ string, reply workflow.AskUserReply) {
 			resolved = reply
 			resolvedCount++
 		},
+	},
 	}
 	pa := &state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
@@ -175,10 +176,11 @@ func TestAskUserSingleQuestionHidesStepperAndSupportsOptionalNotes(t *testing.T)
 	msgs := locales.In("zh-Hans")
 
 	var resolved workflow.AskUserReply
-	h := &Host{
+	h := &Host{Deps: Deps{
 		ResolveAskUser: func(_ string, reply workflow.AskUserReply) {
 			resolved = reply
 		},
+	},
 	}
 	pa := &state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
@@ -224,10 +226,11 @@ func TestAskUserSingleQuestionHidesStepperAndSupportsOptionalNotes(t *testing.T)
 
 	// 单题多选保留补充说明入口与确认底栏，支持勾选后附注统一提交。
 	var multiResolved workflow.AskUserReply
-	hMulti := &Host{
+	hMulti := &Host{Deps: Deps{
 		ResolveAskUser: func(_ string, reply workflow.AskUserReply) {
 			multiResolved = reply
 		},
+	},
 	}
 	paMulti := &state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,

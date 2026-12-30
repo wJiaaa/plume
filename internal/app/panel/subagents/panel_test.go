@@ -67,22 +67,24 @@ func TestSubagentsPanelHeaderChildHooksAndStop(t *testing.T) {
 		selected  string
 	)
 	host := &Host{
-		LoadSnapshot: func(string, string) collabdata.SubagentPanelSnapshot { return snap },
-		WatchTasks: func(_ *ui.Context, fn func()) func() {
-			watchFn = fn
-			return func() { watchFn = nil }
-		},
-		StopTask: func(string, string) error {
-			stopCalls++
-			return stopErr
-		},
-		OnSelectedTask: func(_, tid string) { selected = tid },
-		BuildChild: func(childSID string, cfg ChildPaneConfig) {
-			gotCfg = cfg
-			ui.Column().Key("stub-child-" + childSID).Children(func() {
-				cfg.RenderFirstUserMsg("定位主路由并总结模块边界", 1, 480)
-				cfg.RenderTurnFooter(480)
-			})
+		Deps: Deps{
+			LoadSnapshot: func(string, string) collabdata.SubagentPanelSnapshot { return snap },
+			WatchTasks: func(_ *ui.Context, fn func()) func() {
+				watchFn = fn
+				return func() { watchFn = nil }
+			},
+			StopTask: func(string, string) error {
+				stopCalls++
+				return stopErr
+			},
+			OnSelectedTask: func(_, tid string) { selected = tid },
+			BuildChild: func(childSID string, cfg ChildPaneConfig) {
+				gotCfg = cfg
+				ui.Column().Key("stub-child-" + childSID).Children(func() {
+					cfg.RenderFirstUserMsg("定位主路由并总结模块边界", 1, 480)
+					cfg.RenderTurnFooter(480)
+				})
+			},
 		},
 	}
 
@@ -165,12 +167,14 @@ func TestSubagentsPanelReadOnlyActivityReportAndWayBack(t *testing.T) {
 		}},
 	}
 	hostNative := &Host{
-		LoadSnapshot: func(string, string) collabdata.SubagentPanelSnapshot { return nativeSnap },
-		EngineMeta: func(provider string) (string, string, bool) {
-			if provider == "eng-codex" {
-				return "Codex", "terminal", true
-			}
-			return "", "", false
+		Deps: Deps{
+			LoadSnapshot: func(string, string) collabdata.SubagentPanelSnapshot { return nativeSnap },
+			EngineMeta: func(provider string) (string, string, bool) {
+				if provider == "eng-codex" {
+					return "Codex", "terminal", true
+				}
+				return "", "", false
+			},
 		},
 	}
 	palSig := ui.NewSignal(newPanelTestPalette(false))
@@ -213,8 +217,10 @@ func TestSubagentsPanelReadOnlyActivityReportAndWayBack(t *testing.T) {
 		}},
 	}
 	hostWB := &Host{
-		LoadSnapshot:  func(string, string) collabdata.SubagentPanelSnapshot { return wbSnap },
-		DraftInParent: func(_, text, _ string) { draftedText = text },
+		Deps: Deps{
+			LoadSnapshot:  func(string, string) collabdata.SubagentPanelSnapshot { return wbSnap },
+			DraftInParent: func(_, text, _ string) { draftedText = text },
+		},
 	}
 	refWB := statewf.PanelTabRef{ID: 5, Kind: PanelKind, Owner: statewf.PanelOwnerKey{SessionID: "sess-p3"}}
 	tt2 := ui.NewTester(func() {
@@ -261,15 +267,17 @@ func TestSubagentsPanelUpdateTabOwnerRefreshesParentSnapshot(t *testing.T) {
 		stoppedParent  string
 	)
 	host := &Host{
-		LoadSnapshot: func(parentID, _ string) collabdata.SubagentPanelSnapshot {
-			return snaps[parentID]
-		},
-		OnSelectedTask: func(parentID, taskID string) {
-			selectedParent, selectedTask = parentID, taskID
-		},
-		StopTask: func(parentID, _ string) error {
-			stoppedParent = parentID
-			return nil
+		Deps: Deps{
+			LoadSnapshot: func(parentID, _ string) collabdata.SubagentPanelSnapshot {
+				return snaps[parentID]
+			},
+			OnSelectedTask: func(parentID, taskID string) {
+				selectedParent, selectedTask = parentID, taskID
+			},
+			StopTask: func(parentID, _ string) error {
+				stoppedParent = parentID
+				return nil
+			},
 		},
 	}
 

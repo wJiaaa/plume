@@ -72,7 +72,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		_ = a.app.ModelCatalogRev()
 		id := strings.TrimSpace(a.app.Prefs.Model())
 		if idx := a.app.ModelIndexByID(id); idx >= 0 {
-			return a.app.Models[idx], true
+			return a.app.Models()[idx], true
 		}
 		return a.app.ActiveModel()
 	}
@@ -135,7 +135,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		},
 		ChatModels: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
-			return state.ComposerModelPickerOptions(a.app.Models)
+			return state.ComposerModelPickerOptions(a.app.Models())
 		},
 		ImageModels: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
@@ -200,7 +200,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		},
 		OnSelectChatEffort: func(effortID string) {
 			a.app.Prefs.SetThinkingEffort(strings.TrimSpace(effortID))
-			a.app.LastChosenThinkingEffort = ""
+			a.app.SetLastChosenThinkingEffort("")
 			a.app.SavePreferences()
 			a.app.SyncSessionModelAndEffortOnSwitch()
 			a.app.NotifyPopoutWindows()

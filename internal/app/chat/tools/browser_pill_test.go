@@ -141,8 +141,9 @@ func TestBrowserToolGroupRendersOpenBrowserActionButton(t *testing.T) {
 
 	sv := &state.SessionView{Id: "sess-chat-browser"}
 	openedSID := ""
-	host := &Host{
+	host := &Host{Deps: Deps{
 		OpenBrowserPanel: func(sid string) { openedSID = sid },
+	},
 	}
 	call := &statetranscript.ToolCallEntry{
 		Id:        "call-b1",

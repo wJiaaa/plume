@@ -117,6 +117,17 @@ func (b *Bridge) ExternalOps() capabilities.ExternalWebOps {
 	return b.external
 }
 
+// activeSessionID 无锁读取当前活跃会话 ID，供主线程 UI 与后台 RunPageAction/协议协程共同安全访问。
+func (b *Bridge) activeSessionID() string {
+	if b == nil || b.deps.App == nil {
+		return ""
+	}
+	if rt := b.deps.App.RT; rt != nil {
+		return rt.CurrentSessionID()
+	}
+	return b.deps.App.ActiveSessionID()
+}
+
 // WireRuntime 在面板框架控制器就绪后创建 panelctrl.Controller 与 webtools.Toolkit，并同步模块开关。
 func (b *Bridge) WireRuntime() {
 	if b == nil || b.deps.App == nil {
@@ -133,7 +144,7 @@ func (b *Bridge) WireRuntime() {
 		Spawn:                 app.RT.Spawn,
 		PostUI:                app.RT.PostUI,
 		CallUI:                app.RT.CallUI,
-		ActiveSessionID:       app.ActiveSessionID,
+		ActiveSessionID:       b.activeSessionID,
 		ResolveSessionCWD: func(sid string) string {
 			return b.resolveSessionCWDSafe(b.lifeCtx(), sid)
 		},
@@ -253,7 +264,7 @@ func (b *Bridge) EnsureServiceWithDriver(drv deskweb.PageDriver) *deskweb.Servic
 		ResolveSessionCWD: func(sid string) string {
 			return b.resolveSessionCWDSafe(b.lifeCtx(), sid)
 		},
-		ActiveSessionID:     app.ActiveSessionID,
+		ActiveSessionID:     b.activeSessionID,
 		IsSessionReadOnly:   b.IsSessionReadOnly,
 		SendSessionMessage:  b.sendSessionMessage,
 		OpenExternalURL:     b.deps.OpenExternalURL,

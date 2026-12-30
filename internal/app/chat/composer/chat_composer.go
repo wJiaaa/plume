@@ -128,7 +128,7 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 			return outW
 		}
 		if pc.cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
-			stageW = a.app.ChatSplit.StageW
+			stageW = a.app.ChatSplit.StageW()
 		}
 		if paneSize != nil {
 			paneW = paneSize.Get().Width
@@ -431,7 +431,7 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 	sid, winSize := pc.sid(), c.Size()
 	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	chipCtxMenu := overlay.NewPointMenuController[string]()
-	hasHumanCard := sid != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.SessionID == sid })
+	hasHumanCard := sid != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals(), func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.SessionID == sid })
 	input := richinput.View(&pc.draft.ComposerField, inputSig, pal, richinput.Options{
 		Key:   pc.scoped("composer-input"),
 		Label: locales.ChatComposerLabel,

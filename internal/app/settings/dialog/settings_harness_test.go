@@ -81,11 +81,9 @@ func newSettingsApp(t *testing.T, dataDir string, pref prefs.Preferences, dispat
 			DataDir: dataDir,
 			Prefs:   prefs.NewStore(pref),
 			Views:   map[string]*state.SessionView{},
-			Settings: state.SettingsUIState{
-				SettingsSection: statenav.SecGeneral,
-			},
 		},
 	}
+	a.Settings.SetSection(statenav.SecGeneral)
 	if rt.Data != nil && rt.Data.AlwaysAllow != nil {
 		rt.Data.AlwaysAllow.SetOnChange(a.Settings.BumpAlwaysAllowRev)
 	}
@@ -102,7 +100,7 @@ func newSettingsApp(t *testing.T, dataDir string, pref prefs.Preferences, dispat
 			a.BumpModelCatalogRev()
 		},
 	}
-	a.appearanceHost = setappearance.Host{
+	a.appearanceHost = setappearance.Host{Deps: setappearance.Deps{
 		ActiveSkinOverride:   func() *theme.SkinOverride { return nil },
 		ActiveStudioSkinInfo: func() (string, string, bool) { return "", "", false },
 		ResolvedDarkTarget: func() bool {
@@ -119,15 +117,15 @@ func newSettingsApp(t *testing.T, dataDir string, pref prefs.Preferences, dispat
 			}
 		},
 		SetThemeSource: func(src mygo.ThemeSource) { a.setThemeSource(src) },
-	}
-	a.dialogHost = setdialog.Host{
+	}}
+	a.dialogHost = setdialog.Host{Deps: setdialog.Deps{
 		Appearance:          &a.appearanceHost,
 		Models:              &a.modelsHost,
 		Providers:           &a.providersHost,
 		Storage:             &a.storageHost,
 		HasBlockingNavModal: func(bool, bool) bool { return false },
 		CurrentChosenLocale: func() string { return "zh-Hans" },
-	}
+	}}
 	return a
 }
 
@@ -202,7 +200,7 @@ func (h *settingsHarness) drain() {
 
 func (h *settingsHarness) settle() {
 	h.drain()
-	h.app.Settings.SetOpen(h.app.Settings.SettingsOpen)
+	h.app.Settings.SetOpen(h.app.Settings.IsOpen())
 	h.tester.Frame()
 	h.tester.Advance(400 * time.Millisecond)
 	h.drain()

@@ -27,13 +27,14 @@ type projectLayerTarget struct {
 }
 
 func (a *view) deduplicatedProjectTargets() []projectLayerTarget {
-	if len(a.app.Projects) == 0 {
+	projects := a.app.Projects()
+	if len(projects) == 0 {
 		return nil
 	}
-	indexByPath := make(map[string]int, len(a.app.Projects))
-	namesByIdx := make([][]string, 0, len(a.app.Projects))
-	paths := make([]string, 0, len(a.app.Projects))
-	for _, proj := range a.app.Projects {
+	indexByPath := make(map[string]int, len(projects))
+	namesByIdx := make([][]string, 0, len(projects))
+	paths := make([]string, 0, len(projects))
+	for _, proj := range projects {
 		clean := filepath.Clean(strings.TrimSpace(proj.Path))
 		if clean == "" || clean == "." {
 			continue

@@ -21,14 +21,6 @@ import (
 func TestContextUsagePrefersEstimateWindowTokens(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		Models: []pane.ComposerModel{
-			{
-				Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro",
-				ContextTokens: 200000, AgentID: "coder", PluginID: "com.vendor.coder",
-				EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: true},
-			},
-		},
-		ModelIdx: 0,
 		Views: map[string]*state.SessionView{
 			"s1": {
 				Id: "s1",
@@ -43,6 +35,14 @@ func TestContextUsagePrefersEstimateWindowTokens(t *testing.T) {
 			},
 		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{
+			Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro",
+			ContextTokens: 200000, AgentID: "coder", PluginID: "com.vendor.coder",
+			EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: true},
+		},
+	})
+	a.SetModelIdx(0)
 
 	info, ok := ContextUsageForSession(a, nil, "s1")
 	if !ok {
@@ -56,7 +56,9 @@ func TestContextUsagePrefersEstimateWindowTokens(t *testing.T) {
 	}
 
 	// 模型自身未声明 ContextTokens 时，只要 WindowTokens > 0 仍可展示。
-	a.Models[0].ContextTokens = 0
+	m0 := append([]pane.ComposerModel(nil), a.Models()...)
+	m0[0].ContextTokens = 0
+	a.ReplaceModels(m0)
 	info2, ok := ContextUsageForSession(a, nil, "s1")
 	if !ok || info2.WindowTotal != 1048576 {
 		t.Fatalf("model.ContextTokens=0 但 WindowTokens>0 时应继续展示，ok=%v info=%+v", ok, info2)
@@ -69,7 +71,9 @@ func TestContextUsagePrefersEstimateWindowTokens(t *testing.T) {
 	}
 
 	// WindowTokens 为 0 且模型声明了窗口时回退至模型窗口。
-	a.Models[0].ContextTokens = 200000
+	m1 := append([]pane.ComposerModel(nil), a.Models()...)
+	m1[0].ContextTokens = 200000
+	a.ReplaceModels(m1)
 	info3, ok := ContextUsageForSession(a, nil, "s1")
 	if !ok || info3.WindowTotal != 200000 {
 		t.Fatalf("WindowTokens=0 时应回退 model.ContextTokens=200000，ok=%v info=%+v", ok, info3)
@@ -80,15 +84,6 @@ func TestContextUsagePluginEngineUsesEstimateInsteadOfCumulativeUsage(t *testing
 	estAt := time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC)
 	a := &state.App{
 		CurrentID: "s-codex",
-		Models: []pane.ComposerModel{
-			{
-				Id: "eng-com-plumeai-codex-codex/gpt-6.2-sol", ProviderID: "eng-com-plumeai-codex-codex",
-				ModelID: "gpt-6.2-sol", Name: "GPT-6.2-Sol", ContextTokens: 0,
-				AgentID: "codex", PluginID: "com.plumeai.codex",
-				EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: true},
-			},
-		},
-		ModelIdx: 0,
 		Views: map[string]*state.SessionView{
 			"s-codex": {
 				Id: "s-codex",
@@ -108,6 +103,15 @@ func TestContextUsagePluginEngineUsesEstimateInsteadOfCumulativeUsage(t *testing
 			},
 		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{
+			Id: "eng-com-plumeai-codex-codex/gpt-6.2-sol", ProviderID: "eng-com-plumeai-codex-codex",
+			ModelID: "gpt-6.2-sol", Name: "GPT-6.2-Sol", ContextTokens: 0,
+			AgentID: "codex", PluginID: "com.plumeai.codex",
+			EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: true},
+		},
+	})
+	a.SetModelIdx(0)
 
 	info, ok := ContextUsageForSession(a, nil, "s-codex")
 	if !ok {
@@ -146,16 +150,6 @@ func TestContextUsagePluginEngineUsesEstimateInsteadOfCumulativeUsage(t *testing
 func TestContextUsageUsesTargetAPIModelWindowOnSwitch(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		Models: []pane.ComposerModel{
-			{
-				Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro",
-				ContextTokens: 200000, AgentID: "coder", PluginID: "com.vendor.coder",
-				EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: true},
-			},
-			{Id: "openai/gpt-mini", ProviderID: "openai", ModelID: "gpt-mini", Name: "GPT Mini", ContextTokens: 128000},
-			{Id: "custom/unknown", ProviderID: "custom", ModelID: "unknown", Name: "Unknown", ContextTokens: 0},
-		},
-		ModelIdx: 1, // 切回 128K 普通 API 模型
 		Views: map[string]*state.SessionView{
 			"s1": {
 				Id: "s1",
@@ -170,6 +164,16 @@ func TestContextUsageUsesTargetAPIModelWindowOnSwitch(t *testing.T) {
 			},
 		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{
+			Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro",
+			ContextTokens: 200000, AgentID: "coder", PluginID: "com.vendor.coder",
+			EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: true},
+		},
+		{Id: "openai/gpt-mini", ProviderID: "openai", ModelID: "gpt-mini", Name: "GPT Mini", ContextTokens: 128000},
+		{Id: "custom/unknown", ProviderID: "custom", ModelID: "unknown", Name: "Unknown", ContextTokens: 0},
+	})
+	a.SetModelIdx(1) // 切回 128K 普通 API 模型
 
 	info, ok := ContextUsageForSession(a, nil, "s1")
 	if !ok {
@@ -183,7 +187,7 @@ func TestContextUsageUsesTargetAPIModelWindowOnSwitch(t *testing.T) {
 	}
 
 	// 普通 API 模型未声明 ContextTokens（<=0）时，允许继续回落使用 ContextEstimate.WindowTokens。
-	a.ModelIdx = 2
+	a.SetModelIdx(2)
 	infoFallback, ok := ContextUsageForSession(a, nil, "s1")
 	if !ok || infoFallback.WindowTotal != 1048576 {
 		t.Fatalf("普通 API 模型 ContextTokens<=0 时应回落至 WindowTokens=1048576，ok=%v info=%+v", ok, infoFallback)
@@ -194,38 +198,38 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 	a := &state.App{
 		CurrentID: "s1",
 		Sessions:  []session.Summary{{ID: "s1", CWD: "/ws/s1"}},
-		Models: []pane.ComposerModel{
-			{
-				Id:         "eng-vendor-coder/pro",
-				ProviderID: "eng-vendor-coder",
-				ModelID:    "pro",
-				Name:       "Pro",
-				Provider:   "Coder CLI",
-				AgentID:    "coder",
-				PluginID:   "com.vendor.coder",
-				ManagedBy:  "com.vendor.coder",
-				EngineCaps: pluginapi.EngineCapabilities{CWDCommands: true, Compact: true},
-			},
-			{
-				Id:         "openai/gpt-5",
-				ProviderID: "openai",
-				ModelID:    "gpt-5",
-				Name:       "GPT-5",
-				Provider:   "OpenAI",
-			},
-			{
-				Id:         "eng-minimal/basic",
-				ProviderID: "eng-minimal",
-				ModelID:    "basic",
-				Name:       "Basic",
-				Provider:   "Minimal Engine",
-				AgentID:    "minimal",
-				PluginID:   "com.vendor.minimal",
-				EngineCaps: pluginapi.EngineCapabilities{CWDCommands: false, Compact: false},
-			},
-		},
-		ModelIdx: 0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{
+			Id:         "eng-vendor-coder/pro",
+			ProviderID: "eng-vendor-coder",
+			ModelID:    "pro",
+			Name:       "Pro",
+			Provider:   "Coder CLI",
+			AgentID:    "coder",
+			PluginID:   "com.vendor.coder",
+			ManagedBy:  "com.vendor.coder",
+			EngineCaps: pluginapi.EngineCapabilities{CWDCommands: true, Compact: true},
+		},
+		{
+			Id:         "openai/gpt-5",
+			ProviderID: "openai",
+			ModelID:    "gpt-5",
+			Name:       "GPT-5",
+			Provider:   "OpenAI",
+		},
+		{
+			Id:         "eng-minimal/basic",
+			ProviderID: "eng-minimal",
+			ModelID:    "basic",
+			Name:       "Basic",
+			Provider:   "Minimal Engine",
+			AgentID:    "minimal",
+			PluginID:   "com.vendor.minimal",
+			EngineCaps: pluginapi.EngineCapabilities{CWDCommands: false, Compact: false},
+		},
+	})
+	a.SetModelIdx(0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
@@ -279,7 +283,7 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 	}
 
 	// 切换回普通 API 模型后，绝不拉取也不显示任何外部引擎命令。
-	a.ModelIdx = 1
+	a.SetModelIdx(1)
 	apiItems := BuildAutocompleteItems(a, host, m, trig, time.Now())
 	if len(calls) != 1 {
 		t.Fatalf("普通 API 模型不应调用 EngineSlashCommands，calls=%+v", calls)
@@ -291,7 +295,7 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 	}
 
 	// 切换到 CWDCommands=false 且 Compact=false 的外部引擎：仍应传入空 cwd 读取全局命令，同时隐藏 /compact 与 @compact。
-	a.ModelIdx = 2
+	a.SetModelIdx(2)
 	minItems := BuildAutocompleteItems(a, host, m, trig, time.Now())
 	if len(calls) != 2 || calls[1].agentID != "minimal" || calls[1].cwd != "" {
 		t.Fatalf("CWDCommands=false 的外部引擎应以空 cwd 拉取全局命令，calls=%+v", calls)
@@ -319,14 +323,6 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 func TestContextUsageHiddenWhenEngineDisablesContextEstimate(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-no-est",
-		Models: []pane.ComposerModel{
-			{
-				Id: "eng-minimal/basic", ProviderID: "eng-minimal", ModelID: "basic", Name: "Basic",
-				ContextTokens: 200000, AgentID: "minimal", PluginID: "com.vendor.minimal",
-				EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: false},
-			},
-		},
-		ModelIdx: 0,
 		Views: map[string]*state.SessionView{
 			"s-no-est": {
 				Id: "s-no-est",
@@ -338,6 +334,14 @@ func TestContextUsageHiddenWhenEngineDisablesContextEstimate(t *testing.T) {
 			},
 		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{
+			Id: "eng-minimal/basic", ProviderID: "eng-minimal", ModelID: "basic", Name: "Basic",
+			ContextTokens: 200000, AgentID: "minimal", PluginID: "com.vendor.minimal",
+			EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: false},
+		},
+	})
+	a.SetModelIdx(0)
 	if info, ok := ContextUsageForSession(a, nil, "s-no-est"); ok {
 		t.Fatalf("ContextEstimate=false 的外部引擎应隐藏上下文估算，got=%+v", info)
 	}
@@ -346,15 +350,15 @@ func TestContextUsageHiddenWhenEngineDisablesContextEstimate(t *testing.T) {
 func TestManualCompactGuardedWhenEngineDisablesCompact(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-no-compact",
-		Models: []pane.ComposerModel{
-			{
-				Id: "eng-minimal/basic", ProviderID: "eng-minimal", Provider: "Minimal Engine",
-				ModelID: "basic", Name: "Basic", AgentID: "minimal", PluginID: "com.vendor.minimal",
-				EngineCaps: pluginapi.EngineCapabilities{Compact: false},
-			},
-		},
-		ModelIdx: 0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{
+			Id: "eng-minimal/basic", ProviderID: "eng-minimal", Provider: "Minimal Engine",
+			ModelID: "basic", Name: "Basic", AgentID: "minimal", PluginID: "com.vendor.minimal",
+			EngineCaps: pluginapi.EngineCapabilities{Compact: false},
+		},
+	})
+	a.SetModelIdx(0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-no-compact"
 

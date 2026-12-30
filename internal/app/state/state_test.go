@@ -9,12 +9,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	corewf "plume/internal/core/agent/workflow"
+	"plume/internal/core/workspace/project"
 )
 
 func TestDefaultPreferencesAndCaches(t *testing.T) {
@@ -69,8 +71,8 @@ func TestPluginRailPageStateTransitions(t *testing.T) {
 	if a.AgentRuntime.SidebarNav.IsExtensions() {
 		t.Fatal("OpenPluginRailPage 应同步离开扩展中心页")
 	}
-	if a.Settings.SettingsOpen || mainWin.CmdK.IsOpen() || mainWin.IsNotifyOpen() {
-		t.Fatalf("OpenPluginRailPage 应同步收起设置、Cmd+K 与临时浮层：settings=%v cmdk=%v notify=%v", a.Settings.SettingsOpen, mainWin.CmdK.IsOpen(), mainWin.IsNotifyOpen())
+	if a.Settings.IsOpen() || mainWin.CmdK.IsOpen() || mainWin.IsNotifyOpen() {
+		t.Fatalf("OpenPluginRailPage 应同步收起设置、Cmd+K 与临时浮层：settings=%v cmdk=%v notify=%v", a.Settings.IsOpen(), mainWin.CmdK.IsOpen(), mainWin.IsNotifyOpen())
 	}
 
 	a.LeavePluginRailPage()
@@ -525,37 +527,35 @@ func TestDismissApprovalsForSessionCancelsApprovalHumanAndElicitation(t *testing
 	otherRespCh := make(chan agent.ApprovalDecision, 1)
 	now := time.Now()
 
-	a.AgentRuntime.Approvals = []*PendingApproval{
-		{
-			Kind:          statewf.RequestKindApproval,
-			Req:           agent.ApprovalRequest{ID: "req-1", SessionID: "s1"},
-			RespCh:        respCh,
-			AllowFeedback: true,
-			ShownAt:       now,
-		},
-		{
-			Kind:        statewf.RequestKindQuestion,
-			Req:         agent.ApprovalRequest{ID: "req-2", SessionID: "s1"},
-			HumanRespCh: humanCh,
-			AskPayload:  &corewf.AskUserInput{Questions: []corewf.AskQuestion{{ID: "q1", Question: "选哪项？"}}},
-			AskMeta:     []byte(`{"source":"plugin"}`),
-		},
-		{
-			Kind:   statewf.RequestKindElicitation,
-			Req:    agent.ApprovalRequest{ID: "req-3", SessionID: "s1"},
-			Elicit: elicitForm,
-		},
-		{
-			Kind:   statewf.RequestKindApproval,
-			Req:    agent.ApprovalRequest{ID: "req-other", SessionID: "s2"},
-			RespCh: otherRespCh,
-		},
-	}
+	a.AgentRuntime.EnqueueApproval(&PendingApproval{
+		Kind:          statewf.RequestKindApproval,
+		Req:           agent.ApprovalRequest{ID: "req-1", SessionID: "s1"},
+		RespCh:        respCh,
+		AllowFeedback: true,
+		ShownAt:       now,
+	})
+	a.AgentRuntime.EnqueueApproval(&PendingApproval{
+		Kind:        statewf.RequestKindQuestion,
+		Req:         agent.ApprovalRequest{ID: "req-2", SessionID: "s1"},
+		HumanRespCh: humanCh,
+		AskPayload:  &corewf.AskUserInput{Questions: []corewf.AskQuestion{{ID: "q1", Question: "选哪项？"}}},
+		AskMeta:     []byte(`{"source":"plugin"}`),
+	})
+	a.AgentRuntime.EnqueueApproval(&PendingApproval{
+		Kind:   statewf.RequestKindElicitation,
+		Req:    agent.ApprovalRequest{ID: "req-3", SessionID: "s1"},
+		Elicit: elicitForm,
+	})
+	a.AgentRuntime.EnqueueApproval(&PendingApproval{
+		Kind:   statewf.RequestKindApproval,
+		Req:    agent.ApprovalRequest{ID: "req-other", SessionID: "s2"},
+		RespCh: otherRespCh,
+	})
 
 	a.DismissApprovalsForSession("s1")
 
-	if len(a.AgentRuntime.Approvals) != 1 || a.AgentRuntime.Approvals[0].Req.ID != "req-other" {
-		t.Fatalf("仅应清除目标会话 s1 的挂起项，保留 s2：got=%+v", a.AgentRuntime.Approvals)
+	if got := a.AgentRuntime.Approvals(); len(got) != 1 || got[0].Req.ID != "req-other" {
+		t.Fatalf("仅应清除目标会话 s1 的挂起项，保留 s2：got=%+v", got)
 	}
 	select {
 	case dec := <-respCh:
@@ -663,9 +663,9 @@ func TestSavePreferencesMarshalErrorNotifiesWatchErrorText(t *testing.T) {
 	a.SavePreferences()
 	tt.Frame()
 
-	if hits != before+1 || gotErr == "" || a.ErrorText != gotErr {
+	if hits != before+1 || gotErr == "" || a.ErrorText() != gotErr {
 		t.Fatalf("SavePreferences JSON 序列化失败应通过 SetErrorText 唤醒 WatchErrorText: hits=%d->%d watch=%q field=%q",
-			before, hits, gotErr, a.ErrorText)
+			before, hits, gotErr, a.ErrorText())
 	}
 	if got := tt.Untracked(); len(got) > 0 {
 		t.Fatalf("未追踪信号读取：%v", got)
@@ -675,5 +675,99 @@ func TestSavePreferencesMarshalErrorNotifiesWatchErrorText(t *testing.T) {
 	}
 	if got := tt.StaticEffects(); len(got) > 0 {
 		t.Fatalf("死监听：%v", got)
+	}
+}
+
+func TestSessionListCancelAllDragsPreservesDragYAndClearsGroups(t *testing.T) {
+	var a App
+	projSig := ui.NewSignal(float32(12))
+	sessSig := ui.NewSignal(float32(34))
+	grpSig := ui.NewSignal(float32(56))
+
+	*a.SessionList.ProjDragRef() = statenav.SidebarVerticalDragState{
+		Active: true, Started: true, ItemID: "p1", Title: "Proj", DragY: projSig,
+	}
+	*a.SessionList.SessDragRef() = statenav.SidebarSessionDragState{
+		Active: true, Started: true, SessionID: "s1", Title: "Sess", HoverGroupID: "g1", DragY: sessSig,
+	}
+	a.SessionList.Groups.Drag = statenav.SidebarVerticalDragState{
+		Active: true, Started: true, ItemID: "g1", Title: "Grp", DragY: grpSig,
+	}
+
+	sb := a.SidebarSignals()
+	beforeDrag := sb.DragRev.Peek()
+	a.SessionList.CancelAllDrags()
+
+	if sb.DragRev.Peek() != beforeDrag+1 {
+		t.Fatalf("CancelAllDrags 应递增 DragRev：before=%d after=%d", beforeDrag, sb.DragRev.Peek())
+	}
+	if p := a.SessionList.ProjDrag(); p.Active || p.Started || p.ItemID != "" || p.DragY != projSig {
+		t.Fatalf("CancelAllDrags 应清空 ProjDrag 并保留 DragY 信号指针：%+v", p)
+	}
+	if s := a.SessionList.SessDrag(); s.Active || s.Started || s.SessionID != "" || s.HoverGroupID != "" || s.DragY != sessSig {
+		t.Fatalf("CancelAllDrags 应清空 SessDrag 并保留 DragY 信号指针：%+v", s)
+	}
+	if g := a.SessionList.Groups.Drag; g.Active || g.Started || g.ItemID != "" || g.DragY != grpSig {
+		t.Fatalf("CancelAllDrags 应同步清空 Groups.Drag 并保留 DragY 信号指针：%+v", g)
+	}
+}
+
+func TestSessionListCloseDialogsForWindowAndSealedSignalWrites(t *testing.T) {
+	var a App
+	mainWin := a.MainWindow()
+	popWin := a.EnsureWindow("pop-1", true)
+	sb := a.SidebarSignals()
+
+	a.SessionList.OpenRename(&statenav.SessionRenameState{SessionID: "s1", WindowID: popWin.WindowID, Draft: "old"})
+	a.SessionList.OpenDeleteConfirm(&statenav.SessionDeleteState{SessionID: "s2", WindowID: mainWin.WindowID, Title: "del"})
+	beforeMenus := sb.MenusRev.Peek()
+
+	if !a.SessionList.CloseDialogsForWindow(popWin) {
+		t.Fatal("CloseDialogsForWindow(popWin) 应清理归属副窗的 Rename")
+	}
+	if a.SessionList.Rename() != nil || a.SessionList.ConfirmDelete() == nil || sb.MenusRev.Peek() != beforeMenus+1 {
+		t.Fatalf("仅应清理副窗弹窗并递增一次 MenusRev：rename=%v del=%v rev=%d->%d",
+			a.SessionList.Rename(), a.SessionList.ConfirmDelete(), beforeMenus, sb.MenusRev.Peek())
+	}
+
+	// Projects / Models / ModelIdx / Approvals / OpenAtLogin 收口写入自动推进信号。
+	pRev := sb.ProjectsRev.Peek()
+	a.ReplaceProjects([]project.Project{{ID: "p1", Name: "P1", Path: "/tmp/p1"}})
+	a.AppendProject(project.Project{ID: "p2", Name: "P2", Path: "/tmp/p2"})
+	a.UpdateProject("p1", func(p *project.Project) { p.Name = "P1-edited" })
+	if removed, ok := a.RemoveProjectAt(1); !ok || removed.ID != "p2" {
+		t.Fatalf("RemoveProjectAt 应移除 p2：removed=%+v ok=%v", removed, ok)
+	}
+	if len(a.Projects()) != 1 || a.Projects()[0].Name != "P1-edited" || sb.ProjectsRev.Peek() != pRev+4 {
+		t.Fatalf("Projects 单写方法未正确更新或触发信号：projs=%+v rev=%d->%d", a.Projects(), pRev, sb.ProjectsRev.Peek())
+	}
+
+	mRev := a.ModelCatalogRevPeek()
+	a.ReplaceModels([]pane.ComposerModel{{Id: "m1"}, {Id: "m2"}})
+	a.SetModelIdx(1)
+	if a.ModelIdx() != 1 || len(a.Models()) != 2 || a.ModelCatalogRevPeek() <= mRev {
+		t.Fatalf("ReplaceModels/SetModelIdx 应推进 ModelCatalogRev：len=%d idx=%d rev=%d->%d",
+			len(a.Models()), a.ModelIdx(), mRev, a.ModelCatalogRevPeek())
+	}
+
+	aRev := ui.Untrack(a.WatchApprovalsRev)
+	a.AgentRuntime.EnqueueApproval(&PendingApproval{Req: agent.ApprovalRequest{ID: "a1"}})
+	if removed, ok := a.AgentRuntime.RemoveApprovalByID("a1"); !ok || removed.Req.ID != "a1" {
+		t.Fatalf("RemoveApprovalByID 应移除 a1：removed=%+v ok=%v", removed, ok)
+	}
+	if len(a.AgentRuntime.Approvals()) != 0 || ui.Untrack(a.WatchApprovalsRev) != aRev+2 {
+		t.Fatalf("Approvals 单写方法应推进 ApprovalsRev：len=%d rev=%d->%d",
+			len(a.AgentRuntime.Approvals()), aRev, ui.Untrack(a.WatchApprovalsRev))
+	}
+
+	// CacheOpenAtLoginQuiet + SetOpenAtLogin 即使明文值相等也不得吞掉未对齐的信号更新。
+	_ = ui.Untrack(a.Settings.WatchOpenAtLogin)
+	a.Settings.CacheOpenAtLoginQuiet(true)
+	if !a.Settings.OpenAtLoginLoaded() || !a.Settings.OpenAtLogin() {
+		t.Fatal("CacheOpenAtLoginQuiet 应静默更新缓存与已加载标记")
+	}
+	a.Settings.SetOpenAtLogin(true)
+	if !ui.Untrack(a.Settings.WatchOpenAtLogin) {
+		t.Fatal("SetOpenAtLogin 在信号未对齐时必须强制同步 openAtLoginSig")
 	}
 }

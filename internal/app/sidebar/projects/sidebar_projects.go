@@ -24,7 +24,7 @@ func (a *view) bindProjectRowDrag(
 	draggable bool,
 	onRightClick func(ui.Point),
 ) (consumeSuppressed func() bool) {
-	return sidebarsess.BindVerticalRowDrag(a.app, btn, &a.app.SessionList.ProjDrag, sidebarsess.VerticalRowDragSpec{
+	return sidebarsess.BindVerticalRowDrag(a.app, btn, a.app.SessionList.ProjDragRef(), sidebarsess.VerticalRowDragSpec{
 		ItemID: projID,
 		Title: func() string {
 			if proj, _ := a.app.FindProject(projID); proj != nil {
@@ -33,15 +33,16 @@ func (a *view) bindProjectRowDrag(
 			return ""
 		},
 		CanDrag: func() bool {
-			return draggable && len(a.app.Projects) > 1
+			return draggable && len(a.app.Projects()) > 1
 		},
 		Index: func() int {
 			_, idx := a.app.FindProject(projID)
 			return idx
 		},
 		IDs: func() []string {
-			ids := make([]string, len(a.app.Projects))
-			for i, pr := range a.app.Projects {
+			projs := a.app.Projects()
+			ids := make([]string, len(projs))
+			for i, pr := range projs {
 				ids[i] = pr.ID
 			}
 			return ids
@@ -78,7 +79,7 @@ func (a *view) buildSidebarProjectGroup(
 	dropAt := func(before bool) func() bool {
 		return func() bool {
 			_ = a.app.SidebarSignals().WatchDrag()
-			d := a.app.SessionList.ProjDrag
+			d := a.app.SessionList.ProjDrag()
 			if !d.Started {
 				return false
 			}
@@ -102,7 +103,7 @@ func (a *view) buildSidebarProjectGroup(
 		s.Margin(0, 0, 8, 0),
 		s.Opacity(func() float32 {
 			_ = a.app.SidebarSignals().WatchDrag()
-			d := a.app.SessionList.ProjDrag
+			d := a.app.SessionList.ProjDrag()
 			if d.Started && d.ItemID == projID {
 				return 0.4
 			}
@@ -146,7 +147,7 @@ func (a *view) buildSidebarProjectGroup(
 				},
 				func() bool {
 					_, idx := a.app.FindProject(projID)
-					return idx >= 0 && idx < len(a.app.Projects)-1
+					return idx >= 0 && idx < len(a.app.Projects())-1
 				},
 			)
 		}

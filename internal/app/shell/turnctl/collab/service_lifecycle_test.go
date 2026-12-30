@@ -358,8 +358,8 @@ func TestHotDisableModuleCleansRunningChildrenOffersTasksQueueAndBlocksWake(t *t
 	}); err != nil {
 		t.Fatalf("OfferPending failed: %v", err)
 	}
-	if len(a.AgentRuntime.Approvals) != 1 {
-		t.Fatalf("expected 1 pending offer approval, got=%d", len(a.AgentRuntime.Approvals))
+	if len(a.AgentRuntime.Approvals()) != 1 {
+		t.Fatalf("expected 1 pending offer approval, got=%d", len(a.AgentRuntime.Approvals()))
 	}
 	modQ, err := svc.EnqueueParent(ctx, modID, ParentEnqueueRequest{
 		ParentSessionID: parent.ID,
@@ -402,8 +402,8 @@ func TestHotDisableModuleCleansRunningChildrenOffersTasksQueueAndBlocksWake(t *t
 	if !childCanceled.Load() || !slices.Contains(res.StoppedSessionIDs, child.ID) {
 		t.Fatalf("HotDisableModule must cancel running child session: canceled=%v res=%+v", childCanceled.Load(), res)
 	}
-	if len(a.AgentRuntime.Approvals) != 0 || !slices.Contains(res.WithdrawnOfferIDs, "offer-mod-1") {
-		t.Fatalf("HotDisableModule must withdraw pending offers: approvals=%d res=%+v", len(a.AgentRuntime.Approvals), res)
+	if len(a.AgentRuntime.Approvals()) != 0 || !slices.Contains(res.WithdrawnOfferIDs, "offer-mod-1") {
+		t.Fatalf("HotDisableModule must withdraw pending offers: approvals=%d res=%+v", len(a.AgentRuntime.Approvals()), res)
 	}
 	taskAfter, ok := rt.Collab.Tasks().Get("task-mod-1")
 	if !ok || taskAfter.State != delivery.TaskStopped || taskAfter.StopReason != TaskStopModuleDisabled {
@@ -522,8 +522,8 @@ func TestOfferPendingWaitsForMountedReplyReveal(t *testing.T) {
 		}
 	}
 drained:
-	if len(a.AgentRuntime.Approvals) != 0 {
-		t.Fatalf("流式正文尚未播完前另开会话询问卡不应提前入队，got=%d", len(a.AgentRuntime.Approvals))
+	if len(a.AgentRuntime.Approvals()) != 0 {
+		t.Fatalf("流式正文尚未播完前另开会话询问卡不应提前入队，got=%d", len(a.AgentRuntime.Approvals()))
 	}
 
 	reply.Pace = nil
@@ -531,7 +531,8 @@ drained:
 	reply.SetLiveRevealSettled(true, nil)
 
 	drainUntil("等待播完后另开会话卡入队", func() bool {
-		return len(a.AgentRuntime.Approvals) == 1 && a.AgentRuntime.Approvals[0].Kind == statewf.RequestKindOffer
+		approvals := a.AgentRuntime.Approvals()
+		return len(approvals) == 1 && approvals[0].Kind == statewf.RequestKindOffer
 	})
 	select {
 	case err := <-errCh:
@@ -612,8 +613,8 @@ func TestCollabHubWiringGenerationAndViewProtection(t *testing.T) {
 		RT:      rt2,
 		DataDir: dataDir2,
 		Views:   map[string]*state.SessionView{},
-		Models:  []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}},
 	}
+	a2.ReplaceModels([]pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}})
 	a2.InsertSessionSummary(session.Summary{ID: "parent-gen", Title: "Parent Gen"}, 0)
 	sessCtl := sessionctl.New(a2)
 	turnCtl := turnctl.New(a2, sessCtl)
@@ -782,7 +783,7 @@ func TestPeerInboxMustAskHumanApproveRefuseAndRejudge(t *testing.T) {
 	}
 	findApproval := func(letterID string) *state.PendingApproval {
 		wantID := peerLetterApprovalID(letterID)
-		for _, pa := range a.AgentRuntime.Approvals {
+		for _, pa := range a.AgentRuntime.Approvals() {
 			if pa != nil && pa.Req.ID == wantID {
 				return pa
 			}

@@ -3,6 +3,7 @@ package turnctl
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ func TestNewSessionPersistsEngineWithFirstModel(t *testing.T) {
 	if err != nil || stored.Model != model.Id || stored.HarnessID != model.AgentID {
 		t.Fatalf("首轮模型与引擎绑定应一起落盘，model=%q engine=%q err=%v", stored.Model, stored.HarnessID, err)
 	}
-	a.Models = []pane.ComposerModel{{Id: "direct/replacement"}}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "direct/replacement"}})
 	if _, ok := a.ModelForSession(view.Id); ok {
 		t.Fatal("首次发轮后移除引擎，不能静默改用其他模型")
 	}
@@ -92,7 +93,7 @@ func TestModelResendPreservesPayloadWhenTargetDisappearsAfterTruncate(t *testing
 	a.Sessions, a.Views[s.ID] = []session.Summary{s}, view
 	tc.ExecuteModelResend(view, &state.PendingModelResend{MsgID: msg.Id, Seq: seq, Text: msg.Text, ModelID: model.Id})
 	a.RT.FlushDB()
-	a.Models = nil
+	a.ReplaceModels(nil)
 	drainUpdates(updates)
 	a.RT.FlushDB()
 	items, err := store.ListQueue(ctx, s.ID)
@@ -113,7 +114,7 @@ func TestModelResendWaitsForCommittedSelection(t *testing.T) {
 			tc.BindSessionSync()
 			next := old
 			next.Id, next.ModelID = "eng-prov/coder-v2", "coder-v2"
-			a.Models = append(a.Models, next)
+			a.ReplaceModels(append(slices.Clone(a.Models()), next))
 			s, err := store.CreateWithOptions(ctx, session.CreateOptions{Model: old.Id, HarnessID: old.AgentID})
 			if err != nil {
 				t.Fatal(err)

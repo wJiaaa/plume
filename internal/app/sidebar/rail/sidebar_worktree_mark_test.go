@@ -23,7 +23,7 @@ func TestSidebarSessionRowWorktreeMark(t *testing.T) {
 			{ID: "s-conflict", Title: "Conflict WT", UpdatedAt: time.Now().UnixMilli()},
 		},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		SessionWorktreeMark: func(sid string) (string, bool, bool, bool) {
 			queried[sid]++
 			switch sid {
@@ -37,7 +37,7 @@ func TestSidebarSessionRowWorktreeMark(t *testing.T) {
 				return "", false, false, false
 			}
 		},
-	}
+	}}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -81,7 +81,7 @@ func TestSidebarSessionRowWorktreeMarkFromCoordinator(t *testing.T) {
 			{ID: "s-conflict", Title: "Conflict WT", UpdatedAt: time.Now().UnixMilli()},
 		},
 	}
-	v := newView(a, &Host{Worktree: coord})
+	v := newView(a, &Host{Deps: Deps{Worktree: coord}})
 
 	if k := v.computeStatusMarkKey(a.Sessions[0], "zh-Hans"); !k.wtOK || k.wtBranch != "plume/session-aaaa1111" || k.wtDet || k.wtConf {
 		t.Fatalf("expected active coordinator mark, got %+v", k)

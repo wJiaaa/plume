@@ -186,14 +186,15 @@ func composerModelFromExternalEngine(em ExternalEngineModel) (pane.ComposerModel
 }
 
 func pickDirectAPITurnModel(a *state.App, want string) (pane.ComposerModel, bool) {
+	models := a.Models()
 	w := strings.TrimSpace(want)
 	if w != "" {
-		for _, c := range a.Models {
+		for _, c := range models {
 			if c.Id == w && c.EngineMeta().CanDirectAPI() {
 				return c, true
 			}
 		}
-		for _, c := range a.Models {
+		for _, c := range models {
 			if c.ModelID == w && c.EngineMeta().CanDirectAPI() {
 				return c, true
 			}
@@ -203,7 +204,7 @@ func pickDirectAPITurnModel(a *state.App, want string) (pane.ComposerModel, bool
 	if active, ok := a.ActiveModel(); ok && active.Id != "" && active.EngineMeta().CanDirectAPI() {
 		return active, true
 	}
-	for _, c := range a.Models {
+	for _, c := range models {
 		if c.Id != "" && c.EngineMeta().CanDirectAPI() {
 			return c, true
 		}

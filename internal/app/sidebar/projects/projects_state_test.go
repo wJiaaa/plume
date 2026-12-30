@@ -2,7 +2,11 @@
 package projects
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"plume/internal/app/state"
 	"plume/internal/core/workspace/project"
@@ -10,36 +14,91 @@ import (
 
 func TestHostNoticeSigsAndViewStatePreserveAcrossRewire(t *testing.T) {
 	a := &state.App{}
-	prev := &Host{}
-	prev.ViewState().SetShownCount("p1", 25)
-	branchScroll := prev.ViewState().BranchMenuScroll()
+	host := &Host{}
+	host.ViewState().SetShownCount("p1", 25)
+	pickerScroll := host.ViewState().ProjectPickerScroll()
+	branchScroll := host.ViewState().BranchMenuScroll()
+	host.ViewState().SetProjectEditName("demo-edit")
+	prevView := host.ViewState()
 
 	cfg := project.ProjectConfig{Refused: []string{"permission_mode"}}
-	newView(a, prev).emitProjectConfigNoticeIfChanged("/repo/a", cfg)
+	newView(a, host).emitProjectConfigNoticeIfChanged("/repo/a", cfg)
 	if len(a.PendingToasts) != 1 {
 		t.Fatalf("首次命中告警配置应弹出 1 条 warning Toast，实际=%d", len(a.PendingToasts))
 	}
 
-	next := &Host{}
-	next.PreserveRuntimeStateFrom(prev)
-	if next.ViewState() != prev.ViewState() {
-		t.Fatalf("重接线后 ViewState 应复用原指针：want=%p got=%p", prev.ViewState(), next.ViewState())
+	gitOpened := ""
+	host.Deps = Deps{OpenGitPanel: func(cwd string) { gitOpened = cwd }}
+	if host.ViewState() != prevView {
+		t.Fatalf("重接线后 ViewState 应复用原指针：want=%p got=%p", prevView, host.ViewState())
 	}
-	if got := next.ViewState().ShownCount("p1", 5); got != 25 {
+	if got := host.ViewState().ShownCount("p1", 5); got != 25 {
 		t.Fatalf("重接线后项目分页计数不应丢失：want=25 got=%d", got)
 	}
-	if got := next.ViewState().BranchMenuScroll(); got != branchScroll {
+	if got := host.ViewState().ProjectPickerScroll(); got != pickerScroll {
+		t.Fatalf("重接线后项目选择器滚动状态实例不应丢失：want=%p got=%p", pickerScroll, host.ViewState().ProjectPickerScroll())
+	}
+	if got := host.ViewState().ProjectEditName(); got != "demo-edit" {
+		t.Fatalf("重接线后项目编辑名草稿不应丢失：want=demo-edit got=%q", got)
+	}
+	if got := host.ViewState().BranchMenuScroll(); got != branchScroll {
 		t.Fatalf("重接线后分支弹层滚动状态实例不应丢失：want=%p got=%p", branchScroll, got)
+	}
+	host.OpenGitPanel("/repo/b")
+	if gitOpened != "/repo/b" {
+		t.Fatalf("替换 Deps 后新依赖未生效：got=%q", gitOpened)
 	}
 
 	// 重接线后相同配置不得重复刷屏，ResetNoticeSigs 后应恢复首进提醒。
-	newView(a, next).emitProjectConfigNoticeIfChanged("/repo/a", cfg)
+	newView(a, host).emitProjectConfigNoticeIfChanged("/repo/a", cfg)
 	if len(a.PendingToasts) != 1 {
 		t.Fatalf("重接线后相同告警签名不应重复弹 Toast，实际=%d", len(a.PendingToasts))
 	}
-	next.ViewState().ResetNoticeSigs()
-	newView(a, next).emitProjectConfigNoticeIfChanged("/repo/a", cfg)
+	host.ViewState().ResetNoticeSigs()
+	newView(a, host).emitProjectConfigNoticeIfChanged("/repo/a", cfg)
 	if len(a.PendingToasts) != 2 {
 		t.Fatalf("ResetNoticeSigs 后应重新提醒，实际=%d", len(a.PendingToasts))
+	}
+}
+
+func TestSaveProjectsBlockedAfterUnquarantinedLoadError(t *testing.T) {
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+	projPath := filepath.Join(dataDir, "projects.json")
+	const originalRaw = `{"projects":[{"id":"orig","name":"Orig","path":"/repo/orig"}]}`
+	if err := os.WriteFile(projPath, []byte(originalRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
+	defer rt.Close(time.Second, nil, nil)
+	rt.Data.BlockProjectSave(errors.New("permission denied"))
+
+	a := &state.App{
+		RT:      rt,
+		DataDir: dataDir,
+	}
+	// 1. 入口层拦截 CreateProject：不改内存、不落盘、只弹 1 条错误 Toast（无矛盾成功提示）。
+	if created := CreateProject(a, nil, "Blocked", []string{wsDir}); created != nil {
+		t.Fatalf("写盘阻断期间 CreateProject 必须返回 nil，got=%+v", created)
+	}
+	if len(a.Projects()) != 0 {
+		t.Fatalf("写盘阻断期间不得修改内存 Projects，got=%+v", a.Projects())
+	}
+	if len(a.PendingToasts) != 1 || a.PendingToasts[0].Type != "error" {
+		t.Fatalf("CreateProject 阻断时应仅弹出 1 条 error Toast，got=%+v", a.PendingToasts)
+	}
+
+	// 2. 直接 SaveProjects 同样被拦截且不覆写磁盘原文件。
+	a.PendingToasts = nil
+	a.ReplaceProjects([]project.Project{{ID: "new", Name: "New", Path: "/repo/new"}})
+	SaveProjects(a)
+	rt.Data.ProjectWriter.Flush()
+
+	afterRaw, err := os.ReadFile(projPath)
+	if err != nil || string(afterRaw) != originalRaw {
+		t.Fatalf("写盘阻断期间不得覆写 projects.json: got=%q err=%v", afterRaw, err)
+	}
+	if len(a.PendingToasts) != 1 || a.PendingToasts[0].Type != "error" {
+		t.Fatalf("写盘阻断时应弹出错误提示 Toast，got=%+v", a.PendingToasts)
 	}
 }

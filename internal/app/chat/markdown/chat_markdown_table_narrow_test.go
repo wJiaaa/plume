@@ -31,14 +31,15 @@ func TestMarkdownTableWrappedNineColumnsScrollsRealOverflow(t *testing.T) {
 			cp := app.EnsurePanes().Primary
 			cp.SessionID = sid
 			key := formatTableKey(cp.ID, sid, 401, 0)
-			app.Composer.MdTableWrap = map[string]bool{key: true}
+			mdHost := &Host{}
+			mdHost.cache.mdTableWrap = map[string]bool{key: true}
 			pal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 			var opts *uimd.Options
 			var host ui.Element
 			tt := ui.NewTester(func() {
 				theme.Bind(theme.StaticReader(pal))
 				ui.Current().Root().Style(s.Background(pal.Shell))
-				opts = OptionsForPane(app, nil, cp, pal, "", 401, KindReply)
+				opts = OptionsForPane(app, mdHost, cp, pal, "", 401, KindReply)
 				width := float32(260)
 				if ncols == 9 {
 					width = 380

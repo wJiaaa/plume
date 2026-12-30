@@ -69,7 +69,7 @@ func newMediaEnv(t *testing.T) *mediaEnv {
 		Sessions:  []session.Summary{{ID: env.sid, CWD: env.dir}},
 		Views:     map[string]*state.SessionView{env.sid: {Id: env.sid}},
 	}
-	env.host = &Host{Markdown: &chatmd.Host{
+	env.host = &Host{Deps: Deps{Markdown: &chatmd.Host{Deps: chatmd.Deps{
 		OpenFilePreviewAtLine: func(path string, line int) {
 			env.previews = append(env.previews, mediaPreview{path: path, line: line})
 		},
@@ -79,7 +79,9 @@ func newMediaEnv(t *testing.T) *mediaEnv {
 		OpenDocumentMarkdownImageLightbox: func(root, doc, url, title string) {
 			env.pages = append(env.pages, mediaPage{root: root, doc: doc, url: url, title: title})
 		},
-	}}
+	},
+	}},
+	}
 	for _, name := range []string{"main.go", "demo.mp4"} {
 		env.waitIndexed(t, name)
 	}
@@ -89,7 +91,7 @@ func newMediaEnv(t *testing.T) *mediaEnv {
 func (env *mediaEnv) waitIndexed(t *testing.T, file string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
-	for !filelink.ResolveWorkspaceFileRefFor(env.app, env.dir, env.sid, file, nil).Ok {
+	for !filelink.ResolveWorkspaceFileRefFor(env.app, env.host.Markdown.FileLink, env.dir, env.sid, file, nil).Ok {
 		if time.Now().After(deadline) {
 			t.Fatalf("等不到工作区索引出现 %s", file)
 		}

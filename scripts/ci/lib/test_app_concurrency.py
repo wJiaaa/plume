@@ -122,7 +122,7 @@ type App struct {
 	Views          map[string]*SessionView
 	CurrentID      string
 	PendingToasts  []string
-	ErrorText      string
+	DataDir        string
 }
 
 func (a *App) FindSession(id string) (string, bool) { return "", false }
@@ -529,7 +529,7 @@ func goodAsync(a *state.App) {
 	rt.Spawn(func() {
 		res := "ok"
 		rt.Dispatch(func() {
-			a.ErrorText = res
+			a.DataDir = res
 		})
 	})
 }
@@ -539,7 +539,7 @@ func goodWrappedRunTrue(a *state.App) {
 	run := func(async bool) {
 		res := "ok"
 		apply := func() {
-			a.ErrorText = res
+			a.DataDir = res
 		}
 		if async {
 			rt.Dispatch(apply)
@@ -565,7 +565,7 @@ func goodWrappedRunUIHelper(a *state.App) {
 			fn()
 		}
 		runUI(func() {
-			a.ErrorText = "ok"
+			a.DataDir = "ok"
 		})
 	}
 	if !rt.HasDispatch() {
@@ -578,7 +578,7 @@ func goodWrappedRunUIHelper(a *state.App) {
 func goodPreGuardedElseInClosure(a *state.App) {
 	update := a.RT.DispatchFn()
 	run := func() {
-		apply := func() { a.ErrorText = "ok" }
+		apply := func() { a.DataDir = "ok" }
 		if update != nil {
 			update(apply)
 		} else {
@@ -598,7 +598,7 @@ func goodLogOnlyElseBranch(a *state.App) {
 	update := a.RT.DispatchFn()
 	rt := a.RT
 	go func() {
-		apply := func() { a.ErrorText = "ok" }
+		apply := func() { a.DataDir = "ok" }
 		if update != nil {
 			update(apply)
 		} else {
@@ -620,7 +620,7 @@ func goodCompoundOrGuard(a *state.App, ready bool) {
 		if !ready || update == nil {
 			return
 		}
-		update(func() { a.ErrorText = "ok" })
+		update(func() { a.DataDir = "ok" })
 	}()
 }
 
@@ -631,7 +631,7 @@ func goodPreAssignedDispatchVar(a *state.App) {
 		return
 	}
 	go func() {
-		update(func() { a.ErrorText = "ok" })
+		update(func() { a.DataDir = "ok" })
 	}()
 }
 
@@ -640,7 +640,7 @@ func goodSiblingShadowedUpdates(a *state.App, flag bool) {
 		update := a.RT.DispatchFn()
 		go func() {
 			if update != nil {
-				update(func() { a.ErrorText = "a" })
+				update(func() { a.DataDir = "a" })
 			}
 		}()
 		return
@@ -650,7 +650,7 @@ func goodSiblingShadowedUpdates(a *state.App, flag bool) {
 		return
 	}
 	go func() {
-		update(func() { a.ErrorText = "b" })
+		update(func() { a.DataDir = "b" })
 	}()
 }
 
@@ -1448,7 +1448,7 @@ type App struct {
 	CurrentID        string
 	Appearance       *ui.Signal[int]
 	PendingToasts    []string
-	ErrorText        string
+	DataDir          string
 }
 
 func (a *App) FindSession(id string) (string, bool) { return "", false }
@@ -1645,11 +1645,22 @@ type ScriptsSettingsState struct {
 func (s *ScriptsSettingsState) SetOpen(open bool) { s.Open = open }
 func (s *ScriptsSettingsState) Reset()            { s.Open = false; s.Dirty = false }
 
-type Host struct {
-	Models  *SettingsModelsState
-	Scripts ScriptsSettingsState
+type Deps struct {
 	OnSaved func()
 	Tag     string
+}
+
+type Host struct {
+	Deps
+
+	Models  *SettingsModelsState
+	Scripts ScriptsSettingsState
+	elemBox *elemCacheState
+}
+
+type elemCacheState struct {
+	anchor ui.Element
+	query  string
 }
 
 func goodMainThreadAndControlledDispatch(
@@ -1732,6 +1743,9 @@ func goodMainThreadAndControlledDispatch(
 				fox.Playing = false
 				h.Models.Editing = false
 				h.Scripts.SetOpen(false)
+				if h.elemBox != nil {
+					h.elemBox.query = "ok"
+				}
 			})
 		}
 		a.RT.Dispatch(resetFn)
@@ -2359,11 +2373,11 @@ func f() {
 import "plume/internal/app/state"
 func bad(a *state.App) {
 	go func() {
-		a.ErrorText = "race"
+		a.DataDir = "race"
 	}()
 }
 """,
-            "直接读写主线程 UI 字段 .ErrorText",
+            "直接读写主线程 UI 字段 .DataDir",
             "internal/app/sidebar/projects/bad_goroutine.go:5:",
             False,
         ),
@@ -2449,7 +2463,7 @@ import "plume/internal/app/state"
 func bad(a *state.App) {
 	rt := a.RT
 	run := func(async bool) {
-		a.ErrorText = "before-dispatch"
+		a.DataDir = "before-dispatch"
 		if async {
 			rt.Dispatch(func() {})
 			return
@@ -2458,7 +2472,7 @@ func bad(a *state.App) {
 	rt.Spawn(func() { run(true) })
 }
 """,
-            "直接读写主线程 UI 字段 .ErrorText",
+            "直接读写主线程 UI 字段 .DataDir",
             "internal/app/sidebar/projects/bad_spawn_wrap.go:6:",
             False,
         ),
@@ -2471,7 +2485,7 @@ func bad(a *state.App) {
 	rt := a.RT
 	run := func(async bool) {
 		apply := func() {
-			a.ErrorText = "fallthrough"
+			a.DataDir = "fallthrough"
 		}
 		if async {
 			rt.Dispatch(apply)
@@ -2481,7 +2495,7 @@ func bad(a *state.App) {
 	rt.Spawn(func() { run(true) })
 }
 """,
-            "直接读写主线程 UI 字段 .ErrorText",
+            "直接读写主线程 UI 字段 .DataDir",
             "internal/app/sidebar/projects/bad_spawn_fallthrough.go:7:",
             False,
         ),
@@ -2494,12 +2508,12 @@ func bad(a *state.App) {
 	runOnUI := func(fn func()) { fn() }
 	go func() {
 		runOnUI(func() {
-			a.ErrorText = "fake-runOnUI"
+			a.DataDir = "fake-runOnUI"
 		})
 	}()
 }
 """,
-            "直接读写主线程 UI 字段 .ErrorText",
+            "直接读写主线程 UI 字段 .DataDir",
             "internal/app/sidebar/projects/bad_fake_local.go:7:",
             False,
         ),
@@ -2512,12 +2526,12 @@ func dispatchUI(fn func()) { fn() }
 func bad(a *state.App) {
 	go func() {
 		dispatchUI(func() {
-			a.ErrorText = "fake-dispatchUI"
+			a.DataDir = "fake-dispatchUI"
 		})
 	}()
 }
 """,
-            "直接读写主线程 UI 字段 .ErrorText",
+            "直接读写主线程 UI 字段 .DataDir",
             "internal/app/sidebar/projects/bad_fake_pkg.go:7:",
             False,
         ),
@@ -2529,12 +2543,12 @@ import "plume/internal/app/state"
 func bad(a *state.App, runOnUI func(func())) {
 	go func() {
 		runOnUI(func() {
-			a.ErrorText = "opaque"
+			a.DataDir = "opaque"
 		})
 	}()
 }
 """,
-            "直接读写主线程 UI 字段 .ErrorText",
+            "直接读写主线程 UI 字段 .DataDir",
             "internal/app/sidebar/projects/bad_opaque_param.go:6:",
             False,
         ),
@@ -2547,7 +2561,7 @@ func bad(a *state.App) {
 	update := a.RT.DispatchFn()
 	go func() {
 		apply := func() {
-			a.ErrorText = "else-race"
+			a.DataDir = "else-race"
 		}
 		if update != nil {
 			update(apply)
@@ -2557,7 +2571,7 @@ func bad(a *state.App) {
 	}()
 }
 """,
-            "通过 else 回退分支直接读写主线程 UI 字段 .ErrorText",
+            "通过 else 回退分支直接读写主线程 UI 字段 .DataDir",
             "internal/app/sidebar/projects/bad_else.go:7:",
             False,
         ),
@@ -3691,6 +3705,17 @@ func f() {
             "internal/app/desktop/overlays/bad_popout.go:3:",
             False,
         ),
+        (
+            "R6d-legacy-PreserveRuntimeStateFrom",
+            "internal/app/chat/markdown/bad_preserve.go",
+            """package markdown
+type Host struct{}
+func (h *Host) PreserveRuntimeStateFrom(prev Host) {}
+""",
+            "禁止回添已拆除的旧符号 PreserveRuntimeStateFrom",
+            "internal/app/chat/markdown/bad_preserve.go:3:",
+            False,
+        ),
         # Rule 7: 兼容测试文件与零值 &app{}
         (
             "R7a-compat-star-test-file",
@@ -3736,7 +3761,7 @@ import "plume/internal/app/state"
 func bad(a *state.App) {
 	update := a.RT.DispatchFn()
 	go func() {
-		update(func() { a.ErrorText = "boom" })
+		update(func() { a.DataDir = "boom" })
 	}()
 }
 """,
@@ -5478,6 +5503,178 @@ func bad(h *Host) {
             "后台协程严禁在 Dispatch 外调用主线程 UI 状态方法 .Reset()",
             "internal/app/settings/dialog/scripts/bad_method_val.go:13:",
         ),
+        (
+            "R4bt-stateful-host-embedded-deps-nested-ui-state",
+            {
+                "internal/app/settings/providers/host.go": """package providers
+import "github.com/egoist/mygo/ui"
+type SettingsModelsState struct {
+	Editing bool
+	rev     *ui.Signal[uint64]
+}
+type Deps struct{}
+type Host struct {
+	Deps
+	Models *SettingsModelsState
+}
+""",
+                "internal/app/settings/dialog/bad_embedded_deps.go": """package dialog
+import "plume/internal/app/settings/providers"
+type Deps struct {
+	Providers *providers.Host
+}
+type Host struct {
+	Deps
+}
+func bad(h *Host) {
+	go func() {
+		h.Providers.Models.Editing = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Editing",
+            "internal/app/settings/dialog/bad_embedded_deps.go:11:",
+        ),
+        (
+            "R4bu-stateful-host-dialog-ui-state-bg-write",
+            {
+                "internal/app/settings/dialog/bad_dialog_ui.go": """package dialog
+import "github.com/egoist/mygo/ui"
+type DialogUIState struct {
+	SettingsScroll        *ui.ScrollState
+	SettingsPluginsActive bool
+}
+type Deps struct {
+	OnSaved func()
+}
+type Host struct {
+	Deps
+	ui *DialogUIState
+}
+func bad(h *Host) {
+	go func() {
+		if h.OnSaved != nil {
+			h.OnSaved()
+		}
+		h.ui.SettingsPluginsActive = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .SettingsPluginsActive",
+            "internal/app/settings/dialog/bad_dialog_ui.go:19:",
+        ),
+        (
+            "R4bv-stateful-host-markdown-cache-bg-write",
+            {
+                "internal/app/chat/markdown/bad_md_cache.go": """package markdown
+import uimd "plume/internal/ui/engines/markdown"
+type markdownCacheState struct {
+	baseMDTheme *uimd.Theme
+	mdTableWrap map[string]bool
+}
+type Deps struct {
+	OnDone func()
+}
+type Host struct {
+	Deps
+	cache markdownCacheState
+}
+func bad(h *Host) {
+	go func() {
+		if h.OnDone != nil {
+			h.OnDone()
+		}
+		h.cache.mdTableWrap["k"] = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .mdTableWrap",
+            "internal/app/chat/markdown/bad_md_cache.go:19:",
+        ),
+        (
+            "R4bw-stateful-host-sidebar-projects-viewstate-bg-write",
+            {
+                "internal/app/sidebar/projects/bad_proj_viewstate.go": """package projects
+import "github.com/egoist/mygo/ui"
+type ViewState struct {
+	projectSearchHandle ui.Element
+	projectPickerScroll *ui.ScrollState
+	projectPickerQuery  string
+}
+type Deps struct {
+	OnRefresh func()
+}
+type Host struct {
+	Deps
+	state *ViewState
+}
+func (h *Host) ViewState() *ViewState { return h.state }
+func bad(h *Host) {
+	go func() {
+		if h.OnRefresh != nil {
+			h.OnRefresh()
+		}
+		h.ViewState().projectPickerQuery = "race"
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .projectPickerQuery",
+            "internal/app/sidebar/projects/bad_proj_viewstate.go:21:",
+        ),
+        (
+            "R4bx-stateful-host-filelink-cache-bg-method",
+            {
+                "internal/app/state/kit/pane/file_ref.go": """package pane
+type WorkspaceFileRefCache struct{}
+func (c *WorkspaceFileRefCache) ResetWhere(match func(string) bool) {}
+""",
+                "internal/app/chat/filelink/bad_filelink_cache.go": """package filelink
+import "plume/internal/app/state/kit/pane"
+type Deps struct{}
+type Host struct {
+	Deps
+	fileRefCache pane.WorkspaceFileRefCache
+}
+func bad(h *Host) {
+	go func() {
+		h.fileRefCache.ResetWhere(nil)
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外调用主线程 UI 状态方法 .ResetWhere()",
+            "internal/app/chat/filelink/bad_filelink_cache.go:10:",
+        ),
+        (
+            "R4by-stateful-host-turnhost-extensions-hub-bg-write",
+            {
+                "internal/app/state/extensions/hub.go": """package extensions
+import "github.com/egoist/mygo/ui"
+type HubState struct {
+	SkillsQuery        string
+	SkillsSearchHandle ui.Element
+}
+""",
+                "internal/app/shell/turnhost/bad_ext_hub.go": """package turnhost
+import stateext "plume/internal/app/state/extensions"
+type Host struct {
+	extensionsHub stateext.HubState
+}
+func (h *Host) ExtensionsHub() *stateext.HubState { return &h.extensionsHub }
+func bad(h *Host) {
+	go func() {
+		h.ExtensionsHub().SkillsQuery = "race"
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .SkillsQuery",
+            "internal/app/shell/turnhost/bad_ext_hub.go:9:",
+        ),
         # Rule 5a (W4-17): Route B 终态锁死，严禁回流旧导出名（Draft/History/HistoryIdx）或双态名（currentID/historySig）
         (
             "R5t01-route-b-locked-currentid-forbids-private-dup",
@@ -6220,7 +6417,7 @@ var DefaultSpec = uischema.DefaultSpec
         make_clean_fixture(tmp)
         p = os.path.join(tmp, "internal/app/state/app.go")
         src = open(p, encoding="utf-8").read()
-        src = src.replace("\tPendingToasts  []string\n\tErrorText      string", "\t// 删除 PendingToasts 后仅保留清单子集字段\n\tErrorText      string")
+        src = src.replace("\tPendingToasts  []string\n\tDataDir        string", "\t// 删除 PendingToasts 后仅保留清单子集字段\n\tDataDir        string")
         write_file(tmp, "internal/app/state/app.go", src)
         rc, out, err = run_gate(repo_root, tmp)
         assert rc == 0, f"删减非受保护字段应自由通过，实得 rc={rc}, stderr={err}"
@@ -6275,7 +6472,7 @@ func (v *SessionView) SetGroupOpen(key string, open bool) {}
 
 type App struct {
 	RT                       *Runtime
-	DataDir, ErrorText       string
+	DataDir, errorText       string
 	AgentRuntime             AgentRuntimeState
 	PendingToasts            []string
 	Prefs                    Preferences
@@ -6284,12 +6481,12 @@ type App struct {
 	ProviderRegistry         any
 	ProviderHTTPClient       any
 	NewProviderModel         func(string) any
-	Models                   []string
+	models                   []string
 	modelCatalogRev          any
 	ProjectModelOverrideFor  func(string) ProjectModelOverride
-	ModelIdx                 int
+	modelIdx                 int
 	Sessions                 []session.Summary
-	Projects                 []string
+	projects                 []string
 	Views                    map[string]*SessionView
 	draft                    *SessionView
 	drafts                   map[DraftTarget]SessionDraft
@@ -6310,7 +6507,7 @@ type App struct {
 	Settings                 SettingsUIState
 	Composer                 ComposerUIState
 	windows                  map[string]*WindowScope
-	LastChosenThinkingEffort string
+	lastChosenThinkingEffort string
 	PluginSurfaces           any
 	PluginRules              any
 	Appearance               AppearanceState
@@ -6336,7 +6533,7 @@ func (a *App) PaneScopeFor(id string) *PaneScope    { return nil }
     def _field_single_blocked(tmp: str) -> str:
         make_clean_fixture(tmp)
         p = os.path.join(tmp, "internal/app/state/app.go")
-        src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tSharedFlag     bool")
+        src = open(p, encoding="utf-8").read().replace("DataDir        string", "DataDir        string\n\tSharedFlag     bool")
         write_file(tmp, "internal/app/state/app.go", src)
         rc, out, err = run_gate(repo_root, tmp)
         assert rc != 0, f"新增未登记字段必须硬拦截，实得 rc={rc}, stdout={out}"
@@ -6347,7 +6544,7 @@ func (a *App) PaneScopeFor(id string) *PaneScope    { return nil }
     def _field_multi_blocked(tmp: str) -> str:
         make_clean_fixture(tmp)
         p = os.path.join(tmp, "internal/app/state/app.go")
-        src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tAlphaShared, BetaShared string")
+        src = open(p, encoding="utf-8").read().replace("DataDir        string", "DataDir        string\n\tAlphaShared, BetaShared string")
         write_file(tmp, "internal/app/state/app.go", src)
         rc, out, err = run_gate(repo_root, tmp)
         assert rc != 0, f"同行多字段必须硬拦截，实得 rc={rc}, stdout={out}"
@@ -6368,7 +6565,7 @@ func (a *App) PaneScopeFor(id string) *PaneScope    { return nil }
     def _field_unexported_blocked(tmp: str) -> str:
         make_clean_fixture(tmp)
         p = os.path.join(tmp, "internal/app/state/app.go")
-        src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tprivateLeak    int")
+        src = open(p, encoding="utf-8").read().replace("DataDir        string", "DataDir        string\n\tprivateLeak    int")
         write_file(tmp, "internal/app/state/app.go", src)
         rc, out, err = run_gate(repo_root, tmp)
         assert rc != 0, f"未导出新字段同样须硬拦截，实得 rc={rc}, stdout={out}"
@@ -6378,7 +6575,7 @@ func (a *App) PaneScopeFor(id string) *PaneScope    { return nil }
     def _field_nonstandard_filename_blocked(tmp: str) -> str:
         make_clean_fixture(tmp, app_file="internal/app/state/app_types.go")
         p = os.path.join(tmp, "internal/app/state/app_types.go")
-        src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tExtraField     bool")
+        src = open(p, encoding="utf-8").read().replace("DataDir        string", "DataDir        string\n\tExtraField     bool")
         write_file(tmp, "internal/app/state/app_types.go", src)
         rc, out, err = run_gate(repo_root, tmp)
         assert rc != 0, f"非 app.go 文件声明的 state.App 新增字段必须硬拦截，实得 rc={rc}, stdout={out}"
@@ -6388,7 +6585,7 @@ func (a *App) PaneScopeFor(id string) *PaneScope    { return nil }
     def _field_coexist_with_other_hard_error(tmp: str) -> str:
         make_clean_fixture(tmp)
         p = os.path.join(tmp, "internal/app/state/app.go")
-        src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tCoexistField string")
+        src = open(p, encoding="utf-8").read().replace("DataDir        string", "DataDir        string\n\tCoexistField string")
         write_file(tmp, "internal/app/state/app.go", src)
         write_file(
             tmp,

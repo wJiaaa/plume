@@ -33,7 +33,7 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	start := time.Now()
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, plainSum)
 	plainElapsed := time.Since(start)
-	if h.app.SessionList.ConfirmDelete == nil {
+	if h.app.SessionList.ConfirmDelete() == nil {
 		t.Fatal("打开普通会话删除确认框后 ConfirmDelete 应立即可用")
 	}
 	if plainElapsed >= 80*time.Millisecond {
@@ -43,13 +43,12 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	if !h.tester.HasText("普通会话秒开验证") {
 		t.Fatalf("普通会话删除确认弹窗未渲染会话标题，texts=%q", h.tester.Texts())
 	}
-	h.app.SessionList.ConfirmDelete = nil
-	h.app.SidebarSignals().BumpMenus()
+	h.app.SessionList.CloseDeleteConfirm()
 	h.settle()
 
 	// 2. 脏工作树会话：弹窗必须先非阻塞打开，随后后台探测自动补全未提交文件告警并渲染到界面。
 	proj := project.Project{ID: "proj-del-async", Name: "DeleteAsyncRepo", Path: repo}
-	h.app.Projects = []project.Project{proj}
+	h.app.ReplaceProjects([]project.Project{proj})
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
 	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return &captureReplyModel{} }
 	h.app.worktreeCoord.SetPickForProject(proj.ID, true)
@@ -76,32 +75,30 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	wtStart := time.Now()
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, wtSum)
 	wtElapsed := time.Since(wtStart)
-	if h.app.SessionList.ConfirmDelete == nil {
+	if h.app.SessionList.ConfirmDelete() == nil {
 		t.Fatal("打开工作树会话删除确认框后 ConfirmDelete 应立即可用")
 	}
 	if wtElapsed >= 80*time.Millisecond {
 		t.Fatalf("工作树会话打开删除确认框不应在 UI 线程同步等待 git 探测: %v (期望 < 80ms)", wtElapsed)
 	}
 	h.applyUntil("后台探测回填脏工作树未提交文件并在弹窗渲染", func() bool {
-		st := h.app.SessionList.ConfirmDelete
+		st := h.app.SessionList.ConfirmDelete()
 		return st != nil && st.HasWorktree &&
 			slices.Contains(st.WorktreeUncommitted, "dirty_async.txt") &&
 			h.tester.HasText("dirty_async.txt")
 	})
 
 	// 3. 刚打开立即关闭：过期后台探测回包不得重新污染已关闭的 ConfirmDelete。
-	h.app.SessionList.ConfirmDelete = nil
-	h.app.SidebarSignals().BumpMenus()
+	h.app.SessionList.CloseDeleteConfirm()
 	h.settle()
 
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, wtSum)
-	h.app.SessionList.ConfirmDelete = nil
-	h.app.SidebarSignals().BumpMenus()
+	h.app.SessionList.CloseDeleteConfirm()
 	h.settle()
 	// 再次打开普通会话，等待后台收敛，确认前一次工作树探测不会串写到当前普通会话弹窗。
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, plainSum)
 	h.settle()
-	if st := h.app.SessionList.ConfirmDelete; st == nil || st.SessionID != plainSum.ID || st.HasWorktree {
+	if st := h.app.SessionList.ConfirmDelete(); st == nil || st.SessionID != plainSum.ID || st.HasWorktree {
 		t.Fatalf("关闭并切换会话后过期工作树探测不得污染当前 ConfirmDelete: got=%+v", st)
 	}
 }

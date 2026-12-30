@@ -232,15 +232,13 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 
 	// 1. 待审批 WaitingCount 0 -> 1 -> 0 变化时准确推送强类型 session.live 帧并携带主阶段与起止时间戳。
 	runStart := time.UnixMilli(1700001000000)
-	a.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "s-wait", ToolName: "bash"}},
-	}
 	attachTestSessionView(&a.App, "s-wait", &state.SessionView{
 		Id:      "s-wait",
 		Cancel:  func() {},
 		TurnRun: statetranscript.TurnRunMetrics{StartedAt: runStart},
 	})
-	a.BumpApprovals()
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "s-wait", ToolName: "bash"}})
 	a.SidebarSignals().BumpSessions()
 
 	f1 := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
@@ -252,7 +250,6 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 
 	// 审批解除（WaitingCount 1 -> 0）且回合完成转入 Done。
 	finishAt := time.UnixMilli(1700001045000)
-	a.AgentRuntime.Approvals = nil
 	a.Views["s-wait"].Cancel = nil
 	a.Views["s-wait"].Messages = []*statetranscript.ChatMessage{{
 		Done:         true,
@@ -260,7 +257,7 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 		FinishedAt:   finishAt,
 	}}
 	a.SessionList.Activity["s-wait"] = statenav.ActivityDone
-	a.BumpApprovals()
+	a.AgentRuntime.ClearApprovals()
 	a.SessionSignal("s-wait").BumpRunning()
 	a.SessionSignal("s-wait").BumpMessages()
 	a.SyncAnyRunning()
@@ -319,15 +316,13 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 
 	// 3. 预设待审批、运行中与已完成会话后，新注册的 observe="all" 插件 beta 进入 PhaseReady 时立即收到定向初始快照；
 	//    同时不得向已就绪的插件 alpha 重复广播，且不得冷启 idle 插件。
-	a.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Req: agent.ApprovalRequest{ID: "ap-init", SessionID: "s-run-init", ToolName: "bash"}},
-	}
 	attachTestSessionView(&a.App, "s-run-init", &state.SessionView{
 		Id:      "s-run-init",
 		Cancel:  func() {},
 		TurnRun: statetranscript.TurnRunMetrics{StartedAt: time.UnixMilli(1700003000000)},
 	})
-	a.BumpApprovals()
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{Req: agent.ApprovalRequest{ID: "ap-init", SessionID: "s-run-init", ToolName: "bash"}})
 	a.SidebarSignals().BumpSessions()
 	// 先消费掉 alpha 对 s-run-init 的正常增量通知。
 	_ = waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {

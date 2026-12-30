@@ -18,49 +18,49 @@ import (
 func TestModelMenuSpeedFooterAndSessionPersistence(t *testing.T) {
 	var savedChanges []session.ModelChange
 	a := &state.App{
-		Models: []pane.ComposerModel{
-			{
-				Id:               "openai/gpt-5.4",
-				ProviderID:       "openai",
-				Provider:         "OpenAI",
-				ModelID:          "gpt-5.4",
-				Name:             "GPT-5.4",
-				SupportsThinking: true,
-				ThinkingOptions: []llm.ThinkingOption{
-					{ID: llm.ThinkingLow},
-					{ID: llm.ThinkingHigh, IsDefault: true},
-				},
-				SupportsFastMode: true,
-			},
-			{
-				Id:               "anthropic/claude-sonnet-4-6",
-				ProviderID:       "anthropic",
-				Provider:         "Anthropic",
-				ModelID:          "claude-sonnet-4-6",
-				Name:             "Claude Sonnet 4.6",
-				SupportsThinking: true,
-				ThinkingOptions: []llm.ThinkingOption{
-					{ID: llm.ThinkingLow},
-					{ID: llm.ThinkingHigh, IsDefault: true},
-				},
-				SupportsFastMode: false,
-			},
-			{
-				Id:               "openai/gpt-4.1",
-				ProviderID:       "openai",
-				Provider:         "OpenAI",
-				ModelID:          "gpt-4.1",
-				Name:             "GPT-4.1",
-				SupportsThinking: false,
-				SupportsFastMode: true,
-			},
-		},
-		ModelIdx:  0,
 		CurrentID: "sess-1",
 		Sessions: []session.Summary{
 			{ID: "sess-1", Model: "openai/gpt-5.4"},
 		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{
+			Id:               "openai/gpt-5.4",
+			ProviderID:       "openai",
+			Provider:         "OpenAI",
+			ModelID:          "gpt-5.4",
+			Name:             "GPT-5.4",
+			SupportsThinking: true,
+			ThinkingOptions: []llm.ThinkingOption{
+				{ID: llm.ThinkingLow},
+				{ID: llm.ThinkingHigh, IsDefault: true},
+			},
+			SupportsFastMode: true,
+		},
+		{
+			Id:               "anthropic/claude-sonnet-4-6",
+			ProviderID:       "anthropic",
+			Provider:         "Anthropic",
+			ModelID:          "claude-sonnet-4-6",
+			Name:             "Claude Sonnet 4.6",
+			SupportsThinking: true,
+			ThinkingOptions: []llm.ThinkingOption{
+				{ID: llm.ThinkingLow},
+				{ID: llm.ThinkingHigh, IsDefault: true},
+			},
+			SupportsFastMode: false,
+		},
+		{
+			Id:               "openai/gpt-4.1",
+			ProviderID:       "openai",
+			Provider:         "OpenAI",
+			ModelID:          "gpt-4.1",
+			Name:             "GPT-4.1",
+			SupportsThinking: false,
+			SupportsFastMode: true,
+		},
+	})
+	a.SetModelIdx(0)
 	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-1"

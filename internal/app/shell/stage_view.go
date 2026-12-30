@@ -72,7 +72,7 @@ func (a *app) syncStageGeometryForCurrentSessionUntracked() {
 	topRowFullW := max(float32(0), winW-curSidebarW-kit.CardInset)
 	frameBorders := 2 * kit.MainFrameBorder
 	frameInnerW := max(float32(1), topRowFullW-leftInset-frameBorders)
-	stacked := a.ChatSplit.StageH > 0 && panelframe.ShouldStackSinglePanel(&a.App, frameInnerW+frameBorders, a.ChatSplit.StageH, false, a.lastChromeRight)
+	stacked := a.ChatSplit.StageH() > 0 && panelframe.ShouldStackSinglePanel(&a.App, frameInnerW+frameBorders, a.ChatSplit.StageH(), false, a.lastChromeRight)
 	open := a.panelCtrl.IsPanelOpen()
 	wantMax := open && a.panelCtrl.IsMaximized()
 	slide := panelframe.PanelSlideLayout{
@@ -84,7 +84,7 @@ func (a *app) syncStageGeometryForCurrentSessionUntracked() {
 		return
 	}
 	stageW := a.computeStageWidth(winW, curSidebarW, geom.BasePanelW, leftInset)
-	a.ChatSplit.StageW = stageW
+	a.ChatSplit.SetStageWidth(stageW)
 	cp := a.PrimaryPane()
 	if cp == nil {
 		return
@@ -196,11 +196,11 @@ func (a *app) buildChatStageContent(palRes ui.Reader[theme.Palette], geomMemo *u
 	ui.DynamicOn(stageActiveMemo.Get, func(active bool) {
 		if active && a.stage != nil {
 			g := geomMemo.Peek()
-			stageH := cmp.Or(a.ChatSplit.StageH, g.stageH)
-			prevStageW := a.ChatSplit.StageW
-			a.ChatSplit.StageW = g.stageW
+			stageH := cmp.Or(a.ChatSplit.StageH(), g.stageH)
+			prevStageW := a.ChatSplit.StageW()
+			a.ChatSplit.SetStageWidth(g.stageW)
 			ok := a.stage.BuildStageBody(g.stageW, stageH, a.makeStagePaneRenderer(palRes))
-			a.ChatSplit.StageW = prevStageW
+			a.ChatSplit.SetStageWidth(prevStageW)
 			if ok {
 				return
 			}
@@ -594,16 +594,19 @@ func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette]) func(deskst
 			a.sessions.ShowSession(req.SessionID)
 		}
 		mainWin := a.MainWindow()
-		prevRender, prevStageW, prevStageH := mainWin.RenderPane, a.ChatSplit.StageW, a.ChatSplit.StageH
+		prevRender, prevStageW, prevStageH := mainWin.RenderPane, a.ChatSplit.StageW(), a.ChatSplit.StageH()
 		mainWin.RenderPane = cp
 		defer func() {
-			mainWin.RenderPane, a.ChatSplit.StageW, a.ChatSplit.StageH = prevRender, prevStageW, prevStageH
+			mainWin.RenderPane = prevRender
+			a.ChatSplit.SetStageSize(prevStageW, prevStageH)
 		}()
 		if req.Width > 0 {
-			cp.StageW, a.ChatSplit.StageW = req.Width, req.Width
+			cp.StageW = req.Width
+			a.ChatSplit.SetStageWidth(req.Width)
 		}
 		if req.Height > 0 {
-			cp.StageH, a.ChatSplit.StageH = req.Height, req.Height
+			cp.StageH = req.Height
+			a.ChatSplit.SetStageHeight(req.Height)
 		}
 		chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, cp)
 	}

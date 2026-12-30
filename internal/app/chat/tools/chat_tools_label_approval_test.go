@@ -237,21 +237,17 @@ func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 func TestApprovalCardUsesSyntaxHighlightedJSONForNonBashTools(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		AgentRuntime: state.AgentRuntimeState{
-			Approvals: []*state.PendingApproval{
-				{
-					Req: agent.ApprovalRequest{
-						ID:        "ap-mcp-1",
-						SessionID: "s1",
-						ToolName:  "mcp__github__create_issue",
-						Summary:   "创建 GitHub Issue",
-						Detail:    `{"repo":"plume","title":"修复渲染","labels":["ui","p1"]}`,
-					},
-					ExpiresAt: time.Now().Add(time.Minute),
-				},
-			},
-		},
 	}
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Req: agent.ApprovalRequest{
+			ID:        "ap-mcp-1",
+			SessionID: "s1",
+			ToolName:  "mcp__github__create_issue",
+			Summary:   "创建 GitHub Issue",
+			Detail:    `{"repo":"plume","title":"修复渲染","labels":["ui","p1"]}`,
+		},
+		ExpiresAt: time.Now().Add(time.Minute),
+	})
 	v := newView(a, &Host{})
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
@@ -398,14 +394,12 @@ func TestCollabSpawnToolIconsAndLabels(t *testing.T) {
 	// 验证 RequestKindOffer 在审批队列中透传自定义等待文案，供 RunningRow 展示。
 	app := &state.App{
 		CurrentID: "sess-offer",
-		AgentRuntime: state.AgentRuntimeState{
-			Approvals: []*state.PendingApproval{{
-				Kind:        statewf.RequestKindOffer,
-				Req:         agent.ApprovalRequest{ID: "off-1", SessionID: "sess-offer", Title: "拆分任务"},
-				WaitingText: "等你选要不要另开会话",
-			}},
-		},
 	}
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind:        statewf.RequestKindOffer,
+		Req:         agent.ApprovalRequest{ID: "off-1", SessionID: "sess-offer", Title: "拆分任务"},
+		WaitingText: "等你选要不要另开会话",
+	})
 	kind, waitText := ActiveHumanRequestWaitingForSession(app, "sess-offer")
 	if kind != statewf.RequestKindOffer || waitText != "等你选要不要另开会话" {
 		t.Fatalf("ActiveHumanRequestWaitingForSession = (%q, %q), want (session_offer, 等你选要不要另开会话)", kind, waitText)
@@ -416,12 +410,8 @@ func TestApprovalCardRendersSummaryWhenDistinctFromTitleAndReason(t *testing.T) 
 	render := func(req agent.ApprovalRequest) []string {
 		a := &state.App{
 			CurrentID: "s1",
-			AgentRuntime: state.AgentRuntimeState{
-				Approvals: []*state.PendingApproval{
-					{Req: req, ExpiresAt: time.Now().Add(time.Minute)},
-				},
-			},
 		}
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{Req: req, ExpiresAt: time.Now().Add(time.Minute)})
 		v := newView(a, &Host{})
 		p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 		cp := a.EnsurePanes().Primary
@@ -576,25 +566,21 @@ func TestApprovalCardNarrowSidebarNoTitleWrapOrButtonClip(t *testing.T) {
 			width := tc.width
 			a := &state.App{
 				CurrentID: "s1",
-				AgentRuntime: state.AgentRuntimeState{
-					Approvals: []*state.PendingApproval{
-						{
-							Req: agent.ApprovalRequest{
-								ID:          "ap-narrow-1",
-								SessionID:   "s1",
-								ToolName:    "read",
-								Title:       "允许读取文件？",
-								Reason:      "模型请求读取当前工作区之外的文件",
-								Detail:      `C:\Users\Administrator\.ssh\super-long-workspace-config-path\hosts.conf`,
-								AllowAlways: true,
-								Subject:     "read:C:\\Users\\Administrator\\.ssh",
-							},
-							AllowFeedback: true,
-							ExpiresAt:     time.Now().Add(5 * time.Minute),
-						},
-					},
-				},
 			}
+			a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+				Req: agent.ApprovalRequest{
+					ID:          "ap-narrow-1",
+					SessionID:   "s1",
+					ToolName:    "read",
+					Title:       "允许读取文件？",
+					Reason:      "模型请求读取当前工作区之外的文件",
+					Detail:      `C:\Users\Administrator\.ssh\super-long-workspace-config-path\hosts.conf`,
+					AllowAlways: true,
+					Subject:     "read:C:\\Users\\Administrator\\.ssh",
+				},
+				AllowFeedback: true,
+				ExpiresAt:     time.Now().Add(5 * time.Minute),
+			})
 			v := newView(a, &Host{})
 			p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 			cp := a.EnsurePanes().Primary

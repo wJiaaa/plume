@@ -101,7 +101,7 @@ func CollectSessionStatusSnaps(a *state.App) map[string]pluginruntime.LiveStatus
 			out[sid] = st
 		}
 	}
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range a.AgentRuntime.Approvals() {
 		if pa != nil && pa.Req.SessionID != "" {
 			st := out[pa.Req.SessionID]
 			st.WaitingCount++

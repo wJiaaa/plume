@@ -22,24 +22,24 @@ func TestSidebarNoRebuildOnTimeTickOrUpdatedAt(t *testing.T) {
 	now := time.Now()
 	a := &state.App{
 		SidebarOpen: true,
-		Projects: []project.Project{
-			{ID: "p1", Name: "Alpha", Path: "/tmp/alpha"},
-			{ID: "p2", Name: "Beta", Path: "/tmp/beta"},
-		},
 		Sessions: []session.Summary{
 			{ID: "s1", Title: "项目会话一", ProjectID: "p1", UpdatedAt: now.Add(-5 * time.Minute).UnixMilli()},
 			{ID: "s2", Title: "项目会话二", ProjectID: "p1", UpdatedAt: now.Add(-15 * time.Minute).UnixMilli()},
 			{ID: "s3", Title: "松散会话一", UpdatedAt: now.Add(-20 * time.Minute).UnixMilli()},
 		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p1", Name: "Alpha", Path: "/tmp/alpha"},
+		{ID: "p2", Name: "Beta", Path: "/tmp/beta"},
+	})
 	var h *Host
-	projHost := &sidebarproj.Host{
-		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
-	}
-	h = &Host{
+	projHost := &sidebarproj.Host{Deps: sidebarproj.Deps{
+		Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
+	}}
+	h = &Host{Deps: Deps{
 		Projects: projHost,
 		Sessions: projHost.Sessions,
-	}
+	}}
 
 	tester := newPermanentSidebarTester(t, a, h, true, 260)
 
@@ -57,11 +57,11 @@ func TestSidebarNoRebuildOnTimeTickOrUpdatedAt(t *testing.T) {
 		t.Fatalf("悬停后应浮现行尾动作按钮，当前文本=%q", tester.Texts())
 	}
 
-	// 推进 30 秒相对时间定时器，核验 TimeTickSig 递增且整棵树节点句柄保持不变、悬停态不丢失。
+	// 推进 30 秒相对时间定时器，核验 TimeTickSignal 递增且整棵树节点句柄保持不变、悬停态不丢失。
 	tester.Advance(sidebarsess.SessionTimeRefreshStep)
 	tester.Frame()
-	if a.SessionList.TimeTickSig == nil || a.SessionList.TimeTickSig.Peek() == 0 {
-		t.Fatalf("推进 30 秒后 TimeTickSig 应递增")
+	if sig := projHost.Sessions.TimeTickSignal(); sig == nil || sig.Peek() == 0 {
+		t.Fatalf("推进 30 秒后 TimeTickSignal 应递增")
 	}
 	if gotProj, _ := projHost.ViewState().ProjectEl("p1"); gotProj != projEl || !projEl.Valid() {
 		t.Fatalf("30 秒时间刷新不应销毁重建项目分组节点")
@@ -109,23 +109,23 @@ func TestSidebarNoRebuildOnTitleUpdateAndPlaysReveal(t *testing.T) {
 	now := time.Now()
 	a := &state.App{
 		SidebarOpen: true,
-		Projects: []project.Project{
-			{ID: "p1", Name: "Alpha", Path: "/tmp/alpha"},
-			{ID: "p2", Name: "Beta", Path: "/tmp/beta"},
-		},
 		Sessions: []session.Summary{
 			{ID: "s1", Title: "初始侧栏会话标题", ProjectID: "p1", UpdatedAt: now.Add(-2 * time.Minute).UnixMilli()},
 			{ID: "s2", Title: "相邻会话保持不变", ProjectID: "p1", UpdatedAt: now.Add(-5 * time.Minute).UnixMilli()},
 		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p1", Name: "Alpha", Path: "/tmp/alpha"},
+		{ID: "p2", Name: "Beta", Path: "/tmp/beta"},
+	})
 	var h *Host
-	projHost := &sidebarproj.Host{
-		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
-	}
-	h = &Host{
+	projHost := &sidebarproj.Host{Deps: sidebarproj.Deps{
+		Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
+	}}
+	h = &Host{Deps: Deps{
 		Projects: projHost,
 		Sessions: projHost.Sessions,
-	}
+	}}
 
 	// 关闭 Reduced 以便实测两段式模糊聚焦动效全流程。
 	tester := newPermanentSidebarTester(t, a, h, false, 260)
@@ -203,15 +203,13 @@ func TestSidebarLargeListTimeTickAndSingleUpdateAvoidRedundantTreeEval(t *testin
 		}
 	}
 
-	// 1. 验证 buildLiveSessionTree 对 nodesFn 单次求值且 30s TimeTickSig 零触发 nodesFn 重算。
+	// 1. 验证 buildLiveSessionTree 对 nodesFn 单次求值且 30s TimeTickSignal 零触发 nodesFn 重算。
 	aTree := &state.App{SidebarOpen: true, Sessions: append([]session.Summary(nil), sessions...)}
-	hTree := &Host{Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }}}
+	hTree := &Host{Deps: Deps{Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}}}}
+	tickSig := hTree.Sessions.TimeTickSignal()
 	var nodesFnCalls atomic.Int64
 	treeTester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
-		if aTree.SessionList.TimeTickSig == nil {
-			aTree.SessionList.TimeTickSig = ui.NewSignal[uint64](0)
-		}
 		v := newView(aTree, hTree)
 		groupsMemo := v.newSidebarGroupsMemo()
 		ui.Column().Style(s.Width(260), s.Height(600)).Children(func() {
@@ -231,7 +229,7 @@ func TestSidebarLargeListTimeTickAndSingleUpdateAvoidRedundantTreeEval(t *testin
 
 	beforeTickCalls := nodesFnCalls.Load()
 	beforeTickRemakes := len(treeTester.Remakes())
-	aTree.SessionList.TimeTickSig.Set(aTree.SessionList.TimeTickSig.Peek() + 1)
+	tickSig.Set(tickSig.Peek() + 1)
 	treeTester.Frame()
 	if delta := nodesFnCalls.Load() - beforeTickCalls; delta != 0 {
 		t.Fatalf("30 秒时间滴答不应触发侧栏分组树 nodesFn 重算，实际新增调用=%d", delta)
@@ -261,10 +259,10 @@ func TestSidebarLargeListTimeTickAndSingleUpdateAvoidRedundantTreeEval(t *testin
 
 	// 2. 验证完整侧栏在 200 会话下跨分钟边界推进 30s 定时器时零尾标节点重建且文案刷新正确。
 	aFull := &state.App{SidebarOpen: true, Sessions: append([]session.Summary(nil), sessions...)}
-	projHost := &sidebarproj.Host{
-		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
-	}
-	fullTester := newPermanentSidebarTester(t, aFull, &Host{Projects: projHost, Sessions: projHost.Sessions}, true, 260)
+	projHost := &sidebarproj.Host{Deps: sidebarproj.Deps{
+		Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
+	}}
+	fullTester := newPermanentSidebarTester(t, aFull, &Host{Deps: Deps{Projects: projHost, Sessions: projHost.Sessions}}, true, 260)
 	if !fullTester.HasText("刚刚") {
 		t.Fatalf("初始 20 秒前的会话应显示「刚刚」，实际文本数=%d", len(fullTester.Texts()))
 	}

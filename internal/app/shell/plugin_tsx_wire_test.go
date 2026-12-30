@@ -9,14 +9,18 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/pluginui/htmlhost"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
@@ -371,9 +375,9 @@ func TestBindTSXChatPaneWorkbenchHooksAndStreamingMarkdown(t *testing.T) {
 	t.Cleanup(a.close)
 
 	wsDir := t.TempDir()
-	a.Projects = []project.Project{
+	a.ReplaceProjects([]project.Project{
 		{ID: "ws-1", Name: "Alpha", Path: wsDir},
-	}
+	})
 	a.Prefs.SetFontSize(16)
 	a.Prefs.SetPermissionMode("auto")
 
@@ -417,4 +421,160 @@ func TestBindTSXChatPaneWorkbenchHooksAndStreamingMarkdown(t *testing.T) {
 	if !tt.HasText("Streaming content") {
 		t.Fatalf("expected full markdown rendered once streaming completes, texts=%v", tt.Texts())
 	}
+}
+
+func TestTSXWireAsyncUISafetyAndShutdownUnblock(t *testing.T) {
+	// 1. writeTSXClipboardText：未消费的异步调度器在 Runtime.Close 时立即解除阻塞，关闭后绝不后台内联写剪贴板。
+	unpumped := make(chan func(), 4)
+	aClip := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { unpumped <- fn })
+	var clipWrites atomic.Int32
+	aClip.Host.WriteClipboardText = func(string) { clipWrites.Add(1) }
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- aClip.writeTSXClipboardText(context.Background(), "hello")
+	}()
+	select {
+	case <-unpumped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("writeTSXClipboardText 未将回调派发至 UI 调度器")
+	}
+	aClip.RT.Close(time.Second, nil, nil)
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("Runtime.Close 唤醒阻塞中的 writeTSXClipboardText 必须返回错误")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Runtime.Close 后 writeTSXClipboardText 发生挂起")
+	}
+	if err := aClip.writeTSXClipboardText(context.Background(), "after-close"); err == nil {
+		t.Fatal("Runtime.Close 后 writeTSXClipboardText 必须返回错误而非后台内联执行")
+	}
+	if got := clipWrites.Load(); got != 0 {
+		t.Fatalf("未泵与关停状态下不得执行 WriteClipboardText，实际=%d", got)
+	}
+
+	// 2. deliverTSXChatPrompt：异步 UI 关闭后不得后台内联写草稿。
+	const (
+		pluginID  = "com.acme.tsx-safety"
+		surfaceID = "ext:com.acme.tsx-safety:page"
+		sessionID = "sess-tsx-safety"
+	)
+	aPrompt := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { fn() })
+	aPrompt.InsertSessionSummary(session.Summary{ID: sessionID, Title: "Owned", Owner: pluginID}, len(aPrompt.Sessions))
+	extPrompt := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{})
+	promptHooks := aPrompt.bindTSXChatPane(extPrompt, nil)
+	aPrompt.RT.Close(time.Second, nil, nil)
+	if promptHooks.DraftPrompt(pluginID, surfaceID, sessionID, "must-not-write") {
+		t.Fatal("Runtime.Close 后 DraftPrompt 必须返回 false")
+	}
+	if draft := aPrompt.SavedSessionDraft(sessionID); draft.Text != "" {
+		t.Fatalf("Runtime.Close 后 DraftPrompt 不得在后台内联改写草稿，got=%q", draft.Text)
+	}
+
+	// 3. pickTSXPaths：背景弹窗返回后必须在 UI 泵线程核验表面存活并投递结果。
+	uiCh := make(chan func(), 16)
+	stopPump := make(chan struct{})
+	pumpDone := make(chan struct{})
+	var onUIPump atomic.Bool
+	go func() {
+		defer close(pumpDone)
+		for {
+			select {
+			case fn := <-uiCh:
+				onUIPump.Store(true)
+				fn()
+				onUIPump.Store(false)
+			case <-stopPump:
+				return
+			}
+		}
+	}()
+	aPick := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { uiCh <- fn })
+	t.Cleanup(func() {
+		aPick.close()
+		close(stopPump)
+		<-pumpDone
+	})
+	pickedFile := filepath.Join(t.TempDir(), "sample.txt")
+	if err := os.WriteFile(pickedFile, []byte("ok"), 0o600); err != nil {
+		t.Fatalf("write sample file: %v", err)
+	}
+	aPick.Host.OpenFileDialog = func(mygo.OpenDialogOptions) ([]string, error) {
+		return []string{pickedFile}, nil
+	}
+	extPick := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
+		Surfaces: pluginsurface.NewState(nil),
+		CatalogFn: func() []pluginui.ExternalSlotEntry {
+			return []pluginui.ExternalSlotEntry{{
+				PluginID: pluginID, Generation: "g1", Origin: "local",
+				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotModal, ID: "dlg", Presentation: pluginapi.PresentationTSX},
+			}}
+		},
+	})
+	extPick.BindNativeSlots(pluginui.NativeSlotsHooks{
+		IsGenerationAlive: func(pid, gen string) bool { return pid == pluginID && gen == "g1" },
+	})
+	if !extPick.OpenNativeModal(pluginID, "dlg") {
+		t.Fatal("打开测试模态表面失败")
+	}
+	modalSurf := "ext:" + pluginID + ":dlg"
+	var deliveredOnUI atomic.Bool
+	pickResCh := make(chan pluginui.TSXPathPickResult, 1)
+	aPick.pickTSXPaths(extPick, pluginID, "g1", modalSurf, pluginui.TSXPathPickOptions{}, func(res pluginui.TSXPathPickResult) {
+		deliveredOnUI.Store(onUIPump.Load())
+		pickResCh <- res
+	})
+	select {
+	case res := <-pickResCh:
+		if res.Status != "ok" || len(res.Paths) != 1 || res.Paths[0] != pickedFile {
+			t.Fatalf("pickTSXPaths 结果异常: %+v", res)
+		}
+		if !deliveredOnUI.Load() {
+			t.Fatal("pickTSXPaths 必须在 UI 泵线程复核存活并投递结果")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待 pickTSXPaths 结果超时")
+	}
+
+	// 4. startTSXAnnotateMedia：异步 UI 派发器关闭（无论 LifeCtx 是否已取消）必须回报 canceled 且绝不后台内联打开批注器。
+	dataDir := t.TempDir()
+	store, err := session.Open(context.Background(), filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	aAnn := newApp(dataDir, store, prefs.DefaultPreferences(), func(fn func()) { fn() })
+	t.Cleanup(aAnn.close)
+	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: store}
+	ref, err := mediaStore.Save(context.Background(), sessionops.ImageGenMediaSessionID, "image/png", []byte("png"))
+	if err != nil {
+		t.Fatalf("save media: %v", err)
+	}
+	// 4a. 先仅关闭 UI 派发器（模拟 Step 1 已关停但 LifeCtx 尚未取消窗口），直接验证 callTSXOnUI 拒绝后台内联回落。
+	aAnn.RT.UI.Close()
+	runAnnotateCanceled := func(label string) {
+		var pending atomic.Pointer[pendingTSXAnnotate]
+		annResCh := make(chan pluginui.TSXMediaAnnotateResult, 1)
+		var annWG sync.WaitGroup
+		annWG.Go(func() {
+			aAnn.startTSXAnnotateMedia(extPick, mediaStore, &pending, pluginID, "g1", modalSurf, "", ref, func(res pluginui.TSXMediaAnnotateResult) {
+				annResCh <- res
+			})
+		})
+		annWG.Wait()
+		select {
+		case res := <-annResCh:
+			if res.Status != "canceled" {
+				t.Fatalf("%s startTSXAnnotateMedia 应回报 canceled，实际=%+v", label, res)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("等待 %s startTSXAnnotateMedia 回调超时", label)
+		}
+	}
+	runAnnotateCanceled("UIDispatcher.Close 后")
+	// 4b. 全量 Runtime.Close（含 LifeCtx 取消）后同样回报 canceled。
+	aAnn.RT.Close(time.Second, nil, nil)
+	runAnnotateCanceled("Runtime.Close 后")
 }

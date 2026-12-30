@@ -37,14 +37,16 @@ func TestCleanupDeletedSessions(t *testing.T) {
 		app.AgentRuntime.Workflow.PlanModeBySess[id] = true
 		approval := &state.PendingApproval{}
 		approval.Req.SessionID = id
-		app.AgentRuntime.Approvals = append(app.AgentRuntime.Approvals, approval)
+		app.AgentRuntime.EnqueueApproval(approval)
 	}
 	var events, changes []string
 	app.Host.OnSessionChanged = func(id string) { changes = append(changes, id) }
 	controller := New(app)
 	controller.SidebarSess = &sidebarsess.Host{
-		OnSessionArchivedOrDeleted: func(string, bool, bool) {
-			t.Fatal("CleanupDeletedSessions 不应经 SidebarSess.OnSessionArchivedOrDeleted 回调绕回")
+		Deps: sidebarsess.Deps{
+			OnSessionArchivedOrDeleted: func(string, bool, bool) {
+				t.Fatal("CleanupDeletedSessions 不应经 SidebarSess.OnSessionArchivedOrDeleted 回调绕回")
+			},
 		},
 	}
 	controller.PublishSessionDeletedHook = func(id, _, _ string) {
@@ -67,7 +69,7 @@ func TestCleanupDeletedSessions(t *testing.T) {
 	if hist, histIdx := app.HistorySnapshot(); !slices.Equal(hist, []string{"keep", ""}) || histIdx != 1 {
 		t.Fatalf("批量删除应去重历史并同步游标：history=%q index=%d", hist, histIdx)
 	}
-	if len(app.AgentRuntime.Approvals) != 1 || app.AgentRuntime.Approvals[0].Req.SessionID != "keep" {
+	if approvals := app.AgentRuntime.Approvals(); len(approvals) != 1 || approvals[0].Req.SessionID != "keep" {
 		t.Fatal("只应保留未删除会话的审批")
 	}
 	if len(app.Sessions) != 1 || app.Sessions[0].ID != "keep" || !app.HasSessionDraft("keep") || !app.AgentRuntime.Workflow.PlanModeBySess["keep"] {

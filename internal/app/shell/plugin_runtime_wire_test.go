@@ -191,7 +191,7 @@ func TestWirePluginBackendRuntimeWithoutStateApp(t *testing.T) {
 	}
 	t.Cleanup(unwire)
 
-	if rt.Ext.DynamicMCPServers == nil || rt.Ext.PluginMCPDirs == nil {
+	if rt.Ext.DynamicMCPServers() == nil || rt.Ext.PluginMCPDirs() == nil {
 		t.Fatal("wirePluginBackendRuntime 必须装配 DynamicMCPServers 与 PluginMCPDirs")
 	}
 	pluginRT.PublishLifecycle(ctx, pluginapi.HookEvent{

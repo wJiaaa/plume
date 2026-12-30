@@ -67,7 +67,7 @@ func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testin
 		RT:       rt,
 		Sessions: []session.Summary{{ID: "s-wt", Title: "Feature", CWD: ws.CWD, Archived: true, MessageCount: 3}},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Worktree:                   coord,
 		OnSessionArchivedOrDeleted: func(string, bool, bool) {},
 		PublishSessionLifecycle: func(kind, sessionID, parentID, projectID, cwd string, deleted, archived bool) {
@@ -81,12 +81,12 @@ func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testin
 				archived:  archived,
 			})
 		},
-	}
+	}}
 
 	v := newView(a, host)
 	// 1. 删除确认前应拉取并渲染未提交路径与未合并分支警告。
 	v.openSessionDeleteConfirm(a.Sessions[0])
-	if a.SessionList.ConfirmDelete == nil || !a.SessionList.ConfirmDelete.HasWorktree {
+	if del := a.SessionList.ConfirmDelete(); del == nil || !del.HasWorktree {
 		t.Fatal("打开删除确认框应填充 WorktreeDeleteWarning 警告信息")
 	}
 
@@ -169,13 +169,13 @@ func TestSessionDeleteDialogCoordinatorDirtyWorktreeWhenPluginDisabled(t *testin
 		RT:       rt,
 		Sessions: []session.Summary{{ID: "s-dirty-wt", Title: "Dirty WT", CWD: ws.CWD, MessageCount: 2}},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Worktree: coord,
-	}
+	}}
 
 	v := newView(a, host)
 	v.openSessionDeleteConfirm(a.Sessions[0])
-	del := a.SessionList.ConfirmDelete
+	del := a.SessionList.ConfirmDelete()
 	if del == nil || !del.HasWorktree || del.WorktreeBranch != ws.Record.Branch || del.WorktreeUnmerged < 1 {
 		t.Fatalf("停用插件时删除确认框仍应命中 Coordinator 脏树风险，got=%+v", del)
 	}
@@ -209,7 +209,7 @@ func TestSessionDeleteDialogButtonsRightAlignedAndInsideClickShielded(t *testing
 	}
 	v := newView(a, &Host{})
 	v.openSessionDeleteConfirm(a.Sessions[0])
-	if a.SessionList.ConfirmDelete == nil {
+	if a.SessionList.ConfirmDelete() == nil {
 		t.Fatal("打开删除确认框失败")
 	}
 
@@ -254,12 +254,12 @@ func TestSessionDeleteDialogButtonsRightAlignedAndInsideClickShielded(t *testing
 	}
 	tester.ClickAt(ui.Point{X: detailRect.X + detailRect.W/2, Y: detailRect.Y + detailRect.H/2})
 	tester.Frame()
-	if a.SessionList.ConfirmDelete == nil {
+	if a.SessionList.ConfirmDelete() == nil {
 		t.Fatal("点击删除确认框正文不应关闭弹窗")
 	}
 	tester.ClickAt(ui.Point{X: dlgInfo.Bounds.X + 8, Y: dlgInfo.Bounds.Y + 8})
 	tester.Frame()
-	if a.SessionList.ConfirmDelete == nil {
+	if a.SessionList.ConfirmDelete() == nil {
 		t.Fatal("点击删除确认框空白区域不应关闭弹窗")
 	}
 
@@ -267,7 +267,7 @@ func TestSessionDeleteDialogButtonsRightAlignedAndInsideClickShielded(t *testing
 	tester.Press(ui.Point{X: 12, Y: 12}, 0)
 	tester.Release(ui.Point{X: 12, Y: 12})
 	tester.Frame()
-	if a.SessionList.ConfirmDelete != nil {
+	if a.SessionList.ConfirmDelete() != nil {
 		t.Fatal("点击暗幕外部应关闭删除确认框")
 	}
 	assertCleanSessionSignals(t, tester)
@@ -338,7 +338,7 @@ func TestDeleteRechecksWorkspaceOwnership(t *testing.T) {
 				if _, err := store.Get(ctx, sum.ID); !errors.Is(err, session.ErrSessionNotFound) {
 					t.Fatalf("原会话应已删除：%v", err)
 				}
-			} else if a.SessionList.ConfirmDelete == nil {
+			} else if a.SessionList.ConfirmDelete() == nil {
 				t.Fatal("目录变更后必须重新确认")
 			}
 		})

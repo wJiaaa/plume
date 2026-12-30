@@ -73,16 +73,16 @@ func TestProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 			RT:        rt,
 			CurrentID: created.ID,
 			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
-			Projects: []project.Project{
-				{ID: "p1", Name: "P1", Path: dir1},
-				{ID: "p2", Name: "P2", Path: dir2},
-				{ID: "p3", Name: "P3", Path: dir3},
-			},
-			Sessions: []session.Summary{created},
+			Sessions:  []session.Summary{created},
 		}
-		host := &Host{
+		a.ReplaceProjects([]project.Project{
+			{ID: "p1", Name: "P1", Path: dir1},
+			{ID: "p2", Name: "P2", Path: dir2},
+			{ID: "p3", Name: "P3", Path: dir3},
+		})
+		host := &Host{Deps: Deps{
 			SyncOpenPanelsWorkspace: func(bool) { workspaceSyncs++ },
-		}
+		}}
 
 		// 卡住 DBWriter FIFO，在两次连续移动（p1 -> p2 -> p3）之间插入阶段屏障，
 		// 精确验证过期移动回包（gen=1）零副作用且最终移动回包（gen=2）保留并发字段。
@@ -196,15 +196,15 @@ func TestProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 			RT:        rt,
 			CurrentID: s1.ID,
 			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
-			Projects: []project.Project{
-				{ID: "p1", Name: "P1", Path: dir1},
-				{ID: "p2", Name: "P2", Path: dir2},
-			},
-			Sessions: []session.Summary{s1, s2},
+			Sessions:  []session.Summary{s1, s2},
 		}
-		host := &Host{
+		a.ReplaceProjects([]project.Project{
+			{ID: "p1", Name: "P1", Path: dir1},
+			{ID: "p2", Name: "P2", Path: dir2},
+		})
+		host := &Host{Deps: Deps{
 			SyncOpenPanelsWorkspace: func(bool) { workspaceSyncs++ },
-		}
+		}}
 
 		barrier := make(chan struct{})
 		if !rt.Data.DBWriter.Submit(func() { <-barrier }) {
@@ -255,13 +255,13 @@ func TestProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 			RT:        rtReject,
 			CurrentID: created.ID,
 			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
-			Projects: []project.Project{
-				{ID: "p1", Name: "P1", Path: dir1},
-				{ID: "p2", Name: "P2", Path: dir2},
-			},
-			Sessions: []session.Summary{created},
+			Sessions:  []session.Summary{created},
 		}
-		host := &Host{SyncOpenPanelsWorkspace: func(bool) { wsSyncs++ }}
+		a.ReplaceProjects([]project.Project{
+			{ID: "p1", Name: "P1", Path: dir1},
+			{ID: "p2", Name: "P2", Path: dir2},
+		})
+		host := &Host{Deps: Deps{SyncOpenPanelsWorkspace: func(bool) { wsSyncs++ }}}
 		MoveSessionToProject(a, host, created.ID, "p2")
 		if cur, _ := a.FindSession(created.ID); cur.ProjectID != "p1" || cur.CWD != dir1 {
 			t.Fatalf("DBWriter 拒收时应回滚 ProjectID/CWD：got=%+v", cur)
@@ -310,14 +310,14 @@ func TestProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 		defer rt.Close(time.Second, nil, nil)
 
 		a := &state.App{
-			RT:    rt,
-			Prefs: prefs.NewStore(prefs.DefaultPreferences()),
-			Projects: []project.Project{
-				{ID: "p1", Name: "P1", Path: dir1},
-				{ID: "p2", Name: "P2", Path: dir2},
-			},
+			RT:       rt,
+			Prefs:    prefs.NewStore(prefs.DefaultPreferences()),
 			Sessions: []session.Summary{created},
 		}
+		a.ReplaceProjects([]project.Project{
+			{ID: "p1", Name: "P1", Path: dir1},
+			{ID: "p2", Name: "P2", Path: dir2},
+		})
 		MoveSessionToProject(a, &Host{}, created.ID, "p2")
 		gotUI, _ := a.FindSession(created.ID)
 		gotDB, err := store.Get(ctx, created.ID)
@@ -352,7 +352,8 @@ func TestMoveAfterFailedOptimisticMove(t *testing.T) {
 			ch := make(chan func(), 64)
 			rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Store: store, Dispatch: func(f func()) { ch <- f }})
 			defer rt.Close(time.Second, nil, nil)
-			a := &state.App{RT: rt, Prefs: prefs.NewStore(prefs.DefaultPreferences()), Projects: []project.Project{{ID: "p1", Path: initial}, {ID: "reject_this_move", Path: failed}}, Sessions: []session.Summary{s}}
+			a := &state.App{RT: rt, Prefs: prefs.NewStore(prefs.DefaultPreferences()), Sessions: []session.Summary{s}}
+			a.ReplaceProjects([]project.Project{{ID: "p1", Path: initial}, {ID: "reject_this_move", Path: failed}})
 			host := &Host{}
 			MoveSessionToProject(a, host, s.ID, "reject_this_move")
 			rt.FlushDB()

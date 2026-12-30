@@ -43,7 +43,7 @@ func makeTinyTestPNG(t *testing.T) []byte {
 }
 
 func seedPopoutParityModels(a *app) {
-	a.Models = []pane.ComposerModel{
+	a.ReplaceModels([]pane.ComposerModel{
 		{
 			Id: "magpie/m1", ProviderID: "magpie", Provider: "Magpie",
 			ModelID: "m1", Name: "Model Alpha", ContextTokens: 32_000,
@@ -54,8 +54,8 @@ func seedPopoutParityModels(a *app) {
 			ModelID: "m2", Name: "Model Beta", ContextTokens: 64_000,
 			SupportsThinking: true,
 		},
-	}
-	a.ModelIdx = 0
+	})
+	a.SetModelIdx(0)
 }
 
 func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
@@ -293,19 +293,18 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	composer.Attachments[1].Loading = false
 
 	// 2. 审批横幅：独立窗展示本会话待审批卡，不展示无关会话审批。
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{
-			Req:       agent.ApprovalRequest{ID: "apr-other", SessionID: sA.ID, ToolName: "bash", Title: "主窗命令"},
-			RespCh:    make(chan agent.ApprovalDecision, 1),
-			ExpiresAt: time.Now().Add(time.Minute),
-		},
-	}
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Req:       agent.ApprovalRequest{ID: "apr-other", SessionID: sA.ID, ToolName: "bash", Title: "主窗命令"},
+		RespCh:    make(chan agent.ApprovalDecision, 1),
+		ExpiresAt: time.Now().Add(time.Minute),
+	})
 	h.notifyAll()
 	swTester.Frame()
 	if strings.Contains(strings.Join(swTester.Texts(), "\n"), "主窗命令") {
 		t.Fatalf("独立窗不应展示无关会话审批横幅，texts=%v", swTester.Texts())
 	}
-	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req:       agent.ApprovalRequest{ID: "apr-popout", SessionID: sB.ID, ToolName: "bash", Title: "独立窗执行命令"},
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(time.Minute),

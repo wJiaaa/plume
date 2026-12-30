@@ -137,7 +137,7 @@ func buildListRowBody(
 						hovered.Get, hovered.Get, reserve-6, false,
 					)
 				})
-				ui.Show(func() bool { return !hovered.Get() }, func() { listRowTail(app, spec, r) })
+				ui.Show(func() bool { return !hovered.Get() }, func() { listRowTail(app, sessions, spec, r) })
 			})
 		},
 	})
@@ -234,7 +234,7 @@ func (d listRowDrag) active() (statenav.SidebarSessionDragState, bool) {
 		return statenav.SidebarSessionDragState{}, false
 	}
 	_ = d.app.SidebarSignals().WatchDrag()
-	sd := d.app.SessionList.SessDrag
+	sd := d.app.SessionList.SessDrag()
 	return sd, sd.Started && sd.ProjectID == d.group()
 }
 
@@ -306,7 +306,7 @@ func listRowLead(app *state.App, spec pluginsurface.ListRowSpec, r ui.Reader[the
 }
 
 // listRowTail 画行尾：带头像的行把未读、运行等状态放在这里，空闲时不占位置，头像不会左右移动；再后面是相对时间。
-func listRowTail(app *state.App, spec pluginsurface.ListRowSpec, r ui.Reader[theme.Palette]) {
+func listRowTail(app *state.App, sessions *sidebarsess.Host, spec pluginsurface.ListRowSpec, r ui.Reader[theme.Palette]) {
 	if spec.Leading != nil && spec.Status != nil {
 		ui.DynamicOn(spec.Status, func(st pluginsurface.RowStatus) {
 			if st != pluginsurface.RowIdle {
@@ -315,7 +315,7 @@ func listRowTail(app *state.App, spec pluginsurface.ListRowSpec, r ui.Reader[the
 		})
 	}
 	if spec.UpdatedAt != nil {
-		ui.Show(func() bool { return spec.UpdatedAt() > 0 }, func() { listRowAge(app, spec.UpdatedAt, r) })
+		ui.Show(func() bool { return spec.UpdatedAt() > 0 }, func() { listRowAge(sessions, spec.UpdatedAt, r) })
 	}
 }
 
@@ -355,11 +355,11 @@ func listRowStatus(app *state.App, st pluginsurface.RowStatus, r ui.Reader[theme
 }
 
 // listRowAge 画右侧相对时间，跟随侧栏的分钟刷新，样式与会话行一致。
-func listRowAge(app *state.App, updatedAt func() int64, _ ui.Reader[theme.Palette]) {
+func listRowAge(sessions *sidebarsess.Host, updatedAt func() int64, _ ui.Reader[theme.Palette]) {
 	c := ui.Current()
 	at := func() time.Time { return time.UnixMilli(updatedAt()) }
 	ui.Text(func() string {
-		if sig := app.SessionList.TimeTickSig; sig != nil {
+		if sig := sessions.TimeTickSignal(); sig != nil {
 			_ = sig.Get()
 		}
 		return kit.SessionAgeFor(locales.In(c.Locale()), at(), kit.WallNow(c))

@@ -67,7 +67,7 @@ func TestExternalPluginCanRegisterMagpieIDAndSetDefaultModelChecked(t *testing.T
 	}
 	wantIdx := a.ModelIndexByID("magpie/claude-sonnet")
 	if wantIdx < 0 {
-		t.Fatalf("外部插件注册的 magpie/claude-sonnet 必须进入可用模型目录：%+v", a.Models)
+		t.Fatalf("外部插件注册的 magpie/claude-sonnet 必须进入可用模型目录：%+v", a.Models())
 	}
 
 	ps := a.ActivePaneScope()
@@ -83,9 +83,9 @@ func TestExternalPluginCanRegisterMagpieIDAndSetDefaultModelChecked(t *testing.T
 	if wantSlider <= 0 {
 		t.Fatalf("预置高思考档位应映射到非零滑杆位置：got=%v", wantSlider)
 	}
-	if a.Prefs.Model() != "magpie/claude-sonnet" || a.ModelIdx != wantIdx || ps.ThinkingSliderVal != wantSlider {
+	if a.Prefs.Model() != "magpie/claude-sonnet" || a.ModelIdx() != wantIdx || ps.ThinkingSliderVal != wantSlider {
 		t.Fatalf("切换默认模型后会话模型下标与思考档位未同步：model=%q idx=%d(want=%d) slider=%v(want=%v)",
-			a.Prefs.Model(), a.ModelIdx, wantIdx, ps.ThinkingSliderVal, wantSlider)
+			a.Prefs.Model(), a.ModelIdx(), wantIdx, ps.ThinkingSliderVal, wantSlider)
 	}
 	if err := setproviders.SetDefaultModelChecked(a, h, "magpie/nonexistent"); err == nil {
 		t.Fatal("SetDefaultModelChecked 对不存在的模型必须返回错误")
@@ -116,16 +116,16 @@ func TestRebuildModelsPreservesPrefsModelWhileProviderSourceFailed(t *testing.T)
 			Models:  []llm.ProviderModel{{ModelID: "gpt-5", Name: "GPT-5", ContextWindow: 128000}},
 		}},
 	}
-	h := &setproviders.Host{
+	h := &setproviders.Host{Deps: setproviders.Deps{
 		ExternalEngines: &setproviders.ExternalEngineSource{
 			Snapshot: func() ([]setproviders.ExternalEngineModel, bool) { return nil, false },
 		},
-	}
+	}}
 
 	// 托管供应商源短暂拉取失败时：即使外部引擎已非 pending，也不得覆盖用户持久化的默认模型。
 	setproviders.SyncPluginProviders(a, h)
-	if a.ModelIdx != 0 {
-		t.Fatalf("托管源暂未就绪时临时展示下标应回落为 0，got=%d", a.ModelIdx)
+	if a.ModelIdx() != 0 {
+		t.Fatalf("托管源暂未就绪时临时展示下标应回落为 0，got=%d", a.ModelIdx())
 	}
 	if a.Prefs.Model() != "magpie/claude-sonnet" {
 		t.Fatalf("托管供应商源拉取失败期间严禁覆写 Prefs.Model，got=%q", a.Prefs.Model())
@@ -149,8 +149,8 @@ func TestRebuildModelsPreservesPrefsModelWhileProviderSourceFailed(t *testing.T)
 		t.Fatalf("Reload failed: %v", err)
 	}
 	setproviders.SyncPluginProviders(a, h)
-	if a.Prefs.Model() != "magpie/claude-sonnet" || a.Models[a.ModelIdx].Id != "magpie/claude-sonnet" {
-		t.Fatalf("托管源恢复后应自动切回原默认模型，prefs=%q active=%+v", a.Prefs.Model(), a.Models[a.ModelIdx])
+	if a.Prefs.Model() != "magpie/claude-sonnet" || a.Models()[a.ModelIdx()].Id != "magpie/claude-sonnet" {
+		t.Fatalf("托管源恢复后应自动切回原默认模型，prefs=%q active=%+v", a.Prefs.Model(), a.Models()[a.ModelIdx()])
 	}
 }
 

@@ -51,7 +51,7 @@ func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 		Req:    agent.ApprovalRequest{ID: "elicit-1", SessionID: cp.SessionID, Title: "Postgres MCP"},
 		Elicit: formState,
 	}
-	a.AgentRuntime.Approvals = []*state.PendingApproval{pa}
+	a.AgentRuntime.EnqueueApproval(pa)
 
 	if !HasVisibleApprovalBannerFor(a, cp) {
 		t.Fatal("Elicitation 共享统一浮卡槽位，HasVisibleApprovalBannerFor 必须为 true")
@@ -83,8 +83,8 @@ func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 		t.Fatalf("点击提交失败: %v (texts=%q)", err, tt.Texts())
 	}
 	tt.Frame()
-	if len(settled) != 0 || len(a.AgentRuntime.Approvals) != 1 {
-		t.Fatalf("校验失败时严禁结算队列项，settled=%d approvals=%d", len(settled), len(a.AgentRuntime.Approvals))
+	if len(settled) != 0 || len(a.AgentRuntime.Approvals()) != 1 {
+		t.Fatalf("校验失败时严禁结算队列项，settled=%d approvals=%d", len(settled), len(a.AgentRuntime.Approvals()))
 	}
 	if !tt.HasText(msgs.ExtElicitValidationSummary()) || !tt.HasText(msgs.ExtElicitErrRequired()) {
 		t.Fatalf("校验失败后应内联展示必填错误与汇总提示，texts=%q", tt.Texts())
@@ -110,8 +110,8 @@ func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 	if settled[0].Content["host"] != "db.internal" || settled[0].Content["env"] != "staging" {
 		t.Fatalf("提交载荷不匹配，got=%+v", settled[0].Content)
 	}
-	if len(a.AgentRuntime.Approvals) != 0 {
-		t.Fatalf("提交成功后应移出唯一审批队列，len=%d", len(a.AgentRuntime.Approvals))
+	if len(a.AgentRuntime.Approvals()) != 0 {
+		t.Fatalf("提交成功后应移出唯一审批队列，len=%d", len(a.AgentRuntime.Approvals()))
 	}
 	assertCleanReactive(t, tt)
 }
@@ -140,11 +140,11 @@ func TestElicitationDeclineAndCancelSettleOnce(t *testing.T) {
 				got = append(got, ans)
 				return nil
 			})
-			a.AgentRuntime.Approvals = []*state.PendingApproval{{
+			a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 				Kind:   statewf.RequestKindElicitation,
 				Req:    agent.ApprovalRequest{ID: "el-" + tc.name, SessionID: cp.SessionID},
 				Elicit: f,
-			}}
+			})
 			p := theme.Compute(false, s.Hex("#339cff"), 0)
 			v := newView(a, &Host{})
 			msgs := locales.In("zh-Hans")
@@ -161,8 +161,8 @@ func TestElicitationDeclineAndCancelSettleOnce(t *testing.T) {
 				t.Fatalf("点击 %s 失败: %v", tc.name, err)
 			}
 			tt.Frame()
-			if len(got) != 1 || got[0].Action != tc.wantAction || len(a.AgentRuntime.Approvals) != 0 {
-				t.Fatalf("期望结算为 %q 并清队，got=%+v approvals=%d", tc.wantAction, got, len(a.AgentRuntime.Approvals))
+			if len(got) != 1 || got[0].Action != tc.wantAction || len(a.AgentRuntime.Approvals()) != 0 {
+				t.Fatalf("期望结算为 %q 并清队，got=%+v approvals=%d", tc.wantAction, got, len(a.AgentRuntime.Approvals()))
 			}
 			assertCleanReactive(t, tt)
 		})

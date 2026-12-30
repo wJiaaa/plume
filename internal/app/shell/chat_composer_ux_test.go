@@ -32,16 +32,16 @@ import (
 func TestDraftModelResetsOnClearAndProjectSwitch(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	if len(h.app.Models) < 2 {
-		t.Fatalf("测试需要至少 2 个模型，got=%d", len(h.app.Models))
+	if len(h.app.Models()) < 2 {
+		t.Fatalf("测试需要至少 2 个模型，got=%d", len(h.app.Models()))
 	}
-	defaultModelID := h.app.Models[0].Id
-	tempModelID := h.app.Models[1].Id
+	defaultModelID := h.app.Models()[0].Id
+	tempModelID := h.app.Models()[1].Id
 	h.app.Prefs.SetModel(defaultModelID)
-	h.app.Projects = []project.Project{
+	h.app.ReplaceProjects([]project.Project{
 		{ID: "proj-a", Name: "Proj A", Path: t.TempDir()},
 		{ID: "proj-b", Name: "Proj B", Path: t.TempDir()},
-	}
+	})
 	h.app.Prefs.SetSelectedProjectID("proj-a")
 	h.app.SyncSessionModelAndEffortOnSwitch()
 
@@ -57,8 +57,8 @@ func TestDraftModelResetsOnClearAndProjectSwitch(t *testing.T) {
 	if h.app.Composer.DraftModelID != "" || h.app.Composer.DraftThinkingEffort != "" {
 		t.Fatalf("切换项目后应重置临时模型与思考档位：model=%q effort=%q", h.app.Composer.DraftModelID, h.app.Composer.DraftThinkingEffort)
 	}
-	if h.app.Models[h.app.ModelIdx].Id != defaultModelID {
-		t.Fatalf("重置后空白页应回到默认模型 %q，got=%q", defaultModelID, h.app.Models[h.app.ModelIdx].Id)
+	if h.app.Models()[h.app.ModelIdx()].Id != defaultModelID {
+		t.Fatalf("重置后空白页应回到默认模型 %q，got=%q", defaultModelID, h.app.Models()[h.app.ModelIdx()].Id)
 	}
 
 	// 2. 空白页临时选模型后执行 /clear 应重置临时选择。

@@ -388,8 +388,9 @@ func (b *Bridge) subagentRoleStore() *subagent.RoleStore {
 
 func (b *Bridge) subagentProjectOptions() []subagentset.ProjectOption {
 	app := b.deps.App
-	projs := make([]subagentset.ProjectOption, 0, len(app.Projects))
-	for _, p := range app.Projects {
+	projects := app.Projects()
+	projs := make([]subagentset.ProjectOption, 0, len(projects))
+	for _, p := range projects {
 		projs = append(projs, subagentset.ProjectOption{ID: p.ID, Name: p.Name, Path: p.Path})
 	}
 	return projs
@@ -439,7 +440,7 @@ func (b *Bridge) BuildSubagentSettingsHost() subagentset.Host {
 			return subagentset.BuildCatalog(
 				ui.Untrack(app.CurrentSessionCWD),
 				b.subagentProjectOptions(),
-				state.ComposerModelPickerOptions(app.Models),
+				state.ComposerModelPickerOptions(app.Models()),
 				ui.Untrack(app.Prefs.Model),
 				ui.Untrack(app.Prefs.ThinkingEffort),
 				rawTools,

@@ -51,11 +51,12 @@ func (p *stubToolCardSlots) BuildToolCard(req stateplugins.ToolCardReq) {
 
 func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 	plug := &stubToolCardSlots{}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Cards: &CardsHost{
 			MatchToolCard: plug.MatchToolCard,
 			BuildToolCard: plug.BuildToolCard,
 		},
+	},
 	}
 
 	mainWVCalls := 0

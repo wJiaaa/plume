@@ -18,8 +18,9 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// Deps 封装市场操作对 turnhost 缓存失效、导航、自动补全失效、MCP 同步与插件宿主刷新的反向回调，避免包循环依赖。
+// Deps 封装市场操作对扩展中心状态、turnhost 缓存失效、导航、自动补全失效、MCP 同步与插件宿主刷新的依赖。
 type Deps struct {
+	Hub                          *stateext.HubState
 	InvalidateCache              func(*state.App)
 	InvalidateAutocompleteCaches func()
 	OpenSession                  func(string)
@@ -105,12 +106,13 @@ func spawnBG(s *state.App, fn func()) {
 
 // CollectProjectOptions 汇总项目列表供插件市场页按项目作用域筛选。
 func CollectProjectOptions(s *state.App) []stateext.ProjectOption {
-	if s == nil || len(s.Projects) == 0 {
+	projects := s.Projects()
+	if s == nil || len(projects) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool, len(s.Projects))
-	out := make([]stateext.ProjectOption, 0, len(s.Projects))
-	for _, pr := range s.Projects {
+	seen := make(map[string]bool, len(projects))
+	out := make([]stateext.ProjectOption, 0, len(projects))
+	for _, pr := range projects {
 		if len(pr.Folders) == 0 {
 			continue
 		}
@@ -153,12 +155,12 @@ func StartPromptInNewChat(s *state.App, deps Deps, promptText string) {
 	}
 }
 
-// ClearIconNegativeCache 清理图标加载失败负缓存，并按需清除本地 file: 图标缓存。
-func ClearIconNegativeCache(s *state.App, clearLocalFiles bool, syncHub func()) {
-	if s == nil {
+// ResetIconCache 就地清理图标加载失败负缓存，并按需清除本地 file: 图标缓存（不触发信号通知，供视图构建期安全调用）。
+func ResetIconCache(hub *stateext.HubState, clearLocalFiles bool) {
+	if hub == nil {
 		return
 	}
-	mkt := &s.AgentRuntime.ExtensionsHub.Market
+	mkt := &hub.Market
 	if mkt.IconsFailed != nil {
 		clear(mkt.IconsFailed)
 	}
@@ -176,6 +178,14 @@ func ClearIconNegativeCache(s *state.App, clearLocalFiles bool, syncHub func()) 
 			}
 		}
 	}
+}
+
+// ClearIconNegativeCache 清理图标加载失败负缓存，并按需清除本地 file: 图标缓存后触发界面刷新。
+func ClearIconNegativeCache(s *state.App, hub *stateext.HubState, clearLocalFiles bool, syncHub func()) {
+	if hub == nil {
+		return
+	}
+	ResetIconCache(hub, clearLocalFiles)
 	notifyExtHub(s, syncHub)
 }
 
@@ -207,12 +217,12 @@ func SyncAutoUpdateResult(s *state.App, deps Deps, sum coremarket.UpdateAllSumma
 	if s == nil {
 		return
 	}
-	if s.RT != nil && s.RT.Ext != nil && s.RT.Ext.MarketStore != nil {
-		s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.RT.Ext.MarketStore.ListInstalled()
+	if deps.Hub != nil && s.RT != nil && s.RT.Ext != nil && s.RT.Ext.MarketStore != nil {
+		deps.Hub.Market.Catalog.Installed = s.RT.Ext.MarketStore.ListInstalled()
 	}
 	if len(sum.MCPServers) > 0 && deps.UpsertMCPServers != nil {
-		if err := deps.UpsertMCPServers(s, sum.MCPServers); err != nil {
-			s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+		if err := deps.UpsertMCPServers(s, sum.MCPServers); err != nil && deps.Hub != nil {
+			deps.Hub.ActionError = err.Error()
 		}
 	}
 	if len(sum.Updated) > 0 {
@@ -231,9 +241,12 @@ func SyncUpdateCheckResult(s *state.App, deps Deps, snap coremarket.CatalogSnaps
 	if s.RT != nil && s.RT.Ext != nil && s.RT.Ext.MarketStore != nil {
 		snap.Installed = s.RT.Ext.MarketStore.ListInstalled()
 	}
-	s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
+	if deps.Hub == nil {
+		return
+	}
+	deps.Hub.Market.Catalog = snap
 	notifyMarketUI(s, deps)
-	EnsureMissingIconsAsync(s, snap.Entries, deps.SyncHubState)
+	EnsureMissingIconsAsync(s, deps.Hub, snap.Entries, deps.SyncHubState)
 }
 
 // RunUpdateAllAsync 异步触发用户显式点击的市场全量扩展更新检查与安装。
@@ -269,12 +282,12 @@ func RunUpdateAllAsync(s *state.App, deps Deps) {
 // EnsureCatalogAsync 异步拉取或静默增量校验全部已启用市场源，并补全缺失条目图标。
 // 冷启动未加载时置 CatalogLoading=true 呈现 1:1 骨架屏；已加载状态下非强制重进则走后台 ETag/SHA-256 增量校验，
 // 绝不闪回骨架屏，仅当远端条目、源状态或本机已安装映射发生实质变化时才刷新界面并拉取新增图标。
-func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
-	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil || s.AgentRuntime.ExtensionsHub.Market.CatalogLoading {
+func EnsureCatalogAsync(s *state.App, hub *stateext.HubState, force bool, syncHub func()) {
+	if s == nil || hub == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil || hub.Market.CatalogLoading {
 		return
 	}
 	mgr, mktStore, pctx := s.RT.Ext.MarketManager, s.RT.Ext.MarketStore, lifeCtxOrBg(s)
-	alreadyLoaded := s.AgentRuntime.ExtensionsHub.Market.Catalog.Loaded
+	alreadyLoaded := hub.Market.Catalog.Loaded
 	if !force && alreadyLoaded {
 		spawnBG(s, func() {
 			snap, changed, err := mgr.RevalidateAll(pctx, false)
@@ -286,7 +299,7 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 				installed = mktStore.ListInstalled()
 			}
 			postUI(s, func() {
-				cur := s.AgentRuntime.ExtensionsHub.Market.Catalog
+				cur := hub.Market.Catalog
 				installedChanged := !maps.EqualFunc(cur.Installed, installed, func(a, b coremarket.InstalledItem) bool {
 					return a.ID == b.ID && a.Kind == b.Kind && a.Version == b.Version &&
 						a.SourceID == b.SourceID && a.Dir == b.Dir && a.InstalledAt == b.InstalledAt &&
@@ -297,9 +310,9 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 					return
 				}
 				snap.Installed = installed
-				s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
+				hub.Market.Catalog = snap
 				notifyExtHub(s, syncHub)
-				EnsureMissingIconsAsync(s, snap.Entries, syncHub)
+				EnsureMissingIconsAsync(s, hub, snap.Entries, syncHub)
 			})
 		})
 		return
@@ -309,15 +322,15 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 		if mktStore != nil {
 			snap.Installed = mktStore.ListInstalled()
 		}
-		s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
+		hub.Market.Catalog = snap
 		notifyExtHub(s, syncHub)
-		EnsureMissingIconsAsync(s, snap.Entries, syncHub)
+		EnsureMissingIconsAsync(s, hub, snap.Entries, syncHub)
 		return
 	}
 	if force {
-		ClearIconNegativeCache(s, true, syncHub)
+		ClearIconNegativeCache(s, hub, true, syncHub)
 	}
-	s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = true
+	hub.Market.CatalogLoading = true
 	notifyExtHub(s, syncHub)
 	spawnBG(s, func() {
 		snap, _ := mgr.FetchAll(pctx, force)
@@ -325,40 +338,40 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 			snap.Installed = mktStore.ListInstalled()
 		}
 		postUI(s, func() {
-			s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = false
-			s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
+			hub.Market.CatalogLoading = false
+			hub.Market.Catalog = snap
 			notifyExtHub(s, syncHub)
-			EnsureMissingIconsAsync(s, snap.Entries, syncHub)
+			EnsureMissingIconsAsync(s, hub, snap.Entries, syncHub)
 		})
 	})
 }
 
 // LoadReadmeAsync 异步按条目所属源加载 README 详情并写入缓存。
-func LoadReadmeAsync(s *state.App, entry coremarket.Entry, syncHub func()) {
-	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil || strings.TrimSpace(entry.ReadmeURL) == "" {
+func LoadReadmeAsync(s *state.App, hub *stateext.HubState, entry coremarket.Entry, syncHub func()) {
+	if s == nil || hub == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil || strings.TrimSpace(entry.ReadmeURL) == "" {
 		return
 	}
 	key := entry.ID + "@" + entry.Version
-	if _, ok := s.AgentRuntime.ExtensionsHub.Market.Readmes[key]; ok {
+	if _, ok := hub.Market.Readmes[key]; ok {
 		return
 	}
-	s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading = entry.ID
-	s.AgentRuntime.ExtensionsHub.Market.ReadmeError = ""
+	hub.Market.ReadmeLoading = entry.ID
+	hub.Market.ReadmeError = ""
 	notifyExtHub(s, syncHub)
 	mgr, pctx := s.RT.Ext.MarketManager, lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		text, err := mgr.FetchReadme(pctx, entry)
 		postUI(s, func() {
-			if s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading == entry.ID {
-				s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading = ""
+			if hub.Market.ReadmeLoading == entry.ID {
+				hub.Market.ReadmeLoading = ""
 			}
 			if err != nil {
-				s.AgentRuntime.ExtensionsHub.Market.ReadmeError = err.Error()
+				hub.Market.ReadmeError = err.Error()
 				notifyExtHub(s, syncHub)
 				return
 			}
-			s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
-			s.AgentRuntime.ExtensionsHub.Market.Readmes[key] = text
+			hub.Market.EnsureInit()
+			hub.Market.Readmes[key] = text
 			notifyExtHub(s, syncHub)
 		})
 	})
@@ -366,17 +379,18 @@ func LoadReadmeAsync(s *state.App, entry coremarket.Entry, syncHub func()) {
 
 // InstallEntryAsync 异步安装市场条目并在连接器/插件类目下同步 MCP 配置与插件宿主。
 func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
-	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil || s.RT.Ext.MarketStore == nil || s.AgentRuntime.ExtensionsHub.Market.BusyEntryID != "" {
+	hub := deps.Hub
+	if s == nil || hub == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil || s.RT.Ext.MarketStore == nil || hub.Market.BusyEntryID != "" {
 		return
 	}
 	client := s.RT.Ext.MarketManager.ClientFor(entry.EffectiveSourceID())
 	if client == nil {
-		s.AgentRuntime.ExtensionsHub.ActionError = locales.ExtMarketSourceClientMissing()
+		hub.ActionError = locales.ExtMarketSourceClientMissing()
 		notifyMarketUI(s, deps)
 		return
 	}
-	s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = entry.ID
-	s.AgentRuntime.ExtensionsHub.ActionError = ""
+	hub.Market.BusyEntryID = entry.ID
+	hub.ActionError = ""
 	notifyMarketUI(s, deps)
 	mktStore, pctx := s.RT.Ext.MarketStore, lifeCtxOrBg(s)
 	spawnBG(s, func() {
@@ -388,16 +402,16 @@ func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 		}
 		installed := mktStore.ListInstalled()
 		postUI(s, func() {
-			s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = ""
-			s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = installed
+			hub.Market.BusyEntryID = ""
+			hub.Market.Catalog.Installed = installed
 			if err != nil {
-				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				hub.ActionError = err.Error()
 				notifyMarketUI(s, deps)
 				return
 			}
 			if entry.Kind == coremarket.KindConnector && len(res.MCPServers) > 0 && deps.UpsertMCPServers != nil {
 				if err := deps.UpsertMCPServers(s, res.MCPServers); err != nil {
-					s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+					hub.ActionError = err.Error()
 					notifyMarketUI(s, deps)
 					return
 				}
@@ -409,11 +423,12 @@ func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 
 // UninstallEntry 异步卸载市场条目、等待插件宿主刷新完成后再回主线程回收 MCP 配置并同步界面状态。
 func UninstallEntry(s *state.App, deps Deps, entry coremarket.Entry) {
-	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketStore == nil || s.AgentRuntime.ExtensionsHub.Market.BusyEntryID != "" {
+	hub := deps.Hub
+	if s == nil || hub == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketStore == nil || hub.Market.BusyEntryID != "" {
 		return
 	}
-	s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = entry.ID
-	s.AgentRuntime.ExtensionsHub.ActionError = ""
+	hub.Market.BusyEntryID = entry.ID
+	hub.ActionError = ""
 	notifyMarketUI(s, deps)
 	mktStore, pctx := s.RT.Ext.MarketStore, lifeCtxOrBg(s)
 	spawnBG(s, func() {
@@ -431,10 +446,10 @@ func UninstallEntry(s *state.App, deps Deps, entry coremarket.Entry) {
 		}
 		installed := mktStore.ListInstalled()
 		postUI(s, func() {
-			s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = ""
-			s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = installed
+			hub.Market.BusyEntryID = ""
+			hub.Market.Catalog.Installed = installed
 			if err != nil {
-				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				hub.ActionError = err.Error()
 				notifyMarketUI(s, deps)
 				return
 			}

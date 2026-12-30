@@ -199,8 +199,9 @@ func (d *Desktop) LiveStatuses(ctx context.Context, sessionIDs []string) map[str
 			}
 			out[sid] = info
 		}
-		approvalSIDs := make(map[string]bool, len(d.app.AgentRuntime.Approvals))
-		for _, pa := range d.app.AgentRuntime.Approvals {
+		approvals := d.app.AgentRuntime.Approvals()
+		approvalSIDs := make(map[string]bool, len(approvals))
+		for _, pa := range approvals {
 			if pa == nil {
 				continue
 			}
@@ -324,7 +325,7 @@ func (d *Desktop) GlobalPermission(ctx context.Context) (mode string, err error)
 
 // ListProjects 在主线程复制并返回当前已登记的工作区项目列表快照。
 func (d *Desktop) ListProjects(ctx context.Context) (out any, err error) {
-	err = d.runUI(ctx, func() { out = slices.Clone(d.app.Projects) })
+	err = d.runUI(ctx, func() { out = slices.Clone(d.app.Projects()) })
 	return out, err
 }
 
@@ -391,7 +392,7 @@ func (d *Desktop) ListModels(ctx context.Context) (out any, err error) {
 	if d == nil || d.deps.FormatModels == nil {
 		return d.Backend.ListModels(ctx)
 	}
-	err = d.runUI(ctx, func() { out = d.deps.FormatModels(d.app.Models) })
+	err = d.runUI(ctx, func() { out = d.deps.FormatModels(d.app.Models()) })
 	return out, err
 }
 
@@ -422,7 +423,7 @@ func (d *Desktop) PendingApproval(ctx context.Context, sid string) (any, error) 
 		if steward == nil {
 			steward = NewSteward(StewardDeps{App: d.app})
 		}
-		for _, pa := range d.app.AgentRuntime.Approvals {
+		for _, pa := range d.app.AgentRuntime.Approvals() {
 			if pa == nil || pa.Answering || (sid != "" && pa.Req.SessionID != sid) {
 				continue
 			}

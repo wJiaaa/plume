@@ -19,9 +19,6 @@ import (
 func TestSessionTitleReactiveThemeLocaleAndCleanSignals(t *testing.T) {
 	a := &state.App{
 		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
-		Projects: []project.Project{
-			{ID: "p-1", Name: "PlumeRepo", Path: "/tmp/plume"},
-		},
 		Sessions: []session.Summary{
 			{ID: "s-1", Title: "初始标题", ProjectID: "p-1"},
 		},
@@ -29,6 +26,9 @@ func TestSessionTitleReactiveThemeLocaleAndCleanSignals(t *testing.T) {
 			"s-1": {Id: "s-1"},
 		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p-1", Name: "PlumeRepo", Path: "/tmp/plume"},
+	})
 	a.CurrentID = "s-1"
 	ctrl := New(a)
 

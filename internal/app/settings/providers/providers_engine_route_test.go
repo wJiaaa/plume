@@ -81,7 +81,7 @@ func newSynthesisTestApp(t *testing.T, ext *setproviders.ExternalEngineSource) (
 			{ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4", ContextWindow: 200000, SupportsThinking: true, SupportsImages: true, SupportsTools: true},
 		},
 	}}
-	host := &setproviders.Host{ExternalEngines: ext}
+	host := &setproviders.Host{Deps: setproviders.Deps{ExternalEngines: ext}}
 	return a, host, &httpCalls
 }
 
@@ -150,12 +150,12 @@ func TestRebuildModelsSynthesizesDirectMagpieAndExternalAgents(t *testing.T) {
 		}
 	}
 
-	// 2. a.Models 精确包含 3 条模型：直连 OpenAI + Magpie + 外部 Codex CLI。
-	if len(a.Models) != 3 {
-		t.Fatalf("期望合成 3 个模型，实际 %d: %+v", len(a.Models), a.Models)
+	// 2. a.Models() 精确包含 3 条模型：直连 OpenAI + Magpie + 外部 Codex CLI。
+	if len(a.Models()) != 3 {
+		t.Fatalf("期望合成 3 个模型，实际 %d: %+v", len(a.Models()), a.Models())
 	}
-	byID := make(map[string]pane.ComposerModel, len(a.Models))
-	for _, m := range a.Models {
+	byID := make(map[string]pane.ComposerModel, len(a.Models()))
+	for _, m := range a.Models() {
 		byID[m.Id] = m
 	}
 
@@ -213,13 +213,13 @@ func TestRebuildModelsExternalWarmupSyncAndAsyncSingleflight(t *testing.T) {
 		t.Fatalf("同目录版本应仅同步预热 1 次，实际 %d", syncWarmups.Load())
 	}
 	foundAgy := false
-	for _, m := range aSync.Models {
+	for _, m := range aSync.Models() {
 		if m.Id == "agy/gemini-2.5-pro" {
 			foundAgy = true
 		}
 	}
 	if !foundAgy {
-		t.Fatalf("同步预热后应立即可见 agy/gemini-2.5-pro，实际：%v", aSync.Models)
+		t.Fatalf("同步预热后应立即可见 agy/gemini-2.5-pro，实际：%v", aSync.Models())
 	}
 
 	// 2. 有 Dispatch（异步单飞模式）：连续调用仅启动 1 次后台预热，完成后经 Dispatch 重建并通知 UI。
@@ -269,13 +269,13 @@ func TestRebuildModelsExternalWarmupSyncAndAsyncSingleflight(t *testing.T) {
 		t.Fatalf("异步并发预热应严格单飞（1 次），实际 %d", asyncWarmups.Load())
 	}
 	foundCodex := false
-	for _, m := range aAsync.Models {
+	for _, m := range aAsync.Models() {
 		if m.Id == "codex/o4-mini" {
 			foundCodex = true
 		}
 	}
 	if !foundCodex {
-		t.Fatalf("异步预热经 Dispatch 完成后应合入 codex/o4-mini，实际：%v", aAsync.Models)
+		t.Fatalf("异步预热经 Dispatch 完成后应合入 codex/o4-mini，实际：%v", aAsync.Models())
 	}
 }
 
@@ -284,8 +284,8 @@ func TestRebuildModelsColdStartPreservesPrefsModelAndRewarmsOnRegistryGen(t *tes
 	aNil, hostNil, _ := newSynthesisTestApp(t, nil)
 	aNil.Prefs.SetModel("codex/gpt-5.4")
 	setproviders.RebuildModels(aNil, hostNil)
-	if aNil.ModelIdx != 0 {
-		t.Fatalf("未就绪冷启动临时展示下标应为 0，got=%d", aNil.ModelIdx)
+	if aNil.ModelIdx() != 0 {
+		t.Fatalf("未就绪冷启动临时展示下标应为 0，got=%d", aNil.ModelIdx())
 	}
 	if aNil.Prefs.Model() != "codex/gpt-5.4" {
 		t.Fatalf("pluginRT 未就绪时严禁覆写 Prefs.Model，got=%q", aNil.Prefs.Model())
@@ -334,8 +334,8 @@ func TestRebuildModelsColdStartPreservesPrefsModelAndRewarmsOnRegistryGen(t *tes
 	}
 	<-doneCh
 	pendingFn()
-	if warmups.Load() != 1 || a.Models[a.ModelIdx].Id != "codex/gpt-5.4" {
-		t.Fatalf("预热完成后应自动恢复命中 codex/gpt-5.4，warmups=%d active=%+v", warmups.Load(), a.Models[a.ModelIdx])
+	if warmups.Load() != 1 || a.Models()[a.ModelIdx()].Id != "codex/gpt-5.4" {
+		t.Fatalf("预热完成后应自动恢复命中 codex/gpt-5.4，warmups=%d active=%+v", warmups.Load(), a.Models()[a.ModelIdx()])
 	}
 
 	// 模拟 provider.changed：CatalogVersion 仍为 7，但 RegistryGen 递增且缓存失效，必须重新预热加载新模型。
@@ -349,13 +349,13 @@ func TestRebuildModelsColdStartPreservesPrefsModelAndRewarmsOnRegistryGen(t *tes
 		t.Fatalf("RegistryGen 递增后必须触发第 2 次预热，got=%d", warmups.Load())
 	}
 	foundNew := false
-	for _, m := range a.Models {
+	for _, m := range a.Models() {
 		if m.Id == "codex/gpt-5.5" {
 			foundNew = true
 		}
 	}
 	if !foundNew {
-		t.Fatalf("失效代际重预热后应看到新模型 codex/gpt-5.5，got=%+v", a.Models)
+		t.Fatalf("失效代际重预热后应看到新模型 codex/gpt-5.5，got=%+v", a.Models())
 	}
 }
 
@@ -381,7 +381,7 @@ func TestCreateAndResolveTurnModelDirectAPIGuard(t *testing.T) {
 
 	// 1. CreateTurnModel 绝不为外部 own_models 引擎构造直连模型或调用工厂。
 	var codexModel pane.ComposerModel
-	for _, m := range a.Models {
+	for _, m := range a.Models() {
 		if m.Id == "codex/gpt-5" {
 			codexModel = m
 		}
@@ -414,7 +414,7 @@ func TestCreateAndResolveTurnModelDirectAPIGuard(t *testing.T) {
 	}
 
 	// 6. want 为空且当前选中外部 CLI 引擎时，跳过外部引擎回退到首个 host_models 真 API 模型。
-	a.ModelIdx = a.ModelIndexByID("codex/gpt-5")
+	a.SetModelIdx(a.ModelIndexByID("codex/gpt-5"))
 	if m, id := setproviders.ResolveTurnModel(a, ""); m == nil || id != "openai/gpt-5" {
 		t.Fatalf("活跃模型为外部引擎时 ResolveTurnModel(\"\") 应回退至真 API 模型，实际 (%#v, %q)", m, id)
 	}
@@ -423,8 +423,8 @@ func TestCreateAndResolveTurnModelDirectAPIGuard(t *testing.T) {
 	a.Providers = nil
 	a.PluginProviders = nil
 	setproviders.RebuildModels(a, host)
-	if len(a.Models) != 1 || a.Models[0].Id != "codex/gpt-5" {
-		t.Fatalf("预期仅剩 1 个外部引擎模型，实际：%v", a.Models)
+	if len(a.Models()) != 1 || a.Models()[0].Id != "codex/gpt-5" {
+		t.Fatalf("预期仅剩 1 个外部引擎模型，实际：%v", a.Models())
 	}
 	if m, id := setproviders.ResolveTurnModel(a, ""); m != nil || id != "" {
 		t.Fatalf("零真 API 模型时 ResolveTurnModel(\"\") 绝不可误调外部引擎，实际 (%#v, %q)", m, id)
@@ -483,13 +483,13 @@ func TestNewExternalEngineProbeActionSuccessAndFailure(t *testing.T) {
 		t.Fatalf("探测成功应弹 success Toast，实际 %+v", a.PendingToasts)
 	}
 	found := false
-	for _, m := range a.Models {
+	for _, m := range a.Models() {
 		if m.Id == "codex/gpt-5.3-codex" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("探测成功后应立即经 RebuildModels 合入新模型，实际：%v", a.Models)
+		t.Fatalf("探测成功后应立即经 RebuildModels 合入新模型，实际：%v", a.Models())
 	}
 }
 

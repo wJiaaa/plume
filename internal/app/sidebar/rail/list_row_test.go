@@ -101,7 +101,7 @@ func TestListRowHoverButtonsPinAndArchive(t *testing.T) {
 // 悬停 420ms 后弹出插件给的卡片内容（标题、项目、摘要），没到时间不弹；登记随行卸载注销。
 func TestListRowHoverCardShowsPluginContent(t *testing.T) {
 	a := &state.App{SessionList: sidebarsess.NewSessionListState()}
-	h := &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }}
+	h := &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	mounted := ui.NewSignal(true)
@@ -182,14 +182,14 @@ func TestListRowDragReordersWithinGroupFrameByFrame(t *testing.T) {
 	// 第 1 帧：按下但没动，不算拖。
 	tester.Press(start, 0)
 	tester.Frame()
-	if d := a.SessionList.SessDrag; !d.Active || d.Started || d.From != 2 || d.ProjectID != "row:bots" {
+	if d := a.SessionList.SessDrag(); !d.Active || d.Started || d.From != 2 || d.ProjectID != "row:bots" {
 		t.Fatalf("按下后应登记待拖的第 3 行、还没开始拖：%+v", d)
 	}
 
 	// 第 2 帧：越过阈值开始拖，还在原位，没有落点线。
 	tester.MoveTo(ui.Point{X: start.X, Y: start.Y - 6})
 	tester.Frame()
-	if d := a.SessionList.SessDrag; !d.Started || d.To != 2 {
+	if d := a.SessionList.SessDrag(); !d.Started || d.To != 2 {
 		t.Fatalf("越过阈值应开始拖、落点仍是原位：%+v", d)
 	}
 	if r, _ := tester.Find("小狐"); r.Y != fox0.Y {
@@ -199,7 +199,7 @@ func TestListRowDragReordersWithinGroupFrameByFrame(t *testing.T) {
 	// 第 3 帧：拖到最上面那行，落点线画在它上方，把它往下顶。
 	tester.MoveTo(ui.Point{X: start.X, Y: fox0.Y + 2})
 	tester.Frame()
-	if d := a.SessionList.SessDrag; d.To != 0 {
+	if d := a.SessionList.SessDrag(); d.To != 0 {
 		t.Fatalf("拖到第 1 行时落点应是 0：%+v", d)
 	}
 	if r, _ := tester.Find("小狐"); r.Y <= fox0.Y {
@@ -212,7 +212,7 @@ func TestListRowDragReordersWithinGroupFrameByFrame(t *testing.T) {
 	if len(reorders) != 1 || !slices.Equal(reorders[0], []string{"bear", "fox", "cat"}) {
 		t.Fatalf("松手后应按新顺序回调：%v", reorders)
 	}
-	if d := a.SessionList.SessDrag; d.Active || d.Started {
+	if d := a.SessionList.SessDrag(); d.Active || d.Started {
 		t.Fatalf("松手后拖拽状态应清零：%+v", d)
 	}
 	if clicks != 0 {
@@ -222,7 +222,7 @@ func TestListRowDragReordersWithinGroupFrameByFrame(t *testing.T) {
 	bear1, _ := tester.Find("小熊")
 	tester.Press(ui.Point{X: bear1.X + bear1.W/2, Y: bear1.Y + bear1.H/2}, 0)
 	tester.Frame()
-	if d := a.SessionList.SessDrag; d.From != 0 || !slices.Equal(d.RootIDs, []string{"bear", "fox", "cat"}) {
+	if d := a.SessionList.SessDrag(); d.From != 0 || !slices.Equal(d.RootIDs, []string{"bear", "fox", "cat"}) {
 		t.Fatalf("重排后再按下应取新的位置与顺序：%+v", d)
 	}
 	tester.Release(ui.Point{X: bear1.X + bear1.W/2, Y: bear1.Y + bear1.H/2})

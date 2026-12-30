@@ -148,9 +148,9 @@ func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
 	}
 
 	// 单测直接替换 a.models 切片（不经过 rebuildModels）也应自动失效重建。
-	a.Models = []pane.ComposerModel{
+	a.ReplaceModels([]pane.ComposerModel{
 		{Id: "x/qwen-max", ProviderID: "x", ModelID: "qwen-max", Name: "Qwen Max", Provider: "X", Window: "128k"},
-	}
+	})
 	c4 := chatmodelmenu.EnsureModelMenuCache(&a.App)
 	if len(c4.Groups) != 1 || c4.Search[0].Brand != kit.BrandQwen || c4.Clashes["shared model"] {
 		t.Fatalf("直接替换 a.models 后缓存未刷新：groups=%d brand=%s clashes=%v", len(c4.Groups), c4.Search[0].Brand, c4.Clashes)
@@ -226,8 +226,8 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 	if mm.IsOpen() {
 		t.Fatal("按回车选中模型后应关闭菜单")
 	}
-	if h.app.ModelIdx != 119 {
-		t.Fatalf("回车后 modelIdx=%d，期望 119", h.app.ModelIdx)
+	if h.app.ModelIdx() != 119 {
+		t.Fatalf("回车后 modelIdx=%d，期望 119", h.app.ModelIdx())
 	}
 
 	// 再次打开菜单，验证搜索过滤与 Escape 先清查询再关闭。

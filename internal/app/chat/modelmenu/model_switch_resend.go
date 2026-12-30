@@ -31,7 +31,7 @@ func (a *view) confirmModelSwitchAndResendFor(win *state.WindowScope) {
 	if idx < 0 {
 		return
 	}
-	models := a.app.Models
+	models := a.app.Models()
 	if !a.sessionEngineLockFor(st.SessionID).Allows(models[idx]) {
 		return
 	}

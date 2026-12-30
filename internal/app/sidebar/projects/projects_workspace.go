@@ -39,74 +39,89 @@ func (a *view) addFolderToProjectFromDialog(projectID string) {
 
 func (a *view) addFolderToProject(projectID, dir string) {
 	p, _ := a.app.FindProject(projectID)
-	if p == nil {
+	if p == nil || !a.ensureProjectSaveAllowed() {
 		return
 	}
-	if err := p.AddFolder(dir); err != nil {
-		a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+	var addErr error
+	var name string
+	a.app.UpdateProject(projectID, func(cur *project.Project) {
+		addErr = cur.AddFolder(dir)
+		name = cur.Name
+	})
+	if addErr != nil {
+		a.app.PushToast(ui.Toast{Title: addErr.Error(), Type: "error"})
 		return
 	}
 	a.saveProjects()
 	if a.host.SyncOpenPanelsWorkspace != nil {
 		a.host.SyncOpenPanelsWorkspace(true)
 	}
-	a.app.PushToast(ui.Toast{Title: locales.ProjectFolderAddedToast(p.Name), Type: "success"})
-	a.app.SidebarSignals().BumpProjects()
+	a.app.PushToast(ui.Toast{Title: locales.ProjectFolderAddedToast(name), Type: "success"})
 	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) removeFolderFromProject(projectID, dir string) {
 	p, _ := a.app.FindProject(projectID)
-	if p == nil {
+	if p == nil || !a.ensureProjectSaveAllowed() {
 		return
 	}
-	if err := p.RemoveFolder(dir); err != nil {
-		a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+	var removeErr error
+	a.app.UpdateProject(projectID, func(cur *project.Project) {
+		removeErr = cur.RemoveFolder(dir)
+	})
+	if removeErr != nil {
+		a.app.PushToast(ui.Toast{Title: removeErr.Error(), Type: "error"})
 		return
 	}
 	a.saveProjects()
 	a.onWorkspaceChanged()
-	a.app.SidebarSignals().BumpProjects()
-	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) setPrimaryFolder(projectID, dir string) {
 	p, _ := a.app.FindProject(projectID)
-	if p == nil {
+	if p == nil || !a.ensureProjectSaveAllowed() {
 		return
 	}
-	if err := p.SetPrimary(dir); err != nil {
-		a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+	var setErr error
+	a.app.UpdateProject(projectID, func(cur *project.Project) {
+		setErr = cur.SetPrimary(dir)
+	})
+	if setErr != nil {
+		a.app.PushToast(ui.Toast{Title: setErr.Error(), Type: "error"})
 		return
 	}
 	a.saveProjects()
 	a.onWorkspaceChanged()
 	a.app.PushToast(ui.Toast{Title: locales.ProjectPrimaryUpdatedToast(), Type: "success"})
-	a.app.SidebarSignals().BumpProjects()
-	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) renameProject(projectID, newName string) {
 	p, _ := a.app.FindProject(projectID)
 	trimmed := strings.TrimSpace(newName)
-	if p == nil || trimmed == "" || p.Name == trimmed {
+	if p == nil || trimmed == "" || p.Name == trimmed || !a.ensureProjectSaveAllowed() {
 		return
 	}
-	p.Name = trimmed
+	if !a.app.UpdateProject(projectID, func(cur *project.Project) {
+		cur.Name = trimmed
+	}) {
+		return
+	}
 	a.saveProjects()
-	a.app.SidebarSignals().BumpProjects()
 	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) removeProject(projectID string) {
 	_, idx := a.app.FindProject(projectID)
-	if idx < 0 {
+	if idx < 0 || !a.ensureProjectSaveAllowed() {
 		return
 	}
 	// 移除项目前先归档该项目下全部未归档聊天（静默，不与移除提示重复弹双 Toast）。
 	a.archiveProjectSessionsSilent(projectID)
-	name := a.app.Projects[idx].Name
-	a.app.Projects = append(a.app.Projects[:idx], a.app.Projects[idx+1:]...)
+	_, idx = a.app.FindProject(projectID)
+	removed, ok := a.app.RemoveProjectAt(idx)
+	if !ok {
+		return
+	}
 	if a.app.Prefs.SelectedProjectID() == projectID {
 		a.app.SelectDraftProject("")
 		a.app.SavePreferences()
@@ -116,9 +131,7 @@ func (a *view) removeProject(projectID string) {
 	}
 	a.saveProjects()
 	a.onWorkspaceChanged()
-	a.app.PushToast(ui.Toast{Title: locales.ProjectRemovedToast(name)})
-	a.app.SidebarSignals().BumpProjects()
-	a.app.Workspace.BumpWorkspace()
+	a.app.PushToast(ui.Toast{Title: locales.ProjectRemovedToast(removed.Name)})
 }
 
 func (a *view) newChatInProject(projectID string) {

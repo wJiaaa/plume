@@ -32,7 +32,7 @@ func (a *view) resolvedMarkdownProfile() markdownstyle.Profile {
 	if a == nil {
 		return markdownstyle.DefaultProfile()
 	}
-	prof, _ := prefs.ResolveMarkdownStyleSnapshot(ui.Untrack(a.app.Prefs.MarkdownStyleSnapshot), a.app.Appearance.View)
+	prof, _ := prefs.ResolveMarkdownStyleSnapshot(ui.Untrack(a.app.Prefs.MarkdownStyleSnapshot), a.app.Appearance.View())
 	return prof
 }
 
@@ -45,7 +45,7 @@ func (a *view) watchMarkdownProfile() markdownstyle.Profile {
 		return markdownstyle.DefaultProfile()
 	}
 	_ = a.app.Appearance.SkinRev()
-	prof, _ := prefs.ResolveMarkdownStyleSnapshot(a.app.Prefs.MarkdownStyleSnapshot(), a.app.Appearance.View)
+	prof, _ := prefs.ResolveMarkdownStyleSnapshot(a.app.Prefs.MarkdownStyleSnapshot(), a.app.Appearance.View())
 	return prof
 }
 
@@ -215,16 +215,16 @@ func (a *view) quantizedAnimPalette(p theme.Palette) theme.Palette {
 	contrast := lightC + (darkC-lightC)*float64(q)
 	base := a.app.Prefs.CustomBaseColors()
 	animKey := pane.MdAnimPaletteKey{Q: q, Accent: p.Accent, Contrast: contrast, Base: base}
-	if !a.app.Composer.MdAnimPalValid || a.app.Composer.MdAnimPalKey != animKey {
-		a.app.Composer.MdAnimPal = theme.Mix(
+	if !a.host.cache.mdAnimPalValid || a.host.cache.mdAnimPalKey != animKey {
+		a.host.cache.mdAnimPal = theme.Mix(
 			theme.ComputeWithColors(false, p.Accent, lightC, base),
 			theme.ComputeWithColors(true, p.Accent, darkC, base),
 			q,
 		)
-		a.app.Composer.MdAnimPalKey = animKey
-		a.app.Composer.MdAnimPalValid = true
+		a.host.cache.mdAnimPalKey = animKey
+		a.host.cache.mdAnimPalValid = true
 	}
-	return a.app.Composer.MdAnimPal
+	return a.host.cache.mdAnimPal
 }
 
 // baseMarkdownTheme 按色板与排版偏好缓存基础主题，所有派生主题随它一起失效。
@@ -265,30 +265,30 @@ func (a *view) baseMarkdownTheme(p theme.Palette) *markdown.Theme {
 		LetterSpacingEm: effCodeTrack,
 		MarkdownProfile: prof,
 	}
-	if a.app.Composer.BaseMDTheme == nil || a.app.Composer.MdThemeKey != key {
-		a.app.Composer.BaseMDTheme = plumeMarkdownTheme(
+	if a.host.cache.baseMDTheme == nil || a.host.cache.mdThemeKey != key {
+		a.host.cache.baseMDTheme = plumeMarkdownTheme(
 			p,
 			key.UiFont, key.CodeFont,
 			key.FontSize, effCodeSize, effCodeLH,
 			key.CodeLightTheme, key.CodeDarkTheme,
 			inlineSpec, prof,
 		)
-		a.app.Composer.MdThemeKey = key
-		a.app.Composer.MdTheme = nil
-		a.app.Composer.BubbleMDTheme = nil
-		a.app.Composer.ThinkingMDTheme = nil
-		a.app.Composer.DocumentMDTheme = nil
+		a.host.cache.mdThemeKey = key
+		a.host.cache.mdTheme = nil
+		a.host.cache.bubbleMDTheme = nil
+		a.host.cache.thinkingMDTheme = nil
+		a.host.cache.documentMDTheme = nil
 	}
-	return a.app.Composer.BaseMDTheme
+	return a.host.cache.baseMDTheme
 }
 
 // replyMarkdownTheme 完整遵循当前阅读排版 Profile，供助手回复正文使用。
 func (a *view) replyMarkdownTheme(p theme.Palette) *markdown.Theme {
 	base := a.baseMarkdownTheme(p)
-	if a.app.Composer.MdTheme != nil {
-		return a.app.Composer.MdTheme
+	if a.host.cache.mdTheme != nil {
+		return a.host.cache.mdTheme
 	}
-	key := a.app.Composer.MdThemeKey
+	key := a.host.cache.mdThemeKey
 	p = key.Palette
 	prof := key.MarkdownProfile
 	th := *base
@@ -304,15 +304,15 @@ func (a *view) replyMarkdownTheme(p theme.Palette) *markdown.Theme {
 		th.Headings[i].Weight = th.StrongWeight
 		th.Headings[i].LineHeight = 1.4
 	}
-	a.app.Composer.MdTheme = &th
+	a.host.cache.mdTheme = &th
 	return &th
 }
 
 // bubbleMarkdownTheme 继承气泡字号、紧行高与满墨色，同时统一复用当前阅读排版的行内代码与代码块风格。
 func (a *view) bubbleMarkdownTheme(p theme.Palette) *markdown.Theme {
 	base := a.baseMarkdownTheme(p)
-	if a.app.Composer.BubbleMDTheme != nil {
-		return a.app.Composer.BubbleMDTheme
+	if a.host.cache.bubbleMDTheme != nil {
+		return a.host.cache.bubbleMDTheme
 	}
 	th := *base
 	th.FontSize = a.app.Prefs.FontSizeValue()
@@ -320,15 +320,15 @@ func (a *view) bubbleMarkdownTheme(p theme.Palette) *markdown.Theme {
 	th.LetterSpacing = 0
 	th.Text = p.Ink
 	th.Strong = p.Ink
-	a.app.Composer.BubbleMDTheme = &th
-	return a.app.Composer.BubbleMDTheme
+	a.host.cache.bubbleMDTheme = &th
+	return a.host.cache.bubbleMDTheme
 }
 
 // thinkingMarkdownTheme 保持思考区轻柔字色与紧致行高，同时统一复用行内代码底色保护与排版契约。
 func (a *view) thinkingMarkdownTheme(p theme.Palette) *markdown.Theme {
 	base := a.baseMarkdownTheme(p)
-	if a.app.Composer.ThinkingMDTheme != nil {
-		return a.app.Composer.ThinkingMDTheme
+	if a.host.cache.thinkingMDTheme != nil {
+		return a.host.cache.thinkingMDTheme
 	}
 	th := *base
 	th.FontSize = a.app.Prefs.FontSizeValue()
@@ -340,17 +340,17 @@ func (a *view) thinkingMarkdownTheme(p theme.Palette) *markdown.Theme {
 	for i := range th.Headings {
 		th.Headings[i].Color = p.InkMuted
 	}
-	a.app.Composer.ThinkingMDTheme = &th
-	return a.app.Composer.ThinkingMDTheme
+	a.host.cache.thinkingMDTheme = &th
+	return a.host.cache.thinkingMDTheme
 }
 
 // documentMarkdownTheme 供计划面板与计划卡正文使用，继承行内代码、代码块与核心阅读排版风格。
 func (a *view) documentMarkdownTheme(p theme.Palette) *markdown.Theme {
 	base := a.baseMarkdownTheme(p)
-	if a.app.Composer.DocumentMDTheme != nil {
-		return a.app.Composer.DocumentMDTheme
+	if a.host.cache.documentMDTheme != nil {
+		return a.host.cache.documentMDTheme
 	}
-	key := a.app.Composer.MdThemeKey
+	key := a.host.cache.mdThemeKey
 	prof := key.MarkdownProfile
 	th := *base
 	th.Text = p.Shell.Mix(p.Ink, theme.Lerp(0.96, 0.94, p.DarkMix))
@@ -363,8 +363,8 @@ func (a *view) documentMarkdownTheme(p theme.Palette) *markdown.Theme {
 	for i := range th.Headings {
 		th.Headings[i].LineHeight = 1.32
 	}
-	a.app.Composer.DocumentMDTheme = &th
-	return a.app.Composer.DocumentMDTheme
+	a.host.cache.documentMDTheme = &th
+	return a.host.cache.documentMDTheme
 }
 
 // buildDocumentMarkdown 以静态文档模式（无流式逐字揭示）渲染完整 Markdown 内容，供窄屏计划审批卡正文等处复用。

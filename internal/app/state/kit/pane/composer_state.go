@@ -13,10 +13,8 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/theme"
 )
 
 // ComposerDraftState 封装单个聊天窗格的输入正文、附件、引文、待写草稿与欢迎区滚动状态。
@@ -26,10 +24,10 @@ type ComposerDraftState struct {
 	InputHandle, ComposerHandle                                                    ui.Element
 	Attachments                                                                    []PendingAttachment
 	AttachmentChips                                                                AttachmentChipSessionState
-	NextAttachmentID                                                               int
+	nextAttachmentID                                                               int
 	Quotes                                                                         []DraftQuote
 	QuoteChips                                                                     QuoteChipSessionState
-	NextQuoteID                                                                    int
+	nextQuoteID                                                                    int
 	QuotePreviewID, InputHistoryBackup                                             string
 	PendingDraft                                                                   string
 	PendingDraftSet, PendingDraftFromPopout, PendingDraftFromMain, PendingFocusEnd bool
@@ -166,26 +164,12 @@ func SwapInteractiveState(a, b *ComposerUIState) {
 	b.signals.BumpAutocomplete()
 }
 
-// SharedComposerCaches 汇总同一窗口内各聊天窗格共享的媒体位图缓存、Markdown 主题缓存、
-// 多槽文件引用解析缓存与媒体垃圾回收协调态，避免被按窗格重复实例化。
+// SharedComposerCaches 汇总同一窗口内各聊天窗格共享的媒体位图、视频缩略图与 Markdown 图片解码缓存，
+// 避免按窗格重复实例化。
 type SharedComposerCaches struct {
-	MediaBitmaps      MediaBitmapCache
-	VideoThumbs       VideoThumbCache
-	MarkdownImages    MarkdownImageCache
-	BaseMDTheme       *markdown.Theme
-	MdTheme           *markdown.Theme
-	BubbleMDTheme     *markdown.Theme
-	ThinkingMDTheme   *markdown.Theme
-	DocumentMDTheme   *markdown.Theme
-	MdThemeKey        MdThemeKey
-	MdAnimPalKey      MdAnimPaletteKey
-	MdAnimPal         theme.Palette
-	MdAnimPalValid    bool
-	MdTableWrap       map[string]bool
-	FileExistCache    map[string]WorkspacePathKind
-	FileExistCWD      string
-	FileRefCache      WorkspaceFileRefCache
-	ExtFileExistCache map[string]WorkspacePathKind
+	MediaBitmaps   MediaBitmapCache
+	VideoThumbs    VideoThumbCache
+	MarkdownImages MarkdownImageCache
 }
 
 // PendingAttachment 是输入框上挂着、尚未发出的附件（图片、文档、文本、文件夹或仅传名/路径的 bodiless 文件）。

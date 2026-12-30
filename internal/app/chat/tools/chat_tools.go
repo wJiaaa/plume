@@ -328,7 +328,7 @@ func (a *view) paneColumnHandle(cp *pane.ChatPane) ui.Element {
 
 func (a *view) planCardViewportCompactAndHeight(cp *pane.ChatPane, winSize ui.Size) (compact bool, maxCardH, stageW float32) {
 	winW, winH := winSize.Width, winSize.Height
-	stageW = a.app.ChatSplit.StageW
+	stageW = a.app.ChatSplit.StageW()
 	if cp != nil && cp.StageW > 0 {
 		stageW = cp.StageW
 	}

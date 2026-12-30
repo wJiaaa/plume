@@ -311,7 +311,7 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 		t.Fatalf("期望带行号打开 /safe/notes.md:42，实际=%v", previewedPaths)
 	}
 	var settingsStillOpen bool
-	uiLoop.Run(func() { settingsStillOpen = app.Settings.SettingsOpen })
+	uiLoop.Run(func() { settingsStillOpen = app.Settings.IsOpen() })
 	if settingsStillOpen {
 		t.Fatal("从设置页触发 file_preview 后应自动收起设置弹窗")
 	}

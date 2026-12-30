@@ -45,24 +45,24 @@ func TestResolveFilePreviewPathGuardsAndExtraDirs(t *testing.T) {
 		RT:        rt,
 		DataDir:   dataDir,
 		CurrentID: "s1",
-		Projects: []project.Project{
-			{
-				ID:      "proj-1",
-				Name:    "Main",
-				Path:    wsDir,
-				Folders: []string{extraDir},
-			},
-			{
-				ID:   "proj-2",
-				Name: "Other",
-				Path: otherProjectDir,
-			},
-		},
 		Sessions: []session.Summary{
 			{ID: "s1", ProjectID: "proj-1", CWD: wsDir},
 			{ID: "s2", CWD: t.TempDir()},
 		},
 	}
+	app.ReplaceProjects([]project.Project{
+		{
+			ID:      "proj-1",
+			Name:    "Main",
+			Path:    wsDir,
+			Folders: []string{extraDir},
+		},
+		{
+			ID:   "proj-2",
+			Name: "Other",
+			Path: otherProjectDir,
+		},
+	})
 
 	scratch1, err := rt.Data.ScratchMgr.EnsureSessionDir("s1")
 	if err != nil {
@@ -297,16 +297,28 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	t.Cleanup(stopObs)
 
 	startAt := time.UnixMilli(1700005000000)
-	app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Req: agent.ApprovalRequest{ID: "a1", SessionID: "s-obs"}},
-	}
 	app.AttachSessionView("s-obs", &state.SessionView{
 		Id:      "s-obs",
 		Cancel:  func() {},
 		TurnRun: statetranscript.TurnRunMetrics{StartedAt: startAt},
 	})
 	app.SyncAnyRunning()
-	app.BumpApprovals()
+	tt.Frame()
+
+	select {
+	case runFrame := <-frameCh:
+		if runFrame.SessionID != "s-obs" || !runFrame.Running || runFrame.WaitingCount != 0 ||
+			runFrame.Phase != pluginapi.LivePhaseThinking || runFrame.StartedAtMs != startAt.UnixMilli() ||
+			runFrame.Seq == 0 || runFrame.TextDelta != "" {
+			t.Fatalf("unexpected running session.live frame: %+v", runFrame)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for running session.live frame")
+	}
+
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Req: agent.ApprovalRequest{ID: "a1", SessionID: "s-obs"},
+	})
 	app.SidebarSignals().BumpSessions()
 	tt.Frame()
 
@@ -322,8 +334,7 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	}
 
 	stopObs()
-	app.AgentRuntime.Approvals = nil
-	app.BumpApprovals()
+	app.AgentRuntime.ClearApprovals()
 	tt.Frame()
 	select {
 	case extra := <-frameCh:
@@ -383,16 +394,15 @@ func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *
 	}
 	t.Cleanup(stopObs)
 
-	app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Req: agent.ApprovalRequest{ID: "a-short", SessionID: "s-short"}},
-	}
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Req: agent.ApprovalRequest{ID: "a-short", SessionID: "s-short"},
+	})
 	app.AttachSessionView("s-short", &state.SessionView{
 		Id:      "s-short",
 		Cancel:  func() {},
 		TurnRun: statetranscript.TurnRunMetrics{StartedAt: time.UnixMilli(1700006000000)},
 	})
 	app.SyncAnyRunning()
-	app.BumpApprovals()
 	app.SyncStageNav()
 	app.SidebarSignals().BumpSessions()
 	app.PluginsSignals().BumpUIMount()

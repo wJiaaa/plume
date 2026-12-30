@@ -64,11 +64,11 @@ func newCollabTestApp(t *testing.T, store *session.Store) (*state.App, *state.Ru
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []pane.ComposerModel{
-			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
-		},
-		ModelIdx: 0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+	})
+	a.SetModelIdx(0)
 	return a, rt, reg
 }
 

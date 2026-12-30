@@ -48,11 +48,11 @@ func newCollabTestState(t *testing.T, store *session.Store) (*state.App, *state.
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []pane.ComposerModel{
-			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
-		},
-		ModelIdx: 0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+	})
+	a.SetModelIdx(0)
 	return a, rt, reg
 }
 
@@ -171,8 +171,8 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 			RT:      rt,
 			DataDir: dataDir,
 			Views:   map[string]*state.SessionView{},
-			Models:  []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}},
 		}
+		a.ReplaceModels([]pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}})
 		a.InsertSessionSummary(session.Summary{ID: "parent-wake", Title: "Parent"}, 0)
 		a.InsertSessionSummary(session.Summary{ID: "archived-wake", Title: "Archived", Archived: true}, 0)
 
@@ -305,7 +305,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 	// 模拟冷重启：Sessions 中存在摘要，但 Views[childID] 为空（用户尚未打开子面板）。
 	a.ReplaceSessionList([]session.Summary{parentSum, childSum})
 	a.Views = map[string]*state.SessionView{}
-	a.Models = []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}})
 
 	sessCtl := sessionctl.New(a)
 	var (
@@ -407,12 +407,12 @@ func TestSubsessionTurnIsLaunchNotHuman(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.ReplaceSessionList([]session.Summary{parentSum, spawnedSum})
-	a.Models = []pane.ComposerModel{{
+	a.ReplaceModels([]pane.ComposerModel{{
 		Id:         "openai/gpt-5",
 		ProviderID: "openai",
 		ModelID:    "gpt-5",
 		Name:       "GPT-5",
-	}}
+	}})
 
 	type observedCause struct {
 		canAutoSpawn bool
@@ -499,7 +499,7 @@ func (s stubPeerApprovalOps) LiveStatuses(ctx context.Context, sessionIDs []stri
 	out := make(map[string]capext.PeerLiveInfo, len(sessionIDs))
 	_ = s.rt.CallUI(ctx, func() {
 		for _, sid := range sessionIDs {
-			for _, pa := range s.app.AgentRuntime.Approvals {
+			for _, pa := range s.app.AgentRuntime.Approvals() {
 				if pa != nil && pa.Req.SessionID == sid {
 					out[sid] = capext.PeerLiveInfo{WaitingApproval: true}
 					break
@@ -585,7 +585,7 @@ func TestApprovalChangeReleasesReadySiblingReportImmediately(t *testing.T) {
 	// 在主线程模拟 sib-b 进入人工审批并触发 SyncHumanWaitMetrics：不得主线程自锁，且须立即释放 sib-a 汇报并附带卡审兄弟尾注。
 	synced := make(chan struct{})
 	rt.Dispatch(func() {
-		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Req: agent.ApprovalRequest{ID: "ap-sib-b", SessionID: "sib-b", ToolName: "bash"},
 		})
 		a.SyncHumanWaitMetrics("sib-b", time.Now())
@@ -650,7 +650,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.ReplaceSessionList([]session.Summary{parentSum, childSum})
-	a.Models = []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}})
 
 	sessCtl := sessionctl.New(a)
 	turnCtl := turnctl.New(a, sessCtl)
@@ -719,10 +719,9 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	// 2. 卡人工审批态同时阻断 SteerSubsessionTurn 与 StopSessionExpectedTurnSync。
 	addApprovalDone := make(chan struct{})
 	rt.Dispatch(func() {
-		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Req: agent.ApprovalRequest{ID: "ap-child-1", SessionID: childSum.ID, ToolName: "bash"},
 		})
-		a.BumpApprovals()
 		close(addApprovalDone)
 	})
 	<-addApprovalDone
@@ -745,8 +744,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	// 3. 清除审批后：校验过期 expectedTurnID 拒绝停轮、不匹配停轮被阻断、匹配/空 expectedTurnID 成功停轮。
 	clearApprovalDone := make(chan struct{})
 	rt.Dispatch(func() {
-		a.AgentRuntime.Approvals = nil
-		a.BumpApprovals()
+		a.AgentRuntime.ClearApprovals()
 		close(clearApprovalDone)
 	})
 	<-clearApprovalDone

@@ -168,11 +168,12 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "sess-align"
 
-	host := &chattranscript.Host{
+	host := &chattranscript.Host{Deps: chattranscript.Deps{
 		Cards: &cards.Host{
 			OpenReviewPanel:     func(string, string, string, string, string, filechanges.Summary) {},
 			RequestDeliveryUndo: func(string, string, string, string, []string) {},
 		},
+	},
 	}
 
 	darkSig := ui.NewSignal(false)

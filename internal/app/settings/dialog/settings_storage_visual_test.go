@@ -73,7 +73,7 @@ func TestStorageSettingsDatePickerInteractionAndSpacing(t *testing.T) {
 	if st.IsStorageDatePickerOpen() {
 		t.Fatal("按 Escape 后日历弹层应关闭")
 	}
-	if !app.Settings.SettingsOpen {
+	if !app.Settings.IsOpen() {
 		t.Fatal("日历弹层打开时按 Escape 不得误关整个设置弹窗")
 	}
 

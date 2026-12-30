@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -70,21 +71,13 @@ func (a *app) writeTSXClipboardText(ctx context.Context, text string) error {
 		}
 		mygo.Clipboard.WriteText(text)
 	}
-	if a.RT != nil && a.RT.HasDispatch() {
-		done := make(chan struct{})
-		a.RT.Dispatch(func() {
-			defer close(done)
-			write()
-		})
-		select {
-		case <-done:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	if a.RT.CallUI(ctx, write) {
+		return nil
 	}
-	write()
-	return nil
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return errors.New("clipboard unavailable")
 }
 
 func (a *app) pickTSXPaths(
@@ -96,7 +89,7 @@ func (a *app) pickTSXPaths(
 	if deliver == nil {
 		return
 	}
-	// 因为系统对话框回调挂载在主线程 *state.App 上，所以先在调用线程取函数指针再把弹窗 I/O 放进后台协程。
+	// 因为系统对话框与宿主服务句柄挂载在主线程 *app 上，所以先在调用线程捕获指针再把弹窗 I/O 放进后台协程。
 	dlg := a.Host.OpenFileDialog
 	if opts.Directory {
 		dlg = a.Host.OpenDirDialog
@@ -111,40 +104,33 @@ func (a *app) pickTSXPaths(
 		Multiple:  !opts.Directory && opts.Multiple,
 	}
 	if !opts.Directory && len(opts.Extensions) > 0 {
-		name := strings.TrimSpace(opts.FilterName)
-		if name == "" {
-			name = "Files"
-		}
-		dlgOpts.Filters = []mygo.FileFilter{{Name: name, Extensions: opts.Extensions}}
+		dlgOpts.Filters = []mygo.FileFilter{{Name: cmp.Or(strings.TrimSpace(opts.FilterName), "Files"), Extensions: opts.Extensions}}
 	}
+	rt, lifeCtx, screenHost := a.RT, a.lifecycleCtx(), a.screenHost
 	a.spawnTSXTask(func() {
 		paths, err := dlg(dlgOpts)
-		if !extUI.IsAnyPluginSurfaceAlive(owner, generation, surfaceID) {
-			return
-		}
-		if err != nil {
-			deliver(pluginui.TSXPathPickResult{Status: "error", Error: err.Error()})
-			return
-		}
-		if len(paths) == 0 {
-			deliver(pluginui.TSXPathPickResult{Status: "canceled"})
-			return
-		}
-		verified, vErr := pluginui.ValidateTSXSelectedPaths(paths, opts.Directory)
-		if vErr != nil {
-			deliver(pluginui.TSXPathPickResult{Status: "error", Error: vErr.Error()})
-			return
-		}
-		// 因为 TSX 插件通过系统目录选择器显式取得用户授权，所以同步写入 files.export 白名单以对齐 HostActionPickDirectory。
-		if opts.Directory && a.screenHost != nil {
-			for _, dir := range verified {
-				if err := a.screenHost.AllowExportDir(owner, dir); err != nil {
-					deliver(pluginui.TSXPathPickResult{Status: "error", Error: err.Error()})
-					return
+		res := buildTSXPathPickResult(paths, err, opts.Directory)
+		// 因为 IsAnyPluginSurfaceAlive 需读取主线程独占的 nativeslots 状态，所以先经 CallUI 核验存活再写入导出目录白名单。
+		if res.Status == "ok" && opts.Directory && screenHost != nil {
+			alive := false
+			if !rt.CallUI(lifeCtx, func() {
+				alive = extUI.IsAnyPluginSurfaceAlive(owner, generation, surfaceID)
+			}) || !alive {
+				return
+			}
+			for _, dir := range res.Paths {
+				if allowErr := screenHost.AllowExportDir(owner, dir); allowErr != nil {
+					res = pluginui.TSXPathPickResult{Status: "error", Error: allowErr.Error()}
+					break
 				}
 			}
 		}
-		deliver(pluginui.TSXPathPickResult{Status: "ok", Paths: verified})
+		// 回到 UI 主线程复核表面存活后再投递，同时保证文件拖放控件的 onResult 在主线程执行。
+		rt.PostUI(func() {
+			if extUI.IsAnyPluginSurfaceAlive(owner, generation, surfaceID) {
+				deliver(res)
+			}
+		})
 	})
 }
 
@@ -471,7 +457,7 @@ func (a *app) deliverTSXChatPrompt(panes *sync.Map, pluginID, surfaceID, session
 	}
 	sid := strings.TrimSpace(sessionID)
 	runOnUI := func() bool {
-		if !a.tsxOwnsSession(pluginID, sid) {
+		if a.closing.Load() || !a.tsxOwnsSession(pluginID, sid) {
 			return false
 		}
 		sent := false
@@ -494,11 +480,13 @@ func (a *app) deliverTSXChatPrompt(panes *sync.Map, pluginID, surfaceID, session
 		}
 		return true
 	}
-	if theme.TryCurrentUI() == nil && a.RT != nil && a.RT.HasDispatch() {
+	if theme.TryCurrentUI() == nil && a.RT != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		ok := false
-		if !a.RT.CallUI(ctx, func() { ok = runOnUI() }) {
+		if !a.RT.CallUI(ctx, func() {
+			ok = runOnUI()
+		}) {
 			return false
 		}
 		return ok
@@ -564,8 +552,9 @@ func (a *app) tsxHostProjects() []pluginui.TSXHostProjectInfo {
 		return nil
 	}
 	_ = a.SidebarSignals().WatchProjects()
-	out := make([]pluginui.TSXHostProjectInfo, 0, len(a.Projects))
-	for _, p := range a.Projects {
+	projects := a.Projects()
+	out := make([]pluginui.TSXHostProjectInfo, 0, len(projects))
+	for _, p := range projects {
 		out = append(out, pluginui.TSXHostProjectInfo{ID: p.ID, Name: p.Name, Path: p.Path})
 	}
 	return out

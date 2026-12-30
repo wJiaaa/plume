@@ -403,7 +403,7 @@ func (a *view) resolveElicitation(cp *pane.ChatPane, pa *state.PendingApproval, 
 	if !settled {
 		return nil
 	}
-	for i, item := range a.app.AgentRuntime.Approvals {
+	for i, item := range a.app.AgentRuntime.Approvals() {
 		if item == pa {
 			a.removeApprovalAt(i, pa.Req.ID)
 			break

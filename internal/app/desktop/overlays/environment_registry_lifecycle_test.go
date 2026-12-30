@@ -74,17 +74,19 @@ func TestEnvironmentCardReviewDiffStatUpdatesOnLineCountChange(t *testing.T) {
 	})
 
 	host := &Host{
-		PanelNavigationHost: PanelNavigationHost{
-			OpenGitPanel: func() {},
-		},
-		EnvironmentOpsHost: EnvironmentOpsHost{
-			PopulateEnvironmentGitHost: func(eh *envview.Host, dir string) {
-				if st, ok := app.GitStatusFor(dir); ok {
-					cp := st
-					eh.GitRepoChecked = true
-					eh.GitIsRepo = cp.IsRepo
-					eh.GitStatus = &cp
-				}
+		Deps: Deps{
+			PanelNavigationHost: PanelNavigationHost{
+				OpenGitPanel: func() {},
+			},
+			EnvironmentOpsHost: EnvironmentOpsHost{
+				PopulateEnvironmentGitHost: func(eh *envview.Host, dir string) {
+					if st, ok := app.GitStatusFor(dir); ok {
+						cp := st
+						eh.GitRepoChecked = true
+						eh.GitIsRepo = cp.IsRepo
+						eh.GitStatus = &cp
+					}
+				},
 			},
 		},
 	}
@@ -171,24 +173,26 @@ func TestEnvironmentToggleOverlaysAndNotifyFollowLiveLocale(t *testing.T) {
 
 	var seenNotifyLocales []string
 	host := &Host{
-		PluginSlotsHost: PluginSlotsHost{
-			NotificationItems: func(m locales.Messages) []stateplugins.NotificationItem {
-				seenNotifyLocales = append(seenNotifyLocales, m.Locale())
-				return []stateplugins.NotificationItem{{
-					ID:     "n-1",
-					Title:  m.RailNotifications(),
-					Unread: true,
-				}}
-			},
-			EnvironmentSections: func(_ stateplugins.EnvironmentSectionReq, m locales.Messages) []envview.SectionSnapshot {
-				return []envview.SectionSnapshot{{
-					ID:         "plugin-sec",
-					Place:      envview.PlaceOutput,
-					Order:      50,
-					Label:      m.EnvSectionJobs(),
-					Attention:  m.EnvSectionJobs(),
-					HasContent: true,
-				}}
+		Deps: Deps{
+			PluginSlotsHost: PluginSlotsHost{
+				NotificationItems: func(m locales.Messages) []stateplugins.NotificationItem {
+					seenNotifyLocales = append(seenNotifyLocales, m.Locale())
+					return []stateplugins.NotificationItem{{
+						ID:     "n-1",
+						Title:  m.RailNotifications(),
+						Unread: true,
+					}}
+				},
+				EnvironmentSections: func(_ stateplugins.EnvironmentSectionReq, m locales.Messages) []envview.SectionSnapshot {
+					return []envview.SectionSnapshot{{
+						ID:         "plugin-sec",
+						Place:      envview.PlaceOutput,
+						Order:      50,
+						Label:      m.EnvSectionJobs(),
+						Attention:  m.EnvSectionJobs(),
+						HasContent: true,
+					}}
+				},
 			},
 		},
 	}
@@ -284,17 +288,19 @@ func TestDockedEnvBandsRefreshFineGrained(t *testing.T) {
 	})
 
 	host := &Host{
-		PanelNavigationHost: PanelNavigationHost{
-			OpenGitPanel: func() {},
-		},
-		EnvironmentOpsHost: EnvironmentOpsHost{
-			PopulateEnvironmentGitHost: func(eh *envview.Host, dir string) {
-				if st, ok := app.GitStatusFor(dir); ok {
-					cp := st
-					eh.GitRepoChecked = true
-					eh.GitIsRepo = cp.IsRepo
-					eh.GitStatus = &cp
-				}
+		Deps: Deps{
+			PanelNavigationHost: PanelNavigationHost{
+				OpenGitPanel: func() {},
+			},
+			EnvironmentOpsHost: EnvironmentOpsHost{
+				PopulateEnvironmentGitHost: func(eh *envview.Host, dir string) {
+					if st, ok := app.GitStatusFor(dir); ok {
+						cp := st
+						eh.GitRepoChecked = true
+						eh.GitIsRepo = cp.IsRepo
+						eh.GitStatus = &cp
+					}
+				},
 			},
 		},
 	}
@@ -443,15 +449,23 @@ func TestRepoScriptsCacheBelongsToHostAndSurvivesRewire(t *testing.T) {
 		t.Fatalf("Host 缓存应保存扫描结果并推进修订号：scripts=%+v rev=%d", cache.Scripts, rev)
 	}
 
-	// 重接线前通过 PreserveRuntimeStateFrom 继承既有指针与信号订阅，避免缓存与修订订阅丢失。
-	var rewired Host
-	rewired.PreserveRuntimeStateFrom(host)
-	if rewired.RepoScriptsCache() != cache {
-		t.Fatal("PreserveRuntimeStateFrom 必须保留原 *RepoScriptsCacheState 指针")
+	origEnvReg := v.ensureEnvRegistry()
+	// 重装配时仅替换 Deps，私有运行态指针与信号订阅必须原样保留。
+	host.Deps = Deps{
+		WatchArchivedClearConfirm: func() bool { return true },
 	}
-	rewired.RepoScriptsCache().BumpRev()
+	if host.WatchArchivedClearConfirm == nil || !host.WatchArchivedClearConfirm() {
+		t.Fatal("替换 Deps 后应生效新的依赖回调")
+	}
+	if host.RepoScriptsCache() != cache {
+		t.Fatal("替换 Deps 后必须保留原 *RepoScriptsCacheState 指针")
+	}
+	if newView(app, host).ensureEnvRegistry() != origEnvReg {
+		t.Fatal("替换 Deps 后必须保留原 *envreg.Registry 指针")
+	}
+	host.RepoScriptsCache().BumpRev()
 	tt.Frame()
 	if rev != 2 {
-		t.Fatalf("重接线后推进修订号应继续唤醒原订阅者，got=%d", rev)
+		t.Fatalf("重装配后推进修订号应继续唤醒原订阅者，got=%d", rev)
 	}
 }

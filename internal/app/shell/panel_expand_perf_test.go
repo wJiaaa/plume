@@ -238,7 +238,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 	defer ticker.Stop()
 	deadline := time.After(3 * time.Second)
 	for {
-		ref = chatfilelink.ResolveWorkspaceFileRef(&h.app.App, dir, "sample.go:3", h.ctx)
+		ref = chatfilelink.ResolveWorkspaceFileRef(&h.app.App, &h.app.chat.filelink, dir, "sample.go:3", h.ctx)
 		if ref.Ok {
 			break
 		}
@@ -251,17 +251,17 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 	if ref.AbsPath != filePath || ref.Line != 3 {
 		t.Fatalf("解析结果异常：%+v", ref)
 	}
-	if h.app.Composer.FileRefCache.SlotCount() == 0 {
+	if slots, _ := chatfilelink.FileRefCacheStats(&h.app.chat.filelink); slots == 0 {
 		t.Fatal("解析就绪后应写入 fileRefCache")
 	}
 	// 同版本二次查询应直接命中快表返回相同结果。
-	ref2 := chatfilelink.ResolveWorkspaceFileRef(&h.app.App, dir, "sample.go:3", h.ctx)
+	ref2 := chatfilelink.ResolveWorkspaceFileRef(&h.app.App, &h.app.chat.filelink, dir, "sample.go:3", h.ctx)
 	if !ref2.Ok || ref2.AbsPath != filePath || ref2.Line != 3 {
 		t.Fatalf("快表命中结果异常：%+v", ref2)
 	}
 	// 调用失效入口后应清空快表。
 	chatfilelink.InvalidateFileExistCache(&h.app.App, &h.app.chat.filelink)
-	if h.app.Composer.FileRefCache.SlotCount() != 0 {
+	if slots, _ := chatfilelink.FileRefCacheStats(&h.app.chat.filelink); slots != 0 {
 		t.Fatal("invalidateFileExistCache 应清空 fileRefCache")
 	}
 }

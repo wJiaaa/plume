@@ -50,7 +50,7 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
-	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+	host := &Host{Deps: Deps{Composer: &composer.Host{Tools: &chattools.Host{}}}}
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
@@ -149,7 +149,8 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 	advanceFrames(tt, 14, 20*time.Millisecond)
 
 	// 2. 红线受保护审批卡：隐藏分体下拉入口，只保留单「允许一次」按钮。
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		AllowFeedback: true,
 		Req: agent.ApprovalRequest{
 			ID:           "inline-apr-redline",
@@ -161,8 +162,7 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 			AllowAlways:  true,
 		},
 		RespCh: make(chan agent.ApprovalDecision, 1),
-	}}
-	a.BumpApprovals()
+	})
 	advanceFrames(tt, 14, 20*time.Millisecond)
 	if tt.HasText(msgs.ApprovalMoreOptionsAria()) || tt.HasText(msgs.ApprovalAllowAlways()) {
 		t.Fatalf("红线保护卡不得出现长期授权下拉入口，texts=%q", tt.Texts())
@@ -183,12 +183,12 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 			}},
 		},
 	}, func(mcp.ElicitAnswer) error { return nil })
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind:   statewf.RequestKindElicitation,
 		Req:    agent.ApprovalRequest{ID: "inline-elicit-1", SessionID: sv.Id, Title: msgs.ExtElicitCardTitle()},
 		Elicit: elicitForm,
-	}}
-	a.BumpApprovals()
+	})
 	advanceFrames(tt, 16, 20*time.Millisecond)
 
 	elicitInfo, ok := tt.AccessByRole(ui.RoleDialog, msgs.ExtElicitCardTitle())
@@ -227,20 +227,21 @@ func TestInlineRequestAwayPillScrollAndComposerUpFocus(t *testing.T) {
 
 	var resolved workflow.AskUserReply
 	resolvedCount := 0
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{
-			Tools: &chattools.Host{
+			Tools: &chattools.Host{Deps: chattools.Deps{
 				ResolveAskUser: func(reqID string, reply workflow.AskUserReply) {
 					resolved = reply
 					resolvedCount++
-					a.AgentRuntime.Approvals = nil
-					a.BumpApprovals()
+					a.AgentRuntime.ClearApprovals()
 				},
 			},
+			},
 		},
+	},
 	}
 
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req:  agent.ApprovalRequest{ID: "inline-ask-1", SessionID: sv.Id, ToolName: "ask_user", Title: "选择执行策略"},
 		AskPayload: &workflow.AskUserInput{
@@ -255,7 +256,7 @@ func TestInlineRequestAwayPillScrollAndComposerUpFocus(t *testing.T) {
 				},
 			}},
 		},
-	}}
+	})
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	tt := ui.NewTester(func() {

@@ -25,13 +25,13 @@ func TestSettingsSectionSwitchDirAndWebViewGuard(t *testing.T) {
 		t.Fatalf("从外部插件设置页切回顶部应返回 -1，实际=%d", got)
 	}
 
-	v := newView(&state.App{}, &Host{
+	v := newView(&state.App{}, &Host{Deps: Deps{
 		Plugins: &PluginSlotsHost{
 			IsHTMLSettings: func(pluginID string) bool {
 				return pluginID == "com.example.html-settings"
 			},
 		},
-	})
+	}})
 	if !v.isHTMLWebViewSettingsSection(statenav.SettingsSectionID("ext-settings:com.example.html-settings")) {
 		t.Fatalf("外置 HTML 设置页应识别为 WKWebView 页面以防 OpHole 闪烁")
 	}

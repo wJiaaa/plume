@@ -22,7 +22,7 @@ const capextUICallTimeout = 4 * time.Second
 // NewCapextDeps 构造接入 capext.Deps.Appearance 所需的网关依赖集合，
 // 全部偏好读写与系统主题切换均经 RT.CallUI 切回主 UI 线程，避免跨线程直接碰触 state.App。
 func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
-	if a == nil || a.Appearance.Service == nil {
+	if a == nil || h == nil || h.service == nil {
 		return nil
 	}
 	runOnUI := func(fn func() error) error {
@@ -38,7 +38,7 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 		return outErr
 	}
 	return &capextappearance.Deps{
-		Service: a.Appearance.Service,
+		Service: h.service,
 		DataDir: a.DataDir,
 		ReadHostState: func() capextappearance.HostPrefsSnapshot {
 			var snap capextappearance.HostPrefsSnapshot
@@ -65,7 +65,7 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 				a.Appearance.BumpBackdrop()
 				a.NotifyPopoutWindows()
 				h.NotifyThumbReady()
-				PruneOrphanBackdrops(a)
+				PruneOrphanBackdrops(a, h)
 				return nil
 			})
 		},
@@ -99,6 +99,7 @@ func ResolvePluginImageRef(a *state.App, h *Host, ref string) (*ui.Bitmap, bool)
 // 仅向回调回传不透明 ImageRef 与基本文件名（绝不向任何 TSX 插件暴露本地绝对路径）。
 func StartAsyncPluginImageImport(
 	a *state.App,
+	h *Host,
 	owner, generation, surfaceID string,
 	droppedPaths []string,
 	isSurfaceAlive func(owner, generation, surfaceID string) bool,
@@ -120,7 +121,7 @@ func StartAsyncPluginImageImport(
 	deliver := func(status, imageRef, fileName, errMsg string) {
 		if isSurfaceAlive != nil && !isSurfaceAlive(owner, generation, surfaceID) {
 			if imageRef != "" {
-				PruneOrphanBackdrops(a)
+				PruneOrphanBackdrops(a, h)
 			}
 			return
 		}

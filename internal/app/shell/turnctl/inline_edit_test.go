@@ -30,7 +30,7 @@ func TestSubmitInlineEditLocksPaneSessionAndResendsSync(t *testing.T) {
 	modelB := modelA
 	modelB.Id = "eng-prov/model-b"
 	modelB.ModelID = "model-b"
-	a.Models = []pane.ComposerModel{modelA, modelB}
+	a.ReplaceModels([]pane.ComposerModel{modelA, modelB})
 
 	sA, err := store.CreateWithOptions(ctx, session.CreateOptions{Model: modelA.Id, HarnessID: modelA.AgentID})
 	if err != nil {

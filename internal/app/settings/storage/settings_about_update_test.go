@@ -37,7 +37,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 
 	var installClicked, pauseClicked, resumeClicked, relaunchClicked atomic.Int32
 	var switchedChannel string
-	host := &Host{
+	host := &Host{Deps: Deps{
 		AppVersionString:     func() string { return "0.1.0" },
 		InstallPendingUpdate: func() { installClicked.Add(1) },
 		PausePendingUpdate:   func() { pauseClicked.Add(1) },
@@ -45,7 +45,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 		RelaunchForUpdate:    func() { relaunchClicked.Add(1) },
 		CheckForUpdates:      func(bool) {},
 		SetUpdateChannel:     func(ch string) { switchedChannel = ch },
-	}
+	}}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -193,10 +193,10 @@ func TestAboutPageCheckingStateNoDuplicateTextAndMarkdownNotes(t *testing.T) {
 	a.HostRuntime.Upd = stateupd.UpdateState{
 		Status: stateupd.UpdateChecking,
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
 		AppVersionString: func() string { return "0.3.2" },
 		CheckForUpdates:  func(bool) {},
-	}
+	}}
 
 	darkSig := ui.NewSignal(false)
 	tester := ui.NewTester(func() {

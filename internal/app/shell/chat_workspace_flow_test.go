@@ -134,7 +134,7 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 	sKeep = setWorkspace(sKeep.ID, keepDir)
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, sKeep)
 	h.applyUntil("删除非空散聊后台扫描临时工作区完成", func() bool {
-		return h.app.SessionList.ConfirmDelete != nil && !h.app.SessionList.ConfirmDelete.Probing
+		return h.app.SessionList.ConfirmDelete() != nil && !h.app.SessionList.ConfirmDelete().Probing
 	})
 	h.settle()
 	if !h.tester.HasText("临时工作区包含 1 个文件") {
@@ -164,7 +164,7 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 	sPurge = setWorkspace(sPurge.ID, purgeDir)
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, sPurge)
 	h.applyUntil("一并清理散聊后台扫描临时工作区完成", func() bool {
-		return h.app.SessionList.ConfirmDelete != nil && !h.app.SessionList.ConfirmDelete.Probing
+		return h.app.SessionList.ConfirmDelete() != nil && !h.app.SessionList.ConfirmDelete().Probing
 	})
 	h.settle()
 	if err := h.tester.Click("同时删除临时工作区文件"); err != nil {

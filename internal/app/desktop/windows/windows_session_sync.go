@@ -102,18 +102,7 @@ func (a *view) cleanupSessionWindowOverlays(sw *state.SessionPopoutWindow) {
 			a.app.AgentRuntime.Workflow.UndoConfirm = nil
 			a.app.AgentRuntime.Workflow.BumpUndoConfirm()
 		}
-		hadMenuDialog := false
-		if rn := a.app.SessionList.Rename; rn != nil && swScope.OwnsSharedConfirm(rn.WindowID) {
-			a.app.SessionList.Rename = nil
-			hadMenuDialog = true
-		}
-		if dl := a.app.SessionList.ConfirmDelete; dl != nil && swScope.OwnsSharedConfirm(dl.WindowID) {
-			a.app.SessionList.ConfirmDelete = nil
-			hadMenuDialog = true
-		}
-		if hadMenuDialog {
-			a.app.SidebarSignals().BumpMenus()
-		}
+		a.app.SessionList.CloseDialogsForWindow(swScope)
 		swScope.Confirms.Reset()
 		swScope.SetFileCandidates(nil)
 	}

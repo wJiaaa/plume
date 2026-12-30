@@ -114,7 +114,7 @@ func ResolveFilePreviewPath(a *state.App, sessionID, rawPath string) (string, er
 		allowedRoots = append(allowedRoots, scratchDir, cwd)
 		allowedRoots = append(allowedRoots, extraDirs...)
 		if a != nil {
-			for _, proj := range a.Projects {
+			for _, proj := range a.Projects() {
 				if root := strings.TrimSpace(proj.Path); root != "" && !slices.Contains(allowedRoots, root) {
 					allowedRoots = append(allowedRoots, root)
 				}

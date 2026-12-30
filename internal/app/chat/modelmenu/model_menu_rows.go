@@ -112,7 +112,7 @@ func buildVisibleMenuWindow(a *view, ps *state.PaneScope, snap menuSnapshot, sea
 	n := endIdx - startIdx
 	refs := make([]visibleRowRef, 0, n)
 	byKey := make(map[string]visibleMenuRowData, n)
-	models := a.app.Models
+	models := a.app.Models()
 	for i := startIdx; i < endIdx; i++ {
 		item := items[i]
 		sec := snap.sections[item.sectionIdx]

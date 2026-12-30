@@ -546,12 +546,14 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "sess-parent"
 	toolsHost := &chattools.Host{
-		SessionActions: &stubToolsSessionActions{
-			titleByID: func(id string) string {
-				if s, ok := a.FindSession(id); ok {
-					return s.Title
-				}
-				return id
+		Deps: chattools.Deps{
+			SessionActions: &stubToolsSessionActions{
+				titleByID: func(id string) string {
+					if s, ok := a.FindSession(id); ok {
+						return s.Title
+					}
+					return id
+				},
 			},
 		},
 	}
@@ -566,8 +568,10 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	}, respCh, time.Now().Add(5*time.Minute))
 
 	cpChild := chattranscript.NewChildPane(&chattranscript.Host{
-		Tools:    toolsHost,
-		Composer: &chatcomposer.Host{Tools: toolsHost},
+		Deps: chattranscript.Deps{
+			Tools:    toolsHost,
+			Composer: &chatcomposer.Host{Tools: toolsHost},
+		},
 	})
 	t.Cleanup(cpChild.ReleaseAll)
 
@@ -677,13 +681,15 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 	var opened []string
 	openSess := func(id string) { opened = append(opened, id) }
 	trHost := &chattranscript.Host{
-		OpenSession: openSess,
-		Cards: &chattranscript.CardsHost{
-			OpenSession:      openSess,
-			MatchToolCard:    probe.MatchToolCard,
-			BuildToolCard:    probe.BuildToolCard,
-			MatchDeliveryRow: probe.MatchDeliveryRow,
-			BuildDeliveryRow: probe.BuildDeliveryRow,
+		Deps: chattranscript.Deps{
+			OpenSession: openSess,
+			Cards: &chattranscript.CardsHost{
+				OpenSession:      openSess,
+				MatchToolCard:    probe.MatchToolCard,
+				BuildToolCard:    probe.BuildToolCard,
+				MatchDeliveryRow: probe.MatchDeliveryRow,
+				BuildDeliveryRow: probe.BuildDeliveryRow,
+			},
 		},
 	}
 
@@ -862,13 +868,13 @@ func TestPeerLetterSkipsAutoTitleAndRendersRow(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Models = []pane.ComposerModel{{
+	h.app.ReplaceModels([]pane.ComposerModel{{
 		Id:         "openai/gpt-5",
 		ProviderID: "openai",
 		ModelID:    "gpt-5",
 		Name:       "GPT-5",
-	}}
-	if mdl, _, _, _, ok := h.app.turns.ResolveAutoTitleTarget("", peerText, h.app.Models[0]); ok || mdl != nil {
+	}})
+	if mdl, _, _, _, ok := h.app.turns.ResolveAutoTitleTarget("", peerText, h.app.Models()[0]); ok || mdl != nil {
 		t.Fatalf("跨会话来信合成正文不得触发首轮自动标题生成: ok=%v mdl=%v", ok, mdl)
 	}
 
@@ -887,7 +893,9 @@ func TestPeerLetterSkipsAutoTitleAndRendersRow(t *testing.T) {
 	a.Composer.Panes.Primary.SessionID = "sess-target"
 	a.Composer.Panes.Primary.StageW = 760
 	trHost := &chattranscript.Host{
-		OpenSession: func(sid string) { opened = append(opened, sid) },
+		Deps: chattranscript.Deps{
+			OpenSession: func(sid string) { opened = append(opened, sid) },
+		},
 	}
 	sv := &state.SessionView{
 		Id:            "sess-target",
@@ -958,8 +966,8 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 	dirB := t.TempDir()
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dirA)
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dirB)
-	projA := h.app.Projects[0]
-	projB := h.app.Projects[1]
+	projA := h.app.Projects()[0]
+	projB := h.app.Projects()[1]
 
 	sessA, err := h.store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: projA.ID, CWD: dirA, Title: "项目A主会话"})
 	if err != nil {

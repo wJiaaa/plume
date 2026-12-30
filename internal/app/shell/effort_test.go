@@ -145,7 +145,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 
 	// 清除空白页临时档位与继承记忆后修改全局偏好，滑杆状态应同步对齐。
 	h.app.Composer.DraftThinkingEffort = ""
-	h.app.LastChosenThinkingEffort = ""
+	h.app.SetLastChosenThinkingEffort("")
 	h.app.Prefs.SetThinkingEffort(string(llm.ThinkingLow))
 	h.notifyAll()
 	h.tester.Frame()
@@ -229,8 +229,8 @@ func TestThinkingEffortNewSessionInheritancePriorityAndSettingsReset(t *testing.
 	}
 	h.tester.ClickAt(medItem.Bounds.Center())
 	h.settle()
-	if h.app.LastChosenThinkingEffort != "" {
-		t.Fatalf("设置页修改全局默认后应清空跨会话记忆，实际 %q", h.app.LastChosenThinkingEffort)
+	if h.app.LastChosenThinkingEffort() != "" {
+		t.Fatalf("设置页修改全局默认后应清空跨会话记忆，实际 %q", h.app.LastChosenThinkingEffort())
 	}
 	if got := h.app.ThinkingEffortForSession(""); got != llm.ThinkingMedium {
 		t.Fatalf("设置页修改全局默认后新会话应立即生效 medium，实际 %q", got)

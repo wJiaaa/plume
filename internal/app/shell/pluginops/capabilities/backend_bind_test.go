@@ -218,7 +218,7 @@ func TestBindSingleCommitIdempotentUnbindAndMidwayRollback(t *testing.T) {
 		t.Fatalf("expected sentinel rollback error, got %v", bindErr)
 	}
 	// 验证 MCP 钩子已恢复为空。
-	if rt.Ext.DynamicMCPServers != nil || rt.Ext.PluginMCPDirs != nil {
+	if rt.Ext.DynamicMCPServers() != nil || rt.Ext.PluginMCPDirs() != nil {
 		t.Fatal("A011 rollback failed: rt.Ext MCP hooks were not restored")
 	}
 	// 验证 Steward 已解绑（Claim 返回不可用）。
@@ -285,7 +285,7 @@ func TestBindSingleCommitIdempotentUnbindAndMidwayRollback(t *testing.T) {
 	if extraCalls.Load() != 1 {
 		t.Fatalf("N003: ExtraDeps should be invoked once, got %d", extraCalls.Load())
 	}
-	if rt.Ext.DynamicMCPServers == nil || rt.Ext.PluginMCPDirs == nil {
+	if rt.Ext.DynamicMCPServers() == nil || rt.Ext.PluginMCPDirs() == nil {
 		t.Fatal("Bind must wire DynamicMCPServers and PluginMCPDirs")
 	}
 	if boundBridge.Snapshot == nil || boundBridge.RegistryGen == nil {
@@ -317,7 +317,7 @@ func TestBindSingleCommitIdempotentUnbindAndMidwayRollback(t *testing.T) {
 	// 幂等解注册：连续调用两次安全无 panic，并撤销所有绑定。
 	unbind()
 	unbind()
-	if rt.Ext.DynamicMCPServers != nil || rt.Ext.PluginMCPDirs != nil {
+	if rt.Ext.DynamicMCPServers() != nil || rt.Ext.PluginMCPDirs() != nil {
 		t.Fatal("unbind must restore rt.Ext MCP hooks")
 	}
 	pluginRT.AgentRegistry().OnProviderChanged("com.example.eng")
@@ -361,10 +361,8 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 	rt.BindDispatch(func(fn func()) { fn() })
 
 	app := &state.App{
-		RT:       rt,
-		DataDir:  dataDir,
-		Projects: []project.Project{{ID: "p1", Name: "Alpha", Path: "/tmp/alpha"}},
-		Models:   []pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}},
+		RT:      rt,
+		DataDir: dataDir,
 		Views: map[string]*state.SessionView{
 			"s1": {Id: "s1", Cancel: func() {}},
 		},
@@ -372,12 +370,14 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{},
 		},
 	}
+	app.ReplaceProjects([]project.Project{{ID: "p1", Name: "Alpha", Path: "/tmp/alpha"}})
+	app.ReplaceModels([]pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}})
 	app.AgentRuntime.Workflow.EnsureInit()
-	app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind:      "approval",
 		ExpiresAt: time.Unix(1700000000, 0).UTC(),
 		Req:       agent.ApprovalRequest{ID: "ap-1", SessionID: "s1", ToolName: "bash", Title: "Run tests"},
-	}}
+	})
 
 	var (
 		steeredText  string
@@ -645,10 +645,10 @@ func TestBackendAndDesktopModelsListImageCatalogSeparationAndPriority(t *testing
 	t.Cleanup(func() { deskRT.Close(time.Second, nil, nil) })
 	app := &state.App{
 		RT: deskRT,
-		Models: []pane.ComposerModel{
-			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
-		},
 	}
+	app.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
+	})
 	projectOverride := "openai/gpt-image-1"
 	deskPluginRT := pluginruntime.New(dataDir, func(fn func()) { fn() })
 	t.Cleanup(func() { _ = deskPluginRT.Close(ctx) })

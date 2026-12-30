@@ -116,7 +116,7 @@ func (a *view) buildDockedEnvironmentCardLive(cp *pane.ChatPane, envState *envvi
 				sh = max(primary.EnsureStageH().Get(), primary.StageH)
 			}
 			if sh <= 0 {
-				sh = a.app.ChatSplit.StageH
+				sh = a.app.ChatSplit.StageH()
 			}
 			if sh <= 0 {
 				return 0

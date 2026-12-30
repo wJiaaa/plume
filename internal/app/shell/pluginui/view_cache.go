@@ -30,8 +30,8 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 	if a == nil {
 		return nil
 	}
-	if a.tsxHost != nil {
-		return a.tsxHost
+	if ctrl := a.tsxHost.Load(); ctrl != nil {
+		return ctrl
 	}
 	mgr := a.cfg.Manager
 	deps := tsxhost.AdapterDeps{
@@ -53,20 +53,22 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 	if mgr != nil {
 		bindManagerToTSXDeps(&deps, mgr, a)
 	}
-	a.tsxHost = tsxhost.NewControllerFromAdapter(deps)
-	a.tsxHost.BindPageKeepAlive(a.tsxKeepAlive)
+	ctrl := tsxhost.NewControllerFromAdapter(deps)
+	ctrl.BindPageKeepAlive(a.tsxKeepAlive)
+	// 因为后台停止回调并发调用 OnPluginInstanceStopped，所以须在控制器构造与保活绑定完成后原子发布。
+	a.tsxHost.Store(ctrl)
 	if mgr != nil {
 		mgr.SetTSXHooks(&htmlhost.TSXHooks{
-			Publish:           a.tsxHost.DispatchPublishEvent,
-			UnmountCard:       a.tsxHost.UnmountSurface,
-			Identity:          a.tsxHost.SurfaceIdentity,
-			WaitIdentity:      a.tsxHost.WaitSurfaceIdentity,
-			WindowOwner:       a.tsxHost.SurfaceWindowOwnership,
-			DispatchHostEvent: a.tsxHost.DispatchHostEvent,
-			UpdateToolCard:    a.tsxHost.UpdateToolCardContext,
+			Publish:           ctrl.DispatchPublishEvent,
+			UnmountCard:       ctrl.UnmountSurface,
+			Identity:          ctrl.SurfaceIdentity,
+			WaitIdentity:      ctrl.WaitSurfaceIdentity,
+			WindowOwner:       ctrl.SurfaceWindowOwnership,
+			DispatchHostEvent: ctrl.DispatchHostEvent,
+			UpdateToolCard:    ctrl.UpdateToolCardContext,
 		})
 	}
-	return a.tsxHost
+	return ctrl
 }
 
 func bindManagerToTSXDeps(deps *tsxhost.AdapterDeps, mgr *htmlhost.Manager, a *ExternalUIAdapter) {
@@ -128,8 +130,11 @@ func (a *ExternalUIAdapter) BindTSXMedia(hooks TSXMediaHooks) {
 
 // OnPluginInstanceStopped 在插件子进程退出或空闲回收后通知 TSX 宿主清空已失效实例代际的挂载缓存。
 func (a *ExternalUIAdapter) OnPluginInstanceStopped(pluginID string, stoppedGen uint64) {
-	if a != nil && a.tsxHost != nil {
-		a.tsxHost.ResetInstance(pluginID, stoppedGen)
+	if a == nil {
+		return
+	}
+	if ctrl := a.tsxHost.Load(); ctrl != nil {
+		ctrl.ResetInstance(pluginID, stoppedGen)
 	}
 }
 
@@ -141,9 +146,9 @@ func (a *ExternalUIAdapter) CloseTSXHost() {
 	if a.cfg.Manager != nil {
 		a.cfg.Manager.SetTSXHooks(nil)
 	}
-	if a.tsxHost != nil {
-		a.tsxHost.Close()
-		a.tsxHost = nil
+	ctrl := a.tsxHost.Swap(nil)
+	if ctrl != nil {
+		ctrl.Close()
 		a.bumpModalRev()
 	} else if a.tsxKeepAlive != nil {
 		a.tsxKeepAlive.Close()
@@ -158,7 +163,8 @@ func (a *ExternalUIAdapter) IsAnyPluginSurfaceAlive(owner, generation, surfaceID
 	if a.IsNativeSlotSurfaceAlive(owner, generation, surfaceID) {
 		return true
 	}
-	return a.tsxHost != nil && a.tsxHost.IsSurfaceOpen(owner, generation, surfaceID)
+	ctrl := a.tsxHost.Load()
+	return ctrl != nil && ctrl.IsSurfaceOpen(owner, generation, surfaceID)
 }
 
 // NativeSlotsHooks 定义壳层向 ExternalUIAdapter 注入的最小目录订阅、模态协同与遮挡检测回调。
@@ -257,10 +263,11 @@ func (a *ExternalUIAdapter) BindNativeSlots(hooks NativeSlotsHooks) {
 			a.cleanupTSXSurface(surfaceID, reason)
 		},
 		TSXModalStyle: func(surfaceID string) (maxW, maxH float32, backdropStyle string, ok bool) {
-			if a.tsxHost == nil {
+			ctrl := a.tsxHost.Load()
+			if ctrl == nil {
 				return 0, 0, "", false
 			}
-			ms, found := a.tsxHost.ModalStyle(surfaceID)
+			ms, found := ctrl.ModalStyle(surfaceID)
 			if !found {
 				return 0, 0, "", false
 			}
@@ -393,7 +400,7 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 			if appState.Host.ClosePanelAddMenu != nil {
 				appState.Host.ClosePanelAddMenu()
 			}
-			if appState.Settings.SettingsOpen {
+			if appState.Settings.IsOpen() {
 				appState.CloseSettings()
 			}
 			if win != nil && win.LastWinW > 0 && win.LastWinW < kit.CompactWindowWidth && appState.SidebarOpen {
@@ -496,16 +503,23 @@ func (a *ExternalUIAdapter) mountTSXSlotWithWidth(
 }
 
 func (a *ExternalUIAdapter) cleanupTSXSurface(surfaceID, reason string) {
-	if a != nil && a.tsxHost != nil {
-		a.tsxHost.UnmountSurface(surfaceID, reason)
+	if a == nil {
+		return
+	}
+	if ctrl := a.tsxHost.Load(); ctrl != nil {
+		ctrl.UnmountSurface(surfaceID, reason)
 	}
 }
 
 func (a *ExternalUIAdapter) cleanupTSXRequestCard(suffix string) {
-	if a == nil || a.tsxHost == nil || suffix == "" {
+	if a == nil || suffix == "" {
 		return
 	}
-	a.tsxHost.UnmountMatching(func(spec tsxhost.MountSpec) bool {
+	ctrl := a.tsxHost.Load()
+	if ctrl == nil {
+		return
+	}
+	ctrl.UnmountMatching(func(spec tsxhost.MountSpec) bool {
 		return spec.SlotKind == pluginapi.UISlotRequestCard && strings.HasSuffix(spec.SurfaceID, suffix)
 	}, "request_settled")
 }

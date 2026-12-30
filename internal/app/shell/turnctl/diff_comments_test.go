@@ -67,7 +67,7 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 	}
 
 	// 2. 欢迎页空白草稿（sessionID == ""）按当前项目草稿身份定位：已有草稿时只追加一次并保留原附件/引用。
-	a.Projects = []project.Project{{ID: "proj-a", Name: "A", Path: t.TempDir()}}
+	a.ReplaceProjects([]project.Project{{ID: "proj-a", Name: "A", Path: t.TempDir()}})
 	a.Prefs.SetSelectedProjectID("proj-a")
 	a.CurrentID = ""
 	a.ActivePane().SessionID = ""
@@ -251,8 +251,8 @@ func TestRejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 	releaseUndo = nil
 
 	// 4. 无可用模型：拒绝提交且无虚假成功提示，原有草稿完整。
-	savedModels := a.Models
-	a.Models = nil
+	savedModels := a.Models()
+	a.ReplaceModels(nil)
 	a.Composer.Input = "无模型正文"
 	a.Composer.Attachments = []pane.PendingAttachment{attReady}
 	a.Composer.Quotes = []pane.DraftQuote{qt}
@@ -270,7 +270,7 @@ func TestRejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 	if hasToastWithTitle(a, locales.GitP8CommentsSentToast(1), "success") != 0 {
 		t.Fatalf("无模型拒启严禁弹出虚假成功提示：toasts=%+v", a.PendingToasts)
 	}
-	a.Models = savedModels
+	a.ReplaceModels(savedModels)
 
 	// 5. 关闭窗口/运行时已关闭：SubmitComposer 与 SendDiffCommentsToSession 均拒绝且保留草稿。
 	a.RT.Close(time.Second, nil, nil)

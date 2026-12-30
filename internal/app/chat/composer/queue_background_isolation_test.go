@@ -31,9 +31,9 @@ func TestComposerQueueStripHidesBackgroundNoticesAndPreservesHumanQueueOps(t *te
 	a := &state.App{
 		CurrentID: "s-q-iso",
 		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
-		Models:    []pane.ComposerModel{{Id: "m1", Name: "Claude", Provider: "Anthropic", ContextTokens: 200000}},
 		Views:     map[string]*state.SessionView{"s-q-iso": sv},
 	}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "m1", Name: "Claude", Provider: "Anthropic", ContextTokens: 200000}})
 
 	var promotedID, sentNowID, editedID, removedID, movedID string
 	var movedDelta int

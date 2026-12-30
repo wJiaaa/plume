@@ -41,9 +41,9 @@ func (a *view) allDisplayProviders() []llm.ProviderConfig {
 	return out
 }
 
-// rebuildModels 单向合成直连真 API 供应商模型（含外部插件供应商）及 AgentRegistry 外部引擎模型到全局 a.Models。
+// rebuildModels 单向合成直连真 API 供应商模型（含外部插件供应商）及 AgentRegistry 外部引擎模型到全局模型目录。
 func (a *view) rebuildModels() {
-	a.app.Models = nil
+	var next []pane.ComposerModel
 	seen := make(map[string]struct{})
 	hostCaps := pluginapi.DefaultHarnessCapabilities()
 	hostTools := pluginapi.AllNativeToolGroups()
@@ -56,31 +56,32 @@ func (a *view) rebuildModels() {
 				continue
 			}
 			seen[m.Id] = struct{}{}
-			a.app.Models = append(a.app.Models, m)
+			next = append(next, m)
 		}
 	}
 	appendAll(buildDirectProviderComposerModels(a.app.Providers, hostCaps, hostTools))
 	appendAll(buildDirectProviderComposerModels(a.uniquePluginProviders(), hostCaps, hostTools))
 	extModels, extPending := a.collectExternalEngineModels()
 	appendAll(extModels)
+	a.app.ReplaceModels(next)
 	providerPending := a.app.ProviderRegistry != nil && a.app.ProviderRegistry.HasFailedSources()
 
 	curModel := a.app.Prefs.Model()
-	a.app.ModelIdx = a.app.ModelIndexByID(curModel)
-	if a.app.ModelIdx < 0 {
-		a.app.ModelIdx = 0
+	idx := a.app.ModelIndexByID(curModel)
+	if idx < 0 {
+		idx = 0
 	}
 	// 当外部引擎或外部插件供应商源尚未完成冷启动或暂处于拉取失败态时，仅临时回落展示下标，
 	// 严禁覆写用户持久化的默认模型偏好，待插件恢复上报后自动重新命中。
-	if !extPending && !providerPending && len(a.app.Models) > 0 && curModel != "" && curModel != a.app.Models[a.app.ModelIdx].Id {
-		a.app.Prefs.SetModel(a.app.Models[a.app.ModelIdx].Id)
+	if !extPending && !providerPending && len(next) > 0 && curModel != "" && curModel != next[idx].Id {
+		a.app.Prefs.SetModel(next[idx].Id)
 	}
 	if explicit := a.app.ExplicitSessionModelIDFor(a.app.CurrentID); explicit != "" {
-		if idx := a.app.ModelIndexByID(explicit); idx >= 0 {
-			a.app.ModelIdx = idx
+		if explicitIdx := a.app.ModelIndexByID(explicit); explicitIdx >= 0 {
+			idx = explicitIdx
 		}
 	}
-	a.app.BumpModelCatalogRev()
+	a.app.SetModelIdx(idx)
 	a.modelsState().BumpPageRev()
 	for _, cp := range a.app.DraftPanes() {
 		if cp != nil {
@@ -266,7 +267,7 @@ func (a *view) saveProviderModel(providerID string, next llm.ProviderModel, orig
 		}
 	}
 	a.rebuildModels()
-	if a.app.Prefs.Model() == "" && len(a.app.Models) > 0 {
+	if a.app.Prefs.Model() == "" && len(a.app.Models()) > 0 {
 		a.setDefaultModelID(providerID + "/" + next.ModelID)
 	}
 	return ""

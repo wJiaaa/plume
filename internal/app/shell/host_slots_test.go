@@ -189,7 +189,7 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	})
 	h.settle()
 
-	singleSig := h.app.ChatSplit.ColumnSig
+	singleSig := h.app.columnSig
 
 	// 激活内建 desktop/stage 双分屏，验证左右两屏同时渲染（含副屏冷加载）与 columnSig 更新。
 	if !h.app.stage.OpenSplit(s2.ID) {
@@ -210,15 +210,15 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	if _, found := h.tester.Find(m.SplitDividerLabel()); !found {
 		t.Fatalf("双分屏激活时应渲染分割线热区 %q", m.SplitDividerLabel())
 	}
-	if h.app.ChatSplit.ColumnSig == singleSig {
+	if h.app.columnSig == singleSig {
 		t.Fatal("切入双分屏后 columnSig 应变化避免误命中单屏缓存")
 	}
-	splitSigHalf := h.app.ChatSplit.ColumnSig
+	splitSigHalf := h.app.columnSig
 	h.app.SetSplitShare(0.62)
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
 	h.settle()
-	if h.app.ChatSplit.ColumnSig == splitSigHalf {
+	if h.app.columnSig == splitSigHalf {
 		t.Fatal("修改内存分屏比例 ChatSplit.Share 后 columnSig 应随比例变化")
 	}
 

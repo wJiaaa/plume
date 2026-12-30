@@ -148,11 +148,9 @@ func (a *view) popoutPanelTab(tabID int) {
 		a.app.PanelSignals().BumpFrame()
 		return
 	}
-	if a.effectivePopoutOS() == "windows" {
-		if mw, ok := win.(interface{ SetAutoHideMenuBar(bool) }); ok {
-			mw.SetAutoHideMenuBar(true)
-		}
-	}
+	// 先写入句柄与窗口表，再执行后续绑定与聚焦监听，确保首次视图挂载时 pw.Win 已就绪。
+	pw.Win = win
+	pwScope.Win = win
 	if a.host.BindPopoutWebViewFactory != nil {
 		if wv, ok := win.(interface {
 			NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
@@ -160,8 +158,6 @@ func (a *view) popoutPanelTab(tabID int) {
 			a.host.BindPopoutWebViewFactory(ref.ID, wv.NewWebView)
 		}
 	}
-	pw.Win = win
-	pwScope.Win = win
 	a.host.panelWindows = append(a.host.panelWindows, pw)
 
 	rt := a.app.RT
@@ -429,7 +425,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 				a.host.BuildSinglePanelTabContent(winScope, pw.TabRef, 0)
 			}
 		})
-		a.mountPopoutCaptionButtons(fmt.Sprintf("pw-%d", pw.ID), pw.Win, headerHFn, func() bool {
+		a.mountPopoutCaptionButtons(fmt.Sprintf("pw-%d", pw.ID), func() state.PopoutWindow { return pw.Win }, headerHFn, func() bool {
 			// 无短路订阅面板独立窗的灯箱/确认模态与 Git 子弹窗，确保压暗状态实时响应两类模态源。
 			popModal := a.app.WatchPopoutModalOpen(winScope.WindowID)
 			pSig := a.app.PanelSignals()

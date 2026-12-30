@@ -40,9 +40,9 @@ func TestCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return compactStubModel{} }
-	h.app.Models = []pane.ComposerModel{
+	h.app.ReplaceModels([]pane.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "Model A", ContextTokens: 32_000},
-	}
+	})
 
 	ctx := context.Background()
 	s, err := h.store.Create(ctx)
@@ -131,9 +131,9 @@ func TestContextUsageMeasuredVsCompactedAndPopoutCompact(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return compactStubModel{} }
-	h.app.Models = []pane.ComposerModel{
+	h.app.ReplaceModels([]pane.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "Model A", ContextTokens: 32_000},
-	}
+	})
 
 	ctx := context.Background()
 	s, err := h.store.Create(ctx)

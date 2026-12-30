@@ -190,7 +190,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 	_ = attachContractPluginsForCollabE2E(t, h)
 
 	proj := project.Project{ID: "proj-p10-a", Name: "plan10-a", Path: repoDir}
-	h.app.Projects = []project.Project{proj}
+	h.app.ReplaceProjects([]project.Project{proj})
 	ctx := context.Background()
 	originSum, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
 		Title:     "Plan10 场景 A 源会话",
@@ -494,7 +494,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 			t.Fatalf("spawn_session(offer) 在 offer_pending 挂载前提前返回: %+v", earlyOut)
 		default:
 		}
-		if len(h.app.AgentRuntime.Approvals) == 0 {
+		if len(h.app.AgentRuntime.Approvals()) == 0 {
 			return false
 		}
 		reqBtnBounds = reqBtnBounds[:0]
@@ -523,7 +523,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 		t.Fatalf("点击 BuildRequestCard 批准 offer 后工具返回错误: %+v", offerOut)
 	}
 	pumpPlan10Until(t, h, "offer_resolved 自动清理宿主审批队列", func() bool {
-		return len(h.app.AgentRuntime.Approvals) == 0
+		return len(h.app.AgentRuntime.Approvals()) == 0
 	})
 	h.settle()
 	assertPlan10DiagnosticsEmpty(t, h.tester)

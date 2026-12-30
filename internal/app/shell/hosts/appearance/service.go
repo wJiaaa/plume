@@ -16,12 +16,45 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义 appearancehost 与宿主其他大域之间的最小单轨回调契约（主线程独占，零锁）。
-type Host struct {
+// Deps 定义 appearancehost 所需的最小外部依赖回调。
+type Deps struct {
 	ResolvedDarkTarget func() bool
 	SetThemeSource     func(source mygo.ThemeSource)
+}
 
-	backdrop *backdropRuntime
+// Host 承载 appearancehost 的注入依赖、底层外观服务、色板覆写缓存与长生命周期背景运行态（主线程独占，零锁）。
+type Host struct {
+	Deps
+
+	backdrop       *backdropRuntime
+	service        *appearance.Service
+	lastRevision   uint64
+	overrideSource appearance.OverrideSourceKind
+	overrideOwner  string
+	overrideSkinID string
+	overrideRev    uint64
+	overrideKey    string
+	overrideVal    *theme.SkinOverride
+}
+
+// Service 返回宿主独占的底层外观领域服务句柄（未初始化时为 nil）。
+func (h *Host) Service() *appearance.Service {
+	if h == nil {
+		return nil
+	}
+	return h.service
+}
+
+func (h *Host) resetOverrideCache() {
+	if h == nil {
+		return
+	}
+	h.overrideSource = appearance.SourceNone
+	h.overrideOwner = ""
+	h.overrideSkinID = ""
+	h.overrideRev = 0
+	h.overrideKey = ""
+	h.overrideVal = nil
 }
 
 // NotifyThumbReady 在主 UI 线程递增壁纸缩略图异步解码就绪版本号，通知 TSX 媒体组件重绘。
@@ -53,21 +86,20 @@ func Init(a *state.App, h *Host) {
 		return
 	}
 	svc := appearance.NewService(a.DataDir, nil)
-	a.Appearance.Service = svc
+	if h != nil {
+		h.service = svc
+	}
 	snap := svc.View()
-	a.Appearance.View = snap
-	a.Appearance.LastRevision = snap.Active.Revision
-	a.Appearance.OverrideSource = appearance.SourceNone
-	a.Appearance.OverrideOwner = ""
-	a.Appearance.OverrideSkinID = ""
-	a.Appearance.OverrideRev = 0
-	a.Appearance.OverrideKey = ""
-	a.Appearance.OverrideVal = nil
+	a.Appearance.SetView(snap)
+	if h != nil {
+		h.lastRevision = snap.Active.Revision
+		h.resetOverrideCache()
+	}
 
 	svc.SetOnChange(func(next appearance.View) {
 		apply := func() {
 			// 仅接受不低于当前已应用修订号的快照，防止跨线程通知乱序回写旧色板。
-			if next.Active.Revision < a.Appearance.LastRevision {
+			if h != nil && next.Active.Revision < h.lastRevision {
 				return
 			}
 			CommitView(a, h, next, true)
@@ -87,14 +119,11 @@ func CommitView(a *state.App, h *Host, view appearance.View, syncAppearance bool
 		return
 	}
 	prevSrc := DesiredNativeThemeSource(a)
-	a.Appearance.View = view.Clone()
-	a.Appearance.LastRevision = view.Active.Revision
-	a.Appearance.OverrideSource = appearance.SourceNone
-	a.Appearance.OverrideOwner = ""
-	a.Appearance.OverrideSkinID = ""
-	a.Appearance.OverrideRev = 0
-	a.Appearance.OverrideKey = ""
-	a.Appearance.OverrideVal = nil
+	a.Appearance.SetView(view.Clone())
+	if h != nil {
+		h.lastRevision = view.Active.Revision
+		h.resetOverrideCache()
+	}
 	ClearBackdropCache(h)
 	if syncAppearance && DesiredNativeThemeSource(a) != prevSrc {
 		SyncNativeAppearance(a)
@@ -109,7 +138,7 @@ func DesiredNativeThemeSource(a *state.App) mygo.ThemeSource {
 	if a == nil {
 		return mygo.ThemeSystem
 	}
-	if skin, ok := a.Appearance.View.ActiveSkin(); ok {
+	if skin, ok := a.Appearance.View().ActiveSkin(); ok {
 		if skin.Base == "dark" {
 			return mygo.ThemeDark
 		}
@@ -131,31 +160,34 @@ func SyncNativeAppearance(a *state.App) {
 }
 
 // ActiveSkinOverride 返回当前生效皮肤映射后的 theme.SkinOverride，按复合值键零分配缓存避免渲染帧重算。
-func ActiveSkinOverride(a *state.App) *theme.SkinOverride {
+func ActiveSkinOverride(a *state.App, h *Host) *theme.SkinOverride {
 	if a == nil {
 		return nil
 	}
-	st := a.Appearance.View.Active
+	st := a.Appearance.View().Active
 	if !st.HasSkin() {
 		return nil
 	}
-	if a.Appearance.OverrideVal != nil &&
-		a.Appearance.OverrideRev == st.Revision &&
-		a.Appearance.OverrideSource == st.Source &&
-		a.Appearance.OverrideOwner == st.OwnerPluginID &&
-		a.Appearance.OverrideSkinID == st.Skin.ID {
-		return a.Appearance.OverrideVal
+	if h != nil && h.overrideVal != nil &&
+		h.overrideRev == st.Revision &&
+		h.overrideSource == st.Source &&
+		h.overrideOwner == st.OwnerPluginID &&
+		h.overrideSkinID == st.Skin.ID {
+		return h.overrideVal
 	}
 	key := st.CacheKey()
 	ov := BuildThemeSkinOverride(*st.Skin)
 	ov.Key = key
-	a.Appearance.OverrideSource = st.Source
-	a.Appearance.OverrideOwner = st.OwnerPluginID
-	a.Appearance.OverrideSkinID = st.Skin.ID
-	a.Appearance.OverrideRev = st.Revision
-	a.Appearance.OverrideKey = key
-	a.Appearance.OverrideVal = &ov
-	return a.Appearance.OverrideVal
+	if h != nil {
+		h.overrideSource = st.Source
+		h.overrideOwner = st.OwnerPluginID
+		h.overrideSkinID = st.Skin.ID
+		h.overrideRev = st.Revision
+		h.overrideKey = key
+		h.overrideVal = &ov
+		return h.overrideVal
+	}
+	return &ov
 }
 
 // EffectiveDarkTarget 返回当前实际生效的深色目标（激活皮肤基底优先于系统主题偏好）。
@@ -163,7 +195,7 @@ func EffectiveDarkTarget(a *state.App, h *Host) bool {
 	if a == nil {
 		return false
 	}
-	if skin, ok := a.Appearance.View.ActiveSkin(); ok {
+	if skin, ok := a.Appearance.View().ActiveSkin(); ok {
 		return skin.Base == "dark"
 	}
 	return resolvedDarkTarget(a, h)
@@ -246,10 +278,10 @@ func resolvedDarkTarget(a *state.App, h *Host) bool {
 
 // SelectStaticSkin 在主线程激活宿主静态皮肤注册表中的指定第三方皮肤。
 func SelectStaticSkin(a *state.App, h *Host, id string) error {
-	if a == nil || a.Appearance.Service == nil {
+	if a == nil || h == nil || h.service == nil {
 		return nil
 	}
-	view, err := a.Appearance.Service.SelectStaticSkin(id)
+	view, err := h.service.SelectStaticSkin(id)
 	if err != nil {
 		return err
 	}
@@ -260,10 +292,10 @@ func SelectStaticSkin(a *state.App, h *Host, id string) error {
 // ClearSkinOverride 仅撤下当前静态皮肤或运行期覆写，恢复用户基础主题色并清理背景缓存。
 func ClearSkinOverride(a *state.App, h *Host) error {
 	ClearBackdropCache(h)
-	if a == nil || a.Appearance.Service == nil {
+	if a == nil || h == nil || h.service == nil {
 		return nil
 	}
-	view, err := a.Appearance.Service.ClearOverride()
+	view, err := h.service.ClearOverride()
 	if err != nil {
 		return err
 	}
@@ -276,8 +308,8 @@ func SwitchSystemTheme(a *state.App, h *Host, source mygo.ThemeSource) error {
 	if a == nil {
 		return nil
 	}
-	if a.Appearance.Service != nil && a.Appearance.View.Active.HasSkin() {
-		view, err := a.Appearance.Service.ClearOverride()
+	if h != nil && h.service != nil && a.Appearance.View().Active.HasSkin() {
+		view, err := h.service.ClearOverride()
 		if err != nil {
 			return err
 		}
@@ -293,7 +325,7 @@ func SwitchSystemTheme(a *state.App, h *Host, source mygo.ThemeSource) error {
 }
 
 // PruneOrphanBackdrops 按当前全局背景与激活皮肤背景的联合有效集合，异步清理孤儿壁纸文件。
-func PruneOrphanBackdrops(a *state.App) {
+func PruneOrphanBackdrops(a *state.App, h *Host) {
 	if a == nil {
 		return
 	}
@@ -306,11 +338,11 @@ func PruneOrphanBackdrops(a *state.App) {
 		globalFile = bg.File
 	}
 	var keep []string
-	if a.Appearance.Service != nil {
-		keep = a.Appearance.Service.ActiveBackdropFiles(globalFile)
+	if h != nil && h.service != nil {
+		keep = h.service.ActiveBackdropFiles(globalFile)
 	} else {
 		var skinBG *background.SkinBackground
-		if sk, ok := a.Appearance.View.ActiveSkin(); ok {
+		if sk, ok := a.Appearance.View().ActiveSkin(); ok {
 			skinBG = sk.Background
 		}
 		keep = background.ActiveBackdropFiles(globalFile, skinBG)
@@ -322,8 +354,8 @@ func PruneOrphanBackdrops(a *state.App) {
 }
 
 // ApplyExternalSkinManifests 将外部插件声明的静态 skin 清单写入宿主静态注册表。
-func ApplyExternalSkinManifests(a *state.App, owner string, skins []uischema.SkinManifest) {
-	if a == nil || a.Appearance.Service == nil {
+func ApplyExternalSkinManifests(a *state.App, h *Host, owner string, skins []uischema.SkinManifest) {
+	if a == nil || h == nil || h.service == nil {
 		return
 	}
 	var converted []appearance.StaticSkin
@@ -334,15 +366,34 @@ func ApplyExternalSkinManifests(a *state.App, owner string, skins []uischema.Ski
 			converted = append(converted, items...)
 		}
 	}
-	a.Appearance.Service.SetStaticSkins(owner, converted)
+	h.service.SetStaticSkins(owner, converted)
+}
+
+// ReconcileSkinMotionOwner 在外部插件完成皮肤热同步或卸载后对账，若当前绑定的插件动效已失效则平滑回退本地方案并持久化。
+func ReconcileSkinMotionOwner(a *state.App, h *Host, owner string) {
+	if a == nil {
+		return
+	}
+	view := a.Appearance.View()
+	if h != nil && h.service != nil {
+		latest := h.service.View()
+		view = latest
+		a.Appearance.SetView(latest)
+		a.Appearance.BumpSkin()
+	}
+	motionChanged := a.Prefs.ReconcileMotionPluginOwner(owner, view)
+	mdChanged := a.Prefs.ReconcileMarkdownPluginOwner(owner, view)
+	if motionChanged || mdChanged {
+		a.SavePreferences()
+	}
 }
 
 // ReconcileCatalog 在外部插件目录就绪后核对当前外观覆写属主与静态变体是否仍处于启用状态。
 func ReconcileCatalog(a *state.App, h *Host, installedEnabled map[string]bool) {
-	if a == nil || a.Appearance.Service == nil {
+	if a == nil || h == nil || h.service == nil {
 		return
 	}
-	if view, err := a.Appearance.Service.ReconcileCatalog(installedEnabled); err == nil {
+	if view, err := h.service.ReconcileCatalog(installedEnabled); err == nil {
 		CommitView(a, h, view, true)
 	}
 }
@@ -350,7 +401,7 @@ func ReconcileCatalog(a *state.App, h *Host, installedEnabled map[string]bool) {
 // ReconcileFromRuntime 在外部插件目录就绪后按目录快照核对外观属主插件是否仍处于启用状态。
 // 注意：onDemand 插件正常空闲回收时 Phase 为 stopped，但 Status 仍为 enabled 且 DesiredEnabled 为 true，不会误撤外观。
 func ReconcileFromRuntime(a *state.App, h *Host, entries []pluginruntime.PluginEntry) {
-	if a == nil || a.Appearance.Service == nil {
+	if a == nil || h == nil || h.service == nil {
 		return
 	}
 	enabled := make(map[string]bool, len(entries))
@@ -364,7 +415,7 @@ func ReconcileFromRuntime(a *state.App, h *Host, entries []pluginruntime.PluginE
 
 // HasActiveSkin 报告宿主当前是否生效了静态第三方皮肤或运行期插件外观覆写。
 func HasActiveSkin(a *state.App) bool {
-	return a != nil && a.Appearance.View.Active.HasSkin()
+	return a != nil && a.Appearance.View().Active.HasSkin()
 }
 
 // ActiveSkinDisplayInfo 返回当前生效皮肤的名称与明暗基底。
@@ -372,7 +423,7 @@ func ActiveSkinDisplayInfo(a *state.App) (string, string, bool) {
 	if a == nil {
 		return "", "", false
 	}
-	if skin, ok := a.Appearance.View.ActiveSkin(); ok {
+	if skin, ok := a.Appearance.View().ActiveSkin(); ok {
 		return skin.Name, skin.Base, true
 	}
 	return "", "", false

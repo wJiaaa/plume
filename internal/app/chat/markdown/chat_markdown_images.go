@@ -46,7 +46,7 @@ func localPreviewRoots(a *state.App, baseDir string) []string {
 	if cur := ui.Untrack(a.CurrentSessionCWD); cur != "" {
 		add(cur)
 	}
-	for _, proj := range a.Projects {
+	for _, proj := range a.Projects() {
 		add(proj.Path)
 		for _, extra := range proj.ExtraFolders() {
 			add(extra)

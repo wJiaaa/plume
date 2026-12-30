@@ -66,7 +66,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 		Path:    "/workspace/demo-app",
 		Folders: []string{"/workspace/demo-app"},
 	}
-	h.app.Projects = []project.Project{projGrid, projPlume}
+	h.app.ReplaceProjects([]project.Project{projGrid, projPlume})
 	sessPlume := seedTestSession(t, h, "SSH主机侧边栏插件化改造", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "帮我重构 SSH 侧边栏"}}, Timestamp: now - 60_000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "已完成 SSH 主机左侧边栏重构与二级栏移除。"}}, StopReason: llm.StopDone, Timestamp: now - 10_000},
@@ -240,7 +240,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
-	h.app.Projects = append(h.app.Projects, longProj)
+	h.app.AppendProject(longProj)
 	h.app.ReplaceSessionList(append(h.app.Sessions, longSess))
 	attachTestSessionView(&h.app.App, longSess.ID, &state.SessionView{Id: longSess.ID})
 	h.app.sessions.OpenSession(longSess.ID)

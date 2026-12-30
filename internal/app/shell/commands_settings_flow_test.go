@@ -53,8 +53,8 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	h.tester.Key(0, ui.KeyEnter)
 	h.tester.Frame()
 
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands || h.app.Composer.Input != "" {
-		t.Fatalf("/commands 应清空输入并打开命令设置页：open=%v sec=%q input=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.app.Composer.Input)
+	if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SecCommands || h.app.Composer.Input != "" {
+		t.Fatalf("/commands 应清空输入并打开命令设置页：open=%v sec=%q input=%q", h.app.Settings.IsOpen(), h.app.Settings.Section(), h.app.Composer.Input)
 	}
 	h.applyUntil("命令页初始扫描完成", func() bool {
 		return setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).Loaded && !setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).Loading
@@ -77,7 +77,7 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("按 Escape 应关闭设置页")
 	}
 
@@ -93,8 +93,8 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("点击 Cmd+K 条目 %q 失败：%v", cmdKSettingsCmd, err)
 	}
 	h.tester.Frame()
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecCommands {
-		t.Fatalf("点击 Cmd+K「设置 · 命令」应直达命令设置页：open=%v sec=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
+	if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SecCommands {
+		t.Fatalf("点击 Cmd+K「设置 · 命令」应直达命令设置页：open=%v sec=%q", h.app.Settings.IsOpen(), h.app.Settings.Section())
 	}
 	h.applyUntil("Cmd+K 打开命令页扫描完成", func() bool {
 		return setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).Loaded && !setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).Loading
@@ -265,7 +265,7 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Release(ui.Point{X: 10, Y: 10})
 	h.tester.Frame()
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("删除确认框打开时点击设置外侧背景不得误关主设置页")
 	}
 	if setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).DeleteTarget != nil {
@@ -330,8 +330,8 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("点击关闭设置按钮失败：%v", err)
 	}
 	h.settle()
-	if h.app.Settings.SettingsOpen || h.app.settings.dialog.UIState().SettingsCommandsActive {
-		t.Fatalf("关闭设置后应重置状态：open=%v active=%v", h.app.Settings.SettingsOpen, h.app.settings.dialog.UIState().SettingsCommandsActive)
+	if h.app.Settings.IsOpen() || h.app.settings.dialog.UIState().SettingsCommandsActive {
+		t.Fatalf("关闭设置后应重置状态：open=%v active=%v", h.app.Settings.IsOpen(), h.app.settings.dialog.UIState().SettingsCommandsActive)
 	}
 
 	if err := h.tester.Focus("消息"); err != nil {
@@ -404,7 +404,7 @@ func TestCommandsSettingsE2ECloseAnimationNoRescan(t *testing.T) {
 	if err := h.tester.Click(m.SettingsCloseLabel()); err != nil {
 		t.Fatalf("点击关闭设置失败：%v", err)
 	}
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("点击关闭后 settingsOpen 应立即为 false")
 	}
 
@@ -488,7 +488,7 @@ func TestCommandsSettingsE2ERefreshSyncClearsAndProjectRemovedDuringAsync(t *tes
 	case <-time.After(5 * time.Second):
 		t.Fatal("等待异步扫描回调超时")
 	}
-	h.app.Projects = nil
+	h.app.ReplaceProjects(nil)
 	staleApply()
 
 	h.applyUntil("项目移除后自动回落加载个人命令", func() bool {
@@ -571,7 +571,7 @@ func TestCommandsSettingsE2ERelativeProjectIgnored(t *testing.T) {
 	writeSettingsTestCommand(t, filepath.Join("rel-proj", ".plume", "commands", "relcmd.md"), "相对路径项目命令")
 	writeSettingsTestCommand(t, filepath.Join(h.app.DataDir, "commands", "usercmd.md"), "个人命令")
 
-	h.app.Projects = []project.Project{{ID: "p-rel", Name: "RelProj", Path: "rel-proj"}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-rel", Name: "RelProj", Path: "rel-proj"}})
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ShownProject = "rel-proj"
 	h.app.OpenSettings(statenav.SecCommands)
 	h.notifyAll()

@@ -72,7 +72,7 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 		if spec.Prefer != nil {
 			prefer = strings.TrimSpace(spec.Prefer())
 		}
-		return sessionRequestsOf(a.app.AgentRuntime.Approvals, spec.SessionIDs(), prefer)
+		return sessionRequestsOf(a.app.AgentRuntime.Approvals(), spec.SessionIDs(), prefer)
 	}, slices.Equal[[]*state.PendingApproval])
 	if spec.Others {
 		a.holdOtherRequestSlot()
@@ -334,7 +334,7 @@ func renderComposerFloatBorder(on func() bool) {
 }
 
 func (a *view) findPendingApproval(reqID string) *state.PendingApproval {
-	for _, pa := range a.app.AgentRuntime.Approvals {
+	for _, pa := range a.app.AgentRuntime.Approvals() {
 		if pa != nil && pa.Req.ID == reqID {
 			return pa
 		}

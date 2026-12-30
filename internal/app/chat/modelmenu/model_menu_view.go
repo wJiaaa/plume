@@ -374,7 +374,7 @@ func (a *view) buildModelMenuCard(
 
 		ui.Show(func() bool {
 			_ = a.app.ModelCatalogRev()
-			return len(a.app.Models) == 0
+			return len(a.app.Models()) == 0
 		}, func() {
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key: "model-menu-add-provider", Icon: icons.Plus, Title: func() string { return readMsgs().ModelSettingsAddProvider() },

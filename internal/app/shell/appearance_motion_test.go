@@ -199,7 +199,7 @@ func TestMotionFramesSidebarStickyAndToastStability(t *testing.T) {
 
 	projDir := t.TempDir()
 	proj := project.Project{ID: "p-sticky", Name: "StickyProj", Path: projDir, Folders: []string{projDir}}
-	h.app.Projects = []project.Project{proj}
+	h.app.ReplaceProjects([]project.Project{proj})
 	for i := range 14 {
 		s := seedTestSession(t, h, "滚动会话条目", []llm.Message{
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}},

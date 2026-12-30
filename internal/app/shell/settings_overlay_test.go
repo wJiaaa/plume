@@ -43,7 +43,7 @@ func TestSettingsOverlayMotionMatchesLegacyPlume(t *testing.T) {
 
 	// 1. 按 Cmd+, 打开设置：首帧轻柔起步（告别 cur=0 白顿一帧，同时严格克制 < 25% 稳态差，无硬弹）。
 	h.tester.Key(ui.Cmd, ui.KeyComma)
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("按 Cmd+, 应打开设置弹窗")
 	}
 	firstCard := regionPix(h.tester.Image(), cardRect)
@@ -73,7 +73,7 @@ func TestSettingsOverlayMotionMatchesLegacyPlume(t *testing.T) {
 
 	// 2. 稳态后按 Escape 退场：按 120ms easePlumeIn 缩隐淡出，50ms 仍在途中，150ms 后彻底卸载。
 	h.tester.Key(0, ui.KeyEscape)
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("按 Escape 应立即标记 settingsOpen=false")
 	}
 	h.tester.Advance(50 * time.Millisecond)
@@ -165,8 +165,8 @@ func TestSettingsNavDefaultAndRowSpacing(t *testing.T) {
 	h := newHarness(t)
 	h.app.OpenSettings("")
 	h.settle()
-	if h.app.Settings.SettingsSection != statenav.SecGeneral || !h.tester.Focused("常规") {
-		t.Fatalf("首次打开设置应选中并聚焦常规，实际章节 %q", h.app.Settings.SettingsSection)
+	if h.app.Settings.Section() != statenav.SecGeneral || !h.tester.Focused("常规") {
+		t.Fatalf("首次打开设置应选中并聚焦常规，实际章节 %q", h.app.Settings.Section())
 	}
 	var prev ui.Rect
 	for _, label := range []string{"常规", "外观", "阅读排版", "交互动效", "流式对话", "模型设置", "默认模型"} {
@@ -216,7 +216,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	// 2. 弹窗打开时按 Cmd+, 不应误关设置（对齐旧版与原生 macOS 习惯）。
 	h.tester.Key(ui.Cmd, ui.KeyComma)
 	h.tester.Frame()
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("设置已打开时再按 Cmd+, 不应关闭设置")
 	}
 
@@ -233,7 +233,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	if h.app.settings.providers.ModelsState().AddModal != nil {
 		t.Fatal("首次 Escape 应关闭添加供应商子弹窗")
 	}
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("关闭子弹窗时不得把底层设置弹窗一起关掉")
 	}
 
@@ -243,7 +243,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	clickY := searchBtnRect.Y + searchBtnRect.H/2
 	h.tester.Press(ui.Point{X: clickX, Y: clickY}, 0)
 	h.tester.Frame()
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("在磨砂遮罩上按下（mousedown）应立即关闭设置")
 	}
 	h.tester.Release(ui.Point{X: clickX, Y: clickY})
@@ -416,7 +416,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	}
 	h.tester.Release(ui.Point{X: cx, Y: cy})
 	h.tester.Frame()
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("按下 Cmd+K 暗幕关闭时不得穿透触发底层设置按钮")
 	}
 	h.tester.Advance(32 * time.Millisecond)
@@ -424,7 +424,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	if err := h.tester.Click("设置"); err != nil {
 		t.Fatalf("Cmd+K 退场动画途中应立即可点击底层设置按钮：%v", err)
 	}
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("Cmd+K 退场途中点击底层设置按钮应打开设置弹窗")
 	}
 	h.app.CloseSettings()
@@ -602,8 +602,7 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 	}
 	h.settle()
 	ps := h.app.ActivePaneScope()
-	h.app.Models = nil
-	h.app.BumpModelCatalogRev()
+	h.app.ReplaceModels(nil)
 	appUI := h.app.settings.appearance.UIState()
 	storState := h.app.settings.storage.State()
 	modelsState := h.app.settings.providers.ModelsState()
@@ -616,7 +615,7 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 	}
 	h.settle()
 	st := &h.app.Settings
-	if ps.ModelMenu.IsOpen() || !st.SettingsOpen || st.SettingsSection != statenav.SecModels || modelsState.AddModal == nil {
+	if ps.ModelMenu.IsOpen() || !st.IsOpen() || st.Section() != statenav.SecModels || modelsState.AddModal == nil {
 		t.Fatal("菜单未打开模型设置和添加弹窗")
 	}
 	if appUI.PeekColorPickerKey() != "" || storState.IsStorageDatePickerOpen() {
@@ -624,12 +623,12 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if !st.SettingsOpen || modelsState.AddModal != nil {
+	if !st.IsOpen() || modelsState.AddModal != nil {
 		t.Fatal("首次 Escape 应只关添加弹窗")
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if st.SettingsOpen {
+	if st.IsOpen() {
 		t.Fatal("第二次 Escape 未关闭设置")
 	}
 }
@@ -667,7 +666,7 @@ func TestSettingsMotionPreviewEscapeLayeredDismiss(t *testing.T) {
 
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("首次 Escape 误关闭了外层设置弹窗")
 	}
 	if _, ok := h.tester.Find("局部确认浮层"); ok {
@@ -676,7 +675,7 @@ func TestSettingsMotionPreviewEscapeLayeredDismiss(t *testing.T) {
 
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("第二次 Escape 未关闭外层设置弹窗")
 	}
 }
@@ -716,7 +715,7 @@ func TestSettingsNavActiveHighlightTracksSectionSwitch(t *testing.T) {
 	h.settle()
 	motionBlue := blueScore("交互动效")
 	streamBlue := blueScore("流式对话")
-	t.Logf("切至交互动效后: sec=%s motionBlue=%d streamBlue=%d", h.app.Settings.SettingsSection, motionBlue, streamBlue)
+	t.Logf("切至交互动效后: sec=%s motionBlue=%d streamBlue=%d", h.app.Settings.Section(), motionBlue, streamBlue)
 	if motionBlue == 0 || streamBlue > 0 {
 		t.Fatalf("切至交互动效后左侧导航选中态未同步: motionBlue=%d streamBlue=%d", motionBlue, streamBlue)
 	}

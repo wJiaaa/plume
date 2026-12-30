@@ -57,9 +57,9 @@ func TestResolveTerminalFileLinkAbsoluteUnblockedAndUniqueSuffixFallback(t *test
 
 	proj := project.Project{ID: "p1", Name: "P1", Path: root}
 	a := &state.App{
-		DataDir:  dataDir,
-		Projects: []project.Project{proj},
+		DataDir: dataDir,
 	}
+	a.ReplaceProjects([]project.Project{proj})
 	a.Prefs.SetSelectedProjectID(proj.ID)
 	h := &Host{
 		tabs: map[int]*TabState{
@@ -131,9 +131,11 @@ func TestTerminalOpenLinkUsesPopoutOwnerSessionID(t *testing.T) {
 	a := &state.App{CurrentID: "sess-main"}
 	a.MainWindow().ShiftHeld = true
 	h := &Host{
-		OpenURL: func(rawURL, sessionID string, forceExternal bool) error {
-			gotURL, gotSID, gotForceExt = rawURL, sessionID, forceExternal
-			return nil
+		Deps: Deps{
+			OpenURL: func(rawURL, sessionID string, forceExternal bool) error {
+				gotURL, gotSID, gotForceExt = rawURL, sessionID, forceExternal
+				return nil
+			},
 		},
 		tabs: map[int]*TabState{
 			31: {
@@ -180,9 +182,11 @@ func TestOpenInDirReusesLiveTerminalAndFormatsCDByShell(t *testing.T) {
 	frame := newFakePanelFrame(func() string { return a.CurrentID })
 	startedNew := false
 	h := frame.bindHost(&Host{
-		NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
-			startedNew = true
-			return nil, os.ErrInvalid
+		Deps: Deps{
+			NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
+				startedNew = true
+				return nil, os.ErrInvalid
+			},
 		},
 	})
 	existing := &TabState{

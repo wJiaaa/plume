@@ -395,12 +395,12 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 	}
 
 	// 普通 bash 审批卡依然可以正常弹出在输入框上方且不破坏对话流计划卡。
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req:       agent.ApprovalRequest{ID: "bash-auto-1", SessionID: sess.ID, ToolName: "bash", Title: "允许执行 go test"},
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
-	}}
-	h.app.BumpApprovals()
+	})
 	h.settle()
 	if !h.tester.HasText("允许执行 go test") || !h.tester.HasText("自动重构数据库连接池") {
 		t.Fatalf("普通工具审批浮卡与对话流计划卡应互不干扰，画面=%q", h.tester.Texts())
@@ -484,13 +484,13 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 
 	// 3. 验证 OnKeepPlanning 与 OnApprovePlan 完整送达等待中的 submit_plan。
 	keepCh := make(chan workflow.HumanResponse, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindPlan, PlanPayload: payload,
 		Req:         agent.ApprovalRequest{ID: reqID, SessionID: sess.ID, ToolName: "submit_plan"},
 		HumanRespCh: keepCh,
 		ExpiresAt:   time.Now().Add(5 * time.Minute),
-	}}
-	h.app.BumpApprovals()
+	})
 	h.app.AgentRuntime.Workflow.Plans.UpdateStepComments(sess.ID, "s1", []string{"请补充边界用例"})
 	ph.OnKeepPlanning()
 	select {
@@ -509,13 +509,13 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	reqID2 := "plan-dual-2"
 	h.app.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(sess.ID, reqID2, "Claude", "anthropic", payload)
 	approveCh := make(chan workflow.HumanResponse, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindPlan, PlanPayload: payload,
 		Req:         agent.ApprovalRequest{ID: reqID2, SessionID: sess.ID, ToolName: "submit_plan"},
 		HumanRespCh: approveCh,
 		ExpiresAt:   time.Now().Add(5 * time.Minute),
-	}}
-	h.app.BumpApprovals()
+	})
 	ph.OnApprovePlan()
 	select {
 	case resp := <-approveCh:

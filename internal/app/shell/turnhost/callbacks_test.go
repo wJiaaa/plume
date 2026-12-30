@@ -35,9 +35,6 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 			CurrentID: "s-1",
 			Sessions:  []session.Summary{{ID: "s-1", CWD: cwd}},
 			Views:     map[string]*state.SessionView{"s-1": view},
-			Composer: state.ComposerUIState{
-				FileExistCWD: cwd,
-			},
 		}
 		deps := CallbackDeps{
 			App: app,
@@ -403,9 +400,9 @@ func TestBuildApproverUnifiedTimeoutAndNoUIRace(t *testing.T) {
 		ApprovalTimeout: 500 * time.Millisecond,
 		UpdateAndNotify: func(fn func()) {
 			fn()
-			if len(app.AgentRuntime.Approvals) > 0 {
+			if approvals := app.AgentRuntime.Approvals(); len(approvals) > 0 {
 				select {
-				case enqueued <- app.AgentRuntime.Approvals[len(app.AgentRuntime.Approvals)-1]:
+				case enqueued <- approvals[len(approvals)-1]:
 				default:
 				}
 			}
@@ -489,8 +486,8 @@ func TestBuildApproverUnifiedTimeoutAndNoUIRace(t *testing.T) {
 		UpdateAndNotify: func(fn func()) {
 			uiCh <- func() {
 				fn()
-				if len(app2.AgentRuntime.Approvals) > 0 {
-					pa := app2.AgentRuntime.Approvals[len(app2.AgentRuntime.Approvals)-1]
+				if approvals := app2.AgentRuntime.Approvals(); len(approvals) > 0 {
+					pa := approvals[len(approvals)-1]
 					pa.RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}
 				}
 			}

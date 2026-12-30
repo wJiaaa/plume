@@ -293,7 +293,7 @@ func (a *view) runProviderFetchModels(providerID string) {
 				st.BumpPageRev()
 				return
 			}
-			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == statenav.SecModels && st.SelectedID == providerID {
+			if a.app.Settings.IsOpen() && a.app.Settings.Section() == statenav.SecModels && st.SelectedID == providerID {
 				st.OpenFetchModal(providerID, res.Models)
 			}
 			st.BumpPageRev()
@@ -362,7 +362,7 @@ func (a *view) openProviderImportPicker() {
 				a.app.PushToast(ui.Toast{Title: ProviderImportProblemText(preview.Problem), Type: "error"})
 				return
 			}
-			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == statenav.SecModels {
+			if a.app.Settings.IsOpen() && a.app.Settings.Section() == statenav.SecModels {
 				a.modelsState().OpenImportModal(preview)
 			}
 		})

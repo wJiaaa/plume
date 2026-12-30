@@ -91,7 +91,7 @@ func TestResolveAbsoluteFileURLReusesWorkspaceIndex(t *testing.T) {
 		chatfilelink.MarkdownWorkspaceIndexes.Mu.Unlock()
 	}()
 
-	ref := chatfilelink.ResolveWorkspaceFileRef(&state.App{}, root, encodeTestFileLinkDest(path, 3), nil)
+	ref := chatfilelink.ResolveWorkspaceFileRef(&state.App{}, nil, root, encodeTestFileLinkDest(path, 3), nil)
 	if !ref.Ok || ref.AbsPath != path || ref.RelPath != "demo.go" || ref.Line != 3 {
 		t.Fatalf("绝对 file URL 未复用工作区索引：%+v", ref)
 	}

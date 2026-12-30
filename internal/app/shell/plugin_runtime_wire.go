@@ -25,7 +25,6 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -39,16 +38,14 @@ import (
 // initPluginUIManager 构造隔离 HTML/TSX 插件视图管理器并绑定协议、手势核验与停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
-	a.pluginUIMgr = htmlhost.NewManager(htmlhost.ManagerConfig{
+	var mgr *htmlhost.Manager
+	mgr = htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime:          pluginRT,
 		HostActionFn:     a.actions.Handle,
 		OpenExternalFn:   a.actions.OpenExternalURL,
 		ResolveRequestFn: a.steward.ResolvePluginUIRequest,
 		ResolveMediaFileFn: func(_, surfaceID, mediaRef string) (string, string, error) {
-			sid := a.RT.CurrentSessionID()
-			if a.pluginUIMgr != nil {
-				sid = a.pluginUIMgr.SurfaceSessionID(surfaceID)
-			}
+			sid := mgr.SurfaceSessionID(surfaceID)
 			return mediaStore.ResolveAuthorizedMediaFile(a.lifecycleCtx(), sid, mediaRef)
 		},
 		SessionIDFn: a.RT.CurrentSessionID,
@@ -62,19 +59,18 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		OnErrorToast: func(msg string) { a.RT.Dispatch(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) }) },
 		OnTSXConsole: newTSXConsoleLogger(),
 	})
-	a.pluginUIMgr.SetOnPanelMetaInvalidate(func() { a.RT.Dispatch(func() { a.PanelSignals().BumpTabMeta() }) })
-	a.pluginUIMgr.BindProtocol()
+	a.pluginUIMgr = mgr
+	mgr.SetOnPanelMetaInvalidate(func() { a.RT.Dispatch(func() { a.PanelSignals().BumpTabMeta() }) })
+	mgr.BindProtocol()
 	if a.PluginSurfaces != nil {
-		a.PluginSurfaces.SetGestureIssuer(a.pluginUIMgr.IssueDeclarativeGesture)
+		a.PluginSurfaces.SetGestureIssuer(mgr.IssueDeclarativeGesture)
 	}
-	pluginRT.SetHostActionGestureVerifier(a.pluginUIMgr.VerifyHostActionGesture)
+	pluginRT.SetHostActionGestureVerifier(mgr.VerifyHostActionGesture)
 	pluginRT.SetUIHTMLPublishCallback(a.actions.Publish)
 	pluginRT.SetHTMLStateSyncCallback(func(pluginID, topic string, payload any) {
-		if a.pluginUIMgr != nil {
-			a.pluginUIMgr.DispatchHTMLEvent(pluginID, "", topic, payload)
-		}
+		mgr.DispatchHTMLEvent(pluginID, "", topic, payload)
 	})
-	pluginRT.SetMountSeqProvider(a.pluginUIMgr.CurrentMountSeq)
+	pluginRT.SetMountSeqProvider(mgr.CurrentMountSeq)
 	pluginRT.SetOnPluginDisabledCallback(func(ev pluginruntime.PluginDisabledEvent) {
 		stillDisabled := pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID)
 		if stillDisabled {
@@ -115,16 +111,25 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		}
 		a.bootstrapPluginGlobalShortcutIfNeeded(pluginID)
 	})
-	pluginRT.SetOnInstanceStoppedCallback(func(id string, instanceGen uint64) {
-		if a.extUI != nil {
-			a.extUI.InvalidateCatalogCache()
-			a.extUI.OnPluginInstanceStopped(id, instanceGen)
-		}
-		if a.pluginUIMgr != nil {
-			a.pluginUIMgr.ClearStoppedInstanceMounts(id, instanceGen, pluginRT.InstanceGen(id))
-		}
-	})
+	pluginRT.SetOnInstanceStoppedCallback(makeInstanceStoppedCallback(pluginRT, mgr, nil))
 	return nil
+}
+
+func makeInstanceStoppedCallback(
+	pluginRT *pluginruntime.Runtime,
+	mgr *htmlhost.Manager,
+	extUI *pluginui.ExternalUIAdapter,
+) func(string, uint64) {
+	// 捕获局部不可变句柄，避免后台租约回收回调跨线程读取 *app 上的可变指针字段。
+	return func(id string, instanceGen uint64) {
+		if extUI != nil {
+			extUI.InvalidateCatalogCache()
+			extUI.OnPluginInstanceStopped(id, instanceGen)
+		}
+		if mgr != nil {
+			mgr.ClearStoppedInstanceMounts(id, instanceGen, pluginRT.InstanceGen(id))
+		}
+	}
 }
 
 // rollbackPluginUIManager 在启动装配中途失败时按逆序摘除运行时 UI 回调、解绑宿主并关闭 pluginUIMgr。
@@ -210,8 +215,11 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			return out
 		},
 	})
+	mgr := a.pluginUIMgr
 	a.extUI = extUI
+	pluginRT.SetOnInstanceStoppedCallback(makeInstanceStoppedCallback(pluginRT, mgr, extUI))
 	addCleanup(func() {
+		pluginRT.SetOnInstanceStoppedCallback(makeInstanceStoppedCallback(pluginRT, mgr, nil))
 		extUI.CloseTSXHost()
 		if a.extUI == extUI {
 			a.extUI = nil
@@ -266,42 +274,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		DataDir:     a.DataDir,
 		ProviderReg: a.ProviderRegistry,
 	})
-	desktop := capabilities.NewDesktop(backend, capabilities.DesktopDeps{
-		App:                 &a.App,
-		Steward:             a.steward,
-		EffectivePermission: a.turns.EffectivePermissionForSession,
-		ActiveTurnID:        a.turns.ActiveTurnID,
-		EnsureSessionLoaded: a.sessions.EnsureSessionLoaded,
-		SendToSession:       a.turns.SendToSession,
-		ApplyComposerDraft:  a.sessions.ApplyComposerDraft,
-		StopSession:         a.turns.StopSession,
-		CompactSession: func(sid, inst string) {
-			a.turns.ExecuteCompactForSession(sid, inst, nil, a.PushToast)
-		},
-		ReloadSessions: a.sessions.ReloadSessions,
-		OpenPlanPanel:  a.openPlanPanel,
-		FormatModels:   setproviders.FormatCapextModels,
-		ListImageModels: func() []pane.ComposerModel {
-			return setproviders.ImageModels(&a.App)
-		},
-		GetDefaultImageModel: func() string {
-			return setproviders.EffectiveImageModelID(&a.App, &a.settings.providers)
-		},
-		ResolveTurnModel: func(want string) (agent.Model, string) {
-			return setproviders.ResolveTurnModel(&a.App, want)
-		},
-		RunTextCompletion: setproviders.RunTextCompletion,
-		ResolveImageEndpoint: func(want string) (string, string, string) {
-			return setproviders.ResolveImageModelEndpoint(&a.App, &a.settings.providers, want)
-		},
-		GetDefaultModel: a.Prefs.Model,
-		SetDefaultModel: func(fullID string) error {
-			return setproviders.SetDefaultModelChecked(&a.App, &a.settings.providers, fullID)
-		},
-		ExternalWeb:       a.nativeWeb.ExternalOps(),
-		IsSessionReadOnly: a.nativeWeb.IsSessionReadOnly,
-		WriteClipboardPNG: a.nativeWeb.WriteClipboardPNG,
-	})
+	desktop := capabilities.NewDesktop(backend, a.buildPluginDesktopDeps())
 	unregCapabilities, bindErr := capabilities.Bind(capabilities.BindOptions{
 		Backend: backend,
 		Desktop: desktop,
@@ -400,10 +373,12 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			if !catalogClosed.Load() {
 				mcpSyncWG.Add(1)
 				<-mcpGate
-				rt.Spawn(func() {
+				if !rt.TrySpawn(func() {
 					defer mcpSyncWG.Done()
 					turnhost.SyncMCPServersForRuntime(rt, dataDir, "", false)
-				})
+				}) {
+					mcpSyncWG.Done()
+				}
 			} else {
 				<-mcpGate
 			}
@@ -448,10 +423,10 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		}
 	})
 	pluginRT.AttachSkinManifests(func(owner string, skins []uischema.SkinManifest) {
-		appearancehost.ApplyExternalSkinManifests(&a.App, owner, skins)
+		appearancehost.ApplyExternalSkinManifests(&a.App, &a.appearanceHost, owner, skins)
 		if rt != nil {
 			rt.PostUI(func() {
-				a.ReconcileSkinMotionOwner(owner)
+				appearancehost.ReconcileSkinMotionOwner(&a.App, &a.appearanceHost, owner)
 				a.Appearance.BumpSkin()
 				a.PluginsSignals().BumpCatalog()
 			})
@@ -515,6 +490,36 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	}
 	a.unregPluginV2.Store(&unregFn)
 	return unregFn, nil
+}
+
+func (a *app) buildPluginDesktopDeps() capabilities.DesktopDeps {
+	s := &a.App
+	return capabilities.DesktopDeps{
+		App:                  s,
+		Steward:              a.steward,
+		EffectivePermission:  a.turns.EffectivePermissionForSession,
+		ActiveTurnID:         a.turns.ActiveTurnID,
+		EnsureSessionLoaded:  a.sessions.EnsureSessionLoaded,
+		SendToSession:        a.turns.SendToSession,
+		ApplyComposerDraft:   a.sessions.ApplyComposerDraft,
+		StopSession:          a.turns.StopSession,
+		CompactSession:       func(sid, inst string) { a.turns.ExecuteCompactForSession(sid, inst, nil, a.PushToast) },
+		ReloadSessions:       a.sessions.ReloadSessions,
+		OpenPlanPanel:        a.openPlanPanel,
+		FormatModels:         setproviders.FormatCapextModels,
+		ListImageModels:      bind0R(s, setproviders.ImageModels),
+		GetDefaultImageModel: bind0HR(s, &a.settings.providers, setproviders.EffectiveImageModelID),
+		ResolveTurnModel:     func(want string) (agent.Model, string) { return setproviders.ResolveTurnModel(s, want) },
+		RunTextCompletion:    setproviders.RunTextCompletion,
+		ResolveImageEndpoint: func(want string) (string, string, string) {
+			return setproviders.ResolveImageModelEndpoint(s, &a.settings.providers, want)
+		},
+		GetDefaultModel:   a.Prefs.Model,
+		SetDefaultModel:   bind1HR(s, &a.settings.providers, setproviders.SetDefaultModelChecked),
+		ExternalWeb:       a.nativeWeb.ExternalOps(),
+		IsSessionReadOnly: a.nativeWeb.IsSessionReadOnly,
+		WriteClipboardPNG: a.nativeWeb.WriteClipboardPNG,
+	}
 }
 
 func (a *app) applyExternalEngineBridge(bridge capabilities.ExternalEngineBridge) *setproviders.ExternalEngineSource {

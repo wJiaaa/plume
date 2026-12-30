@@ -35,10 +35,6 @@ func assertCleanProjectSignals(t *testing.T, tester *ui.Tester) {
 func TestMoveSessionToProjectRejectsWhenHiddenSubsessionRunning(t *testing.T) {
 	now := time.Now().UnixMilli()
 	a := &state.App{
-		Projects: []project.Project{
-			{ID: "p1", Name: "项目甲", Path: "/tmp/p1"},
-			{ID: "p2", Name: "项目乙", Path: "/tmp/p2"},
-		},
 		Views: map[string]*state.SessionView{
 			"sub-run": {Id: "sub-run", Cancel: func() {}},
 		},
@@ -47,6 +43,10 @@ func TestMoveSessionToProjectRejectsWhenHiddenSubsessionRunning(t *testing.T) {
 			{ID: "sub-run", Title: "隐藏子智能体", ParentSessionID: "parent-1", Owner: "plume.subagents", CreatedAt: now - 1000, UpdatedAt: now - 1000},
 		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p1", Name: "项目甲", Path: "/tmp/p1"},
+		{ID: "p2", Name: "项目乙", Path: "/tmp/p2"},
+	})
 
 	// 1. 主会话空闲，但隐藏子会话正在运行：应拒绝移动并弹错误提示。
 	MoveSessionToProject(a, nil, "parent-1", "p2")
@@ -68,7 +68,6 @@ func TestMoveSessionToProjectRejectsWhenHiddenSubsessionRunning(t *testing.T) {
 
 func TestWorkspaceBarGitShortcutTooltipUsesR(t *testing.T) {
 	a := &state.App{
-		Projects:  []project.Project{{ID: "p1", Name: "Plume", Path: "/tmp/plume"}},
 		CurrentID: "s1",
 		Sessions:  []session.Summary{{ID: "s1", Title: "测试", ProjectID: "p1", CWD: "/tmp/plume"}},
 		Workspace: state.WorkspaceUIState{
@@ -80,7 +79,8 @@ func TestWorkspaceBarGitShortcutTooltipUsesR(t *testing.T) {
 			},
 		},
 	}
-	h := &Host{OpenGitPanel: func(string) {}}
+	a.ReplaceProjects([]project.Project{{ID: "p1", Name: "Plume", Path: "/tmp/plume"}})
+	h := &Host{Deps: Deps{OpenGitPanel: func(string) {}}}
 
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
@@ -106,12 +106,11 @@ func TestWorkspaceBarGitShortcutTooltipUsesR(t *testing.T) {
 }
 
 func TestSidebarProjectGroupDragReorderAndZeroPxClickCleanup(t *testing.T) {
-	a := &state.App{
-		Projects: []project.Project{
-			{ID: "p1", Name: "项目一", Path: "/tmp/p1"},
-			{ID: "p2", Name: "项目二", Path: "/tmp/p2"},
-		},
-	}
+	a := &state.App{}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p1", Name: "项目一", Path: "/tmp/p1"},
+		{ID: "p2", Name: "项目二", Path: "/tmp/p2"},
+	})
 	h := &Host{}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
@@ -119,8 +118,9 @@ func TestSidebarProjectGroupDragReorderAndZeroPxClickCleanup(t *testing.T) {
 	tester := ui.NewTester(func() {
 		projIDsMemo := ui.NewMemoFunc(func() []string {
 			_ = a.SidebarSignals().WatchProjects()
-			ids := make([]string, len(a.Projects))
-			for i, pr := range a.Projects {
+			projs := a.Projects()
+			ids := make([]string, len(projs))
+			for i, pr := range projs {
 				ids[i] = pr.ID
 			}
 			return ids
@@ -145,18 +145,18 @@ func TestSidebarProjectGroupDragReorderAndZeroPxClickCleanup(t *testing.T) {
 	// 1. 0px 原地单击应折叠项目且 ProjDrag 清零，不误抑点击。
 	tester.ClickAt(r1.Center())
 	tester.Frame()
-	if a.SessionList.ProjDrag.Active || a.SessionList.ProjDrag.Started {
-		t.Fatalf("0px 单击后 ProjDrag 必须彻底清零：%+v", a.SessionList.ProjDrag)
+	if d := a.SessionList.ProjDrag(); d.Active || d.Started {
+		t.Fatalf("0px 单击后 ProjDrag 必须彻底清零：%+v", d)
 	}
 
 	// 2. 向下拖过第二项中线并松手应完成项目重排并清态。
 	tester.Drag(r1.Center(), ui.Point{X: r2.Center().X, Y: r2.Y + r2.H - 2})
 	tester.Frame()
-	if a.Projects[0].ID != "p2" || a.Projects[1].ID != "p1" {
-		t.Fatalf("项目拖拽重排顺序不符：got=[%s, %s]", a.Projects[0].ID, a.Projects[1].ID)
+	if projs := a.Projects(); projs[0].ID != "p2" || projs[1].ID != "p1" {
+		t.Fatalf("项目拖拽重排顺序不符：got=[%s, %s]", projs[0].ID, projs[1].ID)
 	}
-	if a.SessionList.ProjDrag.Active || a.SessionList.ProjDrag.Started {
-		t.Fatalf("拖拽松手后 ProjDrag 必须彻底清零：%+v", a.SessionList.ProjDrag)
+	if d := a.SessionList.ProjDrag(); d.Active || d.Started {
+		t.Fatalf("拖拽松手后 ProjDrag 必须彻底清零：%+v", d)
 	}
 	assertCleanProjectSignals(t, tester)
 }

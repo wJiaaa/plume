@@ -1249,20 +1249,22 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	palSig := ui.NewSignal(pal)
 
 	sideHost := &panelsidechat.Host{
-		WatchLocal: func(_ *ui.Context, fn func()) func() {
-			notifyFn = fn
-			return func() { notifyFn = nil }
-		},
-		Snapshot: func(int, string, string) collabdata.SideChatPanelSnapshot {
-			return snap
-		},
-		BuildChild: func(_ statewf.PanelTabRef, sid string, aboveComposer func()) bool {
-			childPane.Build(&h.app.App, chattranscript.ChildPaneOptions{
-				PaneID:            "perf-sidechat-pane",
-				SessionID:         sid,
-				AboveComposerSlot: aboveComposer,
-			})
-			return true
+		Deps: panelsidechat.Deps{
+			WatchLocal: func(_ *ui.Context, fn func()) func() {
+				notifyFn = fn
+				return func() { notifyFn = nil }
+			},
+			Snapshot: func(int, string, string) collabdata.SideChatPanelSnapshot {
+				return snap
+			},
+			BuildChild: func(_ statewf.PanelTabRef, sid string, aboveComposer func()) bool {
+				childPane.Build(&h.app.App, chattranscript.ChildPaneOptions{
+					PaneID:            "perf-sidechat-pane",
+					SessionID:         sid,
+					AboveComposerSlot: aboveComposer,
+				})
+				return true
+			},
 		},
 	}
 	sideRef := statewf.PanelTabRef{
@@ -1362,18 +1364,20 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 		HasLiveWebView: true,
 	}
 	host := &panelbrowser.Host{
-		WatchLocal: func(_ *ui.Context, fn func()) func() {
-			watchFn = fn
-			return func() { watchFn = nil }
+		Deps: panelbrowser.Deps{
+			WatchLocal: func(_ *ui.Context, fn func()) func() {
+				watchFn = fn
+				return func() { watchFn = nil }
+			},
+			Snapshot: func(int, string) panelbrowser.PanelSnapshot {
+				return snap
+			},
+			BuildViewport: func(_ int, resID string) {
+				ui.Box().Key("perf-browser-vp-"+resID).Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
+			},
+			WebViewAvailable: func() bool { return true },
+			Focused:          func(int) bool { return true },
 		},
-		Snapshot: func(int, string) panelbrowser.PanelSnapshot {
-			return snap
-		},
-		BuildViewport: func(_ int, resID string) {
-			ui.Box().Key("perf-browser-vp-"+resID).Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
-		},
-		WebViewAvailable: func() bool { return true },
-		Focused:          func(int) bool { return true },
 	}
 	appState := &state.App{CurrentID: "sess-browser-perf"}
 	ref := statewf.PanelTabRef{
@@ -1995,8 +1999,10 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 						ConfirmCloseTab: func() bool { return true },
 					})
 					panelwebpreview.BuildWebPreviewPane(&h.app.App, &panelwebpreview.Host{
-						BuildViewport:    func(string) {},
-						WebViewAvailable: func() bool { return true },
+						Deps: panelwebpreview.Deps{
+							BuildViewport:    func(string) {},
+							WebViewAvailable: func() bool { return true },
+						},
 					}, statewf.PanelTabRef{
 						ID:    100 + r,
 						Kind:  panelwebpreview.PanelKind,
@@ -2162,8 +2168,10 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			layout.BindWindowScrollClaim(popoutCtx)
 			theme.Bind(popoutPalSig)
 			panelbrowser.BuildBrowserPane(&h.app.App, &panelbrowser.Host{
-				BuildViewport:    func(int, string) {},
-				WebViewAvailable: func() bool { return true },
+				Deps: panelbrowser.Deps{
+					BuildViewport:    func(int, string) {},
+					WebViewAvailable: func() bool { return true },
+				},
 			}, popoutRef)
 		}, 720, 640)
 		popoutTT.SetLocale("zh-Hans")

@@ -114,7 +114,7 @@ func TestHasFocusedPopoutAtomic_ConcurrentLifecycleZeroRace(t *testing.T) {
 			},
 		},
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionPopoutHost: SessionPopoutHost{
 			SessionActions: &stubSessionActions{titleByID: func(id string) string { return id }},
 		},
@@ -131,6 +131,7 @@ func TestHasFocusedPopoutAtomic_ConcurrentLifecycleZeroRace(t *testing.T) {
 			PanelTabNeedsCloseConfirm: func(int) bool { return false },
 			ClosePanelTab:             func(int, bool) {},
 		},
+	},
 	}
 
 	// 1. 验证精确的状态同步：打开 -> 获焦 -> 失焦 -> 再次获焦 -> 关闭清空。

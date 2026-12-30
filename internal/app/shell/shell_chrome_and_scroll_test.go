@@ -221,7 +221,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 	if err := h.tester.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("点击侧栏左下角设置按钮应打开设置弹窗")
 	}
 	h.app.CloseSettings()

@@ -66,7 +66,7 @@ func TestPopoutToastOwnershipLifecycleAllCases(t *testing.T) {
 		CurrentID: "sess-a",
 		RT:        &state.Runtime{},
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionPopoutHost: SessionPopoutHost{
 			SessionActions: &stubSessionActions{titleByID: func(string) string { return "会话 A" }},
 		},
@@ -78,6 +78,7 @@ func TestPopoutToastOwnershipLifecycleAllCases(t *testing.T) {
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 			},
 		},
+	},
 	}
 	v := newView(a, h)
 

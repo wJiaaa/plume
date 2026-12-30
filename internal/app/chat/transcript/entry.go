@@ -97,8 +97,8 @@ type PluginSlotsHost struct {
 	PageCopy func(sessionID string, details json.RawMessage) (text string, png []byte, ok bool)
 }
 
-// Host 声明 transcript 包对跨业务域与外层控制器的显式回调依赖，取代隐式 state.Bus 访问。
-type Host struct {
+// Deps 声明 transcript 包对跨业务域与外层控制器的显式回调依赖，取代隐式 state.Bus 访问。
+type Deps struct {
 	Composer *composer.Host
 	Markdown *chatmd.Host
 	Running  *chatrun.Host
@@ -130,6 +130,11 @@ type Host struct {
 	OnOpenTask                                           func(sessionID, taskID string)
 	OnStopTask                                           func(sessionID, taskID string)
 	SelectedTaskID                                       func(sessionID string) string
+}
+
+// Host 组合 transcript 域宿主的外部依赖 Deps 与主线程独占的放字时间线状态。
+type Host struct {
+	Deps
 
 	// replyPaces 按会话记插件正文正在放字的时间线（见 session_markdown.go），只在 UI 主线程读写。
 	replyPaces map[string]*replyPace

@@ -542,7 +542,7 @@ func (s *Service) IsSessionWaitingApprovalSync(ctx context.Context, sessionID st
 	}
 	waiting := true
 	if err := s.callUISync(ctx, func() {
-		waiting = state.HasPendingApproval(s.app.AgentRuntime.Approvals, sid)
+		waiting = state.HasPendingApproval(s.app.AgentRuntime.Approvals(), sid)
 	}); err != nil {
 		return true
 	}

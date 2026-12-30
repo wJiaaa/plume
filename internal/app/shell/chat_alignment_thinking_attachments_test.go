@@ -355,7 +355,7 @@ func TestChatMarkdownHooksTableAndLightboxZoomSave(t *testing.T) {
 		},
 	})
 	h.app.sessions.OpenSession(s.ID)
-	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects[0].ID)
+	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects()[0].ID)
 	h.applyUntil("加载 Markdown 钩子会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2

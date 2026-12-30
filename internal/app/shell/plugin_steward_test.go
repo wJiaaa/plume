@@ -164,8 +164,8 @@ func TestSessionStewardGateAndTrustedPersistence(t *testing.T) {
 	}
 	decisions := make(chan agent.ApprovalDecision, 1)
 	answerer := ""
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "approval-1", SessionID: summary.ID, ToolName: "bash", RecordAnswerer: func(pid string) { answerer = pid }}, RespCh: decisions}}
-	h.app.BumpApprovals()
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "approval-1", SessionID: summary.ID, ToolName: "bash", RecordAnswerer: func(pid string) { answerer = pid }}, RespCh: decisions})
 	request := capgate.Request{Caller: caller, Capability: pluginapi.CapSessionManage, Action: "respond", SessionID: summary.ID, Payload: json.RawMessage(`{"approvalId":"approval-1","decision":"allow_once"}`)}
 	if _, err := invoke(request); err != nil {
 		t.Fatal(err)
@@ -382,8 +382,8 @@ func TestProtectedApprovalAndStewardBlockMustAskHuman(t *testing.T) {
 		},
 		RespCh: mustAskCh,
 	}
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{mustAskPA}
-	h.app.BumpApprovals()
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(mustAskPA)
 
 	err := steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-must-ask-1", "allow_once")
 	if !errors.Is(err, os.ErrPermission) {
@@ -393,8 +393,8 @@ func TestProtectedApprovalAndStewardBlockMustAskHuman(t *testing.T) {
 	if !errors.As(capimpl.MapErr(ctx, err), &pe) || pe.Code != pluginapi.CodePermissionDenied {
 		t.Fatalf("Steward 拦截错误应映射为 CodePermissionDenied，got=%v", capimpl.MapErr(ctx, err))
 	}
-	if len(mustAskCh) != 0 || len(h.app.AgentRuntime.Approvals) != 1 {
-		t.Fatalf("被拦截的 MustAskHuman 审批绝不可被结算：respLen=%d pending=%d", len(mustAskCh), len(h.app.AgentRuntime.Approvals))
+	if len(mustAskCh) != 0 || len(h.app.AgentRuntime.Approvals()) != 1 {
+		t.Fatalf("被拦截的 MustAskHuman 审批绝不可被结算：respLen=%d pending=%d", len(mustAskCh), len(h.app.AgentRuntime.Approvals()))
 	}
 
 	if !h.app.steward.IsProtectedPluginApproval(mustAskPA) {
@@ -676,7 +676,8 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	escCh := make(chan agent.ApprovalDecision, 1)
 	otherCh := make(chan agent.ApprovalDecision, 1)
 	attachTestSessionView(&h.app.App, managed.ID, &state.SessionView{Id: managed.ID, Cancel: func() {}})
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
+	h.app.AgentRuntime.ClearApprovals()
+	for _, pa := range []*state.PendingApproval{
 		{
 			Kind:   statewf.RequestKindApproval,
 			Req:    agent.ApprovalRequest{ID: "ap-normal", SessionID: managed.ID, ToolName: "bash", AllowAlways: true},
@@ -697,8 +698,9 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 			Req:    agent.ApprovalRequest{ID: "ap-unmanaged", SessionID: unmanaged.ID, ToolName: "bash", AllowAlways: true},
 			RespCh: otherCh,
 		},
+	} {
+		h.app.AgentRuntime.EnqueueApproval(pa)
 	}
-	h.app.BumpApprovals()
 	h.app.SidebarSignals().BumpSessions()
 
 	// 1. 确认 Steward 通过 session.live 收到待审批信号。

@@ -170,14 +170,15 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 	}
 	a := &state.App{
 		RT: rt, DataDir: dir, NewProviderModel: func(pane.ComposerModel) agent.Model { return stubTitleModel{} },
-		Prefs: prefs.NewStore(prefs.DefaultPreferences()), Models: []pane.ComposerModel{engModel},
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Views: map[string]*state.SessionView{},
 	}
+	a.ReplaceModels([]pane.ComposerModel{engModel})
 	a.PushHistory("")
 	sc := sessionctl.New(a)
 	tc := New(a, sc)
 	tc.EngineRunner = runner
-	tc.SidebarSess = &sidebarsess.Host{AllDisplayProviders: func() []llm.ProviderConfig { return a.Providers }}
+	tc.SidebarSess = &sidebarsess.Host{Deps: sidebarsess.Deps{AllDisplayProviders: func() []llm.ProviderConfig { return a.Providers }}}
 	tc.TurnHost = &turnhost.Host{
 		TurnOps: turnhost.TurnOps{
 			CreateTurnModel: func(pane.ComposerModel) agent.Model { return stubTitleModel{} },
@@ -576,7 +577,7 @@ func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 	runner := newMockEngineRunner()
 	tc, _, a, _, _, engModel := newEngineTestHarness(t, runner)
 	fastModel := pane.ComposerModel{Id: "p/fast", ProviderID: "p", ModelID: "fast", Name: "Fast"}
-	a.Models = []pane.ComposerModel{engModel, fastModel}
+	a.ReplaceModels([]pane.ComposerModel{engModel, fastModel})
 	var providerModelCalls atomic.Int32
 	a.NewProviderModel = func(m pane.ComposerModel) agent.Model {
 		providerModelCalls.Add(1)
@@ -1023,10 +1024,12 @@ func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPr
 		Name:          "BigTier",
 		ContextTokens: 1_000_000,
 	}
-	a.Models = []pane.ComposerModel{tierModel}
+	a.ReplaceModels([]pane.ComposerModel{tierModel})
 	var displayProviders []llm.ProviderConfig
 	tc.SidebarSess = &sidebarsess.Host{
-		AllDisplayProviders: func() []llm.ProviderConfig { return displayProviders },
+		Deps: sidebarsess.Deps{
+			AllDisplayProviders: func() []llm.ProviderConfig { return displayProviders },
+		},
 	}
 	var compactCalls atomic.Int32
 	a.NewProviderModel = func(pane.ComposerModel) agent.Model {

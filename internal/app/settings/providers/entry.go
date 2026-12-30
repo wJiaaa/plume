@@ -13,12 +13,17 @@ import (
 	"plume/internal/core/providers"
 )
 
-// Host 定义供应商管理包所需的最小跨大域回调契约，并持有本域长生命周期私有状态指针。
-type Host struct {
+// Deps 定义供应商管理包所需的最小跨大域回调与外部引擎依赖契约。
+type Deps struct {
 	EffectiveProjectImageModel func(cwd string) string
 	ExternalEngines            *ExternalEngineSource `wire:"optional"`
+}
 
-	// models、providerStore 与 activeTests 仅在主线程读写，私有持有避免 shell 反射接线误检并支持重接线保留。
+// Host 承载供应商管理包的外部依赖（Deps）并持有本域长生命周期私有运行态指针，重装配时仅替换 Deps 即可保留状态。
+type Host struct {
+	Deps
+
+	// models、providerStore 与 activeTests 仅在主线程读写，私有持有于 Host 上以便原地替换 Deps 重装配时原样保留。
 	models        *SettingsModelsState
 	providerStore *providers.Store
 	activeTests   *providerTestStore
@@ -70,16 +75,6 @@ func (h *Host) CloseOverlays() {
 	if h != nil && h.models != nil {
 		h.models.CloseOverlays()
 	}
-}
-
-// PreserveRuntimeStateFrom 在壳层重接线重建 Host 结构体时保留模型设置状态、加密存储与进行中探测表。
-func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
-	if h == nil || prev == nil {
-		return
-	}
-	h.models = prev.models
-	h.providerStore = prev.providerStore
-	h.activeTests = prev.activeTests
 }
 
 func (h *Host) orEmpty() *Host {

@@ -186,7 +186,7 @@ func TestPlanPanelSixDotPulseZeroSpinnerAndMinimalDetail(t *testing.T) {
 			tt := ui.NewTester(func() {
 				ui.Current().Root().Style(s.Background(p.Shell))
 				theme.Bind(theme.StaticReader(p))
-				BuildPlanPane(a, &Host{OnOpenFile: func(string) {}}, ref)
+				BuildPlanPane(a, &Host{Deps: Deps{OnOpenFile: func(string) {}}}, ref)
 			}, 440, 680)
 			tt.SetScale(2)
 			tt.Frame()

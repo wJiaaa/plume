@@ -52,14 +52,14 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 	a := &state.App{
 		RT:        rt,
 		CurrentID: origin.ID,
-		Models: []pane.ComposerModel{
-			{Id: "p/m1", ProviderID: "p", ModelID: "m1", Name: "M1"},
-			{Id: "p/m2", ProviderID: "p", ModelID: "m2", Name: "M2"},
-		},
-		ModelIdx: 0,
-		Sessions: []session.Summary{origin},
-		Views:    map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
+		Sessions:  []session.Summary{origin},
+		Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "p/m1", ProviderID: "p", ModelID: "m1", Name: "M1"},
+		{Id: "p/m2", ProviderID: "p", ModelID: "m2", Name: "M2"},
+	})
+	a.SetModelIdx(0)
 
 	var startedIDs []string
 	launcher := BuildPlanSessionLauncher(a, nil, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ ...llm.FileAttachment) bool {
@@ -164,10 +164,10 @@ func TestPlanSessionLauncherCancelTimingAtomicOwnership(t *testing.T) {
 	a1 := &state.App{
 		RT:        rt1,
 		CurrentID: origin.ID,
-		Models:    []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 		Sessions:  []session.Summary{origin},
 		Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 	}
+	a1.ReplaceModels([]pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}})
 	ctrl := sessionctl.New(a1)
 	var started1 atomic.Int32
 	launcher1 := BuildPlanSessionLauncher(a1, &Host{SessionOps: SessionOps{ReloadSessions: ctrl.ReloadSessions}}, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ ...llm.FileAttachment) bool {
@@ -240,10 +240,10 @@ func TestPlanSessionLauncherCancelTimingAtomicOwnership(t *testing.T) {
 	a2 := &state.App{
 		RT:        rt2,
 		CurrentID: origin.ID,
-		Models:    []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 		Sessions:  []session.Summary{origin},
 		Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 	}
+	a2.ReplaceModels([]pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}})
 	var started2 atomic.Int32
 	host2 := &Host{
 		SessionOps: SessionOps{
@@ -332,23 +332,23 @@ func TestPlanHandoffInheritsExternalEngineModelAndApprovalTier(t *testing.T) {
 		RT:        rt,
 		CurrentID: origin.ID,
 		Prefs:     prefs.NewStore(prefs.Preferences{PermissionMode: string(agent.PermissionAsk)}),
-		Models: []pane.ComposerModel{
-			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
-			{Id: "codex/gpt-5.4", AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4", Name: "Codex 5.4"},
-		},
-		ModelIdx: 0, // 全局默认选中直连模型，但原会话绑定 codex 外部引擎。
-		Sessions: []session.Summary{origin},
-		Views:    map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
+		Sessions:  []session.Summary{origin},
+		Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+		{Id: "codex/gpt-5.4", AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4", Name: "Codex 5.4"},
+	})
+	a.SetModelIdx(0) // 全局默认选中直连模型，但原会话绑定 codex 外部引擎。
 
 	// 通过 ResolvePlanApproval(Handoff=true, EnableAuto=true) 审批，验证原会话升档后交接给新执行会话。
 	respCh := make(chan workflow.HumanResponse, 1)
 	rt.CallUI(ctx, func() {
-		a.AgentRuntime.Approvals = []*state.PendingApproval{{
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Kind:        statewf.RequestKindPlan,
 			Req:         agent.ApprovalRequest{ID: "plan-req-1", SessionID: origin.ID},
 			HumanRespCh: respCh,
-		}}
+		})
 		ResolvePlanApproval(a, nil, "plan-req-1", statewf.PlanReply{Accept: true, Handoff: true, EnableAuto: true})
 	})
 	<-respCh
@@ -414,13 +414,13 @@ func TestPlanHandoffRefusesSilentFallbackWhenExternalEngineUninstalled(t *testin
 	a := &state.App{
 		RT:        rt,
 		CurrentID: origin.ID,
-		Models: []pane.ComposerModel{
-			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "Paid GPT-5"},
-		},
-		ModelIdx: 0,
-		Sessions: []session.Summary{origin},
-		Views:    map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
+		Sessions:  []session.Summary{origin},
+		Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "Paid GPT-5"},
+	})
+	a.SetModelIdx(0)
 
 	var started atomic.Int32
 	launcher := BuildPlanSessionLauncher(a, nil, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ ...llm.FileAttachment) bool {
@@ -505,10 +505,10 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 			RT:        rt,
 			CurrentID: origin.ID,
 			Prefs:     prefs.NewStore(prefs.Preferences{PermissionMode: string(agent.PermissionAsk)}),
-			Models:    []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 			Sessions:  []session.Summary{origin},
 			Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 		}
+		a.ReplaceModels([]pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}})
 		a.AgentRuntime.Workflow.BeginSessionPermChange(origin.ID, approval.PermissionAuto, false)
 		a.EnsurePanes()
 		a.ActivePane().SessionID = origin.ID
@@ -575,10 +575,10 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: origin.ID,
-			Models:    []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 			Sessions:  []session.Summary{origin},
 			Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 		}
+		a.ReplaceModels([]pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}})
 		var seq []string
 		host := &Host{SessionOps: SessionOps{
 			OpenSession: func(id string) {
@@ -621,10 +621,10 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: origin.ID,
-			Models:    []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 			Sessions:  []session.Summary{origin},
 			Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 		}
+		a.ReplaceModels([]pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}})
 		launcher := BuildPlanSessionLauncher(a, &Host{SessionOps: SessionOps{ReloadSessions: func() { reloaded.Add(1) }}}, func(*state.SessionView, string, []llm.Content, bool, pane.ComposerModel, ...llm.FileAttachment) bool {
 			// 在返回拒启前关闭 store，触发孤儿删库失败补偿路径。
 			_ = store.Close()

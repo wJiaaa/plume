@@ -149,7 +149,7 @@ func TestTitleBarMenuHistoryShortcutsAndNarrowDrawer(t *testing.T) {
 	h.tester.Key(0, ui.KeyEnter)
 	h.applyUntil("顶行重命名落库", func() bool {
 		got, found := h.app.FindSession(s2.ID)
-		return found && got.Title == longTitle && h.app.SessionList.Rename == nil
+		return found && got.Title == longTitle && h.app.SessionList.Rename() == nil
 	})
 	h.settle()
 	if err := h.tester.Click("会话操作"); err != nil {

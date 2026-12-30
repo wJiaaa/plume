@@ -83,8 +83,8 @@ func NewChildPane(h *Host) *ChildPane {
 }
 
 // BuildChildMarkdown 复用主会话当前主题渲染静态只读 Markdown 正文（供子会话任务简报与最终报告卡片使用）。
-func BuildChildMarkdown(a *state.App, key, text string) {
-	BuildStaticMarkdown(a, key, text)
+func BuildChildMarkdown(a *state.App, h *Host, key, text string) {
+	BuildStaticMarkdown(a, h, key, text)
 }
 
 // BuildSentAttachments 按主对话用户气泡的样子画一条消息随附的本机文件：图片是能点开看大图的缩略图，

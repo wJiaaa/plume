@@ -68,7 +68,7 @@ func (a *view) sidebarGroups() *SidebarGroupsCache {
 	sessions := a.app.Sessions
 	groupsEnabled := a.app.IsSessionGroupsEnabled()
 	grps := a.app.SessionList.Groups.Items
-	projs := a.app.Projects
+	projs := a.app.Projects()
 	globalSort := a.app.Prefs.ResolvedProjectSortMode()
 	sig := sidebarGroupsSignature(sessions, grps, projs, globalSort, groupsEnabled)
 	sig = kit.FnvMixString(sig, a.app.CurrentID)
@@ -394,16 +394,15 @@ func BindSessionRowDrag(a *state.App, h *Host, el ui.Element, spec SessionRowDra
 	}
 	suppressClick := false
 	clearDrag := func(notify bool) {
-		if a.SessionList.SessDrag.Active && a.SessionList.SessDrag.SessionID == spec.SessionID {
-			dragY := a.SessionList.SessDrag.DragY
-			a.SessionList.SessDrag = statenav.SidebarSessionDragState{DragY: dragY}
+		if d := a.SessionList.SessDrag(); d.Active && d.SessionID == spec.SessionID {
+			a.SessionList.ResetSessDrag()
 			if notify {
 				a.SidebarSignals().BumpDrag()
 			}
 		}
 	}
 	el.OnPointer(func(ev ui.PointerEvent) {
-		sd := &a.SessionList.SessDrag
+		sd := a.SessionList.SessDragRef()
 		switch ev.Kind {
 		case ui.PointerPress:
 			if ev.Button != 0 {
@@ -465,8 +464,7 @@ func BindSessionRowDrag(a *state.App, h *Host, el ui.Element, spec SessionRowDra
 				return
 			}
 			snap := *sd
-			dragY := sd.DragY
-			*sd = statenav.SidebarSessionDragState{DragY: dragY}
+			a.SessionList.ResetSessDrag()
 			if snap.Started {
 				suppressClick = true
 				switch {

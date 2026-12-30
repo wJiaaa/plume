@@ -91,7 +91,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	writeCenterBoxTransparentPNG(t, imgPath, 400, 300)
 	missingPath := filepath.Join(root, "pending.go")
 
-	h.app.Projects = []project.Project{{ID: "p-reuse", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-reuse", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-reuse", ProjectID: "p-reuse", CWD: root, Title: "reuse-test"}})
 	h.app.CommitActiveSession("s-reuse")
 	h.app.SyncStageNav()
@@ -289,7 +289,7 @@ func TestPreviewSeamlessManualReloadDoesNotFlashLoading(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.Projects = []project.Project{{ID: "p-man", Name: "demo", Path: root}}
+	h.app.ReplaceProjects([]project.Project{{ID: "p-man", Name: "demo", Path: root}})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-man", ProjectID: "p-man", CWD: root, Title: "man-test"}})
 	h.app.CommitActiveSession("s-man")
 	h.app.SyncStageNav()

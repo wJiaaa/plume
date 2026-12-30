@@ -20,13 +20,13 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func waitIndexed(t *testing.T, app *state.App, cwd, sid, file string) {
+func waitIndexed(t *testing.T, app *state.App, fl *filelink.Host, cwd, sid, file string) {
 	t.Helper()
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	deadline := time.After(3 * time.Second)
 	for {
-		if ref := filelink.ResolveWorkspaceFileRefFor(app, cwd, sid, file, nil); ref.Ok {
+		if ref := filelink.ResolveWorkspaceFileRefFor(app, fl, cwd, sid, file, nil); ref.Ok {
 			return
 		}
 		select {
@@ -101,7 +101,8 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 			},
 		},
 	}
-	host := &Host{
+	host := &Host{Deps: Deps{
+		FileLink: &filelink.Host{},
 		OpenFilePreviewAtLine: func(filePath string, line int) {
 			previews = append(previews, previewEvent{path: filePath, line: line})
 		},
@@ -118,6 +119,7 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		DismissChoiceCard: func(sessionID, cardKey string) {
 			dismissed = append(dismissed, dismissEvent{sessionID: sessionID, key: cardKey})
 		},
+	},
 	}
 
 	// 建立主副双窗格：主窗格激活（sess-A），副窗格非激活（sess-B）。
@@ -131,8 +133,8 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 	childPane := pane.NewChatPane("child-B", pane.ModeChild)
 	childPane.SessionID = "sess-B"
 
-	waitIndexed(t, app, dirA, "sess-A", "readme.go")
-	waitIndexed(t, app, dirB, "sess-B", "readme.go")
+	waitIndexed(t, app, host.FileLink, dirA, "sess-A", "readme.go")
+	waitIndexed(t, app, host.FileLink, dirB, "sess-B", "readme.go")
 
 	pal := theme.Compute(false, s.RGB(37, 99, 235), 0)
 	var optsA, optsB, sessOptsA, sessOptsB *uimd.Options
@@ -255,9 +257,8 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		}
 	}
 
-	if app.Composer.FileRefCache.SlotCount() != 2 || app.Composer.FileRefCache.SlotEvictions() != 0 {
-		t.Fatalf("双会话交替渲染期间文件引用缓存不应互相驱逐：slots=%d evictions=%d",
-			app.Composer.FileRefCache.SlotCount(), app.Composer.FileRefCache.SlotEvictions())
+	if slots, evictions := filelink.FileRefCacheStats(host.FileLink); slots != 2 || evictions != 0 {
+		t.Fatalf("双会话交替渲染期间文件引用缓存不应互相驱逐：slots=%d evictions=%d", slots, evictions)
 	}
 
 	// 5. 验证关闭按钮按目标会话归属触发 DismissChoiceCard（非激活副窗格不误关主窗格）。

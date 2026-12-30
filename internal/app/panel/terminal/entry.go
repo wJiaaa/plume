@@ -15,8 +15,8 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// Host 定义终端面板所需的最小跨大域回调契约，并私有持有按 tabID 索引的终端运行态表（主线程独占，零锁）。
-type Host struct {
+// Deps 定义终端面板向宿主申请的最小跨大域回调契约。
+type Deps struct {
 	NewTerminal           TerminalFactory
 	ForceClosePanelTab    func(tabID int)
 	OnPersistNeeded       func(tabID int)
@@ -34,6 +34,11 @@ type Host struct {
 	RunInTerminal         func(req stateplugins.TerminalRunReq, onFallback func(), onError func(error)) bool
 	ToggleSidebarClean    func()
 	ToggleTerminalPanel   func()
+}
+
+// Host 嵌入 Deps 依赖契约，并私有持有按 tabID 索引的终端运行态表（主线程独占，零锁）。
+type Host struct {
+	Deps
 
 	tabs           map[int]*TabState
 	nextNum        int

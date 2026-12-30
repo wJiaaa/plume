@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"html"
 	"image"
 	"image/png"
@@ -446,9 +445,8 @@ func (a *view) decodeClipboardMessage(data transfer.Data) (text string, atts []p
 		if strings.ContainsRune(srcPath, '\x00') {
 			srcPath = ""
 		}
-		a.app.Composer.NextAttachmentID++
 		atts = append(atts, pane.PendingAttachment{
-			Id:         fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
+			Id:         a.app.Composer.AllocAttachmentID(),
 			Name:       name,
 			Kind:       kit.AttachmentKindImage,
 			IsImage:    true,

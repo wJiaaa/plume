@@ -224,7 +224,7 @@ func TestComposerSubmitSettlesPendingQuestionExcludingOutcomeReply(t *testing.T)
 
 	enqueueAsk := func(id, sid string) chan workflow.HumanResponse {
 		ch := make(chan workflow.HumanResponse, 1)
-		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+		a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 			Kind:        statewf.RequestKindQuestion,
 			Req:         agent.ApprovalRequest{ID: id, SessionID: sid, Title: "请确认"},
 			HumanRespCh: ch,

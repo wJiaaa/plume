@@ -41,9 +41,12 @@ import (
 func newTestBridgeApp(t *testing.T) *state.App {
 	t.Helper()
 	dir := t.TempDir()
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir})
+	// 在 t.TempDir 删除目录前先关闭 Runtime 并排空后台缩略图/落盘协程，避免临时目录清理时报 directory not empty。
+	t.Cleanup(func() { rt.Close(2*time.Second, nil, nil) })
 	return &state.App{
 		DataDir: dir,
-		RT:      state.NewRuntime(state.RuntimeOptions{DataDir: dir}),
+		RT:      rt,
 		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 	}
 }
@@ -111,6 +114,8 @@ func newTestBridgeAppWithStore(t *testing.T) (*state.App, *session.Store, *agent
 		RT:      state.NewRuntime(state.RuntimeOptions{DataDir: dir}),
 		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 	}
+	// 按 LIFO 在 store.Close() 与 t.TempDir() 清理之前先排空后台媒体缩略图与写盘协程。
+	t.Cleanup(func() { app.RT.Close(2*time.Second, nil, nil) })
 	app.RT.Data.Store = store
 	app.RT.Agent = kernel
 	return app, store, kernel
@@ -476,7 +481,7 @@ func TestSendInspectCapturesAndAttachesScreenshot(t *testing.T) {
 		return b.PanelCtrl().InspectCapture(sess.ID) != nil
 	})
 
-	browserHost := b.BuildBrowserPanelHost(nil)
+	browserHost := b.BuildBrowserPanelDeps(nil)
 	if err := browserHost.SendInspect(2, sess.ID, tab.ID, true); err != nil {
 		t.Fatalf("SendInspect 失败：%v", err)
 	}
@@ -515,7 +520,7 @@ func TestPopoutNewBlankTabAndSlashCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	host := b.BuildBrowserPanelHost(nil)
+	host := panelbrowser.Host{Deps: b.BuildBrowserPanelDeps(nil)}
 	b.browserHostRef = &host
 	ref1 := statewf.PanelTabRef{ID: 1, Kind: panelbrowser.PanelKind, Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sess.ID}}
 	ref7 := statewf.PanelTabRef{ID: 7, Kind: panelbrowser.PanelKind, Owner: statewf.PanelOwnerKey{WindowID: "popout:7", SessionID: sess.ID}}

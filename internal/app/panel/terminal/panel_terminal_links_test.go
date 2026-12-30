@@ -59,9 +59,11 @@ func TestTerminalOptionsEnableCopyVisibleOnlyAndLinkAt(t *testing.T) {
 	a := &state.App{DataDir: dir}
 	var gotOpts terminal.Options
 	h := &Host{
-		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
-			gotOpts = opts
-			return nil, nil
+		Deps: Deps{
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				gotOpts = opts
+				return nil, nil
+			},
 		},
 	}
 	ref := statewf.PanelTabRef{ID: 1, Kind: "terminal", Owner: statewf.PanelOwnerKey{SessionID: "sess-1"}}

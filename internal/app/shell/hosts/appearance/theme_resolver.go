@@ -117,7 +117,7 @@ func themeTarget(a *state.App, h *Host, watchPrefs bool) theme.Target {
 		Accent:   accent,
 		Contrast: contrast,
 		Base:     base,
-		Skin:     ActiveSkinOverride(a),
+		Skin:     ActiveSkinOverride(a, h),
 		Reduced:  reduced,
 		UIFont:   uiFont,
 	}

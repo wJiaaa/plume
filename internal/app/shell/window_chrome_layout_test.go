@@ -457,7 +457,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 					})
 				case "market":
 					h.app.LeavePluginRailPage()
-					h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+					h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabSkills)
 					h.app.SyncStageNav()
 				case "split":
 					h.app.AgentRuntime.LeaveExtensions()

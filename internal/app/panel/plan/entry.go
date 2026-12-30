@@ -15,9 +15,9 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义计划面板所需的最小跨大域回调契约，并按 tabID 自治持有计划标签私有运行态（主线程独占，零锁）。
+// Deps 定义计划面板向宿主申请的最小跨大域回调契约。
 // 所有统一计划右侧详情联动回调均为可选字段（nil 安全），确保调用方无需同步改造即可平滑接入。
-type Host struct {
+type Deps struct {
 	ConfigureDocumentMarkdownOptions func(opts *markdown.Options, p theme.Palette, docDir, docText string)
 	DocumentMarkdownTheme            func(p theme.Palette) *markdown.Theme
 	PlumeEditorTheme                 func(p theme.Palette, bg s.Color) *editor.Theme
@@ -35,6 +35,11 @@ type Host struct {
 	OnKeepPlanning func()                         // 草案态快捷触发 Keep planning AI Review
 	OnApprovePlan  func()                         // 草案态快捷触发 Approve plan 批准执行
 	OnOpenTask     func(sessionID, taskID string) // 点击执行记录子任务条目时直达只读/详情任务定位
+}
+
+// Host 嵌入 Deps 依赖契约，并按 tabID 自治持有计划标签私有运行态（主线程独占，零锁）。
+type Host struct {
+	Deps
 
 	plans          *statewf.UnifiedPlanManager
 	tabs           map[int]*TabState

@@ -52,12 +52,12 @@ func TestWaitingIndicatorToReplyAlignedAndSmoothHandoff(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{
 		CurrentID: "sess-handoff-align",
-		Models: []pane.ComposerModel{{
-			Id: "deepseek/deepseek-reasoner", ModelID: "deepseek-reasoner", Name: "DeepSeek Reasoner",
-			Provider: "DeepSeek", SupportsThinking: true,
-		}},
-		ModelIdx: 0,
 	}
+	a.ReplaceModels([]pane.ComposerModel{{
+		Id: "deepseek/deepseek-reasoner", ModelID: "deepseek-reasoner", Name: "DeepSeek Reasoner",
+		Provider: "DeepSeek", SupportsThinking: true,
+	}})
+	a.SetModelIdx(0)
 	user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "卧槽", Done: true, CreatedAt: now}
 	reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now, ModelID: "deepseek-reasoner"}
 	sv := &state.SessionView{Id: "sess-handoff-align", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}

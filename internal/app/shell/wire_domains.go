@@ -85,24 +85,19 @@ func (a *app) wireNativeHostBridges() {
 
 func (a *app) wireSettingsHosts() {
 	s := &a.App
-	prevProv := a.settings.providers
-	prevApp := a.settings.appearance
-	prevStor := a.settings.storage
-	prevDlg := a.settings.dialog
-	a.settings.providers = setproviders.Host{
+	a.settings.providers.Deps = setproviders.Deps{
 		EffectiveProjectImageModel: func(cwd string) string { return sidebarproj.EffectiveProjectConfigFor(s, cwd).Effective.ImageModel },
 	}
-	a.settings.providers.PreserveRuntimeStateFrom(&prevProv)
 	a.settings.models = setmodels.Host{
 		ToggleModelStar: bind1(s, chatmodelmenu.ToggleModelStar),
 		Providers:       &a.settings.providers,
 	}
-	a.appearanceHost = appearancehost.Host{
+	a.appearanceHost.Deps = appearancehost.Deps{
 		ResolvedDarkTarget: bind0R(s, appearancehost.ResolvedDarkTarget),
 		SetThemeSource:     bind1H(s, &a.appearanceHost, appearancehost.SetThemeSource),
 	}
-	a.settings.appearance = setappearance.Host{
-		ActiveSkinOverride:   bind0R(s, appearancehost.ActiveSkinOverride),
+	a.settings.appearance.Deps = setappearance.Deps{
+		ActiveSkinOverride:   bind0HR(s, &a.appearanceHost, appearancehost.ActiveSkinOverride),
 		ActiveStudioSkinInfo: func() (string, string, bool) { return appearancehost.ActiveSkinDisplayInfo(s) },
 		ApplySkinStudioID: func(id *string) bool {
 			return appearancehost.ApplyOrClearSkinID(s, &a.appearanceHost, id)
@@ -112,8 +107,7 @@ func (a *app) wireSettingsHosts() {
 		SetThemeSource:             bind1H(s, &a.appearanceHost, appearancehost.SetThemeSource),
 		SetWindowVibrancy:          bind1(s, appearancehost.SetWindowVibrancy),
 	}
-	a.settings.appearance.PreserveRuntimeStateFrom(&prevApp)
-	a.settings.storage = setstorage.Host{
+	a.settings.storage.Deps = setstorage.Deps{
 		AppVersionString:          bind0R(s, deskupdater.AppVersionString),
 		CancelPendingUpdate:       bind0(s, deskupdater.CancelPendingUpdate),
 		CheckForUpdates:           bind1(s, deskupdater.CheckForUpdates),
@@ -131,8 +125,7 @@ func (a *app) wireSettingsHosts() {
 		SetUpdateChannel:          bind1(s, deskupdater.SetUpdateChannel),
 		UpdateProgressRatio:       bind0R(s, deskupdater.UpdateProgressRatio),
 	}
-	a.settings.storage.PreserveRuntimeStateFrom(&prevStor)
-	a.settings.dialog = setdialog.Host{
+	a.settings.dialog.Deps = setdialog.Deps{
 		Appearance:      &a.settings.appearance,
 		Models:          &a.settings.models,
 		Providers:       &a.settings.providers,
@@ -172,23 +165,22 @@ func (a *app) wireSettingsHosts() {
 		ToggleCmdK:        bind0(s, deskoverlays.ToggleCmdK),
 		ToggleOpenAtLogin: bind1(s, deskupdater.ToggleOpenAtLogin),
 	}
-	a.settings.dialog.PreserveRuntimeStateFrom(&prevDlg)
 }
 
 func (a *app) wirePanelHosts() {
 	s := &a.App
 	s.Host.HasActiveTerminals = func() bool { return panelterminal.HasAnyLiveTerminal(&a.panels.terminal) }
-	editorTheme, replyMdTheme := bind2R(s, chatmd.PlumeEditorTheme), bind1R(s, chatmd.PreviewMarkdownTheme)
-	docMdTheme := bind1R(s, chatmd.DocumentMarkdownTheme)
+	editorTheme, replyMdTheme := bind2R(s, chatmd.PlumeEditorTheme), bind1HR(s, &a.chat.markdown, chatmd.PreviewMarkdownTheme)
+	docMdTheme := bind1HR(s, &a.chat.markdown, chatmd.DocumentMarkdownTheme)
 	docMdOpts := bind4H(s, &a.chat.markdown, chatmd.ConfigureDocumentMarkdownOptions)
 
-	a.panels.files = panelfiles.Host{
+	a.panels.files.Deps = panelfiles.Deps{
 		CurrentScope:         bind0R(s, sidebarproj.CurrentScope),
 		OpenFilePreview:      a.openFilePreview,
 		PromoteChatWorkspace: func(sid, dir string) { sidebarproj.PromoteChatWorkspace(s, &a.sidebar.projects, sid, dir) },
 		RefreshGitStatusFor:  bind2(s, sidebarproj.RefreshGitStatusFor),
 	}
-	a.panels.preview = panelpreview.Host{
+	a.panels.preview.Deps = panelpreview.Deps{
 		AddFileQuote:                     a.sessions.AddFileQuote,
 		ConfigureDocumentMarkdownOptions: docMdOpts,
 		OverlayState:                     a.overlayState(),
@@ -208,7 +200,7 @@ func (a *app) wirePanelHosts() {
 			}
 		},
 	}
-	a.panels.git = panelgit.Host{
+	a.panels.git.Deps = panelgit.Deps{
 		AppendComposerPrompt:        a.sessions.AppendComposerPrompt,
 		CreateAndSwitchGitBranch:    func(cwd, target string) { sidebarproj.CreateAndSwitchGitBranch(s, &a.sidebar.projects, cwd, target) },
 		CreateTurnModel:             bind1R(s, setproviders.CreateTurnModel),
@@ -226,14 +218,14 @@ func (a *app) wirePanelHosts() {
 		},
 		SwitchGitBranch: func(cwd, target string) { sidebarproj.SwitchGitBranch(s, &a.sidebar.projects, cwd, target) },
 	}
-	a.panels.plan = panelplan.Host{
+	a.panels.plan.Deps = panelplan.Deps{
 		ConfigureDocumentMarkdownOptions: docMdOpts,
 		DocumentMarkdownTheme:            docMdTheme,
 		PlumeEditorTheme:                 editorTheme,
 		ReplyMarkdownTheme:               replyMdTheme,
 	}
 	a.wirePlanPanelCallbacks(&a.panels.plan, a.openFilePreview)
-	a.panels.terminal = panelterminal.Host{
+	a.panels.terminal.Deps = panelterminal.Deps{
 		NewTerminal:           terminal.New,
 		FocusPreviewPanel:     func() { panelpreview.FocusPreviewPanel(s, &a.panels.preview) },
 		HasBlockingNavModal:   bind2HR(s, &a.desktop.bridge, deskbridge.HasBlockingNavModal),
@@ -261,13 +253,9 @@ func (a *app) wirePanelHosts() {
 		SyncStageGeometry:        a.syncStageGeometryForCurrentSession,
 		OnPanelTabMountSeq:       a.onPanelTabMountSeq,
 		OpenSession:              a.sessions.OpenSession, StopSession: a.turns.StopSession,
-		WorkspaceNav:       a.workspaceNav(),
-		OpenImagesLightbox: func(imgs []llm.Content, idx int) { deskoverlays.OpenContentImagesLightbox(s, imgs, idx) },
-		OpenPluginMarket: func() {
-			s.LeavePluginRailPage()
-			s.OpenPluginMarket()
-			s.SidebarSignals().BumpShortcuts()
-		},
+		WorkspaceNav:            a.workspaceNav(),
+		OpenImagesLightbox:      func(imgs []llm.Content, idx int) { deskoverlays.OpenContentImagesLightbox(s, imgs, idx) },
+		OpenPluginMarket:        a.openPluginMarket,
 		OpenRailPage:            a.actions.OpenRailPage,
 		CollectStartPanePlugins: a.actions.CollectStartPanePlugins,
 		OpenSubagentTask:        a.nativeCollab.OpenSubagentTask,
@@ -300,11 +288,8 @@ func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)
 
 func (a *app) wireSidebarHosts() {
 	s := &a.App
-	prevSess := a.sidebar.sessions
-	prevProj := a.sidebar.projects
-	prevRail := a.sidebar.rail
 	syncOpenPanels := a.turns.MakeSyncOpenPanelsWithBarrier(a.panelCtrl.SyncOpenPanelsWorkspace, a.sessions.NotifyBranchWorkspaceMutated)
-	a.sidebar.sessions = sidebarsess.Host{
+	a.sidebar.sessions.Deps = sidebarsess.Deps{
 		AllDisplayProviders:          bind0R(s, setproviders.AllDisplayProviders),
 		CleanupDeletedSessions:       a.sessions.CleanupDeletedSessions,
 		ExportSessionDiagnostic:      a.sessions.ExportSessionDiagnostic,
@@ -331,7 +316,7 @@ func (a *app) wireSidebarHosts() {
 		SetGlobalProjectSortMode: bind1(s, sidebarproj.SetGlobalProjectSortMode),
 		Worktree:                 a.worktreeCoord,
 	}
-	a.sidebar.projects = sidebarproj.Host{
+	a.sidebar.projects.Deps = sidebarproj.Deps{
 		Sessions:       &a.sidebar.sessions,
 		SessionActions: a.sessions,
 		Worktree:       a.worktreeCoord,
@@ -361,7 +346,7 @@ func (a *app) wireSidebarHosts() {
 		OnWorkspaceMutated:          a.sessions.NotifyWorkspaceMutated,
 		OnSessionWorkspaceCommitted: a.sessions.PublishSessionWorkspaceChanged,
 	}
-	a.sidebar.rail = sidebarrail.Host{
+	a.sidebar.rail.Deps = sidebarrail.Deps{
 		Projects:                      &a.sidebar.projects,
 		Sessions:                      &a.sidebar.sessions,
 		PluginSlotsHost:               a.sidebarRailPluginSlots(),
@@ -382,7 +367,4 @@ func (a *app) wireSidebarHosts() {
 		ToggleSidebarClean:      bind0(s, deskbridge.ToggleSidebarClean),
 		UnreadNotificationCount: func() int { return deskoverlays.UnreadNotificationCount(s, &a.desktop.overlays) },
 	}
-	a.sidebar.sessions.PreserveRuntimeStateFrom(&prevSess)
-	a.sidebar.projects.PreserveRuntimeStateFrom(&prevProj)
-	a.sidebar.rail.PreserveRuntimeStateFrom(&prevRail)
 }

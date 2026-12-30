@@ -114,7 +114,7 @@ func TestCreateTurnModelCapsFullContextMaxOutputTokensAcrossProtocols(t *testing
 				if idx < 0 {
 					t.Fatalf("model %q missing after RebuildModels", fullID)
 				}
-				cm := app.Models[idx]
+				cm := app.Models()[idx]
 				if cm.MaxOutputTokens != sp.maxOutput {
 					t.Fatalf("ComposerModel(%s).MaxOutputTokens = %d, want %d unchanged", sp.modelID, cm.MaxOutputTokens, sp.maxOutput)
 				}

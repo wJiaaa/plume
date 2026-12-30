@@ -89,9 +89,9 @@ func newGitOneshotHarness(t *testing.T, models []pane.ComposerModel, host *Host)
 	a := &state.App{
 		RT:        rt,
 		CurrentID: sess.ID,
-		Models:    models,
-		ModelIdx:  0,
 	}
+	a.ReplaceModels(models)
+	a.SetModelIdx(0)
 	st := &TabState{
 		Cwd:              repo,
 		CommitDialogOpen: true,
@@ -117,15 +117,17 @@ func TestGitCommitMessageThreeTierChainAndSpend(t *testing.T) {
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"},
 		}
 		v, store, sid, st := newGitOneshotHarness(t, models, &Host{
-			CreateTurnModel: func(m pane.ComposerModel) agent.Model {
-				if m.Id == "openai/gpt-5" {
-					return &stubGitDirectModel{text: "feat(main): add main entrypoint", calls: &directCalls}
-				}
-				return nil
-			},
-			RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
-				oneshotCalls.Add(1)
-				return "should-not-run", pluginapi.EngineTurnUsage{}, nil
+			Deps: Deps{
+				CreateTurnModel: func(m pane.ComposerModel) agent.Model {
+					if m.Id == "openai/gpt-5" {
+						return &stubGitDirectModel{text: "feat(main): add main entrypoint", calls: &directCalls}
+					}
+					return nil
+				},
+				RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
+					oneshotCalls.Add(1)
+					return "should-not-run", pluginapi.EngineTurnUsage{}, nil
+				},
 			},
 		})
 		v.submitGitCommitDialog(st, false)
@@ -154,17 +156,19 @@ func TestGitCommitMessageThreeTierChainAndSpend(t *testing.T) {
 		}
 		var gotSID string
 		v, store, sid, st := newGitOneshotHarness(t, models, &Host{
-			RunOneshotText: func(_ context.Context, m pane.ComposerModel, sessionID, cwd, sys, user string) (string, pluginapi.EngineTurnUsage, error) {
-				oneshotCalls.Add(1)
-				gotSID = sessionID
-				if m.AgentID != "codex" || sessionID == "" || cwd == "" || !strings.Contains(sys, "Conventional Commits") || !strings.Contains(user, "main.go") {
-					t.Errorf("unexpected oneshot args: model=%+v sid=%q cwd=%q", m, sessionID, cwd)
-				}
-				return "```text\nfeat(main): wire entrypoint via oneshot\n```", pluginapi.EngineTurnUsage{
-					InputTokens:     180,
-					OutputTokens:    35,
-					CacheReadTokens: 15,
-				}, nil
+			Deps: Deps{
+				RunOneshotText: func(_ context.Context, m pane.ComposerModel, sessionID, cwd, sys, user string) (string, pluginapi.EngineTurnUsage, error) {
+					oneshotCalls.Add(1)
+					gotSID = sessionID
+					if m.AgentID != "codex" || sessionID == "" || cwd == "" || !strings.Contains(sys, "Conventional Commits") || !strings.Contains(user, "main.go") {
+						t.Errorf("unexpected oneshot args: model=%+v sid=%q cwd=%q", m, sessionID, cwd)
+					}
+					return "```text\nfeat(main): wire entrypoint via oneshot\n```", pluginapi.EngineTurnUsage{
+						InputTokens:     180,
+						OutputTokens:    35,
+						CacheReadTokens: 15,
+					}, nil
+				},
 			},
 		})
 		v.submitGitCommitDialog(st, false)
@@ -198,9 +202,11 @@ func TestGitCommitMessageThreeTierChainAndSpend(t *testing.T) {
 			},
 		}
 		v, _, _, st := newGitOneshotHarness(t, models, &Host{
-			RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
-				oneshotCalls.Add(1)
-				return "bad", pluginapi.EngineTurnUsage{}, nil
+			Deps: Deps{
+				RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
+					oneshotCalls.Add(1)
+					return "bad", pluginapi.EngineTurnUsage{}, nil
+				},
 			},
 		})
 		plan := v.resolveCommitGenPlan(false)
@@ -235,9 +241,11 @@ func TestGitCommitDialogTier3DisablesGenerateUIAndShowsReason(t *testing.T) {
 		},
 	}
 	v, _, _, st := newGitOneshotHarness(t, models, &Host{
-		RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
-			oneshotCalls.Add(1)
-			return "bad", pluginapi.EngineTurnUsage{}, nil
+		Deps: Deps{
+			RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
+				oneshotCalls.Add(1)
+				return "bad", pluginapi.EngineTurnUsage{}, nil
+			},
 		},
 	})
 	pal := theme.Compute(false, s.RGB(59, 130, 246), 1.0)

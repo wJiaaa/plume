@@ -71,14 +71,14 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 		})
 		close(done1)
 	}()
-	h.applyUntil("ask_user 入队", func() bool { return len(h.app.AgentRuntime.Approvals) == 1 })
-	expDelta := h.app.AgentRuntime.Approvals[0].ExpiresAt.Sub(before)
+	h.applyUntil("ask_user 入队", func() bool { return len(h.app.AgentRuntime.Approvals()) == 1 })
+	expDelta := h.app.AgentRuntime.Approvals()[0].ExpiresAt.Sub(before)
 	if expDelta < 4*time.Minute+50*time.Second || expDelta > 5*time.Minute+10*time.Second {
 		t.Fatalf("ask_user 倒计时应约为 5 分钟，实际=%v", expDelta)
 	}
 	cancel1()
 	<-done1
-	h.applyUntil("ask_user 取消后清理", func() bool { return len(h.app.AgentRuntime.Approvals) == 0 })
+	h.applyUntil("ask_user 取消后清理", func() bool { return len(h.app.AgentRuntime.Approvals()) == 0 })
 
 	// 2. 验证短超时自动触发 Expired=true、清理浮卡，并由 CheckAskReply 自动采用推荐项。
 	origTimeout := turnhost.AskUserTimeout
@@ -110,7 +110,7 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 	if !resp.Expired {
 		t.Fatalf("ask_user 超时应返回 Expired=true，实际=%+v", resp)
 	}
-	h.applyUntil("超时后 Overlays.Approvals 清空", func() bool { return len(h.app.AgentRuntime.Approvals) == 0 })
+	h.applyUntil("超时后 Overlays.Approvals 清空", func() bool { return len(h.app.AgentRuntime.Approvals()) == 0 })
 
 	sum, text, status, cerr := workflow.CheckAskReply(in, workflow.AskUserReply{Outcome: workflow.AskOutcomeExpired})
 	if cerr != nil || status != "unanswered" || !strings.Contains(sum, "方案 A") || !strings.Contains(text, "方案 A") {
@@ -199,7 +199,7 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 				})
 				respCh <- resp
 			}()
-			h.applyUntil("ask_user 浮卡挂载", func() bool { return len(h.app.AgentRuntime.Approvals) == 1 })
+			h.applyUntil("ask_user 浮卡挂载", func() bool { return len(h.app.AgentRuntime.Approvals()) == 1 })
 			for range 25 {
 				h.tester.Advance(16 * time.Millisecond)
 				h.tester.Frame()
@@ -282,7 +282,7 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 	h.app.SyncStageNav()
 
 	// 切到插件市场（非对话页）。
-	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabPlugins)
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabPlugins)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
 	notifyTestChatSignals(&h.app.App)
@@ -290,7 +290,8 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 	h.settle()
 
 	// 在后台会话挂入 ask_user 请求。
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req: agent.ApprovalRequest{
 			ID:        "ask-nonchat-1",
@@ -308,7 +309,7 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 			}},
 		},
 		ExpiresAt: h.now().Add(4*time.Minute + 50*time.Second),
-	}}
+	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()

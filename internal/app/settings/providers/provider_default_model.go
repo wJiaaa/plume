@@ -27,7 +27,7 @@ func (a *view) setDefaultModelIDChecked(fullID string) error {
 	if idx < 0 {
 		return fmt.Errorf("default model %q not found", strings.TrimSpace(fullID))
 	}
-	a.app.Prefs.SetModel(a.app.Models[idx].Id)
+	a.app.Prefs.SetModel(a.app.Models()[idx].Id)
 	a.app.SavePreferences()
 	a.app.SyncSessionModelAndEffortOnSwitch()
 	a.app.BumpModelCatalogRev()

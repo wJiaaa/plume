@@ -77,7 +77,7 @@ func activeSkinBackground(a *state.App) (skinKey string, skinBG *background.Skin
 	if a == nil {
 		return "", nil
 	}
-	skin, ok := a.Appearance.View.ActiveSkin()
+	skin, ok := a.Appearance.View().ActiveSkin()
 	if !ok || skin.Background == nil {
 		return "", nil
 	}
@@ -207,7 +207,7 @@ func ClearGlobalBackground(a *state.App, h *Host) {
 	a.SavePreferences()
 	a.Appearance.BumpBackdrop()
 	a.NotifyPopoutWindows()
-	PruneOrphanBackdrops(a)
+	PruneOrphanBackdrops(a, h)
 }
 
 // SetGrain 开关全窗无偏色磨砂层并同步主副窗。

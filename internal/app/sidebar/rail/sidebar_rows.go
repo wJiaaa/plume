@@ -78,7 +78,7 @@ func (a *view) latestSessionSummary(fallback session.Summary) session.Summary {
 }
 
 func (a *view) sessionAgeNow(c *ui.Context, fixedNow time.Time) time.Time {
-	tickSig := a.app.SessionList.TimeTickSig
+	tickSig := a.host.sessionsHost().TimeTickSignal()
 	var tick uint64
 	if tickSig != nil {
 		tick = tickSig.Get()
@@ -400,7 +400,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	if opts.canDrag {
 		shellAttrs = append(shellAttrs, s.Opacity(func() float32 {
 			_ = a.app.SidebarSignals().WatchDrag()
-			if a.app.SessionList.SessDrag.Started && a.app.SessionList.SessDrag.SessionID == sessionID {
+			if d := a.app.SessionList.SessDrag(); d.Started && d.SessionID == sessionID {
 				return 0.4
 			}
 			return 1

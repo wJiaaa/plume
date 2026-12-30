@@ -35,10 +35,10 @@ func newSessionsTestEnv(t *testing.T) (*session.Store, *state.App, *state.Runtim
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []pane.ComposerModel{
-			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
-		},
 	}
+	app.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+	})
 	wtCoord := wt.NewCoordinator(dataDir)
 	svc := collab.New(collab.Deps{App: app, Runtime: rt, Store: store, WorktreeCoord: wtCoord})
 	t.Cleanup(svc.Close)

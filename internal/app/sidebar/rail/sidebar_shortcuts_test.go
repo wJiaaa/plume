@@ -125,11 +125,11 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	}
 	a.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
 	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 		OpenSession:     func(string) { openNewCount++ },
-	}
+	}}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
@@ -339,10 +339,10 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 		SidebarOpen: true,
 	}
 	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	// 非减弱动效：验证新增项自 0 平滑展开、移出项原地平滑收拢，而非硬闪现/硬蒸发。
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
@@ -400,10 +400,10 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 		SidebarOpen: true,
 	}
 	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
@@ -430,8 +430,8 @@ func TestSidebarFooterToolsNotifyPluginSlotAndNoDuplicateUpdate(t *testing.T) {
 	a := &state.App{SidebarOpen: true}
 	a.HostRuntime.Upd.Status = stateupd.UpdateReady
 	a.HostRuntime.Upd.Version = "2.5.0"
-	h := &Host{
-		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: PluginSlotsHost{
 			BuildFooterPluginButtons: func(keyPrefix string) {
 				btn := ui.ButtonBase().Key(keyPrefix+"footer-plugin-demo").Style(s.Width(30), s.Height(30)).Label("插件外观")
@@ -439,7 +439,7 @@ func TestSidebarFooterToolsNotifyPluginSlotAndNoDuplicateUpdate(t *testing.T) {
 			},
 		},
 		UnreadNotificationCount: func() int { return 2 },
-	}
+	}}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
@@ -491,10 +491,10 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 		SidebarOpen: true,
 	}
 	a.SessionList.Shortcuts.PickerOpen = true
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 
 	for _, dark := range []bool{false, true} {
 		p := theme.Compute(dark, prefs.AccentPresets[0].Color, 0.5)
@@ -555,10 +555,10 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	v := newView(a, h)
 
 	zhCat := v.buildShortcutCatalog(locales.In("zh-Hans"))

@@ -38,8 +38,9 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 		cp.SessionID = "s-q4"
 
 		continuedSID := ""
-		v := newView(a, &Host{
+		v := newView(a, &Host{Deps: Deps{
 			ContinueSession: func(sid string) { continuedSID = sid },
+		},
 		})
 
 		// 1. 无后台子智能体时：NoticeBar 渲染告警说明 + 明确文字按钮「继续」「重试」，彻底清除孤立「·」。
@@ -143,9 +144,10 @@ func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 		cp.SessionID = "s-err"
 
 		exportedSID := ""
-		v := newView(a, &Host{
+		v := newView(a, &Host{Deps: Deps{
 			ContinueSession:         func(string) {},
 			ExportSessionDiagnostic: func(sid string) { exportedSID = sid },
+		},
 		})
 		tt := ui.NewTester(func() {
 			theme.Bind(theme.StaticReader(p))
@@ -199,8 +201,9 @@ func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 		cp.SessionID = "s-pause"
 
 		continuedSID := ""
-		v := newView(a, &Host{
+		v := newView(a, &Host{Deps: Deps{
 			ContinueSession: func(sid string) { continuedSID = sid },
+		},
 		})
 
 		tt := ui.NewTester(func() {
@@ -272,9 +275,10 @@ func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 			Reason: session.StopReasonStalled,
 			Error:  "智能体在重复操作中停滞，已主动停止；你可以先查看上方工具输出再决定继续或重新生成",
 		}
-		vNarrow := newView(a, &Host{
+		vNarrow := newView(a, &Host{Deps: Deps{
 			ContinueSession:         func(string) {},
 			ExportSessionDiagnostic: func(string) {},
+		},
 		})
 		ttNarrow := ui.NewTester(func() {
 			theme.Bind(theme.StaticReader(p))

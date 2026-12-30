@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
@@ -214,7 +215,9 @@ func TestChildPaneIsolationApprovalClaimFocusAndMarkdown(t *testing.T) {
 		Messages: []*statetranscript.ChatMessage{{Id: 3, Mine: true, Text: "子面板C消息", Done: true}},
 	}
 
-	cp := NewChildPane(nil)
+	mdHost := &chatmd.Host{}
+	host := &Host{Deps: Deps{Markdown: mdHost}}
+	cp := NewChildPane(host)
 	if got := cp.Pane("pre-created"); got == nil || got.Mode != pane.ModeChild {
 		t.Fatalf("Pane 惰性创建应返回 ModeChild 实例，got=%+v", got)
 	}
@@ -258,7 +261,7 @@ func TestChildPaneIsolationApprovalClaimFocusAndMarkdown(t *testing.T) {
 					ClaimApprovals: k.claim,
 					OnClaim:        claimFn,
 					HeaderSlot: func() {
-						BuildChildMarkdown(a, "brief-md", "**任务简报正文**")
+						BuildChildMarkdown(a, host, "brief-md", "**任务简报正文**")
 					},
 				})
 			})
@@ -278,6 +281,9 @@ func TestChildPaneIsolationApprovalClaimFocusAndMarkdown(t *testing.T) {
 	tester.Frame()
 	if !tester.HasText("子面板A消息") || !tester.HasText("子面板B消息") || !tester.HasText("任务简报正文") {
 		t.Fatalf("同帧双子窗格与 BuildChildMarkdown 应各自渲染，画面=%q", tester.Texts())
+	}
+	if th1, th2 := chatmd.ReplyMarkdownTheme(a, mdHost, pal), chatmd.ReplyMarkdownTheme(a, mdHost, pal); th1 == nil || th1 != th2 {
+		t.Fatalf("BuildChildMarkdown 传入真实 Markdown Host 后应稳定复用主题缓存指针：th1=%p th2=%p", th1, th2)
 	}
 	if len(events) != 2 || events[0] != "claim:side-1:s-a" || events[1] != "claim:side-2:s-b" {
 		t.Fatalf("首帧认领事件不符：%v", events)
@@ -316,11 +322,12 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 
 	var gotPane *pane.ChatPane
 	var gotFiles []string
-	cp := NewChildPane(&Host{
+	cp := NewChildPane(&Host{Deps: Deps{
 		AttachFilePaths: func(target *pane.ChatPane, paths []string) {
 			gotPane = target
 			gotFiles = append([]string(nil), paths...)
 		},
+	},
 	})
 	readOnlySig := ui.NewSignal(false)
 	popoutSig := ui.NewSignal(false)
@@ -557,7 +564,7 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 
 		popWin := a.EnsureWindow(state.PanelWindowID(9), true)
 		// 模拟主窗口存在打开弹层，验证独立面板弹出窗内的子窗格绝不被主窗弹层误拦截。
-		host := &Host{OverlayState: stubOverlayState{watchAny: func() bool { return true }}}
+		host := &Host{Deps: Deps{OverlayState: stubOverlayState{watchAny: func() bool { return true }}}}
 		child := NewChildPane(host)
 		pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
 		tt := ui.NewTester(func() {
@@ -697,7 +704,7 @@ func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 
 	var loadedIDs []string
 	var emptyShown int
-	h := &Host{
+	h := &Host{Deps: Deps{
 		EnsureSessionLoaded: func(id string) {
 			loadedIDs = append(loadedIDs, id)
 			a.Views[id] = &state.SessionView{
@@ -710,6 +717,7 @@ func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 			a.BumpViewsRev()
 			a.ViewSignal(id, a.Views[id]).BumpMessages()
 		},
+	},
 	}
 	child := NewChildPane(h)
 	pal := theme.Compute(false, s.RGB(59, 130, 246), 1)

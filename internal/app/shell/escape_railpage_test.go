@@ -123,25 +123,26 @@ func TestEscapeAndBackNavigationAcrossRailPageTerminalAndMarket(t *testing.T) {
 
 	// 切入插件市场并打开条目详情页：搜索聚焦时不退出；失焦后第一次 Escape 关闭详情，第二次退出市场。
 	h.app.AgentRuntime.SidebarNav.SwitchTo(stateext.PageExtensions)
-	h.app.AgentRuntime.ExtensionsHub.SetTab(stateext.TabPlugins)
-	h.app.AgentRuntime.ExtensionsHub.Market.OpenDetail("com.plumeai.demo")
-	*h.app.AgentRuntime.ExtensionsHub.FocusFieldPtr(stateext.TabPlugins) = stateext.SearchFocusTag(stateext.TabPlugins)
+	hub := h.app.turnHost.ExtensionsHub()
+	hub.SetTab(stateext.TabPlugins)
+	hub.Market.OpenDetail("com.plumeai.demo")
+	*hub.FocusFieldPtr(stateext.TabPlugins) = stateext.SearchFocusTag(stateext.TabPlugins)
 	h.app.SyncStageNav()
 	h.notifyAll()
 	h.settle()
 
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if !h.app.AgentRuntime.SidebarNav.IsExtensions() || h.app.AgentRuntime.ExtensionsHub.Market.FocusedEntryID != "com.plumeai.demo" {
+	if !h.app.AgentRuntime.SidebarNav.IsExtensions() || hub.Market.FocusedEntryID != "com.plumeai.demo" {
 		t.Fatalf("市场搜索框聚焦期间按 Escape 不得退出详情或市场页")
 	}
 
-	*h.app.AgentRuntime.ExtensionsHub.FocusFieldPtr(stateext.TabPlugins) = ""
+	*hub.FocusFieldPtr(stateext.TabPlugins) = ""
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if !h.app.AgentRuntime.SidebarNav.IsExtensions() || h.app.AgentRuntime.ExtensionsHub.Market.FocusedEntryID != "" {
+	if !h.app.AgentRuntime.SidebarNav.IsExtensions() || hub.Market.FocusedEntryID != "" {
 		t.Fatalf("第一次按 Escape 应退出详情页并留在市场列表：inExt=%v focused=%q",
-			h.app.AgentRuntime.SidebarNav.IsExtensions(), h.app.AgentRuntime.ExtensionsHub.Market.FocusedEntryID)
+			h.app.AgentRuntime.SidebarNav.IsExtensions(), hub.Market.FocusedEntryID)
 	}
 
 	h.tester.Key(0, ui.KeyEscape)

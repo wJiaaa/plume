@@ -2,6 +2,7 @@
 package webbridge
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -34,8 +35,8 @@ func (b *Bridge) WirePanelHosts(
 	if fc := b.frameCtrl(); fc != nil {
 		onPersist = fc.PersistTabFunc()
 	}
-	*browserHost = b.BuildBrowserPanelHost(onPersist)
-	*previewHost = b.BuildWebPreviewPanelHost(onPersist)
+	browserHost.Deps = b.BuildBrowserPanelDeps(onPersist)
+	previewHost.Deps = b.BuildWebPreviewPanelDeps(onPersist)
 	frameHost.OpenBrowserOmnibox = func(sid, cwd, raw string) {
 		if b.panelCtrl == nil || !b.panelCtrl.BrowserEnabled() {
 			return
@@ -83,10 +84,10 @@ func (b *Bridge) resolveBrowserTabSessionID(tabID int) string {
 	return b.deps.App.ActiveSessionID()
 }
 
-// BuildBrowserPanelHost 构造原生内置浏览器右侧面板宿主。
-func (b *Bridge) BuildBrowserPanelHost(onPersist func(tabID int)) panelbrowser.Host {
+// BuildBrowserPanelDeps 构造原生内置浏览器右侧面板宿主依赖。
+func (b *Bridge) BuildBrowserPanelDeps(onPersist func(tabID int)) panelbrowser.Deps {
 	ctrl := b.panelCtrl
-	h := panelbrowser.Host{
+	d := panelbrowser.Deps{
 		InlineHeaderTabs: true,
 		WatchLocal:       ctrl.WatchLocal,
 		OnPersistNeeded:  onPersist,
@@ -189,11 +190,11 @@ func (b *Bridge) BuildBrowserPanelHost(onPersist func(tabID int)) panelbrowser.H
 		OnNewWindow: func(sessionID string) { ctrl.OpenNewBrowserPopoutWindow(sessionID) },
 		StartPage:   b.BuildBrowserStartPageHost(),
 	}
-	b.wireBrowserInspectAndSecurityHost(&h, ctrl)
-	return h
+	b.wireBrowserInspectAndSecurityHost(&d, ctrl)
+	return d
 }
 
-func (b *Bridge) wireBrowserInspectAndSecurityHost(h *panelbrowser.Host, ctrl *panelctrl.Controller) {
+func (b *Bridge) wireBrowserInspectAndSecurityHost(h *panelbrowser.Deps, ctrl *panelctrl.Controller) {
 	h.ToggleInspect = func(tabID int, sessionID, webTabID string, active bool) error {
 		if active {
 			ctrl.StartInspect(sessionID, ctrl.BrowserSurfaceID(tabID), webTabID, 0)
@@ -361,8 +362,8 @@ func (b *Bridge) resolveBrowserPanelApproval(sessionID, approvalID string, appro
 	}
 }
 
-// BuildWebPreviewPanelHost 构造原生交互网页预览右侧面板宿主。
-func (b *Bridge) BuildWebPreviewPanelHost(onPersist func(tabID int)) panelwebpreview.Host {
+// BuildWebPreviewPanelDeps 构造原生交互网页预览右侧面板宿主依赖。
+func (b *Bridge) BuildWebPreviewPanelDeps(onPersist func(tabID int)) panelwebpreview.Deps {
 	ctrl := b.panelCtrl
 	tabForSnap := func(snapshotID string) int {
 		if b.previewHostRef == nil {
@@ -370,7 +371,7 @@ func (b *Bridge) BuildWebPreviewPanelHost(onPersist func(tabID int)) panelwebpre
 		}
 		return b.previewHostRef.TabShowing(snapshotID)
 	}
-	return panelwebpreview.Host{
+	return panelwebpreview.Deps{
 		OnPersistNeeded: onPersist,
 		ListSnapshots: func(sessionID string) []panelwebpreview.Snapshot {
 			raw := ctrl.PreviewList(sessionID)
@@ -405,15 +406,17 @@ func (b *Bridge) BuildWebPreviewPanelHost(onPersist func(tabID int)) panelwebpre
 			ctrl.SyncSurfaceMount(ctrl.PreviewSurfaceID(info.TabID), info.TabID, 1, info.WindowID, info.Popout, newWV, false)
 		},
 		Activate: func(sessionID, snapshotID string, done func(error)) {
+			sid := cmp.Or(strings.TrimSpace(sessionID), b.activeSessionID())
 			surfID := ctrl.PreviewSurfaceID(tabForSnap(snapshotID))
 			ctrl.RunPageAction(func(ctx context.Context) error {
-				return ctrl.PreviewMoveToPanel(ctx, sessionID, surfID, snapshotID)
+				return ctrl.PreviewMoveToPanel(ctx, sid, surfID, snapshotID)
 			}, done)
 		},
 		Reload: func(sessionID, snapshotID string, done func(error)) {
+			sid := cmp.Or(strings.TrimSpace(sessionID), b.activeSessionID())
 			surfID := ctrl.PreviewSurfaceID(tabForSnap(snapshotID))
 			ctrl.RunPageAction(func(ctx context.Context) error {
-				return ctrl.PreviewReload(ctx, sessionID, surfID, snapshotID)
+				return ctrl.PreviewReload(ctx, sid, surfID, snapshotID)
 			}, done)
 		},
 		ReturnToChat: b.returnWebPageToChat,

@@ -55,8 +55,8 @@ type PluginSlotsHost struct {
 	SettingsNavEntries func(m locales.Messages) []stateplugins.SettingsNavEntry
 }
 
-// Host 定义设置弹窗主容器与常规/归档/扩展子页所需的跨大域回调契约。
-type Host struct {
+// Deps 定义设置弹窗主容器与常规/归档/扩展子页所需的跨大域回调与子宿主依赖契约。
+type Deps struct {
 	Appearance        *appearance.Host
 	Models            *models.Host
 	Providers         *setproviders.Host
@@ -87,6 +87,11 @@ type Host struct {
 	SetSplitViewEnabled           func(enabled bool)
 	ToggleCmdK                    func()
 	ToggleOpenAtLogin             func(enabled bool)
+}
+
+// Host 承载设置弹窗主容器的外部依赖（Deps）并私有持有长生命周期运行态指针与动效轨，重装配时仅替换 Deps 即可保留状态。
+type Host struct {
+	Deps
 
 	ui                      *DialogUIState
 	scripts                 *scriptssettings.ScriptsSettingsState
@@ -328,7 +333,7 @@ func BuildCommandsSettingsOverlays(a *state.App, h *Host) {
 // HasSettingsCommandsOverlay 报告设置命令页当前是否打开了子浮层。
 func HasSettingsCommandsOverlay(a *state.App, h *Host) bool {
 	v := newView(a, h)
-	return a.Settings.SettingsOpen && a.Settings.SettingsSection == statenav.SecCommands && v.commandsState().HasChildOverlay()
+	return a.Settings.IsOpen() && a.Settings.Section() == statenav.SecCommands && v.commandsState().HasChildOverlay()
 }
 
 // BuildPersonalizationSettingsOverlays 渲染设置个性化页的语气下拉、预设编辑与确认子浮层。
@@ -597,7 +602,7 @@ func (a *view) hasActivePluginDetail() bool {
 }
 
 func (a *view) activePluginDetailName(locale string) string {
-	if a.app.Settings.SettingsSection != statenav.SecPlugins {
+	if a.app.Settings.Section() != statenav.SecPlugins {
 		return ""
 	}
 	if selectedID := a.pluginsState().SelectedID(); selectedID != "" {

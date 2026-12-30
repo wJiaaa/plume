@@ -73,8 +73,9 @@ func (a *view) openScriptEditor(projectID, scriptID string) {
 }
 
 func (a *view) scriptsSettingsHost() scriptssettings.Host {
-	choices := make([]scriptssettings.ProjectChoice, 0, len(a.app.Projects))
-	for _, pr := range a.app.Projects {
+	projects := a.app.Projects()
+	choices := make([]scriptssettings.ProjectChoice, 0, len(projects))
+	for _, pr := range projects {
 		choices = append(choices, scriptssettings.ProjectChoice{
 			ID:       pr.ID,
 			Name:     pr.Name,

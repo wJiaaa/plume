@@ -228,19 +228,25 @@ func TestLightboxToAnnotateHandoffKeepsDarkroomScrimWithoutBrightFlash(t *testin
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
 	annHost := &deskannotate.Host{
-		CloseLightbox: func() bool {
-			if a.MainWindow().Lightbox.PeekActive() == nil {
-				return false
-			}
-			a.CloseImageLightbox()
-			return true
+		Deps: deskannotate.Deps{
+			CloseLightbox: func() bool {
+				if a.MainWindow().Lightbox.PeekActive() == nil {
+					return false
+				}
+				a.CloseImageLightbox()
+				return true
+			},
+			MediaDir: func() string { return deskmedia.MediaDir(a) },
 		},
-		MediaDir: func() string { return deskmedia.MediaDir(a) },
 	}
 	ovHost := &Host{
-		Annotate: annHost,
-		OpenLightboxAnnotate: func(srcPath string, fromBubble bool, sid string) {
-			deskannotate.Open(annHost, srcPath, fromBubble, sid)
+		Deps: Deps{
+			OverlayCoreHost: OverlayCoreHost{
+				Annotate: annHost,
+				OpenLightboxAnnotate: func(srcPath string, fromBubble bool, sid string) {
+					deskannotate.Open(annHost, srcPath, fromBubble, sid)
+				},
+			},
 		},
 	}
 
@@ -328,22 +334,26 @@ func TestPopoutLightboxCloseAndAnnotateStayScopedToSourceWindow(t *testing.T) {
 	var gotAnnotateSID string
 	var annHost *deskannotate.Host
 	annHost = &deskannotate.Host{
-		CloseLightbox: func() bool {
-			curWin := a.CurrentWindow()
-			if curWin == nil || !curWin.Lightbox.IsOpen() {
-				return false
-			}
-			curWin.CloseImageLightbox()
-			return !curWin.Popout
+		Deps: deskannotate.Deps{
+			CloseLightbox: func() bool {
+				curWin := a.CurrentWindow()
+				if curWin == nil || !curWin.Lightbox.IsOpen() {
+					return false
+				}
+				curWin.CloseImageLightbox()
+				return !curWin.Popout
+			},
+			MediaDir: func() string { return deskmedia.MediaDir(a) },
 		},
-		MediaDir: func() string { return deskmedia.MediaDir(a) },
 	}
 	ovHost := &Host{
-		OverlayCoreHost: OverlayCoreHost{
-			Annotate: annHost,
-			OpenLightboxAnnotate: func(srcPath string, fromBubble bool, sid string) {
-				gotAnnotateSID = sid
-				deskannotate.Open(annHost, srcPath, fromBubble, sid)
+		Deps: Deps{
+			OverlayCoreHost: OverlayCoreHost{
+				Annotate: annHost,
+				OpenLightboxAnnotate: func(srcPath string, fromBubble bool, sid string) {
+					gotAnnotateSID = sid
+					deskannotate.Open(annHost, srcPath, fromBubble, sid)
+				},
 			},
 		},
 	}

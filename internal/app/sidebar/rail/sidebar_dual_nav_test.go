@@ -26,10 +26,10 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests})
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
@@ -107,10 +107,10 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
@@ -251,10 +251,10 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutScheduled, testSidebarShortcutHosts, "notes", "metrics", "deploy"})
 	a.Prefs.SetSidebarShortcuts([]string{stateprefs.SidebarShortcutExtensions, testSidebarShortcutGallery, testSidebarShortcutPullRequests, "audit", "docs"})
 
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	sidebarW := float32(236)
@@ -351,10 +351,10 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 		}}},
 	)
 	a := &state.App{SidebarOpen: true}
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
@@ -458,10 +458,10 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	a := &state.App{SidebarOpen: true}
 	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
 	a.Prefs.SetSidebarShortcuts([]string{stateprefs.SidebarShortcutExtensions, testSidebarShortcutScheduled, testSidebarShortcutPullRequests, testSidebarShortcutGallery})
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
@@ -536,10 +536,10 @@ func TestSidebarDualNavUpdatesBadgesOnUIMountBump(t *testing.T) {
 	a := &state.App{SidebarOpen: true}
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutScheduled})
 	a.Prefs.SetSidebarShortcuts([]string{stateprefs.SidebarShortcutExtensions, testSidebarShortcutPullRequests})
-	h := &Host{
-		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions:        &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: fx.pluginSlotsHost(),
-	}
+	}}
 	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 

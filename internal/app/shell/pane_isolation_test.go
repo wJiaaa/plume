@@ -239,12 +239,10 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 	respA := make(chan agent.ApprovalDecision, 1)
 	respB := make(chan agent.ApprovalDecision, 1)
 	respC := make(chan agent.ApprovalDecision, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Req: agent.ApprovalRequest{ID: "appr-A", SessionID: sumA.ID, ToolName: "bash", Title: "主槽命令A"}, RespCh: respA},
-		{Req: agent.ApprovalRequest{ID: "appr-B", SessionID: sumB.ID, ToolName: "bash", Title: "分屏命令B"}, RespCh: respB},
-		{Req: agent.ApprovalRequest{ID: "appr-C", SessionID: sumC.ID, ToolName: "bash", Title: "弹出窗命令C"}, RespCh: respC},
-	}
-	h.app.BumpApprovals()
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Req: agent.ApprovalRequest{ID: "appr-A", SessionID: sumA.ID, ToolName: "bash", Title: "主槽命令A"}, RespCh: respA})
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Req: agent.ApprovalRequest{ID: "appr-B", SessionID: sumB.ID, ToolName: "bash", Title: "分屏命令B"}, RespCh: respB})
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Req: agent.ApprovalRequest{ID: "appr-C", SessionID: sumC.ID, ToolName: "bash", Title: "弹出窗命令C"}, RespCh: respC})
 
 	// 在右分屏挂载审批横幅并点击仅属于 B 的批准动作，断言仅 respB 收到决策、A/C 保持待审批与各自折叠态隔离。
 	splitPane.CollapsedApprovalID = "appr-B"

@@ -66,11 +66,12 @@ func (a *view) openCommandsSettings() {
 }
 
 func (a *view) commandsSettingsProjects() []commandsview.ProjectChoice {
-	if len(a.app.Projects) == 0 {
+	projects := a.app.Projects()
+	if len(projects) == 0 {
 		return nil
 	}
-	raw := make([]commandsview.ProjectChoice, 0, len(a.app.Projects))
-	for _, proj := range a.app.Projects {
+	raw := make([]commandsview.ProjectChoice, 0, len(projects))
+	for _, proj := range projects {
 		abs := commands.IsAbsoluteProject(proj.Path)
 		if abs == "" {
 			continue
@@ -131,11 +132,11 @@ func (a *view) commandsSettingsHost() commandsview.Host {
 func (a *view) buildCommandsSettingsPage() {
 	st := a.commandsState()
 	host := a.commandsSettingsHost()
-	if !a.app.Settings.SettingsOpen {
+	if !a.app.Settings.IsOpen() {
 		commandsview.BuildPage(st, host)
 		return
 	}
-	if a.app.Settings.SettingsSection == statenav.SecCommands {
+	if a.app.Settings.Section() == statenav.SecCommands {
 		cwd := commands.IsAbsoluteProject(st.ActiveCWD(a.commandsSettingsProjects()))
 		key := a.app.DataDir + "\x00" + cwd
 		uiSt := a.uiState()
@@ -192,7 +193,7 @@ func (a *view) startCommandsRefresh(opts commandsRefreshOptions) {
 		}
 		if a.commandsSettingsActiveCWD() != cwd {
 			st.Loading = false
-			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == statenav.SecCommands {
+			if a.app.Settings.IsOpen() && a.app.Settings.Section() == statenav.SecCommands {
 				a.startCommandsRefresh(commandsRefreshOptions{force: true, notifyInline: notify})
 			}
 			return

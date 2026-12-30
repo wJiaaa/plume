@@ -29,7 +29,6 @@ type AsyncImageResult struct {
 
 // PreparePendingImagePlaceholder 立即生成一个加载态图片占位附件，0ms 不阻塞 UI 主线程。
 func PreparePendingImagePlaceholder(a *state.App, name, sourcePath string) pane.PendingAttachment {
-	a.Composer.NextAttachmentID++
 	if strings.TrimSpace(name) == "" {
 		if sourcePath != "" {
 			name = filepath.Base(sourcePath)
@@ -38,7 +37,7 @@ func PreparePendingImagePlaceholder(a *state.App, name, sourcePath string) pane.
 		}
 	}
 	return pane.PendingAttachment{
-		Id:         fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
+		Id:         a.Composer.AllocAttachmentID(),
 		Name:       name,
 		Kind:       kit.AttachmentKindImage,
 		IsImage:    true,

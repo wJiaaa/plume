@@ -418,7 +418,7 @@ type Runtime struct {
 
 	config           atomic.Pointer[RuntimeConfig]
 	currentSessionID atomic.Value
-	turnWG           sync.WaitGroup
+	turns            turnTracker
 	uiOnce           sync.Once
 	closeOnce        sync.Once
 	// 关闭回调归 Runtime 所有，与 UI 封闭共用 UI.dispatchMu，回调始终在锁外执行。
@@ -506,7 +506,9 @@ func (r *Runtime) Close(waitTimeout time.Duration, onBeforeWait func(), onAfterW
 		}
 		r.releaseCloseCallbacks()
 
-		// Step 2: 取消全局生命周期上下文并限时等待活跃 Turn 收敛。
+		// Step 2: 封闭新任务登记入口、取消全局生命周期上下文并限时等待在途 Turn 收敛。
+		// 因为插件宿主在 Step 3 才关停，所以必须在等待前原子关闭 turnTracker 闸门，防止迟到回调并发 Spawn/TrackTurn 引发竞态。
+		r.turns.beginClose()
 		if r.LifeCancel != nil {
 			r.LifeCancel()
 		}
@@ -516,15 +518,7 @@ func (r *Runtime) Close(waitTimeout time.Duration, onBeforeWait func(), onAfterW
 		if waitTimeout <= 0 {
 			waitTimeout = 2 * time.Second
 		}
-		turnsDone := make(chan struct{})
-		go func() {
-			r.turnWG.Wait()
-			close(turnsDone)
-		}()
-		select {
-		case <-turnsDone:
-		case <-time.After(waitTimeout):
-		}
+		r.turns.wait(waitTimeout)
 
 		// Step 3: 关停协作中枢与外部/内置插件宿主进程树及后台扩展子系统。
 		if onAfterWait != nil {
@@ -611,10 +605,36 @@ func (r *Runtime) CallUI(ctx context.Context, fn func()) bool {
 	return r.ensureUI().callUIWithLife(ctx, r.LifeCtx, fn)
 }
 
-// Closed 返回在 Runtime.Close 开始关停时关闭的信号通道；零值 Runtime 返回 nil。
-func (r *Runtime) Closed() <-chan struct{} {
-	if r == nil || r.UI == nil {
-		return nil
+// BlockProjectSave 在启动加载 projects.json 失败且原文件未隔离时阻断后续写盘。
+func (d *DataHub) BlockProjectSave(err error) {
+	if d != nil && err != nil {
+		d.projectSaveBlockedErr.Store(&err)
 	}
-	return r.UI.Closed()
+}
+
+// ProjectSaveBlockedErr 返回阻断 projects.json 写盘的加载错误，未阻断时返回 nil。
+func (d *DataHub) ProjectSaveBlockedErr() error {
+	if d != nil {
+		if p := d.projectSaveBlockedErr.Load(); p != nil {
+			return *p
+		}
+	}
+	return nil
+}
+
+// BlockGroupSave 在启动加载 session_groups.json 失败且原文件未隔离时阻断后续写盘。
+func (d *DataHub) BlockGroupSave(err error) {
+	if d != nil && err != nil {
+		d.groupSaveBlockedErr.Store(&err)
+	}
+}
+
+// GroupSaveBlockedErr 返回阻断 session_groups.json 写盘的加载错误，未阻断时返回 nil。
+func (d *DataHub) GroupSaveBlockedErr() error {
+	if d != nil {
+		if p := d.groupSaveBlockedErr.Load(); p != nil {
+			return *p
+		}
+	}
+	return nil
 }

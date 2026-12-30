@@ -149,7 +149,7 @@ func (h *harness) notifyAll() {
 	h.app.PanelSignals().BumpPanelModal()
 	h.app.Appearance.BumpSkin()
 	h.app.Appearance.BumpBackdrop()
-	h.app.Settings.SetOpen(h.app.Settings.SettingsOpen)
+	h.app.Settings.SetOpen(h.app.Settings.IsOpen())
 	if win := h.app.MainWindow(); win != nil {
 		win.EnvCard.Touch()
 		win.EnvRuntime.Touch()
@@ -496,8 +496,8 @@ func TestWithoutModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecModels {
-		t.Errorf("应打开设置的模型页，open=%v sec=%v 画面上是 %q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.tester.Texts())
+	if !h.app.Settings.IsOpen() || h.app.Settings.Section() != statenav.SecModels {
+		t.Errorf("应打开设置的模型页，open=%v sec=%v 画面上是 %q", h.app.Settings.IsOpen(), h.app.Settings.Section(), h.tester.Texts())
 	}
 }
 

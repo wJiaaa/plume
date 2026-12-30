@@ -5,8 +5,8 @@ import (
 	"plume/internal/app/state"
 )
 
-// Host 定义存储清理与关于页所需的跨大域回调契约，并持有本域长生命周期私有状态指针。
-type Host struct {
+// Deps 定义存储清理与关于页所需的跨大域回调依赖契约。
+type Deps struct {
 	AppVersionString          func() string
 	CancelPendingUpdate       func()
 	CheckForUpdates           func(manual bool)
@@ -23,8 +23,13 @@ type Host struct {
 	ResumePendingUpdate       func()
 	SetUpdateChannel          func(channel string)
 	UpdateProgressRatio       func() float32
+}
 
-	// ui 仅在主线程读写，私有持有避免 shell 反射接线误检并支持重接线保留。
+// Host 承载存储清理与关于页的外部依赖（Deps）并持有本域长生命周期私有运行态指针，重装配时仅替换 Deps 即可保留状态。
+type Host struct {
+	Deps
+
+	// ui 仅在主线程读写，私有持有于 Host 上以便原地替换 Deps 重装配时原样保留。
 	ui *StorageUIState
 }
 
@@ -78,14 +83,6 @@ func (h *Host) CloseOverlays() {
 	if h != nil && h.ui != nil {
 		h.ui.CloseOverlays()
 	}
-}
-
-// PreserveRuntimeStateFrom 在壳层重接线重建 Host 结构体时保留存储与归档状态指针。
-func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
-	if h == nil || prev == nil {
-		return
-	}
-	h.ui = prev.ui
 }
 
 func (h *Host) orEmpty() *Host {

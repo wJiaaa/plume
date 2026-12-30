@@ -21,10 +21,10 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 	cmdKHits := 0
 	toggledSidebar := 0
 	a := &state.App{SidebarOpen: true}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		ToggleCmdK:         func() { cmdKHits++ },
 		ToggleSidebarClean: func() { toggledSidebar++ },
-	}
+	}}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
@@ -65,9 +65,9 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 
 func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	a := &state.App{SidebarOpen: true}
-	h := &Host{
-		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
-	}
+	h := &Host{Deps: Deps{
+		Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
+	}}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
@@ -92,7 +92,7 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	if err := tester.Click(m.SettingsTitle()); err != nil {
 		t.Fatalf("点击左下角设置按钮失败：%v", err)
 	}
-	if !a.Settings.SettingsOpen {
+	if !a.Settings.IsOpen() {
 		t.Fatal("点击侧栏左下角设置按钮应打开设置弹窗")
 	}
 	assertCleanRailSignals(t, tester)
@@ -110,8 +110,8 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 		Sessions:    []session.Summary{{ID: "s1", Title: "普通聊天记录"}},
 	}
 	a.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutHosts, testSidebarShortcutScheduled})
-	h := &Host{
-		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h := &Host{Deps: Deps{
+		Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: PluginSlotsHost{
 			RailPages:          func(locales.Messages) []stateplugins.RailPageSpec { return pages },
 			HasRailPageSidebar: func(pageID string) bool { return pageID == testSidebarShortcutHosts },
@@ -135,7 +135,7 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 				})
 			},
 		},
-	}
+	}}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 

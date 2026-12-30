@@ -315,7 +315,7 @@ func (c *Controller) buildChatProjectBreadcrumb(
 				Ref:              refPtr,
 				ExtraStyle:       []s.Attr{s.Shrink(1)},
 				OnClick: func() {
-					sidebarproj.ToggleProjectPickerFor(a, cp)
+					sidebarproj.ToggleProjectPickerFor(a, c.SidebarProj, cp)
 				},
 				Children: func(st primitive.InteractiveState) {
 					ui.Text(proj.Name).Style(

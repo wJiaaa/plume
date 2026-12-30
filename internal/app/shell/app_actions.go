@@ -133,7 +133,7 @@ func (a *app) isProtectedPendingRequest(requestID string) bool {
 	if a == nil || a.steward == nil || strings.TrimSpace(requestID) == "" {
 		return false
 	}
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range a.AgentRuntime.Approvals() {
 		if pa != nil && pa.Req.ID == requestID {
 			if pa.Kind == statewf.RequestKindOffer {
 				return false

@@ -172,7 +172,7 @@ func (a *app) registerGlobalShortcuts() {
 	})
 
 	extSearchFocused := func() bool {
-		hub := &a.AgentRuntime.ExtensionsHub
+		hub := a.turnHost.ExtensionsHub()
 		if ptr := hub.FocusFieldPtr(hub.ActiveTab); ptr != nil && strings.TrimSpace(*ptr) != "" {
 			return true
 		}
@@ -187,9 +187,10 @@ func (a *app) registerGlobalShortcuts() {
 			return
 		}
 		if a.AgentRuntime.SidebarNav.IsExtensions() {
-			if strings.TrimSpace(a.AgentRuntime.ExtensionsHub.Market.FocusedEntryID) != "" {
-				a.AgentRuntime.ExtensionsHub.Market.CloseDetail()
-				sidebarext.SyncHubState(&a.AgentRuntime.ExtensionsHub)
+			hub := a.turnHost.ExtensionsHub()
+			if strings.TrimSpace(hub.Market.FocusedEntryID) != "" {
+				hub.Market.CloseDetail()
+				sidebarext.SyncHubState(hub)
 				a.SyncStageNav()
 				a.PluginsSignals().BumpExtHub()
 				return

@@ -88,7 +88,7 @@ func TestAgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveStability(t
 	var selectedSID, selectedAgentID string
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	h := &Host{
+	h := &Host{Deps: Deps{
 		Composer: &composer.Host{
 			PluginSlotsHost: composer.PluginSlotsHost{
 				BuildComposerAbove: spy.BuildComposerAbove,
@@ -98,6 +98,7 @@ func TestAgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveStability(t
 		OnOpenTask: func(sessionID, taskID string) {
 			selectedSID, selectedAgentID = sessionID, taskID
 		},
+	},
 	}
 
 	tt := ui.NewTester(func() {

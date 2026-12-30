@@ -129,8 +129,8 @@ func (a *app) onMainWindowFocused() {
 	if cwd := a.CurrentSessionCWD(); cwd != "" {
 		sidebarproj.RefreshProjectConfigFor(&a.App, &a.sidebar.projects, cwd)
 	}
-	if a.Settings.SettingsOpen {
-		switch a.Settings.SettingsSection {
+	if a.Settings.IsOpen() {
+		switch a.Settings.Section() {
 		case statenav.SecCommands:
 			setdialog.RefreshSettingsCommands(&a.App, &a.settings.dialog, true)
 		case statenav.SecGeneral:

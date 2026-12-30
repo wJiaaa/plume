@@ -238,9 +238,8 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *statetranscript.ChatMessag
 		return "", nil
 	}
 	for _, img := range msg.Images {
-		a.Composer.NextAttachmentID++
 		atts = append(atts, pane.PendingAttachment{
-			Id:         fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
+			Id:         a.Composer.AllocAttachmentID(),
 			Name:       img.Name,
 			Label:      img.Label,
 			Kind:       kit.AttachmentKindImage,
@@ -251,13 +250,12 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *statetranscript.ChatMessag
 		})
 	}
 	for _, ref := range msg.FileRefs {
-		a.Composer.NextAttachmentID++
 		kind := kit.AttachmentKind(ref.Kind)
 		if kind == "" {
 			kind = kit.DetectAttachmentKind(ref.Name, ref.MediaType)
 		}
 		att := pane.PendingAttachment{
-			Id:         fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
+			Id:         a.Composer.AllocAttachmentID(),
 			Name:       ref.Name,
 			Label:      ref.Label,
 			Kind:       kind,

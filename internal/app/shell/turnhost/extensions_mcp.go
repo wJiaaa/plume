@@ -85,8 +85,8 @@ func loadMCPConfigsFromRuntime(rt *state.Runtime, dataDir, cwd string) (store.Co
 	if rt != nil && rt.Ext != nil && rt.Ext.ExtBundle != nil && rt.Ext.ExtBundle.MCP != nil {
 		b := rt.Ext.ExtBundle
 		if reg := b.MCP.ExternalRegistry(); reg != nil {
-			if rt.Ext.ExternalMCPOffers != nil {
-				syncExternalMCPOffers(reg, rt.Ext.ExternalMCPOffers())
+			if offersFn := rt.Ext.ExternalMCPOffers(); offersFn != nil {
+				syncExternalMCPOffers(reg, offersFn())
 			}
 			taken := make([]store.ServerConfig, 0, len(userCfg.Servers)+len(projSrvs))
 			taken = append(taken, userCfg.Servers...)
@@ -96,16 +96,18 @@ func loadMCPConfigsFromRuntime(rt *state.Runtime, dataDir, cwd string) (store.Co
 			})
 		}
 	}
-	if rt != nil && rt.Ext != nil && rt.Ext.PluginMCPDirs != nil {
-		taken := append(append(append([]store.ServerConfig(nil), userCfg.Servers...), projSrvs...), extSrvs...)
-		pluginServers := store.ReadPluginServers(rt.Ext.PluginMCPDirs(), taken, userCfg.Plugins, func(msg string) {
-			log.Printf("plume: plugin mcp warning: %s", msg)
-		})
-		extSrvs = append(extSrvs, pluginServers...)
-	}
-	if rt != nil && rt.Ext != nil && rt.Ext.DynamicMCPServers != nil {
-		taken := append(append(append([]store.ServerConfig(nil), userCfg.Servers...), projSrvs...), extSrvs...)
-		extSrvs = append(extSrvs, store.MergePluginServers(rt.Ext.DynamicMCPServers(), taken, userCfg.Plugins)...)
+	if rt != nil && rt.Ext != nil {
+		if dirsFn := rt.Ext.PluginMCPDirs(); dirsFn != nil {
+			taken := append(append(append([]store.ServerConfig(nil), userCfg.Servers...), projSrvs...), extSrvs...)
+			pluginServers := store.ReadPluginServers(dirsFn(), taken, userCfg.Plugins, func(msg string) {
+				log.Printf("plume: plugin mcp warning: %s", msg)
+			})
+			extSrvs = append(extSrvs, pluginServers...)
+		}
+		if dynFn := rt.Ext.DynamicMCPServers(); dynFn != nil {
+			taken := append(append(append([]store.ServerConfig(nil), userCfg.Servers...), projSrvs...), extSrvs...)
+			extSrvs = append(extSrvs, store.MergePluginServers(dynFn(), taken, userCfg.Plugins)...)
+		}
 	}
 	return userCfg, projSrvs, extSrvs
 }

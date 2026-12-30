@@ -344,12 +344,11 @@ func TestComposerFitOmitsThinkingWidthWhenButtonHidden(t *testing.T) {
 		t.Fatalf("同宽度带推理按钮时应触发降级退让，实际仍为 Level 0")
 	}
 
-	a := &state.App{
-		Models: []pane.ComposerModel{
-			{Id: "agy/orchestrator", Name: "Orchestrator (Neon)", SupportsThinking: false},
-		},
-		ModelIdx: 0,
-	}
+	a := &state.App{}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "agy/orchestrator", Name: "Orchestrator (Neon)", SupportsThinking: false},
+	})
+	a.SetModelIdx(0)
 	v := newView(a, &Host{})
 	pc := v.composerBinding(a.EnsurePanes().Primary)
 	var measured ComposerFitMetrics
@@ -369,11 +368,11 @@ func TestChildSteerModeComposerGuardsAndForcesSteer(t *testing.T) {
 	var sentCount int
 
 	a := &state.App{
-		Models: []pane.ComposerModel{{Id: "m1", Name: "TestModel"}},
 		Views: map[string]*state.SessionView{
 			"child-1": {Id: "child-1"},
 		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "m1", Name: "TestModel"}})
 	v := newView(a, &Host{
 		TurnQueueHost: TurnQueueHost{
 			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []pane.PendingAttachment, _ []pane.DraftQuote, deliver commands.Delivery, later bool) bool {
@@ -416,14 +415,14 @@ func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T)
 	a := &state.App{
 		CurrentID: "s1",
 		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
-		Models: []pane.ComposerModel{
-			{Id: "m1", Name: "Model One", SupportsThinking: true},
-			{Id: "m2", Name: "Model Two", SupportsThinking: true},
-		},
 		Views: map[string]*state.SessionView{
 			"s1": {Id: "s1", Cancel: func() {}},
 		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "m1", Name: "Model One", SupportsThinking: true},
+		{Id: "m2", Name: "Model Two", SupportsThinking: true},
+	})
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
@@ -452,7 +451,7 @@ func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T)
 	}
 
 	// 变更模型列表、排队条、引用芯片与附件，验证 richinput 零重建、零失焦。
-	a.Models = append(a.Models, pane.ComposerModel{Id: "m3", Name: "Model Three", SupportsThinking: true})
+	a.ReplaceModels(append(append([]pane.ComposerModel(nil), a.Models()...), pane.ComposerModel{Id: "m3", Name: "Model Three", SupportsThinking: true}))
 	a.Views["s1"].Queue = []session.QueueItem{
 		{ID: "q1", Text: "排队第一条"},
 		{ID: "q2", Text: "排队第二条"},
@@ -537,7 +536,6 @@ func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testi
 		a := &state.App{
 			CurrentID: "child-done",
 			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
-			Models:    []pane.ComposerModel{{Id: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", Provider: "Google", ContextTokens: 1000000}},
 			Views: map[string]*state.SessionView{
 				"child-done": {
 					Id: "child-done",
@@ -548,6 +546,7 @@ func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testi
 				},
 			},
 		}
+		a.ReplaceModels([]pane.ComposerModel{{Id: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", Provider: "Google", ContextTokens: 1000000}})
 		cp := pane.NewChatPane("sub-done", pane.ModeChild)
 		cp.SessionID = "child-done"
 		cp.Child.SteerMode = true

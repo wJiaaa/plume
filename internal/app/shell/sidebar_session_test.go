@@ -252,7 +252,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	h.tester.Key(0, ui.KeyEnter)
 	h.applyUntil("重命名落库", func() bool {
 		got, found := h.app.FindSession(s1.ID)
-		return found && got.Title == "已改名会话" && got.TitleEdited && h.app.SessionList.Rename == nil
+		return found && got.Title == "已改名会话" && got.TitleEdited && h.app.SessionList.Rename() == nil
 	})
 	h.settle()
 	if !h.tester.HasText("已改名会话") {

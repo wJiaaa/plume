@@ -51,7 +51,7 @@ func (b *Bridge) BuildSideChatCardHost() sidechatcards.Host {
 		},
 		Models: func() []kit.ModelPickerOption {
 			_ = app.ModelCatalogRev()
-			return state.ComposerModelPickerOptions(app.Models)
+			return state.ComposerModelPickerOptions(app.Models())
 		},
 		FallbackModelIDs: func(sessionID string) []string {
 			models, _ := b.sessionThinkingContext(sessionID)
@@ -154,7 +154,7 @@ func (b *Bridge) sessionThinkingContext(sessionID string) (fallbackModels []stri
 func (b *Bridge) defaultModelDisplayName(sessionID string) string {
 	models, _ := b.sessionThinkingContext(sessionID)
 	for _, want := range models {
-		for _, m := range b.deps.App.Models {
+		for _, m := range b.deps.App.Models() {
 			if m.Id == want || m.ModelID == want {
 				return cmp.Or(strings.TrimSpace(m.Name), strings.TrimSpace(m.ModelID), want)
 			}
@@ -246,7 +246,7 @@ func (b *Bridge) BuildSpawnCardHost() spawncards.Host {
 		OpenSession: func(sessionID string) error { return b.OpenSession(sessionID, false) },
 		Models: func() []kit.ModelPickerOption {
 			_ = app.ModelCatalogRev()
-			return state.ComposerModelPickerOptions(app.Models)
+			return state.ComposerModelPickerOptions(app.Models())
 		},
 		ThinkingContext: b.sessionThinkingContext,
 	}

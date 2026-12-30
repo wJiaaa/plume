@@ -17,6 +17,7 @@ import (
 
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmd "plume/internal/app/chat/markdown"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -69,7 +70,7 @@ func TestMarkdownStreamAlignRevealPhraseRushAndFollowSpring(t *testing.T) {
 			t.Fatalf("回复标题 H%d 字距或上下留白不符：%+v", i+1, heading)
 		}
 	}
-	bubbleTh := chatmd.BubbleMarkdownTheme(&h.app.App, h.app.Composer.MdThemeKey.Palette)
+	bubbleTh := chatmd.BubbleMarkdownTheme(&h.app.App, &h.app.chat.markdown, appearancehost.ResolvedThemePalette(&h.app.App, &h.app.appearanceHost))
 	if bubbleTh.LetterSpacing != 0 {
 		t.Fatalf("bubbleMarkdownTheme.LetterSpacing = %v, want 0", bubbleTh.LetterSpacing)
 	}
@@ -102,7 +103,7 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: md}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
 	h.app.sessions.OpenSession(s.ID)
-	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects[0].ID)
+	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects()[0].ID)
 	h.applyUntil("加载表格链接会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2

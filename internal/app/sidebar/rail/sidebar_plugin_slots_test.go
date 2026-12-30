@@ -36,11 +36,11 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 	ctrl := a.EnsureSplitStage()
 	ctrl.OpenSplit("s1", "s2", 1200)
 	ctrl.SelectSession("s2", "s1")
-	sessHost := &sidebarsess.Host{
+	sessHost := &sidebarsess.Host{Deps: sidebarsess.Deps{
 		HasPendingApprovalForSession: func(string) bool { return false },
 		WatchAnyOverlayOpen:          func() bool { return false },
-	}
-	h := &Host{
+	}}
+	h := &Host{Deps: Deps{
 		Sessions: sessHost,
 		PluginSlotsHost: PluginSlotsHost{
 			SidebarBadges: func(req stateplugins.SidebarSessionReq, _ locales.Messages) []stateplugins.SidebarBadge {
@@ -58,7 +58,7 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 		},
 		OpenSession:                   func(sid string) { opened = append(opened, sid) },
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
-	}
+	}}
 
 	nodes := []sidebarsess.SessionTreeNode{
 		{Summary: a.Sessions[0]},

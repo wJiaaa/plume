@@ -193,6 +193,7 @@ func (b *Bridge) initModules() {
 		return
 	}
 	app := b.deps.App
+	rt := app.RT
 	svc := b.Service
 	app.SyncRuntimeConfig()
 	var offersPending, offersSeq atomic.Uint64
@@ -201,12 +202,12 @@ func (b *Bridge) initModules() {
 		Locale: locales.ActiveLocale,
 	})
 	b.spawn = collabspawnsession.New(svc, collabspawnsession.Options{
-		Store: func() *session.Store { return app.RT.Data.Store },
+		Store: func() *session.Store { return rt.Data.Store },
 		OffersEnabled: func() bool {
 			if tok := offersPending.Load(); tok != 0 {
 				return tok&1 == 1
 			}
-			return app.RT.Config().IsSpawnOffersEnabled()
+			return rt.Config().IsSpawnOffersEnabled()
 		},
 		SetOffersEnabled: func(on bool) {
 			var bit uint64
@@ -215,16 +216,16 @@ func (b *Bridge) initModules() {
 			}
 			tok := (offersSeq.Add(1) << 1) | bit
 			offersPending.Store(tok)
-			app.RT.PostUI(func() {
+			rt.PostUI(func() {
 				app.Prefs.SetSpawnOffersEnabled(on)
 				app.SavePreferences()
 				offersPending.CompareAndSwap(tok, 0)
 			})
 		},
-		DismissedIDs: func() []string { return app.RT.Config().SpawnDismissedProposalIDs() },
+		DismissedIDs: func() []string { return rt.Config().SpawnDismissedProposalIDs() },
 		SaveDismissedIDs: func(ids []string) {
 			copied := slices.Clone(ids)
-			app.RT.PostUI(func() {
+			rt.PostUI(func() {
 				app.Prefs.SetSpawnDismissedProposalIDs(copied)
 				app.SavePreferences()
 			})
@@ -500,17 +501,35 @@ func (b *Bridge) subagentModelEntries() []collabsubagents.ModelEntry {
 	if b == nil || b.deps.App == nil {
 		return nil
 	}
-	out := make([]collabsubagents.ModelEntry, 0, len(b.deps.App.Models))
-	for _, m := range b.deps.App.Models {
-		if id := strings.TrimSpace(m.Id); id != "" {
-			out = append(out, collabsubagents.ModelEntry{
-				ID:               id,
-				ModelID:          strings.TrimSpace(m.ModelID),
-				Name:             strings.TrimSpace(m.Name),
-				Provider:         strings.TrimSpace(m.Provider),
-				SupportsThinking: m.SupportsThinking,
-			})
+	app := b.deps.App
+	readModels := func() []collabsubagents.ModelEntry {
+		models := app.Models()
+		out := make([]collabsubagents.ModelEntry, 0, len(models))
+		for _, m := range models {
+			if id := strings.TrimSpace(m.Id); id != "" {
+				out = append(out, collabsubagents.ModelEntry{
+					ID:               id,
+					ModelID:          strings.TrimSpace(m.ModelID),
+					Name:             strings.TrimSpace(m.Name),
+					Provider:         strings.TrimSpace(m.Provider),
+					SupportsThinking: m.SupportsThinking,
+				})
+			}
 		}
+		return out
+	}
+	// 因为 agent://models 由后台工具协程触发，而 App.Models 归 UI 主线程独占，
+	// 所以仅在无头同步模式内联读取，异步 UI 生命周期一律经 CallUI 回切主线程。
+	if app.RT == nil || !app.RT.IsAsyncUI() {
+		return readModels()
+	}
+	ctx, cancel := context.WithTimeout(b.lifeCtx(), 3*time.Second)
+	defer cancel()
+	var out []collabsubagents.ModelEntry
+	if !app.RT.CallUI(ctx, func() {
+		out = readModels()
+	}) {
+		return nil
 	}
 	return out
 }

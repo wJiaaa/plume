@@ -206,7 +206,7 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 	if setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.dialogHost) {
 		t.Fatal("弹窗关闭后不应再拦截设置的 Escape")
 	}
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("撤销授权不应关闭设置")
 	}
 	if !h.tester.HasText("还没有记录。在审批卡上点击「以后不再问」后，批准会列在这里，可随时撤销。") {

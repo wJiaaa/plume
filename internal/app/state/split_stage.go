@@ -8,13 +8,12 @@ import (
 	"plume/internal/app/state/kit/pane"
 )
 
-// ChatSplitState 跟踪分栏开合动画的列宽缓存以及当前帧对话列净宽。
+// ChatSplitState 跟踪当前帧对话列净宽与双会话分屏内存态占比。
 type ChatSplitState struct {
-	ColumnSig [6]float32
-	// StageW/StageH 是当前帧对话主区的实际布局宽高（扣除侧栏、顶栏、堆叠面板与停靠区后的净尺寸），
+	// stageW/stageH 是当前帧对话主区的实际布局宽高（扣除侧栏、顶栏、堆叠面板与停靠区后的净尺寸），
 	// 让消息流、欢迎页与输入框首帧即拿到准确尺寸，不必滞后一帧读 Bounds()。
-	StageW float32
-	StageH float32
+	stageW float32
+	stageH float32
 	// LiveStageH 返回当前帧响应式的对话舞台净高（由 BuildMainStageLayout 绑定并配合 LiveStageHGen 清理），
 	// 供欢迎页在拖面板、调窗高、拖窗角与并排↔堆叠切换首帧即读到精确高度。
 	LiveStageH    func() float32
@@ -23,6 +22,47 @@ type ChatSplitState struct {
 	Share float32
 	// LastStageW 记录最近一次分屏舞台布局测得的净宽，供跨子域在窄屏退化时判定双屏是否实际可见。
 	LastStageW float32
+}
+
+// StageW 返回当前帧对话主区净宽（主线程只读）。
+func (s *ChatSplitState) StageW() float32 {
+	if s == nil {
+		return 0
+	}
+	return s.stageW
+}
+
+// StageH 返回当前帧对话主区净高（主线程只读）。
+func (s *ChatSplitState) StageH() float32 {
+	if s == nil {
+		return 0
+	}
+	return s.stageH
+}
+
+// SetStageSize 在主线程同步更新当前帧对话主区净宽与净高。
+func (s *ChatSplitState) SetStageSize(w, h float32) {
+	if s == nil {
+		return
+	}
+	s.stageW = w
+	s.stageH = h
+}
+
+// SetStageWidth 在主线程更新当前帧对话主区净宽。
+func (s *ChatSplitState) SetStageWidth(w float32) {
+	if s == nil {
+		return
+	}
+	s.stageW = w
+}
+
+// SetStageHeight 在主线程更新当前帧对话主区净高。
+func (s *ChatSplitState) SetStageHeight(h float32) {
+	if s == nil {
+		return
+	}
+	s.stageH = h
 }
 
 // SplitDraftSnapshot 记录单/双屏形态切换前的可见窗格与对应会话绑定，供切换后按目标窗格精准迁回草稿。
@@ -144,6 +184,7 @@ func (a *App) SyncSplitPanesFromController(focusedID string) {
 			mgr.Primary.SessionID = focusedID
 			mgr.ActiveID = mgr.Primary.ID
 		}
+		a.RT.setCurrentSessionID(focusedID)
 		return
 	}
 
@@ -162,6 +203,7 @@ func (a *App) SyncSplitPanesFromController(focusedID string) {
 		mgr.Secondary.SessionID = st.OtherSessionID
 		mgr.SetActive(pane.PrimaryID)
 	}
+	a.RT.setCurrentSessionID(focusedID)
 }
 
 // CaptureSplitDraftSnapshot 在单/双屏形态切换前保存可见窗格草稿；discardSessionID 非空时放弃该已删会话的草稿。

@@ -152,10 +152,7 @@ func (s *WorkspaceIndexStore) rescanCooldown() time.Duration {
 }
 
 func (a *view) invalidateFileExistCache() {
-	a.app.Composer.FileExistCache = nil
-	a.app.Composer.FileExistCWD = ""
-	a.app.Composer.ExtFileExistCache = nil
-	a.app.Composer.FileRefCache.Reset()
+	a.host.fileRefCache.Reset()
 	a.invalidateWorkspaceIndexes()
 }
 
@@ -164,11 +161,7 @@ func (a *view) invalidateFileExistCacheForCWD(cwd string) {
 		a.invalidateFileExistCache()
 		return
 	}
-	if a.app.Composer.FileExistCWD == cwd {
-		a.app.Composer.FileExistCache = nil
-		a.app.Composer.FileExistCWD = ""
-	}
-	a.app.Composer.FileRefCache.ResetForCWD(cwd)
+	a.host.fileRefCache.ResetForCWD(cwd)
 	a.invalidateWorkspaceIndexes()
 }
 

@@ -92,13 +92,18 @@ type PluginSlotsHost struct {
 	ExecutePluginSlashCommand  func(sessionID, name, args string) stateplugins.CommandExecOutcome
 }
 
-// Host 组合独立会话窗与独立面板窗所需的正交子契约、插件槽位与独立面板窗运行表。
-type Host struct {
+// Deps 组合独立会话窗与独立面板窗所需的正交子契约与插件槽位。
+type Deps struct {
 	WindowChromeHost
 	SessionPopoutHost
 	SessionTurnHost
 	PanelPopoutMetaHost
 	PluginSlotsHost
+}
+
+// Host 组合独立窗口宿主的外部依赖 Deps 与主线程独占的独立面板窗运行表。
+type Host struct {
+	Deps
 
 	// 主线程独占的独立面板弹出窗运行表与自增窗口序号（零互斥锁）。
 	panelWindows   []*PanelPopoutWindow

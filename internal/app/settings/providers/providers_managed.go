@@ -138,7 +138,7 @@ func (a *view) saveManagedProviderModel(providerID string, next llm.ProviderMode
 				a.app.SavePreferences()
 			}
 		}
-		if a.app.Prefs.Model() == "" && len(a.app.Models) > 0 {
+		if a.app.Prefs.Model() == "" && len(a.app.Models()) > 0 {
 			a.setDefaultModelID(providerID + "/" + next.ModelID)
 		}
 	}

@@ -69,7 +69,7 @@ func TestMarkdownInlineVideoActivateHandoffAndCleanup(t *testing.T) {
 	var handedPath string
 	var handedAuto bool
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		VideoThumbState: func(absPath string, _ int) (pane.VideoThumbMeta, bool) {
 			if filepath.Base(absPath) == "broken.mkv" {
 				return pane.VideoThumbMeta{Failed: true}, false
@@ -84,6 +84,7 @@ func TestMarkdownInlineVideoActivateHandoffAndCleanup(t *testing.T) {
 		OpenFilePreviewAtTime: func(path string, _ time.Duration, autoplay bool) {
 			handedPath, handedAuto = path, autoplay
 		},
+	},
 	}
 	h.inlineVideoManager().openFn = func(string) (*ui.VideoPlayer, error) {
 		return ui.NewVideoPlayer(newStubInlineVideoDecoder(40, 200*time.Millisecond))

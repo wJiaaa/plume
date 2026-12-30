@@ -129,8 +129,8 @@ func (r *frameRig) sideEdgeX() float32 {
 }
 
 func (r *frameRig) panelEdgeX() float32 {
-	if r.h.app.mainFrameHandle.Valid() && r.h.app.ChatSplit.StageW > 0 {
-		return r.h.app.mainFrameHandle.Bounds().X + r.h.app.ChatSplit.StageW
+	if r.h.app.mainFrameHandle.Valid() && r.h.app.ChatSplit.StageW() > 0 {
+		return r.h.app.mainFrameHandle.Bounds().X + r.h.app.ChatSplit.StageW()
 	}
 	return 0
 }
@@ -223,7 +223,7 @@ func (r *frameRig) snap() frameSnap {
 		hasPanelPicker:    hasPicker,
 		panelTabListEdgeX: tabListEdgeX,
 		hasPanelTabList:   hasTabList,
-		stageW:            r.h.app.ChatSplit.StageW,
+		stageW:            r.h.app.ChatSplit.StageW(),
 		drawerEdgeX:       drawerEdge,
 		panelOpen:         r.panelOpen,
 		panelClipW:        r.panelClipW(),

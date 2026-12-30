@@ -26,8 +26,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义 Git 面板与环境卡片提交弹窗所需的最小跨大域回调契约，并按 tabID 自治持有私有运行态。
-type Host struct {
+// Deps 定义 Git 面板与环境卡片提交弹窗向宿主申请的最小跨大域回调契约。
+type Deps struct {
 	AppendComposerPrompt        func(prompt string)
 	CreateAndSwitchGitBranch    func(cwd, target string)
 	CreateTurnModel             func(model pane.ComposerModel) agent.Model
@@ -50,6 +50,11 @@ type Host struct {
 	SendDiffCommentsToAgent func(sessionID, prompt string, fromPopout bool)
 	SwitchGitBranch         func(cwd, target string)
 	VisibleTabIDs           func() []int
+}
+
+// Host 嵌入 Deps 依赖契约，并按 tabID 自治持有 Git 面板私有运行态。
+type Host struct {
+	Deps
 
 	tabs           map[int]*TabState
 	envCommit      *TabState

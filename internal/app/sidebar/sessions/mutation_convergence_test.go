@@ -67,9 +67,9 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 		SessionList: NewSessionListState(),
 	}
 	a.PushHistory("")
-	host := &Host{
+	host := &Host{Deps: Deps{
 		OnSessionArchivedOrDeleted: func(string, bool, bool) {},
-	}
+	}}
 
 	// 先卡住 DBWriter FIFO，让多项写库操作在主线程乐观提交后于写队列中串行排队交错。
 	barrier := make(chan struct{})
@@ -96,7 +96,7 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 
 	// 3. 重命名提交：等待落盘期间仅置 Saving=true 并推进 MenusRev，不提前刷 SessionsRev。
 	renameSt := &statenav.SessionRenameState{SessionID: created.ID, WindowID: state.MainWindowID, Draft: "用户手改标题"}
-	a.SessionList.Rename = renameSt
+	a.SessionList.OpenRename(renameSt)
 	sbBefore = sb.PeekSessions()
 	menusBefore := sb.MenusRev.Peek()
 	v.submitSessionRenameFor(a.MainWindow())
@@ -143,8 +143,8 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 	if gotUI.Model != "native/beta" || gotUI.ThinkingEffort != "high" {
 		t.Fatalf("侧栏回包覆写了并发模型选择：got=%+v", gotUI)
 	}
-	if a.SessionList.Rename != nil || renameSt.Saving {
-		t.Fatalf("重命名成功后应关闭弹窗并复位 Saving：rename=%v saving=%v", a.SessionList.Rename, renameSt.Saving)
+	if a.SessionList.Rename() != nil || renameSt.Saving {
+		t.Fatalf("重命名成功后应关闭弹窗并复位 Saving：rename=%v saving=%v", a.SessionList.Rename(), renameSt.Saving)
 	}
 	if len(a.PendingToasts) != 2 || a.PendingToasts[0].Type != "success" || a.PendingToasts[1].Type != "success" {
 		t.Fatalf("置顶与未读成功后应各自推送 1 条 success Toast：got=%+v", a.PendingToasts)
@@ -204,10 +204,10 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 		a.PushHistory(created.ID)
 		a.CommitActiveSession(created.ID)
 		a.SyncStageNav()
-		host := &Host{
+		host := &Host{Deps: Deps{
 			CleanupDeletedSessions:     func([]string, map[string]bool) { cleanupCalls++ },
 			OnSessionArchivedOrDeleted: func(string, bool, bool) { archiveEvents++ },
-		}
+		}}
 		v := newView(a, host)
 
 		v.setSessionPinned(created.ID, true)
@@ -226,7 +226,7 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 		}
 
 		renameSt := &statenav.SessionRenameState{SessionID: created.ID, WindowID: state.MainWindowID, Draft: "拒收标题"}
-		a.SessionList.Rename = renameSt
+		a.SessionList.OpenRename(renameSt)
 		v.submitSessionRenameFor(a.MainWindow())
 		if renameSt.Saving || renameSt.ErrText == "" {
 			t.Fatalf("DBWriter 拒收重命名时应释放 Saving 并写入错误：saving=%v err=%q", renameSt.Saving, renameSt.ErrText)
@@ -284,12 +284,12 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 			SessionList: NewSessionListState(),
 		}
 		a.PushHistory("")
-		host := &Host{
+		host := &Host{Deps: Deps{
 			ReloadSessions:             func() { reloads++ },
 			OnSessionArchivedOrDeleted: func(string, bool, bool) { archiveEvents++ },
 			ForgetSessionScratchAsync:  func(...string) { scratchCalls++ },
 			GarbageCollectMediaAsync:   func() { gcCalls++ },
-		}
+		}}
 		v := newView(a, host)
 
 		v.setSessionPinned(created.ID, true)
@@ -311,7 +311,7 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 		}
 
 		renameSt := &statenav.SessionRenameState{SessionID: created.ID, WindowID: state.MainWindowID, Draft: "失败标题"}
-		a.SessionList.Rename = renameSt
+		a.SessionList.OpenRename(renameSt)
 		v.submitSessionRenameFor(a.MainWindow())
 		drainSessionDispatch(t, dispatchCh, 1)
 		if renameSt.Saving || renameSt.ErrText == "" {
@@ -382,7 +382,7 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 
 		// 3. 发起重命名后删除该会话（clearMutationGens 清空 renameGen）：迟到回包不得重建摘要或卡住弹窗。
 		renameSt := &statenav.SessionRenameState{SessionID: sDel.ID, WindowID: state.MainWindowID, Draft: "已删会话新名"}
-		a.SessionList.Rename = renameSt
+		a.SessionList.OpenRename(renameSt)
 		v.submitSessionRenameFor(a.MainWindow())
 		v.removeDeletedSessions([]string{sDel.ID}, map[string]bool{sDel.ID: true})
 
@@ -401,8 +401,8 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 		if _, exists := a.FindSession(sDel.ID); exists {
 			t.Fatal("已删会话的迟到重命名回包不得重建摘要")
 		}
-		if a.SessionList.Rename != nil || renameSt.Saving {
-			t.Fatalf("已删会话的迟到重命名回包应关闭弹窗并释放 Saving：rename=%v saving=%v", a.SessionList.Rename, renameSt.Saving)
+		if a.SessionList.Rename() != nil || renameSt.Saving {
+			t.Fatalf("已删会话的迟到重命名回包应关闭弹窗并释放 Saving：rename=%v saving=%v", a.SessionList.Rename(), renameSt.Saving)
 		}
 	})
 }
@@ -445,7 +445,7 @@ func TestSidebarDeleteTreeFIFODiskChildrenAndHeadlessSerialization(t *testing.T)
 			SessionList: NewSessionListState(),
 		}
 		a.PushHistory("")
-		host := &Host{
+		host := &Host{Deps: Deps{
 			CleanupDeletedSessions: func(ids []string, settled map[string]bool) {
 				cleanedBatches = append(cleanedBatches, append([]string(nil), ids...))
 				for id, ok := range settled {
@@ -471,7 +471,7 @@ func TestSidebarDeleteTreeFIFODiskChildrenAndHeadlessSerialization(t *testing.T)
 				order = append(order, "reload")
 				reloadCount++
 			},
-		}
+		}}
 
 		// 卡住写队列，分别核对等待提交期间的可见性和提交后的资源释放。
 		barrier := make(chan struct{})
@@ -545,7 +545,7 @@ func TestSidebarDeleteTreeFIFODiskChildrenAndHeadlessSerialization(t *testing.T)
 			SessionList: NewSessionListState(),
 		}
 		a.PushHistory("")
-		host := &Host{ReloadSessions: func() { reloads++ }}
+		host := &Host{Deps: Deps{ReloadSessions: func() { reloads++ }}}
 
 		DeleteSession(a, host, created.ID)
 		if _, exists := a.FindSession(created.ID); exists {

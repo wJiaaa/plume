@@ -55,8 +55,8 @@ type PluginSlotsHost struct {
 	BuildFooterPluginButtons func(keyPrefix string)
 }
 
-// Host 定义侧栏外壳、顶部自定义快捷区、底栏工具与顶行导航区所需的最小跨大域回调与子 Host。
-type Host struct {
+// Deps 定义侧栏外壳、顶部自定义快捷区、底栏工具与顶行导航区所需的最小跨大域回调与子宿主依赖契约。
+type Deps struct {
 	Projects *sidebarproj.Host
 	Sessions *sidebarsess.Host
 	Worktree *wt.Coordinator
@@ -75,6 +75,11 @@ type Host struct {
 	ToggleCmdK                    func()
 	ToggleSidebarClean            func()
 	UnreadNotificationCount       func() int
+}
+
+// Host 承载侧栏导航外壳的外部依赖（Deps）并私有持有视图缓存、拖拽调宽态与滚动状态引用，重装配时仅替换 Deps 即可保留状态。
+type Host struct {
+	Deps
 
 	sidebarResizer   layout.EdgeResizerState
 	scroll           *sidebarsess.SidebarScrollState
@@ -114,22 +119,6 @@ func (h *Host) ViewState() *ViewState {
 		h.state = &ViewState{}
 	}
 	return h.state
-}
-
-// PreserveRuntimeStateFrom 在壳层重新装配 Host 时保留导航区私有视图缓存、拖拽调宽态与滚动状态引用。
-func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
-	if h == nil || prev == nil {
-		return
-	}
-	if prev.state != nil {
-		h.state = prev.state
-	}
-	h.sidebarResizer = prev.sidebarResizer
-	if h.Sessions != nil {
-		h.scroll = h.Sessions.ScrollState()
-	} else if prev.scroll != nil {
-		h.scroll = prev.scroll
-	}
 }
 
 func (h *Host) sessionsHost() *sidebarsess.Host {

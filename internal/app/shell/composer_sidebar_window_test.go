@@ -173,8 +173,8 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 
 	// 1. 项目排序重排并落盘。
 	sidebarproj.MoveProject(&h.app.App, 0, 1)
-	if h.app.Projects[0].ID != pB.ID || h.app.Projects[1].ID != pA.ID {
-		t.Fatalf("moveProject(0,1) 后项目顺序错误：%+v", h.app.Projects)
+	if h.app.Projects()[0].ID != pB.ID || h.app.Projects()[1].ID != pA.ID {
+		t.Fatalf("moveProject(0,1) 后项目顺序错误：%+v", h.app.Projects())
 	}
 	// 放回原序并给 pA 造 3 条会话（含 1 条由 s1 分叉出的子会话）。
 	sidebarproj.MoveProject(&h.app.App, 1, 0)
@@ -248,8 +248,8 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 	// 3. 项目内会话手动拖拽重排并持久化。
 	rootIDs := []string{tree[0].Summary.ID, tree[1].Summary.ID}
 	sidebarproj.ReorderProjectSession(&h.app.App, &h.app.sidebar.projects, pA.ID, rootIDs, 0, 1)
-	if h.app.Projects[0].SortMode != "manual" || len(h.app.Projects[0].SessionOrder) != 2 || h.app.Projects[0].SessionOrder[0] != rootIDs[1] {
-		t.Fatalf("reorderProjectSession 后手动排序未生效：%+v", h.app.Projects[0])
+	if h.app.Projects()[0].SortMode != "manual" || len(h.app.Projects()[0].SessionOrder) != 2 || h.app.Projects()[0].SessionOrder[0] != rootIDs[1] {
+		t.Fatalf("reorderProjectSession 后手动排序未生效：%+v", h.app.Projects()[0])
 	}
 	_, byProj2, _ := sidebarsess.GroupedSidebarSessions(&h.app.App, &h.app.sidebar.sessions)
 	tree2 := sidebarsess.BuildSessionTree(byProj2[pA.ID])
@@ -266,8 +266,8 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 	}
 	// 切换全局排序方式后，已手动排序的项目随之重置。
 	sidebarproj.SetGlobalProjectSortMode(&h.app.App, "created")
-	if h.app.Projects[0].SortMode != "" || h.app.Prefs.ResolvedProjectSortMode() != "created" {
-		t.Fatalf("切换全局排序应清除项目单独覆写：proj=%q global=%q", h.app.Projects[0].SortMode, h.app.Prefs.ResolvedProjectSortMode())
+	if h.app.Projects()[0].SortMode != "" || h.app.Prefs.ResolvedProjectSortMode() != "created" {
+		t.Fatalf("切换全局排序应清除项目单独覆写：proj=%q global=%q", h.app.Projects()[0].SortMode, h.app.Prefs.ResolvedProjectSortMode())
 	}
 
 	// 4. 校验项目持久化文件写回包含 SessionOrder。

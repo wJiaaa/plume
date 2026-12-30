@@ -271,17 +271,19 @@ func TestPlanOwnerMetadataResolveAndOpenPlanPanel(t *testing.T) {
 	var ensurePopped bool
 
 	h := &Host{
-		ActivePlanTabID: func() int { return activeID },
-		OnPersistNeeded: func(tabID int) { persistedIDs = append(persistedIDs, tabID) },
-		EnsurePlanTab: func(sessionID string) (statewf.PanelTabRef, bool) {
-			if ensureRef.ID > 0 {
-				return ensureRef, ensurePopped
-			}
-			return statewf.PanelTabRef{
-				ID:    21,
-				Kind:  "plan",
-				Owner: statewf.PanelOwnerKey{WindowID: "main", SessionID: sessionID},
-			}, false
+		Deps: Deps{
+			ActivePlanTabID: func() int { return activeID },
+			OnPersistNeeded: func(tabID int) { persistedIDs = append(persistedIDs, tabID) },
+			EnsurePlanTab: func(sessionID string) (statewf.PanelTabRef, bool) {
+				if ensureRef.ID > 0 {
+					return ensureRef, ensurePopped
+				}
+				return statewf.PanelTabRef{
+					ID:    21,
+					Kind:  "plan",
+					Owner: statewf.PanelOwnerKey{WindowID: "main", SessionID: sessionID},
+				}, false
+			},
 		},
 	}
 	leaf := NewLeaf(a, h)

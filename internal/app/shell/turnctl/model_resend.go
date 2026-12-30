@@ -20,7 +20,7 @@ func (t *Controller) resendModel(id, requested string) (pane.ComposerModel, bool
 		return pane.ComposerModel{}, false
 	}
 	idx := a.ModelIndexByID(requested)
-	model, err := state.ResolveBoundModel(a.Models, idx, row.HarnessID, row.Model, row.Owner)
+	model, err := state.ResolveBoundModel(a.Models(), idx, row.HarnessID, row.Model, row.Owner)
 	return model, err == nil && model.Id == requested
 }
 

@@ -339,13 +339,15 @@ func TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit(t *testing.T) {
 
 	frame := newFakePanelFrame(func() string { return app.CurrentID })
 	h := frame.bindHost(&Host{
-		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
-			opts.Command = []string{"/bin/sh"}
-			opts.Dir = dir
-			opts.ShellIntegration = false
-			return terminal.New(opts)
+		Deps: Deps{
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				opts.Command = []string{"/bin/sh"}
+				opts.Dir = dir
+				opts.ShellIntegration = false
+				return terminal.New(opts)
+			},
+			OnPersistNeeded: func(int) {},
 		},
-		OnPersistNeeded: func(int) {},
 	})
 	t.Cleanup(func() {
 		leaf := NewLeaf(app, h)

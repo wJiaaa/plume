@@ -30,18 +30,20 @@ func TestSideChatLeafLifecyclePopoutAndMetadata(t *testing.T) {
 	liveTitle := "Auth Discussion"
 
 	host := &Host{
-		Snapshot: func(_ int, _, childID string) collabdata.SideChatPanelSnapshot {
-			return collabdata.SideChatPanelSnapshot{
-				ChildSessionID: childID,
-				Title:          liveTitle,
-				Unread:         unread,
-			}
-		},
-		OnVisibilityChange: func(_ int, _ string, visible bool) {
-			visEvents = append(visEvents, visible)
-		},
-		OnPersistNeeded: func(int) {
-			persistCount++
+		Deps: Deps{
+			Snapshot: func(_ int, _, childID string) collabdata.SideChatPanelSnapshot {
+				return collabdata.SideChatPanelSnapshot{
+					ChildSessionID: childID,
+					Title:          liveTitle,
+					Unread:         unread,
+				}
+			},
+			OnVisibilityChange: func(_ int, _ string, visible bool) {
+				visEvents = append(visEvents, visible)
+			},
+			OnPersistNeeded: func(int) {
+				persistCount++
+			},
 		},
 	}
 	leaf := NewLeaf(nil, host)
@@ -131,21 +133,23 @@ func TestSideChatCloseConfirmGuardMainAndPopout(t *testing.T) {
 	var overlayEvents []bool
 
 	host := &Host{
-		ConfirmCloseEnabled: func() bool { return confirmPref },
-		SetConfirmCloseEnabled: func(enabled bool) error {
-			confirmPref = enabled
-			return nil
-		},
-		SideSessionHasMessages: func(string) bool { return hasMsgs },
-		DeleteSideChat: func(childID string, done func(error)) {
-			deletedIDs = append(deletedIDs, childID)
-			done(nil)
-		},
-		ForceClosePanelTab: func(tabID int) {
-			closedTabs = append(closedTabs, tabID)
-		},
-		NotifyOverlayOpen: func(_ int, open bool) {
-			overlayEvents = append(overlayEvents, open)
+		Deps: Deps{
+			ConfirmCloseEnabled: func() bool { return confirmPref },
+			SetConfirmCloseEnabled: func(enabled bool) error {
+				confirmPref = enabled
+				return nil
+			},
+			SideSessionHasMessages: func(string) bool { return hasMsgs },
+			DeleteSideChat: func(childID string, done func(error)) {
+				deletedIDs = append(deletedIDs, childID)
+				done(nil)
+			},
+			ForceClosePanelTab: func(tabID int) {
+				closedTabs = append(closedTabs, tabID)
+			},
+			NotifyOverlayOpen: func(_ int, open bool) {
+				overlayEvents = append(overlayEvents, open)
+			},
 		},
 	}
 	leaf := NewLeaf(nil, host)
@@ -209,8 +213,10 @@ func TestBindChildSessionReportsVisibilityAndMountGeneration(t *testing.T) {
 	}
 	var events []visEv
 	host := &Host{
-		OnVisibilityChange: func(tabID int, childID string, visible bool) {
-			events = append(events, visEv{tabID: tabID, childID: childID, visible: visible})
+		Deps: Deps{
+			OnVisibilityChange: func(tabID int, childID string, visible bool) {
+				events = append(events, visEv{tabID: tabID, childID: childID, visible: visible})
+			},
 		},
 	}
 	leaf := NewLeaf(nil, host)

@@ -182,15 +182,11 @@ func Bind(opts BindOptions) (func(), error) {
 		return nil, cause
 	}
 
-	// 1. 绑定动态 MCP 列表、外部托管 MCP、插件技能源、目录投影与传输工厂，并在回滚/解绑时恢复旧值。
+	// 1. 绑定动态 MCP 列表、外部托管 MCP、插件技能源、目录投影与传输工厂，并在回滚/解绑时原子恢复旧值。
 	if rt != nil && rt.Ext != nil {
-		prevDyn := rt.Ext.DynamicMCPServers
-		prevExtOffers := rt.Ext.ExternalMCPOffers
-		prevDirs := rt.Ext.PluginMCPDirs
-		prevSkillSources := rt.Ext.PluginSkillSources
-		rt.Ext.DynamicMCPServers = pluginRT.DynamicMCPServers
-		rt.Ext.ExternalMCPOffers = pluginRT.ExternalMCPOffers
-		rt.Ext.PluginMCPDirs = func() []mcpstore.PluginDir {
+		prevDyn := rt.Ext.SetDynamicMCPServers(pluginRT.DynamicMCPServers)
+		prevExtOffers := rt.Ext.SetExternalMCPOffers(pluginRT.ExternalMCPOffers)
+		prevDirs := rt.Ext.SetPluginMCPDirs(func() []mcpstore.PluginDir {
 			var dirs []mcpstore.PluginDir
 			for _, entry := range pluginRT.CatalogSnapshot() {
 				// 因为内置契约插件没有外部落盘目录，过滤空 Dir 可避免误读当前工作目录下的 .mcp.json。
@@ -199,8 +195,8 @@ func Bind(opts BindOptions) (func(), error) {
 				}
 			}
 			return dirs
-		}
-		rt.Ext.PluginSkillSources = func() []state.PluginSkillSource {
+		})
+		prevSkillSources := rt.Ext.SetPluginSkillSources(func() []state.PluginSkillSource {
 			var sources []state.PluginSkillSource
 			for _, entry := range pluginRT.CatalogSnapshot() {
 				if entry.Status != "enabled" || strings.TrimSpace(entry.Dir) == "" {
@@ -218,12 +214,12 @@ func Bind(opts BindOptions) (func(), error) {
 				})
 			}
 			return sources
-		}
+		})
 		addCleanup(func() {
-			rt.Ext.DynamicMCPServers = prevDyn
-			rt.Ext.ExternalMCPOffers = prevExtOffers
-			rt.Ext.PluginMCPDirs = prevDirs
-			rt.Ext.PluginSkillSources = prevSkillSources
+			rt.Ext.SetDynamicMCPServers(prevDyn)
+			rt.Ext.SetExternalMCPOffers(prevExtOffers)
+			rt.Ext.SetPluginMCPDirs(prevDirs)
+			rt.Ext.SetPluginSkillSources(prevSkillSources)
 		})
 		if rt.Ext.ExtBundle != nil && rt.Ext.ExtBundle.MCP != nil {
 			mcpMgr := rt.Ext.ExtBundle.MCP

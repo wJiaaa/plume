@@ -77,14 +77,14 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 		PluginSurfaces: surfState,
 	}
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionCardDecoration: cards.DecorationFor,
-		Sessions: &sidebarsess.Host{
+		Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{
 			HasPendingApprovalForSession: func(sid string) bool { return sid == "s-wait" },
 			WatchAnyOverlayOpen:          func() bool { return false },
-		},
+		}},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
-	}
+	}}
 	nodes := []sidebarsess.SessionTreeNode{
 		{Summary: a.Sessions[0]},
 		{Summary: a.Sessions[1]},

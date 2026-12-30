@@ -21,7 +21,6 @@ import (
 	"plume/internal/core/agent/runtime/wakeups"
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/market"
-	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -44,6 +43,9 @@ type DataHub struct {
 	ScratchMgr    *scratch.Manager
 	FileChanges   *filechanges.Manager
 	MediaGC       *actor.LatestWorker[map[string]bool]
+
+	projectSaveBlockedErr atomic.Pointer[error]
+	groupSaveBlockedErr   atomic.Pointer[error]
 }
 
 // FlushDB 阻塞等待此前提交至 DBWriter 的全部串行写库任务执行完毕。
@@ -187,10 +189,10 @@ type PluginSkillSource struct {
 
 // ExtensionHub 聚合后台任务、定时唤醒、仓库脚本/工作树、扩展包与插件市场句柄。
 type ExtensionHub struct {
-	PluginMCPDirs       func() []mcpstore.PluginDir
-	PluginSkillSources  func() []PluginSkillSource
-	DynamicMCPServers   func() []mcpstore.ServerConfig
-	ExternalMCPOffers   func() []mcpstore.ServerOffer
+	pluginMCPDirs       atomic.Pointer[func() []mcpstore.PluginDir]
+	pluginSkillSources  atomic.Pointer[func() []PluginSkillSource]
+	dynamicMCPServers   atomic.Pointer[func() []mcpstore.ServerConfig]
+	externalMCPOffers   atomic.Pointer[func() []mcpstore.ServerOffer]
 	BgJobs              *bgjobs.Manager
 	Wakeups             *wakeups.Manager
 	Scripts             *corescripts.Store
@@ -208,21 +210,97 @@ type ExtensionHub struct {
 	ShutdownPlugins     func(ctx context.Context) error
 }
 
+func swapAtomicSlot[T any](slot *atomic.Pointer[T], val T, nonNil bool) T {
+	var next *T
+	if nonNil {
+		cp := val
+		next = &cp
+	}
+	if prev := slot.Swap(next); prev != nil {
+		return *prev
+	}
+	var zero T
+	return zero
+}
+
+func loadAtomicSlot[T any](slot *atomic.Pointer[T]) T {
+	if ptr := slot.Load(); ptr != nil {
+		return *ptr
+	}
+	var zero T
+	return zero
+}
+
+// SetPluginMCPDirs 原子替换外部插件 MCP 目录快照回调并返回旧回调，供绑定与 LIFO 解绑无锁协同。
+func (e *ExtensionHub) SetPluginMCPDirs(fn func() []mcpstore.PluginDir) func() []mcpstore.PluginDir {
+	if e == nil {
+		return nil
+	}
+	return swapAtomicSlot(&e.pluginMCPDirs, fn, fn != nil)
+}
+
+// PluginMCPDirs 线程安全地读取外部插件 MCP 目录快照回调。
+func (e *ExtensionHub) PluginMCPDirs() func() []mcpstore.PluginDir {
+	if e == nil {
+		return nil
+	}
+	return loadAtomicSlot(&e.pluginMCPDirs)
+}
+
+// SetPluginSkillSources 原子替换外部插件技能目录快照回调并返回旧回调。
+func (e *ExtensionHub) SetPluginSkillSources(fn func() []PluginSkillSource) func() []PluginSkillSource {
+	if e == nil {
+		return nil
+	}
+	return swapAtomicSlot(&e.pluginSkillSources, fn, fn != nil)
+}
+
+// PluginSkillSources 线程安全地读取外部插件技能目录快照回调。
+func (e *ExtensionHub) PluginSkillSources() func() []PluginSkillSource {
+	if e == nil {
+		return nil
+	}
+	return loadAtomicSlot(&e.pluginSkillSources)
+}
+
+// SetDynamicMCPServers 原子替换插件动态 MCP 服务快照回调并返回旧回调。
+func (e *ExtensionHub) SetDynamicMCPServers(fn func() []mcpstore.ServerConfig) func() []mcpstore.ServerConfig {
+	if e == nil {
+		return nil
+	}
+	return swapAtomicSlot(&e.dynamicMCPServers, fn, fn != nil)
+}
+
+// DynamicMCPServers 线程安全地读取插件动态 MCP 服务快照回调。
+func (e *ExtensionHub) DynamicMCPServers() func() []mcpstore.ServerConfig {
+	if e == nil {
+		return nil
+	}
+	return loadAtomicSlot(&e.dynamicMCPServers)
+}
+
+// SetExternalMCPOffers 原子替换插件外部托管 MCP Offer 快照回调并返回旧回调。
+func (e *ExtensionHub) SetExternalMCPOffers(fn func() []mcpstore.ServerOffer) func() []mcpstore.ServerOffer {
+	if e == nil {
+		return nil
+	}
+	return swapAtomicSlot(&e.externalMCPOffers, fn, fn != nil)
+}
+
+// ExternalMCPOffers 线程安全地读取插件外部托管 MCP Offer 快照回调。
+func (e *ExtensionHub) ExternalMCPOffers() func() []mcpstore.ServerOffer {
+	if e == nil {
+		return nil
+	}
+	return loadAtomicSlot(&e.externalMCPOffers)
+}
+
 // SetTelemetryObserver 原子替换插件运行时的受控遥测观察器，并返回旧观察器以便 LIFO 幂等解绑。
 func (e *ExtensionHub) SetTelemetryObserver(obs telemetry.Observer) telemetry.Observer {
 	if e == nil {
 		return nil
 	}
-	var next *telemetry.Observer
-	if obs != nil {
-		cp := obs
-		next = &cp
-	}
-	prev := e.telemetryObserver.Swap(next)
-	if prev == nil {
-		return nil
-	}
-	return *prev
+	return swapAtomicSlot(&e.telemetryObserver, obs, obs != nil)
 }
 
 // LazyTelemetryObserver 返回绑定当前 ExtensionHub 的无锁延迟遥测观察器，
@@ -272,16 +350,7 @@ func (e *ExtensionHub) SetSessionTruncatedPublisher(
 	if e == nil {
 		return nil
 	}
-	var next *func(ctx context.Context, sessionID string, cutoffMs int64)
-	if fn != nil {
-		cp := fn
-		next = &cp
-	}
-	prev := e.sessionTruncatedPub.Swap(next)
-	if prev == nil {
-		return nil
-	}
-	return *prev
+	return swapAtomicSlot(&e.sessionTruncatedPub, fn, fn != nil)
 }
 
 // PublishSessionTruncated 线程安全地向已绑定插件运行时广播 session.truncated 生命周期事件。
@@ -289,8 +358,8 @@ func (e *ExtensionHub) PublishSessionTruncated(ctx context.Context, sessionID st
 	if e == nil {
 		return
 	}
-	if ptr := e.sessionTruncatedPub.Load(); ptr != nil && *ptr != nil {
-		(*ptr)(ctx, sessionID, cutoffMs)
+	if fn := loadAtomicSlot(&e.sessionTruncatedPub); fn != nil {
+		fn(ctx, sessionID, cutoffMs)
 	}
 }
 
@@ -299,16 +368,7 @@ func (e *ExtensionHub) SetStewardActiveFn(fn func() bool) func() bool {
 	if e == nil {
 		return nil
 	}
-	var next *func() bool
-	if fn != nil {
-		cp := fn
-		next = &cp
-	}
-	prev := e.stewardActiveFn.Swap(next)
-	if prev == nil {
-		return nil
-	}
-	return *prev
+	return swapAtomicSlot(&e.stewardActiveFn, fn, fn != nil)
 }
 
 // HasStewardActiveFn 线程安全地报告当前是否已绑定实时插件 Steward 激活探针。
@@ -321,8 +381,8 @@ func (e *ExtensionHub) IsStewardActive() bool {
 	if e == nil {
 		return false
 	}
-	if ptr := e.stewardActiveFn.Load(); ptr != nil && *ptr != nil {
-		return (*ptr)()
+	if fn := loadAtomicSlot(&e.stewardActiveFn); fn != nil {
+		return fn()
 	}
 	return false
 }
@@ -406,74 +466,115 @@ func (r *Runtime) releaseCloseCallbacks() {
 	}
 }
 
-// PublishConfig 向后台协程单向发布最新的只读运行时配置快照。
-func (r *Runtime) PublishConfig(cfg RuntimeConfig) {
-	if r == nil {
-		return
-	}
-	snap := cfg
-	r.config.Store(&snap)
+const turnClosingBit = int64(1) << 62
+
+// turnTracker 使用纯无锁原子计数与按需唤醒通道追踪在途后台任务（零互斥锁、零值可用）：
+// 高位 bit 62 记录关停闸门，低 62 位记录活跃任务数，彻底消除 sync.WaitGroup 并发 Add/Wait 复用竞态，
+// 并支持重复调用 WaitTurns 与带超时的 Close 排空且超时不泄漏等待协程。
+type turnTracker struct {
+	state  atomic.Int64
+	idleCh atomic.Pointer[chan struct{}]
 }
 
-// Config 读取最近一次由主线程发布的运行时只读配置快照。
-func (r *Runtime) Config() RuntimeConfig {
-	if r != nil {
-		if p := r.config.Load(); p != nil {
-			return *p
+func (t *turnTracker) enter() bool {
+	for {
+		cur := t.state.Load()
+		if cur&turnClosingBit != 0 {
+			return false
+		}
+		if t.state.CompareAndSwap(cur, cur+1) {
+			return true
 		}
 	}
-	return RuntimeConfig{RetryPolicy: llm.DefaultRetryPolicy()}
 }
 
-// RetryPolicy 返回当前生效的全局重试策略快照。
-func (r *Runtime) RetryPolicy() llm.RetryPolicy {
-	return r.Config().RetryPolicy
+func (t *turnTracker) leave() {
+	if t.state.Add(-1)&^turnClosingBit == 0 {
+		t.wakeIdleWaiters()
+	}
 }
 
-func (r *Runtime) setCurrentSessionID(id string) {
-	if r == nil {
+func (t *turnTracker) beginClose() {
+	for {
+		cur := t.state.Load()
+		if cur&turnClosingBit != 0 {
+			return
+		}
+		if t.state.CompareAndSwap(cur, cur|turnClosingBit) {
+			return
+		}
+	}
+}
+
+func (t *turnTracker) wakeIdleWaiters() {
+	if chPtr := t.idleCh.Swap(nil); chPtr != nil {
+		close(*chPtr)
+	}
+}
+
+func (t *turnTracker) wait(timeout time.Duration) {
+	if t.state.Load()&^turnClosingBit == 0 {
 		return
 	}
-	r.currentSessionID.Store(id)
+	var timerC <-chan time.Time
+	if timeout > 0 {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		timerC = timer.C
+	}
+	for t.state.Load()&^turnClosingBit != 0 {
+		chPtr := t.idleCh.Load()
+		if chPtr == nil {
+			fresh := make(chan struct{})
+			if t.idleCh.CompareAndSwap(nil, &fresh) {
+				chPtr = &fresh
+			} else if chPtr = t.idleCh.Load(); chPtr == nil {
+				continue
+			}
+		}
+		// 因为 worker 可能在我们安装 chPtr 之前就已归零并 Swap(nil)，所以安装后再复核一次，杜绝唤醒丢失。
+		if t.state.Load()&^turnClosingBit == 0 {
+			t.wakeIdleWaiters()
+			return
+		}
+		select {
+		case <-*chPtr:
+		case <-timerC:
+			return
+		}
+	}
 }
 
-// CurrentSessionID 无锁读取最近一次由主线程发布的当前活跃会话 ID；未设置或零值 Runtime 返回空串。
-func (r *Runtime) CurrentSessionID() string {
-	if r == nil {
-		return ""
+// TrySpawn 在运行时尚未进入关停阶段时启动受生命周期追踪的后台协程并返回 true；已进入关停阶段时拒绝启动并返回 false。
+func (r *Runtime) TrySpawn(fn func()) bool {
+	if r == nil || fn == nil || !r.turns.enter() {
+		return false
 	}
-	if v, ok := r.currentSessionID.Load().(string); ok {
-		return v
-	}
-	return ""
-}
-
-// Spawn 在受 Runtime 生命周期追踪的后台协程中执行 fn。
-func (r *Runtime) Spawn(fn func()) {
-	if r == nil || fn == nil {
-		return
-	}
-	r.turnWG.Add(1)
 	go func() {
-		defer r.turnWG.Done()
+		defer r.turns.leave()
 		fn()
 	}()
+	return true
 }
 
-// TrackTurn 手动登记一个后台任务生命周期并返回幂等结束回调。
+// Spawn 在受 Runtime 生命周期追踪的后台协程中执行 fn；运行时进入关停阶段后安全拒绝新任务。
+func (r *Runtime) Spawn(fn func()) {
+	r.TrySpawn(fn)
+}
+
+// TrackTurn 手动登记一个后台任务生命周期并返回幂等结束回调；运行时已进入关停阶段时返回空操作回调。
 func (r *Runtime) TrackTurn() func() {
-	if r == nil {
+	if r == nil || !r.turns.enter() {
 		return func() {}
 	}
-	r.turnWG.Add(1)
 	var once sync.Once
-	return func() { once.Do(r.turnWG.Done) }
+	return func() { once.Do(r.turns.leave) }
 }
 
 // WaitTurns 阻塞等待全部经 Spawn/TrackTurn 登记的在途后台任务完成。
 func (r *Runtime) WaitTurns() {
 	if r != nil {
-		r.turnWG.Wait()
+		r.turns.wait(0)
 	}
 }
 
@@ -506,39 +607,4 @@ func SubmitSessionWrite[T any](r *Runtime, write func() (T, error), finish func(
 	r.FlushDB()
 	finish(result, err)
 	return true
-}
-
-// FlushDB 阻塞等待此前提交至 Data.DBWriter 的全部串行写库任务执行完毕。
-func (r *Runtime) FlushDB() {
-	if r != nil && r.Data != nil {
-		r.Data.FlushDB()
-	}
-}
-
-// TriggerMediaGC 将最新活跃草稿媒体保留集合提交给防抖单工作协程执行孤儿媒体清理。
-func (r *Runtime) TriggerMediaGC(keep map[string]bool) {
-	if r != nil && r.Data != nil {
-		r.Data.TriggerMediaGC(keep)
-	}
-}
-
-// OnSessionStopped 在会话被用户停止时同步通知协作中枢与子任务追踪器（零锁委托）。
-func (r *Runtime) OnSessionStopped(sessionID string) {
-	if r != nil && r.Collab != nil {
-		r.Collab.OnSessionStopped(sessionID)
-	}
-}
-
-// OnSessionArchived 在会话归档时结清协作中枢投递与来信账本（零锁委托）。
-func (r *Runtime) OnSessionArchived(sessionID string) {
-	if r != nil && r.Collab != nil {
-		r.Collab.OnSessionArchived(sessionID)
-	}
-}
-
-// OnSessionDeleted 在会话永久删除时清理全部协作、审批认领与流控运行态（零锁委托）。
-func (r *Runtime) OnSessionDeleted(sessionID string) {
-	if r != nil && r.Collab != nil {
-		r.Collab.OnSessionDeleted(sessionID)
-	}
 }

@@ -2,6 +2,7 @@
 package pluginui
 
 import (
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -96,4 +97,42 @@ func TestExternalUIAdapterFooterButtonsReactToCatalogChanges(t *testing.T) {
 	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 || len(tt.OwnedWrites()) != 0 {
 		t.Fatalf("侧栏底槽响应式检查异常：untracked=%v static=%v writes=%v", tt.Untracked(), tt.StaticEffects(), tt.OwnedWrites())
 	}
+}
+
+func TestExternalUIAdapterConcurrentTSXHostStopLifecycle(t *testing.T) {
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
+	defer mgr.Close()
+
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:  mgr,
+		Surfaces: pluginsurface.NewState(nil),
+	})
+	defer adapter.CloseTSXHost()
+
+	stopCh := make(chan struct{})
+	var bg sync.WaitGroup
+	for worker := range 4 {
+		bg.Go(func() {
+			var gen uint64 = uint64(worker + 1)
+			for {
+				select {
+				case <-stopCh:
+					return
+				default:
+					adapter.OnPluginInstanceStopped("com.acme.demo", gen)
+					_ = adapter.IsAnyPluginSurfaceAlive("com.acme.demo", "g1", "ext:com.acme.demo:page")
+					gen++
+				}
+			}
+		})
+	}
+
+	for range 25 {
+		if ctrl := adapter.ensureTSXHost(); ctrl == nil {
+			t.Fatal("ensureTSXHost 应返回非空控制器")
+		}
+		adapter.CloseTSXHost()
+	}
+	close(stopCh)
+	bg.Wait()
 }

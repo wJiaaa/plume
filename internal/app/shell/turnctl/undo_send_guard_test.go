@@ -84,7 +84,7 @@ func TestAsyncComposerSendRechecksOrigin(t *testing.T) {
 			case "引文":
 				origin.Quotes[0].Id = "q-2"
 			case "引擎卸载":
-				a.Models = []pane.ComposerModel{{Id: "native/other"}}
+				a.ReplaceModels([]pane.ComposerModel{{Id: "native/other"}})
 			case "切入分屏":
 				var ok bool
 				secondary, ok = a.Composer.Panes.OpenSecondary("other")
@@ -348,13 +348,13 @@ func TestUndoWindowQueueSendNowAppendPumpAndRetryOrder(t *testing.T) {
 	}
 
 	// 4. 模型不可用分支：追加丙失败，丙留在输入框，队列仍为 [甲, 乙, 丙]。
-	savedModels := a.Models
-	a.Models = nil
+	savedModels := a.Models()
+	a.ReplaceModels(nil)
 	a.Composer.Input = "无模型待发"
 	tc.SendFromComposerCore(a.Composer.Input, false, nil)
 	a.RT.FlushDB()
 	drainUpdates(updates)
-	a.Models = savedModels
+	a.ReplaceModels(savedModels)
 	if a.Composer.Input != "无模型待发" {
 		t.Fatalf("模型不可用时应保留输入框内容，实际=%q", a.Composer.Input)
 	}

@@ -23,7 +23,7 @@ func TestPeerInboxProtectedApprovalHidesFeedbackBox(t *testing.T) {
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-peer-inbox"
 	respCh := make(chan agent.ApprovalDecision, 1)
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindApproval,
 		Req: agent.ApprovalRequest{
 			ID:           "peer-letter:l-1",
@@ -38,7 +38,7 @@ func TestPeerInboxProtectedApprovalHidesFeedbackBox(t *testing.T) {
 		},
 		RespCh:        respCh,
 		AllowFeedback: false,
-	}}
+	})
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	v := newView(a, &Host{})
 	msgs := locales.In("zh-Hans")
@@ -235,7 +235,7 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 		neutralBtn.Focus()
 		tt.Frame()
 
-		if a.AgentRuntime.Approvals[0].ShownAt.IsZero() {
+		if a.AgentRuntime.Approvals()[0].ShownAt.IsZero() {
 			t.Fatal("审批卡首次展示必须记录 ShownAt")
 		}
 		// 弹出后 200ms 仍在 600ms 冷却期内：Enter、Esc 与 N 均不得误结算或误展开输入框。
@@ -315,8 +315,8 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 			t.Fatalf("受保护卡未聚焦时单次 Enter 严禁直接放行，got=%+v", dec)
 		default:
 		}
-		if len(a.AgentRuntime.Approvals) != 1 {
-			t.Fatalf("首次 Enter 后受保护审批卡应仍保持挂起，len=%d", len(a.AgentRuntime.Approvals))
+		if len(a.AgentRuntime.Approvals()) != 1 {
+			t.Fatalf("首次 Enter 后受保护审批卡应仍保持挂起，len=%d", len(a.AgentRuntime.Approvals()))
 		}
 
 		// 此时焦点已落在卡内「允许一次」按钮，二次 Enter 才正式确认放行。

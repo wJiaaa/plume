@@ -279,8 +279,8 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "s-derive",
-		Models:    []pane.ComposerModel{{Id: "anthropic/claude", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"}},
 	}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "anthropic/claude", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"}})
 	view := &state.SessionView{
 		Id: "s-derive",
 		Messages: []*statetranscript.ChatMessage{

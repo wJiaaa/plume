@@ -44,9 +44,11 @@ func TestPreviewLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 
 	var resetTrees, disposedTrees, cleanedViewers []string
 	h := &Host{
-		ResetPreviewFileTree:   func(treeKey string) { resetTrees = append(resetTrees, treeKey) },
-		DisposePreviewFileTree: func(treeKey string) { disposedTrees = append(disposedTrees, treeKey) },
-		CleanupDocumentViewer:  func(viewerID string) { cleanedViewers = append(cleanedViewers, viewerID) },
+		Deps: Deps{
+			ResetPreviewFileTree:   func(treeKey string) { resetTrees = append(resetTrees, treeKey) },
+			DisposePreviewFileTree: func(treeKey string) { disposedTrees = append(disposedTrees, treeKey) },
+			CleanupDocumentViewer:  func(viewerID string) { cleanedViewers = append(cleanedViewers, viewerID) },
+		},
 	}
 	leaf := NewLeaf(a, h)
 
@@ -372,20 +374,22 @@ func TestPreviewFileTreePopoverSearchHeaderAndEscape(t *testing.T) {
 	var queryHistory []string
 	resetCalls := 0
 	h := &Host{
-		PreparePreviewFileTree: func(string, string, []string, string) {},
-		BuildPreviewFileTree: func(keyPrefix, treeKey, openPath string, onPick func(path string)) {
-			ui.Text("tree-body").Key(keyPrefix + "-stub")
-		},
-		PreviewFileTreeQuery: func(treeKey string) string {
-			return curQuery
-		},
-		SetPreviewFileTreeQuery: func(treeKey, query string) {
-			curQuery = query
-			queryHistory = append(queryHistory, query)
-		},
-		ResetPreviewFileTree: func(treeKey string) {
-			resetCalls++
-			curQuery = ""
+		Deps: Deps{
+			PreparePreviewFileTree: func(string, string, []string, string) {},
+			BuildPreviewFileTree: func(keyPrefix, treeKey, openPath string, onPick func(path string)) {
+				ui.Text("tree-body").Key(keyPrefix + "-stub")
+			},
+			PreviewFileTreeQuery: func(treeKey string) string {
+				return curQuery
+			},
+			SetPreviewFileTreeQuery: func(treeKey, query string) {
+				curQuery = query
+				queryHistory = append(queryHistory, query)
+			},
+			ResetPreviewFileTree: func(treeKey string) {
+				resetCalls++
+				curQuery = ""
+			},
 		},
 	}
 	ref := statewf.PanelTabRef{
@@ -448,8 +452,10 @@ func TestPreviewHostExportedHelpers(t *testing.T) {
 	var resetKeys []string
 	var persisted []int
 	h := &Host{
-		ResetPreviewFileTree: func(treeKey string) { resetKeys = append(resetKeys, treeKey) },
-		OnPersistNeeded:      func(tabID int) { persisted = append(persisted, tabID) },
+		Deps: Deps{
+			ResetPreviewFileTree: func(treeKey string) { resetKeys = append(resetKeys, treeKey) },
+			OnPersistNeeded:      func(tabID int) { persisted = append(persisted, tabID) },
+		},
 	}
 	p1 := filepath.Join(ws, "dir", "a.go")
 	p2 := filepath.Join(ws, "dir", "sub", "b.md")

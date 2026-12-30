@@ -25,11 +25,13 @@ func TestTerminalLeafLifecycleRestoreSnapshotSetVisibleDisposeAndOwnerUpdate(t *
 	dir := t.TempDir()
 	a := &state.App{}
 	h := &Host{
-		NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
-			opts.Command = []string{"/bin/sh"}
-			opts.Dir = dir
-			opts.ShellIntegration = false
-			return mygoterm.New(opts)
+		Deps: Deps{
+			NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
+				opts.Command = []string{"/bin/sh"}
+				opts.Dir = dir
+				opts.ShellIntegration = false
+				return mygoterm.New(opts)
+			},
 		},
 	}
 	leaf := NewLeaf(a, h)
@@ -158,8 +160,10 @@ func TestTerminalLeafSnapshotOmitsFallbackHomeAndDisposeCleansExecutorMetadata(t
 
 	a := &state.App{}
 	h := &Host{
-		NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
-			return nil, os.ErrInvalid
+		Deps: Deps{
+			NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
+				return nil, os.ErrInvalid
+			},
 		},
 	}
 	leaf := NewLeaf(a, h)
@@ -274,10 +278,12 @@ func TestTerminalNativeShellStatusDrivesCloseConfirmLabelAndIdle(t *testing.T) {
 	popoutNotifies := 0
 	a.Host.NotifyPopoutWindows = func() { popoutNotifies++ }
 	h := &Host{
-		NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
-			opts.Conn = newBlockingTermConn()
-			opts.ShellIntegration = false
-			return mygoterm.New(opts)
+		Deps: Deps{
+			NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
+				opts.Conn = newBlockingTermConn()
+				opts.ShellIntegration = false
+				return mygoterm.New(opts)
+			},
 		},
 	}
 	leaf := NewLeaf(a, h)
@@ -388,9 +394,11 @@ func TestNoSessionTerminalFallbackHomeDisablesFileLinkHighlightAndOpen(t *testin
 	var gotOpts mygoterm.Options
 	a := &state.App{}
 	h := &Host{
-		NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
-			gotOpts = opts
-			return nil, os.ErrInvalid
+		Deps: Deps{
+			NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
+				gotOpts = opts
+				return nil, os.ErrInvalid
+			},
 		},
 	}
 

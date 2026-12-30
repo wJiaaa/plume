@@ -118,10 +118,11 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &state.App{}
 			a.Prefs.SetReduceMotion("off")
-			h := &Host{
+			h := &Host{Deps: Deps{
 				SessionActionsHost: SessionActionsHost{
 					ProjectNameForSession: func(session.Summary) string { return "" },
 				},
+			},
 			}
 			v := newView(a, h)
 			p := theme.Compute(tc.dark, prefs.AccentPresets[0].Color, 0.5)
@@ -265,8 +266,10 @@ func TestCmdKHoverFollowAndKeyboardLock(t *testing.T) {
 	win.CmdK.SetOpen(true)
 	win.CmdK.SetActive(0)
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			ProjectNameForSession: func(session.Summary) string { return "" },
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				ProjectNameForSession: func(session.Summary) string { return "" },
+			},
 		},
 	}
 	v := newView(a, h)
@@ -388,8 +391,10 @@ func TestCmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
 	win.CmdK.SetActive(0)
 
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			ProjectNameForSession: func(session.Summary) string { return "" },
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				ProjectNameForSession: func(session.Summary) string { return "" },
+			},
 		},
 	}
 	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))

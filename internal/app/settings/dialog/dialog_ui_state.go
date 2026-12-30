@@ -95,6 +95,7 @@ type DialogUIState struct {
 	SettingsGeneralActive         bool
 	SettingsPersonalizationActive bool
 	SettingsCommandsActive        bool
+	SettingsPluginsActive         bool
 	SettingsOverlay               SettingsOverlayState
 	RetryOpenKind                 llm.FailureKind
 	ProjectLayers                 ProjectLayersState
@@ -155,35 +156,6 @@ func (h *Host) ScriptsState() *scriptssettings.ScriptsSettingsState {
 	}
 	h.scripts.EnsureInit()
 	return h.scripts
-}
-
-// PreserveRuntimeStateFrom 在壳层重接线重建 Host 结构体时保留既有长生命周期私有状态指针与动效轨。
-func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
-	if h == nil || prev == nil {
-		return
-	}
-	h.ui = prev.ui
-	h.scripts = prev.scripts
-	h.overlayTrack = prev.overlayTrack
-	h.overlayMounted = prev.overlayMounted
-	h.afterClosed = prev.afterClosed
-	h.prewarmDone = prev.prewarmDone
-	h.defaultModels = prev.defaultModels
-	h.defaultModelsMemPending = prev.defaultModelsMemPending
-	h.personalization = prev.personalization
-	h.commands = prev.commands
-	h.webSearch = prev.webSearch
-	h.memory = prev.memory
-	h.usage = prev.usage
-	h.worktree = prev.worktree
-	h.browser = prev.browser
-	h.subagents = prev.subagents
-	h.sideChat = prev.sideChat
-	h.pluginsView = prev.pluginsView
-	h.streaming = prev.streaming
-	h.motion = prev.motion
-	h.reading = prev.reading
-	h.alwaysAllow = prev.alwaysAllow
 }
 
 func (h *Host) providersHost() *setproviders.Host {

@@ -50,11 +50,13 @@ func TestBubbleImageAnnotateInsertsIntoComposer(t *testing.T) {
 	var fallbackSID, fallbackName string
 	var fallbackRaw []byte
 	h := &Host{
-		MediaDir: func() string { return dir },
-		AttachFallbackPNG: func(sessionID, outName string, raw []byte) error {
-			fallbackSID, fallbackName = sessionID, outName
-			fallbackRaw = append([]byte(nil), raw...)
-			return nil
+		Deps: Deps{
+			MediaDir: func() string { return dir },
+			AttachFallbackPNG: func(sessionID, outName string, raw []byte) error {
+				fallbackSID, fallbackName = sessionID, outName
+				fallbackRaw = append([]byte(nil), raw...)
+				return nil
+			},
 		},
 	}
 	Open(h, imgPath, true, "sess-1")
@@ -98,7 +100,7 @@ func TestExternalImageAnnotateSavesOriginal(t *testing.T) {
 	writeSamplePNGFile(t, imgPath)
 	before, _ := os.ReadFile(imgPath)
 
-	h := &Host{MediaDir: func() string { return dir }}
+	h := &Host{Deps: Deps{MediaDir: func() string { return dir }}}
 	Open(h, imgPath, false, "")
 	sess := Active(h)
 	sess.Doc.AddItem(eng.Item{Kind: eng.ToolLine, Color: eng.PresetColors[0], StrokeWidth: 4, Start: eng.Point{X: 2, Y: 2}, End: eng.Point{X: 60, Y: 40}})
@@ -123,10 +125,12 @@ func TestAnnotateSaveAsCancelKeepsModalAndSuccessCloses(t *testing.T) {
 	// 1. 系统保存框点取消：不得关闭标注弹窗，保留标注内容。
 	canceled := make(chan struct{})
 	h := &Host{
-		MediaDir: func() string { return dir },
-		SaveFileDialog: func(mygo.SaveDialogOptions) (string, error) {
-			close(canceled)
-			return "", nil
+		Deps: Deps{
+			MediaDir: func() string { return dir },
+			SaveFileDialog: func(mygo.SaveDialogOptions) (string, error) {
+				close(canceled)
+				return "", nil
+			},
 		},
 	}
 	Open(h, imgPath, false, "")
@@ -179,12 +183,14 @@ func TestAnnotateTextBoxDeleteCmdZAndApplyComposerDraft(t *testing.T) {
 	var draftSID string
 	var draftAttachName string
 	h := &Host{
-		MediaDir: func() string { return dir },
-		ApplyComposerDraft: func(sid, _ string, _ bool, attachPaths []string) {
-			draftSID = sid
-			if len(attachPaths) > 0 {
-				draftAttachName = filepath.Base(attachPaths[0])
-			}
+		Deps: Deps{
+			MediaDir: func() string { return dir },
+			ApplyComposerDraft: func(sid, _ string, _ bool, attachPaths []string) {
+				draftSID = sid
+				if len(attachPaths) > 0 {
+					draftAttachName = filepath.Base(attachPaths[0])
+				}
+			},
 		},
 	}
 	Open(h, imgPath, true, "sess-right")
@@ -241,16 +247,18 @@ func TestOpenWithCallbackDeliversPNGWithoutTouchingComposer(t *testing.T) {
 	fallbackCalls := 0
 	var toasts []ui.Toast
 	h := &Host{
-		MediaDir: func() string { return dir },
-		ApplyComposerDraft: func(string, string, bool, []string) {
-			draftCalls++
-		},
-		AttachFallbackPNG: func(string, string, []byte) error {
-			fallbackCalls++
-			return nil
-		},
-		PushToast: func(toast ui.Toast) {
-			toasts = append(toasts, toast)
+		Deps: Deps{
+			MediaDir: func() string { return dir },
+			ApplyComposerDraft: func(string, string, bool, []string) {
+				draftCalls++
+			},
+			AttachFallbackPNG: func(string, string, []byte) error {
+				fallbackCalls++
+				return nil
+			},
+			PushToast: func(toast ui.Toast) {
+				toasts = append(toasts, toast)
+			},
 		},
 	}
 
@@ -305,7 +313,7 @@ func TestAnnotateShortcutsUnmountedWhileTextFocused(t *testing.T) {
 	imgPath := filepath.Join(dir, "sample.png")
 	writeSamplePNGFileSized(t, imgPath, 240, 160)
 
-	h := &Host{MediaDir: func() string { return dir }}
+	h := &Host{Deps: Deps{MediaDir: func() string { return dir }}}
 	Open(h, imgPath, true, "sess-1")
 	sess := Active(h)
 
@@ -442,7 +450,7 @@ func TestAnnotateFooterButtonContrastAcrossThemes(t *testing.T) {
 	m := locales.In("zh-Hans")
 
 	for _, fromBubble := range []bool{true, false} {
-		h := &Host{MediaDir: func() string { return dir }}
+		h := &Host{Deps: Deps{MediaDir: func() string { return dir }}}
 		Open(h, imgPath, fromBubble, "sess-1")
 
 		initPal := theme.Compute(false, theme.AccentBlue, 0.6)
@@ -546,7 +554,7 @@ func TestAnnotateCloseFadesContentWithBackdropWithoutBlackFlash(t *testing.T) {
 	imgPath := filepath.Join(dir, "bright.png")
 	writeSamplePNGFileSized(t, imgPath, 400, 320)
 
-	h := &Host{MediaDir: func() string { return dir }}
+	h := &Host{Deps: Deps{MediaDir: func() string { return dir }}}
 	Open(h, imgPath, true, "sess-1")
 
 	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.6))

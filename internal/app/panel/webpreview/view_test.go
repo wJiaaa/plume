@@ -51,22 +51,24 @@ func newPaneBench(t *testing.T, windowID string, setup func(b *paneBench)) *pane
 		}
 	}
 	b.host = &Host{
-		ListSnapshots: func(string) []Snapshot { return b.snaps },
-		WatchLocal: func(_ *ui.Context, fn func()) func() {
-			b.notify = fn
-			return func() { b.notify = nil }
+		Deps: Deps{
+			ListSnapshots: func(string) []Snapshot { return b.snaps },
+			WatchLocal: func(_ *ui.Context, fn func()) func() {
+				b.notify = fn
+				return func() { b.notify = nil }
+			},
+			BuildViewport: func(id string) {
+				b.mounts++
+				b.mounted = true
+				ui.OnCleanup(func() { b.mounted = false })
+				ui.Text("PANEL_VP_" + id)
+			},
+			WebViewAvailable: func() bool { return !b.unavailable },
+			HasLiveHandle:    func(string) bool { return b.live },
+			SyncMount:        func(info MountInfo) { b.windows = append(b.windows, info) },
+			Activate:         act("open"),
+			Reload:           act("reload"),
 		},
-		BuildViewport: func(id string) {
-			b.mounts++
-			b.mounted = true
-			ui.OnCleanup(func() { b.mounted = false })
-			ui.Text("PANEL_VP_" + id)
-		},
-		WebViewAvailable: func() bool { return !b.unavailable },
-		HasLiveHandle:    func(string) bool { return b.live },
-		SyncMount:        func(info MountInfo) { b.windows = append(b.windows, info) },
-		Activate:         act("open"),
-		Reload:           act("reload"),
 	}
 	if setup != nil {
 		setup(b)

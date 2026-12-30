@@ -144,7 +144,7 @@ func TestModelSwitchResendPreservesImageAndNoDuplicate(t *testing.T) {
 	// 模拟正在连接中的空助手占位消息。
 	v.Messages = append(v.Messages, h.app.turns.NewMessage(false, "", time.Now()))
 
-	h.app.ModelIdx = 0
+	h.app.SetModelIdx(0)
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 1)
 	if h.app.MainWindow().Confirms.PeekModelSwitch() == nil {
 		t.Fatal("连接中切换模型应弹出确认框")
@@ -263,7 +263,7 @@ func TestToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	// 2. 侧栏单条归档空项目后自动收起该项目分组 + 菜单 anchorKey 隔离。
 	projDir := t.TempDir()
 	proj := project.Project{ID: "p-collapse", Name: "Demo", Path: projDir, Folders: []string{projDir}}
-	h.app.Projects = []project.Project{proj}
+	h.app.ReplaceProjects([]project.Project{proj})
 	h.app.Prefs.SetCollapseProjectOnArchive(true)
 	s := seedTestSession(t, h, "唯一会话", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}}})
 	h.settle()
@@ -283,12 +283,12 @@ func TestToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 
 	// 3. 项目编辑名允许清空不回弹。
 	h.app.Workspace.ProjectFoldersModal = proj.ID
-	h.app.Workspace.ProjectEditName = ""
+	h.app.sidebar.projects.ViewState().SetProjectEditName("")
 	h.app.SidebarSignals().BumpProjects()
 	h.notifyAll()
 	h.tester.Frame()
-	if h.app.Workspace.ProjectEditName != "" {
-		t.Fatalf("清空项目编辑名输入框后不应在渲染期强制回填旧名，got=%q", h.app.Workspace.ProjectEditName)
+	if got := h.app.sidebar.projects.ViewState().ProjectEditName(); got != "" {
+		t.Fatalf("清空项目编辑名输入框后不应在渲染期强制回填旧名，got=%q", got)
 	}
 	h.app.Workspace.ProjectFoldersModal = ""
 	h.app.SidebarSignals().BumpProjects()

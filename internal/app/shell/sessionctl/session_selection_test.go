@@ -29,7 +29,8 @@ func TestFastModelAndThinkingSwitchPersistsFinalSelectionInOrder(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Store: store})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 
-	a := &state.App{Models: []pane.ComposerModel{{Id: "magpie/company/a"}, {Id: "magpie/company/b"}}}
+	a := &state.App{}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "magpie/company/a"}, {Id: "magpie/company/b"}})
 	a.EnsurePanes()
 	host := &modelmenu.Host{SaveSelection: sessionctl.New(a).SaveSelection}
 	a.RT = rt
@@ -70,10 +71,11 @@ func TestChooseModelSyncsPersistedHarnessID(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Store: store})
 	defer rt.Close(time.Second, nil, nil)
 
-	a := &state.App{Models: []pane.ComposerModel{
+	a := &state.App{}
+	a.ReplaceModels([]pane.ComposerModel{
 		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		{Id: "eng-codex/gpt-5.4", AgentID: "eng-codex", PluginID: "com.plumeai.codex", ProviderID: "eng-codex", ModelID: "gpt-5.4", Name: "Codex 5.4"},
-	}}
+	})
 	a.EnsurePanes()
 	host := &modelmenu.Host{SaveSelection: sessionctl.New(a).SaveSelection}
 	a.RT = rt
@@ -122,8 +124,8 @@ func TestFailedSelectionRestoresLastCommitAndKeepsOtherFields(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT: rt, CurrentID: original.ID, Sessions: []session.Summary{original},
-		Models: []pane.ComposerModel{{Id: "p/a"}, {Id: "p/b"}},
 	}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "p/a"}, {Id: "p/b"}})
 	host := &modelmenu.Host{SaveSelection: sessionctl.New(a).SaveSelection}
 	modelmenu.ChooseModel(a, host, 1)
 	rt.FlushDB()
@@ -144,7 +146,7 @@ func TestFailedSelectionRestoresLastCommitAndKeepsOtherFields(t *testing.T) {
 		(<-updates)()
 	}
 	got := a.Sessions[0]
-	if got.Model != "p/b" || got.ThinkingEffort != "low" || got.Title != "新标题" || a.ModelIdx != 1 || len(a.PendingToasts) == 0 {
-		t.Fatalf("失败恢复后 model=%q effort=%q title=%q index=%d", got.Model, got.ThinkingEffort, got.Title, a.ModelIdx)
+	if got.Model != "p/b" || got.ThinkingEffort != "low" || got.Title != "新标题" || a.ModelIdx() != 1 || len(a.PendingToasts) == 0 {
+		t.Fatalf("失败恢复后 model=%q effort=%q title=%q index=%d", got.Model, got.ThinkingEffort, got.Title, a.ModelIdx())
 	}
 }

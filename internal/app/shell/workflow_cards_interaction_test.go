@@ -144,7 +144,7 @@ func TestHumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 	h.app.SyncStageNav()
 
 	respCh := make(chan workflow.HumanResponse, 1)
-	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req: agent.ApprovalRequest{
 			ID:        "ask-focus-1",
@@ -166,7 +166,6 @@ func TestHumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
-	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
 	h.settle()
@@ -254,7 +253,7 @@ func TestPlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 		t.Fatalf("取消 ctx 后 BuildHumanRequester 应返回 ctx.Err()")
 	}
 	h.applyUntil("取消后清理待批计划", func() bool {
-		return len(h.app.AgentRuntime.Approvals) == 0 && h.app.AgentRuntime.Workflow.PlanReviews["plan-auto-1"] == nil
+		return len(h.app.AgentRuntime.Approvals()) == 0 && h.app.AgentRuntime.Workflow.PlanReviews["plan-auto-1"] == nil
 	})
 
 	// 2. 新会话交接应精准命中指定的 HandoffModel（company/a，区别于默认 company/b）。
@@ -413,7 +412,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		Revising:  false,
 		Comments:  []statewf.PlanComment{{ID: "c1", Quote: "步骤一", Note: "补充测试"}},
 	}
-	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindPlan,
 		Req: agent.ApprovalRequest{
 			ID: reqID, SessionID: sess.ID, Title: "防误批计划", ToolName: "submit_plan",
@@ -427,7 +426,6 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
-	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
 	h.settle()
@@ -448,7 +446,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 
 	// 4. 非模态 Popover（如 ModelMenuOpen）打开时 ask_user 卡片不得抢吞 1/Enter。
 	askCh := make(chan workflow.HumanResponse, 1)
-	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req: agent.ApprovalRequest{
 			ID: "ask-pop-1", SessionID: sess.ID, Title: "选环境", ToolName: "ask_user",
@@ -462,7 +460,6 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
-	h.app.BumpApprovals()
 	h.app.ActivePaneScope().ModelMenu.SetOpen(true)
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
@@ -533,8 +530,8 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	h.app.MainWindow().EnvCard.LastCardHeight = 260
 	h.app.DismissApprovalsForSession(sess.ID)
 	h.app.AgentRuntime.Workflow.CleanupSession(sess.ID, view.UiKey())
-	if len(h.app.AgentRuntime.Approvals) != 0 || h.app.AgentRuntime.Workflow.PlanReviews["plan-orphan"] != nil {
-		t.Fatalf("清理会话后 Approvals 与 PlanReviews 均应归零：approvals=%d reviews=%+v", len(h.app.AgentRuntime.Approvals), h.app.AgentRuntime.Workflow.PlanReviews)
+	if len(h.app.AgentRuntime.Approvals()) != 0 || h.app.AgentRuntime.Workflow.PlanReviews["plan-orphan"] != nil {
+		t.Fatalf("清理会话后 Approvals 与 PlanReviews 均应归零：approvals=%d reviews=%+v", len(h.app.AgentRuntime.Approvals()), h.app.AgentRuntime.Workflow.PlanReviews)
 	}
 }
 

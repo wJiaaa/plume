@@ -397,8 +397,14 @@ func TestAllocateQuoteIDSkipsExistingAndDetached(t *testing.T) {
 	if got := draft.NextUniqueQuoteID("sq"); got != "sq-3" {
 		t.Fatalf("NextUniqueQuoteID 应跳过已有与待撤销 ID：want=sq-3 got=%q", got)
 	}
-	if draft.NextQuoteID != 3 {
-		t.Fatalf("NextQuoteID 计数器应同步推进至 3，got=%d", draft.NextQuoteID)
+	if draft.nextQuoteID != 3 {
+		t.Fatalf("nextQuoteID 计数器应同步推进至 3，got=%d", draft.nextQuoteID)
+	}
+	if a1, a2 := draft.AllocAttachmentID(), draft.AllocAttachmentID(); a1 != "att-1" || a2 != "att-2" || a1 == a2 {
+		t.Fatalf("AllocAttachmentID 应单调递增且唯一，got=%q, %q", a1, a2)
+	}
+	if q := draft.AllocQuoteID(); q != "q-4" {
+		t.Fatalf("AllocQuoteID 应复用唯一计数器推进至 q-4，got=%q", q)
 	}
 	if got := AllocateQuoteID("", []DraftQuote{{Id: "q-1"}}, nil, nil); got != "q-2" {
 		t.Fatalf("空前缀应回落 q 并跳过既有 ID：want=q-2 got=%q", got)

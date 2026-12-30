@@ -29,7 +29,7 @@ func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 	bodyMounts := 0
 	var bodyEl ui.Element
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		WindowChromeHost: WindowChromeHost{
 			ResolvedDarkTarget:  func() bool { return darkTarget },
 			EffectiveDarkTarget: func() bool { return darkTarget },
@@ -48,6 +48,7 @@ func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 				ui.Box().Key("pw-body-probe").Ref(&bodyEl).Style(s.Width(s.Fill), s.Height(s.Fill))
 			},
 		},
+	},
 	}
 
 	pw := &PanelPopoutWindow{
@@ -145,7 +146,7 @@ func TestSessionPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 	paneMounts := 0
 	var paneEl ui.Element
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		WindowChromeHost: WindowChromeHost{
 			ResolvedDarkTarget:  func() bool { return darkTarget },
 			EffectiveDarkTarget: func() bool { return darkTarget },
@@ -157,6 +158,7 @@ func TestSessionPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 				ui.Box().Key("sw-pane-probe").Ref(&paneEl).Style(s.Grow(1), s.Height(s.Fill))
 			},
 		},
+	},
 	}
 
 	sw := &state.SessionPopoutWindow{
@@ -279,7 +281,7 @@ func TestPopoutWindowOSTitleFollowsLocaleChange(t *testing.T) {
 		Win:       sessWin,
 	}
 
-	h := &Host{
+	h := &Host{Deps: Deps{
 		SessionPopoutHost: SessionPopoutHost{
 			SessionActions: &stubSessionActions{titleByID: func(string) string { return "Demo Session" }},
 		},
@@ -291,6 +293,7 @@ func TestPopoutWindowOSTitleFollowsLocaleChange(t *testing.T) {
 			},
 			BuildSinglePanelTabContent: func(_ *state.WindowScope, _ statewf.PanelTabRef, _ float32) {},
 		},
+	},
 		panelWindows: []*PanelPopoutWindow{pw},
 	}
 

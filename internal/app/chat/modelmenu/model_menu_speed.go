@@ -11,12 +11,12 @@ import (
 )
 
 func (a *view) paneSupportsFastMode(cp *pane.ChatPane) bool {
-	if len(a.app.Models) == 0 {
+	if len(a.app.Models()) == 0 {
 		return false
 	}
 	model, ok := a.modelForPane(cp)
 	if !ok {
-		model = a.app.CurrentComposerModel(a.app.ModelIdx)
+		model = a.app.CurrentComposerModel(a.app.ModelIdx())
 	}
 	return model.SupportsFastMode
 }

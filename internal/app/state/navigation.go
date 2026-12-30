@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	stateext "plume/internal/app/state/extensions"
 	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
@@ -22,22 +21,173 @@ type SessionListState struct {
 	PendingDeletes map[string]bool
 	Activity       map[string]statenav.SessionActivity
 	Menu           *statenav.SessionMenuState
-	Rename         *statenav.SessionRenameState
-	ConfirmDelete  *statenav.SessionDeleteState
+	rename         *statenav.SessionRenameState
+	confirmDelete  *statenav.SessionDeleteState
 
 	ProjectSortMenuOpen bool
 
-	ProjDrag statenav.SidebarVerticalDragState
-	SessDrag statenav.SidebarSessionDragState
+	projDrag statenav.SidebarVerticalDragState
+	sessDrag statenav.SidebarSessionDragState
 
-	HoverCard statenav.SidebarHoverCardState
-	Shortcuts statenav.SidebarShortcutsUIState
-	RailMeter kit.RailMeterPopoverState
-	Groups    statenav.SessionGroupsState
-	// TimeTickSig 由侧栏相对时间定时器每 30s 递增，仅由各会话行尾细粒度 DynamicOn 订阅，避免整棵侧栏树周期性重建闪烁。
-	TimeTickSig *ui.Signal[uint64]
-	Reactive    *statenav.SidebarReactiveSignals
-	sessionIdx  sessionIndexCache
+	HoverCard  statenav.SidebarHoverCardState
+	Shortcuts  statenav.SidebarShortcutsUIState
+	RailMeter  kit.RailMeterPopoverState
+	Groups     statenav.SessionGroupsState
+	Reactive   *statenav.SidebarReactiveSignals
+	sessionIdx sessionIndexCache
+}
+
+func (s *SessionListState) ensureReactive() *statenav.SidebarReactiveSignals {
+	if s == nil {
+		return nil
+	}
+	if s.Reactive == nil {
+		s.Reactive = statenav.NewSidebarReactiveSignals()
+	}
+	return s.Reactive
+}
+
+// Rename 返回当前打开的会话重命名弹窗状态（主线程只读）。
+func (s *SessionListState) Rename() *statenav.SessionRenameState {
+	if s == nil {
+		return nil
+	}
+	return s.rename
+}
+
+// OpenRename 在主线程打开会话重命名弹窗并递增侧栏菜单信号。
+func (s *SessionListState) OpenRename(st *statenav.SessionRenameState) {
+	if s == nil {
+		return
+	}
+	s.rename = st
+	s.ensureReactive().BumpMenus()
+}
+
+// CloseRename 在主线程关闭会话重命名弹窗并递增侧栏菜单信号。
+func (s *SessionListState) CloseRename() {
+	if s == nil || s.rename == nil {
+		return
+	}
+	s.rename = nil
+	s.ensureReactive().BumpMenus()
+}
+
+// CloseRenameIf 仅当当前重命名弹窗仍为 expected 实例时关闭并递增侧栏菜单信号。
+func (s *SessionListState) CloseRenameIf(expected *statenav.SessionRenameState) bool {
+	if s == nil || expected == nil || s.rename != expected {
+		return false
+	}
+	s.rename = nil
+	s.ensureReactive().BumpMenus()
+	return true
+}
+
+// ConfirmDelete 返回当前打开的会话删除确认弹窗状态（主线程只读）。
+func (s *SessionListState) ConfirmDelete() *statenav.SessionDeleteState {
+	if s == nil {
+		return nil
+	}
+	return s.confirmDelete
+}
+
+// OpenDeleteConfirm 在主线程打开会话删除确认弹窗并递增侧栏菜单信号。
+func (s *SessionListState) OpenDeleteConfirm(st *statenav.SessionDeleteState) {
+	if s == nil {
+		return
+	}
+	s.confirmDelete = st
+	s.ensureReactive().BumpMenus()
+}
+
+// CloseDeleteConfirm 在主线程关闭会话删除确认弹窗并递增侧栏菜单信号。
+func (s *SessionListState) CloseDeleteConfirm() {
+	if s == nil || s.confirmDelete == nil {
+		return
+	}
+	s.confirmDelete = nil
+	s.ensureReactive().BumpMenus()
+}
+
+// CloseDeleteConfirmIf 仅当当前删除确认弹窗仍为 expected 实例时关闭并递增侧栏菜单信号。
+func (s *SessionListState) CloseDeleteConfirmIf(expected *statenav.SessionDeleteState) bool {
+	if s == nil || expected == nil || s.confirmDelete != expected {
+		return false
+	}
+	s.confirmDelete = nil
+	s.ensureReactive().BumpMenus()
+	return true
+}
+
+// CloseDialogsForWindow 清理归属指定窗口的会话重命名与删除确认弹窗，并统一递增一次侧栏菜单信号。
+func (s *SessionListState) CloseDialogsForWindow(win *WindowScope) bool {
+	if s == nil || win == nil {
+		return false
+	}
+	closed := false
+	if s.rename != nil && win.OwnsSharedConfirm(s.rename.WindowID) {
+		s.rename = nil
+		closed = true
+	}
+	if s.confirmDelete != nil && win.OwnsSharedConfirm(s.confirmDelete.WindowID) {
+		s.confirmDelete = nil
+		closed = true
+	}
+	if closed {
+		s.ensureReactive().BumpMenus()
+	}
+	return closed
+}
+
+// ProjDrag 返回项目行垂直拖拽状态的值快照（主线程只读）。
+func (s *SessionListState) ProjDrag() statenav.SidebarVerticalDragState {
+	if s == nil {
+		return statenav.SidebarVerticalDragState{}
+	}
+	return s.projDrag
+}
+
+// ProjDragRef 返回项目行垂直拖拽状态指针，供侧栏手势绑定与 DragY 信号复用。
+func (s *SessionListState) ProjDragRef() *statenav.SidebarVerticalDragState {
+	if s == nil {
+		return nil
+	}
+	return &s.projDrag
+}
+
+// SessDrag 返回会话行拖拽状态的值快照（主线程只读）。
+func (s *SessionListState) SessDrag() statenav.SidebarSessionDragState {
+	if s == nil {
+		return statenav.SidebarSessionDragState{}
+	}
+	return s.sessDrag
+}
+
+// SessDragRef 返回会话行拖拽状态指针，供侧栏会话拖拽手势绑定与 DragY 信号复用。
+func (s *SessionListState) SessDragRef() *statenav.SidebarSessionDragState {
+	if s == nil {
+		return nil
+	}
+	return &s.sessDrag
+}
+
+// ResetSessDrag 清空会话行拖拽瞬态并保留复用的 DragY 信号指针。
+func (s *SessionListState) ResetSessDrag() {
+	if s == nil {
+		return
+	}
+	s.sessDrag.ResetPreservingSignal()
+}
+
+// CancelAllDrags 安全清空项目、会话与逻辑分组三路侧栏拖拽态（完整保留复用的 DragY 信号指针）并统一递增拖拽信号。
+func (s *SessionListState) CancelAllDrags() {
+	if s == nil {
+		return
+	}
+	s.projDrag.ResetPreservingSignal()
+	s.sessDrag.ResetPreservingSignal()
+	s.Groups.Drag.ResetPreservingSignal()
+	s.ensureReactive().BumpDrag()
 }
 
 // SidebarSignals 惰性创建并返回侧栏域细粒度主线程响应式信号集合。
@@ -45,10 +195,7 @@ func (a *App) SidebarSignals() *statenav.SidebarReactiveSignals {
 	if a == nil {
 		return nil
 	}
-	if a.SessionList.Reactive == nil {
-		a.SessionList.Reactive = statenav.NewSidebarReactiveSignals()
-	}
-	return a.SessionList.Reactive
+	return a.SessionList.ensureReactive()
 }
 
 // IsSidebarResizerDragging 响应式返回侧栏边缘分隔条是否正处于拖拽调宽态。
@@ -107,7 +254,7 @@ func (a *App) CloseSessionMenu() {
 
 // HasSessionDialog 判断是否存在打开中的会话重命名或删除确认框。
 func (a *App) HasSessionDialog() bool {
-	return a.SessionList.Rename != nil || a.SessionList.ConfirmDelete != nil
+	return a.SessionList.rename != nil || a.SessionList.confirmDelete != nil
 }
 
 // HasProjectDialog 判断是否存在打开中的项目文件夹管理、移除确认或新建项目对话框。
@@ -148,15 +295,6 @@ func (a *App) SessionActivity(id string) statenav.SessionActivity {
 	return a.SessionList.Activity[id]
 }
 
-// OpenPluginMarket 切换活动栏至扩展中心并默认聚焦插件市场标签页。
-func (a *App) OpenPluginMarket() {
-	if a != nil {
-		a.AgentRuntime.SidebarNav.OpenExtensions(&a.AgentRuntime.ExtensionsHub, stateext.TabPlugins)
-		a.PluginsSignals().BumpExtHub()
-		a.SyncStageNav()
-	}
-}
-
 // OpenSettings 在主窗口打开设置并同步互斥浮层；空分组保留上次浏览位置。
 func (a *App) OpenSettings(section statenav.SettingsSectionID) {
 	mainWin := a.MainWindow()
@@ -170,7 +308,7 @@ func (a *App) OpenSettings(section statenav.SettingsSectionID) {
 
 // CloseSettings 关闭设置及主窗口内打开的模型菜单，同步细粒度信号和浮层可见性。
 func (a *App) CloseSettings() {
-	if !a.Settings.SettingsOpen {
+	if !a.Settings.IsOpen() {
 		return
 	}
 	a.MainWindow().CloseAllModelMenus()

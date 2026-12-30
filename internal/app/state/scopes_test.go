@@ -17,7 +17,7 @@ import (
 
 func TestSplitPanesIndependentModelMenuAndAutocompleteIsolation(t *testing.T) {
 	a := &App{
-		Models: []pane.ComposerModel{
+		models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", Provider: "OpenAI", Name: "GPT-5"},
 			{Id: "anthropic/claude-opus-4", Provider: "Anthropic", Name: "Claude Opus 4"},
 		},
@@ -245,7 +245,7 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 
 	// 副窗打开 Rename 与 RevertModal：主窗不得认领，且主窗自身 Bypass 确认仍独立可用。
 	popWin.SetConfirmTarget(popID, "s-pop")
-	a.SessionList.Rename = &statenav.SessionRenameState{SessionID: "s-pop", WindowID: popID, Draft: "x"}
+	a.SessionList.OpenRename(&statenav.SessionRenameState{SessionID: "s-pop", WindowID: popID, Draft: "x"})
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-pop", WindowID: popID}
 	a.AgentRuntime.Workflow.BumpRevertModal()
 	gotConfirm := mainWin.OpenSessionBypassConfirm("primary", "s-main")
@@ -280,14 +280,14 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 	}
 
 	// 副窗直接关闭并销毁后，主窗 TargetPaneID 未受污染，后续打开主窗 Rename/RevertModal 一切正常。
-	a.SessionList.Rename = nil
+	a.SessionList.CloseRename()
 	a.AgentRuntime.Workflow.RevertModal = nil
 	a.AgentRuntime.Workflow.BumpRevertModal()
 	a.DisposeWindow(popID)
 	if mainWin.Confirms.TargetPaneID != "" {
 		t.Fatalf("副窗打开/关闭确认弹窗不应污染主窗 TargetPaneID，got=%q", mainWin.Confirms.TargetPaneID)
 	}
-	a.SessionList.Rename = &statenav.SessionRenameState{SessionID: "s-main", WindowID: MainWindowID, Draft: "ok"}
+	a.SessionList.OpenRename(&statenav.SessionRenameState{SessionID: "s-main", WindowID: MainWindowID, Draft: "ok"})
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-main", WindowID: MainWindowID}
 	a.AgentRuntime.Workflow.BumpRevertModal()
 	if !mainWin.HasSessionDialog() || !ownsRevert(mainWin) {

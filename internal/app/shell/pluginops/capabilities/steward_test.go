@@ -48,14 +48,10 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 	resolveApproval := func(id string, dec agent.ApprovalDecision) {
 		resolvedID = id
 		resolvedDec = dec
-		for i, pa := range app.AgentRuntime.Approvals {
-			if pa != nil && pa.Req.ID == id {
-				pa.SettleOnce.Do(func() { pa.Answering = true })
-				app.AgentRuntime.Approvals = append(app.AgentRuntime.Approvals[:i], app.AgentRuntime.Approvals[i+1:]...)
-				if pa.RespCh != nil {
-					pa.RespCh <- dec
-				}
-				return
+		if pa, ok := app.AgentRuntime.RemoveApprovalByID(id); ok {
+			pa.SettleOnce.Do(func() { pa.Answering = true })
+			if pa.RespCh != nil {
+				pa.RespCh <- dec
 			}
 		}
 	}
@@ -175,7 +171,10 @@ func assertStewardApprovalDecisions(t *testing.T, steward *Steward, resolvedID *
 			RecordAnswerer: func(pid string) { answerer = pid },
 		},
 	}
-	app.AgentRuntime.Approvals = []*state.PendingApproval{mustAskPA, escPA, dataDirPA, normalPA}
+	app.AgentRuntime.ClearApprovals()
+	for _, pa := range []*state.PendingApproval{mustAskPA, escPA, dataDirPA, normalPA} {
+		app.AgentRuntime.EnqueueApproval(pa)
+	}
 
 	for _, id := range []string{"ap-must", "ap-esc", "ap-data"} {
 		err := steward.RespondApproval(ctx, "com.example.st", "s1", id, "allow_once")
@@ -227,10 +226,8 @@ func assertStewardHumanReplies(t *testing.T, steward *Steward) {
 	// 6. AnswerHuman: 计划回复强制剥离 EnableAuto，问答支持结构与裸值，拒绝审批类越权。
 	planCh := make(chan workflow.HumanResponse, 1)
 	askCh := make(chan workflow.HumanResponse, 1)
-	app.AgentRuntime.Approvals = append(app.AgentRuntime.Approvals,
-		&state.PendingApproval{Kind: statewf.RequestKindPlan, HumanRespCh: planCh, Req: agent.ApprovalRequest{ID: "plan-1", SessionID: "s1"}},
-		&state.PendingApproval{Kind: statewf.RequestKindQuestion, HumanRespCh: askCh, Req: agent.ApprovalRequest{ID: "ask-1", SessionID: "s1"}},
-	)
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Kind: statewf.RequestKindPlan, HumanRespCh: planCh, Req: agent.ApprovalRequest{ID: "plan-1", SessionID: "s1"}})
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Kind: statewf.RequestKindQuestion, HumanRespCh: askCh, Req: agent.ApprovalRequest{ID: "ask-1", SessionID: "s1"}})
 	if err := steward.AnswerHuman(ctx, "com.example.st", "s1", "ap-must", json.RawMessage(`{"answer":"bypass"}`)); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("AnswerHuman on approval request must fail with os.ErrPermission, got %v", err)
 	}
@@ -254,7 +251,7 @@ func assertStewardHumanReplies(t *testing.T, steward *Steward) {
 	// 7. ResolvePluginUIRequest 在 Steward 激活时阻止 plan allowAuto；无调度器或取消 ctx 均拒绝。
 	app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.st"})
 	planCh2 := make(chan workflow.HumanResponse, 1)
-	app.AgentRuntime.Approvals = append(app.AgentRuntime.Approvals, &state.PendingApproval{
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind:        statewf.RequestKindPlan,
 		HumanRespCh: planCh2,
 		Req:         agent.ApprovalRequest{ID: "plan-2", SessionID: "s1"},
@@ -439,10 +436,8 @@ func TestResolvePluginUIRequestOwnershipAndRestrictedGuard(t *testing.T) {
 			{ID: "s-ops", Owner: "plume.ops"},
 		},
 	}
-	app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "req-bots", SessionID: "s-bots"}},
-		{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "req-ops", SessionID: "s-ops"}},
-	}
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "req-bots", SessionID: "s-bots"}})
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "req-ops", SessionID: "s-ops"}})
 	steward := NewSteward(StewardDeps{
 		App:             app,
 		DataDir:         dataDir,
@@ -482,7 +477,7 @@ func TestResolvePluginUIRequestExternalOwnerAndProtectedGuard(t *testing.T) {
 		{ID: "sess-other", Owner: "com.acme.other"},
 	})
 	respCh := make(chan workflow.HumanResponse, 1)
-	a.AgentRuntime.Approvals = []*state.PendingApproval{
+	for _, pa := range []*state.PendingApproval{
 		{
 			Kind:        statewf.RequestKindQuestion,
 			HumanRespCh: respCh,
@@ -507,6 +502,8 @@ func TestResolvePluginUIRequestExternalOwnerAndProtectedGuard(t *testing.T) {
 				SessionID: "sess-other",
 			},
 		},
+	} {
+		a.AgentRuntime.EnqueueApproval(pa)
 	}
 
 	var resolvedAny bool
@@ -598,7 +595,7 @@ func TestStewardApprovalSessionAndDeny(t *testing.T) {
 			t.Errorf("错误放行 %q", sid)
 		}
 	}
-	app.AgentRuntime.Approvals = []*state.PendingApproval{{Req: agent.ApprovalRequest{ID: "protected", SessionID: "s", MustAskHuman: true}}}
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Req: agent.ApprovalRequest{ID: "protected", SessionID: "s", MustAskHuman: true}})
 	if err := s.RespondApproval(context.Background(), "p", "s", "protected", "deny"); err != nil || resolved.Verdict != agent.VerdictDeny {
 		t.Fatalf("受保护审批拒绝失败：%v", err)
 	}

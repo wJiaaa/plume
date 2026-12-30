@@ -119,8 +119,18 @@ func TestBuildPluginHubOpsToolsPinnedContract(t *testing.T) {
 
 func TestUninstalledMarketCmdKEntriesFiltersAndOpensDetail(t *testing.T) {
 	app := &state.App{}
-	app.AgentRuntime.ExtensionsHub.EnsureInit()
-	app.AgentRuntime.ExtensionsHub.Market.Catalog = coremarket.CatalogSnapshot{
+	th := &Host{
+		ExtensionOps: ExtensionOps{
+			InstalledPluginMeta: func() map[string]stateext.InstalledPluginMeta {
+				return map[string]stateext.InstalledPluginMeta{
+					"com.plumeai.local-only": {ID: "com.plumeai.local-only"},
+				}
+			},
+		},
+	}
+	hub := th.ExtensionsHub()
+	hub.EnsureInit()
+	hub.Market.Catalog = coremarket.CatalogSnapshot{
 		Loaded: true,
 		Entries: []coremarket.Entry{
 			{
@@ -163,27 +173,17 @@ func TestUninstalledMarketCmdKEntriesFiltersAndOpensDetail(t *testing.T) {
 			"com.plumeai.ssh": {ID: "com.plumeai.ssh", Kind: coremarket.KindPlugin},
 		},
 	}
-	th := &Host{
-		ExtensionOps: ExtensionOps{
-			InstalledPluginMeta: func() map[string]stateext.InstalledPluginMeta {
-				return map[string]stateext.InstalledPluginMeta{
-					"com.plumeai.local-only": {ID: "com.plumeai.local-only"},
-				}
-			},
-		},
-	}
-
 	entries := UninstalledMarketCmdKEntries(app, th, locales.In("zh-Hans"))
 	if len(entries) != 1 || entries[0].ID != "market-com.plumeai.gallery" {
 		t.Fatalf("应仅返回未安装的官方市场插件，got=%+v", entries)
 	}
 	entries[0].Run()
 	if !app.AgentRuntime.SidebarNav.IsExtensions() ||
-		app.AgentRuntime.ExtensionsHub.ActiveTab != stateext.TabPlugins ||
-		app.AgentRuntime.ExtensionsHub.Market.FocusedEntryID != "com.plumeai.gallery" {
+		hub.ActiveTab != stateext.TabPlugins ||
+		hub.Market.FocusedEntryID != "com.plumeai.gallery" {
 		t.Fatalf("执行跳转后应进入插件市场详情页：ext=%v tab=%q focused=%q",
 			app.AgentRuntime.SidebarNav.IsExtensions(),
-			app.AgentRuntime.ExtensionsHub.ActiveTab,
-			app.AgentRuntime.ExtensionsHub.Market.FocusedEntryID)
+			hub.ActiveTab,
+			hub.Market.FocusedEntryID)
 	}
 }

@@ -4,7 +4,6 @@ package collab
 import (
 	"cmp"
 	"context"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -137,14 +136,12 @@ func (s *Service) surfaceAwaitingLetter(rec delivery.LetterReceipt) {
 				s.peerCards.CompareAndDelete(letterID, entry)
 			},
 		}
-		s.app.AgentRuntime.Approvals = slices.DeleteFunc(s.app.AgentRuntime.Approvals, func(cur *state.PendingApproval) bool {
+		s.app.AgentRuntime.ReplaceApproval(func(cur *state.PendingApproval) bool {
 			return cur != nil && cur.Req.ID == entry.approvalID
-		})
-		s.app.AgentRuntime.Approvals = append(s.app.AgentRuntime.Approvals, pa)
+		}, pa)
 		s.app.SyncHumanWaitMetrics(toSID, time.Now())
 		s.app.NotifyApprovalDesktop(toSID, entry.approvalID, locales.NotifyDesktopApprovalTitle(), title)
 		s.app.SidebarSignals().BumpSessions()
-		s.app.BumpApprovals()
 		if sig := s.app.SessionSignal(toSID); sig != nil {
 			sig.BumpMeta()
 		}
@@ -195,16 +192,14 @@ func (s *Service) dismissResolvedPeerCard(letterID string) {
 			return
 		}
 		removedSID := ""
-		before := len(s.app.AgentRuntime.Approvals)
-		s.app.AgentRuntime.Approvals = slices.DeleteFunc(s.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool {
+		if s.app.AgentRuntime.RemoveApprovalsWhere(func(pa *state.PendingApproval) bool {
 			if pa != nil && pa.Req.ID == approvalID {
 				removedSID = pa.Req.SessionID
 				s.app.ClearCollapsedApprovalID(approvalID)
 				return true
 			}
 			return false
-		})
-		if len(s.app.AgentRuntime.Approvals) != before {
+		}) > 0 {
 			if removedSID != "" {
 				s.app.SyncHumanWaitMetrics(removedSID, time.Now())
 				if sig := s.app.SessionSignal(removedSID); sig != nil {
@@ -212,7 +207,6 @@ func (s *Service) dismissResolvedPeerCard(letterID string) {
 				}
 			}
 			s.app.SidebarSignals().BumpSessions()
-			s.app.BumpApprovals()
 		}
 	})
 }

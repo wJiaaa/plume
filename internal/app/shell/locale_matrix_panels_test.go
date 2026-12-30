@@ -65,7 +65,7 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		h := newT4Harness(t)
 		projDir := t.TempDir()
 		proj := project.Project{ID: "proj-start", Name: "StartProj", Path: projDir}
-		h.app.Projects = []project.Project{proj}
+		h.app.ReplaceProjects([]project.Project{proj})
 		h.app.ReplaceSessionList([]session.Summary{{ID: "s-start", Title: "Start Chat", ProjectID: proj.ID, CWD: projDir, UpdatedAt: time.Now().UnixMilli()}})
 		h.app.CommitActiveSession("s-start")
 		h.app.SyncStageNav()
@@ -393,8 +393,9 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		h := newT4Harness(t)
 		pluginRT := attachContractPluginsForCollabE2E(t, h)
 		h.settle()
-		h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabConnectors)
-		h.app.AgentRuntime.ExtensionsHub.ServerEditor.OpenEdit(mcp.ServerConfig{
+		hub := h.app.turnHost.ExtensionsHub()
+		h.app.AgentRuntime.SidebarNav.OpenExtensions(hub, stateext.TabConnectors)
+		hub.ServerEditor.OpenEdit(mcp.ServerConfig{
 			ID: "srv-t4", Name: "Postgres", Scope: store.ScopeUser, Transport: mcp.TransportStdio, Command: "npx",
 		}, nil)
 		h.app.SyncStageNav()
@@ -425,12 +426,12 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		// 两段式 Escape：输入框聚焦时第 1 次 Esc 仅退焦回 dialog，第 2 次 Esc 才关闭编辑连接器弹窗。
 		h.tester.Key(0, ui.KeyEscape)
 		h.settle()
-		if !h.app.AgentRuntime.ExtensionsHub.ServerEditor.Open {
+		if !hub.ServerEditor.Open {
 			t.Fatal("输入框聚焦时第 1 次 Escape 应仅退焦而不直接关闭弹窗")
 		}
 		h.tester.Key(0, ui.KeyEscape)
 		h.settle()
-		if h.app.AgentRuntime.ExtensionsHub.ServerEditor.Open {
+		if hub.ServerEditor.Open {
 			t.Fatal("退焦后第 2 次 Escape 应关闭编辑连接器弹窗")
 		}
 

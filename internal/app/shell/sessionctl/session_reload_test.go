@@ -61,7 +61,7 @@ func TestReloadSessionsPreservesNewerSelectionsAndRefreshesOtherFields(t *testin
 				wantModel, wantHarness, wantEffort := original.Model, original.HarnessID, original.ThinkingEffort
 				if selection.model {
 					modelmenu.ChooseModel(a, host, 1)
-					wantModel, wantHarness = a.Models[1].Id, a.Models[1].AgentID
+					wantModel, wantHarness = a.Models()[1].Id, a.Models()[1].AgentID
 				}
 				if selection.effort {
 					modelmenu.ChooseThinkingEffortForCurrent(a, host, llm.ThinkingHigh)
@@ -152,7 +152,7 @@ func TestReloadSessionsReadsAfterPendingSelectionWrites(t *testing.T) {
 	if !reflect.DeepEqual(a.Sessions, want) {
 		t.Fatalf("刷新未读取此前接收的模型与档位写入: got=%+v want=%+v", a.Sessions, want)
 	}
-	assertReloadSelection(t, a, want[0].ID, a.Models[1].Id, a.Models[1].AgentID, "high")
+	assertReloadSelection(t, a, want[0].ID, a.Models()[1].Id, a.Models()[1].AgentID, "high")
 }
 
 func newSessionReloadHarness(t *testing.T) (*state.App, *session.Store, *sessionctl.Controller, chan func()) {
@@ -172,11 +172,11 @@ func newSessionReloadHarness(t *testing.T) (*state.App, *session.Store, *session
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT: rt, CurrentID: original.ID, Sessions: []session.Summary{original},
-		Models: []pane.ComposerModel{
-			{Id: original.Model},
-			{Id: "external/new", AgentID: "external", PluginID: "example.engine"},
-		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: original.Model},
+		{Id: "external/new", AgentID: "external", PluginID: "example.engine"},
+	})
 	a.EnsurePanes().Primary.SessionID = original.ID
 	return a, store, sessionctl.New(a), updates
 }
@@ -250,7 +250,7 @@ func TestSessionReloadSelectionInterleaveAndFailure(t *testing.T) {
 		if _, found := a.FindSession(added.ID); !found {
 			t.Fatal("旧重读回包不得吞掉并发新增会话")
 		}
-		if got, ok := a.FindSession(original.ID); !ok || !got.Pinned || got.Model != a.Models[1].Id {
+		if got, ok := a.FindSession(original.ID); !ok || !got.Pinned || got.Model != a.Models()[1].Id {
 			t.Fatalf("旧重读回包不得覆盖置顶与模型选择: ok=%v got=%+v", ok, got)
 		}
 
@@ -278,7 +278,7 @@ func TestSessionReloadSelectionInterleaveAndFailure(t *testing.T) {
 		failedCB()
 		a.RT.FlushDB()
 
-		if a.ErrorText == "" {
+		if a.ErrorText() == "" {
 			t.Fatal("读取失败应写入 ErrorText 报告给用户")
 		}
 		if got, ok := a.FindSession(original.ID); !ok || !got.Pinned {
@@ -296,13 +296,13 @@ func TestSessionReloadSelectionInterleaveAndFailure(t *testing.T) {
 		a.RT.Data.DBWriter.Close()
 
 		ctrl.ReloadSessions()
-		if !strings.Contains(a.ErrorText, context.Canceled.Error()) {
-			t.Fatalf("写队列关闭时 ReloadSessions 应沿错误流报告，got=%q", a.ErrorText)
+		if !strings.Contains(a.ErrorText(), context.Canceled.Error()) {
+			t.Fatalf("写队列关闭时 ReloadSessions 应沿错误流报告，got=%q", a.ErrorText())
 		}
 
 		saved := ctrl.SaveSelection(original.ID, session.ModelChange{
-			Model:         a.Models[1].Id,
-			HarnessID:     a.Models[1].AgentID,
+			Model:         a.Models()[1].Id,
+			HarnessID:     a.Models()[1].AgentID,
 			UpdateHarness: true,
 		})
 		if saved {
@@ -344,7 +344,7 @@ func TestSessionReloadSelectionInterleaveAndFailure(t *testing.T) {
 		if !a.RT.Data.DBWriter.Submit(func() { <-release }) {
 			t.Fatal("写队列拒绝测试屏障")
 		}
-		if !ctrl.SaveSelection(s1.ID, session.ModelChange{Model: a.Models[1].Id, HarnessID: a.Models[1].AgentID, UpdateHarness: true}) {
+		if !ctrl.SaveSelection(s1.ID, session.ModelChange{Model: a.Models()[1].Id, HarnessID: a.Models()[1].AgentID, UpdateHarness: true}) {
 			t.Fatal("模型选择应成功入队")
 		}
 		if !ctrl.SaveSelection(s1.ID, session.ModelChange{ThinkingEffort: string(llm.ThinkingHigh)}) {

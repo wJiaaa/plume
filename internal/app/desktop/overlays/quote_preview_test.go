@@ -125,9 +125,13 @@ func TestQuotePreviewPopoverShowsFileSourceAndOpensPreview(t *testing.T) {
 	a.Composer.QuoteChips.AnchorRect = ui.Rect{X: 120, Y: 240, W: 220, H: 20}
 
 	openedPath := ""
-	h := &Host{OverlayCoreHost: OverlayCoreHost{
-		WorkspaceNav: stubWorkspaceNav{openFile: func(path string) { openedPath = path }},
-	}}
+	h := &Host{
+		Deps: Deps{
+			OverlayCoreHost: OverlayCoreHost{
+				WorkspaceNav: stubWorkspaceNav{openFile: func(path string) { openedPath = path }},
+			},
+		},
+	}
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	v := newView(a, h)
 	ps := a.MainWindow().EnsurePane(a.ActivePane())

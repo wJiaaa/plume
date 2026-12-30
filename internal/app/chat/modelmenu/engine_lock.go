@@ -92,7 +92,7 @@ func (a *view) sessionEngineLockFor(sessionID string) sessionEngineLock {
 		// 原绑定模型已下线或对应插件已卸载，不按回退默认模型施加锁定，允许用户显式改选。
 		return sessionEngineLock{}
 	}
-	models := a.app.Models
+	models := a.app.Models()
 	curIdx := a.app.ModelIndexForSession(sessionID)
 	if curIdx < 0 || curIdx >= len(models) {
 		return sessionEngineLock{}
@@ -126,7 +126,7 @@ type modelMenuScope struct {
 }
 
 func (a *view) scopeModelMenuForLock(cache *pane.ModelMenuCache, lock sessionEngineLock, starred []string) modelMenuScope {
-	models := a.app.Models
+	models := a.app.Models()
 	if !lock.Locked {
 		return modelMenuScope{
 			groups:       cache.Groups,

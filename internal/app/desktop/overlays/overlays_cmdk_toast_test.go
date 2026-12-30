@@ -28,17 +28,19 @@ func TestCmdKPlacesGroupAndStudioSkinHidesThemeEntries(t *testing.T) {
 	skinActive := false
 	a := &state.App{}
 	h := &Host{
-		OverlayCoreHost: OverlayCoreHost{
-			HasActiveStudioSkin: func() bool { return skinActive },
-		},
-		SessionActionsHost: SessionActionsHost{
-			ProjectNameForSession: func(session.Summary) string { return "" },
-		},
-		PluginSlotsHost: PluginSlotsHost{
-			RailPages: func(locales.Messages) []stateplugins.RailPageSpec {
-				return []stateplugins.RailPageSpec{
-					{ID: "scheduled", Title: "定时任务", Tooltip: "自动周期任务", Icon: icons.Clock, Order: 10},
-				}
+		Deps: Deps{
+			OverlayCoreHost: OverlayCoreHost{
+				HasActiveStudioSkin: func() bool { return skinActive },
+			},
+			SessionActionsHost: SessionActionsHost{
+				ProjectNameForSession: func(session.Summary) string { return "" },
+			},
+			PluginSlotsHost: PluginSlotsHost{
+				RailPages: func(locales.Messages) []stateplugins.RailPageSpec {
+					return []stateplugins.RailPageSpec{
+						{ID: "scheduled", Title: "定时任务", Tooltip: "自动周期任务", Icon: icons.Clock, Order: 10},
+					}
+				},
 			},
 		},
 	}
@@ -84,7 +86,7 @@ func TestCmdKPlacesGroupAndStudioSkinHidesThemeEntries(t *testing.T) {
 		t.Fatalf("执行插件页入口应打开 scheduled 并离开扩展页：page=%q ext=%v", a.MainWindow().ActivePluginRailPage, a.AgentRuntime.SidebarNav.IsExtensions())
 	}
 	setEntry.Run()
-	if !a.Settings.SettingsOpen {
+	if !a.Settings.IsOpen() {
 		t.Fatal("执行「设置」入口应打开设置页")
 	}
 
@@ -103,14 +105,16 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-cur",
 		Prefs:     prefs.NewStore(prefs.Preferences{ReduceMotion: "on"}),
-		Projects:  []project.Project{{ID: "proj-1", Name: "当前项目", Path: "/tmp/proj1"}},
 		Sessions:  []session.Summary{{ID: "s-cur", Title: "会话", ProjectID: "proj-1", CWD: "/tmp/proj1"}},
 	}
+	a.ReplaceProjects([]project.Project{{ID: "proj-1", Name: "当前项目", Path: "/tmp/proj1"}})
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			OpenSession: func(sid string) {
-				openedSID = sid
-				a.CurrentID = sid
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				OpenSession: func(sid string) {
+					openedSID = sid
+					a.CurrentID = sid
+				},
 			},
 		},
 	}
@@ -185,13 +189,15 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "s1", CWD: dir}},
 	}
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			ProjectNameForSession: func(session.Summary) string { return "" },
-		},
-		PanelNavigationHost: PanelNavigationHost{
-			TogglePanelKindShortcut: func(kind statewf.PanelTabKind) { called["term"] = kind == statewf.PanelTerminal },
-			OpenFilesPanel:          func() { called["files"] = true },
-			OpenGitPanel:            func() { called["git"] = true },
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				ProjectNameForSession: func(session.Summary) string { return "" },
+			},
+			PanelNavigationHost: PanelNavigationHost{
+				TogglePanelKindShortcut: func(kind statewf.PanelTabKind) { called["term"] = kind == statewf.PanelTerminal },
+				OpenFilesPanel:          func() { called["files"] = true },
+				OpenGitPanel:            func() { called["git"] = true },
+			},
 		},
 	}
 	v := newView(a, h)
@@ -248,11 +254,13 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 		CurrentID: "s1",
 	}
 	h := &Host{
-		OverlayCoreHost: OverlayCoreHost{
-			OpenLightboxAnnotate: func(src string, fromBubble bool, _ string) {
-				annotateCalls++
-				gotSrc = src
-				gotFromBubble = fromBubble
+		Deps: Deps{
+			OverlayCoreHost: OverlayCoreHost{
+				OpenLightboxAnnotate: func(src string, fromBubble bool, _ string) {
+					annotateCalls++
+					gotSrc = src
+					gotFromBubble = fromBubble
+				},
 			},
 		},
 	}
@@ -301,20 +309,22 @@ func TestCmdKLocalizedPlacesAndUninstalledMarketSearch(t *testing.T) {
 	openedMarket := false
 	a := &state.App{}
 	h := &Host{
-		SessionActionsHost: SessionActionsHost{
-			ProjectNameForSession: func(session.Summary) string { return "" },
-		},
-		PluginSlotsHost: PluginSlotsHost{
-			UninstalledMarketCmdKEntries: func(m locales.Messages) []stateplugins.PluginCmdKEntry {
-				return []stateplugins.PluginCmdKEntry{{
-					ID:       "market-com.plumeai.gallery",
-					Group:    m.SidebarNavMarketplace(),
-					Title:    "Media Gallery",
-					Subtitle: m.CmdKMarketUninstalledSubtitle(),
-					Icon:     icons.Puzzle,
-					Keywords: []string{"gallery", "画廊"},
-					Run:      func() { openedMarket = true },
-				}}
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				ProjectNameForSession: func(session.Summary) string { return "" },
+			},
+			PluginSlotsHost: PluginSlotsHost{
+				UninstalledMarketCmdKEntries: func(m locales.Messages) []stateplugins.PluginCmdKEntry {
+					return []stateplugins.PluginCmdKEntry{{
+						ID:       "market-com.plumeai.gallery",
+						Group:    m.SidebarNavMarketplace(),
+						Title:    "Media Gallery",
+						Subtitle: m.CmdKMarketUninstalledSubtitle(),
+						Icon:     icons.Puzzle,
+						Keywords: []string{"gallery", "画廊"},
+						Run:      func() { openedMarket = true },
+					}}
+				},
 			},
 		},
 	}

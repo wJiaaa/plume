@@ -313,7 +313,7 @@ func (s *Steward) RespondApproval(ctx context.Context, pid, sid, approvalID, dec
 		if s.deps.ResolveApproval == nil {
 			return ErrUIControllerUnavailable
 		}
-		pa := findPendingApproval(s.app.AgentRuntime.Approvals, sid, cleanID)
+		pa := findPendingApproval(s.app.AgentRuntime.Approvals(), sid, cleanID)
 		if pa == nil || pa.Answering {
 			return fmt.Errorf("approval %q not found: %w", cleanID, os.ErrNotExist)
 		}
@@ -338,7 +338,7 @@ func (s *Steward) AnswerHuman(ctx context.Context, pid, sid, reqID string, answe
 		return fmt.Errorf("human request id is required: %w", os.ErrInvalid)
 	}
 	return s.ui(ctx, func() error {
-		target := findPendingApproval(s.app.AgentRuntime.Approvals, sid, cleanID)
+		target := findPendingApproval(s.app.AgentRuntime.Approvals(), sid, cleanID)
 		if target == nil || target.Answering {
 			return fmt.Errorf("human request %q not found: %w", cleanID, os.ErrNotExist)
 		}
@@ -394,7 +394,7 @@ func (s *Steward) ResolvePluginUIRequest(
 				return fmt.Errorf("surface %q does not belong to plugin %q: %w", surfID, pid, os.ErrPermission)
 			}
 		}
-		pa := findPendingApproval(s.app.AgentRuntime.Approvals, "", reqID)
+		pa := findPendingApproval(s.app.AgentRuntime.Approvals(), "", reqID)
 		if pa == nil || pa.Answering {
 			return fmt.Errorf("request %q not found: %w", reqID, os.ErrNotExist)
 		}

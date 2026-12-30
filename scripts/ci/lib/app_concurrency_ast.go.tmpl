@@ -67,9 +67,10 @@ var forbiddenFiles = []string{
 }
 
 var forbiddenLegacyIdents = map[string]bool{
-	"ensureBus":           true,
-	"EnsureCollabRuntime": true,
-	"RenderPopout":        true,
+	"ensureBus":                true,
+	"EnsureCollabRuntime":      true,
+	"RenderPopout":             true,
+	"PreserveRuntimeStateFrom": true,
 }
 
 // allowedStateAppFields 封闭登记 internal/app/state.App 允许存在的顶层命名字段（42 个）。
@@ -79,7 +80,7 @@ var allowedStateAppFields = map[string]bool{
 	"RT": true,
 	// 数据目录、偏好与模型供应商
 	"DataDir":                 true,
-	"ErrorText":               true,
+	"errorText":               true,
 	"AgentRuntime":            true,
 	"PendingToasts":           true,
 	"Prefs":                   true,
@@ -88,13 +89,13 @@ var allowedStateAppFields = map[string]bool{
 	"ProviderRegistry":        true,
 	"ProviderHTTPClient":      true,
 	"NewProviderModel":        true,
-	"Models":                  true,
+	"models":                  true,
 	"modelCatalogRev":         true,
 	"ProjectModelOverrideFor": true,
-	"ModelIdx":                true,
+	"modelIdx":                true,
 	// 会话摘要、视图登记、草稿与导航历史（含六大受保护核心槽位）
 	"Sessions":   true,
-	"Projects":   true,
+	"projects":   true,
 	"Views":      true,
 	"draft":      true,
 	"drafts":     true,
@@ -119,7 +120,7 @@ var allowedStateAppFields = map[string]bool{
 	"Composer":       true,
 	"windows":        true,
 	// 跨窗格思考档位记忆、插件 UI 表面/规则与宿主薄外观状态
-	"LastChosenThinkingEffort": true,
+	"lastChosenThinkingEffort": true,
 	"PluginSurfaces":           true,
 	"PluginRules":              true,
 	"Appearance":               true,
@@ -129,39 +130,35 @@ var allowedStateAppFields = map[string]bool{
 
 // 基线主线程 *state.App 字段集合；运行时还会自动并入从 internal/app/state 的 type App struct 动态解析出的全部字段（除 RT）。
 var baselineAppMainThreadFields = map[string]bool{
-	"DataDir":             true,
-	"AgentRuntime":        true,
-	"ErrorText":           true,
-	"PendingToasts":       true,
-	"Prefs":               true,
-	"Providers":           true,
-	"ProviderStore":       true,
-	"ProviderHTTPClient":  true,
-	"NewProviderModel":    true,
-	"Models":              true,
-	"ModelIdx":            true,
-	"Sessions":            true,
-	"Projects":            true,
-	"Views":               true,
-	"draft":               true,
-	"drafts":              true,
-	"CurrentID":           true,
-	"history":             true,
-	"historyIdx":          true,
-	"NextMsgID":           true,
-	"SidebarOpen":         true,
-	"SidebarResizer":      true,
-	"SidebarScroll":       true,
-	"SidebarDrawerScroll": true,
-	"SessionList":         true,
-	"ChatSplit":           true,
-	"Host":                true,
-	"Workspace":           true,
-	"SessionWindows":      true,
-	"Settings":            true,
-	"Composer":            true,
-	"PluginSurfaces":      true,
-	"Appearance":          true,
+	"DataDir":            true,
+	"AgentRuntime":       true,
+	"errorText":          true,
+	"PendingToasts":      true,
+	"Prefs":              true,
+	"Providers":          true,
+	"ProviderRegistry":   true,
+	"ProviderHTTPClient": true,
+	"NewProviderModel":   true,
+	"models":             true,
+	"modelIdx":           true,
+	"Sessions":           true,
+	"projects":           true,
+	"Views":              true,
+	"draft":              true,
+	"drafts":             true,
+	"CurrentID":          true,
+	"history":            true,
+	"historyIdx":         true,
+	"SidebarOpen":        true,
+	"SessionList":        true,
+	"ChatSplit":          true,
+	"Host":               true,
+	"Workspace":          true,
+	"SessionWindows":     true,
+	"Settings":           true,
+	"Composer":           true,
+	"PluginSurfaces":     true,
+	"Appearance":         true,
 }
 
 // 基线主线程 *state.App 方法集合；运行时还会自动并入 internal/app/state 中声明在 *App / App 上的全部方法。
@@ -1423,6 +1420,8 @@ func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCatego
 			return "mygo", x.Sel.Name, isPtr
 		case impPath == "github.com/egoist/mygo/ui" || impPath == "github.com/egoist/mygo/reactive":
 			return "mygoui", x.Sel.Name, isPtr
+		case impPath == "plume/internal/ui/engines/markdown" || isImportPathMatch(impPath, "internal/ui/engines/markdown"):
+			return "uimarkdown", x.Sel.Name, isPtr
 		case impPath == "sync":
 			return "sync", x.Sel.Name, isPtr
 		case impPath == "sync/atomic":
@@ -1450,6 +1449,8 @@ func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCatego
 			return "desktopstage", x.Name, isPtr
 		case pf.hasDotImport("github.com/egoist/mygo/ui") || pf.hasDotImport("github.com/egoist/mygo/reactive"):
 			return "mygoui", x.Name, isPtr
+		case pf.hasDotImport("internal/ui/engines/markdown"):
+			return "uimarkdown", x.Name, isPtr
 		case pf.hasDotImport("sync"):
 			return "sync", x.Name, isPtr
 		case pf.hasDotImport("sync/atomic"):
@@ -1845,6 +1846,22 @@ func (c *checker) isConcurrencyPrimitiveTypeExpr(pf *parsedFile, expr ast.Expr) 
 	return false
 }
 
+// isMainThreadUIHandleTypeExpr 判断字段类型是否为主线程独占的 UI 控件/滚动/渲染主题句柄（如 ui.Element、*ui.ScrollState、*markdown.Theme）。
+// 仅用于 Pass B2 识别领域私有可变 UI 状态结构体（如 ViewState、HubState、markdownCacheState），不进入 Rule 1 或污染外层 Host。
+func (c *checker) isMainThreadUIHandleTypeExpr(pf *parsedFile, expr ast.Expr) bool {
+	if pf == nil || expr == nil {
+		return false
+	}
+	cat, name, isPtr := c.resolveStateTypeName(pf, expr)
+	switch cat {
+	case "mygoui":
+		return name == "Element" || name == "ScrollState"
+	case "uimarkdown":
+		return isPtr && name == "Theme"
+	}
+	return false
+}
+
 // isKnownMutableUIStateTypeExpr 判断类型表达式（值或指针）是否指向已知共享可变 UI 状态结构体（kit/pane、interaction/* 等），
 // 用于将外层 Host/容器持有的值字段与指针字段统一归类为 kindUISubstatePtr，而不污染外层 Host 自身无关字段。
 func (c *checker) isKnownMutableUIStateTypeExpr(pf *parsedFile, expr ast.Expr) bool {
@@ -1998,8 +2015,9 @@ func (c *checker) computeStructClosures() {
 					other := c.lookupStruct(pkgDir, sname)
 					otherMutable := other != nil && (other.isMutableUIState || other.embedsUISubstate)
 					knownMutable := c.isKnownMutableUIStateTypeExpr(si.pf, field.Type)
+					uiHandle := c.isMainThreadUIHandleTypeExpr(si.pf, field.Type)
 					switch {
-					case kind == kindReactiveHandle:
+					case kind == kindReactiveHandle || uiHandle:
 						si.isMutableUIState = true
 					case len(field.Names) == 0 && (otherMutable || knownMutable):
 						si.isMutableUIState = true
@@ -7213,7 +7231,7 @@ func (c *checker) inspectBgStmts(ctx *bgContext, stmts []ast.Stmt) {
 
 		case *ast.AssignStmt:
 			for _, lhs := range s.Lhs {
-				// 赋值目标若是 UI 字段写入（如 a.ErrorText = "x"、v.Loading = false）必须拦截
+				// 赋值目标若是 UI 字段写入（如 a.DataDir = "x"、v.Loading = false）必须拦截
 				if _, isIdent := stripParens(lhs).(*ast.Ident); !isIdent {
 					c.inspectBgExpr(ctx, lhs)
 				}

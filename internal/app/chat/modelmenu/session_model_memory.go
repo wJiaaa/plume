@@ -35,7 +35,7 @@ func (a *view) modelIndexForPane(cp *pane.ChatPane) int {
 // modelForPane 按目标聊天窗格解析应展示与使用的模型。
 func (a *view) modelForPane(cp *pane.ChatPane) (pane.ComposerModel, bool) {
 	idx := a.modelIndexForPane(cp)
-	models := a.app.Models
+	models := a.app.Models()
 	if idx < 0 || idx >= len(models) {
 		return pane.ComposerModel{}, false
 	}
@@ -75,14 +75,14 @@ func (a *view) saveSelection(id string, change session.ModelChange) bool {
 }
 
 func (a *view) selectModel(id string, index int, active bool) bool {
-	chosen := a.app.Models[index]
+	chosen := a.app.Models()[index]
 	if id == "" {
 		a.app.Composer.DraftModelID = chosen.Id
 	} else if !a.saveSelection(id, session.ModelChange{Model: chosen.Id, HarnessID: chosen.EngineMeta().HarnessID(), UpdateHarness: true}) {
 		return false
 	}
 	if active {
-		a.app.ModelIdx = index
+		a.app.SetModelIdx(index)
 	}
 	return true
 }
@@ -96,7 +96,7 @@ func (a *view) chooseModel(index int) {
 // - 在空白页选择：若首句正在连接/等重试弹确认重发，否则仅记为草稿临时选择（不改全局默认）；
 // - 在已有会话选择：若正连接/等待重试弹确认重发，否则记入该会话独立模型，且仅在命中激活窗格时同步全局 ModelIdx。
 func (a *view) chooseModelForPane(cp *pane.ChatPane, index int) {
-	models := a.app.Models
+	models := a.app.Models()
 	if index < 0 || index >= len(models) {
 		return
 	}
@@ -133,7 +133,7 @@ func (a *view) chooseThinkingEffortForCurrent(nextEffort llm.ThinkingEffort) {
 func (a *view) chooseThinkingEffortForPane(cp *pane.ChatPane, nextEffort llm.ThinkingEffort) {
 	targetSID := a.paneSessionID(cp)
 	// 记录用户最近一次显式选择的档位：新会话未显式指定时继承它，实现跨会话记忆。
-	a.app.LastChosenThinkingEffort = string(nextEffort)
+	a.app.SetLastChosenThinkingEffort(string(nextEffort))
 	if targetSID == "" {
 		a.app.Composer.DraftThinkingEffort = string(nextEffort)
 		a.bumpComposerDraftForPane(cp, targetSID)

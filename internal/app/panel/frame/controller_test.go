@@ -319,11 +319,13 @@ func TestControllerOpenSelectCloseGuardsAndMultiInstance(t *testing.T) {
 
 	a := &state.App{DataDir: dataDir, RT: rt, CurrentID: "sess-ops"}
 	termHost := &panelterminal.Host{
-		NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
-			opts.Command = []string{"/bin/sh", "-c", "printf '\\033]0;node — ~/repo\\007'; exec sleep 30"}
-			opts.Dir = termDir
-			opts.ShellIntegration = false
-			return mygoterm.New(opts)
+		Deps: panelterminal.Deps{
+			NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
+				opts.Command = []string{"/bin/sh", "-c", "printf '\\033]0;node — ~/repo\\007'; exec sleep 30"}
+				opts.Dir = termDir
+				opts.ShellIntegration = false
+				return mygoterm.New(opts)
+			},
 		},
 	}
 	h := &Host{
@@ -978,9 +980,9 @@ func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-close-popovers",
 		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
-		Projects:  []project.Project{{ID: "p-close", Name: "demo", Path: root}},
 		Sessions:  []session.Summary{{ID: "sess-close-popovers", ProjectID: "p-close", CWD: root, Title: "close-popovers"}},
 	}
+	a.ReplaceProjects([]project.Project{{ID: "p-close", Name: "demo", Path: root}})
 	filesHost := &panelfiles.Host{}
 	previewHost := &panelpreview.Host{}
 	h := &Host{

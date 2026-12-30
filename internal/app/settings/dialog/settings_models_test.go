@@ -200,8 +200,8 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 	}
 	h.tester.Frame()
 	h.settle()
-	if idx := h.app.ModelIndexByID("openai/o3-pro"); idx < 0 || h.app.Models[idx].Name != "o3 Pro Reasoning" {
-		t.Fatalf("保存后模型别名未更新: %+v", h.app.Models)
+	if idx := h.app.ModelIndexByID("openai/o3-pro"); idx < 0 || h.app.Models()[idx].Name != "o3 Pro Reasoning" {
+		t.Fatalf("保存后模型别名未更新: %+v", h.app.Models())
 	}
 
 	// 4. 切换到托管 Magpie 供应商视图
@@ -244,11 +244,11 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 	}
 
 	// 6. 验证多协议 createTurnModel 分发：OpenAI 走 OpenAIChat，Anthropic 走 Anthropic
-	openAIModel := h.app.Models[h.app.ModelIndexByID("openai/gpt-5.2-codex")]
+	openAIModel := h.app.Models()[h.app.ModelIndexByID("openai/gpt-5.2-codex")]
 	if _, ok := setproviders.CreateTurnModel(&h.app.App, openAIModel).(*openai.OpenAIChat); !ok {
 		t.Fatalf("openai-chat-completions 应构造 *llm.OpenAIChat，实际 %T", setproviders.CreateTurnModel(&h.app.App, openAIModel))
 	}
-	antModel := h.app.Models[h.app.ModelIndexByID("anthropic/claude-sonnet-4-5-20250929")]
+	antModel := h.app.Models()[h.app.ModelIndexByID("anthropic/claude-sonnet-4-5-20250929")]
 	if _, ok := setproviders.CreateTurnModel(&h.app.App, antModel).(*anthropic.Anthropic); !ok {
 		t.Fatalf("anthropic-messages 应构造 *llm.Anthropic，实际 %T", setproviders.CreateTurnModel(&h.app.App, antModel))
 	}

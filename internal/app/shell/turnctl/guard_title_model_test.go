@@ -53,7 +53,9 @@ func newTurnCtlHarness(t *testing.T) (*state.App, *session.Store, *sessionctl.Co
 	sc := sessionctl.New(a)
 	tc := turnctl.New(a, sc)
 	tc.SidebarSess = &sidebarsess.Host{
-		AllDisplayProviders: func() []llm.ProviderConfig { return a.Providers },
+		Deps: sidebarsess.Deps{
+			AllDisplayProviders: func() []llm.ProviderConfig { return a.Providers },
+		},
 	}
 	tc.TurnHost = &turnhost.Host{
 		TurnOps: turnhost.TurnOps{
@@ -78,11 +80,11 @@ func waitUntilTurnCtl(t *testing.T, updates chan func(), desc string, cond func(
 
 func TestIndependentTitleModelNeverFallsBackOnMissing(t *testing.T) {
 	a, _, _, tc, _ := newTurnCtlHarness(t)
-	a.Models = []pane.ComposerModel{
+	a.ReplaceModels([]pane.ComposerModel{
 		{Id: "p/main", ProviderID: "p", ModelID: "main", Name: "Main"},
 		{Id: "p/fast", ProviderID: "p", ModelID: "fast", Name: "Fast"},
-	}
-	mainModel := a.Models[0]
+	})
+	mainModel := a.Models()[0]
 	longText := "请帮我详细分析一下服务端高并发场景下的连接池泄漏原因与修复方案"
 
 	// 1. 未配置 TitleModel 时跟随主模型。

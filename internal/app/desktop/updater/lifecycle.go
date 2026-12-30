@@ -105,29 +105,29 @@ func (a *view) refreshOpenAtLogin() bool {
 		return false
 	}
 	a.app.Settings.SetOpenAtLogin(a.app.Host.OpenAtLogin())
-	a.app.Settings.OpenAtLoginLoaded = true
-	return a.app.Settings.OpenAtLoginState
+	a.app.Settings.SetOpenAtLoginLoaded(true)
+	return a.app.Settings.OpenAtLogin()
 }
 
 func (a *view) isOpenAtLogin() bool {
 	if a.app.Host.OpenAtLogin == nil {
 		return false
 	}
-	if !a.app.Settings.OpenAtLoginLoaded {
+	if !a.app.Settings.OpenAtLoginLoaded() {
 		val := a.app.Host.OpenAtLogin()
-		a.app.Settings.OpenAtLoginLoaded = true
 		if c := theme.TryCurrentUI(); c != nil {
 			// 因为 isOpenAtLogin 既可能在 Application.Ready 托盘冷启动（窗外）调用，也可能在常规页或预热的构建期（窗内）被惰性调用，
 			// 所以必须用主线程安全的 TryCurrentUI() 区分有窗/无窗，避免窗外调 ui.Current() 直接 panic，同时窗内经 c.Post 对齐 openAtLoginSig 避免 OwnedWrites。
-			a.app.Settings.OpenAtLoginState = val
+			a.app.Settings.CacheOpenAtLoginQuiet(val)
 			c.Post(func() {
-				a.app.Settings.SetOpenAtLogin(a.app.Settings.OpenAtLoginState)
+				a.app.Settings.SetOpenAtLogin(a.app.Settings.OpenAtLogin())
 			})
 		} else {
 			a.app.Settings.SetOpenAtLogin(val)
+			a.app.Settings.SetOpenAtLoginLoaded(true)
 		}
 	}
-	return a.app.Settings.OpenAtLoginState
+	return a.app.Settings.OpenAtLogin()
 }
 
 func (a *view) toggleOpenAtLogin(enabled bool) {
@@ -139,11 +139,6 @@ func (a *view) toggleOpenAtLogin(enabled bool) {
 		a.app.PushToast(ui.Toast{Title: locales.UpdaterLaunchAtLoginFailedToast(err.Error()), Type: "error"})
 		return
 	}
-	// 因为构建期惰性查询的 c.Post 可能尚未落位，若明文缓存与目标值不同，先对齐旧信号再切新值，
-	// 避免 openAtLoginSig 仍停留在 enabled 导致本次 SetOpenAtLogin 被等值去重吞掉。
-	if a.app.Settings.OpenAtLoginState != enabled {
-		a.app.Settings.SetOpenAtLogin(a.app.Settings.OpenAtLoginState)
-	}
 	a.app.Settings.SetOpenAtLogin(enabled)
-	a.app.Settings.OpenAtLoginLoaded = true
+	a.app.Settings.SetOpenAtLoginLoaded(true)
 }

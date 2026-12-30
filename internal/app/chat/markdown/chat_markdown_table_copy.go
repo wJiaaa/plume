@@ -211,10 +211,10 @@ func (a *view) buildMarkdownTableActions(spec mdTableActionsSpec) {
 					Active:   func() bool { return !wrapped },
 					OnClick: func() {
 						next := !spec.wrappedSig.Peek()
-						if a.app.Composer.MdTableWrap == nil {
-							a.app.Composer.MdTableWrap = map[string]bool{}
+						if a.host.cache.mdTableWrap == nil {
+							a.host.cache.mdTableWrap = map[string]bool{}
 						}
-						a.app.Composer.MdTableWrap[spec.tableKey] = next
+						a.host.cache.mdTableWrap[spec.tableKey] = next
 						spec.hscroll.ScrollTo(0, 0)
 						spec.wrappedSig.Set(next)
 					},

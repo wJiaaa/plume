@@ -115,7 +115,7 @@ func TestProjectsSidebarGroupingMultiFolderAndTerminalCWD(t *testing.T) {
 	}
 	h.settle()
 	sidebarproj.AddProjectFromDialog(&h.app.App, &h.app.sidebar.projects)
-	h.applyUntil("项目 A 已添加", func() bool { return len(h.app.Projects) == 1 })
+	h.applyUntil("项目 A 已添加", func() bool { return len(h.app.Projects()) == 1 })
 	h.settle()
 
 	if h.app.CurrentProject() == nil || h.app.CurrentProject().Name != "alpha-repo" {
@@ -155,7 +155,7 @@ func TestProjectsSidebarGroupingMultiFolderAndTerminalCWD(t *testing.T) {
 	h.settle()
 
 	// 给项目 A 追加额外源目录并校验 Scope.ExtraRoots。
-	pA := h.app.Projects[0]
+	pA := h.app.Projects()[0]
 	sidebarproj.AddFolderToProject(&h.app.App, &h.app.sidebar.projects, pA.ID, extraDir)
 	h.settle()
 	if got := len(sidebarproj.CurrentScope(&h.app.App).ExtraRoots); got != 1 {
@@ -272,8 +272,8 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	projID := ""
-	if len(h.app.Projects) > 0 {
-		projID = h.app.Projects[len(h.app.Projects)-1].ID
+	if len(h.app.Projects()) > 0 {
+		projID = h.app.Projects()[len(h.app.Projects())-1].ID
 	}
 	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: "s-files-preview", Title: "文件树会话", ProjectID: projID, CWD: projDir}))
 	h.app.CommitActiveSession("s-files-preview")
@@ -507,10 +507,10 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 
 	h.sendByEnter("把 app.txt 第二行改成大写")
 	// 等待 edit 触发审批卡。
-	h.applyUntil("审批卡出现", func() bool { return len(h.app.AgentRuntime.Approvals) == 1 })
+	h.applyUntil("审批卡出现", func() bool { return len(h.app.AgentRuntime.Approvals()) == 1 })
 	h.settle()
 
-	if h.app.AgentRuntime.Approvals[0].DiffDoc == nil {
+	if h.app.AgentRuntime.Approvals()[0].DiffDoc == nil {
 		t.Fatal("edit 审批卡应内嵌共享 DiffDocument 预览")
 	}
 	if !h.tester.HasText("允许一次") || !h.tester.HasText("拒绝") {
@@ -638,7 +638,7 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return rm }
 
 	h.sendByEnter("覆盖 keep.txt")
-	h.applyUntil("等待写入审批", func() bool { return len(h.app.AgentRuntime.Approvals) == 1 })
+	h.applyUntil("等待写入审批", func() bool { return len(h.app.AgentRuntime.Approvals()) == 1 })
 	h.settle()
 
 	if err := h.tester.Click("拒绝"); err != nil {
@@ -653,8 +653,8 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	if string(raw) != "original\n" {
 		t.Fatalf("拒绝审批后文件不应被修改，实际 %q", string(raw))
 	}
-	if len(h.app.AgentRuntime.Approvals) != 0 {
-		t.Fatalf("拒绝后审批队列应清空，实际 %d", len(h.app.AgentRuntime.Approvals))
+	if len(h.app.AgentRuntime.Approvals()) != 0 {
+		t.Fatalf("拒绝后审批队列应清空，实际 %d", len(h.app.AgentRuntime.Approvals()))
 	}
 
 	// 验证在等待审批时直接停止回合（stopCurrent）不会卡死且清理审批卡。
@@ -662,10 +662,10 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	rm.idx = 0
 	rm.mu.Unlock()
 	h.sendByEnter("再试一次覆盖")
-	h.applyUntil("第二次等待审批", func() bool { return len(h.app.AgentRuntime.Approvals) == 1 })
+	h.applyUntil("第二次等待审批", func() bool { return len(h.app.AgentRuntime.Approvals()) == 1 })
 	h.app.turns.StopCurrent()
 	h.applyUntil("停止后清理审批并结束回合", func() bool {
-		return len(h.app.AgentRuntime.Approvals) == 0 && h.app.CurrentView().Cancel == nil
+		return len(h.app.AgentRuntime.Approvals()) == 0 && h.app.CurrentView().Cancel == nil
 	})
 }
 

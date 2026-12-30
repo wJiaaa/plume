@@ -154,7 +154,7 @@ func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatConten
 			c.panelLastBodyW = 0
 		}
 		if snap.stacked || snap.chatStageH > 0 {
-			c.app.ChatSplit.StageH = snap.chatStageH
+			c.app.ChatSplit.SetStageHeight(snap.chatStageH)
 		}
 		if !snap.canVertResize {
 			if layout := c.layouts[c.activeScope.SessionID]; layout != nil {
@@ -219,12 +219,12 @@ func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatConten
 				})
 				theme.RepaintOn(chatInner, pal)
 				initSnap := snapMemo.Peek()
-				prevStageH := c.app.ChatSplit.StageH
+				prevStageH := c.app.ChatSplit.StageH()
 				if initSnap.stacked || initSnap.chatStageH > 0 {
-					c.app.ChatSplit.StageH = initSnap.chatStageH
+					c.app.ChatSplit.SetStageHeight(initSnap.chatStageH)
 				}
 				chatInner.Children(chatContent)
-				c.app.ChatSplit.StageH = prevStageH
+				c.app.ChatSplit.SetStageHeight(prevStageH)
 			})
 
 			ui.Show(func() bool { return snapMemo.Get().showPanel }, func() {

@@ -85,15 +85,31 @@ type maxStatePopoutWin struct {
 	onUnmaximize    func()
 	offMaxCalls     int
 	offUnmCalls     int
+	minimizeCalls   int
 	maximizeCalls   int
+	unmaximizeCalls int
 	restoreCalls    int
+	onWindowMethod  func(method string)
 }
 
-func (w *maxStatePopoutWin) IsMaximized() bool         { return w.maximized }
-func (w *maxStatePopoutWin) Maximize()                 { w.maximizeCalls++; w.maximized = true }
-func (w *maxStatePopoutWin) Restore()                  { w.restoreCalls++; w.maximized = false }
-func (w *maxStatePopoutWin) Minimize()                 {}
-func (w *maxStatePopoutWin) SetAutoHideMenuBar(v bool) { w.autoHideMenuBar = v }
+func (w *maxStatePopoutWin) IsFocused() bool {
+	if w.onWindowMethod != nil {
+		w.onWindowMethod("IsFocused")
+	}
+	return w.hookablePanelPopoutWin.IsFocused()
+}
+
+func (w *maxStatePopoutWin) IsMaximized() bool { return w.maximized }
+func (w *maxStatePopoutWin) Maximize()         { w.maximizeCalls++; w.maximized = true }
+func (w *maxStatePopoutWin) Unmaximize()       { w.unmaximizeCalls++; w.maximized = false }
+func (w *maxStatePopoutWin) Restore()          { w.restoreCalls++ }
+func (w *maxStatePopoutWin) Minimize()         { w.minimizeCalls++ }
+func (w *maxStatePopoutWin) SetAutoHideMenuBar(v bool) {
+	if w.onWindowMethod != nil {
+		w.onWindowMethod("SetAutoHideMenuBar")
+	}
+	w.autoHideMenuBar = v
+}
 
 func (w *maxStatePopoutWin) OnMaximize(fn func()) func() {
 	w.onMaximize = fn
@@ -189,7 +205,6 @@ func TestPopoutWindowOptionsUnifiedHeight(t *testing.T) {
 	for _, goos := range []string{"darwin", "windows", "linux"} {
 		t.Run(goos, func(t *testing.T) {
 			var gotOpts []mygo.WindowOptions
-			var gotWins []*maxStatePopoutWin
 			a := &state.App{
 				CurrentID: "s-1",
 				RT:        &state.Runtime{},
@@ -198,13 +213,11 @@ func TestPopoutWindowOptionsUnifiedHeight(t *testing.T) {
 				Host: state.HostBridgeState{
 					NewPopoutWindow: func(opts mygo.WindowOptions) state.PopoutWindow {
 						gotOpts = append(gotOpts, opts)
-						fw := &maxStatePopoutWin{}
-						gotWins = append(gotWins, fw)
-						return fw
+						return &maxStatePopoutWin{}
 					},
 				},
 			}
-			h := &Host{
+			h := &Host{Deps: Deps{
 				WindowChromeHost: WindowChromeHost{PlatformOS: goos},
 				SessionPopoutHost: SessionPopoutHost{
 					SessionActions: &stubSessionActions{titleByID: func(string) string { return "独立会话" }},
@@ -219,6 +232,7 @@ func TestPopoutWindowOptionsUnifiedHeight(t *testing.T) {
 					},
 					PanelTabLabel: func(statewf.PanelTabRef, locales.Messages) string { return "文件" },
 				},
+			},
 			}
 			OpenSessionWindow(a, h, "s-1")
 			PopoutPanelTab(a, h, 9)
@@ -235,8 +249,8 @@ func TestPopoutWindowOptionsUnifiedHeight(t *testing.T) {
 						t.Errorf("%s win[%d]: darwin 选项异常 %+v", goos, i, opts)
 					}
 				case "windows":
-					if !opts.HideWindowButtons || !gotWins[i].autoHideMenuBar {
-						t.Errorf("%s win[%d]: windows 应隐藏原生按钮并自动隐藏菜单栏", goos, i)
+					if !opts.HideWindowButtons || !opts.AutoHideMenuBar {
+						t.Errorf("%s win[%d]: windows 应隐藏原生按钮并在建窗选项启用自动隐藏菜单栏: %+v", goos, i, opts)
 					}
 				case "linux":
 					if opts.TitleBarStyle != mygo.TitleBarHidden || opts.HideWindowButtons {
@@ -266,7 +280,7 @@ func TestPopoutWindowChromeLayoutMatrix(t *testing.T) {
 				Prefs:     prefs.NewStore(sessPrefs),
 				Views:     map[string]*state.SessionView{"s-pop": {Id: "s-pop", Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}}},
 			}
-			hSess := &Host{
+			hSess := &Host{Deps: Deps{
 				WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},
 				SessionPopoutHost: SessionPopoutHost{
 					SessionActions: &stubSessionActions{titleByID: func(string) string { return longTitle }},
@@ -274,6 +288,7 @@ func TestPopoutWindowChromeLayoutMatrix(t *testing.T) {
 						swBody = ui.Box().Key("sw-body-marker").Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
 					},
 				},
+			},
 			}
 			sw := &state.SessionPopoutWindow{SessionID: "s-pop", Win: &maxStatePopoutWin{}}
 			vSess := newView(aSess, hSess)
@@ -331,7 +346,7 @@ func TestPopoutWindowChromeLayoutMatrix(t *testing.T) {
 					TabRef:   statewf.PanelTabRef{ID: 3, Kind: string(statewf.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(3), SessionID: "s-main"}},
 					Win:      &maxStatePopoutWin{},
 				}
-				hPan := &Host{
+				hPan := &Host{Deps: Deps{
 					WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},
 					PanelPopoutMetaHost: PanelPopoutMetaHost{
 						PanelTabIcon:  func(statewf.PanelTabRef) *ui.SVG { return icons.FileText },
@@ -353,6 +368,7 @@ func TestPopoutWindowChromeLayoutMatrix(t *testing.T) {
 							pwBody = ui.Box().Key("pw-body-marker").Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
 						},
 					},
+				},
 					panelWindows: []*PanelPopoutWindow{pw},
 				}
 				vPan := newView(aPan, hPan)
@@ -406,7 +422,7 @@ func TestPopoutWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
 			mount: func(a *state.App, fw *maxStatePopoutWin) (func(), *state.WindowScope) {
 				sw := &state.SessionPopoutWindow{SessionID: "s-max", Win: fw}
 				sc := sw.EnsureScope(a)
-				h := &Host{WindowChromeHost: WindowChromeHost{PlatformOS: "windows"}}
+				h := &Host{Deps: Deps{WindowChromeHost: WindowChromeHost{PlatformOS: "windows"}}}
 				v := newView(a, h)
 				return func() { v.buildSessionWindowView(sw) }, sc
 			},
@@ -421,11 +437,12 @@ func TestPopoutWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
 					Win:      fw,
 				}
 				sc := pw.EnsureScope(a)
-				h := &Host{
+				h := &Host{Deps: Deps{
 					WindowChromeHost: WindowChromeHost{PlatformOS: "windows"},
 					PanelPopoutMetaHost: PanelPopoutMetaHost{
 						PanelTabLabel: func(statewf.PanelTabRef, locales.Messages) string { return "文件" },
 					},
+				},
 					panelWindows: []*PanelPopoutWindow{pw},
 				}
 				v := newView(a, h)
@@ -510,6 +527,138 @@ func TestPopoutWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
 	}
 }
 
+func TestPopoutWindowsBindHandleBeforeFirstWindowCallAndDispatchCaptionActions(t *testing.T) {
+	t.Run("建窗后首次窗口方法调用前已写入句柄", func(t *testing.T) {
+		var a *state.App
+		var h *Host
+		var violations []string
+		a = &state.App{
+			CurrentID: "s-1",
+			RT:        &state.Runtime{},
+			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+			Views:     map[string]*state.SessionView{"s-1": {Id: "s-1"}},
+			Host: state.HostBridgeState{
+				NewPopoutWindow: func(opts mygo.WindowOptions) state.PopoutWindow {
+					var fw *maxStatePopoutWin
+					fw = &maxStatePopoutWin{
+						onWindowMethod: func(method string) {
+							if sw := a.SessionWindows["s-1"]; sw != nil && sw.Win == fw {
+								return
+							}
+							for _, pw := range h.panelWindows {
+								if pw != nil && pw.Win == fw {
+									return
+								}
+							}
+							violations = append(violations, method)
+						},
+					}
+					return fw
+				},
+			},
+		}
+		h = &Host{Deps: Deps{
+			WindowChromeHost: WindowChromeHost{PlatformOS: "windows"},
+			SessionPopoutHost: SessionPopoutHost{
+				SessionActions: &stubSessionActions{titleByID: func(string) string { return "独立会话" }},
+			},
+			PanelPopoutMetaHost: PanelPopoutMetaHost{
+				DetachPanelTab: func(tabID int, winID string) (statewf.PanelTabRef, bool) {
+					return statewf.PanelTabRef{
+						ID:    tabID,
+						Kind:  string(statewf.PanelFiles),
+						Owner: statewf.PanelOwnerKey{WindowID: winID, SessionID: "s-1"},
+					}, true
+				},
+				PanelTabLabel: func(statewf.PanelTabRef, locales.Messages) string { return "文件" },
+			},
+		}}
+		OpenSessionWindow(a, h, "s-1")
+		PopoutPanelTab(a, h, 9)
+		if len(violations) > 0 {
+			t.Fatalf("在 sw.Win/pw.Win 赋值前调用了会触发 settleShow 挂载视图的窗口方法：%v", violations)
+		}
+	})
+
+	t.Run("点击最小化最大化还原与关闭生效且支持延后挂载句柄", func(t *testing.T) {
+		p := theme.Compute(false, theme.AccentBlue, 0.5)
+		p.Reduced = true
+		zh := locales.In("zh-Hans")
+
+		cases := []struct {
+			name  string
+			setup func(a *state.App) (render func(), bindWin func(fw *maxStatePopoutWin))
+		}{
+			{
+				name: "session",
+				setup: func(a *state.App) (func(), func(*maxStatePopoutWin)) {
+					sw := &state.SessionPopoutWindow{SessionID: "s-act"}
+					h := &Host{Deps: Deps{WindowChromeHost: WindowChromeHost{PlatformOS: "windows"}}}
+					v := newView(a, h)
+					return func() { v.buildSessionWindowView(sw) }, func(fw *maxStatePopoutWin) { sw.Win = fw }
+				},
+			},
+			{
+				name: "panel",
+				setup: func(a *state.App) (func(), func(*maxStatePopoutWin)) {
+					pw := &PanelPopoutWindow{
+						ID:       6,
+						WindowID: state.PanelWindowID(6),
+						TabRef:   statewf.PanelTabRef{ID: 6, Kind: string(statewf.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(6), SessionID: "s-act"}},
+					}
+					h := &Host{
+						Deps: Deps{
+							WindowChromeHost: WindowChromeHost{PlatformOS: "windows"},
+							PanelPopoutMetaHost: PanelPopoutMetaHost{
+								PanelTabLabel: func(statewf.PanelTabRef, locales.Messages) string { return "文件" },
+							},
+						},
+						panelWindows: []*PanelPopoutWindow{pw},
+					}
+					v := newView(a, h)
+					return func() { v.buildPanelWindowView(pw) }, func(fw *maxStatePopoutWin) { pw.Win = fw }
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				a := &state.App{CurrentID: "s-act", Prefs: prefs.NewStore(prefs.DefaultPreferences())}
+				render, bindWin := tc.setup(a)
+				tt := ui.NewTester(func() {
+					theme.Bind(ui.NewSignal(p))
+					render()
+				}, 720, 560)
+				t.Cleanup(tt.Close)
+				tt.SetLocale("zh-Hans")
+				tt.Frame()
+
+				fw := &maxStatePopoutWin{}
+				bindWin(fw)
+
+				if err := tt.Click(zh.WindowMinimizeLabel()); err != nil {
+					t.Fatalf("点击最小化失败：%v", err)
+				}
+				if err := tt.Click(zh.WindowMaximizeLabel()); err != nil {
+					t.Fatalf("点击最大化失败：%v", err)
+				}
+				// 窗口已最大化后再点击同一按钮，应调用 Unmaximize 而非仅还原最小化的 Restore。
+				if err := tt.Click(zh.WindowMaximizeLabel()); err != nil {
+					t.Fatalf("再次点击最大化/还原按钮失败：%v", err)
+				}
+				if err := tt.Click(zh.WindowCloseLabel()); err != nil {
+					t.Fatalf("点击关闭失败：%v", err)
+				}
+				if fw.minimizeCalls != 1 || fw.maximizeCalls != 1 || fw.unmaximizeCalls != 1 || fw.restoreCalls != 0 || !fw.closed {
+					t.Fatalf("副窗控制钮调用异常：min=%d max=%d unmax=%d restore=%d closed=%v",
+						fw.minimizeCalls, fw.maximizeCalls, fw.unmaximizeCalls, fw.restoreCalls, fw.closed)
+				}
+				assertReactiveClean(t, tt)
+			})
+		}
+	})
+}
+
 func savePopoutChromeShot(t *testing.T, tt *ui.Tester, dir, name string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -545,7 +694,7 @@ func TestDumpChrome2PopoutScreenshots(t *testing.T) {
 			Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 			Views:     map[string]*state.SessionView{"s-shot": {Id: "s-shot"}},
 		}
-		hSess := &Host{
+		hSess := &Host{Deps: Deps{
 			WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},
 			SessionPopoutHost: SessionPopoutHost{
 				SessionActions: &stubSessionActions{titleByID: func(string) string { return "独立会话窗口 · " + prof.name }},
@@ -555,6 +704,7 @@ func TestDumpChrome2PopoutScreenshots(t *testing.T) {
 					})
 				},
 			},
+		},
 		}
 		sw := &state.SessionPopoutWindow{SessionID: "s-shot", Win: &maxStatePopoutWin{}}
 		vSess := newView(aSess, hSess)
@@ -576,7 +726,7 @@ func TestDumpChrome2PopoutScreenshots(t *testing.T) {
 			TabRef:   statewf.PanelTabRef{ID: 4, Kind: string(statewf.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(4), SessionID: "s-shot"}},
 			Win:      &maxStatePopoutWin{},
 		}
-		hPan := &Host{
+		hPan := &Host{Deps: Deps{
 			WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},
 			PanelPopoutMetaHost: PanelPopoutMetaHost{
 				PanelTabIcon:  func(statewf.PanelTabRef) *ui.SVG { return icons.FileText },
@@ -587,6 +737,7 @@ func TestDumpChrome2PopoutScreenshots(t *testing.T) {
 					})
 				},
 			},
+		},
 			panelWindows: []*PanelPopoutWindow{pw},
 		}
 		vPan := newView(aPan, hPan)
@@ -722,12 +873,13 @@ func TestPopoutTitleStyleSpacingAndFullscreenSmooth(t *testing.T) {
 			Prefs:     prefs.NewStore(sessPrefs),
 			Views:     map[string]*state.SessionView{"s-style": {Id: "s-style"}},
 		}
-		hSess := &Host{
+		hSess := &Host{Deps: Deps{
 			WindowChromeHost: WindowChromeHost{PlatformOS: "darwin"},
 			SessionPopoutHost: SessionPopoutHost{
 				SessionActions:   &stubSessionActions{titleByID: func(string) string { return title }},
 				BuildChatPaneFor: func(_ *state.WindowScope, _ *state.PaneScope) {},
 			},
+		},
 		}
 		sw := &state.SessionPopoutWindow{SessionID: "s-style", Win: &maxStatePopoutWin{}}
 		vSess := newView(aSess, hSess)
@@ -747,13 +899,14 @@ func TestPopoutTitleStyleSpacingAndFullscreenSmooth(t *testing.T) {
 			TabRef:   statewf.PanelTabRef{ID: 8, Kind: string(statewf.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(8), SessionID: "s-style"}},
 			Win:      &maxStatePopoutWin{},
 		}
-		hPan := &Host{
+		hPan := &Host{Deps: Deps{
 			WindowChromeHost: WindowChromeHost{PlatformOS: "darwin"},
 			PanelPopoutMetaHost: PanelPopoutMetaHost{
 				PanelTabIcon:               func(statewf.PanelTabRef) *ui.SVG { return icons.FileText },
 				PanelTabLabel:              func(statewf.PanelTabRef, locales.Messages) string { return title },
 				BuildSinglePanelTabContent: func(_ *state.WindowScope, _ statewf.PanelTabRef, _ float32) {},
 			},
+		},
 			panelWindows: []*PanelPopoutWindow{pw},
 		}
 		vPan := newView(aPan, hPan)

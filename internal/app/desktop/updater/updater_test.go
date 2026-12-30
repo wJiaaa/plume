@@ -284,7 +284,7 @@ func TestIsOpenAtLoginOutsideWindowDoesNotPanic(t *testing.T) {
 	if !IsOpenAtLogin(app) {
 		t.Fatal("窗外冷启动首次调用 IsOpenAtLogin 应返回 true 并同步信号")
 	}
-	if reads != 1 || !app.Settings.OpenAtLoginLoaded || !app.Settings.WatchOpenAtLogin() {
-		t.Fatalf("窗外调用后缓存与信号应保持一致：reads=%d loaded=%v sig=%v", reads, app.Settings.OpenAtLoginLoaded, app.Settings.WatchOpenAtLogin())
+	if reads != 1 || !app.Settings.OpenAtLoginLoaded() || !app.Settings.WatchOpenAtLogin() {
+		t.Fatalf("窗外调用后缓存与信号应保持一致：reads=%d loaded=%v sig=%v", reads, app.Settings.OpenAtLoginLoaded(), app.Settings.WatchOpenAtLogin())
 	}
 }

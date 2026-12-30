@@ -54,10 +54,9 @@ func (p *stubWelcomeLine) RefreshWelcomeLine(context.Context, string) {
 func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 	stub := &stubWelcomeLine{has: true, ready: false}
 
-	app := &state.App{
-		Models:   []pane.ComposerModel{{Id: "m1", Name: "TestModel"}},
-		ModelIdx: 0,
-	}
+	app := &state.App{}
+	app.ReplaceModels([]pane.ComposerModel{{Id: "m1", Name: "TestModel"}})
+	app.SetModelIdx(0)
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	centeredSig := ui.NewSignal(true)
@@ -122,11 +121,10 @@ func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 }
 
 func TestWelcomeFirstFrameComposerDoesNotCollapse(t *testing.T) {
-	app := &state.App{
-		Models:   []pane.ComposerModel{{Id: "m1", Name: "TestModel"}},
-		ModelIdx: 0,
-	}
-	app.ChatSplit.StageH = 680
+	app := &state.App{}
+	app.ReplaceModels([]pane.ComposerModel{{Id: "m1", Name: "TestModel"}})
+	app.SetModelIdx(0)
+	app.ChatSplit.SetStageHeight(680)
 
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 	centeredSig := ui.NewSignal(true)

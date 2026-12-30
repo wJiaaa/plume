@@ -171,7 +171,7 @@ func (a *view) sideChatSettingsHost() collabset.SideChatHost {
 		State: a.sideChatSettingsState(),
 		Models: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
-			return state.ComposerModelPickerOptions(a.app.Models)
+			return state.ComposerModelPickerOptions(a.app.Models())
 		},
 		DefaultModel: a.app.Prefs.SideChatDefaultModel,
 		SetDefaultModel: func(modelID string) error {
@@ -224,8 +224,9 @@ func (a *view) worktreeSettingsHost() worktreeset.Host {
 		Shown:             func() bool { return a.nativeSettingsShown(statenav.SecWorktree, worktreeset.PluginID) },
 		WatchWorkspaceRev: a.app.Workspace.WatchWorkspaceRev,
 		ProjectNames: func() map[string]string {
-			out := make(map[string]string, len(a.app.Projects))
-			for _, pr := range a.app.Projects {
+			projects := a.app.Projects()
+			out := make(map[string]string, len(projects))
+			for _, pr := range projects {
 				if pr.ID != "" {
 					out[pr.ID] = pr.Name
 				}

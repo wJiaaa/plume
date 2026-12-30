@@ -91,9 +91,11 @@ func TestUnifiedPlanDraftBidirectionalEditAndActions(t *testing.T) {
 	var openedFile string
 	keepCnt, approveCnt := 0, 0
 	host := &Host{
-		OnOpenFile:     func(p string) { openedFile = p },
-		OnKeepPlanning: func() { keepCnt++ },
-		OnApprovePlan:  func() { approveCnt++ },
+		Deps: Deps{
+			OnOpenFile:     func(p string) { openedFile = p },
+			OnKeepPlanning: func() { keepCnt++ },
+			OnApprovePlan:  func() { approveCnt++ },
+		},
 	}
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	m := locales.In("")
@@ -305,9 +307,11 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 
 	var retriedID, skippedID, openedFile string
 	host := &Host{
-		OnOpenFile:  func(fp string) { openedFile = fp },
-		OnRetryStep: func(id string) { retriedID = id },
-		OnSkipStep:  func(id string) { skippedID = id },
+		Deps: Deps{
+			OnOpenFile:  func(fp string) { openedFile = fp },
+			OnRetryStep: func(id string) { retriedID = id },
+			OnSkipStep:  func(id string) { skippedID = id },
+		},
 	}
 	ref := statewf.PanelTabRef{ID: 11, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
@@ -386,7 +390,7 @@ func TestUnifiedPlanReportViewRemovedFallsBackToNodeDetail(t *testing.T) {
 	plans.OpenReportView(sid)
 
 	var openedFile string
-	host := &Host{OnOpenFile: func(fp string) { openedFile = fp }}
+	host := &Host{Deps: Deps{OnOpenFile: func(fp string) { openedFile = fp }}}
 	ref := statewf.PanelTabRef{ID: 12, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 
@@ -470,7 +474,7 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 
 		// 1. Draft 节点双向编辑态 + 切换中帧
 		aDraft, refDraft := newTestUnifiedDraftApp("vis-draft-" + tc.name)
-		hostDraft := &Host{OnOpenFile: func(string) {}, OnKeepPlanning: func() {}, OnApprovePlan: func() {}}
+		hostDraft := &Host{Deps: Deps{OnOpenFile: func(string) {}, OnKeepPlanning: func() {}, OnApprovePlan: func() {}}}
 		ttDraft := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
 			theme.Bind(theme.StaticReader(p))
@@ -517,7 +521,7 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 			},
 		})
 		aExec.AgentRuntime.Workflow.Plans.SelectStep(sidExec, "s2")
-		hostExec := &Host{OnOpenFile: func(string) {}, OnRetryStep: func(string) {}, OnSkipStep: func(string) {}, OnOpenTask: func(string, string) {}}
+		hostExec := &Host{Deps: Deps{OnOpenFile: func(string) {}, OnRetryStep: func(string) {}, OnSkipStep: func(string) {}, OnOpenTask: func(string, string) {}}}
 		refExec := statewf.PanelTabRef{ID: 20, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sidExec}}
 		ttExec := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
@@ -578,7 +582,7 @@ func TestPlanDetailEnrichedOverviewActivitySummaryFilesAndOutlineSwitch(t *testi
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		theme.Bind(theme.StaticReader(p))
-		BuildPlanPane(a, &Host{OnOpenFile: func(fp string) { openedFile = fp }}, ref)
+		BuildPlanPane(a, &Host{Deps: Deps{OnOpenFile: func(fp string) { openedFile = fp }}}, ref)
 	}, 460, 760)
 	defer tt.Close()
 	tt.Frame()
@@ -652,8 +656,10 @@ func TestPlanExecActivitySubstepOpensTask(t *testing.T) {
 		a, ref := setupApp()
 		var gotSID, gotTask string
 		host := &Host{
-			OnOpenTask: func(sessionID, taskID string) {
-				gotSID, gotTask = sessionID, taskID
+			Deps: Deps{
+				OnOpenTask: func(sessionID, taskID string) {
+					gotSID, gotTask = sessionID, taskID
+				},
 			},
 		}
 		tt := ui.NewTester(func() {

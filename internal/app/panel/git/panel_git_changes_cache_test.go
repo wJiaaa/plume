@@ -129,7 +129,9 @@ func TestGitChangesTreeViewUsesTabCacheAndDisposesCleanly(t *testing.T) {
 	st.EnsureMaps()
 	a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{DiffTreeView: true})}
 	h := &Host{
-		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{Background: bg} },
+		Deps: Deps{
+			PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{Background: bg} },
+		},
 	}
 	h.setTabState(27, st)
 	ref := statewf.PanelTabRef{ID: 27, Kind: string(statewf.PanelGit)}
@@ -324,9 +326,11 @@ func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 	themeCalls := 0
 	a := &state.App{}
 	h := &Host{
-		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
-			themeCalls++
-			return &editor.Theme{Background: bg}
+		Deps: Deps{
+			PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
+				themeCalls++
+				return &editor.Theme{Background: bg}
+			},
 		},
 	}
 	h.setTabState(51, st)

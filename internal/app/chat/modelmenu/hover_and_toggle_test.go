@@ -83,10 +83,10 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 		})
 	}
 	a := &state.App{
-		Models:    models,
 		CurrentID: "s-hover-menu",
-		ModelIdx:  9, // 当前选中模型放在末尾，确保前 3 行均为未选中普通行以便精确核验悬停背景色。
 	}
+	a.ReplaceModels(models)
+	a.SetModelIdx(9) // 当前选中模型放在末尾，确保前 3 行均为未选中普通行以便精确核验悬停背景色。
 	a.Prefs.SetReduceMotion("on")
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "s-hover-menu"
@@ -228,10 +228,10 @@ func TestModelMenuTriggerReclickTogglesClosedAndSplitPanes(t *testing.T) {
 		})
 	}
 	a := &state.App{
-		Models:    models,
 		CurrentID: "s-reclick-primary",
-		ModelIdx:  9,
 	}
+	a.ReplaceModels(models)
+	a.SetModelIdx(9)
 	a.Prefs.SetReduceMotion("on")
 	a.EnsurePanes()
 	primary := a.Composer.Panes.Primary

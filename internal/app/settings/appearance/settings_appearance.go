@@ -92,7 +92,7 @@ func (a *view) buildSkinBanner(k skinBannerKey) {
 func (a *view) buildStaticSkinsSection() {
 	hasStatic := ui.NewMemo(func() bool {
 		_ = a.app.Appearance.SkinRev()
-		return len(a.app.Appearance.View.StaticSkins) > 0
+		return len(a.app.Appearance.View().StaticSkins) > 0
 	})
 	ui.Show(hasStatic.Get, func() {
 		table.SettingRow(icons.Palette, locales.SettingsAppearanceCurrentSkin, locales.SettingsAppearanceSubtitle, func() {
@@ -101,7 +101,7 @@ func (a *view) buildStaticSkinsSection() {
 					Key: "set-static-skin-select",
 					Value: func() string {
 						_ = a.app.Appearance.SkinRev()
-						view := a.app.Appearance.View
+						view := a.app.Appearance.View()
 						if sk, ok := view.ActiveSkin(); ok && view.Active.Source == appearance.SourceStatic {
 							return sk.Name
 						}
@@ -110,7 +110,7 @@ func (a *view) buildStaticSkinsSection() {
 					Width: 186,
 				},
 				Options: func() []form.SelectOption {
-					view := a.app.Appearance.View
+					view := a.app.Appearance.View()
 					activeStaticID := ""
 					if sk, ok := view.ActiveSkin(); ok && view.Active.Source == appearance.SourceStatic {
 						activeStaticID = sk.ID
@@ -245,7 +245,7 @@ func (a *view) buildMotionSection() {
 				ui.Text(func() string {
 					_ = a.app.Appearance.SkinRev()
 					snap := a.app.Prefs.MotionSnapshot()
-					_, meta := prefs.ResolveMotionSnapshot(snap, a.app.Appearance.View, false)
+					_, meta := prefs.ResolveMotionSnapshot(snap, a.app.Appearance.View(), false)
 					if meta.EffectiveSource == prefs.MotionCustom {
 						return locales.SettingsMotionPresetCustom()
 					}

@@ -202,9 +202,10 @@ func (a *view) buildArchivedToolbar(
 			Options: func() []form.SelectOption {
 				loc := locales.In(locales.ActiveLocale())
 				cur := st.ArchivedProjectFilter
-				opts := make([]form.SelectOption, 0, len(a.app.Projects)+2)
+				projects := a.app.Projects()
+				opts := make([]form.SelectOption, 0, len(projects)+2)
 				opts = append(opts, form.SelectOption{Key: "all", Title: loc.SettingsArchivedFilterAll(), Selected: cur == "", OnClick: setProjectFilter("")})
-				for _, pr := range a.app.Projects {
+				for _, pr := range projects {
 					opts = append(opts, form.SelectOption{Key: "proj-" + pr.ID, Title: pr.Name, Selected: cur == pr.ID, OnClick: setProjectFilter(pr.ID)})
 				}
 				opts = append(opts, form.SelectOption{

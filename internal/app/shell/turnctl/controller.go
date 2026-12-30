@@ -195,7 +195,7 @@ func (t *Controller) ResolveAutoTitleTarget(sessionID, text string, mainModel pa
 			log.Printf("plume: configured titleModel %q is unavailable; skipping auto-title without fallback", prefID)
 			return nil, "", "", nil, false
 		}
-		target = a.Models[idx]
+		target = a.Models()[idx]
 	}
 	if !target.EngineMeta().CanDirectAPI() {
 		return nil, "", "", nil, false

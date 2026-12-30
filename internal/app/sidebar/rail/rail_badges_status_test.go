@@ -81,14 +81,14 @@ func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testi
 		SessionList: sidebarsess.NewSessionListState(),
 		RT:          &state.Runtime{Ext: &state.ExtensionHub{BgJobs: mgr}},
 	}
-	sessHost := &sidebarsess.Host{
+	sessHost := &sidebarsess.Host{Deps: sidebarsess.Deps{
 		WatchAnyOverlayOpen:          func() bool { return false },
 		HasPendingApprovalForSession: func(string) bool { return false },
-	}
-	h := &Host{
+	}}
+	h := &Host{Deps: Deps{
 		Sessions:                      sessHost,
 		IsSessionHighlightedInSidebar: func(string) bool { return false },
-	}
+	}}
 
 	// 1. 仅常驻 monitor 不计入 RunningCount。
 	if st := sidebarsess.SessionStatusRollup(a, sessHost, "s-mon"); st.RunningCount != 0 || st.BackgroundCount != 0 {
@@ -161,10 +161,10 @@ func TestStandaloneTopToolbarKeepsNavAndPageToolbarSlot(t *testing.T) {
 	a.PushHistory("")
 	a.PushHistory("s1")
 	a.MainWindow().ActivePluginRailPage = "scheduled"
-	h := &Host{
+	h := &Host{Deps: Deps{
 		StepHistory:        func(delta int) { stepped = append(stepped, delta) },
 		ToggleSidebarClean: func() {},
-	}
+	}}
 
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true

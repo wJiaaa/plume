@@ -51,7 +51,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		if len(tasks) > 0 {
 			prov.SetTasks(sid, tasks)
 		}
-		return a, newView(a, &Host{TaskProjection: prov}), prov
+		return a, newView(a, &Host{Deps: Deps{TaskProjection: prov}}), prov
 	}
 
 	// 场景 1：运行态（busy）下末行分别为 ItemReply / ItemToolGroup / ItemThinking / ItemUser / 空消息未分组，
@@ -337,9 +337,10 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	h := &Host{
+	h := &Host{Deps: Deps{
 		Composer:       &composer.Host{},
 		TaskProjection: prov,
+	},
 	}
 
 	tt := ui.NewTester(func() {

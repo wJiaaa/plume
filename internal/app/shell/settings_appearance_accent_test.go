@@ -62,7 +62,7 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 	}
 	h.tester.ClickAt(ui.Point{X: 8, Y: 8})
 	h.settle()
-	if !h.app.Settings.SettingsOpen {
+	if !h.app.Settings.IsOpen() {
 		t.Fatal("打开取色浮层时点击设置外侧暗幕误关了整个设置弹窗")
 	}
 	if appUI.PeekColorPickerKey() != "" {
@@ -70,7 +70,7 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 	}
 
 	// 激活插件外观覆写后，配色区应进入只读态并展示当前皮肤名，且保留用户原偏好。
-	view, err := h.app.Appearance.Service.SetRuntimeOverride("com.plumeai.skin-studio", appearance.ResolvedSkin{
+	view, err := h.app.appearanceHost.Service().SetRuntimeOverride("com.plumeai.skin-studio", appearance.ResolvedSkin{
 		ID:   "dark-clawd",
 		Name: "Clawd 深色",
 		Base: "dark",
@@ -105,7 +105,7 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 
 	// 自定义代码字体应同步进入 Markdown 主题。
 	h.app.Prefs.SetCodeFont(`"JetBrains Mono", ui-monospace, Menlo, monospace`)
-	th := chatmd.ReplyMarkdownTheme(&h.app.App, theme.Compute(true, s.Hex("#3ECF8E"), 0.6))
+	th := chatmd.ReplyMarkdownTheme(&h.app.App, &h.app.chat.markdown, theme.Compute(true, s.Hex("#3ECF8E"), 0.6))
 	if !strings.Contains(th.CodeFont, `"JetBrains Mono"`) || !strings.Contains(th.CodeFont, `"PingFang SC"`) {
 		t.Fatalf("Markdown 主题未同步自定义代码字体与中文回退：%q", th.CodeFont)
 	}

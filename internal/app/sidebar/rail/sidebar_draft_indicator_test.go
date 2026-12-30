@@ -50,11 +50,11 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 	a.SaveSessionDraft("s-a", state.SessionDraft{Text: "当前会话已恢复草稿"})
 	a.Composer.Input = "当前会话已恢复草稿"
 
-	h := &Host{
-		Sessions: &sidebarsess.Host{
+	h := &Host{Deps: Deps{
+		Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{
 			HasPendingApprovalForSession: func(string) bool { return false },
 			WatchAnyOverlayOpen:          func() bool { return false },
-		},
+		}},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
 		OpenSession: func(sid string) {
 			if a.CurrentID == sid {
@@ -64,7 +64,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 			a.CommitActiveSession(sid)
 			a.RestorePaneDraft(a.ActivePane())
 		},
-	}
+	}}
 
 	nodes := []sidebarsess.SessionTreeNode{
 		{Summary: a.Sessions[0]},

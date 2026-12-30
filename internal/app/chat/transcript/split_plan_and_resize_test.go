@@ -67,11 +67,12 @@ func TestSplitPaneStageWResizeUpdatesDockAndKeepsComposer(t *testing.T) {
 	a.CurrentID = left.SessionID
 
 	leftWSig := ui.NewSignal(float32(1100))
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}},
 		BuildEnvironmentCard: func(_ *state.SessionView, _ float32) {
 			ui.Box().Key("mock-split-env-card").Style(s.Width(s.Fill), s.Height(140))
 		},
+	},
 	}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
@@ -167,11 +168,12 @@ func TestPopoutWindowResizeAcrossDockThresholdUpdatesDocking(t *testing.T) {
 	cp.SessionID = sid
 	a.SessionWindows = map[string]*state.SessionPopoutWindow{sid: sw}
 
-	host := &Host{
+	host := &Host{Deps: Deps{
 		Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}},
 		BuildEnvironmentCard: func(_ *state.SessionView, _ float32) {
 			ui.Box().Key("mock-popout-env").Style(s.Width(s.Fill), s.Height(140))
 		},
+	},
 	}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
@@ -264,7 +266,7 @@ func TestDualPanePlanCardIsolationAcrossFocusCloseAndMidLeave(t *testing.T) {
 	a.CurrentID = sidA
 
 	showRightSig := ui.NewSignal(true)
-	host := &Host{Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}}}
+	host := &Host{Deps: Deps{Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}}}}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {

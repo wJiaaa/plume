@@ -47,8 +47,10 @@ func TestPreviewHTMLModeTogglePersistenceAndFallback(t *testing.T) {
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
 	persistedTabs := 0
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
-		OnPersistNeeded:  func(int) { persistedTabs++ },
+		Deps: Deps{
+			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+			OnPersistNeeded:  func(int) { persistedTabs++ },
+		},
 	}
 
 	// 1. .html 与 .htm 默认打开为 ModeHTML 预览态（ShowSource=false）。
@@ -183,12 +185,14 @@ func TestPreviewHTMLHeaderSkipsDuplicateToggleWhenPluginDocViewerMatches(t *test
 	}
 	a := &state.App{}
 	h := &Host{
-		MatchDocumentViewer: func(req stateplugins.DocumentViewerReq) bool {
-			return strings.HasSuffix(req.FilePath, ".html")
-		},
-		BuildDocumentViewer: func(req stateplugins.DocumentViewerReq) bool {
-			ui.Text("plugin-html-viewer")
-			return true
+		Deps: Deps{
+			MatchDocumentViewer: func(req stateplugins.DocumentViewerReq) bool {
+				return strings.HasSuffix(req.FilePath, ".html")
+			},
+			BuildDocumentViewer: func(req stateplugins.DocumentViewerReq) bool {
+				ui.Text("plugin-html-viewer")
+				return true
+			},
 		},
 	}
 	st := &TabState{Path: htmlPath, RelPath: "custom.html", Mode: ModeHTML, SizeBytes: 11}
@@ -452,9 +456,11 @@ func TestPreviewWebViewSlotModalBackdropPlacementGate(t *testing.T) {
 	anyOverlaySig := ui.NewSignal(false)
 	modalBackdropSig := ui.NewSignal(false)
 	h := &Host{
-		OverlayState: stubOverlayState{
-			watchAny:   anyOverlaySig.Get,
-			watchModal: modalBackdropSig.Get,
+		Deps: Deps{
+			OverlayState: stubOverlayState{
+				watchAny:   anyOverlaySig.Get,
+				watchModal: modalBackdropSig.Get,
+			},
 		},
 	}
 	v := newView(a, h)

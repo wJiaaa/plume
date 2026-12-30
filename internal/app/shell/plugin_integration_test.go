@@ -126,7 +126,8 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 		DisplayName: "Steward Probe",
 		RelayNotice: "由「Steward Probe」代管转话（来源未经本机用户核实；已禁止「以后不再问」）",
 	})
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		AllowFeedback: true,
 		Req: agent.ApprovalRequest{
 			ID:        "req-steward-1",
@@ -136,8 +137,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 			Detail:    "echo hi",
 			Subject:   "bash:echo",
 		},
-	}}
-	h.app.BumpApprovals()
+	})
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
 	h.settle()
@@ -161,7 +161,8 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 		t.Fatal("点击停止代管后应立即收回代管权并关闭横幅")
 	}
 	// 停止代管后，新到达的带 AllowAlways 的普通审批卡恢复展示分体下拉中的永久允许选项。
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		AllowFeedback: true,
 		Req: agent.ApprovalRequest{
 			ID:          "req-steward-2",
@@ -172,8 +173,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 			Subject:     "bash:echo",
 			AllowAlways: true,
 		},
-	}}
-	h.app.BumpApprovals()
+	})
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
 	h.settle()
@@ -188,7 +188,8 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	// 后端硬门禁回归：Steward 代管期间普通审批仍允许单次放行，但绝不降级 bypass 且禁止永久授权（核心层 ToolContext.Approve 与前端卡片同源约束）。
 	respCh := make(chan agent.ApprovalDecision, 1)
 	h.app.RT.Ext.SetStewardActiveFn(func() bool { return true })
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{
 			ID:          "req-steward-backend",
 			SessionID:   h.app.CurrentID,
@@ -197,8 +198,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 			Subject:     "bash:echo",
 		},
 		RespCh: respCh,
-	}}
-	h.app.BumpApprovals()
+	})
 	chattools.ResolveApproval(&h.app.App, "req-steward-backend", agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman})
 	if got := <-respCh; got.Verdict != agent.VerdictAllowOnce {
 		t.Fatalf("Steward 激活期审批单次放行应正常送达，got=%+v", got)
@@ -390,8 +390,8 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	// Esc 在详情页先退回列表页，不关闭整个设置弹窗。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if !h.app.Settings.SettingsOpen || !h.tester.HasText(m.SettingsPluginsEmptyExternal()) || h.tester.HasText("壳层插件专属配置内容") {
-		t.Fatalf("详情页按 Esc 应先返回插件列表: open=%v texts=%q", h.app.Settings.SettingsOpen, h.tester.Texts())
+	if !h.app.Settings.IsOpen() || !h.tester.HasText(m.SettingsPluginsEmptyExternal()) || h.tester.HasText("壳层插件专属配置内容") {
+		t.Fatalf("详情页按 Esc 应先返回插件列表: open=%v texts=%q", h.app.Settings.IsOpen(), h.tester.Texts())
 	}
 	// 深链 OpenPluginSettings 应直接进入目标插件二级详情页，且点击「返回」或二次 Esc 可退出。
 	h.app.CloseSettings()
@@ -399,8 +399,8 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	h.settle()
 	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, "com.test.shell-demo")
 	h.settle()
-	if !h.app.Settings.SettingsOpen || !h.tester.HasText("壳层插件专属配置内容") {
-		t.Fatalf("OpenPluginSettings 深链应直达插件二级详情页: open=%v texts=%q", h.app.Settings.SettingsOpen, h.tester.Texts())
+	if !h.app.Settings.IsOpen() || !h.tester.HasText("壳层插件专属配置内容") {
+		t.Fatalf("OpenPluginSettings 深链应直达插件二级详情页: open=%v texts=%q", h.app.Settings.IsOpen(), h.tester.Texts())
 	}
 	if err := h.tester.Click(m.CommonBack()); err != nil {
 		t.Fatalf("深链详情页点击返回失败: %v", err)
@@ -411,7 +411,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.Settings.SettingsOpen {
+	if h.app.Settings.IsOpen() {
 		t.Fatal("插件列表页按 Esc 应关闭设置弹窗")
 	}
 
@@ -644,7 +644,8 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 
 	// 1. 提权审批（IsEscalation=true）必须硬拦返回 permission_denied，且不结清审批项。
 	escCh := make(chan agent.ApprovalDecision, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindApproval,
 		Req: agent.ApprovalRequest{
 			ID:           "req-esc-1",
@@ -654,16 +655,16 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 			IsEscalation: true,
 		},
 		RespCh: escCh,
-	}}
-	h.app.BumpApprovals()
+	})
 	assertPermissionDenied("IsEscalation", steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-esc-1", "allow_once"))
-	if len(escCh) != 0 || len(h.app.AgentRuntime.Approvals) != 1 {
-		t.Fatalf("被拦截的提权审批绝不可被结算：respLen=%d pending=%d", len(escCh), len(h.app.AgentRuntime.Approvals))
+	if len(escCh) != 0 || len(h.app.AgentRuntime.Approvals()) != 1 {
+		t.Fatalf("被拦截的提权审批绝不可被结算：respLen=%d pending=%d", len(escCh), len(h.app.AgentRuntime.Approvals()))
 	}
 
 	// 2. 写入 Plume DataDir 的受保护审批同样必须硬拦返回 permission_denied。
 	dataCh := make(chan agent.ApprovalDecision, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindApproval,
 		Req: agent.ApprovalRequest{
 			ID:        "req-datadir-1",
@@ -672,16 +673,16 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 			DiffPath:  filepath.Join(h.app.DataDir, "preferences.json"),
 		},
 		RespCh: dataCh,
-	}}
-	h.app.BumpApprovals()
+	})
 	assertPermissionDenied("DataDirWrite", steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-datadir-1", "allow_once"))
-	if len(dataCh) != 0 || len(h.app.AgentRuntime.Approvals) != 1 {
-		t.Fatalf("被拦截的 DataDir 写审批绝不可被结算：respLen=%d pending=%d", len(dataCh), len(h.app.AgentRuntime.Approvals))
+	if len(dataCh) != 0 || len(h.app.AgentRuntime.Approvals()) != 1 {
+		t.Fatalf("被拦截的 DataDir 写审批绝不可被结算：respLen=%d pending=%d", len(dataCh), len(h.app.AgentRuntime.Approvals()))
 	}
 
 	// 3. 普通非受保护审批允许 allow_once 正常结算。
 	okCh := make(chan agent.ApprovalDecision, 1)
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+	h.app.AgentRuntime.ClearApprovals()
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindApproval,
 		Req: agent.ApprovalRequest{
 			ID:        "req-normal-1",
@@ -690,8 +691,7 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 			Summary:   "echo ok",
 		},
 		RespCh: okCh,
-	}}
-	h.app.BumpApprovals()
+	})
 	if err := steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-normal-1", "allow_once"); err != nil {
 		t.Fatalf("普通审批 allow_once 不应失败: %v", err)
 	}

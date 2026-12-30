@@ -83,8 +83,8 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 	fx.app = &state.App{SidebarOpen: true, Sessions: sessions}
 	fx.app.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts, testSidebarShortcutScheduled})
 	fx.app.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions})
-	fx.host = &Host{
-		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	fx.host = &Host{Deps: Deps{
+		Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost: PluginSlotsHost{
 			RailPages: func(locales.Messages) []stateplugins.RailPageSpec { return pages },
 			HasRailPageSidebar: func(pageID string) bool {
@@ -98,7 +98,7 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 			},
 		},
 		OpenSession: func(id string) { fx.opened = id },
-	}
+	}}
 	return fx
 }
 

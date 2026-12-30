@@ -37,7 +37,7 @@ func TestPopoutBrowserHeaderNewWindowButtonAndInlineTabMoveContextMenu(t *testin
 		},
 		Win: &stubPanelPopoutWin{focused: true},
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			PanelTabIcon:         func(statewf.PanelTabRef) *ui.SVG { return icons.Globe },
 			PanelTabLabel:        func(statewf.PanelTabRef, locales.Messages) string { return "浏览器" },
@@ -53,6 +53,7 @@ func TestPopoutBrowserHeaderNewWindowButtonAndInlineTabMoveContextMenu(t *testin
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 			},
 		},
+	},
 		panelWindows: []*PanelPopoutWindow{pw},
 	}
 
@@ -147,7 +148,7 @@ func TestPopoutMultipleBrowserWindowsStaggeredBounds(t *testing.T) {
 			},
 		},
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			DetachPanelTab: func(tabID int, winID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
@@ -158,6 +159,7 @@ func TestPopoutMultipleBrowserWindowsStaggeredBounds(t *testing.T) {
 			},
 			PanelTabLabel: func(statewf.PanelTabRef, locales.Messages) string { return "浏览器" },
 		},
+	},
 	}
 
 	PopoutPanelTab(a, h, 101)

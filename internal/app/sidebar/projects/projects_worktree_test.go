@@ -24,10 +24,6 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 
 	a := &state.App{
 		RT: state.NewRuntime(state.RuntimeOptions{Dispatch: func(func()) {}}),
-		Projects: []project.Project{
-			{ID: "p-git", Name: "GitProj", Path: gitDir},
-			{ID: "p-plain", Name: "PlainProj", Path: nonGitDir},
-		},
 		Workspace: state.WorkspaceUIState{
 			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{
 				gitDir:    {HasGit: true, GitStatus: gitutil.Status{IsRepo: true, Root: gitDir, Branch: "main"}},
@@ -35,13 +31,17 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 			},
 		},
 	}
+	a.ReplaceProjects([]project.Project{
+		{ID: "p-git", Name: "GitProj", Path: gitDir},
+		{ID: "p-plain", Name: "PlainProj", Path: nonGitDir},
+	})
 	a.Prefs.SetSelectedProjectID("p-git")
 
 	picks := map[string]bool{}
 	activeWorktreeSessions := map[string]bool{}
 	barDelegated := false
 	var delegatedSID, delegatedPaneID, delegatedWinID string
-	host := &Host{
+	host := &Host{Deps: Deps{
 		BuildWorktreeComposerBar: func(sid, paneID, windowID string) {
 			barDelegated = true
 			delegatedSID, delegatedPaneID, delegatedWinID = sid, paneID, windowID
@@ -60,7 +60,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 				delete(picks, pid)
 			}
 		},
-	}
+	}}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -152,25 +152,25 @@ func TestWorkspaceBarWorktreeCoordinatorDirectAndDisabledPluginSafeguard(t *test
 	rt := state.NewRuntime(state.RuntimeOptions{Dispatch: func(func()) {}})
 
 	a := &state.App{
-		RT:       rt,
-		Projects: []project.Project{{ID: "p-git", Name: "GitProj", Path: gitDir}},
+		RT: rt,
 		Workspace: state.WorkspaceUIState{
 			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{
 				gitDir: {HasGit: true, GitStatus: gitutil.Status{IsRepo: true, Root: gitDir, Branch: "main"}},
 			},
 		},
 	}
+	a.ReplaceProjects([]project.Project{{ID: "p-git", Name: "GitProj", Path: gitDir}})
 	a.Prefs.SetSelectedProjectID("p-git")
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	// 仅挂接 Host.Worktree 与插件启用探针，不设置旧回调与 BuildWorktreeComposerBar。
-	v := newView(a, &Host{
+	v := newView(a, &Host{Deps: Deps{
 		Worktree: coord,
 		IsPluginEnabled: func(pluginID string) bool {
 			return pluginID == "plume.worktree" && pluginEnabled
 		},
-	})
+	}})
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))

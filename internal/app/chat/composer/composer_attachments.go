@@ -482,11 +482,11 @@ func (a *view) waitingApprovalForPane(pc paneComposer) bool {
 	if chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) {
 		return true
 	}
-	if len(a.app.AgentRuntime.Approvals) == 0 {
+	if len(a.app.AgentRuntime.Approvals()) == 0 {
 		return false
 	}
 	sid := pc.sid()
-	for _, pa := range a.app.AgentRuntime.Approvals {
+	for _, pa := range a.app.AgentRuntime.Approvals() {
 		if pa != nil && pa.Kind == statewf.RequestKindPlan && (pa.Req.SessionID == "" || (sid != "" && pa.Req.SessionID == sid)) {
 			return true
 		}

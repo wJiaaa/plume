@@ -96,7 +96,9 @@ func TestOpenDirInTerminalTabDelegatesToHostCallback(t *testing.T) {
 		},
 	}
 	v := newView(a, &Host{
-		OpenTerminalInDir: func(dir string) { gotDir = dir },
+		Deps: Deps{
+			OpenTerminalInDir: func(dir string) { gotDir = dir },
+		},
 	})
 
 	// 空白路径不触发回调。

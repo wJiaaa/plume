@@ -171,7 +171,7 @@ func TestAppCloseDrainsWritersAndCancelsViews(t *testing.T) {
 	a.Prefs.SetWideChat(true)
 	a.SavePreferences()
 	if p, err := project.New(projDir, "demo"); err == nil {
-		a.Projects = []project.Project{p}
+		a.ReplaceProjects([]project.Project{p})
 		sidebarproj.SaveProjects(&a.App)
 	}
 

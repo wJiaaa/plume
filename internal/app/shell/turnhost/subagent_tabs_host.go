@@ -152,7 +152,7 @@ func pendingSubagentApprovalDetail(a *state.App, childSessionID string) (bool, s
 	if a == nil || cid == "" {
 		return false, ""
 	}
-	for _, pa := range a.AgentRuntime.Approvals {
+	for _, pa := range a.AgentRuntime.Approvals() {
 		if pa != nil && pa.Req.SessionID == cid {
 			return true, strings.TrimSpace(pa.Req.ToolName)
 		}

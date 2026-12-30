@@ -54,42 +54,39 @@ func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "s-ask-1",
-		AgentRuntime: state.AgentRuntimeState{
-			Approvals: []*state.PendingApproval{
-				{
-					Kind: statewf.RequestKindQuestion,
-					Req: agent.ApprovalRequest{
-						ID:        "ask-url-1",
-						SessionID: "s-ask-1",
-						Title:     "需要完成账号验证",
-					},
-					AskPayload: &workflow.AskUserInput{
-						Questions: []workflow.AskQuestion{{
-							ID:            "q1",
-							Question:      "请先在浏览器完成账号验证，再点击继续。",
-							SelectionMode: "single",
-							Options: []workflow.AskOption{
-								{Label: "已完成验证", Recommended: true},
-								{Label: "稍后再说"},
-							},
-						}},
-						Action: &workflow.AskAction{
-							URL:   targetURL,
-							Label: "前往验证",
-						},
-					},
-					ExpiresAt: time.Now().Add(10 * time.Minute),
+	}
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind: statewf.RequestKindQuestion,
+		Req: agent.ApprovalRequest{
+			ID:        "ask-url-1",
+			SessionID: "s-ask-1",
+			Title:     "需要完成账号验证",
+		},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:            "q1",
+				Question:      "请先在浏览器完成账号验证，再点击继续。",
+				SelectionMode: "single",
+				Options: []workflow.AskOption{
+					{Label: "已完成验证", Recommended: true},
+					{Label: "稍后再说"},
 				},
+			}},
+			Action: &workflow.AskAction{
+				URL:   targetURL,
+				Label: "前往验证",
 			},
 		},
-	}
-	h := &Host{
+		ExpiresAt: time.Now().Add(10 * time.Minute),
+	})
+	h := &Host{Deps: Deps{
 		WorkspaceNav: stubWorkspaceNav{
 			openURL: func(raw, sessionID string, forceExternal bool) error {
 				opened = append(opened, openCall{raw: raw, sessionID: sessionID, forceExternal: forceExternal})
 				return nil
 			},
 		},
+	},
 	}
 	v := newView(a, h)
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
@@ -143,31 +140,28 @@ func TestAskUserCardActionURLFallbackLabel(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "s-ask-fallback",
-		AgentRuntime: state.AgentRuntimeState{
-			Approvals: []*state.PendingApproval{
-				{
-					Kind: statewf.RequestKindQuestion,
-					Req: agent.ApprovalRequest{
-						ID:        "ask-url-fallback",
-						SessionID: "s-ask-fallback",
-						Title:     "打开验证链接",
-					},
-					AskPayload: &workflow.AskUserInput{
-						Questions: []workflow.AskQuestion{{ID: "q1", Question: "请打开下方链接。", Kind: workflow.AskKindText}},
-						Action:    &workflow.AskAction{URL: targetURL},
-					},
-					ExpiresAt: time.Now().Add(10 * time.Minute),
-				},
-			},
-		},
 	}
-	v := newView(a, &Host{
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind: statewf.RequestKindQuestion,
+		Req: agent.ApprovalRequest{
+			ID:        "ask-url-fallback",
+			SessionID: "s-ask-fallback",
+			Title:     "打开验证链接",
+		},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{ID: "q1", Question: "请打开下方链接。", Kind: workflow.AskKindText}},
+			Action:    &workflow.AskAction{URL: targetURL},
+		},
+		ExpiresAt: time.Now().Add(10 * time.Minute),
+	})
+	v := newView(a, &Host{Deps: Deps{
 		WorkspaceNav: stubWorkspaceNav{
 			openURL: func(raw, sessionID string, forceExternal bool) error {
 				opened, openedSID, openedForceExternal = raw, sessionID, forceExternal
 				return nil
 			},
 		},
+	},
 	})
 	p := theme.Compute(true, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
@@ -211,34 +205,31 @@ func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
 			called := false
 			a := &state.App{
 				CurrentID: "s-unsafe",
-				AgentRuntime: state.AgentRuntimeState{
-					Approvals: []*state.PendingApproval{
-						{
-							Kind: statewf.RequestKindQuestion,
-							Req: agent.ApprovalRequest{
-								ID:        "ask-unsafe-" + tc.name,
-								SessionID: "s-unsafe",
-								Title:     "提问",
-							},
-							AskPayload: &workflow.AskUserInput{
-								Questions: []workflow.AskQuestion{{ID: "q1", Question: "请确认下一步", Kind: workflow.AskKindText}},
-								Action: &workflow.AskAction{
-									URL:   tc.actionURL,
-									Label: "危险按钮",
-								},
-							},
-							ExpiresAt: time.Now().Add(10 * time.Minute),
-						},
+			}
+			a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+				Kind: statewf.RequestKindQuestion,
+				Req: agent.ApprovalRequest{
+					ID:        "ask-unsafe-" + tc.name,
+					SessionID: "s-unsafe",
+					Title:     "提问",
+				},
+				AskPayload: &workflow.AskUserInput{
+					Questions: []workflow.AskQuestion{{ID: "q1", Question: "请确认下一步", Kind: workflow.AskKindText}},
+					Action: &workflow.AskAction{
+						URL:   tc.actionURL,
+						Label: "危险按钮",
 					},
 				},
-			}
-			v := newView(a, &Host{
+				ExpiresAt: time.Now().Add(10 * time.Minute),
+			})
+			v := newView(a, &Host{Deps: Deps{
 				WorkspaceNav: stubWorkspaceNav{
 					openURL: func(string, string, bool) error {
 						called = true
 						return nil
 					},
 				},
+			},
 			})
 			cp := a.EnsurePanes().Primary
 			cp.SessionID = "s-unsafe"
@@ -269,10 +260,10 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 	var resolvedPlanID string
 	a := &state.App{
 		CurrentID: "s-plan-1",
-		Models: []pane.ComposerModel{
-			{Id: "openai/gpt-5", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
-		},
 	}
+	a.ReplaceModels([]pane.ComposerModel{
+		{Id: "openai/gpt-5", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
+	})
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-plan-1"
 	pa := &state.PendingApproval{
@@ -284,10 +275,11 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(15 * time.Minute),
 	}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		ResolvePlanApproval: func(id string, reply statewf.PlanReply) {
 			resolvedPlanID, resolvedPlan = id, reply
 		},
+	},
 	}
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 

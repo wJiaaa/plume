@@ -56,11 +56,10 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 		{
 			name: "删除会话对话框",
 			open: func(t *testing.T, h *harness, sessionID string) {
-				h.app.SessionList.ConfirmDelete = &statenav.SessionDeleteState{
+				h.app.SessionList.OpenDeleteConfirm(&statenav.SessionDeleteState{
 					SessionID: sessionID, Title: "locale probe", HasWorktree: true,
 					WorktreeBranch: "feat/x", WorktreeUncommitted: []string{"a.go"},
-				}
-				h.app.SidebarSignals().BumpMenus()
+				})
 				h.settle()
 			},
 			wants: []string{en.SessionDeleteTitle()},
@@ -70,7 +69,8 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			open: func(t *testing.T, h *harness, sessionID string) {
 				h.app.CommitActiveSession(sessionID)
 				h.app.SyncStageNav()
-				h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+				h.app.AgentRuntime.ClearApprovals()
+				h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 					AllowFeedback: true,
 					Req: agent.ApprovalRequest{
 						ID: "ap-locale-1", SessionID: sessionID, ToolName: "bash",
@@ -78,8 +78,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					},
 					RespCh:    make(chan agent.ApprovalDecision, 1),
 					ExpiresAt: h.now().Add(3 * time.Minute),
-				}}
-				h.app.BumpApprovals()
+				})
 				h.settle()
 				// 同步展开分体下拉，一并校验“以后不再问”在语言切换时不关闭且原地翻成英文。
 				clickOrFatal(t, h, locales.In("zh-Hans").ApprovalMoreOptionsAria())
@@ -97,14 +96,14 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			open: func(t *testing.T, h *harness, sessionID string) {
 				h.app.CommitActiveSession(sessionID)
 				h.app.SyncStageNav()
-				h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+				h.app.AgentRuntime.ClearApprovals()
+				h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 					Req: agent.ApprovalRequest{
 						ID: "ap-locale-other", SessionID: "s-other", ToolName: "bash",
 						Title: "Run other command?",
 					},
 					RespCh: make(chan agent.ApprovalDecision, 1),
-				}}
-				h.app.BumpApprovals()
+				})
 				h.settle()
 			},
 			wants: []string{en.ApprovalJumpButton()},

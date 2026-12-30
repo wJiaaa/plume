@@ -23,11 +23,11 @@ func TestRailMetersHiddenWhenEmpty(t *testing.T) {
 
 	countButtons := func(readMeters func() []stateplugins.RailMeterItem) int {
 		a := &state.App{}
-		h := &Host{
+		h := &Host{Deps: Deps{
 			PluginSlotsHost:         PluginSlotsHost{RailMeters: readMeters},
 			ToggleCmdK:              func() {},
 			UnreadNotificationCount: func() int { return 0 },
-		}
+		}}
 		tester := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
 			BuildTopRightMeters(a, h, 40, 46, 1000, true)
@@ -81,14 +81,14 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 	}
 
 	a := &state.App{}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items }},
 		ToggleCmdK:              func() {},
 		UnreadNotificationCount: func() int { return 0 },
 		OpenPluginSettings: func(pluginID string) {
 			openedSettingsID = pluginID
 		},
-	}
+	}}
 
 	p := theme.Compute(true, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
@@ -167,11 +167,11 @@ func TestRailMetersCapAtFour(t *testing.T) {
 	}
 
 	a := &state.App{}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items }},
 		ToggleCmdK:              func() {},
 		UnreadNotificationCount: func() int { return 0 },
-	}
+	}}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
@@ -216,11 +216,11 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 		},
 	}
 	a2 := &state.App{SidebarOpen: true}
-	h2 := &Host{
-		Sessions:                &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h2 := &Host{Deps: Deps{
+		Sessions:                &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items2 }},
 		UnreadNotificationCount: func() int { return 0 },
-	}
+	}}
 	if w := TopRightMetersReservedWidth(a2, h2, 1000, true); w <= 0 {
 		t.Fatalf("有可见用量环时 TopRightMetersReservedWidth 应大于 0，got=%v", w)
 	}
@@ -270,12 +270,12 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 		{ID: "m4", PluginID: "p4", Title: "Meter 4", IconName: "openai", Order: 40, Rings: []stateplugins.RailMeterRing{{Label: "每周配额", RemainingPercent: 95}}},
 	}
 	a4 := &state.App{SidebarOpen: true}
-	h4 := &Host{
-		Sessions:                &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
+	h4 := &Host{Deps: Deps{
+		Sessions:                &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
 		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items4 }},
 		UnreadNotificationCount: func() int { return 0 },
 		OpenPluginSettings:      func(id string) { openedPlugin = id },
-	}
+	}}
 	t4 := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
@@ -351,10 +351,10 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 	}
 
 	a := &state.App{}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items }},
 		UnreadNotificationCount: func() int { return 0 },
-	}
+	}}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
@@ -407,10 +407,10 @@ func TestRailMeterPopoverClosesOnWindowBlur(t *testing.T) {
 	}
 
 	a := &state.App{}
-	h := &Host{
+	h := &Host{Deps: Deps{
 		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items }},
 		UnreadNotificationCount: func() int { return 0 },
-	}
+	}}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
