@@ -43,7 +43,7 @@ func (g *flowGraph) ensureNode(id, label string, shape flowShape, sub string) *f
 	if label == "" {
 		label = id
 	}
-	n := &flowNode{id: id, label: label, shape: shape, subgraph: sub}
+	n := &flowNode{id: id, label: label, shape: shape, subgraph: sub, tone: len(g.nodes)}
 	g.nodeMap[id] = n
 	g.nodes = append(g.nodes, n)
 	return n
@@ -67,7 +67,8 @@ var (
 	}
 )
 
-func parseFlowchart(dir string, lines []string) (*flowGraph, error) {
+// parseFlowchart 解析流程图正文；draft 表示还没写完，此时允许 subgraph 尚未闭合。
+func parseFlowchart(dir string, lines []string, draft bool) (*flowGraph, error) {
 	g := newFlowGraph(dir)
 	var subStack []*flowSubgraph
 	curSub := func() string {
@@ -102,11 +103,8 @@ func parseFlowchart(dir string, lines []string) (*flowGraph, error) {
 			}
 		}
 	}
-	if len(subStack) > 0 {
+	if len(subStack) > 0 && !draft {
 		return nil, errors.New("unclosed subgraph in flowchart")
-	}
-	if len(g.nodes) == 0 {
-		return nil, errors.New("flowchart has no nodes")
 	}
 	for _, n := range g.nodes {
 		if n.subgraph != "" {
@@ -373,9 +371,6 @@ func parseStateDiagram(lines []string) (*flowGraph, error) {
 				}
 			}
 		}
-	}
-	if len(g.nodes) == 0 {
-		return nil, errors.New("stateDiagram has no states")
 	}
 	if err := g.checkLimits(); err != nil {
 		return nil, err

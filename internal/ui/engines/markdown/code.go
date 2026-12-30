@@ -37,6 +37,9 @@ func (b *CodeBlockView) Code() string { return b.cs.text.Get() }
 // Open 报告代码围栏是否尚未闭合；在绑定中调用会自动订阅闭合事件。
 func (b *CodeBlockView) Open() bool { return b.cs.open.Get() }
 
+// Writing 报告代码是否还在生成；与 Open 不同，正文停下后即使围栏始终没有闭合也为假。在绑定中调用会自动订阅。
+func (b *CodeBlockView) Writing() bool { return b.cs.writing.Get() }
+
 // LineCount 返回当前代码块的行数；在绑定中调用会自动订阅行数增长。
 func (b *CodeBlockView) LineCount() int { return b.cs.lineCount.Get() }
 
@@ -65,7 +68,7 @@ type codeState struct {
 	blockStart, blockEnd, lineCache int
 	list                            *ui.Signal[[]*codeChunk]
 	text                            *ui.Signal[string]
-	open, copied                    *ui.Signal[bool]
+	open, writing, copied           *ui.Signal[bool]
 	lineCount                       *ui.Signal[int]
 }
 
@@ -88,7 +91,7 @@ func (st *viewState) syncCode(r *blockRow, j int) {
 		if cs == nil {
 			cs = &codeState{
 				list: ui.NewSignalFunc[[]*codeChunk](nil, slices.Equal), text: ui.NewSignal(""),
-				open: ui.NewSignal(false), lineCount: ui.NewSignal(0), copied: ui.NewSignal(false),
+				open: ui.NewSignal(false), writing: ui.NewSignal(false), lineCount: ui.NewSignal(0), copied: ui.NewSignal(false),
 			}
 			r.code = cs
 		}
@@ -124,6 +127,7 @@ func (st *viewState) syncCode(r *blockRow, j int) {
 			}
 		}
 	}
+	cs.writing.Set(b.Open && st.active)
 	sameRange := !langChanged && !themeChanged && !searchChanged && cs.docVersion != 0 && cs.blockStart == b.Start && cs.blockEnd == b.End && cs.lineCache == n
 	if sameRange && cs.open.Peek() == b.Open && st.fade == nil && !anyChunkDirty(cs.chunks) {
 		return

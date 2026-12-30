@@ -149,6 +149,7 @@ func (st *viewState) update(text string, streaming bool) {
 	shown, revealing := st.reveal.Step(text, streaming, st.o.Reveal)
 	edited := st.reveal.LastEdited()
 	activeStream := streaming || revealing
+	st.active = activeStream
 	st.doc.SetStreaming(activeStream)
 
 	rawShown := text[:shown]

@@ -3,8 +3,7 @@ package diagram
 import (
 	"fmt"
 	"math"
-	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,8 +117,15 @@ func TestMermaidSevenDiagramTypesAndDarkMixPalette(t *testing.T) {
 			if err != nil {
 				t.Fatalf("light RenderMermaid failed: %v", err)
 			}
-			if resLight.Kind != tc.kind || resLight.SVG == nil {
-				t.Fatalf("unexpected kind=%q svg=%v", resLight.Kind, resLight.SVG)
+			if resLight.Kind != tc.kind || (resLight.SVG == nil) == (resLight.Flow == nil) {
+				t.Fatalf("unexpected kind=%q svg=%v flow=%v", resLight.Kind, resLight.SVG, resLight.Flow)
+			}
+			if resLight.Flow != nil {
+				lit, unlit := drawFlow(resLight.Flow, light, nil), drawFlow(resLight.Flow, dark, nil)
+				if inkCount(lit) == 0 || slices.Equal(lit.Pix, unlit.Pix) {
+					t.Fatalf("流程图应画出内容，且明暗两套颜色不同")
+				}
+				return
 			}
 			if unsup := resLight.SVG.Unsupported(); len(unsup) > 0 {
 				t.Fatalf("mermaid SVG has unsupported features: %v", unsup)
@@ -228,14 +234,9 @@ func TestMermaidCyclicFlowchartLimitsSubgraphAndCacheKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("subgraph render failed: %v", err)
 	}
-	reY := regexp.MustCompile(`\by="(-?[0-9]+(?:\.[0-9]+)?)"`)
-	for _, m := range reY.FindAllStringSubmatch(subRes.RawSVG, -1) {
-		v, err := strconv.ParseFloat(m[1], 64)
-		if err != nil {
-			t.Fatalf("invalid y attr %q: %v", m[1], err)
-		}
-		if v < 0 {
-			t.Fatalf("found negative y=%v in subgraph SVG:\n%s", v, subRes.RawSVG)
+	for _, n := range subRes.Flow.graph.nodes {
+		if top := n.y - flowGroupPad - flowGroupTitle; top < 0 {
+			t.Fatalf("分组边框与标题超出图的顶边：y=%v", top)
 		}
 	}
 
@@ -257,7 +258,7 @@ func TestMermaidCyclicFlowchartLimitsSubgraphAndCacheKey(t *testing.T) {
 
 	// L3-15: Mermaid 缓存键包含 Surface/Card/Border/Series[1..4]
 	ClearCaches()
-	src := "flowchart TD\n  A --> B --> C"
+	src := "classDiagram\n  A <|-- B\n  B <|-- C"
 	p1 := theme.Compute(false, theme.AccentBlue, 0.5)
 	p2 := p1
 	p2.Ok = style.Hex("#11aa22")
@@ -283,7 +284,7 @@ func TestDiagramRenderInMyGo1Tester(t *testing.T) {
 	if err != nil || mathRes.SVG == nil {
 		t.Fatalf("RenderMath failed: %v", err)
 	}
-	mermRes, err := RenderMermaid("flowchart LR\n  A[Start] --> B[End]", p)
+	mermRes, err := RenderMermaid("sequenceDiagram\n  A->>B: Start\n  B->>A: End", p)
 	if err != nil || mermRes.SVG == nil {
 		t.Fatalf("RenderMermaid failed: %v", err)
 	}
@@ -346,16 +347,20 @@ func TestERDiagramHidesSyntaxAndFitsText(t *testing.T) {
 func TestMermaidTilesCoverOversizedDiagram(t *testing.T) {
 	ClearCaches()
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
-	chain := func(dir string, n int) string {
+	// 时序图消息越多越高，参与者越多越宽。
+	talk := func(people, messages int) string {
 		var sb strings.Builder
-		sb.WriteString("flowchart " + dir + "\n")
-		for i := 1; i < n; i++ {
-			fmt.Fprintf(&sb, "  N%d --> N%d\n", i, i+1)
+		sb.WriteString("sequenceDiagram\n")
+		for i := range people {
+			fmt.Fprintf(&sb, "  participant P%d\n", i)
+		}
+		for i := range messages {
+			fmt.Fprintf(&sb, "  P%d->>P%d: 第 %d 条\n", i%people, (i+1)%people, i)
 		}
 		return sb.String()
 	}
 
-	small, err := RenderMermaid(chain("TD", 5), p)
+	small, err := RenderMermaid(talk(2, 3), p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,13 +368,13 @@ func TestMermaidTilesCoverOversizedDiagram(t *testing.T) {
 		t.Fatalf("常规尺寸的图应整张直绘，实际切成 %d 行", len(small.Tiles))
 	}
 
-	for _, dir := range []string{"TD", "LR"} {
-		res, err := RenderMermaid(chain(dir, 45), p)
+	for name, src := range map[string]string{"竖长": talk(2, 60), "横宽": talk(20, 3)} {
+		res, err := RenderMermaid(src, p)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(res.Tiles) == 0 {
-			t.Fatalf("%s 图 %.0f x %.0f 应切片", dir, res.Width, res.Height)
+			t.Fatalf("%s图 %.0f x %.0f 应切片", name, res.Width, res.Height)
 		}
 		var height float32
 		for _, row := range res.Tiles {
@@ -381,12 +386,12 @@ func TestMermaidTilesCoverOversizedDiagram(t *testing.T) {
 				width += tile.Width
 			}
 			if d := width - res.Width; d > 0.01 || d < -0.01 {
-				t.Fatalf("%s 图一行切片总宽 %.2f，整图宽 %.2f", dir, width, res.Width)
+				t.Fatalf("%s图一行切片总宽 %.2f，整图宽 %.2f", name, width, res.Width)
 			}
 			height += row[0].Height
 		}
 		if d := height - res.Height; d > 0.01 || d < -0.01 {
-			t.Fatalf("%s 图切片总高 %.2f，整图高 %.2f", dir, height, res.Height)
+			t.Fatalf("%s图切片总高 %.2f，整图高 %.2f", name, height, res.Height)
 		}
 	}
 

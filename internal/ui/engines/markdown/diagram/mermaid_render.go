@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -51,41 +52,52 @@ type MermaidPalette struct {
 	DarkKey int       // 量化后的 DarkMix 缓存桶（0..20）
 }
 
-// PaletteFromTheme 从 Plume 语义色板与连续 DarkMix 派生 11 色 Mermaid 调色板，零硬编码 #hex、零 p.Dark 硬切。
-func PaletteFromTheme(p theme.Palette) MermaidPalette {
-	mix := p.DarkMix
-	if mix < 0 {
-		mix = 0
-	}
-	if mix > 1 {
-		mix = 1
-	}
-	surface := p.Card.Alpha(theme.Lerp(0.55, 0.42, mix))
+// mermaidInk 是图表用到的全部颜色，流程图直接拿来绘制，其余图表写进 SVG。
+type mermaidInk struct {
+	surface, card, subtle, text, muted, border, edge style.Color
+	series                                           [5]style.Color
+}
+
+// inkFromTheme 从语义色板与连续 DarkMix 派生图表颜色，零硬编码 #hex、零 p.Dark 硬切。
+func inkFromTheme(p theme.Palette) mermaidInk {
+	mix := max(0, min(1, p.DarkMix))
 	card := p.Float
 	if !card.IsSet() || card.A == 0 {
 		card = p.Card
 	}
-	subtle := p.Ink.Alpha(theme.Lerp(0.035, 0.055, mix))
-	edge := p.InkMuted.Alpha(theme.Lerp(0.75, 0.80, mix))
-
-	soften := theme.Lerp(0.12, 0.16, mix)
-	s0 := p.Accent.MixOklab(p.Ink, soften)
-	s1 := p.Ok.MixOklab(p.Ink, soften)
-	s2 := p.Violet.MixOklab(p.Ink, soften)
-	s3 := p.Warning.MixOklab(p.Ink, soften)
-	s4 := p.Danger.MixOklab(p.Ink, soften)
-
-	return MermaidPalette{
-		Surface: cssRGBA(surface),
-		Card:    cssRGBA(card),
-		Subtle:  cssRGBA(subtle),
-		Text:    cssRGBA(p.Ink),
-		Muted:   cssRGBA(p.InkMuted),
-		Border:  cssRGBA(p.Line),
-		Edge:    cssRGBA(edge),
-		Series:  [5]string{cssRGBA(s0), cssRGBA(s1), cssRGBA(s2), cssRGBA(s3), cssRGBA(s4)},
-		DarkKey: int(math.Round(float64(mix) * 20)),
+	ink := mermaidInk{
+		surface: p.Card.Alpha(theme.Lerp(0.55, 0.42, mix)),
+		card:    card,
+		subtle:  p.Ink.Alpha(theme.Lerp(0.035, 0.055, mix)),
+		text:    p.Ink,
+		muted:   p.InkMuted,
+		border:  p.Line,
+		edge:    p.InkMuted.Alpha(theme.Lerp(0.75, 0.80, mix)),
 	}
+	soften := theme.Lerp(0.12, 0.16, mix)
+	for i, c := range [5]style.Color{p.Accent, p.Ok, p.Violet, p.Warning, p.Danger} {
+		ink.series[i] = c.MixOklab(p.Ink, soften)
+	}
+	return ink
+}
+
+// PaletteFromTheme 把图表颜色写成 SVG 可用的字符串。
+func PaletteFromTheme(p theme.Palette) MermaidPalette {
+	ink := inkFromTheme(p)
+	out := MermaidPalette{
+		Surface: cssRGBA(ink.surface),
+		Card:    cssRGBA(ink.card),
+		Subtle:  cssRGBA(ink.subtle),
+		Text:    cssRGBA(ink.text),
+		Muted:   cssRGBA(ink.muted),
+		Border:  cssRGBA(ink.border),
+		Edge:    cssRGBA(ink.edge),
+		DarkKey: int(math.Round(float64(max(0, min(1, p.DarkMix))) * 20)),
+	}
+	for i, c := range ink.series {
+		out.Series[i] = cssRGBA(c)
+	}
+	return out
 }
 
 var (
@@ -109,6 +121,9 @@ func sanitizeMermaidLabel(raw string) string {
 	return strings.TrimSpace(s)
 }
 
+// errEmptyMermaid 表示源码里还没有任何有效内容。
+var errEmptyMermaid = errors.New("empty mermaid diagram")
+
 func preprocessMermaidLines(src string) ([]string, error) {
 	if len(src) > 65536 {
 		return nil, errors.New("mermaid source exceeds size limit")
@@ -130,9 +145,42 @@ func preprocessMermaidLines(src string) ([]string, error) {
 		lines = append(lines, t)
 	}
 	if len(lines) == 0 {
-		return nil, errors.New("empty mermaid diagram")
+		return nil, errEmptyMermaid
 	}
 	return lines, nil
+}
+
+// mermaidHead 从首行认出图表类型；流程图另返回方向。
+func mermaidHead(header string) (kind MermaidKind, dir string, err error) {
+	fields := strings.Fields(header)
+	if len(fields) == 0 {
+		return "", "", errors.New("missing mermaid diagram header")
+	}
+	switch head := fields[0]; head {
+	case "flowchart", "graph":
+		if len(fields) < 2 {
+			return MermaidFlowchart, "TD", nil
+		}
+		switch dir = strings.ToUpper(fields[1]); dir {
+		case "TD", "TB", "LR", "RL", "BT":
+			return MermaidFlowchart, dir, nil
+		}
+		return "", "", fmt.Errorf("unsupported flowchart direction %q", fields[1])
+	case "stateDiagram", "stateDiagram-v2":
+		return MermaidState, "", nil
+	case "sequenceDiagram", "classDiagram", "pie", "gantt", "erDiagram":
+		return MermaidKind(head), "", nil
+	default:
+		return "", "", fmt.Errorf("unsupported mermaid diagram type %q", head)
+	}
+}
+
+// parseFlow 解析流程图或状态图正文。
+func parseFlow(kind MermaidKind, dir string, body []string, draft bool) (*flowGraph, error) {
+	if kind == MermaidState {
+		return parseStateDiagram(body)
+	}
+	return parseFlowchart(dir, body, draft)
 }
 
 // ParseMermaid 先对源码做严格安全清洗与结构校验，再构建完整图表 AST；残缺或未知语法返回错误。
@@ -141,72 +189,58 @@ func ParseMermaid(src string) (*MermaidDoc, error) {
 	if err != nil {
 		return nil, err
 	}
-	header := lines[0]
-	fields := strings.Fields(header)
-	if len(fields) == 0 {
-		return nil, errors.New("missing mermaid diagram header")
+	header, body := lines[0], lines[1:]
+	kind, dir, err := mermaidHead(header)
+	if err != nil {
+		return nil, err
 	}
-	head, body := fields[0], lines[1:]
-
-	switch {
-	case head == "flowchart" || head == "graph":
-		dir := "TD"
-		if len(fields) >= 2 {
-			d := strings.ToUpper(fields[1])
-			switch d {
-			case "TD", "TB", "LR", "RL", "BT":
-				dir = d
-			default:
-				return nil, fmt.Errorf("unsupported flowchart direction %q", fields[1])
-			}
-		}
-		fg, err := parseFlowchart(dir, body)
+	switch kind {
+	case MermaidFlowchart, MermaidState:
+		fg, err := parseFlow(kind, dir, body, false)
 		if err != nil {
 			return nil, err
 		}
-		return &MermaidDoc{Kind: MermaidFlowchart, Flow: fg}, nil
-	case head == "sequenceDiagram":
+		if len(fg.nodes) == 0 {
+			return nil, fmt.Errorf("%s has no nodes", kind)
+		}
+		return &MermaidDoc{Kind: kind, Flow: fg}, nil
+	case MermaidSequence:
 		sd, err := parseSequenceDiagram(body)
 		if err != nil {
 			return nil, err
 		}
 		return &MermaidDoc{Kind: MermaidSequence, Seq: sd}, nil
-	case head == "stateDiagram" || head == "stateDiagram-v2":
-		fg, err := parseStateDiagram(body)
-		if err != nil {
-			return nil, err
-		}
-		return &MermaidDoc{Kind: MermaidState, Flow: fg}, nil
-	case head == "classDiagram":
+	case MermaidClass:
 		cd, err := parseClassDiagram(body)
 		if err != nil {
 			return nil, err
 		}
 		return &MermaidDoc{Kind: MermaidClass, Class: cd}, nil
-	case head == "pie":
+	case MermaidPie:
 		pc, err := parsePieChart(header, body)
 		if err != nil {
 			return nil, err
 		}
 		return &MermaidDoc{Kind: MermaidPie, Pie: pc}, nil
-	case head == "gantt":
+	case MermaidGantt:
 		gc, err := parseGanttChart(body)
 		if err != nil {
 			return nil, err
 		}
 		return &MermaidDoc{Kind: MermaidGantt, Gantt: gc}, nil
-	case head == "erDiagram":
+	case MermaidER:
 		er, err := parseERDiagram(body)
 		if err != nil {
 			return nil, err
 		}
 		return &MermaidDoc{Kind: MermaidER, ER: er}, nil
 	default:
-		return nil, fmt.Errorf("unsupported mermaid diagram type %q", head)
+		return nil, fmt.Errorf("unsupported mermaid diagram type %q", kind)
 	}
 }
 
-// RenderMermaid 执行「先 Parse 后 Render」离线矢量排版并经 400 条 LRU 缓存（含负缓存）输出 ui.ParseSVG 结果。
+// RenderMermaid 执行「先 Parse 后 Render」离线排版并经 400 条 LRU 缓存（含负缓存）返回结果：
+// 流程图与状态图给出可直接绘制的 FlowScene，其余类型给出 SVG。
 func RenderMermaid(src string, p theme.Palette) (MermaidResult, error) {
 	pal := PaletteFromTheme(p)
 	cacheKey := fmt.Sprintf("m:%d:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s",
@@ -231,7 +265,8 @@ func renderMermaidBuiltin(src string, pal MermaidPalette) (MermaidResult, error)
 	var w, h float64
 	switch doc.Kind {
 	case MermaidFlowchart, MermaidState:
-		raw, w, h = renderFlowSVG(doc.Flow, pal)
+		scene := newFlowScene(doc.Flow)
+		return MermaidResult{Width: scene.Width, Height: scene.Height, Kind: doc.Kind, Flow: scene}, nil
 	case MermaidSequence:
 		raw, w, h = renderSequenceSVG(doc.Seq, pal)
 	case MermaidClass:

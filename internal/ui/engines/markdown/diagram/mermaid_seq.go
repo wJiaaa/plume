@@ -4,6 +4,7 @@ package diagram
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -366,4 +367,21 @@ func renderSequenceSVG(d *seqDiagram, pal MermaidPalette) (string, float64, floa
 
 	sb.WriteString(`</svg>`)
 	return sb.String(), totalW, totalH
+}
+
+func drawArrowHeadSVG(sb *strings.Builder, x1, y1, x2, y2 float64, horiz bool, col string) {
+	dx, dy := x2-x1, y2-y1
+	if !horiz {
+		dx = 0
+	} else {
+		dy = 0
+	}
+	if dx == 0 && dy == 0 {
+		dy = 1
+	}
+	ang := math.Atan2(dy, dx)
+	const sz = 7.5
+	a1, a2 := ang+math.Pi*0.82, ang-math.Pi*0.82
+	fmt.Fprintf(sb, `<polygon points="%s,%s %s,%s %s,%s" fill="%s"/>`,
+		fmtF(x2), fmtF(y2), fmtF(x2+sz*math.Cos(a1)), fmtF(y2+sz*math.Sin(a1)), fmtF(x2+sz*math.Cos(a2)), fmtF(y2+sz*math.Sin(a2)), col)
 }

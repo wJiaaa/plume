@@ -520,7 +520,7 @@ func TestMermaidThemeAnimationQuantizesRebuildCount(t *testing.T) {
 	lightPal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	darkPal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 
-	md := "```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```"
+	md := "```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```"
 	sv := &state.SessionView{
 		Id:       "sess-mermaid-quant",
 		Messages: []*statetranscript.ChatMessage{{Id: 88, Seq: 1, Mine: false, Text: md, Done: true}},
@@ -531,19 +531,14 @@ func TestMermaidThemeAnimationQuantizesRebuildCount(t *testing.T) {
 		Views:     map[string]*state.SessionView{"sess-mermaid-quant": sv},
 	}
 
-	// 验证连续 20 帧明暗动画插值下 mermaidBlockKey 仅在量化步进边界变化（≤ 5 个唯一键），
+	// 验证连续 20 帧明暗动画插值下 mermaidPictureKey 仅在量化步进边界变化（≤ 5 个唯一键），
 	// 且动画结束（Animating=false）后立即恢复精确色板并产出最终键。
-	seenAnimKeys := map[mermaidBlockKey]struct{}{}
+	seenAnimKeys := map[mermaidPictureKey]struct{}{}
 	for step := range 20 {
 		mix := float32(step) / 19.0
 		p := theme.Mix(lightPal, darkPal, mix)
 		p.Animating = true
-		mk := mermaidBlockKey{
-			code:      "flowchart LR\n  A[Start] --> B[End]\n",
-			animating: p.Animating,
-			darkMixQ:  uint8(theme.QuantizedDarkMix(p.DarkMix)*4 + 0.5),
-		}
-		seenAnimKeys[mk] = struct{}{}
+		seenAnimKeys[mermaidPictureKeyOf("sequenceDiagram\n  A->>B: hi\n", p)] = struct{}{}
 	}
 	if len(seenAnimKeys) > 5 {
 		t.Fatalf("20 帧主题明暗插值期间 Mermaid 键应量化至 ≤ 5 阶，实际=%d", len(seenAnimKeys))

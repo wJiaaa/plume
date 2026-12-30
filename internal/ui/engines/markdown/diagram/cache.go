@@ -29,8 +29,9 @@ type MathResult struct {
 	FontSize float32
 }
 
-// MermaidResult 描述一次 Mermaid 图表离线矢量排版的结果。
+// MermaidResult 描述一次 Mermaid 图表离线排版的结果：流程图与状态图只有 Flow，其余类型只有 SVG 与切片。
 type MermaidResult struct {
+	Flow   *FlowScene
 	SVG    *ui.SVG
 	RawSVG string
 	Width  float32

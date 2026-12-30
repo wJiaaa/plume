@@ -210,6 +210,7 @@ type viewState struct {
 	lastRaw, anchor                       string
 	lastAnchor                            string
 	tailCached, lastTailModified, ticking bool
+	active                                bool // 正文还在生成，或还没放完
 	sb                                    spanBuilder
 	fade                                  func(src int) float32
 	streamEffect                          func(src int, base style.Color, fontSize float32) syntax.StreamSpanEffect

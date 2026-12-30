@@ -28167,6 +28167,18 @@ func (msgs Messages) RichUiStreaming() string {
 	return Catalog.Format(msgs.locale, "richUiStreaming", nil)
 }
 
+// MermaidDrawing says "正在画图…"
+// in the language the app shows.
+func MermaidDrawing() string {
+	return Catalog.Say("mermaidDrawing", nil)
+}
+
+// MermaidDrawing says "正在画图…"
+// in the language of msgs.
+func (msgs Messages) MermaidDrawing() string {
+	return Catalog.Format(msgs.locale, "mermaidDrawing", nil)
+}
+
 // RichUiSent says "已发送"
 // in the language the app shows.
 func RichUiSent() string {
