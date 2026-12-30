@@ -1,0 +1,182 @@
+// rules_test.go 验证规范弹窗：两页读写、草稿保留、未保存确认、外部改动冲突、错误文案、热切换语言与大文件流畅度。
+package knowledge
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/core/agent/prompt"
+)
+
+const sampleRules = "# 开发约定\n\n## 目录\n- src/pages：页面，一个目录一个页面\n- src/shared：公共组件和工具，改动前先看谁在用\n\n## 提交前\n- 跑 pnpm check，类型和测试都要过\n- 提交信息用中文，写清改了什么\n"
+
+func (f *fixture) typeInto(label, text string) {
+	f.t.Helper()
+	if err := f.tt.Focus(label); err != nil {
+		f.t.Fatalf("聚焦 %q 失败：%v", label, err)
+	}
+	f.tt.Type(text)
+	f.settle()
+}
+
+const editorLabel = "希望 Plume 在这个项目里怎么配合你？"
+
+func TestRulesDialogSavesSharedAndPersonal(t *testing.T) {
+	f := newFixture(t)
+	shared := filepath.Join(f.repo, "AGENTS.md")
+	if err := os.WriteFile(shared, []byte(sampleRules), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.open(KindRules, f.repo)
+	f.want("shop-web 的规范", "项目成员共用", "仅自己", "存在仓库里，提交后所有成员共用。", "AGENTS.md", "所有项目通用的规范", "保存")
+	if !f.tt.Focused(editorLabel) {
+		t.Fatal("打开后焦点应在编辑框")
+	}
+	f.snap("rules-shared")
+
+	f.typeInto(editorLabel, "新增一条\n")
+	f.click("保存")
+	f.want("已保存")
+	if got := readFile(t, shared); !strings.Contains(got, "新增一条") || !strings.Contains(got, "跑 pnpm check") {
+		t.Fatalf("共用规范没有写入：%q", got)
+	}
+	f.tt.Advance(savedFeedbackDuration + 100*time.Millisecond)
+	f.settle()
+	f.wantNo("已保存")
+
+	f.click("仅自己")
+	f.want("只存在这台电脑，只对这个项目生效。", "保存后创建")
+	f.wantNo("PERSONAL.md")
+	f.snap("rules-personal-empty")
+	f.typeInto(editorLabel, "回答先说结论")
+	f.tt.Key(ui.Cmd, ui.KeyS)
+	f.settle()
+	f.want("已保存")
+	doc, err := prompt.ReadProjectInstruction(prompt.ReadProjectInstructionInput{CWD: f.repo, DataDir: f.dataDir, Scope: prompt.InstructionScopePersonal})
+	if err != nil || doc.Content != "回答先说结论" {
+		t.Fatalf("个人规范没有写入：%+v err=%v", doc, err)
+	}
+	entries, err := os.ReadDir(f.repo)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("仓库里不应出现新文件：%v err=%v", entries, err)
+	}
+}
+
+func TestRulesDialogKeepsDraftsAndConfirmsBeforeLeaving(t *testing.T) {
+	f := newFixture(t)
+	f.open(KindRules, f.repo)
+	f.want("AGENTS.md", "保存后创建")
+	f.click("仅自己")
+	f.typeInto(editorLabel, "没保存的草稿")
+	f.click("项目成员共用")
+	f.click("仅自己")
+	f.want("没保存的草稿")
+
+	f.tt.Key(0, ui.KeyEscape)
+	f.settle()
+	f.want("还有没保存的修改", "放弃", "继续编辑")
+	f.snap("rules-unsaved")
+	f.click("继续编辑")
+	f.want("没保存的草稿")
+	f.click("所有项目通用的规范")
+	f.want("还有没保存的修改")
+	if f.rules != 0 {
+		t.Fatal("确认前不应跳转")
+	}
+	f.click("放弃")
+	if !f.closed() || f.rules != 1 {
+		t.Fatalf("放弃后应关闭并跳到设置：closed=%v rules=%d", f.closed(), f.rules)
+	}
+	f.open(KindRules, f.repo)
+	f.click("仅自己")
+	f.wantNo("没保存的草稿")
+	f.tt.Key(0, ui.KeyEscape)
+	f.settle()
+	if !f.closed() {
+		t.Fatal("没有改动时 Esc 应直接关闭")
+	}
+}
+
+func TestRulesDialogConflictSymlinkAndPermission(t *testing.T) {
+	f := newFixture(t)
+	shared := filepath.Join(f.repo, "AGENTS.md")
+	if err := os.WriteFile(shared, []byte("第一版\r\n第二行\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.open(KindRules, f.repo)
+	f.typeInto(editorLabel, "我的修改 ")
+	if err := os.WriteFile(shared, []byte("外部版本\r\n第二行\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.click("保存")
+	f.want("文件在别处改过，重新载入会丢掉这里的修改", "重新载入", "我的修改")
+	f.snap("rules-conflict")
+	if got := readFile(t, shared); got != "外部版本\r\n第二行\r\n" {
+		t.Fatalf("冲突时不得覆盖磁盘：%q", got)
+	}
+	f.click("重新载入")
+	f.want("外部版本")
+	f.wantNo("我的修改", "文件在别处改过")
+	f.typeInto(editorLabel, "补充 ")
+	f.click("保存")
+	if got := readFile(t, shared); strings.Count(got, "\r\n") != 2 || strings.Count(got, "\n") != 2 || !strings.Contains(got, "补充") {
+		t.Fatalf("保存应保留原来的 CRLF 换行：%q", got)
+	}
+
+	if os.Getuid() == 0 {
+		return
+	}
+	if err := os.Chmod(f.repo, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.repo, 0o755) }) // 恢复权限供临时目录清理，失败由 TempDir 清理报告。
+	f.typeInto(editorLabel, "再改 ")
+	f.click("保存")
+	f.want("没有写入权限，没保存成功", "再改")
+}
+
+func TestRulesDialogLocaleSwitchKeepsDraftAndNarrowWindowFits(t *testing.T) {
+	f := newFixture(t)
+	f.open(KindRules, f.repo)
+	f.typeInto(editorLabel, "草稿保留")
+	f.tt.SetLocale("en")
+	f.settle()
+	f.want("Instructions for shop-web", "Everyone on this project", "Only me", "Personal instructions", "草稿保留")
+	f.snap("rules-en")
+	f.tt.SetLocale("zh-Hans")
+	f.tt.Resize(420, 380)
+	f.settle()
+	rect, ok := f.tt.Find("保存")
+	if !ok || rect.Y+rect.H > 380 {
+		t.Fatalf("矮窗口里保存按钮应可见：%+v ok=%v", rect, ok)
+	}
+}
+
+func TestRulesDialogLargeFileStaysResponsive(t *testing.T) {
+	f := newFixture(t)
+	big := strings.Repeat("- 接口统一走 src/shared/api，不在页面里直接请求，金额一律用分存储。\n", 5000)
+	if err := os.WriteFile(filepath.Join(f.repo, "AGENTS.md"), []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.open(KindRules, f.repo)
+	f.want("超出 100 KB 的部分不会被读取")
+	if err := f.tt.Focus(editorLabel); err != nil {
+		t.Fatal(err)
+	}
+	var worst time.Duration
+	for range 10 {
+		start := time.Now()
+		f.tt.Type("字")
+		f.tt.Frame()
+		worst = max(worst, time.Since(start))
+	}
+	t.Logf("5000 行规范单次输入最慢 %v", worst)
+	if strictWallClock() && worst > 250*time.Millisecond {
+		t.Fatalf("5000 行规范输入卡顿：%v", worst)
+	}
+}

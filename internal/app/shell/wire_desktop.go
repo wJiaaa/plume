@@ -171,6 +171,9 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		ToggleOpenAtLogin:            bind1(s, deskupdater.ToggleOpenAtLogin),
 		TogglePanelKindShortcut:      func(kind statewf.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
 		WatchArchivedClearConfirm:    a.settings.storage.WatchArchivedClearConfirm,
+		WatchKnowledgeDialog: func() bool {
+			return deskoverlays.WatchKnowledgeDialog(&a.desktop.overlays, s.MainWindow().WindowID)
+		},
 	}
 }
 
@@ -249,13 +252,15 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			TogglePanelKindShortcut: func(kind statewf.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
 		},
 		EnvironmentOpsHost: deskoverlays.EnvironmentOpsHost{
-			OpenScriptEditor:           bind2H(s, &a.settings.dialog, setdialog.OpenScriptEditor),
-			OpenScriptsSettings:        bind1H(s, &a.settings.dialog, setdialog.OpenScriptsSettings),
-			PopulateEnvironmentGitHost: bind2H(s, &a.panels.git, panelgit.PopulateEnvironmentGitHost),
-			RevealProjectScript:        bind2(s, turnhost.RevealProjectScript),
-			RunProjectScript:           bind4H(s, &a.turnHost, turnhost.RunProjectScript),
-			StopProjectScript:          bind2(s, turnhost.StopProjectScript),
-			TriggerEndpointDiscovery:   bind1(s, panelframe.TriggerEndpointDiscoveryForSession),
+			OpenMemorySettings:          bind0H(s, &a.settings.dialog, setdialog.OpenMemorySettings),
+			OpenPersonalizationSettings: bind0H(s, &a.settings.dialog, setdialog.OpenPersonalizationSettings),
+			OpenScriptEditor:            bind2H(s, &a.settings.dialog, setdialog.OpenScriptEditor),
+			OpenScriptsSettings:         bind1H(s, &a.settings.dialog, setdialog.OpenScriptsSettings),
+			PopulateEnvironmentGitHost:  bind2H(s, &a.panels.git, panelgit.PopulateEnvironmentGitHost),
+			RevealProjectScript:         bind2(s, turnhost.RevealProjectScript),
+			RunProjectScript:            bind4H(s, &a.turnHost, turnhost.RunProjectScript),
+			StopProjectScript:           bind2(s, turnhost.StopProjectScript),
+			TriggerEndpointDiscovery:    bind1(s, panelframe.TriggerEndpointDiscoveryForSession),
 		},
 		PluginSlotsHost:           a.desktopOverlaysPluginSlots(),
 		WatchArchivedClearConfirm: a.settings.storage.WatchArchivedClearConfirm,

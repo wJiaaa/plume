@@ -31,6 +31,7 @@ type Host struct {
 	ToggleOpenAtLogin            func(enabled bool)
 	TogglePanelKindShortcut      func(kind statewf.PanelTabKind)
 	WatchArchivedClearConfirm    func() bool
+	WatchKnowledgeDialog         func() bool
 }
 
 func (h *Host) orEmpty() *Host {

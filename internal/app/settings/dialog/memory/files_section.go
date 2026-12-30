@@ -90,7 +90,6 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					Path:           st.Project.LearnedPath,
 					LastPromptedAt: st.Project.LearnedLastPromptedAt,
 					ClearDisabled:  len(st.Project.LearnedEntries) == 0,
-					TopDivider:     false,
 					OnView: func() {
 						st.setPreview(&PreviewFile{
 							Kind:           "learned",
@@ -135,7 +134,6 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					Path:           st.Project.SummaryPath,
 					LastPromptedAt: st.Project.SummaryLastPromptedAt,
 					ClearDisabled:  !hasSum,
-					TopDivider:     true,
 					OnView: func() {
 						st.setPreview(&PreviewFile{
 							Kind:           "summary",
@@ -174,11 +172,10 @@ func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, ws
 
 	ui.Row().Key("memory-ws-bar").Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16),
-		s.Align(s.Center), s.Gap(theme.Space10), s.BorderWidth(0, 0, 1, 0),
+		s.Align(s.Center), s.Gap(theme.Space10),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return s.Of(
 				s.Background(cur.Input.Alpha(theme.Lerp(0.55, 0.45, cur.DarkMix))),
-				s.BorderColor(cur.LineSoft),
 			)
 		}),
 	).Children(func() {
@@ -272,7 +269,6 @@ type memoryRowSpec struct {
 	Path           string
 	LastPromptedAt int64
 	ClearDisabled  bool
-	TopDivider     bool
 	OnView         func()
 	OnClear        func()
 }
@@ -285,9 +281,6 @@ func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, ic Icons
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return s.Of(s.When(viewHovered, s.Background(cur.CardHover.Alpha(0.6))), theme.HoverAttr(cur.Animating))
 		}),
-	}
-	if spec.TopDivider {
-		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
 	}
 	row := ui.Row().Key(spec.Key).Style(rowAttrs...)
 	lastPromptedAt := spec.LastPromptedAt

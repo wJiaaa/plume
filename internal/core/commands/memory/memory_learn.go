@@ -341,17 +341,25 @@ const userMemoryHeader = "# User Memory\n\n"
 func parseLearnedMarkdown(raw string) []string {
 	var out []string
 	curIdx := -1
+	blankRun := 0
 	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
 		if curIdx >= 0 {
-			if strings.HasPrefix(line, "  ") {
-				out[curIdx] += "\n" + line[2:]
+			// 因为外部编辑器常会去掉空行的缩进空格，所以空行先暂存，后面仍有缩进续行时才并回同一条。
+			if line == "" {
+				blankRun++
 				continue
 			}
-			if strings.HasPrefix(line, "\t") {
-				out[curIdx] += "\n" + line[1:]
+			cont, ok := strings.CutPrefix(line, "  ")
+			if !ok {
+				cont, ok = strings.CutPrefix(line, "\t")
+			}
+			if ok {
+				out[curIdx] += strings.Repeat("\n", blankRun+1) + cont
+				blankRun = 0
 				continue
 			}
 		}
+		blankRun = 0
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			curIdx = -1

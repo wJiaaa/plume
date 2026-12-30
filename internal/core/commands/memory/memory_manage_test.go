@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -764,5 +765,25 @@ func TestManagedMemoryEdgeCasesAuthIsolationAndIdempotency(t *testing.T) {
 	afterDupRestore, _ := store.ListManagedEntries(ctx, repoA)
 	if len(afterDupRestore.ProjectLessons) != 1 || afterDupRestore.ProjectLessons[0].Content != "Idempotent content" {
 		t.Fatalf("unexpected entries after duplicate restore: %+v", afterDupRestore.ProjectLessons)
+	}
+}
+
+// TestLearnedMarkdownKeepsMultilineEntryAfterTrailingSpaceTrim 验证外部编辑器去掉空行缩进后，多段记忆仍解析为同一条。
+func TestLearnedMarkdownKeepsMultilineEntryAfterTrailingSpaceTrim(t *testing.T) {
+	want := []string{"第一段\n\n第二段\n\n\n第三段", "另一条"}
+	rendered := renderLearnedMarkdown(want)
+	if got := parseLearnedMarkdown(rendered); !slices.Equal(got, want) {
+		t.Fatalf("原样往返不一致：got=%q want=%q", got, want)
+	}
+	lines := strings.Split(rendered, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	if got := parseLearnedMarkdown(strings.Join(lines, "\n")); !slices.Equal(got, want) {
+		t.Fatalf("去掉行尾空格后条目被拆开：got=%q want=%q", got, want)
+	}
+	legacy := "# Learned\n\n- 甲\n\n- 乙\n丙\n"
+	if got := parseLearnedMarkdown(legacy); !slices.Equal(got, []string{"甲", "乙", "丙"}) {
+		t.Fatalf("旧格式解析变化：got=%q", got)
 	}
 }

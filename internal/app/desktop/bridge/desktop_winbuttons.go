@@ -82,7 +82,7 @@ func (a *view) watchMainModalState() MainModalState {
 		a.app.WatchGroupDialog() ||
 		a.watchPluginModalOpen() ||
 		a.watchMainGitDialog() ||
-		mainWin.WatchEnvCardGitConfirm() ||
+		a.watchEnvCardDialog(mainWin) ||
 		mainWin.Confirms.WatchBypass() != nil ||
 		mainWin.Confirms.WatchRevert() != nil ||
 		a.app.RetryConfirmationInWindow(mainWin.Confirms.WatchRetry(), "") ||
@@ -105,6 +105,11 @@ func (a *view) watchMainModalState() MainModalState {
 		Update:                a.app.WatchUpdateModalOpen(),
 		ExclusiveBlocking:     exclusive,
 	}
+}
+
+// watchEnvCardDialog 报告从环境卡片打开的弹窗：Git 操作确认、规范与记忆。
+func (a *view) watchEnvCardDialog(win *state.WindowScope) bool {
+	return win.WatchEnvCardGitConfirm() || callBool(a.host.WatchKnowledgeDialog)
 }
 
 func (a *view) watchPluginModalOpen() bool {

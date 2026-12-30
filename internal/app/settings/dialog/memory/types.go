@@ -107,6 +107,7 @@ type Host struct {
 	OnOpenPath                  func(path string)
 	OnSettingsChanged           func(cfg corememory.Settings)
 	OnChanged                   func()
+	OnEditPersonalRules         func() // 切到个性化页编辑对所有项目生效的个人规范
 	// RunAsync 将耗时的磁盘清空动作放到后台协程执行，再把结果回流主线程调用 onDone；未注入时同步执行以兼容无头测试。
 	RunAsync func(work func() error, onDone func(error))
 }

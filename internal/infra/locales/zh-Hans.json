@@ -1637,6 +1637,7 @@
   "chatQuoteToComposer": "引用到输入框",
   "chatScrollLatest": "回到最新",
   "chatScrollNewContent": "有新内容",
+  "chatScrollRunning": "还在执行，回到最新",
   "chatScrollBottomLabel": "回到底部",
   "chatLoadingEarlier": "正在加载更早的消息…",
   "chatQuoteSelectionLabel": "引用选中内容",
@@ -7042,16 +7043,10 @@
   "sidxProvDDGWebCost": "免配置 · 易限流",
   "sidxProvDDGWebDesc": "直接抓取无脚本网页结果，无需注册，但高频检索容易被临时拦截。",
   "memTitle": "记忆",
-  "memSubtitle": "管理随用户携带的个人记忆与按主仓归属的项目记忆；会话开启首轮冻结生效记忆，改动将在下一次请求生效。",
+  "memSubtitle": "Plume 记下的约定和偏好，只存在这台电脑。",
   "memRefresh": "刷新",
-  "memSwitchUserTitle": "启用用户记忆",
-  "memSwitchUserDetail": "将个人长期偏好与约定注入所有项目的新会话系统提示词。",
-  "memSwitchProjectTitle": "启用项目记忆",
-  "memSwitchProjectDetail": "读取当前主仓项目的 learned.md 与 MEMORY.md，并允许模型使用 learn 工具记录项目教训。",
-  "memSwitchAutoSumTitle": "启用空闲 5 分钟自动总结",
-  "memSwitchAutoSumDetail": "项目空闲 5 分钟后自动整理 12 小时–30 天内已结束会话到 MEMORY.md（脱敏且剔除工具结果，每日每项目最多 1 次）。",
-  "memProjectDisabledBanner": "项目记忆已关闭：将隐藏 learn 工具",
-  "memProjectDisabledDetail": "关闭项目记忆后，Agent 工具列表不再暴露 learn 工具，且不会向提示词注入 learned.md 或 MEMORY.md。",
+  "memSwitchAutoSumTitle": "空闲时自动总结",
+  "memSwitchAutoSumDetail": "空闲 5 分钟后整理最近的对话，每个项目每天最多一次。",
   "memWorktreeMainRepoTitle": "Git 工作树记忆已自动归属主仓库",
   "memWorktreeMainRepoDetail": "当前工作目录属于 Git 工作树，所有项目记忆读写自动归属主仓：{path}",
   "@memWorktreeMainRepoDetail": {
@@ -10302,5 +10297,82 @@
   "calendarWeekdayWed": "周三",
   "calendarWeekdayThu": "周四",
   "calendarWeekdayFri": "周五",
-  "calendarWeekdaySat": "周六"
+  "calendarWeekdaySat": "周六",
+  "envRegRowRules": "规范",
+  "envRegRowMemory": "记忆",
+  "envRegSectionKnowledge": "规范与记忆",
+  "knowClose": "关闭",
+  "knowEdit": "编辑",
+  "knowUnsaved": "还有没保存的修改",
+  "knowDiscard": "放弃",
+  "knowKeepEditing": "继续编辑",
+  "knowErrLoad": "没能读取，请关掉再打开试试",
+  "knowErrSave": "没保存成功，请再试一次",
+  "knowErrPermission": "没有写入权限，没保存成功",
+  "knowRulesTitle": "{project} 的规范",
+  "@knowRulesTitle": {
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "knowRulesScopeLabel": "规范的使用范围",
+  "knowRulesTabShared": "项目成员共用",
+  "knowRulesTabPersonal": "仅自己",
+  "knowRulesHintShared": "存在仓库里，提交后所有成员共用。",
+  "knowRulesHintPersonal": "只存在这台电脑，只对这个项目生效。",
+  "knowRulesPlaceholder": "希望 Plume 在这个项目里怎么配合你？",
+  "knowRulesCreatedOnSave": "保存后创建",
+  "knowRulesGlobalLink": "所有项目通用的规范",
+  "knowRulesTooLong": "超出 100 KB 的部分不会被读取",
+  "knowRulesConflict": "文件在别处改过，重新载入会丢掉这里的修改",
+  "knowRulesReload": "重新载入",
+  "knowRulesErrSymlink": "这个文件是一个链接，请到原文件里修改",
+  "knowMemTitle": "记忆",
+  "knowMemSubtitle": "只存在这台电脑，对话时自动参考。",
+  "knowMemGroupProject": "这个项目",
+  "knowMemGroupUser": "所有项目",
+  "knowMemKindProject": "项目记忆",
+  "knowMemKindUser": "个人记忆",
+  "knowMemKindSummary": "项目总结",
+  "knowMemSavedThisYear": "{at, date, ::MMMd}保存",
+  "@knowMemSavedThisYear": {
+    "placeholders": {
+      "at": {
+        "type": "DateTime"
+      }
+    }
+  },
+  "knowMemSavedWithYear": "{at, date, ::yMMMd}保存",
+  "@knowMemSavedWithYear": {
+    "placeholders": {
+      "at": {
+        "type": "DateTime"
+      }
+    }
+  },
+  "knowMemEmptyTitle": "还没有记忆",
+  "knowMemEmptyDetail": "对话里学到的约定会出现在这里",
+  "knowMemDeleted": "已删除，之后的对话不再使用",
+  "knowMemUndo": "撤销",
+  "knowMemRestored": "已恢复",
+  "knowMemAutoOn": "自动记忆已开启。",
+  "knowMemAutoOff": "自动记忆已关闭。",
+  "knowMemOpenSettings": "去设置更改",
+  "knowMemErrEmpty": "内容不能为空",
+  "knowMemErrTooLong": "太长了，一条最多 {max} 字",
+  "@knowMemErrTooLong": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "knowMemErrFull": "记忆存满了，先删掉几条再试",
+  "memPersonalRulesTitle": "个人规范",
+  "memPersonalRulesDetail": "对所有项目生效。",
+  "memPersonalRulesEdit": "编辑",
+  "memAutoTitle": "自动记忆",
+  "memAutoDetail": "Plume 会记下有用的约定，并在之后的对话里使用。"
 }

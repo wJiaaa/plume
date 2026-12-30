@@ -173,6 +173,7 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 		_ = pSig.WatchPanelModal()
 		return a.host.HasEnvCommitDialog != nil && a.host.HasEnvCommitDialog()
 	})
+	a.buildKnowledgeDialogs(win)
 	a.buildCmdKOverlay(win)
 	callOverlay(b.BuildSettingsOverlay)
 	callOverlay(b.BuildPluginNativeOverlays)
@@ -338,6 +339,7 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 			return fc != nil && len(fc.Candidates) > 0 && fc.PaneID == cp.ID
 		})
 	}
+	a.buildKnowledgeDialogs(win)
 	a.buildCmdKOverlay(win)
 	if b.BuildFullAccessConfirmDialog != nil {
 		a.showByCond(func() { b.BuildFullAccessConfirmDialog(win) }, func() bool {

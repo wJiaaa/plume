@@ -120,6 +120,7 @@ func (a *view) environmentProviderCtx(
 		return ctx
 	}
 	a.populateEnvironmentOverviewCtx(&ctx, loc, m, sid, host)
+	a.populateKnowledgeCtx(&ctx, sid, host)
 	if len(jobs) > 0 && a.host.TriggerEndpointDiscovery != nil {
 		a.host.TriggerEndpointDiscovery(sid)
 	}

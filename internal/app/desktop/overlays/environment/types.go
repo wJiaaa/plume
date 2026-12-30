@@ -16,6 +16,7 @@ import (
 const (
 	SectionQuickPanels   environment.SectionID = "quickPanels"
 	SectionScripts       environment.SectionID = "scripts"
+	SectionKnowledge     environment.SectionID = "knowledge"
 	SectionSubagents     environment.SectionID = "subagents"
 	SectionSideQuestions environment.SectionID = "sideQuestions"
 	SectionJobs          environment.SectionID = "jobs"

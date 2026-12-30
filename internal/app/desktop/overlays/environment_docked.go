@@ -206,6 +206,7 @@ type envHeadKey struct {
 	editorsRev      uint64
 	openInHidden    bool
 	scriptsHidden   bool
+	knowledgeHidden bool
 	scriptsRev      uint64
 	runningRev      uint64
 	repoScriptsRev  uint64
@@ -246,6 +247,7 @@ func (a *view) readEnvHeadKey(sid, cwd string, envRt *envview.RuntimeState) envH
 		editorsRev:      a.app.EditorsRev(),
 		openInHidden:    prefs.IsHidden(envview.SectionOpenIn),
 		scriptsHidden:   prefs.IsHidden(envreg.SectionScripts),
+		knowledgeHidden: prefs.IsHidden(envreg.SectionKnowledge),
 		scriptsRev:      a.app.ScriptsRev(),
 		runningRev:      a.app.RunningScriptsRev(),
 		repoScriptsRev:  a.host.RepoScriptsCache().Rev(),
