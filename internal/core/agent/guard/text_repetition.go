@@ -1,4 +1,4 @@
-// text_repetition.go 实现流式正文复读检测器，通过短段低词表滑窗与结尾周期检测拦截模型正文死循环。
+// text_repetition.go 实现流式正文复读检测器，通过短段低词表滑窗、结尾周期检测与成片代码块检测拦截模型正文死循环。
 package guard
 
 import (
@@ -50,15 +50,17 @@ const (
 	TextRepeatRuleSegments TextRepeatRule = "segments"
 	// TextRepeatRuleCycle 规则乙：结尾固定片段首尾相接整段循环。
 	TextRepeatRuleCycle TextRepeatRule = "cycle"
+	// TextRepeatRuleFences 规则丙：工具参数被逐个写成没有语言的代码块。
+	TextRepeatRuleFences TextRepeatRule = "fences"
 )
 
 // TextRepeatHit 描述命中正文复读时的规则类别与截断字节位置。
 type TextRepeatHit struct {
-	// Rule 命中的规则类型（segments 或 cycle）。
+	// Rule 命中的规则类型（segments、cycle 或 fences）。
 	Rule TextRepeatRule
 	// StartByte 复读开始处的原始 UTF-8 字节偏移。
 	StartByte int
-	// KeepEndByte 按截断策略保留正文（复读前正文加复读前 3 段，规则乙加 1 个完整片段）的结束字节偏移。
+	// KeepEndByte 按截断策略保留正文（复读前正文加复读前 3 段，规则乙加 1 个完整片段，规则丙只留复读前正文）的结束字节偏移。
 	KeepEndByte int
 	// UnitRunes 规则乙命中时的最小重复片段字符数；规则甲为 0。
 	UnitRunes int
@@ -103,6 +105,9 @@ type TextRepeatDetector struct {
 	activeStart  int
 	probeBuf     [cycleProbeWindow]rune
 	kmpPi        [cycleProbeWindow]int32
+
+	// 规则丙状态：当前行与连续代码块的识别进度。
+	fences fenceRunTracker
 }
 
 // NewTextRepeatDetector 创建新的流式正文复读检测器。
@@ -120,7 +125,7 @@ func (d *TextRepeatDetector) Hit() (TextRepeatHit, bool) {
 	return d.hit, true
 }
 
-// Truncate 按命中策略截断完整正文，保留复读前内容及复读前 3 段（规则乙保留 1 个完整片段），
+// Truncate 按命中策略截断完整正文，保留复读前内容及复读前 3 段（规则乙保留 1 个完整片段，规则丙不留复读内容），
 // 若截断点落在未闭合代码围栏内则补齐闭合围栏，防止后续提示被渲染进代码块。
 func (d *TextRepeatDetector) Truncate(fullText string) string {
 	if d == nil || !d.hitOK {
@@ -285,7 +290,10 @@ func (d *TextRepeatDetector) feedRune(r rune, runeStart, runeEnd int) bool {
 	if d.feedRuleA(r, runeStart, runeEnd) {
 		return true
 	}
-	return d.feedRuleB(r, runeStart)
+	if d.feedRuleB(r, runeStart) {
+		return true
+	}
+	return d.feedRuleFences(r, runeStart, runeEnd)
 }
 
 func (d *TextRepeatDetector) feedRuleA(r rune, runeStart, runeEnd int) bool {
