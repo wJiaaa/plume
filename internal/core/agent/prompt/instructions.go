@@ -21,13 +21,35 @@ const (
 	InstructionByteLimit = 100 * 1024
 )
 
+// defaultSharedInstructionFile 指定仓库尚无任何项目规范文件时，保存共用规范所创建的默认文件名。
+const defaultSharedInstructionFile = "AGENTS.md"
+
 // instructionCandidates 定义单个目录内项目指令文件的严格优先顺序（每层仅取第一份非空文件）。
 var instructionCandidates = []string{
 	"PLUME.md",
-	"AGENTS.md",
+	defaultSharedInstructionFile,
 	"CLAUDE.md",
 	filepath.Join(".agent", "AGENTS.md"),
 	filepath.Join(".agents", "AGENTS.md"),
+}
+
+type foundInstruction struct {
+	Path    string
+	Raw     []byte
+	Content string
+	Trimmed string
+}
+
+// resolveSharedInstructionRoot 返回共用项目规范所在的根目录：Git 仓库取仓库根，非 Git 目录取工作目录本身。
+func resolveSharedInstructionRoot(cwd string) string {
+	start := filepath.Clean(strings.TrimSpace(cwd))
+	if start == "" || start == "." {
+		return ""
+	}
+	if repoRoot := FindRepoRoot(start); repoRoot != "" {
+		return repoRoot
+	}
+	return start
 }
 
 var worktreeGitdirPattern = regexp.MustCompile(`(?m)^\s*gitdir:\s*.*[/\\]worktrees[/\\]`)
@@ -112,6 +134,20 @@ func LoadProjectInstructions(cwd string) []ProjectInstruction {
 }
 
 func readFirstInstructionInDir(dir string) (ProjectInstruction, bool) {
+	found, ok := findFirstInstructionInDir(dir, InstructionByteLimit+4096)
+	if !ok {
+		return ProjectInstruction{}, false
+	}
+	displayPath := filepath.ToSlash(found.Path)
+	return ProjectInstruction{
+		Path:    displayPath,
+		Content: truncateInstructionBytes(found.Trimmed, displayPath),
+	}, true
+}
+
+// findFirstInstructionInDir 按 instructionCandidates 顺序返回 dir 下首个合法且非空白的项目指令文件。
+// maxReadBytes > 0 时仅读取上限字节用于提示词截断，<= 0 时读取完整内容供编辑保存。
+func findFirstInstructionInDir(dir string, maxReadBytes int64) (foundInstruction, bool) {
 	dirCanon, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		dirCanon = filepath.Clean(dir)
@@ -133,28 +169,38 @@ func readFirstInstructionInDir(dir string) (ProjectInstruction, bool) {
 		if !isPathWithinDir(dirCanon, p) {
 			continue
 		}
-		f, err := os.Open(p)
-		if err != nil {
-			continue
-		}
-		raw, rErr := io.ReadAll(io.LimitReader(f, InstructionByteLimit+4096))
-		_ = f.Close() // 只读句柄关闭错误不影响已读内容。
+		raw, rErr := readInstructionBytes(p, maxReadBytes)
 		if rErr != nil {
 			continue
 		}
 		// 兼容 Windows UTF-8 BOM。
-		raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
-		trimmed := strings.TrimSpace(string(raw))
+		content := string(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
+		trimmed := strings.TrimSpace(content)
 		if trimmed == "" {
 			continue
 		}
-		content := truncateInstructionBytes(trimmed, filepath.ToSlash(p))
-		return ProjectInstruction{
-			Path:    filepath.ToSlash(p),
+		return foundInstruction{
+			Path:    p,
+			Raw:     raw,
 			Content: content,
+			Trimmed: trimmed,
 		}, true
 	}
-	return ProjectInstruction{}, false
+	return foundInstruction{}, false
+}
+
+func readInstructionBytes(path string, maxReadBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = f.Close() // 只读句柄关闭错误不影响已读内容。
+	}()
+	if maxReadBytes > 0 {
+		return io.ReadAll(io.LimitReader(f, maxReadBytes))
+	}
+	return io.ReadAll(f)
 }
 
 func isPathWithinDir(dirCanon, targetPath string) bool {
