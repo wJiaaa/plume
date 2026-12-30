@@ -818,13 +818,15 @@ jobs:
   publish:
     name: Size Summary, SHA256SUMS & Publish Release
     needs: [plan, verify, release-macos, release-windows, release-linux]
+    # 因为没排到运行机的任务结果是 abandoned（官方文档未列出），逐个排除失败值会漏，所以计划要跑的任务只认 success；
+    # skipped 只在计划明确不跑时放行：手动触发勾选了 skip_verify，或 plan 没选中该平台。
     if: >-
       always()
       && needs.plan.result == 'success'
-      && !contains(fromJSON('["failure","cancelled"]'), needs.verify.result)
-      && !contains(fromJSON('["failure","cancelled"]'), needs.release-macos.result)
-      && !contains(fromJSON('["failure","cancelled"]'), needs.release-windows.result)
-      && !contains(fromJSON('["failure","cancelled"]'), needs.release-linux.result)
+      && (needs.verify.result == 'success' || (needs.verify.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.skip_verify))
+      && (needs.release-macos.result == 'success' || (needs.release-macos.result == 'skipped' && needs.plan.outputs.run_macos == 'false'))
+      && (needs.release-windows.result == 'success' || (needs.release-windows.result == 'skipped' && needs.plan.outputs.run_windows == 'false'))
+      && (needs.release-linux.result == 'success' || (needs.release-linux.result == 'skipped' && needs.plan.outputs.run_linux == 'false'))
       && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
     permissions:
       contents: write
