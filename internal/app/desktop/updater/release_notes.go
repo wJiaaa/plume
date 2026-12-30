@@ -14,6 +14,13 @@ const (
 
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
+	"0.3.21": `<!-- lang:zh-Hans -->
+### 修复拍档无法新建
+- **重装后马上能用**：插件卸载后再装回来，不用重启 Plume 就能正常使用。之前会提示“is disabled”，新建不了拍档。
+
+<!-- lang:en -->
+### Fixed: Couldn't Create a Partner
+- **Works right after reinstalling**: Plugins you uninstall and install again now work without restarting Plume. Before this fix, creating a partner could fail with an "is disabled" error.`,
 	"0.3.20": `<!-- lang:zh-Hans -->
 ### 智能界面更好看、更跟手
 - **图和练习融进回答**：函数图、几何图、天气、单词卡片、测验和流程图与正文同宽同底色，不再有多余的边框和按钮。复制图片、在侧栏打开等操作放进了右键菜单。
@@ -148,7 +155,7 @@ var embeddedReleaseNotes = map[string]string{
 - **Windows console flash fix & sandbox hardening**: Eliminated flashing console windows when spawning Windows subprocesses and hardened Windows sandbox boundaries and panic diagnostics.`,
 }
 
-const defaultEmbeddedVersion = "0.3.20"
+const defaultEmbeddedVersion = "0.3.21"
 
 var (
 	langCommentRe = regexp.MustCompile(`(?i)^\s*<!--\s*(?:lang\s*:\s*)?(zh(?:-hans|-cn|-sg)?|en(?:-[a-z]+)?)\s*-->\s*$`)
