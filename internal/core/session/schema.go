@@ -1,4 +1,4 @@
-// schema.go 定义 sessions.db Schema v9 声明式 BaselineDDL、历史全阶梯 Migrations（v1→v9）、
+// schema.go 定义 sessions.db Schema v10 声明式 BaselineDDL、历史全阶梯 Migrations（v1→v10）、
 // 基于 L0 sqlitedb.Engine 的安全打开入口及版本校验。
 package session
 
@@ -10,12 +10,13 @@ import (
 	"fmt"
 	"slices"
 
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/sqlitedb"
 )
 
-// CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本（v9：受控运行遥测旁路记录表 trace_events）。
-const CurrentSchemaVersion = 9
+// CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本（v10：消息全文检索 FTS5 trigram 虚表 records_fts）。
+const CurrentSchemaVersion = 10
 
 // ErrSchemaTooNew 在磁盘上的 sessions.db 版本高于 CurrentSchemaVersion 时返回，提示用户升级而不修改数据库文件。
 var ErrSchemaTooNew = sqlitedb.ErrSchemaTooNew
@@ -207,12 +208,21 @@ var sessionV9DDL = []string{
 	`CREATE INDEX IF NOT EXISTS idx_trace_events_session_rec ON trace_events(session_id, record_seq)`,
 }
 
-// sessionBaselineDDL 包含 Schema v9 的全部最新表与全部索引，保证新空库一步建齐、零历史迁移依赖。
+// sessionV10DDL 定义 Schema v10 独立新增的 FTS5 trigram 全文检索虚表，rowid 与 records.id 严格对齐。
+var sessionV10DDL = []string{
+	`CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5(
+		text,
+		tokenize='trigram'
+	)`,
+}
+
+// sessionBaselineDDL 包含 Schema v10 的全部最新表与全部索引，保证新空库一步建齐、零历史迁移依赖。
 var sessionBaselineDDL = slices.Concat(
 	sessionCoreDDL,
 	sessionSecondaryIndexDDL,
 	sessionV8DDL,
 	sessionV9DDL,
+	sessionV10DDL,
 )
 
 func sessionSchemaSpec() sqlitedb.SchemaSpec {
@@ -228,6 +238,7 @@ func sessionSchemaSpec() sqlitedb.SchemaSpec {
 			{ToVersion: 7, Apply: migrateV6ToV7},
 			{ToVersion: 8, Apply: migrateV7ToV8},
 			{ToVersion: 9, Apply: migrateV8ToV9},
+			{ToVersion: 10, Apply: migrateV9ToV10},
 		},
 	}
 }
@@ -414,6 +425,70 @@ func migrateV7ToV8(ctx context.Context, tx *sqlitedb.Tx) error {
 
 func migrateV8ToV9(ctx context.Context, tx *sqlitedb.Tx) error {
 	return execMigrationDDL(ctx, tx, sessionV9DDL)
+}
+
+func migrateV9ToV10(ctx context.Context, tx *sqlitedb.Tx) error {
+	if err := execMigrationDDL(ctx, tx, sessionV10DDL); err != nil {
+		return err
+	}
+	return backfillRecordsFTS(ctx, tx)
+}
+
+func backfillRecordsFTS(ctx context.Context, tx *sqlitedb.Tx) error {
+	const batchSize = 500
+	var lastID int64
+	recallCallsBySession := make(map[string]map[string]bool)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rows, err := tx.Query("SELECT id, session_id, body FROM records WHERE id > ? ORDER BY id LIMIT ?", lastID, batchSize)
+		if err != nil {
+			return err
+		}
+		if len(rows.Values) == 0 {
+			return nil
+		}
+		for _, r := range rows.Values {
+			row := sqlitedb.RowOf(r)
+			nextID := row.Int64(0)
+			if nextID <= lastID {
+				return fmt.Errorf("invalid id progression during records_fts backfill: %d <= %d", nextID, lastID)
+			}
+			lastID = nextID
+			sid := row.String(1)
+			var stored storedRecordBody
+			if json.Unmarshal([]byte(row.String(2)), &stored) != nil {
+				continue
+			}
+			normalizeHistoricalRecordToolNames(&stored.Message)
+			recordRecallToolUseIDs(recallCallsBySession, sid, stored.Message)
+			text := extractSearchableRecordText(stored.Message, recallCallsBySession[sid])
+			if text == "" {
+				continue
+			}
+			if _, err := tx.Execute("INSERT OR REPLACE INTO records_fts (rowid, text) VALUES (?, ?)", nextID, text); err != nil {
+				return err
+			}
+		}
+		if len(rows.Values) < batchSize {
+			return nil
+		}
+	}
+}
+
+func recordRecallToolUseIDs(bySession map[string]map[string]bool, sid string, msg llm.Message) {
+	for _, c := range msg.Content {
+		if c.Type != "tool_use" || c.Name != "recall" || c.ID == "" {
+			continue
+		}
+		set := bySession[sid]
+		if set == nil {
+			set = make(map[string]bool)
+			bySession[sid] = set
+		}
+		set[c.ID] = true
+	}
 }
 
 func backfillParentIDs(ctx context.Context, tx *sqlitedb.Tx) error {

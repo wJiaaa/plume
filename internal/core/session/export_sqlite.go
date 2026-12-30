@@ -339,6 +339,7 @@ func writeSessionPayloadsSQLite(
 				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 				Args: []any{p.summary.ID, r.Seq, bodyStr},
 			})
+			stmts = appendRecordFTSInsert(stmts, p.summary.ID, r.Seq, r.Message)
 			stmts = appendMediaRefInserts(stmts, p.summary.ID, r.Message, p.summary.UpdatedAt)
 		}
 		for _, ref := range p.mediaRefs {
@@ -565,8 +566,7 @@ func extractExportNonImageAttachments(msg llm.Message, text string) []string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(name string) {
-		n := strings.TrimSpace(name)
-		if n != "" && !seen[n] {
+		if n := strings.TrimSpace(name); n != "" && !seen[n] {
 			seen[n] = true
 			out = append(out, n)
 		}
@@ -577,8 +577,7 @@ func extractExportNonImageAttachments(msg llm.Message, text string) []string {
 		}
 	}
 	for _, line := range strings.Split(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if name, ok := strings.CutPrefix(trimmed, "// 附件："); ok {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "// 附件："); ok {
 			add(name)
 		}
 	}
@@ -605,9 +604,9 @@ func writeExportDeliveryBlock(b *strings.Builder, rec Record) {
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
 		if line == "" {
 			b.WriteString(">\n")
-		} else {
-			b.WriteString("> " + line + "\n")
+			continue
 		}
+		b.WriteString("> " + line + "\n")
 	}
 	b.WriteByte('\n')
 }

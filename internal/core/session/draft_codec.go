@@ -453,14 +453,12 @@ func recoverOneDraftOn(ctx context.Context, rw *sqlitedb.DB, dbPath string, item
 	if ctxStmt != nil {
 		stmts = append(stmts, *ctxStmt)
 	}
-	stmts = append(stmts,
-		sqlitedb.Statement{
-			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
-			Args: []any{item.sessionID, nextSeq, string(msgJSON)},
-		},
-		sessionUpdate,
-		deleteDraftStmt,
-	)
+	stmts = append(stmts, sqlitedb.Statement{
+		SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
+		Args: []any{item.sessionID, nextSeq, string(msgJSON)},
+	})
+	stmts = appendRecordFTSInsert(stmts, item.sessionID, nextSeq, msg)
+	stmts = append(stmts, sessionUpdate, deleteDraftStmt)
 	_, err = rw.Transaction(ctx, stmts)
 	return err
 }

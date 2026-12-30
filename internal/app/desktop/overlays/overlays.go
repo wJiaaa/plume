@@ -77,8 +77,8 @@ func (s cmdKViewSnap) lookup(key string) (CmdKEntry, int, bool) {
 	return s.entries[idx], idx, true
 }
 
-func (a *view) buildCmdKSnap(m locales.Messages, query string) cmdKViewSnap {
-	entries := a.cmdKEntries(m, query)
+func (a *view) buildCmdKSnap(m locales.Messages, query string, msgHits []session.SessionMessageHit) cmdKViewSnap {
+	entries := a.cmdKEntries(m, query, msgHits)
 	keys := make([]string, len(entries))
 	byKey := make(map[string]int, len(entries))
 	for i, e := range entries {
@@ -403,11 +403,49 @@ func (a *view) appendCmdKThemeAndSettingsEntries(col *cmdKEntryCollector, m loca
 	}
 }
 
-func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
+func (a *view) appendCmdKMessageHitEntries(col *cmdKEntryCollector, m locales.Messages, hits []session.SessionMessageHit) {
+	if col.q == "" || len(hits) == 0 {
+		return
+	}
+	group := m.CmdKGroupMessages()
+	for _, hitItem := range hits {
+		hit := hitItem
+		title := strings.TrimSpace(hit.SessionTitle)
+		if title == "" {
+			title = m.TrayNewSessionFallback()
+		}
+		snippet := clampCmdKSnippet(hit.Snippet, 36)
+		// 消息全文命中已由 SQLite FTS5 过滤，直接追加至“消息记录”分组并跳过按标题词二次匹配。
+		col.entries = append(col.entries, CmdKEntry{
+			ID:       "msg-" + hit.SessionID,
+			Group:    group,
+			Title:    title,
+			Subtitle: snippet,
+			Icon:     icons.Search,
+			Run: func() {
+				a.leaveStandalonePagesForCmdK()
+				if a.host.OpenSession != nil {
+					a.host.OpenSession(hit.SessionID)
+				}
+			},
+		})
+	}
+}
+
+func clampCmdKSnippet(s string, maxRunes int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= maxRunes {
+		return string(r)
+	}
+	return string(r[:maxRunes]) + "…"
+}
+
+func (a *view) cmdKEntries(m locales.Messages, query string, msgHits []session.SessionMessageHit) []CmdKEntry {
 	col := &cmdKEntryCollector{q: strings.ToLower(strings.TrimSpace(query))}
 	a.appendCmdKActionEntries(col, m)
 	a.appendCmdKPlaceAndProjectEntries(col, m)
 	a.appendCmdKRecentSessionEntries(col, m)
+	a.appendCmdKMessageHitEntries(col, m, msgHits)
 	a.appendCmdKThemeAndSettingsEntries(col, m)
 	return col.entries
 }

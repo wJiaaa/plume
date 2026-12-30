@@ -68,6 +68,23 @@ func TestRecallToolFiltersSelfEchoAndWindowsSnippet(t *testing.T) {
 	if out2.IsError || strings.Contains(out2.Content, "我来查一下") || !strings.Contains(out2.Content, "找到 1 条匹配") {
 		t.Fatalf("含当前 CallID 的在途助手记录必须被排除防回声，got err=%v content=%s", out2.IsError, out2.Content)
 	}
+
+	// 插入大量旧格式无名 recall tool_result，必须被排除且分页续扫仍能找回早期原始记录。
+	for i := 0; i < 15; i++ {
+		callID := "legacy-recall-call-" + string(rune('a'+i))
+		_ = st.Append(ctx, s.ID, llm.Message{
+			Role:    llm.RoleAssistant,
+			Content: []llm.Content{{Type: "tool_use", ID: callID, Name: "recall", Input: json.RawMessage(`{"query":"TOKEN_XYZ_9981"}`)}},
+		})
+		_ = st.Append(ctx, s.ID, llm.Message{
+			Role:    llm.RoleUser,
+			Content: []llm.Content{{Type: "tool_result", ToolUseID: callID, Name: "", Result: "legacy unnamed echo TOKEN_XYZ_9981"}},
+		})
+	}
+	out3 := (recallTool{}).Execute(ctx, tcInFlight, json.RawMessage(`{"query":"TOKEN_XYZ_9981","limit":2}`))
+	if out3.IsError || strings.Contains(out3.Content, "legacy unnamed echo") || !strings.Contains(out3.Content, "找到 1 条匹配") {
+		t.Fatalf("旧格式无名 recall 回声应被过滤且分页续扫找回原始记录，got err=%v content=%s", out3.IsError, out3.Content)
+	}
 }
 
 func TestReadToolResolvesArtifactResourceURI(t *testing.T) {

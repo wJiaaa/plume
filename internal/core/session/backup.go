@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"plume/internal/infra/locales"
@@ -511,17 +512,18 @@ func redactSessionPayload(p *sessionExportPayload, homeDir string) error {
 		redacted := redactJSONString(string(raw), homeDir)
 		p.recordJSONs[i] = redacted
 		var stored storedRecordBody
-		if json.Unmarshal([]byte(redacted), &stored) == nil {
-			p.records[i] = Record{
-				Seq:        r.Seq,
-				ClientID:   stored.ClientID,
-				Message:    stored.Message,
-				Origin:     stored.Origin,
-				FromPlugin: stored.FromPlugin,
-				AnsweredBy: stored.AnsweredBy,
-				Delivery:   stored.Delivery,
-				Peer:       stored.Peer,
-			}
+		if err := json.Unmarshal([]byte(redacted), &stored); err != nil {
+			return fmt.Errorf("redact session %s record #%d: %w", p.summary.ID, r.Seq, err)
+		}
+		p.records[i] = Record{
+			Seq:        r.Seq,
+			ClientID:   stored.ClientID,
+			Message:    stored.Message,
+			Origin:     stored.Origin,
+			FromPlugin: stored.FromPlugin,
+			AnsweredBy: stored.AnsweredBy,
+			Delivery:   stored.Delivery,
+			Peer:       stored.Peer,
 		}
 	}
 	p.queueJSONs = make([]string, len(p.queue))

@@ -2,13 +2,17 @@
 package overlays
 
 import (
+	"context"
 	"slices"
+	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
@@ -17,6 +21,66 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+func bindCmdKMessageSearch(
+	c *ui.Context, win *state.WindowScope, store *session.Store,
+) (*ui.Signal[[]session.SessionMessageHit], func(string), func()) {
+	hitsSig := ui.NewSignalFunc([]session.SessionMessageHit(nil), slices.Equal)
+	var (
+		gen    uint64
+		timer  *time.Timer
+		cancel context.CancelFunc
+	)
+	stop := func() {
+		gen++
+		if timer != nil {
+			timer.Stop()
+			timer = nil
+		}
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	schedule := func(raw string) {
+		stop()
+		q := strings.TrimSpace(raw)
+		if store == nil || len([]rune(q)) < 2 {
+			hitsSig.Set(nil)
+			return
+		}
+		curGen := gen
+		timer = time.AfterFunc(100*time.Millisecond, func() {
+			c.Post(func() {
+				if curGen != gen || !win.CmdK.IsOpen() {
+					return
+				}
+				sctx, scancel := context.WithTimeout(context.Background(), 2*time.Second)
+				cancel = scancel
+				go func() {
+					hits, err := store.SearchAllSessions(sctx, q, 8)
+					scancel()
+					if err != nil || sctx.Err() != nil {
+						c.Post(func() {
+							if curGen == gen && win.CmdK.IsOpen() {
+								hitsSig.Set(nil)
+							}
+						})
+						return
+					}
+					c.Post(func() {
+						if curGen != gen || !win.CmdK.IsOpen() {
+							return
+						}
+						hitsSig.Set(hits)
+					})
+				}()
+			})
+		})
+	}
+	ui.OnCleanup(stop)
+	return hitsSig, schedule, stop
+}
 
 func (a *view) buildCmdKOverlay(win *state.WindowScope) {
 	if win == nil {
@@ -50,11 +114,18 @@ func (a *view) buildCmdKOverlayBody(
 	querySig := win.CmdK.QuerySignal()
 	activeSig := win.CmdK.ActiveSignal()
 	scrollSt := kit.EnsureScroll(&win.CmdK.Scroll)
+	var sessionStore *session.Store
+	if a.app.RT != nil && a.app.RT.Data != nil {
+		sessionStore = a.app.RT.Data.Store
+	}
+	msgHitsSig, scheduleMsgSearch, stopMsgSearch := bindCmdKMessageSearch(c, win, sessionStore)
 
 	closeCmdK := func() {
 		if !win.CmdK.IsOpen() {
 			return
 		}
+		stopMsgSearch()
+		msgHitsSig.Set(nil)
 		win.CmdK.Close()
 	}
 
@@ -66,7 +137,7 @@ func (a *view) buildCmdKOverlayBody(
 		_ = a.app.Appearance.SkinRev()
 		ps := a.app.PluginsSignals()
 		_, _, _ = ps.WatchCatalog(), ps.WatchRules(), ps.WatchExtHub()
-		return a.buildCmdKSnap(locales.In(c.Locale()), querySig.Get())
+		return a.buildCmdKSnap(locales.In(c.Locale()), querySig.Get(), msgHitsSig.Get())
 	}, nil)
 	keysMemo := ui.NewMemoFunc(func() []string { return snapMemo.Get().keys }, slices.Equal)
 
@@ -119,6 +190,8 @@ func (a *view) buildCmdKOverlayBody(
 			return
 		}
 		if !nextOpen {
+			stopMsgSearch()
+			msgHitsSig.Set(nil)
 			return
 		}
 		pointerGate.Reset()
@@ -186,6 +259,7 @@ func (a *view) buildCmdKOverlayBody(
 						win.CmdK.SetActive(0)
 						pointerGate.LockKeyboard()
 						scrollSt.ScrollTo(0, 0)
+						scheduleMsgSearch(q)
 					}
 				})
 				moveActive := func(entries []CmdKEntry, delta int) {
@@ -340,7 +414,7 @@ func (a *view) buildCmdKRow(
 					)
 					ui.Show(func() bool { return curEntry().Subtitle != "" }, func() {
 						ui.Text(func() string { return curEntry().Subtitle }).Style(
-							s.FontSize(12), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true),
+							s.FontSize(12), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true), s.MaxWidth(s.Px(260)),
 						)
 					})
 				})

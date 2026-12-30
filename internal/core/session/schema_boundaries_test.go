@@ -267,12 +267,12 @@ func TestFutureVersionAndUncheckpointedWALProbeBoundary(t *testing.T) {
 }
 
 func TestVersionedMigrationDDLDecoupledFromBaselineTail(t *testing.T) {
-	// 验证版本独立 DDL 切片与 BaselineDDL 精确拼接一致，确保 migrateV7ToV8/migrateV8ToV9 不再依赖开放式尾部切片。
-	if len(sessionCoreDDL) != 16 || len(sessionSecondaryIndexDDL) != 2 || len(sessionV8DDL) != 6 || len(sessionV9DDL) != 3 {
-		t.Fatalf("unexpected DDL segment lengths: core=%d sec=%d v8=%d v9=%d",
-			len(sessionCoreDDL), len(sessionSecondaryIndexDDL), len(sessionV8DDL), len(sessionV9DDL))
+	// 验证版本独立 DDL 切片与 BaselineDDL 精确拼接一致，确保各版本迁移不依赖开放式尾部切片。
+	if len(sessionCoreDDL) != 16 || len(sessionSecondaryIndexDDL) != 2 || len(sessionV8DDL) != 6 || len(sessionV9DDL) != 3 || len(sessionV10DDL) != 1 {
+		t.Fatalf("unexpected DDL segment lengths: core=%d sec=%d v8=%d v9=%d v10=%d",
+			len(sessionCoreDDL), len(sessionSecondaryIndexDDL), len(sessionV8DDL), len(sessionV9DDL), len(sessionV10DDL))
 	}
-	wantTotal := len(sessionCoreDDL) + len(sessionSecondaryIndexDDL) + len(sessionV8DDL) + len(sessionV9DDL)
+	wantTotal := len(sessionCoreDDL) + len(sessionSecondaryIndexDDL) + len(sessionV8DDL) + len(sessionV9DDL) + len(sessionV10DDL)
 	if len(sessionBaselineDDL) != wantTotal {
 		t.Fatalf("sessionBaselineDDL len=%d want=%d", len(sessionBaselineDDL), wantTotal)
 	}

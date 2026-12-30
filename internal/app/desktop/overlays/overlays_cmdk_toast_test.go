@@ -202,7 +202,7 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 	}
 	v := newView(a, h)
 	m := locales.In("zh-Hans")
-	entries := v.cmdKEntries(m, "")
+	entries := v.cmdKEntries(m, "", nil)
 	byID := map[string]CmdKEntry{}
 	for _, e := range entries {
 		byID[e.ID] = e
@@ -225,6 +225,47 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 		if !called[k] {
 			t.Fatalf("Cmd+K 动作 %q 未触发对应回调", k)
 		}
+	}
+}
+
+func TestCmdKMessageSearchHitsAppearAndOpenSession(t *testing.T) {
+	a := &state.App{}
+	opened := ""
+	h := &Host{
+		Deps: Deps{
+			SessionActionsHost: SessionActionsHost{
+				OpenSession: func(id string) { opened = id },
+			},
+		},
+	}
+	v := newView(a, h)
+	m := locales.In("zh-Hans")
+	hits := []session.SessionMessageHit{
+		{
+			SessionID:    "sess-hit-1",
+			SessionTitle: "历史排障",
+			Seq:          4,
+			Snippet:      "…排查 E_STREAM_9042 连接重置原因并定位到上游超时配置…",
+		},
+	}
+	entries := v.cmdKEntries(m, "E_STREAM_9042", hits)
+	var found *CmdKEntry
+	for i := range entries {
+		if entries[i].ID == "msg-sess-hit-1" {
+			found = &entries[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("Cmd+K 应展示跨会话消息命中条目 msg-sess-hit-1，entries=%d", len(entries))
+	}
+	if found.Group != m.CmdKGroupMessages() || found.Title != "历史排障" || found.Subtitle == "" {
+		t.Fatalf("消息命中条目字段不符：%+v", *found)
+	}
+	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
+	found.Run()
+	if opened != "sess-hit-1" || a.AgentRuntime.SidebarNav.IsExtensions() {
+		t.Fatalf("点击消息命中应离开独立页并打开对应会话：opened=%q ext=%v", opened, a.AgentRuntime.SidebarNav.IsExtensions())
 	}
 }
 

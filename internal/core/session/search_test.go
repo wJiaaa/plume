@@ -1,0 +1,317 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"plume/internal/core/llm"
+)
+
+func TestSearchFTS5LifecycleAndQueries(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "search.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	s1, err := st.CreateWithOptions(ctx, CreateOptions{Title: "架构评审会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := st.CreateWithOptions(ctx, CreateOptions{Title: "普通会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := st.CreateWithOptions(ctx, CreateOptions{Title: "已归档会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := st.CreateWithOptions(ctx, CreateOptions{ParentID: s1.ID, Owner: "plume.subagents", Title: "隐藏子会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seq0, err := st.AppendReturningSeq(ctx, s1.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: `排查 "compaction" 引擎的 C++ 错误码 E_STREAM_9042`}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq1, err := st.AppendReturningSeq(ctx, s1.ID, llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: []llm.Content{{Type: "text", Text: "修复了 go 编译器缓存失效问题与重试退避"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Append(ctx, s2.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "另一条会话提到 E_STREAM_9042 与数据库连接池"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Append(ctx, archived.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "归档里的 E_STREAM_9042 不应出现在跨会话搜索"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetArchived(ctx, archived.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Append(ctx, child.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "子会话里的 E_STREAM_9042 不应出现在跨会话搜索"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Trigram 长词 + 含引号/特殊字符 + 混合短词 AND 查询。
+	hits, err := st.SearchSessionRecords(ctx, s1.ID, `"compaction" C++ E_STREAM_9042`, 5)
+	if err != nil || len(hits) != 1 || hits[0].Seq != seq0 {
+		t.Fatalf("trigram 特殊字符查询失败：hits=%+v err=%v", hits, err)
+	}
+
+	// 2. 纯 1–2 字符中文/英文短词查询（绕开 trigram 3 字门槛仍须命中）。
+	shortHits, err := st.SearchSessionRecords(ctx, s1.ID, "go 退避", 5)
+	if err != nil || len(shortHits) != 1 || shortHits[0].Seq != seq1 {
+		t.Fatalf("2 字符短词查询失败：hits=%+v err=%v", shortHits, err)
+	}
+
+	// 3. 跨会话搜索只返回未归档顶层会话且按会话去重。
+	allHits, err := st.SearchAllSessions(ctx, "E_STREAM_9042", 10)
+	if err != nil || len(allHits) != 2 {
+		t.Fatalf("跨会话搜索应命中 2 个顶层未归档会话，got=%+v err=%v", allHits, err)
+	}
+	for _, h := range allHits {
+		if h.SessionID == archived.ID || h.SessionID == child.ID {
+			t.Fatalf("跨会话搜索不应返回归档或子会话：%q", h.SessionID)
+		}
+	}
+
+	// 4. UpdateRecord 必须同步替换 FTS 索引，旧词消失、新词可查。
+	if err := st.UpdateRecord(ctx, s1.ID, seq1, llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: []llm.Content{{Type: "text", Text: "已改写为全新的 UNIQUE_UPDATED_PHRASE"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if oldHits, err := st.SearchSessionRecords(ctx, s1.ID, "编译器缓存失效", 5); err != nil || len(oldHits) != 0 {
+		t.Fatalf("UpdateRecord 后旧词不应再命中：hits=%+v err=%v", oldHits, err)
+	}
+	if newHits, err := st.SearchSessionRecords(ctx, s1.ID, "UNIQUE_UPDATED_PHRASE", 5); err != nil || len(newHits) != 1 {
+		t.Fatalf("UpdateRecord 后新词应可命中：hits=%+v err=%v", newHits, err)
+	}
+
+	// 5. Fork 必须为新会话建齐 FTS 索引。
+	forked, err := st.Fork(ctx, s1.ID, seq1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fHits, err := st.SearchSessionRecords(ctx, forked.ID, "UNIQUE_UPDATED_PHRASE", 5); err != nil || len(fHits) != 1 {
+		t.Fatalf("Fork 后的新会话应保留全文检索索引：hits=%+v err=%v", fHits, err)
+	}
+
+	// 6. TruncateFrom 必须清除被截断消息的 FTS 索引。
+	if _, err := st.TruncateFrom(ctx, s1.ID, seq1); err != nil {
+		t.Fatal(err)
+	}
+	if tHits, err := st.SearchSessionRecords(ctx, s1.ID, "UNIQUE_UPDATED_PHRASE", 5); err != nil || len(tHits) != 0 {
+		t.Fatalf("TruncateFrom 后被删消息不应残留 FTS 命中：hits=%+v err=%v", tHits, err)
+	}
+
+	// 7. Delete / DeleteTree 必须清除被删会话全部 FTS 索引（无孤儿行）。
+	if err := st.Delete(ctx, forked.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteTree(ctx, s1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Delete(ctx, s2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if remHits, err := st.SearchAllSessions(ctx, "E_STREAM_9042", 10); err != nil || len(remHits) != 0 {
+		t.Fatalf("删会话后不应残留跨会话 FTS 命中：hits=%+v err=%v", remHits, err)
+	}
+	rows, err := st.eng.QueryRowsRO(ctx, "SELECT COUNT(*) FROM records_fts WHERE rowid NOT IN (SELECT id FROM records)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if orphan := rows.Values[0][0]; orphan != int64(0) {
+		t.Fatalf("records_fts 存在孤儿索引行：%v", orphan)
+	}
+}
+
+func TestMigrateV9ToV10BackfillsRecordsFTS(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "v9_upgrade.db")
+
+	// 构造真实 Schema v9 库并写入一条历史消息（无 records_fts 表）。
+	v9DDL := append([]string{}, sessionCoreDDL...)
+	v9DDL = append(v9DDL, sessionSecondaryIndexDDL...)
+	v9DDL = append(v9DDL, sessionV8DDL...)
+	v9DDL = append(v9DDL, sessionV9DDL...)
+	v9DDL = append(v9DDL, "PRAGMA user_version = 9")
+	execSQLStatements(t, ctx, dbPath, v9DDL)
+
+	sumJSON, _ := json.Marshal(Summary{ID: "legacy-s1", Title: "历史会话", UpdatedAt: 1000, MessageCount: 1})
+	recJSON, _ := marshalRecordBody(Record{
+		Seq: 0,
+		Message: llm.Message{
+			Role:    llm.RoleUser,
+			Content: []llm.Content{{Type: "text", Text: "来自 Schema v9 的历史排障记录 V9_LEGACY_KEY"}},
+		},
+	})
+	execSQLStatements(t, ctx, dbPath, []string{
+		"INSERT INTO sessions (id, updated_at, summary, parent_id, project_id, owner, archived, pinned) VALUES ('legacy-s1', 1000, '" + strings.ReplaceAll(string(sumJSON), "'", "''") + "', '', '', '', 0, 0)",
+		"INSERT INTO records (session_id, seq, body) VALUES ('legacy-s1', 0, '" + strings.ReplaceAll(string(recJSON), "'", "''") + "')",
+	})
+
+	st, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("v9 -> v10 升级失败：%v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	if ver, err := st.SchemaVersion(ctx); err != nil || ver != CurrentSchemaVersion {
+		t.Fatalf("升级后版本应为 %d，got=%d err=%v", CurrentSchemaVersion, ver, err)
+	}
+	hits, err := st.SearchAllSessions(ctx, "V9_LEGACY_KEY", 5)
+	if err != nil || len(hits) != 1 || hits[0].SessionID != "legacy-s1" {
+		t.Fatalf("v9 历史消息回填后应可经 FTS5 命中：hits=%+v err=%v", hits, err)
+	}
+}
+
+func TestSearchCrossSessionDedupBeforeLimitRoleAndUnicodeShortTerms(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "search_edge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	older, err := st.CreateWithOptions(ctx, CreateOptions{Title: "早期会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Append(ctx, older.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "早期排查 shared_err 与 go 以及 über 参数"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	noisy, err := st.CreateWithOptions(ctx, CreateOptions{Title: "高频噪音会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 单一最新会话写入 70 条含 shared_err 的消息，绝不能挤掉 older 会话。
+	for i := 0; i < 70; i++ {
+		if err := st.Append(ctx, noisy.ID, llm.Message{
+			Role:    llm.RoleAssistant,
+			Content: []llm.Content{{Type: "text", Text: "高频日志 shared_err 重复记录"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	allHits, err := st.SearchAllSessions(ctx, "shared_err", 8)
+	if err != nil || len(allHits) != 2 {
+		t.Fatalf("高频单会话不应挤掉其他匹配会话，got=%+v err=%v", allHits, err)
+	}
+	if allHits[0].Role == "" || allHits[1].Role == "" {
+		t.Fatalf("SearchAllSessions 必须填充 Role，got=%+v", allHits)
+	}
+
+	// 混合长短词在长会话中分页不应截断漏召。
+	if err := st.Append(ctx, older.ID, llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: []llm.Content{{Type: "text", Text: "保留这条不含短词的 shared_err"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 70; i++ {
+		if err := st.Append(ctx, older.ID, llm.Message{
+			Role:    llm.RoleAssistant,
+			Content: []llm.Content{{Type: "text", Text: "后续大量 shared_err 日志不含短词"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mixedHits, err := st.SearchSessionRecords(ctx, older.ID, "shared_err go", 5)
+	if err != nil || len(mixedHits) != 1 || mixedHits[0].Seq != 0 {
+		t.Fatalf("混合长短词分页检索不应漏召早期 seq=0：got=%+v err=%v", mixedHits, err)
+	}
+
+	// 非 ASCII 大小写短词 "Üb" 必须命中 "über"，含 NUL 字节查询不得触发 FTS5 语法错。
+	uniHits, err := st.SearchAllSessions(ctx, "Üb", 5)
+	if err != nil || len(uniHits) != 1 || uniHits[0].SessionID != older.ID {
+		t.Fatalf("非 ASCII 短词大小写折叠应命中 older：got=%+v err=%v", uniHits, err)
+	}
+	if _, err := st.SearchAllSessions(ctx, "shared\x00_err", 5); err != nil {
+		t.Fatalf("含 NUL 字节的查询不应报错：%v", err)
+	}
+
+	// 空 terms 守卫。
+	if _, ok := matchAllSearchTerms("hello", nil); ok {
+		t.Fatal("空 terms 不应命中")
+	}
+}
+
+func TestMigrateV9ToV10ExcludesLegacyRecallEchoes(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "v9_recall_echo.db")
+
+	v9DDL := append([]string{}, sessionCoreDDL...)
+	v9DDL = append(v9DDL, sessionSecondaryIndexDDL...)
+	v9DDL = append(v9DDL, sessionV8DDL...)
+	v9DDL = append(v9DDL, sessionV9DDL...)
+	v9DDL = append(v9DDL, "PRAGMA user_version = 9")
+	execSQLStatements(t, ctx, dbPath, v9DDL)
+
+	sumJSON, _ := json.Marshal(Summary{ID: "legacy-echo", Title: "回声测试", UpdatedAt: 1000, MessageCount: 3})
+	r0, _ := marshalRecordBody(Record{
+		Seq: 0,
+		Message: llm.Message{
+			Role:    llm.RoleUser,
+			Content: []llm.Content{{Type: "text", Text: "真实记录 ECHO_MARKER_77"}},
+		},
+	})
+	r1, _ := marshalRecordBody(Record{
+		Seq: 1,
+		Message: llm.Message{
+			Role:    llm.RoleAssistant,
+			Content: []llm.Content{{Type: "tool_use", ID: "old-rc-1", Name: "mcp__plume__recall", Input: json.RawMessage(`{"query":"ECHO_MARKER_77"}`)}},
+		},
+	})
+	r2, _ := marshalRecordBody(Record{
+		Seq: 2,
+		Message: llm.Message{
+			Role:    llm.RoleUser,
+			Content: []llm.Content{{Type: "tool_result", ToolUseID: "old-rc-1", Name: "", Result: "旧无名回声 ECHO_MARKER_77"}},
+		},
+	})
+	esc := func(b []byte) string { return strings.ReplaceAll(string(b), "'", "''") }
+	execSQLStatements(t, ctx, dbPath, []string{
+		"INSERT INTO sessions (id, updated_at, summary, parent_id, project_id, owner, archived, pinned) VALUES ('legacy-echo', 1000, '" + esc(sumJSON) + "', '', '', '', 0, 0)",
+		"INSERT INTO records (session_id, seq, body) VALUES ('legacy-echo', 0, '" + esc(r0) + "')",
+		"INSERT INTO records (session_id, seq, body) VALUES ('legacy-echo', 1, '" + esc(r1) + "')",
+		"INSERT INTO records (session_id, seq, body) VALUES ('legacy-echo', 2, '" + esc(r2) + "')",
+	})
+
+	st, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open migrated db: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	hits, err := st.SearchSessionRecords(ctx, "legacy-echo", "ECHO_MARKER_77", 10)
+	if err != nil || len(hits) != 1 || hits[0].Seq != 0 {
+		t.Fatalf("迁移回填必须排除 mcp__plume__recall 与关联无名 tool_result 回声，got=%+v err=%v", hits, err)
+	}
+}

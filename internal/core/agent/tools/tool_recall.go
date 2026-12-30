@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
 
 const (
@@ -44,6 +46,12 @@ func (recallTool) Definition() llm.ToolDefinition {
 	}
 }
 
+type recallHit struct {
+	seq     int
+	role    string
+	snippet string
+}
+
 // Execute 在当前会话完整历史记录中检索关键词并返回居中摘要窗口。
 func (recallTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	var args struct {
@@ -56,60 +64,19 @@ func (recallTool) Execute(ctx context.Context, tc *agent.ToolContext, input json
 	if tc == nil || tc.Store == nil || tc.SessionID == "" {
 		return agent.ToolOutput{Content: "当前会话暂无可供检索的历史记录。", Summary: "recall: 无历史记录"}
 	}
-	limit := args.Limit
-	if limit <= 0 {
+	limit := min(max(args.Limit, 0), recallMaxLimit)
+	if limit == 0 {
 		limit = recallDefaultLimit
 	}
-	if limit > recallMaxLimit {
-		limit = recallMaxLimit
-	}
-
-	records, err := tc.Store.Records(ctx, tc.SessionID)
-	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "recall: 读取历史失败"}
-	}
-
 	terms := splitRecallTerms(args.Query)
 	if len(terms) == 0 {
 		return agent.ToolOutput{Content: "搜索关键词不能为空。", IsError: true, Summary: "recall: 关键词为空"}
 	}
 
-	// 先收集全部 recall 工具调用的 ID，用于同时排除可能缺少 Name 的历史 recall 结果，并排除包含当前 CallID 的在途助手消息。
-	recallCallIDs := map[string]bool{}
-	for _, rec := range records {
-		for _, c := range rec.Message.Content {
-			if c.Type == "tool_use" && c.Name == "recall" && c.ID != "" {
-				recallCallIDs[c.ID] = true
-			}
-		}
+	hits, err := searchRecallHits(ctx, tc, args.Query, terms, limit)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "recall: 读取历史失败"}
 	}
-
-	type hit struct {
-		seq     int
-		role    string
-		snippet string
-	}
-	var hits []hit
-	for i := len(records) - 1; i >= 0 && len(hits) < limit; i-- {
-		rec := records[i]
-		if rec.Message.Synthetic || containsToolUseID(rec.Message, tc.CallID) {
-			continue
-		}
-		text := extractRecallableText(rec.Message, recallCallIDs)
-		if text == "" {
-			continue
-		}
-		pos, matched := matchAllTerms(text, terms)
-		if !matched {
-			continue
-		}
-		hits = append(hits, hit{
-			seq:     rec.Seq,
-			role:    rec.Message.Role,
-			snippet: centeredRuneWindow(text, pos, recallWindowRunes),
-		})
-	}
-
 	if len(hits) == 0 {
 		return agent.ToolOutput{
 			Content: fmt.Sprintf("未在当前会话历史中找到与 %q 匹配的记录。", args.Query),
@@ -130,19 +97,106 @@ func (recallTool) Execute(ctx context.Context, tc *agent.ToolContext, input json
 	}
 }
 
-func containsToolUseID(m llm.Message, callID string) bool {
-	if callID == "" {
-		return false
+func searchRecallHits(ctx context.Context, tc *agent.ToolContext, query string, terms []string, limit int) ([]recallHit, error) {
+	pageSize := limit + 8
+	beforeSeq := math.MaxInt
+	var (
+		hits          []recallHit
+		recallCallIDs map[string]bool
+	)
+	for len(hits) < limit && beforeSeq > 0 {
+		candidates, err := tc.Store.SearchSessionRecordsBefore(ctx, tc.SessionID, query, beforeSeq, pageSize)
+		if err != nil {
+			return nil, err
+		}
+		if len(candidates) == 0 {
+			break
+		}
+		nextBefore := beforeSeq
+		for _, cand := range candidates {
+			if cand.Seq < nextBefore {
+				nextBefore = cand.Seq
+			}
+			if len(hits) >= limit {
+				break
+			}
+			text, ok, err := resolveRecallCandidateText(ctx, tc, cand, &recallCallIDs)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			pos, matched := matchAllTerms(text, terms)
+			if !matched {
+				continue
+			}
+			hits = append(hits, recallHit{
+				seq:     cand.Seq,
+				role:    cand.Role,
+				snippet: centeredRuneWindow(text, pos, recallWindowRunes),
+			})
+		}
+		if len(candidates) < pageSize || nextBefore >= beforeSeq {
+			break
+		}
+		beforeSeq = nextBefore
 	}
+	return hits, nil
+}
+
+func resolveRecallCandidateText(
+	ctx context.Context,
+	tc *agent.ToolContext,
+	cand session.RecordSearchHit,
+	recallCallIDs *map[string]bool,
+) (string, bool, error) {
+	msg := cand.Record.Message
+	if msg.Synthetic || containsToolUseID(msg, tc.CallID) {
+		return "", false, nil
+	}
+	if needsRecallEchoReextract(msg) {
+		if *recallCallIDs == nil {
+			ids, err := collectRecallCallIDs(ctx, tc.Store, tc.SessionID)
+			if err != nil {
+				return "", false, err
+			}
+			*recallCallIDs = ids
+		}
+		text := extractRecallableText(msg, *recallCallIDs)
+		return text, text != "", nil
+	}
+	return cand.Text, cand.Text != "", nil
+}
+
+func needsRecallEchoReextract(m llm.Message) bool {
 	for _, c := range m.Content {
-		if c.Type == "tool_use" && c.ID == callID {
+		if c.Type == "tool_result" && (strings.TrimSpace(c.Name) == "" || c.Name == "recall") {
+			return true
+		}
+		if c.Type == "tool_use" && c.Name == "recall" {
 			return true
 		}
 	}
 	return false
 }
 
-// extractRecallableText 提取单条消息可供召回的纯文本内容，严格过滤 recall 自身调用与结果以防回声污染。
+func collectRecallCallIDs(ctx context.Context, st *session.Store, sessionID string) (map[string]bool, error) {
+	records, err := st.Records(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool)
+	for _, rec := range records {
+		for _, c := range rec.Message.Content {
+			if c.Type == "tool_use" && c.Name == "recall" && c.ID != "" {
+				out[c.ID] = true
+			}
+		}
+	}
+	return out, nil
+}
+
 func extractRecallableText(m llm.Message, recallCallIDs map[string]bool) string {
 	var parts []string
 	for _, c := range m.Content {
@@ -170,8 +224,21 @@ func extractRecallableText(m llm.Message, recallCallIDs map[string]bool) string 
 	return strings.Join(parts, "\n")
 }
 
+func containsToolUseID(m llm.Message, callID string) bool {
+	if callID == "" {
+		return false
+	}
+	for _, c := range m.Content {
+		if c.Type == "tool_use" && c.ID == callID {
+			return true
+		}
+	}
+	return false
+}
+
 func splitRecallTerms(q string) []string {
-	raw := strings.Fields(strings.ToLower(strings.TrimSpace(q)))
+	clean := strings.ReplaceAll(q, "\x00", " ")
+	raw := strings.Fields(strings.ToLower(strings.TrimSpace(clean)))
 	out := make([]string, 0, len(raw))
 	for _, t := range raw {
 		if t != "" {
@@ -182,6 +249,9 @@ func splitRecallTerms(q string) []string {
 }
 
 func matchAllTerms(text string, terms []string) (int, bool) {
+	if len(terms) == 0 {
+		return -1, false
+	}
 	lower := strings.ToLower(text)
 	firstBytePos := -1
 	for _, term := range terms {

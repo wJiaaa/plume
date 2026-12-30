@@ -243,7 +243,7 @@ func BuildToastViewportAt(a *state.App, topPad float32) {
 
 // CmdKEntries 按查询词过滤并生成当前 Cmd+K 命令面板的动作条目列表。
 func CmdKEntries(a *state.App, h *Host, m locales.Messages, query string) []CmdKEntry {
-	return newView(a, h).cmdKEntries(m, query)
+	return newView(a, h).cmdKEntries(m, query, nil)
 }
 
 // NotificationEntries 汇总当前会话、子会话归并与插件贡献的活动栏通知条目。

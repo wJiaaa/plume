@@ -245,6 +245,7 @@ func (s *Store) Delete(ctx context.Context, sessionID string) error {
 		// 因为删除提交后 OnDeletedWithInfo 回调无法再从库中查回被删会话的父 ID，所以必须在 DELETE 前捕获快照。
 		info = readDeletedInfoOn(ctx, rw, sessionID)
 		stmts := []sqlitedb.Statement{
+			deleteRecordFTSSessionStmt(sessionID),
 			{SQL: "DELETE FROM media_refs WHERE scope = ?", Args: []any{sessionID}},
 			{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{sessionID}},
 		}
@@ -308,6 +309,7 @@ func (s *Store) DeleteTree(ctx context.Context, rootID string) ([]string, error)
 		stmts := make([]sqlitedb.Statement, 0, len(ids)*2)
 		for i := len(ids) - 1; i >= 0; i-- {
 			stmts = append(stmts,
+				deleteRecordFTSSessionStmt(ids[i]),
 				sqlitedb.Statement{SQL: "DELETE FROM media_refs WHERE scope = ?", Args: []any{ids[i]}},
 				sqlitedb.Statement{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{ids[i]}},
 			)
@@ -445,6 +447,7 @@ func (s *Store) deleteSessionsWithChildrenOn(ctx context.Context, rw *sqlitedb.D
 	stmts := make([]sqlitedb.Statement, 0, len(ordered)*2)
 	for _, id := range ordered {
 		stmts = append(stmts,
+			deleteRecordFTSSessionStmt(id),
 			sqlitedb.Statement{SQL: "DELETE FROM media_refs WHERE scope = ?", Args: []any{id}},
 			sqlitedb.Statement{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{id}},
 		)

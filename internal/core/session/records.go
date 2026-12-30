@@ -87,28 +87,7 @@ func decodeRecordRows(values [][]any) []Record {
 	records := make([]Record, 0, len(values))
 	for _, r := range values {
 		row := sqlitedb.RowOf(r)
-		var stored storedRecordBody
-		if err := json.Unmarshal([]byte(row.String(1)), &stored); err != nil {
-			stored.Message = llm.Message{
-				Role:    llm.RoleAssistant,
-				Content: []llm.Content{{Type: "text", Text: locales.SessionRecordCorrupted()}},
-			}
-		} else {
-			normalizeHistoricalRecordToolNames(&stored.Message)
-		}
-		records = append(records, Record{
-			Seq:             row.Int(0),
-			ClientID:        stored.ClientID,
-			Message:         stored.Message,
-			Origin:          stored.Origin,
-			FromPlugin:      stored.FromPlugin,
-			AnsweredBy:      stored.AnsweredBy,
-			Delivery:        stored.Delivery,
-			Peer:            stored.Peer,
-			TurnContext:     stored.TurnContext,
-			InteractionCard: stored.InteractionCard,
-			OutcomeReply:    stored.OutcomeReply,
-		})
+		records = append(records, decodeSingleRecordRow(row.Int(0), row.String(1)))
 	}
 	return records
 }
@@ -302,6 +281,7 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 				Args: []any{sessionID, firstSeq + i, string(messageBody)},
 			})
+			stmts = appendRecordFTSInsert(stmts, sessionID, firstSeq+i, msg)
 			stmts = appendMediaRefInserts(stmts, sessionID, msg, nowMs)
 		}
 		summary.UpdatedAt = nowMs
@@ -423,6 +403,7 @@ func updateRecordEntryOn(ctx context.Context, rw *sqlitedb.DB, sessionID string,
 		{SQL: "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?", Args: []any{string(messageBody), sessionID, rec.Seq}},
 		update,
 	}
+	stmts = appendRecordFTSUpdate(stmts, sessionID, rec.Seq, rec.Message)
 	stmts = appendMediaRefInserts(stmts, sessionID, rec.Message, summary.UpdatedAt)
 	_, err = rw.Transaction(ctx, stmts)
 	if err != nil {
@@ -479,6 +460,7 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 			return locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
 		}
 		statements := []sqlitedb.Statement{
+			deleteRecordFTSFromStmt(sessionID, fromSeq),
 			{SQL: "DELETE FROM records WHERE session_id = ? AND seq >= ?", Args: []any{sessionID, fromSeq}},
 			traceDeleteStmt,
 			{SQL: "DELETE FROM drafts WHERE session_id = ?", Args: []any{sessionID}},
@@ -612,6 +594,7 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 				Args: []any{forkSummary.ID, i, string(msgBody)},
 			})
+			stmts = appendRecordFTSInsert(stmts, forkSummary.ID, i, rec.Message)
 			stmts = appendMediaRefInserts(stmts, forkSummary.ID, rec.Message, now)
 		}
 		if traceStmts, tErr := buildForkTraceEventStatementsOn(ctx, rw, sessionID, forkSummary.ID, throughSeq, seqMap); tErr == nil {

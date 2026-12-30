@@ -4853,6 +4853,18 @@ func (msgs Messages) CmdKGroupSession() string {
 	return Catalog.Format(msgs.locale, "cmdKGroupSession", nil)
 }
 
+// CmdKGroupMessages says "消息记录"
+// in the language the app shows.
+func CmdKGroupMessages() string {
+	return Catalog.Say("cmdKGroupMessages", nil)
+}
+
+// CmdKGroupMessages says "消息记录"
+// in the language of msgs.
+func (msgs Messages) CmdKGroupMessages() string {
+	return Catalog.Format(msgs.locale, "cmdKGroupMessages", nil)
+}
+
 // CmdKGroupTheme says "主题"
 // in the language the app shows.
 func CmdKGroupTheme() string {
@@ -29449,42 +29461,6 @@ func SettingsOnboardingReplay() string {
 // in the language of msgs.
 func (msgs Messages) SettingsOnboardingReplay() string {
 	return Catalog.Format(msgs.locale, "settingsOnboardingReplay", nil)
-}
-
-// OnboardingLaunchTitle says "思绪，就此起风。"
-// in the language the app shows.
-func OnboardingLaunchTitle() string {
-	return Catalog.Say("onboardingLaunchTitle", nil)
-}
-
-// OnboardingLaunchTitle says "思绪，就此起风。"
-// in the language of msgs.
-func (msgs Messages) OnboardingLaunchTitle() string {
-	return Catalog.Format(msgs.locale, "onboardingLaunchTitle", nil)
-}
-
-// OnboardingSlideLabel says "滑动开启"
-// in the language the app shows.
-func OnboardingSlideLabel() string {
-	return Catalog.Say("onboardingSlideLabel", nil)
-}
-
-// OnboardingSlideLabel says "滑动开启"
-// in the language of msgs.
-func (msgs Messages) OnboardingSlideLabel() string {
-	return Catalog.Format(msgs.locale, "onboardingSlideLabel", nil)
-}
-
-// OnboardingSlidePending says "正在开启"
-// in the language the app shows.
-func OnboardingSlidePending() string {
-	return Catalog.Say("onboardingSlidePending", nil)
-}
-
-// OnboardingSlidePending says "正在开启"
-// in the language of msgs.
-func (msgs Messages) OnboardingSlidePending() string {
-	return Catalog.Format(msgs.locale, "onboardingSlidePending", nil)
 }
 
 // SessionCardsPluginName says "会话状态卡片"
