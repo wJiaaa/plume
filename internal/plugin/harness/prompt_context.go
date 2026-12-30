@@ -298,6 +298,9 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 		})
 	}
 	extraSegs = append(extraSegs, collectSessionHookExtraSegments(pctx, hooks, true)...)
+	if !memoryAllowed {
+		extraSegs = stripMemoryExtraSegments(extraSegs)
+	}
 
 	var compileTools []llm.ToolDefinition
 	if !req.DisableTools {
@@ -317,12 +320,49 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 		baseHistory = append(slices.Clone(baseHistory), syntheticMidTurnMessageAt(trimmedAppend, appendAt))
 	}
 
-	observedEvents := collectObservedModelEvents(modelCtx, baseHistory, hooks)
-	patchState := h.applyStepModelContextPatches(modelCtx, req, execState, effPerm, baseHistory, compileTools, now, hooks)
-	extraSegs = append(extraSegs, patchState.EpochSegments()...)
-	if !memoryAllowed {
-		extraSegs = stripMemoryExtraSegments(extraSegs)
+	var roleInput *prompt.RoleSectionInput
+	if execState.Role != nil {
+		roleInput = &prompt.RoleSectionInput{
+			ID:            execState.Role.ID,
+			Duty:          execState.Role.Duty,
+			ExtraRules:    execState.Role.ExtraRules,
+			PluginID:      execState.Role.PluginID,
+			Origin:        execState.Role.Origin,
+			PersonaPolicy: execState.Role.PersonaPolicy,
+		}
 	}
+
+	compiler := prompt.NewContextCompiler()
+	compileIn := prompt.CompileInput{
+		SessionID:           req.SessionID,
+		TurnID:              execState.TurnID,
+		StepIndex:           stepIndex,
+		Version:             execState.Version,
+		CWD:                 req.Scope.CWD,
+		ChatWorkspace:       req.Scope.ChatWorkspace,
+		ProjectRoots:        req.Scope.ExtraRoots,
+		Shell:               sh,
+		IsGitRepo:           prompt.FindRepoRoot(req.Scope.CWD) != "",
+		IsolatedWorktree:    execState.Scope.IsolatedWorktree,
+		IsolatedContext:     isolated,
+		ScratchDir:          req.Prompt.ScratchDir,
+		Persona:             execState.Persona.Persona,
+		PersonaPresetID:     execState.Persona.PresetID,
+		Tone:                execState.Persona.Tone,
+		CustomInstructions:  execState.Persona.CustomInstructions,
+		Role:                roleInput,
+		ProjectInstructions: projInsts,
+		ResourceSchemes:     resourceSchemes,
+		ExtraSegments:       extraSegs,
+		History:             baseHistory,
+		Now:                 now,
+		ToolMetas:           toolMetas,
+		PrefixBudgetBytes:   computePrefixBudgetBytes(execState.Target.WindowTokens),
+	}
+
+	baseEditable := compiler.BuildEditableSegments(compileIn)
+	observedEvents := collectObservedModelEvents(modelCtx, baseHistory, hooks)
+	patchState := h.applyStepModelContextPatches(modelCtx, req, execState, effPerm, baseEditable, baseHistory, compileTools, now, hooks)
 
 	stepAllowed, hasStepLimit := patchState.AllowedTools()
 	stepAllowed, hasStepLimit = agent.ApplyRoleToolCeiling(execState.Role, extractToolNames(compileTools), stepAllowed, hasStepLimit)
@@ -356,17 +396,20 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 		lc.MarkSessionDeferred(req.SessionID)
 	}
 
+	finalEditable := patchState.FinalSegments()
+	if !memoryAllowed {
+		finalEditable = stripMemorySegments(finalEditable)
+	}
 	effTools, effMetas := pool.DirectDefs, pool.DirectMetas
 	if pool.ExposeProxy && pool.CatalogSection != "" {
-		extraSegs = append(extraSegs, prompt.ExtraSegmentInput{
-			ID:         "deferred_tools",
-			Layer:      prompt.LayerKnowledgeIndex,
-			Category:   "tools",
-			Origin:     "kernel",
-			TrustLevel: "system",
-			RawText:    pool.CatalogSection,
-			Priority:   3,
-			PreEncoded: true,
+		finalEditable = append(finalEditable, prompt.Segment{
+			ID:       "deferred_tools",
+			Layer:    prompt.LayerKnowledgeIndex,
+			Category: "tools",
+			Source:   prompt.SourceRef{ID: "deferred_tools", Revision: execState.Version.Epoch},
+			Prov:     prompt.Provenance{Origin: "kernel", TrustLevel: "system"},
+			RawText:  pool.CatalogSection,
+			Priority: 3,
 		})
 		if hasStepLimit {
 			stepAllowed[agent.ProxyToolSearch] = struct{}{}
@@ -374,54 +417,18 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 		}
 	}
 
-	var roleInput *prompt.RoleSectionInput
-	if execState.Role != nil {
-		roleInput = &prompt.RoleSectionInput{
-			ID:            execState.Role.ID,
-			Duty:          execState.Role.Duty,
-			ExtraRules:    execState.Role.ExtraRules,
-			PluginID:      execState.Role.PluginID,
-			Origin:        execState.Role.Origin,
-			PersonaPolicy: execState.Role.PersonaPolicy,
-		}
-	}
-
 	hookEvents := append(observedEvents, patchState.EventInputs()...)
 	allEvents := append(slices.Clone(events), hookEvents...)
 	pendingMidTurn := collectPersistedMidTurnMessages(hookEvents, now)
 
-	plan := prompt.NewContextCompiler().Compile(prompt.CompileInput{
-		SessionID:           req.SessionID,
-		TurnID:              execState.TurnID,
-		StepIndex:           stepIndex,
-		Version:             execState.Version,
-		CWD:                 req.Scope.CWD,
-		ChatWorkspace:       req.Scope.ChatWorkspace,
-		ProjectRoots:        req.Scope.ExtraRoots,
-		Shell:               sh,
-		IsGitRepo:           prompt.FindRepoRoot(req.Scope.CWD) != "",
-		IsolatedWorktree:    execState.Scope.IsolatedWorktree,
-		IsolatedContext:     isolated,
-		ScratchDir:          req.Prompt.ScratchDir,
-		Persona:             execState.Persona.Persona,
-		PersonaPresetID:     execState.Persona.PresetID,
-		Tone:                execState.Persona.Tone,
-		CustomInstructions:  execState.Persona.CustomInstructions,
-		Role:                roleInput,
-		ProjectInstructions: projInsts,
-		ResourceSchemes:     resourceSchemes,
-		ExtraSegments:       extraSegs,
-		Events:              allEvents,
-		History:             baseHistory,
-		Now:                 now,
-		DirectTools:         effTools,
-		ToolMetas:           effMetas,
-		EligibleTools:       pool.Eligible,
-		PrefixBudgetBytes:   computePrefixBudgetBytes(execState.Target.WindowTokens),
-	})
+	compileIn.Events = allEvents
+	compileIn.DirectTools = effTools
+	compileIn.ToolMetas = effMetas
+	compileIn.EligibleTools = pool.Eligible
+	plan := compiler.Finalize(compileIn, finalEditable)
 
 	effSections := sectionsFromPlan(plan.PrefixSegments)
-	promptedMemIDs := collectPromptedMemoryIDs(extraSegs, plan.TrimmedIDs)
+	promptedMemIDs := collectPromptedMemoryIDs(extraSegs, plan.PrefixSegments, plan.TrimmedIDs)
 	var lastAttrPtr *session.TraceCacheAttribution
 	if la, ok := k.SpendTracker().LastAttribution(req.SessionID); ok {
 		lastAttrPtr = &la
@@ -452,7 +459,7 @@ func (h *DefaultHarness) prepareSimpleStepContext(
 	history []llm.Message, toolDefs []llm.ToolDefinition, toolMetas []prompt.ToolMeta,
 	promptAppendCtx string, events []prompt.EventInput, now time.Time, hooks []agent.Hook,
 ) preparedStepContext {
-	var baseSecs []prompt.Section
+	var baseEditable []prompt.Segment
 	for i, seg := range req.Options.System {
 		if strings.TrimSpace(seg.Text) == "" {
 			continue
@@ -461,7 +468,13 @@ func (h *DefaultHarness) prepareSimpleStepContext(
 		if id == "" {
 			id = fmt.Sprintf("system:%d", i)
 		}
-		baseSecs = append(baseSecs, prompt.Section{ID: id, Text: seg.Text})
+		baseEditable = append(baseEditable, prompt.Segment{
+			ID:      id,
+			Layer:   prompt.LayerPersonaRole,
+			Source:  prompt.SourceRef{ID: id},
+			Prov:    prompt.Provenance{Origin: "kernel", TrustLevel: "system"},
+			RawText: seg.Text,
+		})
 	}
 	var baseTools []llm.ToolDefinition
 	if !req.DisableTools {
@@ -480,7 +493,7 @@ func (h *DefaultHarness) prepareSimpleStepContext(
 		msgs = append(slices.Clone(msgs), syntheticMidTurnMessageAt(trimmedAppend, appendAt))
 	}
 	observed := collectObservedModelEvents(ctx, msgs, hooks)
-	patchState := h.applyStepModelContextPatches(ctx, req, execState, perm, msgs, baseTools, now, hooks)
+	patchState := h.applyStepModelContextPatches(ctx, req, execState, perm, baseEditable, msgs, baseTools, now, hooks)
 	stepAllowed, hasStepLimit := patchState.AllowedTools()
 	stepAllowed, hasStepLimit = agent.ApplyRoleToolCeiling(execState.Role, extractToolNames(baseTools), stepAllowed, hasStepLimit)
 	effTools, effMetas := filterStepTools(baseTools, toolMetas, stepAllowed, hasStepLimit)
@@ -493,20 +506,21 @@ func (h *DefaultHarness) prepareSimpleStepContext(
 		}
 		msgs = append(slices.Clone(msgs), prompt.RenderEventMessage(ev, now))
 	}
-	sysSegs := slices.Clone(req.Options.System)
-	for _, ep := range patchState.EpochSegments() {
-		rendered := prompt.RenderPluginContextBlock(ep.PluginID, ep.Origin, ep.RawText)
-		baseSecs = append(baseSecs, prompt.Section{ID: ep.ID, Category: ep.Category, Text: rendered, Files: ep.Files})
-		sysSegs = append(sysSegs, llm.SystemSegment{ID: ep.ID, Text: rendered})
-	}
-	simpleSegs := make([]prompt.Segment, 0, len(baseSecs))
-	for _, s := range baseSecs {
-		simpleSegs = append(simpleSegs, prompt.Segment{
-			ID:           s.ID,
-			Layer:        prompt.LayerCharter,
-			Category:     s.Category,
-			RenderedText: s.Text,
-		})
+	finalSegs := patchState.FinalSegments()
+	baseSecs := make([]prompt.Section, 0, len(finalSegs))
+	sysSegs := make([]llm.SystemSegment, 0, len(finalSegs))
+	simpleSegs := make([]prompt.Segment, 0, len(finalSegs))
+	for _, seg := range finalSegs {
+		rendered := seg.RawText
+		if strings.TrimSpace(seg.Prov.PluginID) != "" && seg.Prov.TrustLevel != "authorized_instruction" {
+			rendered = prompt.RenderPluginContextBlock(seg.Prov.PluginID, seg.Prov.Origin, seg.RawText)
+		} else if seg.Prov.Origin != "kernel" {
+			rendered = prompt.EscapeBoundaryText(seg.RawText)
+		}
+		baseSecs = append(baseSecs, prompt.Section{ID: seg.ID, Category: seg.Category, Text: rendered, Files: seg.Files})
+		sysSegs = append(sysSegs, llm.SystemSegment{ID: seg.ID, Text: rendered})
+		seg.RenderedText = rendered
+		simpleSegs = append(simpleSegs, seg)
 	}
 	var lastAttrPtr *session.TraceCacheAttribution
 	if la, ok := h.kernel.SpendTracker().LastAttribution(req.SessionID); ok {
@@ -538,9 +552,11 @@ func (h *DefaultHarness) prepareSimpleStepContext(
 
 func (h *DefaultHarness) applyStepModelContextPatches(
 	ctx context.Context, req agent.TurnRequest, execState agent.ExecutionState, perm agent.PermissionMode,
-	msgs []llm.Message, baseTools []llm.ToolDefinition, now time.Time, hooks []agent.Hook,
+	baseEditable []prompt.Segment, msgs []llm.Message, baseTools []llm.ToolDefinition, now time.Time, hooks []agent.Hook,
 ) *agent.ModelContextPatchState {
-	patchState := agent.NewModelContextPatchState(extractToolNames(baseTools))
+	// 隔离上下文与绑定协作角色（子代理/拍档/侧聊）会话禁止触发 prompt.rewrite，防止子会话被主聊天插件夺舍。
+	allowRewrite := !execState.Scope.IsolatedContext && execState.Role == nil
+	patchState := agent.NewModelContextPatchState(baseEditable, extractToolNames(baseTools), allowRewrite)
 	active := hooks
 	if len(active) == 0 {
 		active = h.kernel.EnabledHooks()
@@ -557,6 +573,10 @@ func (h *DefaultHarness) applyStepModelContextPatches(
 		if !execState.Scope.IsolatedContext && hk.AllowsHistoryForSession(execState.Control.Owner) {
 			hookMsgs = agent.CloneLLMMessages(msgs)
 		}
+		var hookSections []prompt.Section
+		if allowRewrite && hk.CanRewritePrompt {
+			hookSections = patchState.EditableSections()
+		}
 		res, err := hk.TransformModelContext(ctx, agent.ModelContextInput{
 			SessionID:       req.SessionID,
 			SessionOwner:    execState.Control.Owner,
@@ -568,6 +588,7 @@ func (h *DefaultHarness) applyStepModelContextPatches(
 			IsolatedContext: execState.Scope.IsolatedContext,
 			ToolNames:       patchState.ToolNames(),
 			OwnSections:     patchState.OwnSections(hk),
+			Sections:        hookSections,
 			Messages:        hookMsgs,
 		})
 		if err != nil {

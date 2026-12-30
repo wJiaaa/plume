@@ -76,22 +76,21 @@ func TestInlineHTMLStyles(t *testing.T) {
 	assertCleanTester(t, tt)
 }
 
-func TestStripEmojiOnlyChangesOrdinaryText(t *testing.T) {
+func TestMarkdownPreservesEmojiInTextCodeAndLinks(t *testing.T) {
 	src := "🤖 ready 🎉\nnext → ✓ `keep 🎉` [docs 🎉](https://example.com/🎉)"
-	o := &Options{StripEmoji: true}
 	var v *ViewElement
 	tt := ui.NewTester(func() {
-		v = View(src, o)
+		v = View(src, nil)
 	}, 700, 160)
 	st := v.st
 	var got strings.Builder
 	for _, span := range inlineSpans(st) {
 		got.WriteString(span.Text)
 	}
-	if strings.Contains(got.String(), "🤖") || strings.Count(got.String(), "🎉") != 1 {
-		t.Fatalf("ordinary text retained emoji: %q", got.String())
+	if !strings.Contains(got.String(), "🤖 ready 🎉") || strings.Count(got.String(), "🎉") != 3 {
+		t.Fatalf("普通文本、代码与链接中的 emoji 应全部原样保留：%q", got.String())
 	}
-	if !strings.Contains(got.String(), "keep 🎉") || !strings.Contains(got.String(), "docs") {
+	if !strings.Contains(got.String(), "keep 🎉") || !strings.Contains(got.String(), "docs 🎉") {
 		t.Fatalf("代码或链接正文显示异常：%q", got.String())
 	}
 	linkFound := false
@@ -101,10 +100,10 @@ func TestStripEmojiOnlyChangesOrdinaryText(t *testing.T) {
 		}
 	}
 	if !linkFound {
-		t.Fatal("清理可见文字不应改写链接目的地")
+		t.Fatal("链接目的地不应被改写")
 	}
 	if !strings.Contains(got.String(), "→") || !strings.Contains(got.String(), "✓") {
-		t.Fatalf("typographic symbols were stripped: %q", got.String())
+		t.Fatalf("排版符号应原样保留：%q", got.String())
 	}
 	assertCleanTester(t, tt)
 }

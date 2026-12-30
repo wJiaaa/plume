@@ -417,6 +417,7 @@ const (
 	CapAlarmsManage         Capability = "alarms.manage"
 	CapUINotifications      Capability = "ui.notifications"
 	CapTelemetryObserve     Capability = "telemetry.observe"
+	CapPromptRewrite        Capability = "prompt.rewrite"
 )
 
 // ValidCapability 报告 c 是否为 v2 支持的受控能力名称。
@@ -436,7 +437,7 @@ func ValidCapability(c Capability) bool {
 		CapMediaRW, CapResourcesRegister, CapNetFetch, CapSystemTrash,
 		CapUIPublish, CapUIHostAction, CapUINotifications, CapEngineList,
 		CapAppearanceRead, CapAppearanceWrite,
-		CapProviderDefaultModel, CapMCPExternalManage, CapAlarmsManage, CapTelemetryObserve,
+		CapProviderDefaultModel, CapMCPExternalManage, CapAlarmsManage, CapTelemetryObserve, CapPromptRewrite,
 		CapGlobalShortcut, CapScreenCapture, CapScreenPin, CapClipboardWrite, CapFilesExport,
 		CapTerminalStream, CapWebPreview, CapBrowser:
 		return true

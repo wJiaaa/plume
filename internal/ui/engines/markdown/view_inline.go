@@ -82,7 +82,7 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	baseFresh := r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && r.themeRev == curThemeRev &&
 		(!r.para.QueriedImage || r.imageRev == imgRev) &&
 		(!r.para.QueriedLinkIcon || r.linkIconRev == iconRev) &&
-		r.para.Strip == st.o.StripEmoji && r.para.HardBreaks == st.o.HardBreaks && !r.para.Fading && !fading && !b.Healed() &&
+		r.para.HardBreaks == st.o.HardBreaks && !r.para.Fading && !fading && !b.Healed() &&
 		(resolveFresh && st.o.LinkColor == nil || st.sameResolved(j, r))
 	if baseFresh {
 		if r.searchRev != curSearchRev {
@@ -112,7 +112,6 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	} else {
 		sb.Kbd = nil
 	}
-	sb.StripEmoji = st.o.StripEmoji
 	sb.HardBreaks = st.o.HardBreaks
 	sb.Resolve, sb.Resolvers = nil, st.curResolvers
 	if sb.Resolvers != 0 {

@@ -23,11 +23,11 @@ import (
 type OptionKind uint8
 
 const (
-	// KindReply 表示顶层助手回复正文（允许渲染 ```choices 选择卡、启用 StripEmoji）。
+	// KindReply 表示顶层助手回复正文（允许渲染 ```choices 选择卡）。
 	KindReply OptionKind = iota
-	// KindBubble 表示用户消息气泡（不渲染 ```choices、不启用 StripEmoji）。
+	// KindBubble 表示用户消息气泡（不渲染 ```choices）。
 	KindBubble
-	// KindThinking 表示模型思考过程块（不渲染 ```choices、启用 StripEmoji）。
+	// KindThinking 表示模型思考过程块（不渲染 ```choices）。
 	KindThinking
 )
 
@@ -122,7 +122,6 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		return locales.In("")
 	}
 
-	opts.StripEmoji = kind == KindReply || kind == KindThinking
 	opts.HardBreaks = true
 	if theme.IsBound() || markdownstyle.IsBound() {
 		opts.Theme = func() *markdown.Theme {

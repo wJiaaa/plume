@@ -29,6 +29,9 @@ var rawMarkdown string
 //go:embed templates/boundaries.md
 var rawBoundaries string
 
+//go:embed templates/git_safety.md
+var rawGitSafety string
+
 //go:embed templates/plan_mode.md
 var rawPlanMode string
 
@@ -67,6 +70,10 @@ func fixedGuidelineLines() []string {
 
 func boundaryLines() []string {
 	return nonEmptyLines(rawBoundaries)
+}
+
+func gitSafetyText() string {
+	return strings.TrimSpace(rawGitSafety)
 }
 
 // PlanModePrompt 返回内嵌的计划模式系统提示词模板（若传入 plansDir 则附带计划文件落盘目录说明）。

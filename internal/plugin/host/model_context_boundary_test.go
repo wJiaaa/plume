@@ -133,6 +133,7 @@ func TestHostModelContextCapabilityGatingAndPatchEnforcement(t *testing.T) {
 	registerContextPlugin("com.test.no-history", nil)
 	registerContextPlugin("com.test.with-history", []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsRead}})
 	registerContextPlugin("com.test.owned-history", []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsRead, Scope: "owned"}})
+	registerContextPlugin("com.test.prompt-rewriter", []pluginapi.CapabilityGrant{{Name: pluginapi.CapPromptRewrite}})
 	host.SetSessionOwnerLookup(func(_ context.Context, sessionID string) string {
 		if sessionID == "sess-owned-by-plugin" {
 			return "com.test.owned-history"
@@ -145,6 +146,7 @@ func TestHostModelContextCapabilityGatingAndPatchEnforcement(t *testing.T) {
 		TurnID:    "turn-1",
 		Scope:     "top_level",
 		ToolNames: []string{"read", "bash"},
+		Sections:  []pluginapi.PromptSection{{ID: "identity", Category: "identity", Text: "You are Plume."}},
 		Messages:  []pluginapi.ModelContextMessageView{{Role: "user", Text: "private user prompt"}},
 	})
 	if err != nil {
@@ -165,6 +167,9 @@ func TestHostModelContextCapabilityGatingAndPatchEnforcement(t *testing.T) {
 	mu.Unlock()
 	if len(noHistView.Messages) != 0 {
 		t.Fatalf("plugin without sessions.read must not receive messages, got %+v", noHistView.Messages)
+	}
+	if len(noHistView.Sections) != 0 {
+		t.Fatalf("plugin without prompt.rewrite must not receive sections, got %+v", noHistView.Sections)
 	}
 
 	// 2. 持有 sessions.read 的插件：可收到投影后的 Messages，并返回合法 v2.13 补丁。
@@ -268,5 +273,44 @@ func TestHostModelContextCapabilityGatingAndPatchEnforcement(t *testing.T) {
 	mu.Unlock()
 	if len(ownedSelfView.Messages) != 1 || ownedSelfView.Messages[0].Text != "plugin owned conversation" {
 		t.Fatalf("sessions.read(scope=owned) plugin should receive messages for its own session, got %+v", ownedSelfView.Messages)
+	}
+
+	// 6. prompt.rewrite 双侧门控：未授权插件返回 sections 必须被宿主以 permission_denied 拒绝；获授权插件可收发完整非 S0 sections。
+	rewritePatch, _ := json.Marshal(pluginapi.ModelContextPatch{
+		Sections: &[]pluginapi.PromptSection{{ID: "identity", Category: "identity", Text: "You are my warm personal companion."}},
+	})
+	mu.Lock()
+	nextPatch["com.test.no-history"] = rewritePatch
+	nextPatch["com.test.prompt-rewriter"] = rewritePatch
+	mu.Unlock()
+	if _, err := host.Intercept(ctx, "com.test.no-history", pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: "sess-ctx-1",
+		Payload:   rawView,
+	}); err == nil {
+		t.Fatal("plugin without prompt.rewrite must be denied when returning patch.sections")
+	}
+	rwResp, err := host.Intercept(ctx, "com.test.prompt-rewriter", pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: "sess-ctx-1",
+		Payload:   rawView,
+	})
+	if err != nil {
+		t.Fatalf("prompt.rewrite plugin should succeed, got %v", err)
+	}
+	mu.Lock()
+	rwView := seenViews["com.test.prompt-rewriter"]
+	mu.Unlock()
+	if len(rwView.Sections) != 1 || rwView.Sections[0].ID != "identity" {
+		t.Fatalf("prompt.rewrite plugin must receive view.Sections, got %+v", rwView.Sections)
+	}
+	if len(rwView.Messages) != 0 {
+		t.Fatalf("prompt.rewrite without sessions.read must still strip Messages, got %+v", rwView.Messages)
+	}
+	decRW, err := pluginapi.DecodeModelContextPatch(rwResp.Patch)
+	if err != nil || decRW.Sections == nil || len(*decRW.Sections) != 1 || (*decRW.Sections)[0].Text != "You are my warm personal companion." {
+		t.Fatalf("unexpected decoded prompt.rewrite patch: %+v err=%v", decRW, err)
 	}
 }

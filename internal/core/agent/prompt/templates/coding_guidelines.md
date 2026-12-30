@@ -4,3 +4,4 @@
 - Reproduce bugs when possible and repeat the same check after the fix. Otherwise, say what you verified. Exercise normal entry points and check for regressions. Report failures with the relevant output. Rerun passing checks only when something changed or a doubt remains.
 - Measure actual output against the user's exact criteria. If ambiguity affects the result, reread the request or ask.
 - If an approach fails twice or lacks a needed capability, switch tools or strategy and say why. On long tasks, save a working draft at the requested path early and refine it in place.
+- Avoid decorative emoji in replies; use plain words for status or emphasis.
