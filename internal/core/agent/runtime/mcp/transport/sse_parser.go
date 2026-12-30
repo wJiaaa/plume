@@ -40,7 +40,7 @@ func ParseSSEStreamLimited(r io.Reader, maxBytes int, onEvent func(SSEEvent) err
 	var frameBytes int
 
 	flush := func() error {
-		if len(dataLines) == 0 && eventName == "" && eventID == "" && retry == "" {
+		if len(dataLines) == 0 && !hasSSEMeta(eventName, eventID, retry) {
 			return nil
 		}
 		ev := SSEEvent{
@@ -53,9 +53,6 @@ func ParseSSEStreamLimited(r io.Reader, maxBytes int, onEvent func(SSEEvent) err
 		retry = ""
 		dataLines = dataLines[:0]
 		frameBytes = 0
-		if ev.Data == "" && ev.Event == "" {
-			return nil
-		}
 		return onEvent(ev)
 	}
 
@@ -71,15 +68,7 @@ func ParseSSEStreamLimited(r io.Reader, maxBytes int, onEvent func(SSEEvent) err
 					return ferr
 				}
 			} else if !strings.HasPrefix(line, ":") {
-				field := line
-				val := ""
-				if idx := strings.IndexByte(line, ':'); idx >= 0 {
-					field = line[:idx]
-					val = line[idx+1:]
-					if strings.HasPrefix(val, " ") {
-						val = val[1:]
-					}
-				}
+				field, val := splitSSEField(line)
 				switch field {
 				case "event":
 					eventName = val
@@ -109,6 +98,19 @@ func ParseSSEStreamLimited(r io.Reader, maxBytes int, onEvent func(SSEEvent) err
 			return err
 		}
 	}
+}
+
+func hasSSEMeta(eventName, eventID, retry string) bool {
+	return eventName != "" || eventID != "" || retry != ""
+}
+
+func splitSSEField(line string) (string, string) {
+	idx := strings.IndexByte(line, ':')
+	if idx < 0 {
+		return line, ""
+	}
+	val := line[idx+1:]
+	return line[:idx], strings.TrimPrefix(val, " ")
 }
 
 func readSSELineBounded(r *bufio.Reader, maxBytes int) (string, error) {

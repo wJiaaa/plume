@@ -105,6 +105,9 @@ func (e *NeedsLoginError) Error() string {
 	return fmt.Sprintf("MCP server %q needs you to sign in (%s).", e.Server, e.Reason)
 }
 
+// IsAuthRequired 标记该错误属于鉴权/登录阻断，传输层不得将其误判为普通网络断连触发盲目重连。
+func (e *NeedsLoginError) IsAuthRequired() bool { return true }
+
 // LoginErrorCode 对齐旧版前端展示所需的 OAuth 登录失败错误码。
 type LoginErrorCode string
 

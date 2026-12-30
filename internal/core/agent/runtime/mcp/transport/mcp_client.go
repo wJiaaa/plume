@@ -99,6 +99,9 @@ func (c *Client) Connect(ctx context.Context, info ClientInfo, timeout time.Dura
 		_ = c.Close() // 发送 initialized 失败时关闭传输释放资源
 		return err
 	}
+	if sh, ok := c.tr.(*StreamableHTTPTransport); ok {
+		sh.StartEventStream()
+	}
 	return nil
 }
 
@@ -334,7 +337,7 @@ func (s *Session) closedErr() error {
 	cerr := s.closeErr
 	s.mu.RUnlock()
 	if cerr != nil {
-		return fmt.Errorf("%w: %v", ErrClosed, cerr)
+		return fmt.Errorf("%w: %w", ErrClosed, cerr)
 	}
 	return ErrClosed
 }
