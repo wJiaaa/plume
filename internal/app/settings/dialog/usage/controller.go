@@ -61,8 +61,8 @@ func (st *usageViewState) scheduleAutoRefresh() {
 			return
 		}
 		if !st.inFlight && !st.loadingSig.Peek() {
-			// 自动定时刷新走后台静默模式，绝不禁用操作钮、不切回骨架屏、不打断用户悬停看图。
-			st.loadReportWithOpts(true)
+			// 自动定时刷新走后台静默重拉，绝不禁用操作钮、不切回骨架屏、不打断用户悬停看图。
+			st.reloadReport(true)
 		}
 		st.scheduleAutoRefresh()
 	})
@@ -83,19 +83,41 @@ func (st *usageViewState) scheduleSearchQuery(query string) {
 	})
 }
 
+// loadReport 响应筛选/指标/分组/搜索变更：若已缓存原始账本快照且非自定义 QueryReport 桩，直接内存重算零 SQLite 扫描。
+// 注意绝不递增 querySeq 或提前清零 inFlight，避免打断并丢弃仍在后台运行的 reloadReport 新鲜账本。
 func (st *usageViewState) loadReport() {
-	st.loadReportWithOpts(false)
+	if st.disposed || !st.host.canQuery() {
+		return
+	}
+	if st.host.QueryReport == nil && st.hasRawCache {
+		if !st.inFlight {
+			st.cancelRefreshDelay()
+			st.slowSkeletonSig.Set(false)
+			st.loadingSig.Set(false)
+		}
+		st.errorFromExport = false
+		st.errorSig.Set("")
+		st.clearExportSuccess()
+		rep := Aggregate(st.cachedRecs, st.cachedSessions, st.currentFilter())
+		st.lastRevealInstant = false
+		st.lastHeatmapAnimate = true
+		st.applyReport(rep)
+		return
+	}
+	st.reloadReport(false)
 }
 
-func (st *usageViewState) runQuery(filter Filter, done func(Report, error)) {
+func (st *usageViewState) runQuery(filter Filter, done func(Report, []session.SpendRecord, []session.Summary, error)) {
 	if st.host.QueryReport != nil {
-		st.host.QueryReport(filter, done)
+		st.host.QueryReport(filter, func(rep Report, err error) {
+			done(rep, nil, nil, err)
+		})
 		return
 	}
 	loadFn := st.host.LoadData
 	store := st.host.Store
 	if loadFn == nil && store == nil {
-		done(Report{}, errors.New("usage data source unavailable"))
+		done(Report{}, nil, nil, errors.New("usage data source unavailable"))
 		return
 	}
 	baseCtx := context.Background()
@@ -104,15 +126,15 @@ func (st *usageViewState) runQuery(filter Filter, done func(Report, error)) {
 			baseCtx = c
 		}
 	}
-	var out Report
+	var (
+		out      Report
+		recs     []session.SpendRecord
+		sessions []session.Summary
+	)
 	work := func() error {
 		ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
 		defer cancel()
-		var (
-			recs     []session.SpendRecord
-			sessions []session.Summary
-			err      error
-		)
+		var err error
 		if loadFn != nil {
 			recs, sessions, err = loadFn(ctx)
 		} else {
@@ -128,14 +150,15 @@ func (st *usageViewState) runQuery(filter Filter, done func(Report, error)) {
 		return nil
 	}
 	if st.host.RunAsync != nil {
-		st.host.RunAsync(work, func(err error) { done(out, err) })
+		st.host.RunAsync(work, func(err error) { done(out, recs, sessions, err) })
 		return
 	}
 	err := work()
-	done(out, err)
+	done(out, recs, sessions, err)
 }
 
-func (st *usageViewState) loadReportWithOpts(silent bool) {
+// reloadReport 强制重新读取底层账本（首屏、手动刷新、自动定时刷新、切回可见态与失败重试）。
+func (st *usageViewState) reloadReport(silent bool) {
 	if st.disposed || !st.host.canQuery() {
 		return
 	}
@@ -162,12 +185,14 @@ func (st *usageViewState) loadReportWithOpts(silent bool) {
 	}
 
 	filter := st.currentFilter()
-	st.runQuery(filter, func(rep Report, callErr error) {
-		st.finishQuery(seq, silent, rep, callErr)
+	st.runQuery(filter, func(rep Report, recs []session.SpendRecord, sessions []session.Summary, callErr error) {
+		st.finishQuery(seq, silent, rep, recs, sessions, callErr)
 	})
 }
 
-func (st *usageViewState) finishQuery(seq uint64, silent bool, rep Report, callErr error) {
+func (st *usageViewState) finishQuery(
+	seq uint64, silent bool, rep Report, recs []session.SpendRecord, sessions []session.Summary, callErr error,
+) {
 	if st.disposed || seq != st.querySeq {
 		return
 	}
@@ -183,6 +208,13 @@ func (st *usageViewState) finishQuery(seq uint64, silent bool, rep Report, callE
 			st.errorSig.Set(callErr.Error())
 		}
 		return
+	}
+	if st.host.QueryReport == nil {
+		st.cachedRecs = recs
+		st.cachedSessions = sessions
+		st.hasRawCache = true
+		// 异步重拉期间用户可能已切换筛选条件，按最新筛选条件聚合新鲜账本。
+		rep = Aggregate(recs, sessions, st.currentFilter())
 	}
 	wasFirst := !st.hasLoadedSig.Peek()
 	// 首次揭幕与静默自动刷新直接完整到位；用户主动切换筛选条件时播放 220ms 紧凑入场生长动效。
@@ -355,10 +387,10 @@ func (st *usageViewState) watchVisibility() {
 			return
 		}
 		if !st.hasLoadedSig.Peek() && !st.loadingSig.Peek() {
-			st.loadReport()
+			st.reloadReport(false)
 		} else if st.hasLoadedSig.Peek() && !st.inFlight && !st.loadingSig.Peek() {
 			// 保活隐藏态重新切回时在后台静默重拉最新账本，避免停留在旧快照。
-			st.loadReportWithOpts(true)
+			st.reloadReport(true)
 		}
 		st.scheduleAutoRefresh()
 	})

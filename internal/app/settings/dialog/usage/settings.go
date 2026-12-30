@@ -127,6 +127,9 @@ type usageViewState struct {
 	hoveredHeatSig          *ui.Signal[int]
 
 	// 主线程独占快照与本地交互态（由 reportRevSig 与各分区 revSig 驱动响应式刷新）
+	cachedRecs         []session.SpendRecord
+	cachedSessions     []session.Summary
+	hasRawCache        bool
 	providers          []string
 	report             Report
 	lastRevealInstant  bool
@@ -290,7 +293,7 @@ func BuildPage(extState *State, host Host) {
 	if host.canQuery() && st.isShown() && c != nil {
 		c.Post(func() {
 			if !st.disposed && st.isShown() {
-				st.loadReport()
+				st.reloadReport(false)
 			}
 		})
 	}
@@ -334,7 +337,7 @@ func buildUsageStatusBanners(st *usageViewState, c *ui.Context) {
 					st.triggerExportCSV()
 					return
 				}
-				st.loadReport()
+				st.reloadReport(false)
 			},
 		})
 	})

@@ -82,7 +82,7 @@ func buildToolbarRow1(st *usageViewState, c *ui.Context) {
 				return st.loadingSig.Get()
 			},
 			OnClick: func() {
-				st.loadReport()
+				st.reloadReport(false)
 			},
 		})
 

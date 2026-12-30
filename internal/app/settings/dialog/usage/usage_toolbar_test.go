@@ -512,6 +512,123 @@ func TestUsageDirectLoadDataPipelineZeroProtocol(t *testing.T) {
 	assertCleanReactive(t, tester)
 }
 
+func TestUsageFilterSwitchesReuseCachedLedger(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 12, 5, 15, 0, 0, 0, loc)
+	todayTs := time.Date(2026, 12, 5, 10, 0, 0, 0, loc).UnixMilli()
+	oldTs := time.Date(2026, 11, 15, 10, 0, 0, 0, loc).UnixMilli()
+
+	loadCalls := 0
+	host := Host{
+		Now:      func() time.Time { return now },
+		Location: loc,
+		LoadData: func(_ context.Context) ([]session.SpendRecord, []session.Summary, error) {
+			loadCalls++
+			return []session.SpendRecord{
+				{ID: 1, SessionID: "s1", Timestamp: todayTs, Provider: "anthropic", Model: "claude-4", Input: 1000, Output: 500, Cost: 0.15, Priced: true},
+				{ID: 2, SessionID: "s2", Timestamp: oldTs, Provider: "openai", Model: "gpt-5", Input: 3000, Output: 1000, Cost: 0.50, Priced: true},
+			}, []session.Summary{
+				{ID: "s1", UpdatedAt: todayTs},
+				{ID: "s2", UpdatedAt: oldTs},
+			}, nil
+		},
+	}
+
+	tester, _, _ := mountUsageTester(t, NewState(), host, 960, 1400)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+	if loadCalls != 1 {
+		t.Fatalf("首屏应仅加载一次账本，got=%d", loadCalls)
+	}
+
+	m := locales.In("zh-Hans")
+	for _, label := range []string{m.UsageRange30D(), m.UsageMetricCost(), m.UsageGroupProvider()} {
+		if err := tester.Click(label); err != nil {
+			t.Fatalf("点击 %q 失败：%v", label, err)
+		}
+		tester.Frame()
+	}
+	if loadCalls != 1 {
+		t.Fatalf("切换区间/指标/分组应直接命中内存原始账本缓存零 DB 重扫，got loadCalls=%d", loadCalls)
+	}
+	if !tester.HasText("$0.65") {
+		t.Fatalf("切到 30 天后应立即合并显示 2 条记录总费用 $0.65，texts=%v", tester.Texts())
+	}
+
+	if err := tester.Click(m.UsageRefreshNow()); err != nil {
+		t.Fatalf("点击刷新失败：%v", err)
+	}
+	tester.Frame()
+	if loadCalls != 2 {
+		t.Fatalf("手动点击刷新必须重新加载底层账本，got loadCalls=%d", loadCalls)
+	}
+	assertCleanReactive(t, tester)
+}
+
+func TestUsageFilterSwitchDuringInFlightReloadKeepsFreshLedger(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 12, 5, 15, 0, 0, 0, loc)
+	todayTs := time.Date(2026, 12, 5, 10, 0, 0, 0, loc).UnixMilli()
+	oldTs := time.Date(2026, 11, 15, 10, 0, 0, 0, loc).UnixMilli()
+
+	loadCalls := 0
+	var pending []func()
+	host := Host{
+		Now:      func() time.Time { return now },
+		Location: loc,
+		LoadData: func(_ context.Context) ([]session.SpendRecord, []session.Summary, error) {
+			loadCalls++
+			if loadCalls == 1 {
+				return []session.SpendRecord{
+					{ID: 1, SessionID: "s1", Timestamp: todayTs, Provider: "anthropic", Model: "claude-4", Input: 1000, Output: 500, Cost: 0.15, Priced: true},
+				}, []session.Summary{{ID: "s1", UpdatedAt: todayTs}}, nil
+			}
+			return []session.SpendRecord{
+				{ID: 1, SessionID: "s1", Timestamp: todayTs, Provider: "anthropic", Model: "claude-4", Input: 1000, Output: 500, Cost: 0.15, Priced: true},
+				{ID: 2, SessionID: "s2", Timestamp: oldTs, Provider: "openai", Model: "gpt-5", Input: 3000, Output: 1000, Cost: 0.85, Priced: true},
+			}, []session.Summary{{ID: "s1", UpdatedAt: todayTs}, {ID: "s2", UpdatedAt: oldTs}}, nil
+		},
+		RunAsync: func(work func() error, done func(error)) {
+			pending = append(pending, func() { done(work()) })
+		},
+	}
+
+	tester, _, _ := mountUsageTester(t, NewState(), host, 960, 1400)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	if len(pending) != 1 {
+		t.Fatalf("首屏应排队 1 次异步加载，got=%d", len(pending))
+	}
+	pending[0]()
+	pending = pending[:0]
+	tester.Frame()
+
+	m := locales.In("zh-Hans")
+	// 发起手动刷新（在途尚未返回）期间用户切换筛选至 30 天 + 费用，随后异步刷新返回新鲜账本不应被丢弃。
+	if err := tester.Click(m.UsageRefreshNow()); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if len(pending) != 1 {
+		t.Fatalf("手动刷新应排队 1 次异步加载，got=%d", len(pending))
+	}
+	for _, label := range []string{m.UsageRange30D(), m.UsageMetricCost()} {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tester.Frame()
+	}
+	pending[0]()
+	tester.Frame()
+	if !tester.HasText("$1.00") {
+		t.Fatalf("在途刷新完成后的新鲜账本应按当前 30 天筛选展示 $1.00，texts=%v", tester.Texts())
+	}
+	assertCleanReactive(t, tester)
+}
+
 func TestUsageCustomDateCalendarLocaleHotSwitch(t *testing.T) {
 	fixedNow := time.Date(2026, 6, 15, 10, 0, 0, 0, time.Local)
 	host := Host{
