@@ -145,6 +145,7 @@ func (s *State) SyncExternalWithChips(value *string, chips []InlineChip, availW,
 		s.LastSyncedMD = md
 		s.LastDocVersion = doc.Version()
 		s.initialized = true
+		s.pruneChipCaches()
 		return false
 	}
 	if doc.Version() != s.LastDocVersion {
@@ -154,6 +155,7 @@ func (s *State) SyncExternalWithChips(value *string, chips []InlineChip, availW,
 		}
 		s.LastSyncedMD = md
 		s.LastDocVersion = doc.Version()
+		s.pruneChipCaches()
 		return true
 	}
 	if value != nil && *value != s.LastSyncedMD {
@@ -196,7 +198,7 @@ func (s *State) SetMarkdownWithChips(md string, value *string, chips []InlineChi
 	s.LastDocVersion = doc.Version()
 	s.initialized = true
 	s.ClearIMEPreedit()
-	s.pruneDrawnChips()
+	s.pruneChipCaches()
 }
 
 // ReplaceMarkdown 将当前文档作为单步可撤销编辑替换为 md 解析出的富文本，光标落于末尾并同步写回 value。
@@ -231,7 +233,7 @@ func (s *State) ReplaceMarkdownWithChips(md string, value *string, chips []Inlin
 	s.LastSyncedMD = md
 	s.LastDocVersion = doc.Version()
 	s.initialized = true
-	s.pruneDrawnChips()
+	s.pruneChipCaches()
 }
 
 // InsertMarkdownWithChipsAtCaret 在当前光标或选区处以单步可撤销编辑插入含原子内联芯片的 Markdown 片段，
@@ -313,7 +315,7 @@ func (s *State) ReplacePlainRange(startRune, endRune int, replacement string, cu
 	s.LastSyncedMD = md
 	s.LastDocVersion = doc.Version()
 	s.initialized = true
-	s.pruneDrawnChips()
+	s.pruneChipCaches()
 }
 
 // PlainText 返回文档去除全部富文本属性后的纯文本内容。

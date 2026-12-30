@@ -153,12 +153,18 @@ func (s *State) ensureChipAttachment(chip InlineChip, availW, fontSize, lineHeig
 		prev.width != vis.width ||
 		prev.height != vis.height
 
-	s.chipVisuals[chip.ID] = &vis
+	visPtr := &vis
+	s.chipVisuals[chip.ID] = visPtr
 	tokenName := chip.PlaceholderToken()
 	if chip.RawToken != "" {
 		tokenName = chip.RawToken
 	}
 	meta := ChipMeta{ID: chip.ID, CopyText: chip.CopyText, RawToken: chip.RawToken != ""}
+	chipID := chip.ID
+	// Draw 闭包保留最新 visPtr 作为兜底：当芯片因删除离开正文而被移出 State 缓存，随后又被 Cmd+Z 从撤销栈恢复时仍可正常自绘。
+	drawFn := func(p *ui.Painter, r ui.Rect) {
+		s.paintChip(p, r, chipID, visPtr)
+	}
 	// MyGo 1.0 richtext 内联对象以 ObjectHeight 置于基线之上（ObjectDescent=0），
 	// 传 baseAscent 可使整行 Ascent/Descent 与周边正文严格一致，插入/删除芯片 0px 基线和行高抖动。
 	boxH := max(float32(1), vis.ascent)
@@ -167,25 +173,26 @@ func (s *State) ensureChipAttachment(chip InlineChip, availW, fontSize, lineHeig
 		at.Width = vis.width
 		at.Height = boxH
 		at.Data = meta
+		at.Draw = drawFn
 		return at, changed
 	}
 
-	chipID := chip.ID
 	at := &richtext.Attachment{
 		Name:   tokenName,
 		Width:  vis.width,
 		Height: boxH,
 		Data:   meta,
-		Draw: func(p *ui.Painter, r ui.Rect) {
-			s.paintChip(p, r, chipID)
-		},
+		Draw:   drawFn,
 	}
 	s.chipAttachments[chip.ID] = at
 	return at, true
 }
 
-func (s *State) paintChip(p *ui.Painter, r ui.Rect, chipID string) {
+func (s *State) paintChip(p *ui.Painter, r ui.Rect, chipID string, fallback *chipVisual) {
 	vis := s.chipVisuals[chipID]
+	if vis == nil {
+		vis = fallback
+	}
 	if vis == nil {
 		return
 	}

@@ -253,7 +253,7 @@ func (v *richInputViewCtx) syncDocToValue() {
 		}
 		return
 	}
-	v.st.pruneDrawnChips()
+	v.st.pruneChipCaches()
 	md := SerializeMarkdown(ui.Untrack(v.doc.Text))
 	v.st.LastSyncedMD = md
 	v.st.LastDocVersion = ver

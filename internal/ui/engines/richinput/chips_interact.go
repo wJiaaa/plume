@@ -332,6 +332,7 @@ func (s *State) SyncChipsInDoc(chips []InlineChip, removeMissing bool, availW, f
 		s.bumpChips()
 		return true
 	}
+	s.pruneChipCaches()
 	return false
 }
 
@@ -385,7 +386,7 @@ func (s *State) writeBackMarkdown(value *string) {
 	s.LastSyncedMD = md
 	s.LastDocVersion = doc.Version()
 	s.initialized = true
-	s.pruneDrawnChips()
+	s.pruneChipCaches()
 }
 
 func (s *State) upsertDrawnChip(id string, rect ui.Rect) {
@@ -398,26 +399,56 @@ func (s *State) upsertDrawnChip(id string, rect ui.Rect) {
 	s.drawnChips = append(s.drawnChips, drawnChipRect{ID: id, Rect: rect})
 }
 
-func (s *State) pruneDrawnChips() {
-	if len(s.drawnChips) == 0 {
+// pruneChipCaches 仅保留当前文档中仍存在的芯片 ID，及时回收已删除或被替换芯片的绘制矩形、视觉测量与 Attachment 缓存。
+func (s *State) pruneChipCaches() {
+	if s == nil {
+		return
+	}
+	if len(s.drawnChips) == 0 && len(s.chipVisuals) == 0 && len(s.chipAttachments) == 0 {
 		return
 	}
 	ids := s.PresentChipIDs()
 	if len(ids) == 0 {
 		s.drawnChips = s.drawnChips[:0]
+		s.chipVisuals = nil
+		s.chipAttachments = nil
+		s.hoveredChipID = ""
+		s.contextChipID = ""
 		return
 	}
 	keep := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		keep[id] = struct{}{}
 	}
-	out := s.drawnChips[:0]
-	for _, dc := range s.drawnChips {
-		if _, ok := keep[dc.ID]; ok {
-			out = append(out, dc)
+	if len(s.drawnChips) > 0 {
+		out := s.drawnChips[:0]
+		for _, dc := range s.drawnChips {
+			if _, ok := keep[dc.ID]; ok {
+				out = append(out, dc)
+			}
+		}
+		s.drawnChips = out
+	}
+	for id := range s.chipVisuals {
+		if _, ok := keep[id]; !ok {
+			delete(s.chipVisuals, id)
 		}
 	}
-	s.drawnChips = out
+	for id := range s.chipAttachments {
+		if _, ok := keep[id]; !ok {
+			delete(s.chipAttachments, id)
+		}
+	}
+	if s.hoveredChipID != "" {
+		if _, ok := keep[s.hoveredChipID]; !ok {
+			s.hoveredChipID = ""
+		}
+	}
+	if s.contextChipID != "" {
+		if _, ok := keep[s.contextChipID]; !ok {
+			s.contextChipID = ""
+		}
+	}
 }
 
 func (s *State) hitChipAtWindowPoint(wx, wy float32) (string, ui.Rect, bool) {
