@@ -82,12 +82,14 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			}
 			if a.collab != nil {
 				// 先同步置停用位立即阻断迟到自动唤醒，再在后台受管协程完成子会话取消、Offer 撤回、任务收敛与父队列清理。
-				a.collab.MarkModuleDisabled(ev.PluginID)
+				a.syncPluginCollabGate(pluginRT, ev.PluginID)
 				a.RT.Spawn(func() {
 					if pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID) {
 						ctx, cancel := context.WithTimeout(a.lifecycleCtx(), 10*time.Second)
 						defer cancel()
 						a.collab.HotDisableModule(ctx, ev.PluginID)
+						// 因为清理会再次置停用位，而期间插件可能已重装启用，所以收尾按真实状态再对齐一次。
+						a.syncPluginCollabGate(pluginRT, ev.PluginID)
 					}
 				})
 			}
@@ -108,6 +110,11 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			a.actions.ReconcileActiveRailPage()
 		})
 	})
+	pluginRT.SetOnPluginEnabledCallback(func(pluginID string) {
+		if a.collab != nil && a.collab.IsModuleDisabled(pluginID) {
+			a.syncPluginCollabGate(pluginRT, pluginID)
+		}
+	})
 	pluginRT.SetOnInstanceStoppedCallback(func(id string, instanceGen uint64) {
 		if a.extUI != nil {
 			a.extUI.InvalidateCatalogCache()
@@ -127,6 +134,7 @@ func (a *app) rollbackPluginUIManager(pluginRT *pluginruntime.Runtime) {
 	}
 	if pluginRT != nil {
 		pluginRT.SetOnInstanceStoppedCallback(nil)
+		pluginRT.SetOnPluginEnabledCallback(nil)
 		pluginRT.SetOnPluginDisabledCallback(nil)
 		pluginRT.SetMountSeqProvider(nil)
 		pluginRT.SetHTMLStateSyncCallback(nil)

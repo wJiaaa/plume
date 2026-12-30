@@ -10,6 +10,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -552,5 +555,34 @@ func TestLifecycleContract_InitialRefreshPreservesUserDefaultModel(t *testing.T)
 	}
 	if _, ok := provReg.Provider("slow-prov"); !ok {
 		t.Fatal("slow-prov must already be registered when InitialRefreshDone flips true")
+	}
+}
+
+// TestLifecycleContract_EnabledCallbackCoversReinstallAndToggle 锁定启用通知与停用通知成对：
+// 首次加载、卸载后重装与开关启用都必须各通知一次，否则停用时留下的封锁无人解除。
+func TestLifecycleContract_EnabledCallbackCoversReinstallAndToggle(t *testing.T) {
+	const pid = "vendor.reinstall"
+	dataDir := t.TempDir()
+	rt := NewWithConfig(pluginhost.Config{DataDir: dataDir, Launcher: noopAvailableLauncher{}}, nil)
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
+	var trail []string
+	rt.SetOnPluginEnabledCallback(func(id string) { trail = append(trail, "on:"+id) })
+	rt.SetOnPluginDisabledCallback(func(ev PluginDisabledEvent) { trail = append(trail, "off:"+ev.PluginID) })
+
+	ctx := context.Background()
+	dir := filepath.Join(dataDir, "local-plugins", pid)
+	writeSignedExternalPluginAt(t, dir, pid, "1.0.0", "Reinstall", nil, nil)
+	e2eMust(t, rt.RefreshAndSync(ctx), "首次加载")
+	e2eMust(t, rt.RefreshAndSync(ctx), "无变化刷新")
+	e2eMust(t, os.RemoveAll(dir), "移除插件目录")
+	e2eMust(t, rt.RefreshAndSync(ctx), "卸载")
+	writeSignedExternalPluginAt(t, dir, pid, "1.0.0", "Reinstall", nil, nil)
+	e2eMust(t, rt.RefreshAndSync(ctx), "重装")
+	e2eMust(t, rt.SetPluginEnabled(ctx, pid, false), "关闭开关")
+	e2eMust(t, rt.SetPluginEnabled(ctx, pid, true), "打开开关")
+
+	want := []string{"on:" + pid, "off:" + pid, "on:" + pid, "off:" + pid, "on:" + pid}
+	if !slices.Equal(trail, want) {
+		t.Fatalf("启停通知应成对且不重复，got=%v want=%v", trail, want)
 	}
 }

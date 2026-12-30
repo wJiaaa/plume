@@ -51,6 +51,7 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -315,12 +316,25 @@ func (a *app) openCollabPanelTab(req collab.PanelOpenRequest) (statewf.PanelTabR
 	})
 }
 
+// syncPluginCollabGate 让协作停用位跟随插件运行时的真实启停状态，是外部插件置位与解除停用位的唯一入口。
+// 因为启用、停用回调与后台清理会在不同协程交错执行，所以写入后复核状态版本，期间发生过跃迁就按最新状态重来。
+func (a *app) syncPluginCollabGate(rt *pluginruntime.Runtime, pluginID string) {
+	for {
+		epoch := rt.PluginStateEpoch(pluginID)
+		if rt.IsPluginEnabled(pluginID) {
+			a.collab.EnableModule(pluginID)
+		} else {
+			a.collab.MarkModuleDisabled(pluginID)
+		}
+		if rt.PluginStateEpoch(pluginID) == epoch {
+			return
+		}
+	}
+}
+
 func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {
 	if a == nil || a.RT == nil {
 		return
-	}
-	if enabled && a.collab != nil {
-		a.collab.EnableModule(pluginID)
 	}
 	a.RT.PostUI(func() {
 		a.PluginsSignals().BumpCatalog()

@@ -82,7 +82,9 @@ type syncDeferredWork struct {
 type syncDispatchPlan struct {
 	deferred      syncDeferredWork
 	newlyDisabled []PluginDisabledEvent
+	newlyEnabled  []string
 	onDisabled    func(PluginDisabledEvent)
+	onEnabled     func(string)
 	onChanged     func()
 }
 
@@ -133,24 +135,26 @@ func (rt *Runtime) commitSubsystemsState(explicitDisabledID, togglePID string) (
 	rt.pruneRemovedReplyTransformOwners(seenIDs, &deferred)
 	deferred.errors = append(deferred.errors, rt.syncManifestResources(cat)...)
 
-	newlyDisabled, onDisabled, onChanged, toggleSeq, onStateChanged := rt.finishCatalogSyncState(seenIDs, nextActive, explicitDisabledID, togglePID)
+	plan, toggleSeq, onStateChanged := rt.finishCatalogSyncState(seenIDs, nextActive, explicitDisabledID, togglePID)
 	// 先发布启用归属再启动 onStartup 处理器，防止其登记资源时看到旧的停用快照。
 	rt.scheduleServiceLifecycle(servicePlan.RestartOrder, len(servicePlan.Ready) > 0)
 	rt.catalogVersion.Add(1)
-	for _, ev := range newlyDisabled {
+	for _, ev := range plan.newlyDisabled {
 		if cb := rt.clearDynamicMCP(ev.PluginID); cb != nil {
 			deferred.mcpChanged = cb
 		}
 	}
-	return syncDispatchPlan{
-		deferred:      deferred,
-		newlyDisabled: newlyDisabled,
-		onDisabled:    onDisabled,
-		onChanged:     onChanged,
-	}, toggleSeq, onStateChanged
+	plan.deferred = deferred
+	return plan, toggleSeq, onStateChanged
 }
 
 func (rt *Runtime) dispatchSyncPlan(plan syncDispatchPlan) {
+	// 因为重新启用的插件启动后可能立刻派生子会话，所以启用通知先于较慢的供应商注册派发，尽早解除上次停用留下的封锁。
+	for _, id := range plan.newlyEnabled {
+		if plan.onEnabled != nil && !rt.IsClosed() {
+			plan.onEnabled(id)
+		}
+	}
 	rt.flushSyncDeferredWork(plan.deferred)
 	if rt.IsClosed() {
 		return
@@ -354,7 +358,7 @@ func (rt *Runtime) finishCatalogSyncState(
 	nextActive map[string]struct{},
 	explicitDisabledID string,
 	togglePID string,
-) (newlyDisabled []PluginDisabledEvent, onDisabled func(PluginDisabledEvent), onChanged func(), myToggleSeq uint64, onStateChanged func(string, bool)) {
+) (plan syncDispatchPlan, myToggleSeq uint64, onStateChanged func(string, bool)) {
 	cutoffGen := uint64(0)
 	if rt.host != nil {
 		cutoffGen = rt.host.CurrentInstanceGenSeq()
@@ -404,10 +408,11 @@ func (rt *Runtime) finishCatalogSyncState(
 	if len(disabledIDs) > 0 && mountSeqFn != nil {
 		cutoffMountSeq = mountSeqFn()
 	}
-	newlyDisabled = make([]PluginDisabledEvent, 0, len(disabledIDs))
+	plan.newlyEnabled = newlyEnabled
+	plan.newlyDisabled = make([]PluginDisabledEvent, 0, len(disabledIDs))
 	for _, id := range disabledIDs {
 		rt.stateEpoch[id]++
-		newlyDisabled = append(newlyDisabled, PluginDisabledEvent{
+		plan.newlyDisabled = append(plan.newlyDisabled, PluginDisabledEvent{
 			PluginID:          id,
 			CutoffMountSeq:    cutoffMountSeq,
 			CutoffInstanceGen: cutoffGen,
@@ -423,11 +428,12 @@ func (rt *Runtime) finishCatalogSyncState(
 	}
 	rt.activePlugins = nextActive
 	rt.knownPlugins = seenIDs
-	onDisabled = rt.onPluginDisabled
-	onChanged = rt.onCatalogChanged
+	plan.onDisabled = rt.onPluginDisabled
+	plan.onEnabled = rt.onPluginEnabled
+	plan.onChanged = rt.onCatalogChanged
 	onStateChanged = rt.onPluginStateChanged
 	rt.mu.Unlock()
-	return newlyDisabled, onDisabled, onChanged, myToggleSeq, onStateChanged
+	return plan, myToggleSeq, onStateChanged
 }
 
 func hasMentionSlot(slots []pluginapi.UISlotDecl) bool {

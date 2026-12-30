@@ -69,6 +69,7 @@ type Runtime struct {
 	setSurfaces               func([]pluginsurface.Surface)
 	onError                   func(error)
 	onPluginDisabled          func(PluginDisabledEvent)
+	onPluginEnabled           func(pluginID string)
 	onPluginStateChanged      func(pluginID string, enabled bool)
 	mountSeqFn                func() uint64
 	onInstanceStopped         func(pluginID string, instanceGen uint64)

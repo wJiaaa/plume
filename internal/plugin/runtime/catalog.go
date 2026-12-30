@@ -143,6 +143,17 @@ func (rt *Runtime) SetOnPluginDisabledCallback(fn func(PluginDisabledEvent)) {
 	rt.mu.Unlock()
 }
 
+// SetOnPluginEnabledCallback 绑定插件转为启用态时的通知回调，与停用回调成对：首次加载、开关启用、卸载后重装、
+// 更新与异常恢复都会触发。回调在锁外派发，接收方须以 IsPluginEnabled 复核当前状态，不把通知本身当作最终状态。
+func (rt *Runtime) SetOnPluginEnabledCallback(fn func(pluginID string)) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.onPluginEnabled = fn
+	rt.mu.Unlock()
+}
+
 // SetOnPluginStateChangedCallback 绑定 SetPluginEnabled 完成宿主启停与子系统同步后的状态变更回调（锁外调用，供主壳持久化偏好并刷新局部信号）。
 func (rt *Runtime) SetOnPluginStateChangedCallback(fn func(pluginID string, enabled bool)) {
 	if rt == nil {
