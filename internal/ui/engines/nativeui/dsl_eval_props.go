@@ -201,6 +201,9 @@ type timedCalc struct {
 
 // noteTimed 记下直接或间接用到时间 t 的派生值；t 被声明为普通变量时不算。
 func (ec *evalContext) noteTimed(name string, pv PropValue, scope map[string]any) {
+	if strings.TrimSpace(name) == "" {
+		return
+	}
 	if v, ok := scope[figureTimeVar]; ok && (len(ec.timed) == 0 || v != 0.0) {
 		return
 	}
@@ -341,14 +344,21 @@ func liveNames(roots []*Node) []string {
 	for range maxResolvePasses {
 		before := len(live)
 		walkNodes(roots, func(n *Node) {
-			for key, pv := range n.Props {
-				if n.Type == CompCalc && !slices.Contains(live, key) && slices.ContainsFunc(live, func(name string) bool { return dsl.HasWord(pv.Expr, name) }) {
-					live = append(live, key)
+			if n.Type == CompCalc {
+				for key, pv := range n.Props {
+					if strings.TrimSpace(key) == "" || slices.Contains(live, key) {
+						continue
+					}
+					if slices.ContainsFunc(live, func(name string) bool { return dsl.HasWord(pv.Expr, name) }) {
+						live = append(live, key)
+					}
 				}
 			}
 			for _, act := range []string{n.Props["do"].Expr, propText(n.Props["do"])} {
 				if name, _, ok := strings.Cut(act, "="); ok {
-					live = append(live, strings.TrimSpace(name))
+					if trimmed := strings.TrimSpace(name); trimmed != "" && !slices.Contains(live, trimmed) {
+						live = append(live, trimmed)
+					}
 				}
 			}
 		})

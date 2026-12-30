@@ -162,8 +162,12 @@ func measureBothPaths(t *testing.T, label, src string) {
 	var best time.Duration
 	var bestAlloc uint64
 	// 正常情况首轮即远低于预算，避免 160+ 子用例每轮反复执行 6 次 ReadMemStats STW；
-	// 仅在首次触及阈值时追加 2 轮取最小值以排除瞬时抖动。
-	for run := 0; run < 3; run++ {
+	// 仅在首次触及阈值时追加 2 轮取最小值以排除瞬时抖动。-race 下插桩会放大 5–10 倍墙钟耗时，仅跑 1 轮并保留内存与留存成本断言。
+	maxRuns := 3
+	if raceDetectorEnabled {
+		maxRuns = 1
+	}
+	for run := 0; run < maxRuns; run++ {
 		var m0, m1 runtime.MemStats
 		runtime.ReadMemStats(&m0)
 		start := time.Now()
@@ -188,7 +192,7 @@ func measureBothPaths(t *testing.T, label, src string) {
 			break
 		}
 	}
-	if best > budgetMatrixMaxDuration {
+	if !raceDetectorEnabled && best > budgetMatrixMaxDuration {
 		t.Fatalf("%s: min duration %v > %v (len=%d)", label, best, budgetMatrixMaxDuration, len(src))
 	}
 	if bestAlloc > budgetMatrixMaxAlloc {
@@ -322,7 +326,7 @@ func TestIUIParserLongInputs(t *testing.T) {
 				}
 			}
 			t.Logf("%s: best=%v alloc=%dB", tc.name, best, bestAlloc)
-			if best > budgetMatrixMaxDuration {
+			if !raceDetectorEnabled && best > budgetMatrixMaxDuration {
 				t.Fatalf("%s: min duration %v > %v", tc.name, best, budgetMatrixMaxDuration)
 			}
 			if bestAlloc > budgetMatrixMaxAlloc {

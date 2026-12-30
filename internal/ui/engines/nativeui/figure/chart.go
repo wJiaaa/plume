@@ -102,6 +102,9 @@ func labelSpan(text string) float32 {
 
 // CanvasHeight 返回画布高度：横向柱随行数增高，其余用指定高度。
 func (c *Chart) CanvasHeight(height float32) float32 {
+	if c == nil {
+		return height
+	}
 	if c.Kind == ChartRadar {
 		return max(height, 250)
 	}
@@ -134,7 +137,7 @@ func (c *Chart) LegendMark(i int) (color int, high float32) {
 
 // ColorIndex 返回第 i 组数据在图表色板中的序号，图例与图形共用。
 func (c *Chart) ColorIndex(i int) int {
-	if i >= len(c.Series) || !c.Series[i].Line {
+	if c == nil || i >= len(c.Series) || !c.Series[i].Line {
 		return i
 	}
 	lines := 0
@@ -148,6 +151,9 @@ func (c *Chart) ColorIndex(i int) int {
 
 // Count 返回可悬停的项数。
 func (c *Chart) Count() int {
+	if c == nil {
+		return 0
+	}
 	if c.Kind == ChartScatter {
 		return len(c.Dots)
 	}
@@ -263,6 +269,9 @@ func (st *chartStage) bind() {
 			set(-1)
 		}
 	}).OnKey(func(k ui.KeyEvent) bool {
+		if st.data == nil {
+			return false
+		}
 		n := st.data.Count()
 		if n == 0 {
 			return false

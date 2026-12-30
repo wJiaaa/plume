@@ -613,6 +613,10 @@ func TestBenchmarkParseAndEvalMedian(t *testing.T) {
 	if nodeCount > 200 {
 		t.Fatalf("bench sample exceeds 200 nodes: %d", nodeCount)
 	}
+	if raceDetectorEnabled {
+		// -race 插桩会放大 5–10 倍墙钟耗时，保留上方样本解析与求值校验，跳过纯中位数延迟门槛。
+		t.Skip("race 模式跳过 parse+eval 中位数 1ms 墙钟门槛")
+	}
 	// 预热
 	for i := 0; i < 10; i++ {
 		b, _, _ := ParseLenient(src, false)

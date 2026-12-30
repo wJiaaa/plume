@@ -254,6 +254,9 @@ func GatherStrays(nodes []*Node, within []string) []*Node {
 
 // RawHasWord 递归检查属性原始字面量值中是否出现完整标识符 word。
 func RawHasWord(raw any, word string) bool {
+	if word == "" {
+		return false
+	}
 	switch v := raw.(type) {
 	case string:
 		return HasWord(v, word)
@@ -271,6 +274,9 @@ func RawHasWord(raw any, word string) bool {
 
 // HasWord 报告 text 中是否出现完整的标识符 word。
 func HasWord(text, word string) bool {
+	if word == "" {
+		return false
+	}
 	part := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 	for at := 0; ; {
 		i := strings.Index(text[at:], word)

@@ -58,3 +58,42 @@ func TestEvalBudgetChoiceResolverAndLimits(t *testing.T) {
 		t.Fatalf("expected eval_steps error, got %v", err)
 	}
 }
+
+func TestHasWordEmptyTargetReturnsFalse(t *testing.T) {
+	for _, text := range []string{"", "x", "alpha + beta", "  foo"} {
+		if HasWord(text, "") {
+			t.Fatalf("HasWord(%q, \"\") must return false", text)
+		}
+		if RawHasWord(text, "") {
+			t.Fatalf("RawHasWord(%q, \"\") must return false", text)
+		}
+	}
+	if !HasWord("alpha + beta", "alpha") || HasWord("alphabet", "alpha") {
+		t.Fatal("HasWord word-boundary matching failed")
+	}
+	node := &Node{Type: CompText, Text: "alpha", Props: map[string]PropValue{"label": {Raw: "beta"}}}
+	if node.Mentions("") {
+		t.Fatal("Node.Mentions(\"\") must return false")
+	}
+}
+
+func TestParseJSONSkipsBlankPropKeys(t *testing.T) {
+	src := `{"type":"Calc","props":{"":"{t}","   ":"{t}","valid":"{t + 1}"},"":"{t}"}`
+	blk, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse JSON failed: %v", err)
+	}
+	if len(blk.Roots) != 1 {
+		t.Fatalf("expected 1 root, got %d", len(blk.Roots))
+	}
+	props := blk.Roots[0].Props
+	if _, hasEmpty := props[""]; hasEmpty {
+		t.Fatalf("empty prop key must not be admitted: %#v", props)
+	}
+	if _, hasSpaces := props["   "]; hasSpaces {
+		t.Fatalf("blank prop key must not be admitted: %#v", props)
+	}
+	if _, hasValid := props["valid"]; !hasValid {
+		t.Fatalf("valid prop key missing: %#v", props)
+	}
+}

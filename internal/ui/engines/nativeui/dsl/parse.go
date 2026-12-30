@@ -166,6 +166,10 @@ func sortedMapKeys(m map[string]any) []string {
 }
 
 func setJSONProp(n *Node, k string, v any) error {
+	// 跳过空白属性名，避免非法 JSON 键进入 Props/PropOrder 污染后续求值与标识符扫描。
+	if strings.TrimSpace(k) == "" {
+		return nil
+	}
 	if IsForbiddenPropName(k) {
 		return fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
 	}

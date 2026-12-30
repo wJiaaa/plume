@@ -297,7 +297,7 @@ func TestIUIExponentialLiteralBombs(t *testing.T) {
 			_, _, diags, err := ResolveLenient(tc.src, nil, false)
 			dur := time.Since(start)
 			t.Logf("%s: %v (len=%d)", tc.name, dur, len(tc.src))
-			if dur > 250*time.Millisecond {
+			if !raceDetectorEnabled && dur > 250*time.Millisecond {
 				t.Fatalf("%s took %v > 250ms", tc.name, dur)
 			}
 			hit := err != nil && (strings.Contains(err.Error(), "expr_size_limit") || strings.Contains(err.Error(), "eval_steps"))
