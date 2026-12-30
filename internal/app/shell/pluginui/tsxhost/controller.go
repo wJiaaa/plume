@@ -183,6 +183,8 @@ func (b *pluginHostBridge) Notify(message, tone string) {
 // liveSurfaces 以写时复制不可变快照暴露给后台事件推送与代际重置路径安全只读访问。
 type Controller struct {
 	host            Host
+	baseCtx         context.Context
+	baseCancel      context.CancelFunc
 	surfaces        map[string]*surfaceRecord
 	liveSurfaces    atomic.Pointer[map[string]*surfaceRecord]
 	viewCache       atomic.Pointer[map[tsxViewCacheKey][]byte]
@@ -194,9 +196,12 @@ type Controller struct {
 
 // New 构造主线程独占的 TSX 视图宿主控制器。
 func New(host Host) *Controller {
+	baseCtx, baseCancel := context.WithCancel(resolveBaseCtx(host.Lifecycle.BaseCtx))
 	ctrl := &Controller{
-		host:     host,
-		surfaces: make(map[string]*surfaceRecord),
+		host:       host,
+		baseCtx:    baseCtx,
+		baseCancel: baseCancel,
+		surfaces:   make(map[string]*surfaceRecord),
 	}
 	ctrl.publishLiveSnapshot()
 	return ctrl
@@ -434,6 +439,9 @@ func (c *Controller) Close() {
 	for _, rec := range removed {
 		c.closeRecord(rec, "host_closed")
 	}
+	if c.baseCancel != nil {
+		c.baseCancel()
+	}
 }
 
 func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
@@ -518,7 +526,11 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 			createdSeq = s
 		}
 	}
-	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	parentCtx := c.baseCtx
+	if parentCtx == nil {
+		parentCtx = resolveBaseCtx(c.host.Lifecycle.BaseCtx)
+	}
+	lifeCtx, lifeCancel := context.WithCancel(parentCtx)
 
 	var rec *surfaceRecord
 	app := tsx.New(tsx.Options{
@@ -617,9 +629,10 @@ func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {
 		Reason:    strings.TrimSpace(reason),
 		MountSeq:  id.mountSeq,
 	}
+	parentCtx := resolveBaseCtx(c.host.Lifecycle.BaseCtx)
 	go func() {
-		// UnmountUI 通知后端释放槽位状态，超时受控，不阻塞 UI 主线程卸载。
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		// UnmountUI 通知后端释放槽位状态，超时受宿主生命周期约束，不阻塞 UI 主线程卸载。
+		ctx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
 		defer cancel()
 		_ = unmountFn(ctx, pluginID, instGen, body) // 清理路径尽力通知后端，进程已退出时可安全忽略
 	}()

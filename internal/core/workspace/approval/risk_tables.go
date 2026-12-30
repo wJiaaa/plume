@@ -155,13 +155,6 @@ var (
 
 	// winProtectedRe 匹配 Windows 与 Git Bash 风格系统目录。
 	winProtectedRe = regexp.MustCompile(`(?i)^(?:[a-z]:[/\\]|/[a-z]/)(?:windows|program files(?: \(x86\))?|programdata)(?:$|[/\\])`)
-
-	// shellStartupTopFiles 仅认用户主目录顶层的 Shell 启动文件。
-	shellStartupTopFiles = map[string]bool{
-		".zshrc": true, ".zprofile": true, ".zshenv": true,
-		".bashrc": true, ".bash_profile": true, ".bash_login": true,
-		".profile": true, ".login": true,
-	}
 )
 
 // matchesSecretGlob 判断含通配符词元是否可能批量命中凭据或私钥，同时精准放行 .ssh 下非私钥元数据 glob。
@@ -197,28 +190,19 @@ func isMustAskWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bool
 	if homeDir != "" {
 		homeCanon := workspace.Canonical(homeDir)
 		absCanon := workspace.Canonical(abs)
-		homeMustDirs := []string{
-			filepath.Join(homeCanon, ".ssh"), filepath.Join(homeCanon, ".aws"),
-			filepath.Join(homeCanon, ".gnupg"), filepath.Join(homeCanon, ".kube"),
-			filepath.Join(homeCanon, ".config", "gh"), filepath.Join(homeCanon, ".config", "gcloud"),
-			filepath.Join(homeCanon, ".config", "fish"), filepath.Join(homeCanon, ".azure"),
-			filepath.Join(homeCanon, ".config", "autostart"),
-			filepath.Join(homeCanon, ".config", "systemd", "user"),
-			filepath.Join(homeCanon, "Library", "LaunchAgents"),
-			filepath.Join(homeCanon, ".codex", "auth.json"),
-			filepath.Join(homeCanon, ".pi", "agent", "auth.json"),
-			filepath.Join(homeCanon, ".gemini", "antigravity-cli"),
-			filepath.Join(homeCanon, ".claude", ".credentials.json"),
-			filepath.Join(homeCanon, ".git-credentials"),
-			filepath.Join(homeCanon, "chatgpt_auth.json"),
+		protected := workspace.HostProtectedPaths()
+		for _, sub := range protected.HomeDirs {
+			if workspace.WithinOrIs(filepath.Join(homeCanon, sub), absCanon) {
+				return true
+			}
 		}
-		for _, dir := range homeMustDirs {
-			if workspace.WithinOrIs(dir, absCanon) {
+		for _, file := range protected.HomeCredFiles {
+			if workspace.WithinOrIs(filepath.Join(homeCanon, file), absCanon) {
 				return true
 			}
 		}
 		if rel, err := filepath.Rel(homeCanon, absCanon); err == nil && !strings.ContainsRune(rel, filepath.Separator) {
-			if shellStartupTopFiles[strings.ToLower(rel)] {
+			if workspace.IsHomeStartupFile(rel) {
 				return true
 			}
 		}
@@ -251,7 +235,7 @@ func isProtectedWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bo
 	if homeDir != "" {
 		homeCanon := workspace.Canonical(homeDir)
 		if rel, err := filepath.Rel(homeCanon, workspace.Canonical(abs)); err == nil && !strings.ContainsRune(rel, filepath.Separator) {
-			if shellStartupTopFiles[strings.ToLower(rel)] {
+			if workspace.IsHomeStartupFile(rel) {
 				return true
 			}
 		}

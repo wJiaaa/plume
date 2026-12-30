@@ -303,7 +303,7 @@ func TestExternalBotsUICompileAndFirstFrameMount(t *testing.T) {
 	var foxBmp *ui.Bitmap
 	bmpDeadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(bmpDeadline) {
-		if b, ok := ctrl.assetImages.resolve(&ctrl.host, pluginID, "asset://avatars/fox.png", 48); ok && b != nil {
+		if b, ok := ctrl.assetImages.resolve(&ctrl.host, ctrl.baseCtx, pluginID, "asset://avatars/fox.png", 48); ok && b != nil {
 			foxBmp = b
 			break
 		}

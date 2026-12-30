@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/extensions/collabdata"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"

@@ -167,16 +167,16 @@ func TestSequenceStepsThrough(t *testing.T) {
 	if len(*diags) > 0 {
 		t.Fatalf("不应有诊断：%+v", *diags)
 	}
-	clickAll(t, tt, "下一步")
+	clickAll(t, tt, "Next")
 	if !tt.HasText("1. 发送密码") || !tt.HasText("密码经加密通道发出。") || !tt.HasText("1 / 4") {
 		t.Errorf("第一步应写出消息与说明：%q", tt.Texts())
 	}
-	clickAll(t, tt, "下一步", "下一步")
+	clickAll(t, tt, "Next", "Next")
 	if !tt.HasText("3. 带令牌访问") || !tt.HasText("核对身份。") {
 		t.Errorf("没写说明的消息应改用接收方的说明：%q", tt.Texts())
 	}
-	clickAll(t, tt, "下一步", "从头开始")
-	if tt.HasText("4 / 4") || !tt.HasText("下一步") {
+	clickAll(t, tt, "Next", "Start over")
+	if tt.HasText("4 / 4") || !tt.HasText("Next") {
 		t.Errorf("走到头后应能从头开始：%q", tt.Texts())
 	}
 	clickAll(t, tt, "返回令牌")

@@ -22,11 +22,13 @@ type DiagramLabels struct {
 	Hint, Back, Next, Restart string
 }
 
-// WithDefaults 用中文缺省文案补齐空白项。
+// WithDefaults 用中性英文缺省文案补齐空白项，供脱离宿主语言包的渲染使用。
 func (l DiagramLabels) WithDefaults() DiagramLabels {
 	return DiagramLabels{
-		Hint: cmp.Or(l.Hint, "点一个模块，看它做什么、和谁相连"), Back: cmp.Or(l.Back, "上一步"),
-		Next: cmp.Or(l.Next, "下一步"), Restart: cmp.Or(l.Restart, "从头开始"),
+		Hint:    cmp.Or(l.Hint, "Click a block to see what it does and what it connects to"),
+		Back:    cmp.Or(l.Back, "Back"),
+		Next:    cmp.Or(l.Next, "Next"),
+		Restart: cmp.Or(l.Restart, "Start over"),
 	}
 }
 

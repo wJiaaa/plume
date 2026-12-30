@@ -35,28 +35,28 @@ type Labels struct {
 	Joiner      string // 多个正确选项之间的分隔
 }
 
-// WithDefaults 用中文缺省文案补齐空白项，供脱离宿主语言包的渲染使用。
+// WithDefaults 用中性英文缺省文案补齐空白项，供脱离宿主语言包的渲染使用。
 func (l Labels) WithDefaults() Labels {
 	fill := func(dst *string, def string) {
 		if *dst == "" {
 			*dst = def
 		}
 	}
-	fill(&l.True, "对")
-	fill(&l.False, "错")
-	fill(&l.Multiple, "（多选）")
-	fill(&l.Confirm, "确定")
-	fill(&l.Correct, "答对了")
-	fill(&l.Wrong, "答错了，正确答案是 {answer}")
-	fill(&l.Partial, "没选全，正确答案是 {answer}")
-	fill(&l.Unscored, "这题没有标准答案，不计分")
-	fill(&l.Progress, "已答 {n} / {count} 题")
-	fill(&l.Submit, "交卷")
-	fill(&l.Score, "{score} 分")
-	fill(&l.Points, "{score} / {full} 分")
-	fill(&l.Summary, "答对 {n} 题，共 {count} 题")
-	fill(&l.Retry, "重做")
-	fill(&l.Joiner, "、")
+	fill(&l.True, "True")
+	fill(&l.False, "False")
+	fill(&l.Multiple, " (choose all that apply)")
+	fill(&l.Confirm, "Check")
+	fill(&l.Correct, "Correct")
+	fill(&l.Wrong, "Not quite. The answer is {answer}")
+	fill(&l.Partial, "Not all of them. The answer is {answer}")
+	fill(&l.Unscored, "No set answer, so this one isn't scored")
+	fill(&l.Progress, "{n} of {count} answered")
+	fill(&l.Submit, "Submit")
+	fill(&l.Score, "{score} points")
+	fill(&l.Points, "{score} / {full} points")
+	fill(&l.Summary, "{n} of {count} correct")
+	fill(&l.Retry, "Try again")
+	fill(&l.Joiner, ", ")
 	return l
 }
 

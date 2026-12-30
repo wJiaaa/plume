@@ -160,7 +160,21 @@ ALLOWED_MATRIX = {
     "plume/internal/infra/assets": set(),
     "plume/internal/infra/doctext": set(),
     "plume/internal/infra/doctext/documents": {
+        "plume/internal/infra/doctext/documents/ooxml",
+        "plume/internal/infra/doctext/documents/ppt",
+        "plume/internal/infra/doctext/documents/sheet",
+        "plume/internal/infra/doctext/documents/word",
+    },
+    "plume/internal/infra/doctext/documents/ooxml": set(),
+    "plume/internal/infra/doctext/documents/ppt": {
+        "plume/internal/infra/doctext/documents/ooxml",
+    },
+    "plume/internal/infra/doctext/documents/sheet": {
         "plume/internal/infra/doctext",
+        "plume/internal/infra/doctext/documents/ooxml",
+    },
+    "plume/internal/infra/doctext/documents/word": {
+        "plume/internal/infra/doctext/documents/ooxml",
     },
     "plume/internal/infra/locales": set(),
     "plume/internal/infra/netguard": set(),
@@ -295,6 +309,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/primitive",
+        "plume/internal/ui/engines/nativeui/dsl",
         "plume/internal/ui/engines/nativeui/figure",
         "plume/internal/ui/engines/nativeui/followup",
         "plume/internal/ui/engines/nativeui/quiz",
@@ -303,6 +318,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
+    "plume/internal/ui/engines/nativeui/dsl": set(),
     "plume/internal/ui/engines/nativeui/figure": {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/tokens/icons",

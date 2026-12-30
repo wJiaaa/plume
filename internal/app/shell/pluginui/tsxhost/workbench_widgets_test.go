@@ -224,7 +224,7 @@ export default function WorkbenchShowcase() {
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"WorkbenchShowcase.tsx": src})
 
 	var mu sync.Mutex
-	var copiedText string
+	copiedCh := make(chan string, 1)
 	var gotListRow pluginsurface.ListRowSpec
 	var listRowCalls int
 	var gotReq RequestsOptions
@@ -243,9 +243,10 @@ export default function WorkbenchShowcase() {
 		},
 		Interaction: InteractionHost{
 			CopyText: func(_ context.Context, _, text string) error {
-				mu.Lock()
-				copiedText = text
-				mu.Unlock()
+				select {
+				case copiedCh <- text:
+				default:
+				}
 				return nil
 			},
 			BuildListRow: func(spec pluginsurface.ListRowSpec) {
@@ -350,11 +351,14 @@ export default function WorkbenchShowcase() {
 	if !strings.Contains(strings.Join(tt.Texts(), " "), "chip=1|conf=1|sent=0|tool=1") {
 		t.Fatalf("expected chip/confirm/tool callbacks fired, texts=%v", tt.Texts())
 	}
-	mu.Lock()
-	gotCopied := copiedText
-	mu.Unlock()
-	if gotCopied != "copied-secret-payload" {
-		t.Fatalf("expected PlumeCopyButton to copy text, got %q", gotCopied)
+	// PlumeCopyButton 经 copyWidgetTextAsync 在后台协程异步调用 CopyText，须通过通道限时等待而非立即读变量。
+	select {
+	case gotCopied := <-copiedCh:
+		if gotCopied != "copied-secret-payload" {
+			t.Fatalf("expected PlumeCopyButton to copy text, got %q", gotCopied)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for PlumeCopyButton async CopyText callback")
 	}
 }
 
@@ -409,12 +413,12 @@ func TestAssetImageDecodeWhitelistSecurityAndPluginIsolation(t *testing.T) {
 	defer ctrl.Close()
 
 	// 1. 合法白名单资产支持 asset://avatars/fox.png 异步解码并缓存。
-	_, _ = ctrl.assetImages.resolve(&ctrl.host, "com.example.a", "asset://avatars/fox.png", 32)
+	_, _ = ctrl.assetImages.resolve(&ctrl.host, ctrl.baseCtx, "com.example.a", "asset://avatars/fox.png", 32)
 	var bmp *ui.Bitmap
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var ok bool
-		if bmp, ok = ctrl.assetImages.resolve(&ctrl.host, "com.example.a", "asset://ui/avatars/fox.png", 32); ok && bmp != nil {
+		if bmp, ok = ctrl.assetImages.resolve(&ctrl.host, ctrl.baseCtx, "com.example.a", "asset://ui/avatars/fox.png", 32); ok && bmp != nil {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -432,7 +436,7 @@ func TestAssetImageDecodeWhitelistSecurityAndPluginIsolation(t *testing.T) {
 		"file:///etc/hosts",
 	} {
 		for range 5 {
-			if got, ok := ctrl.assetImages.resolve(&ctrl.host, "com.example.a", blocked, 32); ok || got != nil {
+			if got, ok := ctrl.assetImages.resolve(&ctrl.host, ctrl.baseCtx, "com.example.a", blocked, 32); ok || got != nil {
 				t.Fatalf("blocked asset ref %q must not resolve", blocked)
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -440,7 +444,7 @@ func TestAssetImageDecodeWhitelistSecurityAndPluginIsolation(t *testing.T) {
 	}
 
 	// 3. 跨插件隔离：插件 B 不可读取插件 A 的缓存。
-	if got, ok := ctrl.assetImages.resolve(&ctrl.host, "com.example.b", "asset://avatars/fox.png", 32); ok || got != nil {
+	if got, ok := ctrl.assetImages.resolve(&ctrl.host, ctrl.baseCtx, "com.example.b", "asset://avatars/fox.png", 32); ok || got != nil {
 		t.Fatal("plugin B must not read plugin A decoded asset cache")
 	}
 

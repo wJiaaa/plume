@@ -1,16 +1,16 @@
 // fallback.go 在整块智能界面解析或校验失败时安全提取可读文字与表格（上限 200 行），
-// 并渲染带默认收起「查看源码」折叠区的降级视图；属性值漏写括号、逗号、引号时的修补，以及逐块检查一段回复也在这里。
+// 并渲染带默认收起「查看源码」折叠区的降级视图；同时提供回复内逐块扫描检查。
 package nativeui
 
 import (
 	"encoding/json"
-	"regexp"
 	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -499,7 +499,7 @@ func decodeFallbackJSON(raw string) any {
 		return v
 	}
 	// 标准 JSON 失败后，用空作用域和有限步数解析不带引号键的数组/对象字面量（如图表 data）。
-	parsed, err := evalExprWithBudget(t, nil, newEvalBudget(fallbackEvalSteps), 0)
+	parsed, err := dsl.EvalExprWithBudget(t, nil, dsl.NewEvalBudget(fallbackEvalSteps), 0)
 	if err != nil {
 		return nil
 	}
@@ -557,92 +557,4 @@ func buildFallbackTableFromObjects(arr []any) ([]string, [][]string) {
 
 func isFallbackIdentByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
-}
-
-// listProps 是取值为坐标或列表的属性；模型有时会给整个列表再套一层引号。
-var listProps = map[string]bool{
-	"at": true, "from": true, "to": true, "points": true, "x": true, "y": true, "data": true, "rows": true, "hours": true,
-}
-
-func quotedList(key, s string) bool {
-	s = strings.TrimSpace(s)
-	return listProps[key] && strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]")
-}
-
-func quotedValue(key, s string) PropValue {
-	if quotedList(key, s) {
-		return PropValue{Expr: repairExpr(key, s), IsEx: true}
-	}
-	return PropValue{Raw: s}
-}
-
-// bareWord 匹配逐时列表里漏了引号的中文，如 [[8,5,阴]]。
-var bareWord = regexp.MustCompile(`([\[,]\s*)(\p{Han}+)`)
-
-// repairExpr 补上花括号算式里常见的漏写：整个列表多套的引号、坐标的方括号与逗号、逐时天气的引号。
-func repairExpr(key, expr string) string {
-	if n := len(expr) - 1; n > 0 && (expr[0] == '"' || expr[0] == '\'') && expr[n] == expr[0] && quotedList(key, expr[1:n]) {
-		expr = expr[1:n]
-	}
-	switch key {
-	case "at", "from", "to":
-		expr = spacedPair(expr)
-	case "hours":
-		expr = bareWord.ReplaceAllString(expr, `$1"$2"`)
-	}
-	comma, missing := bracketState(expr)
-	if comma {
-		return "[" + expr + "]" // 坐标漏写方括号：at={v*t, 0}
-	}
-	return expr + missing
-}
-
-// bracedPair 匹配第二个坐标多套了花括号的写法，如 {0,{4-L}}；末尾少写一个括号时也认。
-var bracedPair = regexp.MustCompile(`^\{([^{}"\n]+),\s*\{([^{}"\n]+)\}\s*\}?`)
-
-// scanValue 读取花括号里的算式；坐标括号没配齐时只取这两个数，不把后面的标签一起吞掉。
-func scanValue(key, src string, pos int) (string, int, error) {
-	if key == "at" || key == "from" || key == "to" {
-		if m := bracedPair.FindStringSubmatch(src[pos:]); m != nil {
-			return m[1] + ", " + m[2], pos + len(m[0]), nil
-		}
-	}
-	return scanBalanced(src, pos, '{', '}')
-}
-
-// unclosedText 读取漏写右花括号的文字：explain={"因为……"/>。
-func unclosedText(src string, pos int) (string, int, bool) {
-	if pos >= len(src) || src[pos] != '"' && src[pos] != '\'' {
-		return "", 0, false
-	}
-	text, next, err := scanQuoted(src, pos, src[pos])
-	if err != nil || !strings.HasPrefix(strings.TrimLeft(src[next:], " \t\r\n"), "/>") {
-		return "", 0, false
-	}
-	return text, next, true
-}
-
-// spacedPair 把用空格隔开的两个坐标（at={2 55}、to={x {3-y}}）写成列表；其余算式原样返回。
-func spacedPair(expr string) string {
-	const joins = "+*/%?:<>=&|!,"
-	depth := 0
-	for i := range len(expr) {
-		switch c := expr[i]; {
-		case strings.IndexByte("([{", c) >= 0:
-			depth++
-		case strings.IndexByte(")]}", c) >= 0:
-			depth--
-		case c == ' ' && depth == 0:
-			left, right := strings.TrimSpace(expr[:i]), strings.TrimSpace(expr[i:])
-			minus := strings.HasPrefix(right, "- ") || strings.HasSuffix(left, "-")
-			if left == "" || right == "" || minus || strings.ContainsAny(left[len(left)-1:]+right[:1], joins) {
-				continue
-			}
-			if strings.HasPrefix(right, "{") && strings.HasSuffix(right, "}") {
-				right = right[1 : len(right)-1]
-			}
-			return "[" + left + ", " + right + "]"
-		}
-	}
-	return expr
 }

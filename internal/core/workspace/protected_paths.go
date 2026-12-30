@@ -49,6 +49,7 @@ var hostProtectedPaths = HostProtectedPathSet{
 		filepath.Join(".pi", "agent", "auth.json"),
 		filepath.Join(".claude", ".credentials.json"),
 		filepath.Join(".docker", "config.json"),
+		"chatgpt_auth.json",
 		".git-credentials",
 		".netrc",
 		".npmrc",
@@ -87,7 +88,8 @@ func (s HostProtectedPathSet) SandboxDenyHomeFiles() []string {
 	return out
 }
 
-func isHomeStartupFile(name string) bool {
+// IsHomeStartupFile 判断文件名是否命中全仓共享的主目录顶层 Shell 启动脚本清单（不区分大小写）。
+func IsHomeStartupFile(name string) bool {
 	low := strings.ToLower(name)
 	for _, f := range hostProtectedPaths.HomeStartupFiles {
 		if low == f {
@@ -98,11 +100,14 @@ func isHomeStartupFile(name string) bool {
 }
 
 // isGitAdminWritePath 识别 Git 仓库可执行控制与对象指向文件：
-// .git/hooks、.git/config、.git/config.worktree、.git/commondir、.git/objects/info/alternates、
-// .git/objects/info/http-alternates，以及子模块（modules/）与 linked worktree（worktrees/）对应路径。
+// linked worktree / 子模块根目录的 .git 指针文件、.git/hooks、.git/config、.git/config.worktree、.git/commondir、
+// .git/objects/info/alternates、.git/objects/info/http-alternates，以及子模块（modules/）与 linked worktree（worktrees/）对应路径。
 func isGitAdminWritePath(canon string) bool {
 	slash := strings.ToLower(filepath.ToSlash(canon))
-	idx := strings.Index(slash, "/.git/")
+	if strings.HasSuffix(slash, "/.git") || slash == ".git" {
+		return true
+	}
+	idx := strings.LastIndex(slash, "/.git/")
 	if idx < 0 {
 		return false
 	}

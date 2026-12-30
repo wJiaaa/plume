@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
 )
 
@@ -68,14 +69,13 @@ func (ec *evalContext) resolveFigure(n *Node, rn *ResolvedNode, scope map[string
 	if !animates(n.Children, timed) {
 		settings.duration = 0 // 没有随时间变化的图形，播放键按了也没反应
 	}
-	choices := ec.budget.choices
+	choices := ec.budget.Choices
 	rn.Figure = &figure.Program{
 		Height:   figureHeight(rn.Props, settings.scene),
 		Duration: settings.duration,
 		Loop:     propBool(rn.Props, "loop"),
 		Scene: func(t float64) figure.Scene {
-			budget := newChoiceBudget(choices)
-			budget.limit = frameEvalSteps
+			budget := newChoiceBudget(choices, frameEvalSteps)
 			cur := &evalContext{budget: budget, lenient: true, defaults: map[string]any{}, stateVars: map[string]bool{}}
 			sc := settings.scene
 			nodes, frame, err := expand(cur, t)
@@ -120,7 +120,7 @@ func animates(nodes []*Node, timed []timedCalc) bool {
 				continue // 文字里写到 t 不算动
 			}
 			expr := pv.Expr + " " + propText(pv)
-			moves = moves || hasWord(expr, figureTimeVar) || slices.ContainsFunc(timed, func(c timedCalc) bool { return hasWord(expr, c.name) })
+			moves = moves || dsl.HasWord(expr, figureTimeVar) || slices.ContainsFunc(timed, func(c timedCalc) bool { return dsl.HasWord(expr, c.name) })
 		}
 	})
 	return moves
@@ -128,7 +128,7 @@ func animates(nodes []*Node, timed []timedCalc) bool {
 
 // timeAsAxis 报告函数是否把 t 当成横轴：「20*cos(2*t)」这类没有 x 的写法画的是随时间变化的曲线。
 func timeAsAxis(fn string) bool {
-	return hasWord(fn, figureTimeVar) && !hasWord(fn, figureCurveVar)
+	return dsl.HasWord(fn, figureTimeVar) && !dsl.HasWord(fn, figureCurveVar)
 }
 
 type figureSettings struct {
@@ -335,9 +335,9 @@ func compileCurve(src string, scope map[string]any) (func(float64) float64, erro
 		if timeAxis {
 			local[figureTimeVar] = x
 		}
-		budget := newEvalBudget(curveEvalSteps)
-		budget.exact = true
-		return evalExprWithBudget(expr, local, budget, 0)
+		budget := dsl.NewEvalBudget(curveEvalSteps)
+		budget.Exact = true
+		return dsl.EvalExprWithBudget(expr, local, budget, 0)
 	}
 	v, err := eval(1)
 	if err != nil {

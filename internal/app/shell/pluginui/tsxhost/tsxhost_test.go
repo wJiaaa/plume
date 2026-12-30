@@ -761,3 +761,47 @@ export default function PageView() {
 		return tt.HasText("rpc:ok:inst:" + pluginID + ":3")
 	})
 }
+
+func TestControllerBaseCtxCancelsBackgroundActionsAndAssets(t *testing.T) {
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	openStarted := make(chan struct{})
+	openCanceled := make(chan struct{})
+
+	ctrl := New(Host{
+		Lifecycle: SurfaceLifecycleHost{
+			BaseCtx: func() context.Context { return baseCtx },
+		},
+		Interaction: InteractionHost{
+			OpenURL: func(ctx context.Context, _, _, _ string, _ uint64, _, _ string, _ bool) error {
+				close(openStarted)
+				<-ctx.Done()
+				close(openCanceled)
+				return ctx.Err()
+			},
+		},
+	})
+	defer ctrl.Close()
+
+	// openMarkdownLink 派生的后台协程必须绑定宿主 BaseCtx，宿主退出时立即取消而非干等 3s 超时。
+	openMarkdownLink(&ctrl.host, nil, "https://example.com/doc")
+	select {
+	case <-openStarted:
+	case <-time.After(time.Second):
+		t.Fatal("等待 openMarkdownLink 触发 OpenURL 超时")
+	}
+
+	baseCancel()
+	select {
+	case <-openCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("取消宿主 BaseCtx 后 openMarkdownLink 后台协程上下文未立即取消")
+	}
+	if ctrl.baseCtx.Err() == nil {
+		t.Fatal("取消宿主 BaseCtx 后 Controller.baseCtx 必须同步取消")
+	}
+
+	// 已取消的生命周期上下文下，图片解码器应直接短路不再派发后台工作。
+	if bmp, ok := ctrl.assetImages.resolve(&ctrl.host, ctrl.baseCtx, "ext.demo", "assets/demo.png", 256); ok || bmp != nil {
+		t.Fatalf("已取消 lifeCtx 下图片解析应直接短路返回 (nil, false)，got=(%v, %v)", bmp, ok)
+	}
+}

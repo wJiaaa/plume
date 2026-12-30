@@ -2,17 +2,15 @@
 package nativeui
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
-	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/engines/nativeui/quiz"
 	"plume/internal/ui/tokens/theme"
@@ -423,32 +421,6 @@ func temperatureRange(d figure.Day) string {
 	return low + " ~ " + high
 }
 
-// strayHome 是只能放在特定容器里的标签；模型有时提前结束容器，把它们写到了外面。
-var strayHome = map[string]string{
-	CompQuestion: CompQuiz, CompCardFace: CompDeck, CompStep: CompSteps, CompTab: CompTabs,
-	CompNode: CompDiagram, CompEdge: CompDiagram, CompDay: CompWeather,
-}
-
-// gatherStrays 把写在外面的题目、卡片、步骤等收回紧挨着的前一个容器；前面没有容器时补一个。
-func gatherStrays(nodes []*Node, within []string) []*Node {
-	out := make([]*Node, 0, len(nodes))
-	var last *Node
-	for _, n := range nodes {
-		n.Children = gatherStrays(n.Children, append(slices.Clip(within), n.Type))
-		home := strayHome[n.Type]
-		if home == "" || slices.Contains(within, home) {
-			out, last = append(out, n), n
-			continue
-		}
-		if last == nil || last.Type != home {
-			last = &Node{Type: home, Props: map[string]PropValue{}, OpenComplete: true, Complete: n.Complete}
-			out = append(out, last)
-		}
-		last.Children = append(last.Children, n)
-	}
-	return out
-}
-
 // formulaCall 匹配公式里要先算出数值的花括号，如 {round(T*100)/100}；LaTeX 自己的分组没有这类函数调用。
 var formulaCall = regexp.MustCompile(`\{[^{}\\]*\b(?:round|num|floor|ceil|abs|sum|avg|pow)\([^{}\\]*\}`)
 
@@ -458,92 +430,9 @@ func (ec *evalContext) fillFormula(typ, src string, scope map[string]any) string
 		return src
 	}
 	return formulaCall.ReplaceAllStringFunc(src, func(call string) string {
-		if v, err := evalExprWithBudget(call[1:len(call)-1], scope, ec.budget, 0); err == nil && v != nil {
+		if v, err := dsl.EvalExprWithBudget(call[1:len(call)-1], scope, ec.budget, 0); err == nil && v != nil {
 			return "{" + formatAny(v) + "}"
 		}
 		return call
 	})
-}
-
-// parseTemplate 求值反引号文字：${算式} 换成算出来的数，其余反斜杠保留，\frac 这类公式命令不会丢；raw 为 String.raw 写法。
-func (e *exprParser) parseTemplate(raw bool) (any, error) {
-	if err := e.enter(); err != nil {
-		return nil, err
-	}
-	defer func() { e.depth-- }()
-	var out strings.Builder
-	for e.pos++; e.pos < len(e.src); e.pos++ {
-		ch, next := e.src[e.pos], e.src[min(e.pos+1, len(e.src)-1)]
-		switch {
-		case ch == '`':
-			e.pos++
-			return out.String(), e.budget.spendBytes(out.Len())
-		case ch == '\\' && strings.IndexByte("`$\\", next) >= 0:
-			if raw && next == ch {
-				out.WriteByte(ch)
-			}
-			out.WriteByte(next)
-			e.pos++
-		case ch == '$' && next == '{':
-			inner, end, err := scanBalanced(e.src, e.pos+1, '{', '}')
-			if err != nil {
-				return nil, err
-			}
-			val, err := evalExprWithBudget(strings.TrimSpace(inner), e.scope, e.budget, e.depth)
-			if err != nil {
-				return nil, err
-			}
-			text, err := formatAnyWithBudget(tidyNumber(val), e.budget)
-			if err != nil {
-				return nil, err
-			}
-			out.WriteString(text)
-			e.pos = end - 1
-		default:
-			out.WriteByte(ch)
-		}
-	}
-	return nil, errors.New("unclosed string literal")
-}
-
-// bracketState 报告算式里有没有不在括号和引号内的逗号，以及列表末尾漏写的方括号（points={[[0,0],[1,2]}）。
-func bracketState(expr string) (comma bool, missing string) {
-	var stack []byte
-	quote := byte(0)
-	for i := range len(expr) {
-		switch c := expr[i]; {
-		case quote != 0:
-			if c == quote && expr[i-1] != '\\' {
-				quote = 0
-			}
-		case c == '"' || c == '\'' || c == '`':
-			quote = c
-		case strings.IndexByte("([{", c) >= 0:
-			stack = append(stack, c)
-		case strings.IndexByte(")]}", c) >= 0:
-			stack = stack[:max(0, len(stack)-1)]
-		case c == ',' && len(stack) == 0:
-			return true, ""
-		}
-	}
-	if quote != 0 || strings.Trim(string(stack), "[") != "" {
-		return false, ""
-	}
-	return false, strings.Repeat("]", len(stack))
-}
-
-// innerQuotes 接着读引号里又用了同种引号的文字，如 label="把旋转"摊平"：高度"；s 与 next 是读到第一个闭引号时的内容和位置。
-func innerQuotes(src, s string, next int, quote byte) (string, int) {
-	mark := string(quote)
-	for next < len(src) && src[next] >= utf8.RuneSelf {
-		more, end, err := scanQuoted(src, next-1, quote)
-		if err != nil || strings.ContainsAny(more, "<>\n") {
-			break
-		}
-		s, next = s+mark+more, end
-	}
-	if next < len(src) && src[next] == quote && strings.Count(s, mark)%2 == 1 {
-		return s + mark, next + 1
-	}
-	return s, next
 }

@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -75,7 +76,7 @@ func TestQuizScoresByProgram(t *testing.T) {
 		t.Fatalf("点选后应立即给出解析，texts=%q", tt.Texts())
 	}
 	clickAll(t, tt, "五")
-	if !tt.HasText("50 分") {
+	if !tt.HasText("50 points") {
 		t.Fatalf("答对一半应得 50 分，texts=%q", tt.Texts())
 	}
 	copied := RenderBlockForCopy(src, st)
@@ -93,8 +94,8 @@ func TestQuizScoresByProgram(t *testing.T) {
 func TestQuizTellsMissedOptionsFromPickedOnes(t *testing.T) {
 	src := `<Quiz name="q"><Question prompt="哪些是偶数？" options={["二","三","四"]} answer={["A","C"]} /></Quiz>`
 	tt, _ := mountLearning(t, src, NewBlockState(), 700, 500)
-	clickAll(t, tt, "四", "确定")
-	if !tt.HasText("没选全，正确答案是 A、C") {
+	clickAll(t, tt, "四", "Check")
+	if !tt.HasText("Not all of them. The answer is A, C") {
 		t.Fatalf("只漏选时应说没选全，texts=%q", tt.Texts())
 	}
 	picked := map[string]bool{}
@@ -290,8 +291,8 @@ func TestFlashcardsFlipMarkAndRepeatMissedOnes(t *testing.T) {
 	if !tt.HasText("v. 茁壮成长") || !tt.HasText("/θraɪv/") || !tt.HasText("没有阳光，很少有植物能长得好。") {
 		t.Fatalf("翻面后应显示音标、释义和译文，texts=%q", tt.Texts())
 	}
-	clickAll(t, tt, "认识", "不认识")
-	if !tt.HasText("记住 1 个，共 2 个") || !tt.HasText("细微的") || !tt.HasText("/ˈsʌtl/") {
+	clickAll(t, tt, "I know it", "Don't know")
+	if !tt.HasText("1 of 2 remembered") || !tt.HasText("细微的") || !tt.HasText("/ˈsʌtl/") {
 		t.Fatalf("过完应给出结果并列出不熟的，texts=%q", tt.Texts())
 	}
 	restored := NewBlockState()
@@ -299,12 +300,12 @@ func TestFlashcardsFlipMarkAndRepeatMissedOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, _ := mountLearning(t, src, restored, 700, 500)
-	clickAll(t, again, "再练不认识的 1 个")
+	clickAll(t, again, "Practice the 1 you missed")
 	if !again.HasText("subtle") || !again.HasText("1 / 1") || again.HasText("thrive") {
 		t.Fatalf("再练只应包含不认识的，texts=%q", again.Texts())
 	}
-	clickAll(t, again, "认识")
-	if !again.HasText("记住 2 个，共 2 个") {
+	clickAll(t, again, "I know it")
+	if !again.HasText("2 of 2 remembered") {
 		t.Fatalf("再练后应累计结果，texts=%q", again.Texts())
 	}
 	if copied := RenderBlockForCopy(src, nil); !strings.Contains(copied, "- **thrive** /θraɪv/：v. 茁壮成长。Few plants") {
@@ -326,11 +327,11 @@ func TestDiagramShowsNoteAndWalksSteps(t *testing.T) {
 
 	st = NewBlockState()
 	tt, _ = mountLearning(t, loadIntelligentSample(t, "login_flow"), st, 700, 800)
-	clickAll(t, tt, "下一步", "下一步", "不对，重发")
+	clickAll(t, tt, "Next", "Next", "不对，重发")
 	if got := st.Spots["login"]; got != "open\nsend\ncheck\nsend" {
 		t.Fatalf("分岔应按所选去路前进：%q", got)
 	}
-	clickAll(t, tt, "上一步", "对", "不是", "从头开始")
+	clickAll(t, tt, "Back", "对", "不是", "Start over")
 	if got := st.Spots["login"]; got != "" {
 		t.Fatalf("走到头后应能从头开始：%q", got)
 	}
@@ -343,7 +344,7 @@ func TestWeatherShowsOnlyKnownFigures(t *testing.T) {
 		t.Fatalf("应先显示此刻的天气，texts=%q", tt.Texts())
 	}
 	clickAll(t, tt, "周五")
-	if !tt.HasText("杭州 · 周五") || !tt.HasText("雪") || !tt.HasText("最低 −2°") {
+	if !tt.HasText("杭州 · 周五") || !tt.HasText("Snow") || !tt.HasText("Low −2°") {
 		t.Fatalf("点某一天应整块切换，texts=%q", tt.Texts())
 	}
 	daily := `<Weather place="杭州" temp={18} kind="多云"><Day label="今天" kind="雨" high={19} low={13} /><Day label="明天" kind="晴" high={15} low={9} /></Weather>`
@@ -392,13 +393,13 @@ func TestTemplateTextKeepsTeXAndFillsNumbers(t *testing.T) {
 		"`${s > 0.5 ? `大` : `小`}`":                          "大",
 		"`长度 ` + 3":                                         "长度 3",
 	} {
-		got, err := evalExprWithBudget(src, scope, newEvalBudget(MaxEvalSteps), 0)
+		got, err := dsl.EvalExprWithBudget(src, scope, dsl.NewEvalBudget(MaxEvalSteps), 0)
 		if err != nil || got != want {
 			t.Errorf("%s = %q（%v），期望 %q", src, got, err, want)
 		}
 	}
 	for _, src := range []string{"`没写完", "`${1+}`", strings.Repeat("`${", 200)} {
-		if _, err := evalExprWithBudget(src, scope, newEvalBudget(MaxEvalSteps), 0); err == nil {
+		if _, err := dsl.EvalExprWithBudget(src, scope, dsl.NewEvalBudget(MaxEvalSteps), 0); err == nil {
 			t.Errorf("%.20q 应报错", src)
 		}
 	}

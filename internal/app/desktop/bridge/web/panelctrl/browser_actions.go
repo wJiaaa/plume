@@ -11,7 +11,7 @@ import (
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	webpage "plume/internal/app/desktop/bridge/web/page"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 )
 
 const verificationTabOpenTimeout = 12 * time.Second

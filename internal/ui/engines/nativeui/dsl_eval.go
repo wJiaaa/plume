@@ -4,10 +4,12 @@ package nativeui
 import (
 	"fmt"
 	"strings"
+
+	"plume/internal/ui/engines/nativeui/dsl"
 )
 
 type evalContext struct {
-	budget         *evalBudget
+	budget         *dsl.EvalBudget
 	lenient        bool
 	open           bool
 	diags          []Diagnostic
@@ -53,7 +55,7 @@ func mergeScopes(maps ...map[string]any) map[string]any {
 
 func resolveStrictBlock(blk *Block, values map[string]any) ([]*ResolvedNode, error) {
 	ec := &evalContext{
-		budget:     newChoiceBudget(collectChoiceOptions(blk.Roots)),
+		budget:     newChoiceBudget(collectChoiceOptions(blk.Roots), MaxEvalSteps),
 		values:     values,
 		defaults:   map[string]any{},
 		chartNames: map[string]bool{},
@@ -91,7 +93,7 @@ func ResolveBlockLenientSelected(blk *Block, values map[string]any, selected map
 	missing := map[string]bool{}
 	for pass := range maxResolvePasses {
 		ec := &evalContext{
-			budget:         newChoiceBudget(blk.choices),
+			budget:         newChoiceBudget(blk.Choices, MaxEvalSteps),
 			lenient:        true,
 			open:           open,
 			defaults:       defaults,
@@ -115,8 +117,8 @@ func ResolveBlockLenientSelected(blk *Block, values map[string]any, selected map
 		diags = ec.diags
 		later := ec.forwardValues(forward)
 		settled := equalAnyMap(later, forward)
-		missing, forward = ec.budget.missing, later
-		if ec.budget.exhausted() || (settled && (pass > 0 || !ec.addedDef)) {
+		missing, forward = ec.budget.Missing, later
+		if ec.budget.Exhausted() || (settled && (pass > 0 || !ec.addedDef)) {
 			break
 		}
 	}
@@ -166,7 +168,7 @@ func isFatalEvalError(err error) bool {
 }
 
 func (ec *evalContext) recordDiag(code, msg string) {
-	if len(ec.diags) >= maxDiagnostics {
+	if len(ec.diags) >= dsl.MaxDiagnostics {
 		return
 	}
 	ec.diags = append(ec.diags, Diagnostic{Code: code, Message: msg})
@@ -185,13 +187,13 @@ func (ec *evalContext) recordDefault(name string, val any) {
 }
 
 func (ec *evalContext) evalBound(tag, key string, pv PropValue, scope map[string]any) (val any, soft, fatal error) {
-	val, err := evalPropValueWithBudget(pv, scope, ec.budget, ec.lenient && ec.open)
-	if ec.budget.tooBig != "" {
-		ec.recordDiag("too_big", fmt.Sprintf("too_big: %s on <%s %s> is too large to compute; the formula feeding it is wrong", ec.budget.tooBig, tag, truncateErrSnippet(key)))
-		ec.budget.tooBig = ""
+	val, err := dsl.EvalPropValueWithBudget(pv, scope, ec.budget, ec.lenient && ec.open)
+	if ec.budget.TooBig != "" {
+		ec.recordDiag("too_big", fmt.Sprintf("too_big: %s on <%s %s> is too large to compute; the formula feeding it is wrong", ec.budget.TooBig, tag, truncateErrSnippet(key)))
+		ec.budget.TooBig = ""
 	}
 	if err == nil {
-		err = checkValueSize(val, ec.budget)
+		err = dsl.CheckValueSize(val, ec.budget)
 	}
 	if err == nil {
 		return val, nil, nil
@@ -283,7 +285,7 @@ func (ec *evalContext) expandNodes(
 		}
 		ec.collectControlDefault(rn)
 		if rn.Type == CompChart {
-			if name := propString(rn.Props, "name"); name != "" && !isForbiddenPropName(name) {
+			if name := propString(rn.Props, "name"); name != "" && !dsl.IsForbiddenPropName(name) {
 				if ec.chartNames == nil {
 					ec.chartNames = map[string]bool{}
 				}
@@ -314,7 +316,7 @@ func (ec *evalContext) expandNodes(
 func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, calcScope map[string]any, nodePath, eachPath string) (*ResolvedNode, error) {
 	txt, err := ec.fillFormula(n.Type, n.Text, scope), error(nil)
 	if !literalText(n.Type, "text") {
-		txt, err = interpolateWithBudget(ec.conditionalText(n.Text, scope), scope, ec.budget, ec.lenient && ec.open)
+		txt, err = dsl.InterpolateWithBudget(ec.conditionalText(n.Text, scope), scope, ec.budget, ec.lenient && ec.open)
 	}
 	nodeErr := ""
 	if err != nil {
@@ -342,7 +344,7 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 		rn.LocalScope = cloneScopeMap(localScope)
 		rn.CalcScope = mergeChartRefs(calcScope, scope, ec.chartNames)
 	}
-	if nodeErr != "" && ec.budget.exhausted() {
+	if nodeErr != "" && ec.budget.Exhausted() {
 		return rn, nil
 	}
 	for _, k := range propKeysInOrder(n) {
@@ -356,7 +358,7 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 					raw = strings.TrimSpace(pv.Expr)
 				}
 			}
-			if err := ec.budget.spendBytes(len(raw)); err != nil {
+			if err := ec.budget.SpendBytes(len(raw)); err != nil {
 				if !ec.lenient || isFatalEvalError(err) {
 					return nil, fmt.Errorf("eval_error on <%s %s>: %w", n.Type, k, err)
 				}
@@ -377,7 +379,7 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 		}
 		if soft != nil {
 			rn.Error = soft.Error()
-			if ec.budget.exhausted() {
+			if ec.budget.Exhausted() {
 				break
 			}
 			continue
@@ -393,7 +395,7 @@ func (ec *evalContext) conditionalText(text string, scope map[string]any) string
 	if !strings.HasPrefix(call, "If(") && !strings.HasPrefix(call, "IF(") || !strings.HasSuffix(call, ")") {
 		return text
 	}
-	if v, err := evalExprWithBudget(call, scope, ec.budget, 0); err == nil {
+	if v, err := dsl.EvalExprWithBudget(call, scope, ec.budget, 0); err == nil {
 		return formatAny(v)
 	}
 	return text
@@ -410,7 +412,7 @@ func sourceProp(typ, key string, pv PropValue) (string, bool) {
 
 func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
 	for _, k := range propKeysInOrder(n) {
-		if isForbiddenPropName(k) {
+		if dsl.IsForbiddenPropName(k) {
 			return fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
 		}
 		if ec.declared[k] {
@@ -421,7 +423,7 @@ func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
 			return fatal
 		}
 		if soft != nil {
-			if ec.budget.exhausted() {
+			if ec.budget.Exhausted() {
 				break
 			}
 			continue
@@ -449,7 +451,7 @@ func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (m
 		ec.calcNames = map[string]bool{}
 	}
 	for _, k := range propKeysInOrder(n) {
-		if isForbiddenPropName(k) {
+		if dsl.IsForbiddenPropName(k) {
 			return calcScope, fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
 		}
 		ec.noteTimed(k, n.Props[k], scope)
@@ -458,7 +460,7 @@ func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (m
 			return calcScope, fatal
 		}
 		if soft != nil {
-			if ec.budget.exhausted() {
+			if ec.budget.Exhausted() {
 				break
 			}
 			continue
@@ -529,7 +531,7 @@ func (ec *evalContext) expandIfNode(n *Node, scope, dataScope, localScope, calcS
 	if !ok {
 		return nil, nil
 	}
-	condVal, err := evalPropValueWithBudget(whenProp, scope, ec.budget, ec.lenient && ec.open)
+	condVal, err := dsl.EvalPropValueWithBudget(whenProp, scope, ec.budget, ec.lenient && ec.open)
 	if err != nil {
 		if !ec.lenient || isFatalEvalError(err) {
 			return nil, fmt.Errorf("eval_error on <If when>: %w", err)
@@ -537,7 +539,7 @@ func (ec *evalContext) expandIfNode(n *Node, scope, dataScope, localScope, calcS
 		ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <If when>: %v", err))
 		return nil, nil
 	}
-	cond, err := isTruthyWithBudget(condVal, ec.budget)
+	cond, err := dsl.IsTruthyWithBudget(condVal, ec.budget)
 	if err != nil {
 		if !ec.lenient || isFatalEvalError(err) {
 			return nil, fmt.Errorf("eval_error on <If when>: %w", err)
@@ -563,7 +565,7 @@ func (ec *evalContext) expandEachNode(n *Node, scope, dataScope, localScope, cal
 		}
 		return nil, fmt.Errorf("each_missing_items: <Each> requires items attribute")
 	}
-	val, err := evalPropValueWithBudget(itemsProp, scope, ec.budget, ec.lenient && ec.open)
+	val, err := dsl.EvalPropValueWithBudget(itemsProp, scope, ec.budget, ec.lenient && ec.open)
 	if err != nil {
 		if !ec.lenient || isFatalEvalError(err) {
 			return nil, fmt.Errorf("each_eval: %w", err)
@@ -571,7 +573,7 @@ func (ec *evalContext) expandEachNode(n *Node, scope, dataScope, localScope, cal
 		ec.recordDiag("each_eval", err.Error())
 		return nil, nil
 	}
-	items, err := itemsOf(val, ec.budget)
+	items, err := dsl.ItemsOf(val, ec.budget)
 	if err != nil {
 		if !ec.lenient || isFatalEvalError(err) {
 			return nil, fmt.Errorf("each_eval: %w", err)
@@ -601,7 +603,7 @@ func (ec *evalContext) expandEachNode(n *Node, scope, dataScope, localScope, cal
 		if *count > MaxTotalNodes {
 			return nil, fmt.Errorf("limit_nodes: expanded block exceeds hard limit of %d nodes", MaxTotalNodes)
 		}
-		if err := ec.budget.spend(1 + len(scope) + len(localScope)); err != nil {
+		if err := ec.budget.Spend(1 + len(scope) + len(localScope)); err != nil {
 			if !ec.lenient || isFatalEvalError(err) {
 				return nil, fmt.Errorf("each_eval: %w", err)
 			}

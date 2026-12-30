@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/rolepolicy"
 )

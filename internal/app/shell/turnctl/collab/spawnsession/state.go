@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"plume/internal/app/shell/turnctl/collab"
-	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery/peer"
 	"plume/internal/core/agent/delivery/rolepolicy"

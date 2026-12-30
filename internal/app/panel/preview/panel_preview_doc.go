@@ -51,7 +51,14 @@ func convertToDocGridTables(src []documents.GridTable) []docgrid.TableData {
 		for rIdx, r := range t.Rows {
 			row := make([]docgrid.Cell, len(r))
 			for cIdx, cell := range r {
-				row[cIdx] = docgrid.Cell{Text: cell.Text, Numeric: cell.Numeric, Null: cell.Null}
+				row[cIdx] = docgrid.Cell{
+					Text:         cell.Text,
+					Numeric:      cell.Numeric,
+					Null:         cell.Null,
+					MergeCols:    cell.MergeCols,
+					MergeCovered: cell.MergeCovered,
+					MergeRange:   cell.MergeRange,
+				}
 			}
 			rows[rIdx] = row
 		}
@@ -303,13 +310,20 @@ func (a *view) buildDocumentPreviewPane(tabID int, st *TabState) {
 			TruncatedTables: rt.Preview.TruncatedTables,
 			Reduced:         a.app.ReduceMotion(),
 			Labels: docgrid.Labels{
-				EmptyNoTables:  locales.DocPrevNoTables,
-				EmptyTable:     locales.DocPrevEmptyTable,
-				RowCountText:   locales.DocPrevRowCount,
-				RowPartialText: locales.DocPrevRowCountPartial,
-				ColTruncText:   locales.DocPrevColTruncated,
-				TableTruncText: locales.DocPrevTableTruncated,
-				ReadOnlyBadge:  badgeFn,
+				EmptyNoTables:     locales.DocPrevNoTables,
+				EmptyTable:        locales.DocPrevEmptyTable,
+				RowCountText:      locales.DocPrevRowCount,
+				RowPartialText:    locales.DocPrevRowCountPartial,
+				ColTruncText:      locales.DocPrevColTruncated,
+				TableTruncText:    locales.DocPrevTableTruncated,
+				ReadOnlyBadge:     badgeFn,
+				SearchPlaceholder: locales.DocPrevSearchPlaceholder,
+				SearchNoMatch:     locales.DocPrevSearchNoMatch,
+				SearchPrevLabel:   locales.DocPrevSearchPrev,
+				SearchNextLabel:   locales.DocPrevSearchNext,
+				SearchClearLabel:  locales.DocPrevSearchClear,
+				CopyCellLabel:     locales.DocPrevCopyCell,
+				CopiedCellLabel:   locales.DocPrevCopiedCell,
 			},
 		})
 		return

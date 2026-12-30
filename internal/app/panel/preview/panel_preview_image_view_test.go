@@ -224,8 +224,9 @@ func TestBuildImagePreviewPaneRenderAndInteractions(t *testing.T) {
 }
 
 func TestLoadImagePreviewSVGAVIFAndICO(t *testing.T) {
-	if !kit.IsPreviewImageExt(".svg") || !kit.IsPreviewImageExt(".avif") || !kit.IsPreviewImageExt(".ico") {
-		t.Fatal("IsPreviewImageExt 应支持 .svg / .avif / .ico")
+	if !kit.IsPreviewImageExt(".svg") || !kit.IsPreviewImageExt(".avif") || !kit.IsPreviewImageExt(".ico") ||
+		!kit.IsPreviewImageExt(".heic") || !kit.IsPreviewImageExt(".heif") || !kit.IsPreviewImageExt(".tif") || !kit.IsPreviewImageExt(".tiff") {
+		t.Fatal("IsPreviewImageExt 应支持 .svg / .avif / .ico / .heic / .heif / .tif / .tiff")
 	}
 
 	dir := t.TempDir()
@@ -268,9 +269,9 @@ func TestLoadImagePreviewSVGAVIFAndICO(t *testing.T) {
 		t.Fatalf("损坏 SVG 应归类为 ImageDecodeFailed，got=%+v", badRes)
 	}
 
-	// 5. AVIF / ICO 在 macOS sips 可用时走 sips 通道，不可用时优雅回落 ImageDecodeFailed。
+	// 5. AVIF / ICO / HEIC / HEIF / TIFF 在 macOS sips 可用时走 sips 通道，不可用时优雅回落 ImageDecodeFailed。
 	dummyBmp := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 64, 64)))
-	for _, ext := range []string{".avif", ".ico"} {
+	for _, ext := range []string{".avif", ".ico", ".heic", ".heif", ".tif", ".tiff"} {
 		p := filepath.Join(dir, "sample"+ext)
 		if err := os.WriteFile(p, []byte("mock-bytes"), 0o644); err != nil {
 			t.Fatal(err)

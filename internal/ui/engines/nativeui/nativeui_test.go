@@ -14,6 +14,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -325,11 +326,11 @@ func TestDoSGuardsNestedEmptyEachOptionsExprDepthAndStringLimit(t *testing.T) {
 	}
 
 	// L3-06: exprParser 深度上限与字符串拼接 64 KiB 上限
-	deepParens := strings.Repeat("(", maxExprDepth+10) + "1" + strings.Repeat(")", maxExprDepth+10)
+	deepParens := strings.Repeat("(", dsl.MaxExprDepth+10) + "1" + strings.Repeat(")", dsl.MaxExprDepth+10)
 	if _, err := EvalExpr(deepParens, nil); err == nil {
 		t.Fatal("expected deep nested parens expr to fail depth limit")
 	}
-	deepUnary := strings.Repeat("!", maxExprDepth+10) + "true"
+	deepUnary := strings.Repeat("!", dsl.MaxExprDepth+10) + "true"
 	if _, err := EvalExpr(deepUnary, nil); err == nil {
 		t.Fatal("expected deep unary expr to fail depth limit")
 	}

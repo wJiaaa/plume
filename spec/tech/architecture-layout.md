@@ -31,14 +31,14 @@ Plume 采用双模块原子化分层架构（ADR-0005），所有目录规模与
 - **L0/L1 与 `plugin/host` 零 GUI 依赖**：`internal/infra/**`、`internal/core/**`、`internal/plugin/{builtin,host,launcher,cli}/**` 严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader`（仅 `infra/locales` 允许 `mygo/i18n`，仅受控 SQLite 白名单允许 `mygo/plugins/sqlite`）。
 - **无状态 L0 原语与跨线程有状态宿主分层**：无状态跨平台抓屏与窗口枚举原语归属 L0 `internal/infra/platform/screencap`；面向外部插件的跨线程有状态原生桌面交互宿主服务（热键、采集覆盖窗/贴图窗、导出目录）归属 L3 `internal/app/shell/screenhost`，不得混层。
 - **L2 UI 四级单向递增**：`internal/ui/tokens` → `atoms` → `molecules` → `engines` 严禁逆向依赖，且全系零 `*app`、零业务领域包、零 `plugin/host` 与 `pkg/pluginsdk` 依赖（仅 `tokens/codetheme` 允许 `infra/locales`，`engines/pluginsurface` 允许 `pkg/uischema`）。
-- **L3 状态内核（`internal/app/state`）顶层 7/7 结构与单向无环同域 DAG**：所有 `internal/app/state/*` 子包严禁反向导入 `internal/app/state` 根包；顶层精确由 `anim`、`environment`、`extensions`（含 `browserdata`/`collabdata`/`plugins`）、`interaction`（0 平铺 `.go` 纯容器，下设 `diagnostics`/`navigation`/`overlay`/`transcript`/`update`/`welcome` 6 个叶子子包）、`kit`（含 `modelpicker`/`pane`/`tweakbar`）、`prefs`、`workflow` 构成。`scripts/ci/lib/check_imports.py` 中 `app/state/*` 的单向无环同域 DAG 边精确限定为：
+- **L3 状态内核（`internal/app/state`）顶层 7/7 结构与单向无环同域 DAG**：所有 `internal/app/state/*` 子包严禁反向导入 `internal/app/state` 根包；顶层精确由 `anim`、`environment`、`extensions`（含 `plugins`）、`interaction`（0 平铺 `.go` 纯容器，下设 `diagnostics`/`navigation`/`overlay`/`transcript`/`update`/`welcome` 6 个叶子子包）、`kit`（含 `browserdata`/`modelpicker`/`pane`/`webpage`）、`prefs`、`workflow`（含 `collabdata`）构成。`scripts/ci/lib/check_imports.py` 中 `app/state/*` 的单向无环同域 DAG 边精确限定为：
   - `interaction/transcript` → `{anim, kit, workflow}`；
   - `interaction/{overlay,navigation,welcome}` → `{kit}`；
   - `extensions` → `{kit}`、`extensions/plugins` → `{environment}`；
   - `workflow` → `{kit}`；
   - `prefs` → `{environment, kit}`；
   - `kit/pane` → `{kit}`、`kit/modelpicker` → `{anim, kit}`；
-  - 其余子包（`anim`、`environment`、`interaction/{diagnostics,update}`、`kit`、`kit/tweakbar`、`extensions/{browserdata,collabdata}`）无 `state` 同域依赖。
+  - 其余子包（`anim`、`environment`、`interaction/{diagnostics,update}`、`kit`、`kit/{browserdata,webpage}`、`workflow/collabdata`）无 `state` 同域依赖。
 - **L3 垂直业务域零横向互引**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大业务域彼此禁止横向 `import`（且 `panel/*` 叶子面板包零互引，仅 `panel/frame` 单向组合）；跨大域联动统一经最小显式单轨 `Host` 子契约由 `internal/app/shell/wire*.go` 装配。
 - **主壳组合根、`hosts/*` 与 `pluginops/*` 双封闭三叶子精确边界（9 条 `pluginops` 边 + 最小跨域白名单）**：`internal/app/shell` 根包仅作为唯一组合根，不得再直接导入 `capext/sshhost`、`core/workspace/gitutil`、`core/agent/prompt` 或 `plugin/runtime/extproviders`。
   - `internal/app/shell/hosts/` 为纯容器目录（严禁放 `.go` 文件），其下仅允许封闭白名单 `SHELL_HOSTS_LEAVES` 登记的 **3** 个零互引原生宿主叶子包（`hosts/appearance`、`hosts/collab`、`hosts/web`），各自跨域导入受 `SHELL_HOSTS_ALLOWED_TARGET_DOMAINS` 收窄至最小集合（禁止任一宿主继承根包全部 5 个垂直域，禁止回引根包或依赖 `pluginops/collab`），并由三平台生产包并集校验容器无 Go 文件、恰好 3 叶子且全部由主壳直接接线。

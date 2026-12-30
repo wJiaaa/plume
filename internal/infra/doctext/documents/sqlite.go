@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+	"plume/internal/infra/doctext/documents/ooxml"
 )
 
 const (
@@ -24,7 +25,7 @@ const (
 var sqliteMagic = []byte("SQLite format 3\x00")
 
 func parseSQLiteFile(ctx context.Context, srcPath string) (*Preview, error) {
-	if err := checkCtx(ctx); err != nil {
+	if err := ooxml.CheckCtx(ctx); err != nil {
 		return nil, err
 	}
 	tmpDir, err := os.MkdirTemp("", "plume-doc-sqlite-*")
@@ -48,7 +49,7 @@ func parseSQLiteFile(ctx context.Context, srcPath string) (*Preview, error) {
 }
 
 func parseSQLiteBytes(ctx context.Context, _ string, raw []byte) (*Preview, error) {
-	if err := checkCtx(ctx); err != nil {
+	if err := ooxml.CheckCtx(ctx); err != nil {
 		return nil, err
 	}
 	if len(raw) < len(sqliteMagic) || !bytes.Equal(raw[:len(sqliteMagic)], sqliteMagic) {
@@ -114,7 +115,7 @@ func copyFileLimited(src, dst string, limit int64, rejectSymlink bool) error {
 }
 
 func inspectSQLiteCopy(ctx context.Context, copyPath string) (*Preview, error) {
-	if err := checkCtx(ctx); err != nil {
+	if err := ooxml.CheckCtx(ctx); err != nil {
 		return nil, err
 	}
 	db, err := sqlite.Open(ctx, copyPath, sqlite.OpenOptions{
@@ -177,7 +178,7 @@ func inspectSQLiteCopy(ctx context.Context, copyPath string) (*Preview, error) {
 	tables := make([]GridTable, 0, len(rels))
 	outBytes := 0
 	for _, rel := range rels {
-		if err := checkCtx(ctx); err != nil {
+		if err := ooxml.CheckCtx(ctx); err != nil {
 			return nil, err
 		}
 		tbl, used, err := querySQLiteRelation(ctx, db, rel.name, rel.kind, MaxOutputBytes-outBytes)
@@ -232,7 +233,7 @@ func querySQLiteRelation(ctx context.Context, db *sqlite.DB, name, kind string, 
 	if shownCols > 0 {
 		selectList := buildSafeSQLiteSelectList(headers)
 		for offset := 0; len(rows) < MaxRows; offset += sqlitePageSize {
-			if err := checkCtx(ctx); err != nil {
+			if err := ooxml.CheckCtx(ctx); err != nil {
 				return GridTable{}, bytesUsed, err
 			}
 			remain := MaxRows - len(rows)
@@ -347,7 +348,7 @@ func formatSQLiteValue(v any) Cell {
 	case int64:
 		return Cell{Text: strconv.FormatInt(x, 10), Numeric: true}
 	case float64:
-		return Cell{Text: formatFloatClean(x), Numeric: true}
+		return Cell{Text: ooxml.FormatFloatClean(x), Numeric: true}
 	case string:
 		return Cell{Text: x}
 	case []byte:

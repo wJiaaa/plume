@@ -188,6 +188,29 @@ func (u *UIDispatcher) HasDispatch() bool {
 	return ok
 }
 
+// IsAsyncUI 报告当前生命周期是否处于异步 UI 模式（包括 ExpectAsyncDispatch 启动期与 Close 关停后）。
+// 仅未启用异步调度的无头单测返回 false，供调用方区分“可安全同步内联”与“禁止后台内联写 UI 状态”。
+func (u *UIDispatcher) IsAsyncUI() bool {
+	if u == nil {
+		return false
+	}
+	u.dispatchMu.Lock()
+	ok := u.asyncUI || u.dispatch != nil
+	u.dispatchMu.Unlock()
+	return ok
+}
+
+// AcceptsDispatch 报告当前是否处于未关停的异步 UI 派发态（已绑定主窗或启动 FIFO 缓冲期）。
+func (u *UIDispatcher) AcceptsDispatch() bool {
+	if u == nil {
+		return false
+	}
+	u.dispatchMu.Lock()
+	ok := !u.closed && (u.asyncUI || u.dispatch != nil)
+	u.dispatchMu.Unlock()
+	return ok
+}
+
 // DispatchFn 在已绑定主线程调度器时返回 u.Dispatch，未绑定（如无头单测）时返回 nil。
 func (u *UIDispatcher) DispatchFn() func(func()) {
 	if !u.HasDispatch() {
@@ -541,6 +564,16 @@ func (r *Runtime) BindDispatch(fn func(fn func())) {
 // HasDispatch 委托至 UI 派发子句柄报告当前是否已绑定活跃调度器且未关停。
 func (r *Runtime) HasDispatch() bool {
 	return r != nil && r.UI != nil && r.UI.HasDispatch()
+}
+
+// IsAsyncUI 委托至 UI 派发子句柄报告当前是否处于异步 UI 生命周期（含启动缓冲期与关停后）。
+func (r *Runtime) IsAsyncUI() bool {
+	return r != nil && r.UI != nil && r.UI.IsAsyncUI()
+}
+
+// AcceptsDispatch 委托至 UI 派发子句柄报告当前是否可接收异步 UI 派发（已绑定或启动 FIFO 缓冲且未关停）。
+func (r *Runtime) AcceptsDispatch() bool {
+	return r != nil && r.UI != nil && r.UI.AcceptsDispatch()
 }
 
 // DispatchFn 在已绑定主线程调度器时返回 r.Dispatch，未绑定时返回 nil 供无头测试走同步内联路径。

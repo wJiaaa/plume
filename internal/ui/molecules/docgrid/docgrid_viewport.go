@@ -34,7 +34,15 @@ var (
 	dgCellNumTextBase   = s.Of(dgCellTextBase, s.FontFeatures("tnum"))
 )
 
-func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx int, tbl TableData, colWidths []float32) {
+func buildGridViewport(
+	r ui.Reader[theme.Palette],
+	st *State,
+	spec Spec,
+	tabIdx int,
+	tbl TableData,
+	colWidths []float32,
+	searchMemo *ui.Memo[searchSnapshot],
+) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	if len(tbl.Headers) == 0 || len(tbl.Rows) == 0 {
 		emptyTextFn := func() string {
@@ -104,7 +112,7 @@ func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx 
 				vwrap := ui.Box().Key(fmt.Sprintf("%s-vwrap-%d", spec.Key, tabIdx)).Style(dgVWrapStyle)
 				vwrap.Children(func() {
 					listEl := ui.List(rowIndices, func(rIdx int) int { return rIdx }, func(rIdx int, _ ui.ListRow) {
-						buildDataRow(spec.Key, tabIdx, rIdx, tbl, colWidths, rowStyle, inkFaint)
+						buildDataRow(r, st, spec.Key, tabIdx, rIdx, tbl, colWidths, rowStyle, inkFaint, searchMemo)
 					}).
 						RowHeight(RowHeight).
 						Overscan(VirtualOverscan).
@@ -159,7 +167,17 @@ func buildHeaderRow(r ui.Reader[theme.Palette], key string, tbl TableData, colWi
 	})
 }
 
-func buildDataRow(key string, tabIdx, rIdx int, tbl TableData, colWidths []float32, rowStyle s.Attr, inkFaint func() s.Color) {
+func buildDataRow(
+	r ui.Reader[theme.Palette],
+	st *State,
+	key string,
+	tabIdx, rIdx int,
+	tbl TableData,
+	colWidths []float32,
+	rowStyle s.Attr,
+	inkFaint func() s.Color,
+	searchMemo *ui.Memo[searchSnapshot],
+) {
 	rowNum := rIdx + 1
 	if rIdx < len(tbl.RowNumbers) && tbl.RowNumbers[rIdx] > 0 {
 		rowNum = tbl.RowNumbers[rIdx]
@@ -172,29 +190,90 @@ func buildDataRow(key string, tabIdx, rIdx int, tbl TableData, colWidths []float
 				ui.Text(strconv.Itoa(rowNum)).Style(dgRowNumBodyText, s.TextColor(inkFaint))
 			})
 		}
-		for cIdx, w := range colWidths {
+		for cIdx := 0; cIdx < len(colWidths); cIdx++ {
 			var cell Cell
 			if cIdx < len(cells) {
 				cell = cells[cIdx]
 			}
-			cellBase := dgDataCellStartBase
-			if cell.Numeric {
-				cellBase = dgDataCellEndBase
+			if cell.MergeCovered {
+				continue
 			}
-			ui.Row().Key(fmt.Sprintf("%s-c-%d-%d-%d", key, tabIdx, rIdx, cIdx)).Style(cellBase, s.Width(w)).Children(func() {
-				if cell.Text == "" {
-					return
-				}
-				txtBase := dgCellTextBase
-				if cell.Numeric {
-					txtBase = dgCellNumTextBase
-				}
-				if cell.Null {
-					ui.Text(cell.Text).Style(txtBase, s.TextColor(inkFaint))
-					return
-				}
-				ui.Text(cell.Text).Style(txtBase, s.TextColor(s.Palette.Text))
-			})
+			cellW := spanCellWidth(colWidths, cIdx, cell.MergeCols)
+			buildDataCell(r, st, key, tabIdx, rIdx, cIdx, cell, cellW, inkFaint, searchMemo)
 		}
+	})
+}
+
+func spanCellWidth(colWidths []float32, startCol, mergeCols int) float32 {
+	w := colWidths[startCol]
+	if mergeCols <= 1 {
+		return w
+	}
+	limit := min(len(colWidths), startCol+mergeCols)
+	for c := startCol + 1; c < limit; c++ {
+		w += colWidths[c]
+	}
+	return w
+}
+
+func buildDataCell(
+	r ui.Reader[theme.Palette],
+	st *State,
+	key string,
+	tabIdx, rIdx, cIdx int,
+	cell Cell,
+	cellW float32,
+	inkFaint func() s.Color,
+	searchMemo *ui.Memo[searchSnapshot],
+) {
+	pos := CellPos{Row: rIdx, Col: cIdx}
+	cellBase := dgDataCellStartBase
+	if cell.Numeric {
+		cellBase = dgDataCellEndBase
+	}
+	cellEl := ui.Row().Key(fmt.Sprintf("%s-c-%d-%d-%d", key, tabIdx, rIdx, cIdx)).Style(
+		cellBase,
+		s.Width(cellW),
+		s.Height(RowHeight),
+		s.Overflow(s.Clip),
+		s.Cursor(s.CursorPointer),
+		s.Dynamic(func() s.Attr {
+			cur := r.Get()
+			isSelected := st.SelectedCell.Get() == pos
+			snap := searchMemo.Get()
+			isHit := snap.hitSet[pos]
+			isActiveHit := false
+			if isHit {
+				activePos, _ := resolveSearchTarget(snap, st.SearchMatchIdx.Get())
+				isActiveHit = activePos == pos
+			}
+			switch {
+			case isSelected || isActiveHit:
+				return s.Of(s.Background(cur.Accent.Alpha(0.18)), s.BorderWidth(1), s.BorderColor(cur.Accent.Alpha(0.55)))
+			case isHit:
+				return s.Of(s.Background(cur.Accent.Alpha(0.10)), s.BorderWidth(0))
+			default:
+				return s.Of(s.Background(s.Transparent), s.BorderWidth(0))
+			}
+		}),
+	).OnClick(func() {
+		st.SelectedCell.Set(pos)
+	})
+	if cell.Text != "" {
+		cellEl.Tooltip(cell.Text)
+	}
+	cellEl.Children(func() {
+		if cell.Text == "" {
+			return
+		}
+		txtBase := dgCellTextBase
+		if cell.Numeric {
+			txtBase = dgCellNumTextBase
+		}
+		if cell.Null {
+			ui.Text(cell.Text).Style(txtBase, s.TextColor(inkFaint))
+			return
+		}
+		ui.Text(cell.Text).Style(txtBase, s.TextColor(s.Palette.Text))
 	})
 }

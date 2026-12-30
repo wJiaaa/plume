@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
 
 func TestRuntimeCloseReleasesSubscriptionsExactlyOnce(t *testing.T) {
@@ -454,5 +455,83 @@ func TestUIDispatcherEvictsPendingCallUIWakesAndReturnsFalse(t *testing.T) {
 	}
 	if got := postCount.Load(); got != maxPendingStartupDispatches {
 		t.Fatalf("剩余启动队列回调应全部回放，got=%d want=%d", got, maxPendingStartupDispatches)
+	}
+}
+
+func TestUIDispatcherAsyncStatesAndSubmitSessionWrite(t *testing.T) {
+	// 1. 无头同步态：IsAsyncUI=false, AcceptsDispatch=false。
+	rtSync := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
+	defer rtSync.Close(time.Second, nil, nil)
+	if rtSync.IsAsyncUI() || rtSync.AcceptsDispatch() || rtSync.HasDispatch() {
+		t.Fatalf("无头同步态标志异常：async=%v accepts=%v has=%v", rtSync.IsAsyncUI(), rtSync.AcceptsDispatch(), rtSync.HasDispatch())
+	}
+
+	// 2. 启动期待绑定态（ExpectAsyncDispatch）：IsAsyncUI=true, AcceptsDispatch=true, HasDispatch=false。
+	rt := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
+	rt.ExpectAsyncDispatch()
+	if !rt.IsAsyncUI() || !rt.AcceptsDispatch() || rt.HasDispatch() {
+		t.Fatalf("启动期待绑定态标志异常：async=%v accepts=%v has=%v", rt.IsAsyncUI(), rt.AcceptsDispatch(), rt.HasDispatch())
+	}
+
+	// 无 Store 且处于异步 UI 态时，IsTopLevelSession 不得跨线程直读 a.Sessions（不命中子会话，返回安全默认值 true）；
+	// 对照同步态（!IsAsyncUI）则会读取 a.Sessions 并识别出子会话返回 false。
+	childSessions := []session.Summary{{ID: "s-child", ParentSessionID: "s-parent", Owner: "plume.subagents"}}
+	if (&App{RT: rtSync, Sessions: childSessions}).IsTopLevelSession("s-child") {
+		t.Fatal("无头同步态且 Store 为空时 IsTopLevelSession 应读取 a.Sessions 识别子会话")
+	}
+	if !(&App{RT: rt, Sessions: childSessions}).IsTopLevelSession("s-child") {
+		t.Fatal("异步 UI 态且 Store 为空时 IsTopLevelSession 不应直读 a.Sessions")
+	}
+
+	// SubmitSessionWrite 在启动期待绑定态应异步落盘并把 finish 缓存到启动 FIFO，而非同步内联执行。
+	writeDone := make(chan struct{})
+	var finishVal atomic.Int32
+	ok := SubmitSessionWrite(rt, func() (int, error) {
+		close(writeDone)
+		return 77, nil
+	}, func(v int, _ error) {
+		finishVal.Store(int32(v))
+	})
+	if !ok {
+		t.Fatal("启动期待绑定态 SubmitSessionWrite 应返回 true")
+	}
+	select {
+	case <-writeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待 SubmitSessionWrite 后台写入完成超时")
+	}
+	if finishVal.Load() != 0 {
+		t.Fatalf("BindDispatch 前 finish 不得提前执行，got=%d", finishVal.Load())
+	}
+
+	// 3. 已绑定态：BindDispatch 回放 finish。
+	rt.BindDispatch(func(fn func()) { fn() })
+	if !rt.IsAsyncUI() || !rt.AcceptsDispatch() || !rt.HasDispatch() {
+		t.Fatalf("已绑定态标志异常：async=%v accepts=%v has=%v", rt.IsAsyncUI(), rt.AcceptsDispatch(), rt.HasDispatch())
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && finishVal.Load() != 77 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if finishVal.Load() != 77 {
+		t.Fatalf("BindDispatch 后应回放 finish，got=%d want=77", finishVal.Load())
+	}
+
+	// 4. Close 后态：IsAsyncUI=true, AcceptsDispatch=false，SubmitSessionWrite 必须拒绝而不得回落同步执行。
+	rt.Close(time.Second, nil, nil)
+	if !rt.IsAsyncUI() || rt.AcceptsDispatch() || rt.HasDispatch() {
+		t.Fatalf("Close 后标志异常：async=%v accepts=%v has=%v", rt.IsAsyncUI(), rt.AcceptsDispatch(), rt.HasDispatch())
+	}
+	closedRan := false
+	if SubmitSessionWrite(rt, func() (int, error) {
+		closedRan = true
+		return 1, nil
+	}, func(int, error) {
+		closedRan = true
+	}) {
+		t.Fatal("异步 UI Close 后 SubmitSessionWrite 必须返回 false")
+	}
+	if closedRan {
+		t.Fatal("异步 UI Close 后 SubmitSessionWrite 不得同步回落执行 write/finish")
 	}
 }

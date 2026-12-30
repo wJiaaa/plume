@@ -189,3 +189,38 @@ func TestOpenURLDoesNotDeadlockWhenLinkOpenerCallsMainThread(t *testing.T) {
 		t.Fatal("expected browser plugin to handle link without triggering external browser fallback")
 	}
 }
+
+func TestPushErrorToastStartupBufferedAndOpenURLClosedNoSyncFallback(t *testing.T) {
+	app, rt := newTestAppAndRuntime(t, "", nil)
+	rt.ExpectAsyncDispatch()
+
+	var externalCalled atomic.Bool
+	h := New(Deps{
+		App: app,
+		RT:  rt,
+		OpenExternal: func(string) error {
+			externalCalled.Store(true)
+			return nil
+		},
+	})
+	defer h.Close()
+
+	// 启动期待绑定阶段：PushErrorToast 应进入启动 FIFO 队列而非静默丢弃。
+	h.PushErrorToast("startup error toast")
+	if len(app.PendingToasts) != 0 {
+		t.Fatalf("BindDispatch 前不应直接写主线程 PendingToasts，got=%d", len(app.PendingToasts))
+	}
+	rt.BindDispatch(func(fn func()) { fn() })
+	if len(app.PendingToasts) != 1 || app.PendingToasts[0].Title != "startup error toast" {
+		t.Fatalf("BindDispatch 后应回放启动期错误提示，got=%+v", app.PendingToasts)
+	}
+
+	// 异步 UI 关闭后：OpenURL 不得退回调用线程同步执行外链打开器。
+	rt.Close(time.Second, nil, nil)
+	if err := h.OpenURL("https://example.com/after-close", "s1", true); err != nil {
+		t.Fatalf("关闭后 OpenURL 应安静丢弃并返回 nil，got=%v", err)
+	}
+	if externalCalled.Load() {
+		t.Fatal("异步 UI 关闭后 OpenURL 不得在调用线程同步回落 OpenExternal")
+	}
+}

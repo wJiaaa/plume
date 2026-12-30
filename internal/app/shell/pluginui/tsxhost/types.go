@@ -129,6 +129,8 @@ type OpenURLFunc func(
 
 // SurfaceLifecycleHost 封装外部 TSX 表面生命周期、受控资产暂存、手势签发、浮层/模态态与全局宿主服务回调。
 type SurfaceLifecycleHost struct {
+	// BaseCtx 返回宿主级生命周期取消上下文，供 TSX 后台挂载/通知/动作协程级联取消；未注入时回退 context.Background()。
+	BaseCtx               func() context.Context
 	StagedUIAssets        func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
 	AllocateMountSeq      func() uint64
 	MountUI               func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)

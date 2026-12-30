@@ -271,7 +271,7 @@ func (a *App) IsTopLevelSession(sessionID string) bool {
 		if got, err := a.RT.Data.Store.Get(context.Background(), sid); err == nil {
 			sum, ok = got, true
 		}
-	} else if a.RT == nil || !a.RT.HasDispatch() {
+	} else if a.RT == nil || !a.RT.IsAsyncUI() {
 		sum, ok = a.FindSession(sid)
 	}
 	if !ok {

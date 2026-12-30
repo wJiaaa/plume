@@ -1,5 +1,5 @@
 // Package docgrid 提供零业务依赖的纯 UI 虚拟化数据网格分子组件，
-// 用于电子表格（XLSX/XLSB/XLS/ODS）与 SQLite 数据库只读预览：支持多表标签栏、行号列、数字 tnum 右对齐、双向滚动与行数统计条。
+// 用于电子表格（XLSX/XLSB/XLS/ODS）与 SQLite 数据库只读预览：支持多表标签栏、表内搜索跳转、单元格选中与复制、合并列宽、行号列、数字 tnum 右对齐、双向滚动与行数统计条。
 package docgrid
 
 import (
@@ -17,9 +17,12 @@ import (
 
 // Cell 表示数据网格中的单个只读单元格展示数据。
 type Cell struct {
-	Text    string
-	Numeric bool
-	Null    bool
+	Text         string
+	Numeric      bool
+	Null         bool
+	MergeCols    int
+	MergeCovered bool
+	MergeRange   string
 }
 
 // TableData 描述单张工作表、数据库表或数据库视图的网格只读数据。
@@ -38,37 +41,59 @@ type TableData struct {
 
 // Labels 集中传入所有响应式本地化展示文案读取器，使分子组件彻底脱离业务与 i18n 包耦合且零重建切语言。
 type Labels struct {
-	EmptyNoTables  func() string
-	EmptyTable     func() string
-	RowCountText   func(count int) string
-	RowPartialText func(shown, total int) string
-	ColTruncText   func(shown, total int) string
-	TableTruncText func(shown, total int) string
-	ReadOnlyBadge  func() string
+	EmptyNoTables     func() string
+	EmptyTable        func() string
+	RowCountText      func(count int) string
+	RowPartialText    func(shown, total int) string
+	ColTruncText      func(shown, total int) string
+	TableTruncText    func(shown, total int) string
+	ReadOnlyBadge     func() string
+	SearchPlaceholder func() string
+	SearchNoMatch     func() string
+	SearchPrevLabel   func() string
+	SearchNextLabel   func() string
+	SearchClearLabel  func() string
+	CopyCellLabel     func() string
+	CopiedCellLabel   func() string
 }
 
-// State 持有单份文档预览网格的标签选中信号、1.0 双向滚动状态与列宽缓存。
+// State 持有单份文档预览网格的标签选中信号、搜索与单元格选中状态、1.0 双向滚动状态与列宽缓存。
 type State struct {
-	ActiveTab     *ui.Signal[int]
-	TabScroll     *ui.ScrollState
-	VScroll       *ui.ScrollState
-	HScroll       *ui.ScrollState
-	colWidthCache map[int][]float32
+	ActiveTab      *ui.Signal[int]
+	SearchQuery    *ui.Signal[string]
+	SearchMatchIdx *ui.Signal[int]
+	SelectedCell   *ui.Signal[CellPos]
+	TabScroll      *ui.ScrollState
+	VScroll        *ui.ScrollState
+	HScroll        *ui.ScrollState
+	colWidthCache  map[int][]float32
 }
 
 // NewState 创建已初始化全部信号与滚动状态的文档预览网格状态对象。
 func NewState() *State {
 	return &State{
-		ActiveTab: ui.NewSignal(0),
-		TabScroll: ui.NewScrollState(),
-		VScroll:   ui.NewScrollState(),
-		HScroll:   ui.NewScrollState(),
+		ActiveTab:      ui.NewSignal(0),
+		SearchQuery:    ui.NewSignal(""),
+		SearchMatchIdx: ui.NewSignal(0),
+		SelectedCell:   ui.NewSignal(CellPos{Row: -1, Col: -1}),
+		TabScroll:      ui.NewScrollState(),
+		VScroll:        ui.NewScrollState(),
+		HScroll:        ui.NewScrollState(),
 	}
 }
 
 func (st *State) ensureInit() {
 	if st.ActiveTab == nil {
 		st.ActiveTab = ui.NewSignal(0)
+	}
+	if st.SearchQuery == nil {
+		st.SearchQuery = ui.NewSignal("")
+	}
+	if st.SearchMatchIdx == nil {
+		st.SearchMatchIdx = ui.NewSignal(0)
+	}
+	if st.SelectedCell == nil {
+		st.SelectedCell = ui.NewSignal(CellPos{Row: -1, Col: -1})
 	}
 	if st.TabScroll == nil {
 		st.TabScroll = ui.NewScrollState()
@@ -81,13 +106,15 @@ func (st *State) ensureInit() {
 	}
 }
 
-// SetActiveTab 切换当前激活表索引并重置双向滚动位置至表头起点。
+// SetActiveTab 切换当前激活表索引并重置双向滚动、匹配序号与单元格选中状态。
 func (st *State) SetActiveTab(idx int) {
 	st.ensureInit()
 	if st.ActiveTab.Peek() == idx {
 		return
 	}
 	st.ActiveTab.Set(idx)
+	st.SearchMatchIdx.Set(0)
+	st.SelectedCell.Set(CellPos{Row: -1, Col: -1})
 	st.VScroll.ScrollTo(0, 0)
 	st.HScroll.ScrollTo(0, 0)
 }
@@ -106,7 +133,7 @@ func (st *State) resolveColWidths(tabIdx int, tbl TableData) []float32 {
 	return w
 }
 
-// Spec 配置虚拟化只读数据网格的输入数据与外观选项。
+// Spec 配置虚拟化只读数据网格的输入数据、交互回调与外观选项。
 type Spec struct {
 	Key             string
 	Tables          []TableData
@@ -114,6 +141,7 @@ type Spec struct {
 	TruncatedTables bool
 	Reduced         bool
 	Labels          Labels
+	OnCopy          func(text string)
 }
 
 var (
@@ -164,22 +192,44 @@ func Build(st *State, spec Spec) {
 		}
 		return idx
 	})
+	searchMemo := ui.NewMemoFunc(func() searchSnapshot {
+		idx := activeIdx.Get()
+		return computeSearchSnapshot(idx, spec.Tables[idx], st.SearchQuery.Get())
+	}, func(a, b searchSnapshot) bool {
+		return a.tabIdx == b.tabIdx && a.query == b.query && len(a.matches) == len(b.matches)
+	})
+	var searchInputEl ui.Element
 
+	focusSearch := func() {
+		if searchInputEl.Valid() {
+			searchInputEl.Focus()
+		}
+	}
 	ui.Column().Key(spec.Key).Style(dgRootBaseStyle, s.Background(s.Palette.Background)).Children(func() {
-		// 1. 工作表 / 数据库表切换标签栏（保留挂载不随切表重建）
-		buildTabStrip(r, st, spec, activeIdx)
+		ui.Shortcut(ui.Cmd, ui.KeyF, focusSearch)
+		ui.Shortcut(ui.Ctrl, ui.KeyF, focusSearch)
+		// 1. 工作表 / 数据库表切换标签栏与紧凑表内搜索框（保留挂载不随切表重建）
+		buildTabStrip(r, st, spec, activeIdx, searchMemo, &searchInputEl)
 
-		// 2. 当前激活表的主网格视口与底部统计条
+		// 2. 当前激活表的主网格视口、选中单元格详情条与底部统计条
 		ui.DynamicOn(activeIdx.Get, func(tabIdx int) {
 			active := spec.Tables[tabIdx]
 			colWidths := st.resolveColWidths(tabIdx, active)
-			buildGridViewport(r, st, spec, tabIdx, active, colWidths)
+			buildGridViewport(r, st, spec, tabIdx, active, colWidths, searchMemo)
+			buildSelectedCellBar(r, st, spec, active)
 			buildFooterBar(r, spec, active)
 		})
 	})
 }
 
-func buildTabStrip(r ui.Reader[theme.Palette], st *State, spec Spec, activeIdx *ui.Memo[int]) {
+func buildTabStrip(
+	r ui.Reader[theme.Palette],
+	st *State,
+	spec Spec,
+	activeIdx *ui.Memo[int],
+	searchMemo *ui.Memo[searchSnapshot],
+	searchInputRef *ui.Element,
+) {
 	strip := ui.Row().Key(spec.Key+"-tabs-bar").Style(
 		dgTabBarBaseStyle,
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -244,6 +294,7 @@ func buildTabStrip(r ui.Reader[theme.Palette], st *State, spec Spec, activeIdx *
 				}
 			})
 		})
+		buildSearchBox(r, st, spec, activeIdx, searchMemo, searchInputRef)
 	})
 }
 

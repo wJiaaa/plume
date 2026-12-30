@@ -344,7 +344,7 @@ L2 `internal/ui/*` 组件通过窄 `Labels` 接收文案是为了严守「L2 零
 
 ### 8.2 低认知负荷代码风格与长函数/大测试拆解标准
 
-- **主路径平直化（嵌套深度 `≤ 4` 层）**：统一采用早返回卫语句（Guard Clauses）先拦截空值、取消与错误，把核心业务决定放在最左缩进主干；针对 `plugin/builtin/documents/{ods,xlsx,ppt_html}.go` 与 `infra/doctext/{odf,xlsx}.go` 中嵌套达 7–8 层的 XML/BIFF 解析循环，按节点类型提取命名清晰的 `parseRow` / `parseCell` 纯函数。
+- **主路径平直化（嵌套深度 `≤ 4` 层）**：统一采用早返回卫语句（Guard Clauses）先拦截空值、取消与错误，把核心业务决定放在最左缩进主干；针对 `infra/doctext/documents/{ods,xlsx,ppt_html}.go` 与 `infra/doctext/{odf,xlsx}.go` 中嵌套达 7–8 层的 XML/BIFF 解析循环，按节点类型提取命名清晰的 `parseRow` / `parseCell` 纯函数。
 - **函数颗粒度硬目标**：业务/算法/存储函数 **目标 `≤ 80` 行（硬上限 `≤ 140` 行）**，UI 布局构建函数 **目标 `≤ 120` 行（硬上限 `≤ 180` 行）**；优先拆解当前全仓 12 个 `≥ 300` 行的超长函数（如 `buildTranscriptItemsInternal`、`OverlayScrollbar`、`buildTaskCard`、`richinput.View`）。
 - **拒绝多布尔位置参数**：凡包含 `≥ 2` 个 `bool` 或同类型位置参数的函数（如 `foo(id, true, false, true)`），一律封装具名 `Options` / `Spec` 结构体或语义枚举常量。
 - **测试文件按场景分治（建议 `≤ 600` 行）**：将 `internal/app/shell/chat_alignment_test.go`（`3,277` 行）、`main_test.go`（`1,420` 行）、`composer_commands_test.go`（`1,150` 行）按独立业务场景拆分为 `*_test.go`（测试文件不计入单包 12 个生产文件配额，拆分零负担且报错秒定位）。
@@ -390,7 +390,7 @@ scripts/ci/
 | :---: | :--- | :--- | :--- | :--- |
 | **B1** | **零双轨结构体**：禁止任何 `struct` 同时含同名字段对 `X` + `XFunc`/`XFn`/`XReader`，或 `X` + `XFor` | `pkg/**`、`internal/**` 生产 `.go` | 无（全仓零豁免） | 全仓零豁免硬拦截 |
 | **B2** | **零裸持久化写盘**：禁止直接调用 `os.WriteFile(` 或 `os.Rename(` 绕过 `infra/storage/{atomicfile,jsonstore}` | `internal/{infra,core,plugin,app}/**` 生产 `.go` | `infra/storage/atomicfile/**`、用户工作区文件操作（`core/workspace/fileops.go`、`tool_write_atomic.go`）、显式用户导出与测试沙箱临时拷贝 `documents/sqlite.go` | 全仓零豁免硬拦截 |
-| **B3** | **SQLite 唯一引擎底座**：禁止业务包直调 `sqlite.Open(` 或散写 `PRAGMA ` 字符串 | `internal/**` 生产 `.go` | `internal/infra/storage/sqlitedb/**`、`plugin/builtin/documents/sqlite.go`（只读外部办公库沙箱预览）、`plugin/builtin/web/browser/chrome_sync_darwin.go`（只读系统浏览器导入） | 全仓零豁免硬拦截 |
+| **B3** | **SQLite 唯一引擎底座**：禁止业务包直调 `sqlite.Open(` 或散写 `PRAGMA ` 字符串 | `internal/**` 生产 `.go` | `internal/infra/storage/sqlitedb/**`、`internal/infra/doctext/documents/sqlite.go`（只读外部办公库沙箱预览） | 全仓零豁免硬拦截 |
 | **B4** | **零旧世代兼容符号**：禁止出现 `IsLegacyPrimaryPane`、`MapLegacy`、`PlanReport`、`SynthesizePlanReport`、`kit.DomainAll` 及 `legacy_import` | `internal/**` 生产 `.go` | 无（永久封禁回潮） | 全仓零豁免硬拦截 |
 | **B5** | **`doc.go` 纯净度与包注释全覆盖**：每个生产包必须含紧邻 `package` 的中文 GoDoc；任何 `doc.go` 严禁包含 `type`/`func`/`var`/`const` 声明 | `pkg/**`、`internal/**` 生产 `.go` | 自动生成包（`// Code generated`） | 全仓零豁免硬拦截 |
 | **B6** | **L3 本地化单一事实源**：禁止 `internal/app/**` 定义含 `≥ 15` 个 `string` 字段的静态 `Labels` 结构体或 `pickExtText` 内联双语函数绕过 `infra/locales` | `internal/app/**` 生产 `.go` | 无（L2 `internal/ui/**` 正常允许窄 `Labels`） | 全仓零豁免硬拦截 |
