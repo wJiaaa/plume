@@ -51819,6 +51819,42 @@ func (msgs Messages) KnowRulesPlaceholder() string {
 	return Catalog.Format(msgs.locale, "knowRulesPlaceholder", nil)
 }
 
+// KnowRulesHintGlobal says "每个对话都会用到，只存在这台电脑。"
+// in the language the app shows.
+func KnowRulesHintGlobal() string {
+	return Catalog.Say("knowRulesHintGlobal", nil)
+}
+
+// KnowRulesHintGlobal says "每个对话都会用到，只存在这台电脑。"
+// in the language of msgs.
+func (msgs Messages) KnowRulesHintGlobal() string {
+	return Catalog.Format(msgs.locale, "knowRulesHintGlobal", nil)
+}
+
+// KnowRulesPlaceholderGlobal says "希望 Plume 怎么配合你？"
+// in the language the app shows.
+func KnowRulesPlaceholderGlobal() string {
+	return Catalog.Say("knowRulesPlaceholderGlobal", nil)
+}
+
+// KnowRulesPlaceholderGlobal says "希望 Plume 怎么配合你？"
+// in the language of msgs.
+func (msgs Messages) KnowRulesPlaceholderGlobal() string {
+	return Catalog.Format(msgs.locale, "knowRulesPlaceholderGlobal", nil)
+}
+
+// MdPreviewShow says "预览"
+// in the language the app shows.
+func MdPreviewShow() string {
+	return Catalog.Say("mdPreviewShow", nil)
+}
+
+// MdPreviewShow says "预览"
+// in the language of msgs.
+func (msgs Messages) MdPreviewShow() string {
+	return Catalog.Format(msgs.locale, "mdPreviewShow", nil)
+}
+
 // KnowRulesCreatedOnSave says "保存后创建"
 // in the language the app shows.
 func KnowRulesCreatedOnSave() string {

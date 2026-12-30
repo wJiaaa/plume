@@ -133,7 +133,7 @@ type PanelNavigationHost struct {
 	TogglePanelKindShortcut func(kind statewf.PanelTabKind)
 }
 
-// EnvironmentOpsHost 封装环境卡片 Git 装配、项目脚本运行、端点探测与设置页跳转回调（9 字段）。
+// EnvironmentOpsHost 封装环境卡片 Git 装配、项目脚本运行、端点探测与设置页跳转回调（10 字段）。
 type EnvironmentOpsHost struct {
 	OpenMemorySettings          func()
 	OpenPersonalizationSettings func()
@@ -142,6 +142,7 @@ type EnvironmentOpsHost struct {
 	PopulateEnvironmentGitHost  func(host *envview.Host, cwd string)
 	RevealProjectScript         func(sessionID, jobID string)
 	RunProjectScript            func(sessionID, projectID, cwd, scriptID string)
+	SaveGlobalInstructions      func(text string)
 	StopProjectScript           func(sessionID, jobID string)
 	TriggerEndpointDiscovery    func(sessionID string)
 }

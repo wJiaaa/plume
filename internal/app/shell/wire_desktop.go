@@ -259,6 +259,7 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			PopulateEnvironmentGitHost:  bind2H(s, &a.panels.git, panelgit.PopulateEnvironmentGitHost),
 			RevealProjectScript:         bind2(s, turnhost.RevealProjectScript),
 			RunProjectScript:            bind4H(s, &a.turnHost, turnhost.RunProjectScript),
+			SaveGlobalInstructions:      bind1H(s, &a.settings.dialog, setdialog.SaveGlobalInstructions),
 			StopProjectScript:           bind2(s, turnhost.StopProjectScript),
 			TriggerEndpointDiscovery:    bind1(s, panelframe.TriggerEndpointDiscoveryForSession),
 		},

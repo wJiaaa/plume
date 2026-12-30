@@ -329,7 +329,7 @@ func buildMemoryReader(ms *memorySession, r ui.Reader[theme.Palette], it memoryI
 				).Selectable()
 			}
 			if rest != "" {
-				markdown.View(rest, memoryMarkdownOptions(r)).Key("know-memory-md")
+				markdown.View(rest, markdown.ReadingOptions(r)).Key("know-memory-md")
 			}
 			buildMemoryProblem(ms)
 		})
@@ -340,10 +340,11 @@ func buildMemoryEditor(ms *memorySession) {
 	ui.Column().Key("know-memory-editor").Style(
 		s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(theme.Space16), s.Padding(theme.Space16, theme.Space32, theme.Space24, theme.Space32),
 	).Children(func() {
-		buildSoftEditor(form.TextAreaSpec{
+		box, _ := buildSoftEditor(form.TextAreaSpec{
 			InputKey: "know-memory-input", Label: locales.KnowEdit, Value: ms.draft, Height: 120, FontSize: theme.FontBody,
 			AutoFocus: true, OnTextKey: saveOnCmdS(ms.saveEdit),
-		}).Style(s.Grow(1), s.Shrink(1), s.MinHeight(0))
+		}, nil)
+		box.Style(s.Grow(1), s.Shrink(1), s.MinHeight(0))
 		ui.Row().Key("know-memory-editor-footer").Style(
 			s.Width(s.Fill), s.NoShrink(true), s.MinHeight(theme.HeightLG), s.Align(s.Center), s.Gap(theme.Space8),
 		).Children(func() {
@@ -367,23 +368,4 @@ func buildMemoryProblem(ms *memorySession) {
 	ui.Text(func() string { return ms.problem.Get().text() }).Style(
 		s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0),
 	)
-}
-
-func memoryMarkdownOptions(r ui.Reader[theme.Palette]) *markdown.Options {
-	return &markdown.Options{
-		HardBreaks: true,
-		Theme: func() *markdown.Theme {
-			cur := r.Get()
-			return &markdown.Theme{
-				FontSize: theme.FontBody, LineHeight: 1.75, CodeFont: "monospace", CodeLineHeight: 1.5,
-				Text: cur.Ink, Muted: cur.InkMuted, Link: cur.Accent, Strong: cur.Ink,
-				StrongWeight: int(theme.WeightSemibold), Deleted: cur.InkMuted,
-				Code: cur.Ink, CodeBackground: cur.Ink.Alpha(theme.Lerp(0.05, 0.075, cur.DarkMix)), CodeSize: 0.9,
-				CodePaddingX: 5, CodeRadius: 5.5, InlineCodeMargin: 0.22,
-				BlockSpacing: 0.8, ItemSpacing: 0.3, QuoteBar: cur.Line, QuoteText: cur.InkMuted, QuoteBarWidth: 2,
-				Rule: cur.LineSoft, CodeBlockBackground: cur.Card, CodeBlockBorder: s.Transparent,
-				CodeBlockRadius: cur.RBtn, CodeBlockPadding: 0.9, TableBorder: cur.LineSoft, TableHeader: cur.Card,
-			}
-		},
-	}
 }

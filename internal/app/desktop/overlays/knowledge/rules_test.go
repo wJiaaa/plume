@@ -157,6 +157,64 @@ func TestRulesDialogLocaleSwitchKeepsDraftAndNarrowWindowFits(t *testing.T) {
 	}
 }
 
+const richRules = "# 开发约定\n\n先读 [架构说明](docs/architecture.md)，再动手。**不确定就先问**，不要猜。\n\n## 目录\n- `src/pages`：页面，一个目录一个页面\n- `src/shared`：公共组件和工具，改动前先看谁在用\n\n## 提交前\n1. 跑 `pnpm check`，类型和测试都要过\n2. 提交信息用中文，写清改了什么\n\n> 改接口要同时改文档。\n\n```ts\nexport const timeout = 30 // 秒\n```\n\n| 环境 | 地址 |\n| --- | --- |\n| 测试 | staging.example.com |\n"
+
+func TestRulesDialogPreviewTogglesInPlace(t *testing.T) {
+	f := newFixture(t)
+	if err := os.WriteFile(filepath.Join(f.repo, "AGENTS.md"), []byte(richRules), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.open(KindRules, f.repo)
+	f.want("## 目录")
+	f.snap("rules-rich-edit")
+	f.click("预览")
+	f.want("开发约定", "不确定就先问", "保存")
+	f.wantNo("## 目录", "**不确定就先问**")
+	f.snap("rules-rich-preview")
+
+	f.click("仅自己")
+	f.want("保存后创建")
+	if _, ok := f.tt.Find(editorLabel); !ok {
+		t.Fatal("另一页没有内容时应直接显示编辑框")
+	}
+	f.click("项目成员共用")
+	f.wantNo("## 目录")
+	f.click("编辑")
+	f.want("## 目录")
+	f.typeInto(editorLabel, "补充说明\n")
+	f.click("预览")
+	f.want("补充说明")
+	f.click("保存")
+	f.want("已保存")
+	if got := readFile(t, filepath.Join(f.repo, "AGENTS.md")); !strings.Contains(got, "补充说明\n") || !strings.Contains(got, "| --- | --- |") {
+		t.Fatalf("预览时也应能保存，且源码一字不改：%q", got)
+	}
+}
+
+func TestRulesDialogWithoutProjectEditsGlobalRules(t *testing.T) {
+	f := newFixture(t)
+	f.global.Set("先说结论")
+	f.open(KindRules, "")
+	f.want("所有项目通用的规范", "每个对话都会用到，只存在这台电脑。", "先说结论")
+	f.wantNo("项目成员共用", "仅自己", "保存后创建")
+	f.snap("rules-global")
+	f.typeInto("希望 Plume 怎么配合你？", "用中文。")
+	f.tt.Key(0, ui.KeyEscape)
+	f.settle()
+	f.want("还有没保存的修改")
+	f.click("继续编辑")
+	f.click("保存")
+	f.want("已保存")
+	if got := f.global.Peek(); !strings.Contains(got, "用中文。") || !strings.Contains(got, "先说结论") {
+		t.Fatalf("通用规范没有写回：%q", got)
+	}
+	f.tt.Key(0, ui.KeyEscape)
+	f.settle()
+	if !f.closed() {
+		t.Fatal("保存后 Esc 应直接关闭")
+	}
+}
+
 func TestRulesDialogLargeFileStaysResponsive(t *testing.T) {
 	f := newFixture(t)
 	big := strings.Repeat("- 接口统一走 src/shared/api，不在页面里直接请求，金额一律用分存储。\n", 5000)

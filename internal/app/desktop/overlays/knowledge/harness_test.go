@@ -25,8 +25,9 @@ type fixture struct {
 	repo     string
 	now      time.Time
 	pal      *ui.Signal[theme.Palette]
-	rules    int // 跳到个性化页的次数
-	settings int // 跳到记忆设置的次数
+	global   *ui.Signal[string] // 所有项目通用的规范
+	rules    int                // 跳到个性化页的次数
+	settings int                // 跳到记忆设置的次数
 }
 
 func palette(dark bool) theme.Palette {
@@ -43,8 +44,10 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.store = corememory.NewStore(f.dataDir, func() time.Time { return f.now })
 	f.pal = ui.NewSignal(palette(false))
+	f.global = ui.NewSignal("")
 	host := Host{
 		DataDir: f.dataDir, Store: f.store,
+		GlobalRules: f.global.Get, SaveGlobalRules: f.global.Set,
 		OpenGlobalRules: func() { f.rules++ }, OpenMemorySettings: func() { f.settings++ },
 		Spawn: func(work func()) { work() },
 	}

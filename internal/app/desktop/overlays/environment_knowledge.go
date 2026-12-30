@@ -43,9 +43,7 @@ func (a *view) populateKnowledgeCtx(ctx *envreg.ProviderContext, sid string, hos
 	if a.app.RT == nil {
 		return
 	}
-	if cwd != "" {
-		ctx.OnOpenRules = open(knowledge.KindRules)
-	}
+	ctx.OnOpenRules = open(knowledge.KindRules)
 	if a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil && a.app.RT.Ext.ExtBundle.Memory != nil {
 		ctx.OnOpenMemory = open(knowledge.KindMemory)
 	}
@@ -61,6 +59,11 @@ func (a *view) knowledgeHost(fromPopout bool) knowledge.Host {
 		}
 	}
 	h := knowledge.Host{
+		GlobalRules: func() string {
+			text, _ := a.app.Prefs.ResolvedPersonalization()
+			return text
+		},
+		SaveGlobalRules:    a.host.SaveGlobalInstructions,
 		OpenGlobalRules:    jump(a.host.OpenPersonalizationSettings),
 		OpenMemorySettings: jump(a.host.OpenMemorySettings),
 	}

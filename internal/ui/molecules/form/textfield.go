@@ -207,6 +207,7 @@ type TextAreaSpec struct {
 	Ref         *ui.Element
 	OnChange    func(string)
 	OnTextKey   func(ui.TextKey) bool
+	Attach      func(*ui.TextAreaElement) // 交出底层输入控件，供按选区改写文字或给片段上样式
 }
 
 // TextArea 渲染与 TextField 同源输入表面（Input 纯白底、统一描边与聚焦过渡）的多行文本输入框。
@@ -321,13 +322,21 @@ func TextArea(spec TextAreaSpec) (box, input ui.Element) {
 	input.Style(inAttrs...).
 		Disabled(spec.Disabled).
 		ContextMenu(theme.EditContextMenu)
+	handOverTextArea(spec, ta, input)
+	return input, input
+}
+
+// handOverTextArea 按需抢焦点，并把元素引用与底层输入控件交给调用方。
+func handOverTextArea(spec TextAreaSpec, ta *ui.TextAreaElement, input ui.Element) {
 	if spec.Ref != nil {
 		input.Ref(spec.Ref)
 	}
 	if spec.AutoFocus {
 		input.AutoFocus()
 	}
-	return input, input
+	if spec.Attach != nil {
+		spec.Attach(ta)
+	}
 }
 
 type inputFrameSpec struct {

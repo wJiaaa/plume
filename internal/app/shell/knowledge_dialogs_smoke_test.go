@@ -92,10 +92,17 @@ func TestKnowledgeDialogsFromEnvironmentCard(t *testing.T) {
 		return ok && pi.Content == "先说结论"
 	})
 	h.settle()
+	h.app.Prefs.SetPersonalization(&prefs.PersonalizationPrefs{CustomInstructions: "## 回答方式\n- **先说结论**，再给理由\n- 命令用 `代码` 标出来\n"})
 	h.mustClick(t, "所有项目通用的规范")
 	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecPersonalization {
 		t.Fatalf("应打开设置的个性化页：open=%v section=%s", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
+	snap("shell-settings-rules")
+	h.mustClick(t, "预览")
+	if h.tester.HasText("**先说结论**") || !h.tester.HasText("先说结论") {
+		t.Fatalf("设置页的通用规范也应能切到预览，画面=%q", h.tester.Texts())
+	}
+	snap("shell-settings-rules-preview")
 	h.app.CloseSettings()
 	h.notifyAll()
 	h.tester.Advance(600 * time.Millisecond)
@@ -127,7 +134,7 @@ func TestKnowledgeDialogsFromEnvironmentCard(t *testing.T) {
 	})
 }
 
-func TestKnowledgeRowsWithoutProjectOnlyOfferMemory(t *testing.T) {
+func TestKnowledgeRulesWithoutProjectEditGlobalInstructions(t *testing.T) {
 	h := newHarness(t)
 	h.tester.Resize(1280, 760)
 	h.app.Prefs.SetReduceMotion("on")
@@ -136,7 +143,20 @@ func TestKnowledgeRowsWithoutProjectOnlyOfferMemory(t *testing.T) {
 	h.notifyAll()
 	seedEnvProjectSession(t, h, "没有项目", t.TempDir(), false)
 	h.settle()
-	if h.tester.HasExactText("规范") || !h.tester.HasExactText("记忆") {
-		t.Fatalf("没有项目的对话只应提供「记忆」，画面=%q", h.tester.Texts())
+	if !h.tester.HasExactText("规范") || !h.tester.HasExactText("记忆") {
+		t.Fatalf("没有项目的对话也应提供「规范」和「记忆」，画面=%q", h.tester.Texts())
+	}
+	h.mustClick(t, "规范")
+	if h.tester.HasText("项目成员共用") {
+		t.Fatalf("没有项目时不应出现项目规范，画面=%q", h.tester.Texts())
+	}
+	if err := h.tester.Focus("希望 Plume 怎么配合你？"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Type("先说结论")
+	h.settle()
+	h.mustClick(t, "保存")
+	if got, _ := h.app.Prefs.ResolvedPersonalization(); got != "先说结论" {
+		t.Fatalf("应写入所有项目通用的规范：%q", got)
 	}
 }

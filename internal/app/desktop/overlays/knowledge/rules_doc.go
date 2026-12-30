@@ -13,6 +13,9 @@ import (
 	"plume/internal/infra/locales"
 )
 
+// scopeGlobal 是对所有项目和对话生效的个人规范，存在偏好设置里，只在对话没有绑定项目时由弹窗直接编辑。
+const scopeGlobal prompt.InstructionScope = "global"
+
 type rulesProblem uint8
 
 const (
@@ -124,6 +127,15 @@ func rulesDisplayPath(scope prompt.InstructionScope, cwd, path string) string {
 }
 
 func (ss *session) loadRules(d *rulesDoc, cwd string) {
+	if d.scope == scopeGlobal {
+		doc := prompt.ProjectInstructionDoc{Exists: true}
+		if ss.host.GlobalRules != nil {
+			doc.Content = ui.Untrack(ss.host.GlobalRules)
+		}
+		d.adopt(doc, "", false)
+		d.loaded.Set(true)
+		return
+	}
 	in := prompt.ReadProjectInstructionInput{CWD: cwd, DataDir: ss.host.DataDir, Scope: d.scope}
 	var (
 		doc     prompt.ProjectInstructionDoc
@@ -159,6 +171,14 @@ func (ss *session) saveRules(d *rulesDoc, cwd string) {
 		CWD: cwd, DataDir: ss.host.DataDir, Scope: d.scope, Content: content, ExpectedFingerprint: d.fingerprint,
 	}
 	d.stopSavedFeedback()
+	if d.scope == scopeGlobal {
+		if ss.host.SaveGlobalRules != nil {
+			ss.host.SaveGlobalRules(content)
+			d.adopt(prompt.ProjectInstructionDoc{Content: content, Exists: true}, "", true)
+			ss.showSaved(d)
+		}
+		return
+	}
 	d.saving.Set(true)
 	var (
 		doc     prompt.ProjectInstructionDoc
@@ -179,10 +199,15 @@ func (ss *session) saveRules(d *rulesDoc, cwd string) {
 			return
 		}
 		d.adopt(doc, display, true)
-		d.saved.Set(true)
-		d.cancelSaved = ss.ctx.After(savedFeedbackDuration, func() {
-			d.cancelSaved = nil
-			d.saved.Set(false)
-		})
+		ss.showSaved(d)
+	})
+}
+
+// showSaved 让保存按钮短暂显示「已保存」。
+func (ss *session) showSaved(d *rulesDoc) {
+	d.saved.Set(true)
+	d.cancelSaved = ss.ctx.After(savedFeedbackDuration, func() {
+		d.cancelSaved = nil
+		d.saved.Set(false)
 	})
 }

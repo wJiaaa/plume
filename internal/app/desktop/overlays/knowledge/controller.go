@@ -14,6 +14,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -35,7 +36,7 @@ const (
 type Target struct {
 	Kind        Kind
 	WindowID    string
-	CWD         string // 空串表示对话没有绑定项目，记忆弹窗只展示个人记忆
+	CWD         string // 空串表示对话没有绑定项目：规范弹窗只编辑所有项目通用的规范，记忆弹窗只展示个人记忆
 	ProjectName string
 }
 
@@ -43,8 +44,10 @@ type Target struct {
 type Host struct {
 	DataDir            string
 	Store              *corememory.Store
-	OpenGlobalRules    func() // 打开设置的个性化页
-	OpenMemorySettings func() // 打开设置的记忆页并高亮「自动记忆」
+	GlobalRules        func() string     // 读取对所有项目和对话生效的个人规范
+	SaveGlobalRules    func(text string) // 保存对所有项目和对话生效的个人规范
+	OpenGlobalRules    func()            // 打开设置的个性化页
+	OpenMemorySettings func()            // 打开设置的记忆页并高亮「自动记忆」
 	// Spawn 在后台执行磁盘读写；nil 时直接起协程，无头测试可注入同步实现。
 	Spawn func(work func())
 }
@@ -127,13 +130,29 @@ func buildCloseButton(onClose func()) {
 	})
 }
 
-// buildSoftEditor 渲染弹窗内的大段文字编辑区：静止时只有一层柔和底色、没有描边，聚焦后才出现强调色细边。
-func buildSoftEditor(spec form.TextAreaSpec) ui.Element {
+// buildSoftEditor 渲染弹窗内的 Markdown 编辑区：静止时只有一层柔和底色、没有描边，聚焦后才出现强调色细边。
+// previewing 非空时可以原地切到预览，预览沿用同一块底色与内边距，切换时版面不跳。
+func buildSoftEditor(spec form.TextAreaSpec, previewing *ui.Signal[bool]) (box, input ui.Element) {
+	r := theme.Reader()
 	spec.CardBg, spec.FocusAccent = true, true
 	spec.PadX, spec.PadY, spec.LineHeight = theme.Space16, theme.Space16, 1.7
 	spec.Radius = theme.Peek().RCard
-	box, _ := form.TextArea(spec)
-	return box.Style(s.BorderColor(s.Transparent))
+	box, input = form.MarkdownArea(form.MarkdownAreaSpec{
+		TextAreaSpec: spec, Previewing: previewing,
+		Preview: func(progress float32) {
+			ui.Column().Key(spec.InputKey+"-preview").Style(
+				s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RCard), s.Background(cur.Card)) }),
+			).Children(func() {
+				markdown.ReadingPane(markdown.ReadingPaneSpec{
+					Key: spec.InputKey + "-reading", Source: spec.Value.Get, Padding: theme.Space16, Progress: progress,
+					Surface: func(cur theme.Palette) s.Color { return cur.Card },
+				})
+			})
+		},
+	})
+	input.Style(s.BorderColor(s.Transparent))
+	return box, input
 }
 
 // buildLink 渲染弹窗内的文字链接：零内边距，两侧能和相邻内容对齐；chevron 为真带右箭头，否则带下划线。

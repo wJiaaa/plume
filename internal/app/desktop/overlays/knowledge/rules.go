@@ -1,7 +1,9 @@
-// rules.go 渲染项目规范弹窗：「项目成员共用」与「仅自己」两页切换、编辑与保存，入口为 buildRulesDialog。
+// rules.go 渲染规范弹窗：「项目成员共用」与「仅自己」两页切换、源码与预览切换、编辑与保存，入口为 buildRulesDialog。
+// 对话没有绑定项目时只有一页，直接编辑所有项目通用的规范。
 package knowledge
 
 import (
+	"slices"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -35,8 +37,13 @@ const (
 
 func buildRulesDialog(ctl *Controller, host Host, target Target) {
 	ss := newSession(host)
-	docs := [2]*rulesDoc{newRulesDoc(prompt.InstructionScopeShared), newRulesDoc(prompt.InstructionScopePersonal)}
+	docs := []*rulesDoc{newRulesDoc(prompt.InstructionScopeShared), newRulesDoc(prompt.InstructionScopePersonal)}
+	hasProject := target.CWD != ""
+	if !hasProject {
+		docs = []*rulesDoc{newRulesDoc(scopeGlobal)}
+	}
 	tab := ui.NewSignal(0)
+	previewing := ui.NewSignal(false)
 	pending := ui.NewSignal(leaveNone)
 	// 视图构建期不能写信号，读盘结果必须等这一帧结束后再回来。
 	ss.ctx.Post(func() {
@@ -63,7 +70,7 @@ func buildRulesDialog(ctl *Controller, host Host, target Target) {
 	}
 	requestLeave := func(act leaveAction) {
 		switch {
-		case !docs[0].dirtyNow() && !docs[1].dirtyNow():
+		case !slices.ContainsFunc(docs, (*rulesDoc).dirtyNow):
 			leave(act)
 		case pending.Peek() != leaveNone:
 			// 确认条已经出现时再按 Esc 或点外面，按「继续编辑」处理，不丢内容。
@@ -72,7 +79,10 @@ func buildRulesDialog(ctl *Controller, host Host, target Target) {
 			pending.Set(act)
 		}
 	}
-	titleFn := func() string { return locales.KnowRulesTitle(target.ProjectName) }
+	titleFn := locales.KnowRulesGlobalLink
+	if hasProject {
+		titleFn = func() string { return locales.KnowRulesTitle(target.ProjectName) }
+	}
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "know-rules-backdrop",
@@ -95,31 +105,63 @@ func buildRulesDialog(ctl *Controller, host Host, target Target) {
 						buildCloseButton(func() { requestLeave(leaveClose) })
 					})
 				})
-				ui.Row().Style(s.Margin(theme.Space20, 0, 0, 0)).Children(func() {
-					form.SegmentedWithSpec(form.SegmentedSpec{
-						Key: "know-rules-scope", Label: locales.KnowRulesScopeLabel, Selected: tab,
-						Options: []form.SegmentedOption{
-							{Key: "shared", Label: locales.KnowRulesTabShared},
-							{Key: "personal", Label: locales.KnowRulesTabPersonal},
-						},
-					})
-				})
-				ui.Text(func() string {
-					if tab.Get() == 1 {
-						return locales.KnowRulesHintPersonal()
-					}
-					return locales.KnowRulesHintShared()
-				}).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, faint)), s.Margin(theme.Space12, 0, 0, 0))
-
-				buildRulesEditor(ss, docs, tab, target.CWD)
-				buildRulesPathRow(docs, tab, func() { requestLeave(leaveSettings) })
+				buildRulesHead(docs, tab, previewing)
+				buildRulesEditor(ss, docs, tab, previewing, target.CWD)
+				if hasProject {
+					buildRulesPathRow(docs, tab, func() { requestLeave(leaveSettings) })
+				}
 				buildRulesFooter(ss, docs, tab, target.CWD, pending, leave)
 			})
 		},
 	})
 }
 
-func buildRulesEditor(ss *session, docs [2]*rulesDoc, tab *ui.Signal[int], cwd string) {
+// buildRulesHead 渲染编辑框上方的使用范围与说明；预览切换始终贴着编辑框的右上角。
+func buildRulesHead(docs []*rulesDoc, tab *ui.Signal[int], previewing *ui.Signal[bool]) {
+	r := theme.Reader()
+	hint := func() ui.Element {
+		return ui.Text(func() string {
+			switch docs[tab.Get()].scope {
+			case scopeGlobal:
+				return locales.KnowRulesHintGlobal()
+			case prompt.InstructionScopePersonal:
+				return locales.KnowRulesHintPersonal()
+			default:
+				return locales.KnowRulesHintShared()
+			}
+		}).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, faint)))
+	}
+	ui.Row().Key("know-rules-head").Style(
+		s.Width(s.Fill), s.MinHeight(theme.HeightMD), s.Align(s.Center), s.Gap(theme.Space12), s.Margin(theme.Space20, 0, 0, 0),
+	).Children(func() {
+		if len(docs) > 1 {
+			form.SegmentedWithSpec(form.SegmentedSpec{
+				Key: "know-rules-scope", Label: locales.KnowRulesScopeLabel, Selected: tab,
+				Options: []form.SegmentedOption{
+					{Key: "shared", Label: locales.KnowRulesTabShared},
+					{Key: "personal", Label: locales.KnowRulesTabPersonal},
+				},
+			})
+		} else {
+			hint()
+		}
+		ui.Spacer()
+		// 与关闭按钮同样右移，图形边缘才与下方编辑框对齐。
+		ui.Box().Style(s.NoShrink(true), s.X(theme.Space6)).Children(func() {
+			ui.DynamicOn(tab.Get, func(i int) {
+				form.MarkdownPreviewToggle(form.MarkdownPreviewToggleSpec{
+					Key: "know-rules-preview", Previewing: previewing, Value: docs[i].draft,
+					PreviewLabel: locales.MdPreviewShow, EditLabel: locales.KnowEdit,
+				})
+			})
+		})
+	})
+	if len(docs) > 1 {
+		hint().Style(s.Margin(theme.Space12, 0, 0, 0))
+	}
+}
+
+func buildRulesEditor(ss *session, docs []*rulesDoc, tab *ui.Signal[int], previewing *ui.Signal[bool], cwd string) {
 	winSize := ss.ctx.Size()
 	height := func() s.Length {
 		return s.Px(max(float32(96), min(rulesEditorHeight, winSize.Get().Height-rulesChromeHeight)))
@@ -138,19 +180,25 @@ func buildRulesEditor(ss *session, docs [2]*rulesDoc, tab *ui.Signal[int], cwd s
 				return
 			}
 			d := docs[k.tab]
-			buildSoftEditor(form.TextAreaSpec{
+			placeholder := locales.KnowRulesPlaceholder
+			if d.scope == scopeGlobal {
+				placeholder = locales.KnowRulesPlaceholderGlobal
+			}
+			box, input := buildSoftEditor(form.TextAreaSpec{
 				InputKey: "know-rules-input-" + string(d.scope), Value: d.draft,
-				Placeholder: locales.KnowRulesPlaceholder, Height: rulesEditorHeight,
+				Placeholder: placeholder, Height: rulesEditorHeight,
 				// 只在刚打开时抢一次焦点；之后切页由分段控件保留焦点，方向键才能继续用。
 				AutoFocus: !focused,
 				OnTextKey: saveOnCmdS(func() { ss.saveRules(d, cwd) }),
-			}).Style(s.Height(height))
+			}, previewing)
+			box.Style(s.Height(height))
+			input.Style(s.Height(height))
 			focused = true
 		})
 	})
 }
 
-func buildRulesPathRow(docs [2]*rulesDoc, tab *ui.Signal[int], onGlobal func()) {
+func buildRulesPathRow(docs []*rulesDoc, tab *ui.Signal[int], onGlobal func()) {
 	r := theme.Reader()
 	ui.Row().Style(s.Width(s.Fill), s.MinHeight(theme.HeightXS), s.Align(s.Center), s.Gap(theme.Space8), s.Margin(theme.Space12, 0, 0, 0)).Children(func() {
 		// 个人规范还没有内容时不露出本机存放位置，只告诉用户保存后才会创建。
@@ -175,7 +223,7 @@ func buildRulesPathRow(docs [2]*rulesDoc, tab *ui.Signal[int], onGlobal func()) 
 }
 
 func buildRulesFooter(
-	ss *session, docs [2]*rulesDoc, tab *ui.Signal[int], cwd string,
+	ss *session, docs []*rulesDoc, tab *ui.Signal[int], cwd string,
 	pending *ui.Signal[leaveAction], leave func(leaveAction),
 ) {
 	ui.Row().Key("know-rules-footer").Style(s.Width(s.Fill), s.MinHeight(theme.HeightLG), s.Align(s.Center), s.Gap(theme.Space8), s.Margin(theme.Space20, 0, 0, 0)).Children(func() {
@@ -189,7 +237,7 @@ func buildRulesFooter(
 				if msg := d.problem.Get().text(); msg != "" {
 					return msg
 				}
-				if len(d.draft.Get()) > prompt.InstructionByteLimit {
+				if d.scope != scopeGlobal && len(d.draft.Get()) > prompt.InstructionByteLimit {
 					return locales.KnowRulesTooLong()
 				}
 				return ""
