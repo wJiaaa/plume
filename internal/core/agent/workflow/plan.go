@@ -4,6 +4,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -129,18 +130,22 @@ func EffectiveReadOnlyWithLookup(
 	visited := map[string]bool{sid: true}
 	cur := sid
 	for depth := 0; depth < 16; depth++ {
+		liveKnown := false
 		if livePlanMode != nil {
 			if on, known := livePlanMode(cur); known {
 				if on {
 					return true
 				}
-			} else if store != nil {
-				if rec, err := store.Context(ctx, cur); err == nil && rec.PlanMode {
-					return true
-				}
+				liveKnown = true
 			}
-		} else if store != nil {
-			if rec, err := store.Context(ctx, cur); err == nil && rec.PlanMode {
+		}
+		if !liveKnown && store != nil {
+			rec, err := store.ContextStrict(ctx, cur)
+			if err != nil {
+				// 存储读取或 context 解码出错时按 fail-closed 维持只读，避免静默丢失 PlanMode 写保护。
+				return true
+			}
+			if rec.PlanMode {
 				return true
 			}
 		}
@@ -148,7 +153,14 @@ func EffectiveReadOnlyWithLookup(
 			return false
 		}
 		sum, err := store.Get(ctx, cur)
-		if err != nil || !sum.IsChild() {
+		if err != nil {
+			if errors.Is(err, session.ErrSessionNotFound) {
+				return false
+			}
+			// 无法核验会话父子血缘时按 fail-closed 维持只读，避免子会话丢失父级计划只读继承。
+			return true
+		}
+		if !sum.IsChild() {
 			return false
 		}
 		parent := strings.TrimSpace(sum.ParentID())

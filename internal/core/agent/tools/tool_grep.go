@@ -92,22 +92,9 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidArgs("grep")}
 	}
 
-	var resTarget resources.SearchTarget
-	usedResource := false
-	if tc != nil && tc.Resources != nil && strings.TrimSpace(args.Path) != "" {
-		scratchDir := ""
-		if len(tc.Scope.ScratchDirs) > 0 {
-			scratchDir = tc.Scope.ScratchDirs[0]
-		}
-		resCtx, resScope := resourceAuthScope(ctx, tc, scratchDir)
-		tgt, handled, rerr := tc.Resources.ResolveSearchTarget(resCtx, args.Path, resScope, true)
-		if rerr != nil {
-			return agent.ToolOutput{Content: rerr.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGrepPath()}
-		}
-		if handled {
-			usedResource = true
-			resTarget = tgt
-		}
+	resTarget, usedResource, rerr := resolveToolResourceSearchTarget(ctx, tc, args.Path, true)
+	if rerr != nil {
+		return agent.ToolOutput{Content: rerr.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGrepPath()}
 	}
 	if usedResource && resTarget.Virtual {
 		re, fileRe, opts, literal := goGrepOptions(tc, args)

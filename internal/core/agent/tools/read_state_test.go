@@ -2,10 +2,19 @@
 package tools
 
 import (
+	"context"
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+
+	"plume/internal/core/agent"
+	"plume/internal/core/session"
+	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/resources"
 )
 
 func TestInvalidateSessionPathsClearsMemoryAndPersistedState(t *testing.T) {
@@ -46,5 +55,105 @@ func TestInvalidateSessionPathsClearsMemoryAndPersistedState(t *testing.T) {
 	}
 	if msg := checkReadBeforeModify(dataDir, sid, fileB, "b.go", true, hash).errMsg; msg != "" {
 		t.Fatalf("fileB should survive restart, got %q", msg)
+	}
+}
+
+func TestResourceAuthScopeAndToolsFailClosedOnClosedStore(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = store.Close()
+		}
+	}()
+
+	sess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wsDir := t.TempDir()
+	localFile := filepath.Join(wsDir, "hello.txt")
+	if err := os.WriteFile(localFile, []byte("hello world\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var handlerCalls atomic.Int32
+	router := resources.NewRouter()
+	if err := router.Register(&resources.FuncHandler{
+		SchemeName: "demo",
+		Desc:       "demo resource",
+		ListFn: func(context.Context, resources.Scope) ([]resources.Entry, error) {
+			handlerCalls.Add(1)
+			return []resources.Entry{{Value: "hello", Description: "greeting"}}, nil
+		},
+		ResolveFn: func(context.Context, resources.ParsedURL, resources.Scope) (resources.Resource, error) {
+			handlerCalls.Add(1)
+			return resources.Resource{URL: "demo://hello", Content: "demo-secret-content"}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tc := &agent.ToolContext{
+		SessionID:  sess.ID,
+		Store:      store,
+		Resources:  router,
+		Scope:      workspace.Scope{CWD: wsDir, DataDir: t.TempDir()},
+		Permission: agent.PermissionAuto,
+	}
+
+	// 1. 健康存储下缺失会话与真实会话均正常构造鉴权上下文。
+	missingTC := *tc
+	missingTC.SessionID = "missing-session-id"
+	if _, _, err := resourceAuthScope(ctx, &missingTC, ""); err != nil {
+		t.Fatalf("missing session on healthy store must not error: %v", err)
+	}
+	if _, _, err := resourceAuthScope(ctx, tc, ""); err != nil {
+		t.Fatalf("existing session on healthy store must succeed: %v", err)
+	}
+
+	// 2. 关闭会话库后，resourceAuthScope 与所有资源工具（read / ls / glob / grep）一律 fail-closed 且不触发底层处理器。
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+
+	if _, _, err := resourceAuthScope(ctx, tc, ""); !errors.Is(err, resources.ErrUnauthorized) {
+		t.Fatalf("resourceAuthScope on closed store want ErrUnauthorized, got %v", err)
+	}
+
+	readOut := (readTool{}).Execute(ctx, tc, json.RawMessage(`{"path":"demo://hello"}`))
+	if !readOut.IsError {
+		t.Fatalf("read demo://hello on closed store must fail closed, got %+v", readOut)
+	}
+	lsOut := (lsTool{}).Execute(ctx, tc, json.RawMessage(`{"path":"demo://"}`))
+	if !lsOut.IsError {
+		t.Fatalf("ls demo:// on closed store must fail closed, got %+v", lsOut)
+	}
+	globOut := (globTool{}).Execute(ctx, tc, json.RawMessage(`{"path":"demo://","pattern":"*"}`))
+	if !globOut.IsError {
+		t.Fatalf("glob demo:// on closed store must fail closed, got %+v", globOut)
+	}
+	grepOut := (grepTool{}).Execute(ctx, tc, json.RawMessage(`{"path":"demo://hello","pattern":"demo"}`))
+	if !grepOut.IsError {
+		t.Fatalf("grep demo://hello on closed store must fail closed, got %+v", grepOut)
+	}
+	if got := handlerCalls.Load(); got != 0 {
+		t.Fatalf("resource handler must not be called when store auth fails, got %d calls", got)
+	}
+
+	// 3. 普通本地磁盘 glob / grep 不经过 resourceAuthScope，关闭会话库时仍正常工作。
+	localGlob := (globTool{}).Execute(ctx, tc, json.RawMessage(`{"path":".","pattern":"*.txt"}`))
+	if localGlob.IsError {
+		t.Fatalf("local glob should remain unaffected by closed store: %+v", localGlob)
+	}
+	localGrep := (grepTool{}).Execute(ctx, tc, json.RawMessage(`{"path":".","pattern":"hello"}`))
+	if localGrep.IsError {
+		t.Fatalf("local grep should remain unaffected by closed store: %+v", localGrep)
 	}
 }

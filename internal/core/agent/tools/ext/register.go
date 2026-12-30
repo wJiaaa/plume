@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/resources"
 )
 
@@ -112,7 +113,12 @@ func RegisterSessionResources(
 			for _, it := range list {
 				owner := strings.TrimSpace(it.Owner)
 				if owner == "" && st != nil && strings.TrimSpace(it.ID) != "" {
-					if sum, gErr := st.Get(ctx, it.ID); gErr == nil {
+					sum, gErr := st.Get(ctx, it.ID)
+					if gErr != nil {
+						if !errors.Is(gErr, session.ErrSessionNotFound) {
+							return nil, gErr
+						}
+					} else {
 						owner = strings.TrimSpace(sum.Owner)
 					}
 				}

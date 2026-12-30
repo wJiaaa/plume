@@ -13,6 +13,8 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
+	"plume/internal/core/workspace/resources"
+	"plume/internal/core/workspace/scratch"
 )
 
 func TestExecutionScopeApprovePlanPreservesOtherReadOnlyFlags(t *testing.T) {
@@ -347,5 +349,97 @@ func TestContextResolverUnattendedInteractionsAndPermissionCap(t *testing.T) {
 	})
 	if err != nil || stRole.Scope.Permission != PermissionAuto {
 		t.Fatalf("role ceiling auto must clamp bypass to auto: err=%v perm=%q", err, stRole.Scope.Permission)
+	}
+}
+
+func TestContextResolverAndSessionGuardsFailClosedOnStoreErrors(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = store.Close()
+		}
+	}()
+
+	top, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		IsolatedContext: true,
+		Restricted:      true,
+		PermissionMode:  "ask",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainTop, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	k := NewKernel(store, NewRegistry())
+	k.SetScratchManager(scratch.NewManager(t.TempDir()))
+	resolver := k.ContextResolver()
+
+	// 1. 合法的缺失会话 ID（如草稿或纯单测 ID）在健康存储上应正常按默认语义放行，不误报数据库故障。
+	missingReq := TurnRequest{SessionID: "missing-session-id", Permission: PermissionAuto}
+	missingState, err := resolver.Resolve(ctx, ResolveInput{SessionID: missingReq.SessionID, Request: missingReq})
+	if err != nil {
+		t.Fatalf("missing session on healthy store must not error: %v", err)
+	}
+	if !missingState.Control.IsTopLevel || missingState.Scope.IsolatedContext {
+		t.Fatalf("missing session should keep normal top-level state, got control=%+v scope=%+v", missingState.Control, missingState.Scope)
+	}
+	if !k.IsTopLevelSession(ctx, missingReq) {
+		t.Fatal("missing session on healthy store must remain top-level")
+	}
+	if IsSubagentTurn(ctx, store, missingReq) {
+		t.Fatal("missing session without ParentID on healthy store must not be treated as subagent")
+	}
+
+	// 2. 已取消的 context 属于真实读取错误，所有状态与守卫必须 fail-closed。
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := resolver.Resolve(canceledCtx, ResolveInput{SessionID: plainTop.ID, Request: TurnRequest{SessionID: plainTop.ID}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Resolve with canceled ctx want context.Canceled, got %v", err)
+	}
+	if k.IsTopLevelSession(canceledCtx, TurnRequest{SessionID: plainTop.ID}) {
+		t.Fatal("IsTopLevelSession must fail closed (false) on canceled ctx")
+	}
+	if !IsSubagentTurn(canceledCtx, store, TurnRequest{SessionID: plainTop.ID}) {
+		t.Fatal("IsSubagentTurn must fail closed (true) on canceled ctx")
+	}
+
+	// 3. 关闭会话库触发真实存储读取错误后，解析器、顶层/子代理守卫、RequestGate 与资源鉴权全部 fail-closed。
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+
+	stClosed, err := resolver.Resolve(ctx, ResolveInput{
+		SessionID: top.ID,
+		Request:   TurnRequest{SessionID: top.ID, Permission: PermissionBypass},
+	})
+	if err == nil {
+		t.Fatal("Resolve on closed store must return non-nil error")
+	}
+	if stClosed.Control.IsTopLevel || !stClosed.Scope.IsolatedContext || !stClosed.Scope.EffectiveReadOnly() || stClosed.Scope.Permission != PermissionAsk {
+		t.Fatalf("Resolve on closed store must also return fail-closed ExecutionState, got control=%+v scope=%+v", stClosed.Control, stClosed.Scope)
+	}
+	if k.IsTopLevelSession(ctx, TurnRequest{SessionID: plainTop.ID}) {
+		t.Fatal("IsTopLevelSession on closed store must fail closed (false)")
+	}
+	if !k.IsSubagentSession(ctx, TurnRequest{SessionID: plainTop.ID}) {
+		t.Fatal("IsSubagentSession on closed store must fail closed (true)")
+	}
+	if rel, gErr := k.RequestGate().Admit(ctx, top.ID, ContextVersion{}); gErr == nil {
+		if rel != nil {
+			rel()
+		}
+		t.Fatal("RequestGate.Admit on closed store must fail closed")
+	}
+	if _, rErr := k.ResourceRouter().Resolve(ctx, "scratch://", resources.Scope{SessionID: top.ID}); !errors.Is(rErr, resources.ErrUnauthorized) {
+		t.Fatalf("ResourceRouter on closed store want ErrUnauthorized, got %v", rErr)
 	}
 }

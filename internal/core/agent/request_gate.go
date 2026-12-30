@@ -75,7 +75,7 @@ func (g *SerialRequestGate) Admit(ctx context.Context, sessionID string, ver Con
 		return nil, fmt.Errorf("%w: compiled=%+v required>=%+v", ErrStaleContextVersion, ver, minVer)
 	}
 	if g.store != nil {
-		rec, err := g.store.Context(ctx, sid)
+		rec, err := g.store.ContextStrict(ctx, sid)
 		if err != nil {
 			ent.mu.RUnlock()
 			return nil, err

@@ -142,7 +142,11 @@ func (k *Kernel) SetScratchManager(mgr *scratch.Manager) {
 					auth.MemoryAccess = role.MemoryAccess
 				}
 			}
-			if rec, cErr := st.Context(ctx, sessionID); cErr == nil && rec.State.RevocationGen > 0 {
+			rec, cErr := st.ContextStrict(ctx, sessionID)
+			if cErr != nil {
+				return resources.SessionAuth{}, cErr
+			}
+			if rec.State.RevocationGen > 0 {
 				auth.RevocationGen = rec.State.RevocationGen
 			}
 			if lc := k.TurnLifecycle(); lc.MemoryEnabled != nil {
@@ -565,7 +569,7 @@ func (k *Kernel) RevokeSessionPrivacy(ctx context.Context, sessionID string, too
 		if err := k.store.RevokeContextPrivacy(ctx, sessionID, toolUseIDs, maskNote); err != nil {
 			return ContextVersion{}, err
 		}
-		rec, err := k.store.Context(ctx, sessionID)
+		rec, err := k.store.ContextStrict(ctx, sessionID)
 		if err != nil {
 			return ContextVersion{}, err
 		}

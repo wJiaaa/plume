@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"sync"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/resources"
 )
@@ -327,11 +329,38 @@ func findSameNamedCandidates(cwd, missingPath string) []string {
 	return hits
 }
 
+// loadResourceSessionMetadata 读取会话归属、隔离态与记忆撤销世代；非 ErrSessionNotFound 的存储错误按 fail-closed 拒绝。
+func loadResourceSessionMetadata(
+	ctx context.Context,
+	store *session.Store,
+	sid string,
+	scope resources.Scope,
+) (resources.Scope, uint64, error) {
+	if sid == "" || store == nil {
+		return scope, 0, nil
+	}
+	sum, err := store.Get(ctx, sid)
+	if err != nil {
+		if !errors.Is(err, session.ErrSessionNotFound) {
+			return resources.Scope{}, 0, fmt.Errorf("%w: %w", resources.ErrUnauthorized, err)
+		}
+	} else {
+		scope.Owner = strings.TrimSpace(sum.Owner)
+		scope.ProjectCWD = cmp.Or(scope.ProjectCWD, strings.TrimSpace(sum.CWD))
+		scope.IsolatedContext = scope.IsolatedContext || sum.IsolatedContext
+	}
+	rec, err := store.ContextStrict(ctx, sid)
+	if err != nil {
+		return resources.Scope{}, 0, fmt.Errorf("%w: %w", resources.ErrUnauthorized, err)
+	}
+	return scope, rec.State.RevocationGen, nil
+}
+
 // resourceAuthScope 基于当前 ToolContext 构造受信任的 SessionAuth 上下文与匹配 resources.Scope，
 // 同时保留外层已注入的更严格协议白名单、读取字节上限、隔离态标记、角色记忆权限与记忆总开关，避免跨会话或越权访问资源。
-func resourceAuthScope(ctx context.Context, tc *agent.ToolContext, scratchDir string) (context.Context, resources.Scope) {
+func resourceAuthScope(ctx context.Context, tc *agent.ToolContext, scratchDir string) (context.Context, resources.Scope, error) {
 	if tc == nil {
-		return ctx, resources.Scope{ScratchDir: scratchDir}
+		return ctx, resources.Scope{ScratchDir: scratchDir}, nil
 	}
 	sid := strings.TrimSpace(tc.SessionID)
 	scope := resources.Scope{
@@ -340,16 +369,13 @@ func resourceAuthScope(ctx context.Context, tc *agent.ToolContext, scratchDir st
 		ProjectCWD:      strings.TrimSpace(tc.Scope.CWD),
 		IsolatedContext: tc.ScopeState.IsolatedContext,
 	}
-	var revGen uint64
-	if sid != "" && tc.Store != nil {
-		if sum, err := tc.Store.Get(ctx, sid); err == nil {
-			scope.Owner = strings.TrimSpace(sum.Owner)
-			scope.ProjectCWD = cmp.Or(scope.ProjectCWD, strings.TrimSpace(sum.CWD))
-			scope.IsolatedContext = scope.IsolatedContext || sum.IsolatedContext
-		}
-		if rec, err := tc.Store.Context(ctx, sid); err == nil && rec.State.RevocationGen > 0 {
-			revGen = rec.State.RevocationGen
-		}
+	var (
+		revGen uint64
+		err    error
+	)
+	scope, revGen, err = loadResourceSessionMetadata(ctx, tc.Store, sid, scope)
+	if err != nil {
+		return ctx, resources.Scope{}, err
 	}
 	var roleID, memAccess string
 	if tc.Role != nil {
@@ -364,7 +390,7 @@ func resourceAuthScope(ctx context.Context, tc *agent.ToolContext, scratchDir st
 	if prevAuth, ok := resources.SessionAuthFromContext(ctx); ok {
 		// 若外层已绑定不同会话的凭据，保留原 ctx 交由 Router.authorize 拒绝，严禁静默覆盖。
 		if prevSID := strings.TrimSpace(prevAuth.SessionID); prevSID != "" && sid != "" && prevSID != sid {
-			return ctx, scope
+			return ctx, scope, nil
 		}
 		effOwner := cmp.Or(strings.TrimSpace(prevAuth.Owner), scope.Owner)
 		effIsolated := prevAuth.IsolatedContext || scope.IsolatedContext
@@ -396,7 +422,7 @@ func resourceAuthScope(ctx context.Context, tc *agent.ToolContext, scratchDir st
 		if revGen > prevAuth.RevocationGen {
 			prevAuth.RevocationGen = revGen
 		}
-		return resources.WithSessionAuth(ctx, prevAuth), scope
+		return resources.WithSessionAuth(ctx, prevAuth), scope, nil
 	}
 	if sid != "" {
 		ctx = resources.WithSessionAuth(ctx, resources.SessionAuth{
@@ -410,7 +436,7 @@ func resourceAuthScope(ctx context.Context, tc *agent.ToolContext, scratchDir st
 			RevocationGen:   revGen,
 		})
 	}
-	return ctx, scope
+	return ctx, scope, nil
 }
 
 func stricterMemoryAccess(a, b string) string {
@@ -434,16 +460,19 @@ func stricterMemoryAccess(a, b string) string {
 
 // resolveScratchReadTarget 将可定位到本地磁盘的 scratch:// 文件 URI（含 :from-to 行区间与大小写 scheme）
 // 解析为磁盘绝对路径、规范展示 URI 以及可选行区间，供 read 复用本地文件类型识别与 MarkFileRead 路径。
-func resolveScratchReadTarget(ctx context.Context, tc *agent.ToolContext, rawPath string, offset, limit *int) (abs, shown string, hasRange bool) {
-	parsed, err := resources.Parse(rawPath)
-	if err != nil || parsed.Scheme != resources.SchemeScratch || len(parsed.Segments) == 0 {
-		return "", "", false
+func resolveScratchReadTarget(ctx context.Context, tc *agent.ToolContext, rawPath string, offset, limit *int) (abs, shown string, hasRange bool, err error) {
+	parsed, perr := resources.Parse(rawPath)
+	if perr != nil || parsed.Scheme != resources.SchemeScratch || len(parsed.Segments) == 0 {
+		return "", "", false, nil
 	}
 	baseURI := resources.SchemeScratch + "://" + strings.Join(parsed.Segments, "/")
-	resCtx, resScope := resourceAuthScope(ctx, tc, "")
-	loc, err := tc.Resources.Locate(resCtx, baseURI, resScope)
-	if err != nil || loc == "" {
-		return "", "", false
+	resCtx, resScope, authErr := resourceAuthScope(ctx, tc, "")
+	if authErr != nil {
+		return "", "", false, authErr
+	}
+	loc, lerr := tc.Resources.Locate(resCtx, baseURI, resScope)
+	if lerr != nil || loc == "" {
+		return "", "", false, nil
 	}
 	if parsed.Range != nil {
 		hasRange = true
@@ -454,5 +483,28 @@ func resolveScratchReadTarget(ctx context.Context, tc *agent.ToolContext, rawPat
 			}
 		}
 	}
-	return loc, baseURI, hasRange
+	return loc, baseURI, hasRange, nil
+}
+
+func resolveToolResource(ctx context.Context, tc *agent.ToolContext, rawPath string) (resources.Resource, error) {
+	resCtx, resScope, authErr := resourceAuthScope(ctx, tc, "")
+	if authErr != nil {
+		return resources.Resource{}, authErr
+	}
+	return tc.Resources.Resolve(resCtx, rawPath, resScope)
+}
+
+func resolveToolResourceSearchTarget(ctx context.Context, tc *agent.ToolContext, rawPath string, includeContent bool) (resources.SearchTarget, bool, error) {
+	if tc == nil || tc.Resources == nil || strings.TrimSpace(rawPath) == "" || !tc.Resources.CanResolve(rawPath) {
+		return resources.SearchTarget{}, false, nil
+	}
+	scratchDir := ""
+	if len(tc.Scope.ScratchDirs) > 0 {
+		scratchDir = tc.Scope.ScratchDirs[0]
+	}
+	resCtx, resScope, authErr := resourceAuthScope(ctx, tc, scratchDir)
+	if authErr != nil {
+		return resources.SearchTarget{}, false, authErr
+	}
+	return tc.Resources.ResolveSearchTarget(resCtx, rawPath, resScope, includeContent)
 }

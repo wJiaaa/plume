@@ -4,6 +4,7 @@ package agent
 import (
 	"cmp"
 	"context"
+	"errors"
 	"strings"
 
 	"plume/internal/core/agent/prompt"
@@ -236,19 +237,10 @@ func (r *ContextResolver) Resolve(ctx context.Context, in ResolveInput) (Executi
 	sid := strings.TrimSpace(cmp.Or(in.SessionID, req.SessionID))
 	turnID := EnsureTurnID(cmp.Or(in.TurnID, req.TurnID))
 
-	var (
-		sum    session.Summary
-		hasSum bool
-		ctxRec session.ContextRecord
-	)
-	if r != nil && r.store != nil && sid != "" {
-		if s, err := r.store.Get(ctx, sid); err == nil {
-			sum = s
-			hasSum = true
-		}
-		if rec, err := r.store.Context(ctx, sid); err == nil {
-			ctxRec = rec
-		}
+	sum, hasSum, ctxRec, err := r.loadSessionState(ctx, sid)
+	if err != nil {
+		// 存储读取或 context 解码出错时拒绝静默降级为宽松态，返回受限只读的 fail-closed 快照并向上传播错误。
+		return r.failClosedState(sid, turnID, purpose, in, req), err
 	}
 
 	isolated := hasSum && sum.IsolatedContext
@@ -372,6 +364,82 @@ func (r *ContextResolver) Resolve(ctx context.Context, in ResolveInput) (Executi
 		Salvage:   in.Salvage,
 		Version:   ver,
 	}, nil
+}
+
+func (r *ContextResolver) loadSessionState(
+	ctx context.Context,
+	sid string,
+) (session.Summary, bool, session.ContextRecord, error) {
+	if r == nil || r.store == nil || sid == "" {
+		return session.Summary{}, false, session.ContextRecord{}, nil
+	}
+	var (
+		sum    session.Summary
+		hasSum bool
+	)
+	s, err := r.store.Get(ctx, sid)
+	if err != nil {
+		if !errors.Is(err, session.ErrSessionNotFound) {
+			return session.Summary{}, false, session.ContextRecord{}, err
+		}
+	} else {
+		sum = s
+		hasSum = true
+	}
+	rec, err := r.store.ContextStrict(ctx, sid)
+	if err != nil {
+		return session.Summary{}, false, session.ContextRecord{}, err
+	}
+	return sum, hasSum, rec, nil
+}
+
+func (r *ContextResolver) failClosedState(
+	sid, turnID string,
+	purpose RequestPurpose,
+	in ResolveInput,
+	req TurnRequest,
+) ExecutionState {
+	target := in.Target
+	if target.ProviderID == "" {
+		target.ProviderID = strings.TrimSpace(req.ProviderID)
+	}
+	if target.ModelID == "" {
+		target.ModelID = strings.TrimSpace(req.ModelID)
+	}
+	if target.WindowTokens <= 0 {
+		target.WindowTokens = req.WindowTokens
+	}
+	return ExecutionState{
+		SessionID: sid,
+		Identity: RequestIdentity{
+			TurnID:    turnID,
+			StepID:    buildStepID(turnID, in.StepIndex),
+			AttemptID: buildAttemptID(turnID, in.StepIndex, in.AttemptIndex),
+		},
+		TurnID:    turnID,
+		StepIndex: in.StepIndex,
+		Purpose:   purpose,
+		Persona:   r.resolvePersonaBinding(sid, "", req, false, true, ""),
+		Control: ControlState{
+			Kind:       ControlChild,
+			IsTopLevel: false,
+		},
+		Scope: ExecutionScope{
+			CWD:                 req.Scope.CWD,
+			ChatWorkspace:       req.Scope.ChatWorkspace,
+			ExtraRoots:          append([]string(nil), req.Scope.ExtraRoots...),
+			DataDir:             req.Scope.DataDir,
+			ScratchDir:          req.Prompt.ScratchDir,
+			IsolatedWorktree:    prompt.IsIsolatedWorktree(req.Scope.CWD),
+			IsolatedContext:     true,
+			Permission:          PermissionAsk,
+			PermissionTightened: true,
+			PolicyReadOnly:      true,
+			IsolationReadOnly:   true,
+		},
+		Target:  target,
+		Salvage: in.Salvage,
+	}
 }
 
 func (r *ContextResolver) resolvePlanAndInheritedReadOnly(

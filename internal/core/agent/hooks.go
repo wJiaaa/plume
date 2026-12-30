@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -355,10 +356,14 @@ func (k *Kernel) IsTopLevelSession(ctx context.Context, req TurnRequest) bool {
 		return false
 	}
 	if k != nil && k.store != nil && strings.TrimSpace(req.SessionID) != "" {
-		if sum, err := k.store.Get(ctx, req.SessionID); err == nil {
-			if sum.SessionKind() != session.SessionKindTop {
+		sum, err := k.store.Get(ctx, req.SessionID)
+		if err != nil {
+			// 存储读取故障时无法核验是否顶层会话，按 fail-closed 返回 false 避免放行顶层专属能力。
+			if !errors.Is(err, session.ErrSessionNotFound) {
 				return false
 			}
+		} else if sum.SessionKind() != session.SessionKindTop {
+			return false
 		}
 	}
 	return true
@@ -378,13 +383,16 @@ func IsSubagentTurn(ctx context.Context, store *session.Store, req TurnRequest) 
 		return true
 	}
 	if store != nil && strings.TrimSpace(req.SessionID) != "" {
-		if sum, err := store.Get(ctx, req.SessionID); err == nil {
-			if strings.EqualFold(sum.Owner, "plume.side-chat") {
-				return false
-			}
-			if sum.SessionKind() == session.SessionKindChild {
+		sum, err := store.Get(ctx, req.SessionID)
+		if err != nil {
+			// 无法核验会话血缘时按 fail-closed 保留子代理约束。
+			if !errors.Is(err, session.ErrSessionNotFound) {
 				return true
 			}
+		} else if strings.EqualFold(sum.Owner, "plume.side-chat") {
+			return false
+		} else if sum.SessionKind() == session.SessionKindChild {
+			return true
 		}
 	}
 	return strings.TrimSpace(req.Prompt.ParentID) != ""

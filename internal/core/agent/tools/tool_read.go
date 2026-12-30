@@ -92,10 +92,13 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	var abs, shown string
 	scratchRangeRead := false
 	if tc != nil && tc.Resources != nil && tc.Resources.CanResolve(args.Path) {
-		abs, shown, scratchRangeRead = resolveScratchReadTarget(ctx, tc, args.Path, &args.Offset, &args.Limit)
+		var scratchAuthErr error
+		abs, shown, scratchRangeRead, scratchAuthErr = resolveScratchReadTarget(ctx, tc, args.Path, &args.Offset, &args.Limit)
+		if scratchAuthErr != nil {
+			return agent.ToolOutput{Content: scratchAuthErr.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(args.Path)}
+		}
 		if abs == "" {
-			resCtx, resScope := resourceAuthScope(ctx, tc, "")
-			res, err := tc.Resources.Resolve(resCtx, args.Path, resScope)
+			res, err := resolveToolResource(ctx, tc, args.Path)
 			if err != nil {
 				return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(args.Path)}
 			}

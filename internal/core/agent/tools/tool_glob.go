@@ -77,22 +77,9 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			rawPath, rawPat = pOut, patOut
 		}
 	}
-	var resTarget resources.SearchTarget
-	usedResource := false
-	if tc != nil && tc.Resources != nil && strings.TrimSpace(rawPath) != "" {
-		scratchDir := ""
-		if len(tc.Scope.ScratchDirs) > 0 {
-			scratchDir = tc.Scope.ScratchDirs[0]
-		}
-		resCtx, resScope := resourceAuthScope(ctx, tc, scratchDir)
-		tgt, handled, rerr := tc.Resources.ResolveSearchTarget(resCtx, rawPath, resScope, false)
-		if rerr != nil {
-			return agent.ToolOutput{Content: rerr.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
-		}
-		if handled {
-			usedResource = true
-			resTarget = tgt
-		}
+	resTarget, usedResource, rerr := resolveToolResourceSearchTarget(ctx, tc, rawPath, false)
+	if rerr != nil {
+		return agent.ToolOutput{Content: rerr.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
 	}
 
 	var effectivePath, effectivePat, root string
