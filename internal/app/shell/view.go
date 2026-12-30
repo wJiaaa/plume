@@ -10,7 +10,6 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	deskbridge "plume/internal/app/desktop/bridge"
-	deskonboarding "plume/internal/app/desktop/onboarding"
 	introhost "plume/internal/app/desktop/onboarding/foxintro"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskupdater "plume/internal/app/desktop/updater"
@@ -94,7 +93,7 @@ func (a *app) view() {
 	palRes := appearancehost.NewThemeResolver(&a.App, &a.appearanceHost)
 	a.BindWindowAppearance(palRes)
 
-	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !mainWin.WatchOnboardingOpen() })
+	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, nil)
 	a.mountMainViewWatchers()
 	modalsMemo := ui.NewMemo(a.watchMainModalState)
 	ui.Effect(func() {
@@ -126,7 +125,6 @@ func (a *app) view() {
 	rootEl.OnScroll(vs.swipeNav.HandleScroll)
 	a.buildShellBody(palRes, vs)
 	deskoverlays.BuildGlobalOverlaysLive(&a.App, &a.desktop.overlays, func() float32 { return vs.layoutMemo.Get().topInsetH })
-	deskonboarding.BuildOnboardingLayer(&a.desktop.onboarding, &a.onboarding)
 }
 
 func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy ui.Reader[bool]) *shellViewState {

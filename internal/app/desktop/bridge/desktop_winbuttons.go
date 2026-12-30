@@ -17,7 +17,6 @@ import (
 // MainModalState 表达主窗口当前各类模态层的单一类型化事实快照，由 watchMainModalState 单点派生，
 // 供 Windows 标题栏压暗、菜单/托盘/快捷键导航拦截与插件 WebView 分层遮挡共享同一策略源。
 type MainModalState struct {
-	Onboarding            bool
 	Settings              bool
 	SettingsChild         bool
 	SettingsBlockingModal bool
@@ -28,13 +27,13 @@ type MainModalState struct {
 
 // HasBackdrop 报告主窗口当前是否存在全屏暗幕模态遮罩（用于标题栏三键压暗、文件拖放与底层快捷键屏蔽）。
 func (m MainModalState) HasBackdrop() bool {
-	return m.Onboarding || m.Settings || m.CmdK || m.Update || m.ExclusiveBlocking
+	return m.Settings || m.CmdK || m.Update || m.ExclusiveBlocking
 }
 
 // BlocksNav 报告当前模态层是否阻塞菜单、托盘、深链或副窗回停靠触发的主窗导航动作；
 // allowSettings 仅在设置页无上方二级子弹窗时放行，allowCmdK 允许顶掉 Cmd+K。
 func (m MainModalState) BlocksNav(allowSettings, allowCmdK bool) bool {
-	if m.Onboarding || m.SettingsChild || m.SettingsBlockingModal || m.Update || m.ExclusiveBlocking {
+	if m.SettingsChild || m.SettingsBlockingModal || m.Update || m.ExclusiveBlocking {
 		return true
 	}
 	if m.Settings && !allowSettings {
@@ -54,7 +53,7 @@ func (m MainModalState) CanLeaveSettings() bool {
 // OccludesSettingsWebView 报告设置页上方是否存在应令设置槽位 WebView 退出 placement 以回收 OS 键盘焦点的二级阻塞模态层。
 // 混排设置页中的非模态 TSX Popover 仅置位 SettingsChild 而不置位 SettingsBlockingModal，以免误遮挡同页 HTML WebView。
 func (m MainModalState) OccludesSettingsWebView() bool {
-	return m.Onboarding || m.SettingsBlockingModal || m.CmdK || m.Update || m.ExclusiveBlocking
+	return m.SettingsBlockingModal || m.CmdK || m.Update || m.ExclusiveBlocking
 }
 
 func (a *view) watchMainModalState() MainModalState {
@@ -96,7 +95,6 @@ func (a *view) watchMainModalState() MainModalState {
 		a.watchExtensionsModalOpen() ||
 		a.watchDiagnosticsModalOpen()
 	return MainModalState{
-		Onboarding:            mainWin.WatchOnboardingOpen(),
 		Settings:              settingsOpen,
 		SettingsChild:         settingsChild,
 		SettingsBlockingModal: settingsBlockingModal,

@@ -410,10 +410,9 @@ func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
 	popID := SessionWindowID("s-rw")
 	popWin := a.EnsureWindow(popID, true)
 
-	var onboardHits, lightboxHits, updHits, storageHits, popModalHits, popLightboxHits int
+	var lightboxHits, updHits, storageHits, popModalHits, popLightboxHits int
 	var lastPopModal bool
 	tt := ui.NewTester(func() {
-		ui.Watch(mainWin.WatchOnboardingOpen, func(_, _ bool) { onboardHits++ })
 		ui.Watch(mainWin.Lightbox.WatchOpen, func(_, _ bool) { lightboxHits++ })
 		ui.Watch(a.WatchUpdateModalOpen, func(_, _ bool) { updHits++ })
 		ui.Watch(mainWin.Confirms.WatchStorageConfirmOpen, func(_, _ bool) { storageHits++ })
@@ -427,21 +426,12 @@ func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
 	tt.Frame()
 
 	// 非追踪读函数必须在无追踪上下文调用且产生 0 UntrackedReads。
-	if a.HasPopoutModalOpen(popID) || mainWin.Lightbox.IsOpen() || mainWin.IsOnboardingOpen() {
+	if a.HasPopoutModalOpen(popID) || mainWin.Lightbox.IsOpen() {
 		t.Fatal("初始态全部非追踪遮罩判定应为 false")
 	}
 
-	// 验证 Onboarding、Lightbox、UpdateModal 均通过原生细粒度单源信号精准唤醒订阅者。
-	before := onboardHits
-	mainWin.SetOnboardingOpen(true)
-	tt.Frame()
-	if onboardHits == before || !mainWin.IsOnboardingOpen() {
-		t.Fatalf("SetOnboardingOpen 必须唤醒 WatchOnboardingOpen: %d->%d", before, onboardHits)
-	}
-	mainWin.SetOnboardingOpen(false)
-	tt.Frame()
-
-	before = lightboxHits
+	// 验证 Lightbox、UpdateModal 均通过原生细粒度单源信号精准唤醒订阅者。
+	before := lightboxHits
 	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "a.png", Path: "a.png"}}, 0)
 	tt.Frame()
 	if lightboxHits == before || !mainWin.Lightbox.IsOpen() {

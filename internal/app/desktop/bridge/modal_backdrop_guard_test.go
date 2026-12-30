@@ -149,19 +149,6 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 			},
 		},
 		{
-			name: "onboarding",
-			setup: func(a *state.App, _ *deskbridge.Host) {
-				a.MainWindow().SetOnboardingOpen(true)
-			},
-			want: expectation{
-				backdrop:      true,
-				blockStrict:   true,
-				blockAllowSet: true,
-				blockAllowAll: true,
-				occludeSetWV:  true,
-			},
-		},
-		{
 			name: "exclusive-plugin-modal-above-settings",
 			setup: func(a *state.App, h *deskbridge.Host) {
 				a.Settings.SetOpen(true)

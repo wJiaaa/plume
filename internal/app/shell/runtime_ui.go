@@ -243,9 +243,6 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 		ResolvePluginOwnedRoots: pluginRT.PluginOwnedRoots,
 	})
 	pluginRT.SetShortcutGestureIssuer(a.pluginUIMgr.NewActivePluginGestureIssuer(pluginRT.InstanceGeneration))
-	if a.MainWindow().IsOnboardingOpen() {
-		a.screenHost.SetShortcutsSuspended(true)
-	}
 }
 
 // restoreAndBootstrapGlobalShortcuts 在插件目录首轮就绪后恢复持久化全局快捷键，

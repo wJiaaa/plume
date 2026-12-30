@@ -12,26 +12,6 @@ import (
 	"plume/internal/app/state/kit/pane"
 )
 
-// IsOnboardingOpen 非追踪报告本窗口是否正在展示首次欢迎引导页（零信号订阅）。
-func (w *WindowScope) IsOnboardingOpen() bool {
-	return w != nil && w.onboardingOpen
-}
-
-// WatchOnboardingOpen 响应式订阅并报告本窗口是否正在展示首次欢迎引导页。
-func (w *WindowScope) WatchOnboardingOpen() bool {
-	if w == nil {
-		return false
-	}
-	return kit.WatchLazySignal(&w.onboardingOpenSig, w.onboardingOpen)
-}
-
-// SetOnboardingOpen 在主线程更新引导页打开态并同步原生信号。
-func (w *WindowScope) SetOnboardingOpen(open bool) {
-	if w != nil {
-		kit.SetLazySignal(&w.onboardingOpen, &w.onboardingOpenSig, open)
-	}
-}
-
 // IsNotifyOpen 非追踪报告本窗口活动栏通知菜单是否处于打开态。
 func (w *WindowScope) IsNotifyOpen() bool {
 	return w != nil && w.notifyOpen

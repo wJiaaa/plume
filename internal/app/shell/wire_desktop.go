@@ -13,7 +13,6 @@ import (
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
-	deskonboarding "plume/internal/app/desktop/onboarding"
 	introhost "plume/internal/app/desktop/onboarding/foxintro"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskstage "plume/internal/app/desktop/stage"
@@ -78,30 +77,6 @@ func (a *app) wireDesktopHosts() {
 		PostUI: func(fn func()) {
 			if rt != nil {
 				rt.PostUI(fn)
-			}
-		},
-	}
-	a.desktop.onboarding = deskonboarding.Host{
-		SetGlobalShortcutsSuspended: func(suspended bool) {
-			if a.screenHost != nil {
-				a.screenHost.SetShortcutsSuspended(suspended)
-			}
-		},
-		BuildWindowsCaptionButtons: bind1H(s, &a.desktop.bridge, deskbridge.BuildWindowsCaptionButtons),
-		WatchReduceMotion:          s.WatchReduceMotion,
-		IsOpen:                     func() bool { return s.MainWindow().IsOnboardingOpen() },
-		WatchOpen:                  func() bool { return s.MainWindow().WatchOnboardingOpen() },
-		SetOpen:                    func(open bool) { s.MainWindow().SetOnboardingOpen(open) },
-		PrepareOpen: func() {
-			mainWin := s.MainWindow()
-			mainWin.CloseTransientPopovers()
-			s.CloseSettings()
-			mainWin.CmdK.Close()
-		},
-		CompleteOnboarding: func() {
-			if !s.Prefs.OnboardingCompleted() {
-				s.Prefs.SetOnboardingCompleted(true)
-				s.SavePreferences()
 			}
 		},
 	}

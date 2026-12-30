@@ -43,7 +43,7 @@ func (w *toastFakePopoutWin) OnClosed(fn func()) func() {
 func mountMainToastWindow(a *state.App) *ui.Tester {
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !a.MainWindow().WatchOnboardingOpen() })
+		a.MountPendingToastConsumer(c, nil, &a.PendingToasts, nil)
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 		overlays.BuildToastViewportAt(a, 12)
 	}, 640, 320)

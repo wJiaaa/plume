@@ -262,7 +262,6 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	assertAllFuncFieldsWired(t, "sidebar.projects.Deps", reflect.ValueOf(a.sidebar.projects.Deps))
 	assertAllFuncFieldsWired(t, "sidebar.rail.Deps", reflect.ValueOf(a.sidebar.rail.Deps))
 	assertAllFuncFieldsWired(t, "desktop.annotate.Deps", reflect.ValueOf(a.desktop.annotate.Deps))
-	assertAllFuncFieldsWired(t, "desktop.onboarding.Host", reflect.ValueOf(a.desktop.onboarding))
 	assertAllFuncFieldsWired(t, "desktop.updater.Host", reflect.ValueOf(a.desktop.updater))
 	assertAllFuncFieldsWired(t, "desktop.bridge.Host", reflect.ValueOf(a.desktop.bridge))
 	assertAllFuncFieldsWired(t, "desktop.overlays.Deps", reflect.ValueOf(a.desktop.overlays.Deps))

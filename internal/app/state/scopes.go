@@ -80,8 +80,6 @@ type WindowScope struct {
 	ActivePluginRailPage string
 	OnRailPageChange     func(pageID string)
 	OnRailPageResetQuiet func()
-	onboardingOpen       bool
-	onboardingOpenSig    *ui.Signal[bool]
 
 	statewelcome.WelcomeFoxWindowState
 
@@ -185,7 +183,6 @@ func (a *App) DisposeWindowIf(windowID string, expected *WindowScope) {
 	w.ActivePluginRailPage = ""
 	w.OnRailPageChange = nil
 	w.OnRailPageResetQuiet = nil
-	w.SetOnboardingOpen(false)
 	w.AnchorPaneID = ""
 	w.AnchorPaneRef = nil
 	w.RenderPane = nil
