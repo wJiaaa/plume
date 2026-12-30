@@ -192,12 +192,20 @@ func runGitRemote(ctx context.Context, dir string, timeout time.Duration, args .
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New(locales.GitErrEmptyDir())
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	fullArgs := append([]string{
-		"-c", "core.quotepath=false", "-c", "gc.auto=0", "-c", "core.fsmonitor=false",
-		"-c", "protocol.ext.allow=never", "-c", "core.alternateRefsCommand=",
-	}, args...)
+	// 复用与 fetch 同源的恶意远端配置阻断、静态基线压空（含 hooks/LFS/GPG/子模块递归）与动态驱动压空，
+	// 同时保留用户全局 credential.helper，并由 dynamicDriverDisableArgsForRemote 阻断局部 credential.helper 与 core.askPass。
+	dyn, err := dynamicDriverDisableArgsForRemote(runCtx, dir)
+	if err != nil {
+		return "", err
+	}
+	fullArgs := append([]string{"--no-pager"}, safeRemoteBaseConfigArgs...)
+	fullArgs = append(fullArgs, dyn...)
+	fullArgs = append(fullArgs, args...)
 	cmd := buildGitRemoteCommand(runCtx, dir, fullArgs)
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out

@@ -118,6 +118,8 @@ func (o *CommandObserver) Finish(ctx context.Context) *llm.FileChangeRef {
 		return nil
 	}
 
+	// 外部命令可能改动 .git/config，必须强制新建只读缓存批次避免复用命令前的旧快照。
+	ctx = gitutil.WithFreshSafeReadBatch(ctx)
 	afterPaths, ok := listDirtyGitPaths(ctx, o.repoRoot, o.cwd, o.headSHA)
 	if !ok {
 		return nil

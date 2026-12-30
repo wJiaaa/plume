@@ -70,6 +70,7 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 
 // Inspect 读取 dir 所属 Git 仓库的根路径、当前分支、改动文件列表、单文件与总增删行数及远端同步状态。
 func Inspect(ctx context.Context, dir string) (Status, error) {
+	ctx = WithSafeReadBatch(ctx)
 	rootOut, err := runGitSafe(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		lower := strings.ToLower(err.Error())

@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"plume/internal/infra/locales"
@@ -20,6 +22,59 @@ const (
 	maxGitConfigListBytes = 2 * 1024 * 1024
 )
 
+type safeReadBatchKey struct{}
+
+type safeReadBatchCache struct {
+	mu          sync.Mutex
+	disableArgs map[string][]string
+}
+
+// WithSafeReadBatch 在单次只读巡检批次内按仓库路径缓存动态危险驱动禁用参数，避免同一快照周期重复启动 git config --list。
+func WithSafeReadBatch(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Value(safeReadBatchKey{}).(*safeReadBatchCache); ok {
+		return ctx
+	}
+	return WithFreshSafeReadBatch(ctx)
+}
+
+// WithFreshSafeReadBatch 强制开启全新只读巡检缓存批次（不继承父 ctx 旧缓存），用于可能改动 .git/config 的写命令结束后重新取证。
+func WithFreshSafeReadBatch(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, safeReadBatchKey{}, &safeReadBatchCache{
+		disableArgs: make(map[string][]string),
+	})
+}
+
+func resolveBatchDriverDisableArgs(ctx context.Context, dir string) ([]string, error) {
+	if ctx == nil {
+		return dynamicDriverDisableArgs(ctx, dir)
+	}
+	cache, ok := ctx.Value(safeReadBatchKey{}).(*safeReadBatchCache)
+	if !ok || cache == nil {
+		return dynamicDriverDisableArgs(ctx, dir)
+	}
+	key := filepath.Clean(dir)
+	cache.mu.Lock()
+	cached, hit := cache.disableArgs[key]
+	cache.mu.Unlock()
+	if hit {
+		return append([]string(nil), cached...), nil
+	}
+	dyn, err := dynamicDriverDisableArgs(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	cache.mu.Lock()
+	cache.disableArgs[key] = append([]string(nil), dyn...)
+	cache.mu.Unlock()
+	return dyn, nil
+}
+
 // runGitSafe 以强隔离配置运行只读 Git 命令（用于自动刷新、状态检查、分支查询与 Diff 读取）。
 func runGitSafe(ctx context.Context, dir string, args ...string) (string, error) {
 	return RunSafeReadLimited(ctx, dir, 0, args...)
@@ -28,7 +83,7 @@ func runGitSafe(ctx context.Context, dir string, args ...string) (string, error)
 // RunSafeReadLimited 以强隔离配置运行只读 Git 命令，并可选限制标准输出上限（供 filechanges 等同域包复用，防恶意仓库 config 注入）。
 func RunSafeReadLimited(ctx context.Context, dir string, maxStdout int64, args ...string) (string, error) {
 	prefix := append([]string{"--no-pager"}, safeReadConfigArgs...)
-	dyn, err := dynamicDriverDisableArgs(ctx, dir)
+	dyn, err := resolveBatchDriverDisableArgs(ctx, dir)
 	if err != nil {
 		return "", err
 	}

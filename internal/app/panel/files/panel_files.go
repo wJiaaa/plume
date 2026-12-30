@@ -3,6 +3,7 @@ package files
 
 import (
 	"context"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/workspace"
 )
 
 func (a *view) openFilesPanel() {
@@ -152,8 +154,14 @@ func (a *view) startFilesWatchers(st *TabState) {
 	for _, root := range roots {
 		rootDir := root
 		go func() {
-			watcher, err := mygo.WatchFiles(ctx, rootDir, mygo.FileWatchOptions{Recursive: true})
+			// 在后台协程内加载 .gitignore，避免主线程同步读盘阻塞渲染。
+			matcher := workspace.NewIgnoreMatcher(rootDir)
+			watcher, err := mygo.WatchFiles(ctx, rootDir, mygo.FileWatchOptions{
+				Recursive: true,
+				Ignore:    matcher.ShouldIgnore,
+			})
 			if err != nil {
+				log.Printf("panel/files: watch %s unavailable: %v", rootDir, err)
 				return
 			}
 			defer watcher.Close()
@@ -178,7 +186,7 @@ func (a *view) startFilesWatchers(st *TabState) {
 				}
 				relevant := false
 				for _, ev := range events {
-					if !shouldIgnoreWatchPath(ev.Path) {
+					if !matcher.ShouldIgnore(ev.Path, ev.IsDir) {
 						relevant = true
 						break
 					}
@@ -207,20 +215,6 @@ func (a *view) onWatchedDirChanged(st *TabState, gen int, rootDir string) {
 	if targetDir != "" {
 		a.host.RefreshGitStatusFor(targetDir, true)
 	}
-}
-
-func shouldIgnoreWatchPath(rel string) bool {
-	if rel == "" {
-		return true
-	}
-	slash := filepath.ToSlash(rel)
-	for _, seg := range strings.Split(slash, "/") {
-		switch seg {
-		case ".git", "node_modules", ".DS_Store", "__pycache__":
-			return true
-		}
-	}
-	return false
 }
 
 func (a *view) refreshFilesPanel(st *TabState) {

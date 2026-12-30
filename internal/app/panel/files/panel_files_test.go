@@ -288,3 +288,41 @@ func TestFileTreeSameGenDuplicateLoadGuardAndSupersededCallback(t *testing.T) {
 		t.Fatal("晚到的旧加载回调不得覆盖较新加载写入的 third.go")
 	}
 }
+
+func TestFilesSearchSubdirScopeHonorsWorkspaceRootGitignore(t *testing.T) {
+	wsRoot := t.TempDir()
+	subDir := filepath.Join(wsRoot, "src", "ui")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsRoot, ".gitignore"), []byte("*.gen.go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "keep.go"), []byte("package ui\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "skip.gen.go"), []byte("package ui\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	uiQueue := make(chan func(), 8)
+	app := &state.App{
+		RT: state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) {
+			uiQueue <- fn
+		}}),
+	}
+	t.Cleanup(func() { app.RT.Close(time.Second, nil, nil) })
+	st := &TabState{
+		RootPath:    wsRoot,
+		SearchScope: subDir,
+		Query:       ".go",
+	}
+	v := newView(app, &Host{})
+	v.runFilesSearch(st)
+	cb := waitDispatchCallback(t, uiQueue, "subdir scoped search")
+	cb()
+
+	if len(st.SearchHits) != 1 || st.SearchHits[0].Rel != "keep.go" {
+		t.Fatalf("子目录搜索应继承工作区根 .gitignore 过滤 skip.gen.go，got=%+v", st.SearchHits)
+	}
+}

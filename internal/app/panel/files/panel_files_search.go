@@ -38,8 +38,9 @@ func (a *view) runFilesSearch(st *TabState) {
 		a.notifyForState(st)
 		return
 	}
-	roots := a.allowedFilesRoots(st)
-	if st.SearchScope != "" && workspace.IsWithinRoots(roots, st.SearchScope) {
+	allowedRoots := a.allowedFilesRoots(st)
+	roots := allowedRoots
+	if st.SearchScope != "" && workspace.IsWithinRoots(allowedRoots, st.SearchScope) {
 		roots = []string{filepath.Clean(st.SearchScope)}
 	}
 	if len(roots) == 0 {
@@ -76,44 +77,7 @@ func (a *view) runFilesSearch(st *TabState) {
 			if ctx.Err() != nil {
 				return
 			}
-			base := filepath.Base(root)
-			// 只读检索遍历，跳过单目录权限错误并由 ctx.Err() 随时中止。
-			_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-				if ctx.Err() != nil {
-					return fs.SkipAll
-				}
-				if err != nil {
-					return nil
-				}
-				if len(hits) >= maxHits {
-					return fs.SkipAll
-				}
-				name := d.Name()
-				if d.IsDir() {
-					switch name {
-					case ".git", "node_modules", "dist", "build", ".next", "__pycache__", ".venv", "vendor":
-						if p != root {
-							return filepath.SkipDir
-						}
-					}
-					return nil
-				}
-				if name == ".DS_Store" {
-					return nil
-				}
-				rel, err := filepath.Rel(root, p)
-				if err != nil {
-					rel = name
-				}
-				display := filepath.ToSlash(rel)
-				if multiRoot {
-					display = base + "/" + display
-				}
-				if strings.Contains(strings.ToLower(display), q) {
-					hits = append(hits, FileSearchHit{Rel: display, Path: p})
-				}
-				return nil
-			})
+			searchFilesInRoot(ctx, root, allowedRoots, q, multiRoot, maxHits, &hits)
 		}
 		if ctx.Err() != nil {
 			return
@@ -128,6 +92,85 @@ func (a *view) runFilesSearch(st *TabState) {
 			a.notifyPopoutWindows()
 		})
 	})
+}
+
+func searchFilesInRoot(
+	ctx context.Context,
+	root string,
+	allowedRoots []string,
+	q string,
+	multiRoot bool,
+	maxHits int,
+	hits *[]FileSearchHit,
+) {
+	base := filepath.Base(root)
+	wsRoot := resolveOwningWorkspaceRoot(allowedRoots, root)
+	wsMatcher := workspace.NewIgnoreMatcher(wsRoot)
+	var scopeMatcher *workspace.IgnoreMatcher
+	if wsRoot != root {
+		scopeMatcher = workspace.NewIgnoreMatcher(root)
+	}
+	// 只读检索遍历，复用归属工作区根（及子目录作用域）的忽略匹配器，跳过单目录权限错误并由 ctx.Err() 随时中止。
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil || len(*hits) >= maxHits {
+			return fs.SkipAll
+		}
+		if err != nil || p == root {
+			return nil
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			rel = d.Name()
+		}
+		relSlash := filepath.ToSlash(rel)
+		if isPathIgnoredInScope(wsRoot, p, relSlash, d.IsDir(), wsMatcher, scopeMatcher) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		display := relSlash
+		if multiRoot {
+			display = base + "/" + display
+		}
+		if strings.Contains(strings.ToLower(display), q) {
+			*hits = append(*hits, FileSearchHit{Rel: display, Path: p})
+		}
+		return nil
+	})
+}
+
+func isPathIgnoredInScope(
+	wsRoot, absPath, relSlash string,
+	isDir bool,
+	wsMatcher, scopeMatcher *workspace.IgnoreMatcher,
+) bool {
+	if wsRel, err := filepath.Rel(wsRoot, absPath); err == nil {
+		if wsMatcher.ShouldIgnore(filepath.ToSlash(wsRel), isDir) {
+			return true
+		}
+	}
+	return scopeMatcher != nil && scopeMatcher.ShouldIgnore(relSlash, isDir)
+}
+
+func resolveOwningWorkspaceRoot(allowedRoots []string, scope string) string {
+	cleanScope := filepath.Clean(scope)
+	best := cleanScope
+	bestLen := -1
+	for _, root := range allowedRoots {
+		cleanRoot := filepath.Clean(root)
+		if !workspace.IsWithinRoots([]string{cleanRoot}, cleanScope) {
+			continue
+		}
+		if len(cleanRoot) > bestLen {
+			best = cleanRoot
+			bestLen = len(cleanRoot)
+		}
+	}
+	return best
 }
 
 func (a *view) createNewFileInFilesPanel(st *TabState) {

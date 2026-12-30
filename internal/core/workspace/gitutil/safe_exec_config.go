@@ -9,22 +9,16 @@ import (
 )
 
 var (
-	// safeBaseConfigArgs 为所有受控只读、worktree 与远端 fetch 共享的静态安全基线配置，
-	// 强制协议白名单（默认 protocol.allow=never，仅放行 http/https/ssh/git/file），并置空外部钩子、过滤器、LFS 与代理。
-	safeBaseConfigArgs = []string{
+	// safeRemoteProtocolConfigArgs 统一声明受控 Git 命令的协议白名单、子模块递归禁令与代理/替代引用压空参数，
+	// 供只读基线与远端 Pull/Push 的 runGitRemote 共享单一来源。
+	safeRemoteProtocolConfigArgs = []string{
 		"-c", "core.quotepath=false",
 		"-c", "gc.auto=0",
 		"-c", "core.fsmonitor=false",
-		"-c", "core.hooksPath=" + os.DevNull,
-		"-c", "diff.external=",
-		"-c", "core.pager=cat",
-		"-c", "log.showSignature=false",
-		"-c", "gpg.program=",
-		"-c", "gpg.ssh.program=",
-		"-c", "core.askPass=",
-		"-c", "credential.helper=",
 		"-c", "core.gitProxy=",
 		"-c", "core.alternateRefsCommand=",
+		"-c", "submodule.recurse=false",
+		"-c", "fetch.recurseSubmodules=false",
 		"-c", "protocol.allow=never",
 		"-c", "protocol.http.allow=always",
 		"-c", "protocol.https.allow=always",
@@ -32,13 +26,33 @@ var (
 		"-c", "protocol.git.allow=always",
 		"-c", "protocol.file.allow=always",
 		"-c", "protocol.ext.allow=never",
-		"-c", "credential.interactive=false",
+	}
+
+	// safeRemoteBaseConfigArgs 为远端 Pull/Push（runGitRemote）的静态安全基线：
+	// 在协议白名单之上静态压空外部钩子、GPG、diff、LFS 与子模块递归，同时不覆盖用户全局 credential.helper。
+	safeRemoteBaseConfigArgs = append(
+		append([]string(nil), safeRemoteProtocolConfigArgs...),
+		"-c", "core.hooksPath="+os.DevNull,
+		"-c", "diff.external=",
+		"-c", "core.pager=cat",
+		"-c", "log.showSignature=false",
+		"-c", "gpg.program=",
+		"-c", "gpg.ssh.program=",
 		"-c", "filter.lfs.clean=",
 		"-c", "filter.lfs.smudge=",
 		"-c", "filter.lfs.process=",
 		"-c", "filter.lfs.required=false",
 		"-c", "lfs.standalonetransferagent=",
-	}
+	)
+
+	// safeBaseConfigArgs 为所有受控只读、worktree 与远端 fetch 共享的静态安全基线配置，
+	// 在远端基线之上进一步置空交互凭据助手，杜绝 0-click 后台命令弹窗或执行外部凭据程序。
+	safeBaseConfigArgs = append(
+		append([]string(nil), safeRemoteBaseConfigArgs...),
+		"-c", "core.askPass=",
+		"-c", "credential.helper=",
+		"-c", "credential.interactive=false",
+	)
 
 	// safeReadConfigArgs 用于本地只读与 worktree 操作：在共享基线上额外压空 core.sshCommand 禁止任何隐式 SSH 调用。
 	safeReadConfigArgs = append(
@@ -82,6 +96,8 @@ var (
 		"GIT_TEMPLATE_DIR":      {},
 		"GIT_UPLOAD_PACK":       {},
 		"GIT_RECEIVE_PACK":      {},
+		"GIT_ALLOW_PROTOCOL":    {},
+		"GIT_SSH_VARIANT":       {},
 	}
 )
 
@@ -103,18 +119,28 @@ func dynamicDriverDisableArgs(ctx context.Context, dir string) ([]string, error)
 	return parseDriverDisableArgsFromNullConfig(raw)
 }
 
-// dynamicDriverDisableArgsForFetch 在常规动态驱动压空之外，对无法仅靠末尾 -c 覆写或高危的远端执行键
-// （core.gitProxy、局部 core.sshCommand/ssh.variant、remote.<name>.uploadpack/vcs、非白名单 protocol.<scheme>.allow）
-// 执行 fail-closed 校验，杜绝 0-click fetch RCE。
+// dynamicDriverDisableArgsForFetch 在常规动态驱动压空之外，对 fetch 期间高危远端执行键
+// （core.gitProxy、局部 core.sshCommand/ssh.variant、remote.<name>.uploadpack/receivepack/vcs、非白名单 protocol.<scheme>.allow）
+// 执行 fail-closed 校验；fetch 已通过 safeBaseConfigArgs 静态压空 credential.helper/core.askPass，不阻断只读同步。
 func dynamicDriverDisableArgsForFetch(ctx context.Context, dir string) ([]string, error) {
+	return dynamicDriverDisableArgsForRemoteOp(ctx, dir, false)
+}
+
+// dynamicDriverDisableArgsForRemote 在 fetch 校验基础上额外拦截局部 credential.helper 与 core.askPass，
+// 用于保留用户全局凭据助手的远端 Pull/Push 操作，杜绝不可信仓库 1-click RCE。
+func dynamicDriverDisableArgsForRemote(ctx context.Context, dir string) ([]string, error) {
+	return dynamicDriverDisableArgsForRemoteOp(ctx, dir, true)
+}
+
+func dynamicDriverDisableArgsForRemoteOp(ctx context.Context, dir string, blockLocalCredentials bool) ([]string, error) {
 	raw, err := listEffectiveNullConfig(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectUnsafeFetchConfig(raw); err != nil {
+	if err := rejectUnsafeRemoteConfig(raw, blockLocalCredentials); err != nil {
 		return nil, err
 	}
-	return parseDriverDisableArgsFromNullConfig(raw)
+	return parseDriverDisableArgs(raw, true)
 }
 
 func listEffectiveNullConfig(ctx context.Context, dir string) (string, error) {
@@ -172,62 +198,97 @@ func isAllowedGitProtocol(scheme string) bool {
 }
 
 func isLocalConfigScope(scope string) bool {
-	return scope == "" || scope == "local" || scope == "worktree"
+	// 除显式 global/system/command 外，local/worktree/submodule/unknown 及空 scope 均按不可信仓库局部配置拦截。
+	return scope != "global" && scope != "system" && scope != "command"
 }
 
-// rejectUnsafeFetchConfig 拦截 fetch 期间高危与 first-wins 执行配置（core.gitProxy、局部 core.sshCommand/ssh.variant、
-// remote.*.uploadpack/vcs 及任意非白名单 protocol.<scheme>.allow）。
+// rejectUnsafeFetchConfig 拦截 fetch 期间高危与 first-wins 执行配置。
 func rejectUnsafeFetchConfig(raw string) error {
+	return rejectUnsafeRemoteConfig(raw, false)
+}
+
+// rejectUnsafeRemoteConfig 拦截远端操作期间高危与 first-wins 执行配置；
+// 当 blockLocalCredentials 为 true（Pull/Push 不静态压空全局凭据助手）时，额外 fail-closed 拦截局部 credential.helper 与 core.askPass。
+func rejectUnsafeRemoteConfig(raw string, blockLocalCredentials bool) error {
 	for _, ent := range parseScopedNullConfig(raw) {
 		if ent.scope == "command" {
 			continue
 		}
-		key := ent.key
-		trimmedVal := strings.TrimSpace(ent.val)
-		lowerKey := strings.ToLower(key)
-
-		if lowerKey == "core.gitproxy" && trimmedVal != "" && !strings.EqualFold(trimmedVal, "none") {
-			return fmt.Errorf("unsafe git config core.gitProxy blocked during fetch")
+		if err := rejectUnsafeTopLevelRemoteConfig(ent, blockLocalCredentials); err != nil {
+			return err
 		}
-		if isLocalConfigScope(ent.scope) {
-			if lowerKey == "core.sshcommand" && trimmedVal != "" {
-				return fmt.Errorf("unsafe local git config core.sshCommand blocked during fetch")
-			}
-			if lowerKey == "ssh.variant" && trimmedVal != "" {
-				return fmt.Errorf("unsafe local git config ssh.variant blocked during fetch")
-			}
+		if err := rejectUnsafeSectionRemoteConfig(ent, blockLocalCredentials); err != nil {
+			return err
 		}
+	}
+	return nil
+}
 
-		firstDot := strings.IndexByte(key, '.')
-		lastDot := strings.LastIndexByte(key, '.')
-		if firstDot <= 0 || lastDot <= firstDot || lastDot+1 >= len(key) {
-			continue
+func rejectUnsafeTopLevelRemoteConfig(ent gitConfigEntry, blockLocalCredentials bool) error {
+	trimmedVal := strings.TrimSpace(ent.val)
+	lowerKey := strings.ToLower(ent.key)
+	if lowerKey == "core.gitproxy" && trimmedVal != "" && !strings.EqualFold(trimmedVal, "none") {
+		return fmt.Errorf("unsafe git config core.gitProxy blocked during remote op")
+	}
+	if !isLocalConfigScope(ent.scope) || trimmedVal == "" {
+		return nil
+	}
+	switch lowerKey {
+	case "core.sshcommand":
+		return fmt.Errorf("unsafe local git config core.sshCommand blocked during remote op")
+	case "ssh.variant":
+		return fmt.Errorf("unsafe local git config ssh.variant blocked during remote op")
+	case "core.askpass":
+		if blockLocalCredentials {
+			return fmt.Errorf("unsafe local git config core.askPass blocked during remote op")
 		}
-		section := strings.ToLower(key[:firstDot])
-		subsec := key[firstDot+1 : lastDot]
-		varName := strings.ToLower(key[lastDot+1:])
+	case "credential.helper":
+		if blockLocalCredentials {
+			return fmt.Errorf("unsafe local git config credential.helper blocked during remote op")
+		}
+	}
+	return nil
+}
 
-		switch section {
-		case "remote":
-			if trimmedVal == "" {
-				continue
-			}
-			if varName == "uploadpack" && trimmedVal != "git-upload-pack" {
-				return fmt.Errorf("unsafe git config %s blocked during fetch", key)
-			}
-			if varName == "vcs" {
-				return fmt.Errorf("unsafe git config %s blocked during fetch", key)
-			}
-		case "protocol":
-			if varName != "allow" || isAllowedGitProtocol(subsec) {
-				continue
-			}
-			if strings.ContainsRune(subsec, '=') {
-				return fmt.Errorf("unsafe git protocol subsection name %q blocked during fetch", subsec)
-			}
-			if !ent.hasVal || (trimmedVal != "" && !strings.EqualFold(trimmedVal, "never")) {
-				return fmt.Errorf("unsafe git protocol config %s=%q blocked during fetch", key, trimmedVal)
-			}
+func rejectUnsafeSectionRemoteConfig(ent gitConfigEntry, blockLocalCredentials bool) error {
+	key := ent.key
+	firstDot := strings.IndexByte(key, '.')
+	lastDot := strings.LastIndexByte(key, '.')
+	if firstDot <= 0 || lastDot <= firstDot || lastDot+1 >= len(key) {
+		return nil
+	}
+	section := strings.ToLower(key[:firstDot])
+	subsec := key[firstDot+1 : lastDot]
+	varName := strings.ToLower(key[lastDot+1:])
+	trimmedVal := strings.TrimSpace(ent.val)
+
+	switch section {
+	case "credential":
+		if blockLocalCredentials && varName == "helper" && isLocalConfigScope(ent.scope) && trimmedVal != "" {
+			return fmt.Errorf("unsafe local git config %s blocked during remote op", key)
+		}
+	case "remote":
+		if trimmedVal == "" {
+			return nil
+		}
+		if varName == "uploadpack" && trimmedVal != "git-upload-pack" {
+			return fmt.Errorf("unsafe git config %s blocked during remote op", key)
+		}
+		if varName == "receivepack" && trimmedVal != "git-receive-pack" {
+			return fmt.Errorf("unsafe git config %s blocked during remote op", key)
+		}
+		if varName == "vcs" {
+			return fmt.Errorf("unsafe git config %s blocked during remote op", key)
+		}
+	case "protocol":
+		if varName != "allow" || isAllowedGitProtocol(subsec) {
+			return nil
+		}
+		if strings.ContainsRune(subsec, '=') {
+			return fmt.Errorf("unsafe git protocol subsection name %q blocked during remote op", subsec)
+		}
+		if !ent.hasVal || (trimmedVal != "" && !strings.EqualFold(trimmedVal, "never")) {
+			return fmt.Errorf("unsafe git protocol config %s=%q blocked during remote op", key, trimmedVal)
 		}
 	}
 	return nil
@@ -236,6 +297,10 @@ func rejectUnsafeFetchConfig(raw string) error {
 // parseDriverDisableArgsFromNullConfig 解析 `git config --show-scope --includes --null --list` 的 NUL 分隔输出并生成压空参数。
 // 若需压空的 filter/diff/remote/lfs/merge/protocol 子节名包含 '='（git -c 会按首个 '=' 截断导致覆盖失效），直接 fail-closed 返回错误阻断执行。
 func parseDriverDisableArgsFromNullConfig(raw string) ([]string, error) {
+	return parseDriverDisableArgs(raw, false)
+}
+
+func parseDriverDisableArgs(raw string, preserveStdRemotePacks bool) ([]string, error) {
 	seen := map[string]bool{}
 	var extra []string
 
@@ -243,124 +308,134 @@ func parseDriverDisableArgsFromNullConfig(raw string) ([]string, error) {
 		if ent.scope == "command" {
 			continue
 		}
-		key := ent.key
-		firstDot := strings.IndexByte(key, '.')
-		lastDot := strings.LastIndexByte(key, '.')
-		if firstDot <= 0 || lastDot <= firstDot || lastDot+1 >= len(key) {
+		section, subsec, varName, ok := splitThreePartGitKey(ent.key)
+		if !ok {
 			continue
 		}
-		section := strings.ToLower(key[:firstDot])
-		// 保留 Git 还原后的精确子节名（含大小写、引号字符、甚至空子节 ""），使 -c 精确覆盖目标键。
-		subsec := key[firstDot+1 : lastDot]
-		varName := strings.ToLower(key[lastDot+1:])
-
-		switch section {
-		case "filter":
-			if subsec == "lfs" {
-				// filter.lfs.{clean,smudge,process} 与 filter.lfs.required=false 已在 safeBaseConfigArgs 中无条件静态压空。
-				continue
-			}
-			if varName != "clean" && varName != "smudge" && varName != "process" && varName != "required" {
-				continue
-			}
-			if strings.ContainsRune(subsec, '=') {
-				return nil, fmt.Errorf("unsafe git filter subsection name %q", subsec)
-			}
-			dedup := "filter\x00" + subsec
-			if seen[dedup] {
-				continue
-			}
-			seen[dedup] = true
-			extra = append(extra,
-				"-c", "filter."+subsec+".clean=",
-				"-c", "filter."+subsec+".smudge=",
-				"-c", "filter."+subsec+".process=",
-				"-c", "filter."+subsec+".required=false",
-			)
-		case "diff":
-			if varName != "textconv" && varName != "command" {
-				continue
-			}
-			if strings.ContainsRune(subsec, '=') {
-				return nil, fmt.Errorf("unsafe git diff subsection name %q", subsec)
-			}
-			dedup := "diff\x00" + subsec
-			if seen[dedup] {
-				continue
-			}
-			seen[dedup] = true
-			extra = append(extra,
-				"-c", "diff."+subsec+".textconv=",
-				"-c", "diff."+subsec+".command=",
-			)
-		case "remote":
-			if varName != "uploadpack" && varName != "receivepack" && varName != "vcs" {
-				continue
-			}
-			if strings.ContainsRune(subsec, '=') {
-				return nil, fmt.Errorf("unsafe git remote subsection name %q", subsec)
-			}
-			dedup := "remote\x00" + subsec
-			if seen[dedup] {
-				continue
-			}
-			seen[dedup] = true
-			extra = append(extra,
-				"-c", "remote."+subsec+".uploadpack=",
-				"-c", "remote."+subsec+".receivepack=",
-				"-c", "remote."+subsec+".vcs=",
-			)
-		case "lfs":
-			if !strings.HasPrefix(strings.ToLower(subsec), "customtransfer.") {
-				continue
-			}
-			if varName != "path" && varName != "args" {
-				continue
-			}
-			if strings.ContainsRune(subsec, '=') {
-				return nil, fmt.Errorf("unsafe git lfs subsection name %q", subsec)
-			}
-			dedup := "lfs\x00" + subsec
-			if seen[dedup] {
-				continue
-			}
-			seen[dedup] = true
-			extra = append(extra,
-				"-c", "lfs."+subsec+".path=",
-				"-c", "lfs."+subsec+".args=",
-			)
-		case "merge":
-			if varName != "driver" && varName != "recursive" {
-				continue
-			}
-			if strings.ContainsRune(subsec, '=') {
-				return nil, fmt.Errorf("unsafe git merge subsection name %q", subsec)
-			}
-			dedup := "merge\x00" + subsec
-			if seen[dedup] {
-				continue
-			}
-			seen[dedup] = true
-			extra = append(extra,
-				"-c", "merge."+subsec+".driver=",
-				"-c", "merge."+subsec+".recursive=",
-			)
-		case "protocol":
-			if varName != "allow" || isAllowedGitProtocol(subsec) {
-				continue
-			}
-			if strings.ContainsRune(subsec, '=') {
-				return nil, fmt.Errorf("unsafe git protocol subsection name %q", subsec)
-			}
-			dedup := "protocol\x00" + subsec
-			if seen[dedup] {
-				continue
-			}
-			seen[dedup] = true
-			extra = append(extra,
-				"-c", "protocol."+subsec+".allow=never",
-			)
+		var err error
+		extra, err = appendDriverDisableArgsForEntry(extra, seen, section, subsec, varName, ent.val, preserveStdRemotePacks)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return extra, nil
+}
+
+func splitThreePartGitKey(key string) (section, subsec, varName string, ok bool) {
+	firstDot := strings.IndexByte(key, '.')
+	lastDot := strings.LastIndexByte(key, '.')
+	if firstDot <= 0 || lastDot <= firstDot || lastDot+1 >= len(key) {
+		return "", "", "", false
+	}
+	// 保留 Git 还原后的精确子节名（含大小写、引号字符、甚至空子节 ""），使 -c 精确覆盖目标键。
+	return strings.ToLower(key[:firstDot]), key[firstDot+1 : lastDot], strings.ToLower(key[lastDot+1:]), true
+}
+
+func appendDriverDisableArgsForEntry(
+	extra []string, seen map[string]bool,
+	section, subsec, varName, val string,
+	preserveStdRemotePacks bool,
+) ([]string, error) {
+	switch section {
+	case "filter":
+		return appendFilterDisableArgs(extra, seen, subsec, varName)
+	case "diff":
+		return appendPairedDisableArgs(extra, seen, "diff", subsec, varName, "textconv", "command")
+	case "remote":
+		return appendRemoteDisableArgs(extra, seen, subsec, varName, val, preserveStdRemotePacks)
+	case "lfs":
+		if !strings.HasPrefix(strings.ToLower(subsec), "customtransfer.") {
+			return extra, nil
+		}
+		return appendPairedDisableArgs(extra, seen, "lfs", subsec, varName, "path", "args")
+	case "merge":
+		return appendPairedDisableArgs(extra, seen, "merge", subsec, varName, "driver", "recursive")
+	case "protocol":
+		return appendProtocolDisableArgs(extra, seen, subsec, varName)
+	default:
+		return extra, nil
+	}
+}
+
+func appendFilterDisableArgs(extra []string, seen map[string]bool, subsec, varName string) ([]string, error) {
+	if subsec == "lfs" {
+		// filter.lfs.{clean,smudge,process} 与 filter.lfs.required=false 已在 safeRemoteBaseConfigArgs/safeBaseConfigArgs 中静态压空。
+		return extra, nil
+	}
+	if varName != "clean" && varName != "smudge" && varName != "process" && varName != "required" {
+		return extra, nil
+	}
+	if strings.ContainsRune(subsec, '=') {
+		return nil, fmt.Errorf("unsafe git filter subsection name %q", subsec)
+	}
+	dedup := "filter\x00" + subsec
+	if seen[dedup] {
+		return extra, nil
+	}
+	seen[dedup] = true
+	return append(extra,
+		"-c", "filter."+subsec+".clean=",
+		"-c", "filter."+subsec+".smudge=",
+		"-c", "filter."+subsec+".process=",
+		"-c", "filter."+subsec+".required=false",
+	), nil
+}
+
+func appendPairedDisableArgs(extra []string, seen map[string]bool, section, subsec, varName, k1, k2 string) ([]string, error) {
+	if varName != k1 && varName != k2 {
+		return extra, nil
+	}
+	if strings.ContainsRune(subsec, '=') {
+		return nil, fmt.Errorf("unsafe git %s subsection name %q", section, subsec)
+	}
+	dedup := section + "\x00" + subsec
+	if seen[dedup] {
+		return extra, nil
+	}
+	seen[dedup] = true
+	return append(extra,
+		"-c", section+"."+subsec+"."+k1+"=",
+		"-c", section+"."+subsec+"."+k2+"=",
+	), nil
+}
+
+func appendRemoteDisableArgs(
+	extra []string, seen map[string]bool,
+	subsec, varName, val string, preserveStdRemotePacks bool,
+) ([]string, error) {
+	if varName != "uploadpack" && varName != "receivepack" && varName != "vcs" {
+		return extra, nil
+	}
+	if strings.ContainsRune(subsec, '=') {
+		return nil, fmt.Errorf("unsafe git remote subsection name %q", subsec)
+	}
+	trimmedVal := strings.TrimSpace(val)
+	if preserveStdRemotePacks {
+		if (varName == "uploadpack" && trimmedVal == "git-upload-pack") ||
+			(varName == "receivepack" && trimmedVal == "git-receive-pack") {
+			// 已通过 rejectUnsafeFetchConfig 放行的标准值不再覆写为空串，避免破坏合法远端 Push/Pull。
+			return extra, nil
+		}
+	}
+	dedup := "remote\x00" + subsec + "\x00" + varName
+	if seen[dedup] {
+		return extra, nil
+	}
+	seen[dedup] = true
+	return append(extra, "-c", "remote."+subsec+"."+varName+"="), nil
+}
+
+func appendProtocolDisableArgs(extra []string, seen map[string]bool, subsec, varName string) ([]string, error) {
+	if varName != "allow" || isAllowedGitProtocol(subsec) {
+		return extra, nil
+	}
+	if strings.ContainsRune(subsec, '=') {
+		return nil, fmt.Errorf("unsafe git protocol subsection name %q", subsec)
+	}
+	dedup := "protocol\x00" + subsec
+	if seen[dedup] {
+		return extra, nil
+	}
+	seen[dedup] = true
+	return append(extra, "-c", "protocol."+subsec+".allow=never"), nil
 }
