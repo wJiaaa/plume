@@ -88,7 +88,7 @@ func (s *Store) loadAndSyncUserEntriesLocked() (userEntriesDoc, error) {
 
 func (s *Store) persistUserEntriesDocLocked(doc userEntriesDoc) error {
 	var activeUsers []UserEntry
-	var b strings.Builder
+	var contents []string
 	for _, e := range doc.Entries {
 		if e.Status != StatusActive {
 			continue
@@ -100,16 +100,9 @@ func (s *Store) persistUserEntriesDocLocked(doc userEntriesDoc) error {
 			UpdatedAt:      e.UpdatedAt,
 			LastPromptedAt: e.LastPromptedAt,
 		})
+		contents = append(contents, e.Content)
 	}
-	if len(activeUsers) > 0 {
-		b.WriteString("# User Memory\n\n")
-		for _, u := range activeUsers {
-			b.WriteString("- ")
-			b.WriteString(u.Content)
-			b.WriteByte('\n')
-		}
-	}
-	mdText := b.String()
+	mdText := renderUserMemoryMarkdown(contents)
 	doc.MarkdownHash = hashMarkdown(mdText)
 
 	rawDoc, err := json.MarshalIndent(doc, "", "\t")
@@ -237,10 +230,23 @@ func (s *Store) persistProjectEntriesDocLocked(canonical, dir string, doc projec
 	metaPath := filepath.Join(dir, projectMetaName)
 
 	var lessons []string
-	var summaryBlocks []string
-	// 渲染 MEMORY.md 时始终将高所有权（用户明示/纠正）条目排在最前，模型推断摘要排在后方。
-	ordered := slices.Clone(doc.Entries)
-	slices.SortStableFunc(ordered, func(a, b Entry) int {
+	var summaryEntries []Entry
+	for _, e := range doc.Entries {
+		if e.Status != StatusActive {
+			continue
+		}
+		switch e.Kind {
+		case KindLesson, KindConvention:
+			lessons = append(lessons, e.Content)
+		case KindSummary:
+			if strings.TrimSpace(e.Content) != "" {
+				summaryEntries = append(summaryEntries, e)
+			}
+		}
+	}
+	// 渲染 MEMORY.md 时始终将高所有权（用户明示/纠正）条目排在最前，模型推断摘要排在后方；
+	// learned.md 则严格保留 doc.Entries 的原列表顺序，避免单条编辑或删除恢复导致条序跳变。
+	slices.SortStableFunc(summaryEntries, func(a, b Entry) int {
 		if a.Ownership != b.Ownership {
 			if a.Ownership > b.Ownership {
 				return -1
@@ -249,18 +255,9 @@ func (s *Store) persistProjectEntriesDocLocked(canonical, dir string, doc projec
 		}
 		return 0
 	})
-	for _, e := range ordered {
-		if e.Status != StatusActive {
-			continue
-		}
-		switch e.Kind {
-		case KindLesson, KindConvention:
-			lessons = append(lessons, e.Content)
-		case KindSummary:
-			if t := strings.TrimSpace(e.Content); t != "" {
-				summaryBlocks = append(summaryBlocks, t)
-			}
-		}
+	summaryBlocks := make([]string, 0, len(summaryEntries))
+	for _, e := range summaryEntries {
+		summaryBlocks = append(summaryBlocks, strings.TrimSpace(e.Content))
 	}
 
 	learnedText := renderLearnedMarkdown(lessons)

@@ -59,16 +59,11 @@ func (s *Store) writeUserEntriesLocked(entries []UserEntry) error {
 	if err := atomicWriteFile(filepath.Join(s.rootDir, userJSONName), raw, 0o600); err != nil {
 		return err
 	}
-	var b strings.Builder
-	if len(entries) > 0 {
-		b.WriteString("# User Memory\n\n")
-		for _, e := range entries {
-			b.WriteString("- ")
-			b.WriteString(e.Content)
-			b.WriteByte('\n')
-		}
+	contents := make([]string, 0, len(entries))
+	for _, e := range entries {
+		contents = append(contents, e.Content)
 	}
-	return atomicWriteFile(s.UserMemoryFilePath(), []byte(b.String()), 0o600)
+	return atomicWriteFile(s.UserMemoryFilePath(), []byte(renderUserMemoryMarkdown(contents)), 0o600)
 }
 
 func (s *Store) invalidateProjectFrozenLocked(canonicalProject string) {

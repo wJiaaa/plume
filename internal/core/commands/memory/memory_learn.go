@@ -336,37 +336,79 @@ func replaceAllCaseAware(s, oldStr, newStr string, foldCase bool) string {
 	return re.ReplaceAllLiteralString(s, newStr)
 }
 
+const userMemoryHeader = "# User Memory\n\n"
+
 func parseLearnedMarkdown(raw string) []string {
 	var out []string
+	curIdx := -1
 	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if curIdx >= 0 {
+			if strings.HasPrefix(line, "  ") {
+				out[curIdx] += "\n" + line[2:]
+				continue
+			}
+			if strings.HasPrefix(line, "\t") {
+				out[curIdx] += "\n" + line[1:]
+				continue
+			}
+		}
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			curIdx = -1
 			continue
 		}
-		if strings.HasPrefix(trimmed, "- ") {
-			trimmed = strings.TrimSpace(trimmed[2:])
-		} else if strings.HasPrefix(trimmed, "* ") {
-			trimmed = strings.TrimSpace(trimmed[2:])
+		var item string
+		switch {
+		case strings.HasPrefix(line, "- "):
+			item = line[2:]
+			if strings.TrimSpace(item) == "" {
+				curIdx = -1
+				continue
+			}
+		case strings.HasPrefix(trimmed, "- "):
+			item = strings.TrimSpace(trimmed[2:])
+		case strings.HasPrefix(trimmed, "* "):
+			item = strings.TrimSpace(trimmed[2:])
+		default:
+			item = trimmed
 		}
-		if trimmed != "" {
-			out = append(out, trimmed)
+		if item == "" {
+			curIdx = -1
+			continue
 		}
+		out = append(out, item)
+		curIdx = len(out) - 1
 	}
 	return out
 }
 
-func renderLearnedMarkdown(entries []string) string {
+func renderMarkdownBullets(header string, entries []string) string {
 	if len(entries) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(learnedHeader)
+	b.WriteString(header)
 	for _, item := range entries {
+		norm := strings.ReplaceAll(item, "\r\n", "\n")
+		lines := strings.Split(norm, "\n")
 		b.WriteString("- ")
-		b.WriteString(item)
+		b.WriteString(lines[0])
 		b.WriteByte('\n')
+		for _, cont := range lines[1:] {
+			b.WriteString("  ")
+			b.WriteString(cont)
+			b.WriteByte('\n')
+		}
 	}
 	return b.String()
+}
+
+func renderLearnedMarkdown(entries []string) string {
+	return renderMarkdownBullets(learnedHeader, entries)
+}
+
+func renderUserMemoryMarkdown(entries []string) string {
+	return renderMarkdownBullets(userMemoryHeader, entries)
 }
 
 func validateLearnedBudget(entries []string) error {
