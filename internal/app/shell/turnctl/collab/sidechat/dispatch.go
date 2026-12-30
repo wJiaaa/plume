@@ -28,55 +28,91 @@ type dispatchRecord struct {
 }
 
 type dispatchStore struct {
-	items sync.Map
-	seq   atomic.Uint64
+	items       sync.Map // 不可变主键（CallID，无 CallID 时退回不可变 TaskID）-> dispatchRecord
+	byTaskID    sync.Map // TaskID 二级索引 -> 不可变主键
+	byQueueItem sync.Map // QueueItemID 二级索引 -> 不可变主键
+	seq         atomic.Uint64
+}
+
+func dispatchPrimaryKey(item collabdata.SideChatDispatchItem) string {
+	return cmp.Or(strings.TrimSpace(item.CallID), strings.TrimSpace(item.TaskID))
 }
 
 func (ds *dispatchStore) upsert(rec dispatchRecord, nowMs int64) dispatchRecord {
-	key := cmp.Or(strings.TrimSpace(rec.Item.TaskID), strings.TrimSpace(rec.Item.CallID))
+	rec.Item.CallID = strings.TrimSpace(rec.Item.CallID)
+	rec.Item.TaskID = strings.TrimSpace(rec.Item.TaskID)
+	rec.Item.QueueItemID = strings.TrimSpace(rec.Item.QueueItemID)
+	key := dispatchPrimaryKey(rec.Item)
 	if key == "" {
 		return rec
 	}
-	rec.Item.TaskID = cmp.Or(strings.TrimSpace(rec.Item.TaskID), key)
+	rec.Item.TaskID = cmp.Or(rec.Item.TaskID, key)
 	rec.Item.UpdatedAt = nowMs
-	if prev, ok := ds.items.Load(key); ok {
-		rec.Seq = prev.(dispatchRecord).Seq
+	if prevRaw, ok := ds.items.Load(key); ok {
+		prev := prevRaw.(dispatchRecord)
+		rec.Seq = prev.Seq
+		if oldQID := strings.TrimSpace(prev.Item.QueueItemID); oldQID != "" && oldQID != rec.Item.QueueItemID {
+			ds.byQueueItem.Delete(oldQID)
+		}
+		if oldTID := strings.TrimSpace(prev.Item.TaskID); oldTID != "" && oldTID != rec.Item.TaskID {
+			ds.byTaskID.Delete(oldTID)
+		}
 	} else {
 		rec.Seq = ds.seq.Add(1)
 	}
 	ds.items.Store(key, rec)
+	if rec.Item.TaskID != "" {
+		ds.byTaskID.Store(rec.Item.TaskID, key)
+	}
+	if rec.Item.QueueItemID != "" {
+		ds.byQueueItem.Store(rec.Item.QueueItemID, key)
+	}
 	if all := ds.snapshotSorted(); len(all) > maxDispatches {
 		for _, old := range all[:len(all)-maxDispatches] {
-			ds.items.Delete(old.Item.TaskID)
+			ds.deleteRecord(old)
 		}
 	}
 	return rec
 }
 
+func (ds *dispatchStore) deleteRecord(rec dispatchRecord) {
+	key := dispatchPrimaryKey(rec.Item)
+	if key != "" {
+		ds.items.Delete(key)
+	}
+	if tid := strings.TrimSpace(rec.Item.TaskID); tid != "" {
+		ds.byTaskID.Delete(tid)
+	}
+	if qid := strings.TrimSpace(rec.Item.QueueItemID); qid != "" {
+		ds.byQueueItem.Delete(qid)
+	}
+}
+
 func (ds *dispatchStore) find(taskID, callID string) (dispatchRecord, bool) {
-	if tid := strings.TrimSpace(taskID); tid != "" {
-		if raw, ok := ds.items.Load(tid); ok {
+	// 优先以不可变主键 CallID 直查，再按 TaskID / QueueItemID 二级索引回查，杜绝改写主键遗留幽灵记录。
+	if cid := strings.TrimSpace(callID); cid != "" {
+		if raw, ok := ds.items.Load(cid); ok {
 			return raw.(dispatchRecord), true
 		}
 	}
-	cid := strings.TrimSpace(callID)
-	if cid == "" {
+	tid := strings.TrimSpace(taskID)
+	if tid == "" {
 		return dispatchRecord{}, false
 	}
-	if raw, ok := ds.items.Load(cid); ok {
+	if pk, ok := ds.byTaskID.Load(tid); ok {
+		if raw, exists := ds.items.Load(pk); exists {
+			return raw.(dispatchRecord), true
+		}
+	}
+	if raw, ok := ds.items.Load(tid); ok {
 		return raw.(dispatchRecord), true
 	}
-	var found dispatchRecord
-	ok := false
-	ds.items.Range(func(_, v any) bool {
-		rec := v.(dispatchRecord)
-		if rec.Item.CallID == cid && (!ok || rec.Seq > found.Seq) {
-			found = rec
-			ok = true
+	if pk, ok := ds.byQueueItem.Load(tid); ok {
+		if raw, exists := ds.items.Load(pk); exists {
+			return raw.(dispatchRecord), true
 		}
-		return true
-	})
-	return found, ok
+	}
+	return dispatchRecord{}, false
 }
 
 func (ds *dispatchStore) snapshotSorted() []dispatchRecord {
@@ -234,8 +270,10 @@ func (m *Module) applyDispatchAction(
 ) (string, error) {
 	text := cmp.Or(strings.TrimSpace(rec.Item.Instruction), strings.TrimSpace(rec.Item.Title))
 	switch act {
-	case "enqueue", "queue", "main", "retry":
+	case "enqueue", "queue", "main":
 		return "", m.dispatchToMainEnqueue(ctx, rec, text)
+	case "retry":
+		return "", m.retryDispatchByDestination(ctx, rec, text, req)
 	case "steer":
 		if rec.Item.ParentSessionID == "" || text == "" {
 			return "", fmt.Errorf("%w: steer requires parentSessionId and instruction", collab.ErrInvalidArgument)
@@ -282,44 +320,77 @@ func (m *Module) applyDispatchAction(
 		}
 		return "", nil
 	case "here", "do_here":
-		if rec.Item.ChildSessionID == "" || text == "" {
-			return "", fmt.Errorf("%w: do_here requires childSessionId and instruction", collab.ErrInvalidArgument)
-		}
-		if _, err := m.svc.Start(ctx, collab.StartRequest{
-			CallerOwner: ModuleID,
-			SessionID:   rec.Item.ChildSessionID,
-			Prompt:      text,
-		}); err != nil {
-			return "", err
-		}
-		rec.Item.Destination = "here"
-		rec.Item.TargetSessionID = rec.Item.ChildSessionID
-		rec.Item.Status = collabdata.DispatchRunning
-		m.ensureDispatchRegistered(ctx, rec, delivery.TaskRunning)
-		return "", nil
+		return "", m.dispatchToHere(ctx, rec, text)
 	case "new", "new_session":
 		return "", m.dispatchToNewSession(ctx, rec, text, req)
 	case "peer", "existing":
-		target := strings.TrimSpace(req.Target)
-		if target == "" || rec.Item.ParentSessionID == "" || text == "" {
-			return "", fmt.Errorf("%w: peer dispatch requires target, parentSessionId, and instruction", collab.ErrInvalidArgument)
-		}
-		res, err := m.svc.PeerSend(ctx, rec.Item.ParentSessionID, ModuleID, collab.PeerSendRequest{
-			To:              target,
-			Message:         text,
-			FromLabelSuffix: locales.ChatFromSideChat(),
-		})
-		if err != nil {
-			return "", err
-		}
-		rec.Item.Destination = "existing"
-		rec.Item.TargetSessionID = cmp.Or(res.ToSession, target)
-		rec.Item.TargetTitle = cmp.Or(res.ToLabel, res.ToName, rec.Item.TargetSessionID)
-		rec.Item.Status = collabdata.DispatchDone
-		return "", nil
+		return "", m.dispatchToPeer(ctx, rec, text, req)
 	default:
 		return "", fmt.Errorf("%w: unsupported dispatch action %q", collab.ErrInvalidArgument, act)
 	}
+}
+
+func (m *Module) retryDispatchByDestination(
+	ctx context.Context,
+	rec *dispatchRecord,
+	text string,
+	req collabdata.SideChatDispatchActionRequest,
+) error {
+	switch strings.ToLower(strings.TrimSpace(rec.Item.Destination)) {
+	case "here":
+		return m.dispatchToHere(ctx, rec, text)
+	case "new":
+		return m.dispatchToNewSession(ctx, rec, text, req)
+	case "existing", "peer":
+		retryReq := req
+		retryReq.Target = cmp.Or(strings.TrimSpace(req.Target), strings.TrimSpace(rec.Item.TargetSessionID))
+		return m.dispatchToPeer(ctx, rec, text, retryReq)
+	default:
+		return m.dispatchToMainEnqueue(ctx, rec, text)
+	}
+}
+
+func (m *Module) dispatchToHere(ctx context.Context, rec *dispatchRecord, text string) error {
+	if rec.Item.ChildSessionID == "" || text == "" {
+		return fmt.Errorf("%w: do_here requires childSessionId and instruction", collab.ErrInvalidArgument)
+	}
+	if _, err := m.svc.Start(ctx, collab.StartRequest{
+		CallerOwner: ModuleID,
+		SessionID:   rec.Item.ChildSessionID,
+		Prompt:      text,
+	}); err != nil {
+		return err
+	}
+	rec.Item.Destination = "here"
+	rec.Item.TargetSessionID = rec.Item.ChildSessionID
+	rec.Item.Status = collabdata.DispatchRunning
+	m.ensureDispatchRegistered(ctx, rec, delivery.TaskRunning)
+	return nil
+}
+
+func (m *Module) dispatchToPeer(
+	ctx context.Context,
+	rec *dispatchRecord,
+	text string,
+	req collabdata.SideChatDispatchActionRequest,
+) error {
+	target := strings.TrimSpace(req.Target)
+	if target == "" || rec.Item.ParentSessionID == "" || text == "" {
+		return fmt.Errorf("%w: peer dispatch requires target, parentSessionId, and instruction", collab.ErrInvalidArgument)
+	}
+	res, err := m.svc.PeerSend(ctx, rec.Item.ParentSessionID, ModuleID, collab.PeerSendRequest{
+		To:              target,
+		Message:         text,
+		FromLabelSuffix: locales.ChatFromSideChat(),
+	})
+	if err != nil {
+		return err
+	}
+	rec.Item.Destination = "existing"
+	rec.Item.TargetSessionID = cmp.Or(res.ToSession, target)
+	rec.Item.TargetTitle = cmp.Or(res.ToLabel, res.ToName, rec.Item.TargetSessionID)
+	rec.Item.Status = collabdata.DispatchDone
+	return nil
 }
 
 func (m *Module) dispatchToMainEnqueue(ctx context.Context, rec *dispatchRecord, text string) error {
@@ -342,9 +413,6 @@ func (m *Module) dispatchToMainEnqueue(ctx context.Context, rec *dispatchRecord,
 	}
 	if res.QueueItemID != "" {
 		rec.Item.QueueItemID = res.QueueItemID
-		if !rec.LedgerRegistered {
-			rec.Item.TaskID = res.QueueItemID
-		}
 	}
 	rec.Item.Destination = "main"
 	rec.Item.TargetSessionID = rec.Item.ParentSessionID
@@ -389,7 +457,20 @@ func (m *Module) dispatchToNewSession(
 	}
 	var parent session.Summary
 	if st := m.store(); st != nil && rec.Item.ParentSessionID != "" {
-		parent, _ = st.Get(ctx, rec.Item.ParentSessionID)
+		var err error
+		parent, err = st.Get(ctx, rec.Item.ParentSessionID)
+		if err != nil {
+			return err
+		}
+	}
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		// 跟随主会话时必须显式继承父模型/Harness 并经严格校验，禁止退回全局默认或绕过缺引擎守卫。
+		mdl, err := m.svc.ResolveInheritedModel(ctx, parent.ID, parent.Model, parent.HarnessID)
+		if err != nil {
+			return err
+		}
+		model = strings.TrimSpace(mdl.Id)
 	}
 	res, err := m.svc.Launch(ctx, collab.LaunchRequest{
 		CallerOwner:     ModuleID,
@@ -400,7 +481,7 @@ func (m *Module) dispatchToNewSession(
 		Title:           rec.Item.Title,
 		Prompt:          text,
 		StartTurn:       true,
-		Model:           strings.TrimSpace(req.Model),
+		Model:           model,
 		ThinkingEffort:  cmp.Or(strings.TrimSpace(req.ThinkingEffort), parent.ThinkingEffort),
 		ReportBack:      req.ReportBack,
 		CallIn:          rec.Item.ChildSessionID,
@@ -483,7 +564,7 @@ func (m *Module) ensureDispatchRegistered(ctx context.Context, rec *dispatchReco
 	if rec == nil || rec.LedgerRegistered || rec.Item.TaskID == "" || rec.Item.ParentSessionID == "" {
 		return
 	}
-	saved, _, err := m.svc.RegisterTask(ctx, ModuleID, delivery.TaskRecord{
+	_, _, err := m.svc.RegisterTask(ctx, ModuleID, delivery.TaskRecord{
 		ID:              rec.Item.TaskID,
 		ParentSessionID: rec.Item.ParentSessionID,
 		ChildSessionID:  rec.Item.ChildSessionID,
@@ -496,7 +577,6 @@ func (m *Module) ensureDispatchRegistered(ctx context.Context, rec *dispatchReco
 	})
 	if err == nil {
 		rec.LedgerRegistered = true
-		rec.Item.TaskID = cmp.Or(saved.ID, rec.Item.TaskID)
 	}
 }
 

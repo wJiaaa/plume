@@ -150,6 +150,7 @@ type app struct {
 	nativeWeb          *webbridge.Bridge
 	steward            *capabilities.Steward
 	pluginPersistReady atomic.Bool
+	shortcutsRestored  atomic.Bool
 	closing            atomic.Bool
 	screenHost         *screenhost.Service
 	pluginRT           atomic.Pointer[pluginruntime.Runtime]

@@ -93,7 +93,7 @@ func buildCustomizePopover(
 			notify()
 		},
 		OnCard: func(card ui.Element) {
-			card.Focusable().FocusRing(false).Ref(&st.CustomizeMenuHandle)
+			card.TabStop(false).FocusRing(false).AutoFocus(ui.FocusOptions{PreventScroll: true}).Ref(&st.CustomizeMenuHandle)
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
 				st.CustomizeMenuOpen = false
 				setIdx(-1)
@@ -167,7 +167,7 @@ func buildCustomizePopover(
 								s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })), s.SingleLine(true),
 							)
 						},
-					})
+					}).KeepFocus()
 				})
 			})
 		},
@@ -201,7 +201,7 @@ func buildCustomizePopover(
 						}
 					},
 				})
-				el.Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				el.KeepFocus().Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					if idxSig.Get() == idx {
 						return s.Background(cur.CardHover)
 					}
@@ -286,7 +286,7 @@ func buildPluginsPopover(
 			notify()
 		},
 		OnCard: func(card ui.Element) {
-			card.Focusable().FocusRing(false).Ref(&st.PluginsMenuHandle)
+			card.TabStop(false).FocusRing(false).AutoFocus(ui.FocusOptions{PreventScroll: true}).Ref(&st.PluginsMenuHandle)
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
 				st.PluginsMenuOpen = false
 				setIdx(-1)

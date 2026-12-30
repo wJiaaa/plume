@@ -135,7 +135,8 @@ func (s *pluginAssetImageStore) resolve(
 	if _, loaded := s.inflight.LoadOrStore(key, struct{}{}); loaded {
 		return nil, false
 	}
-	if !s.reserveSlot(pid) {
+	cnt, reserved := s.reserveSlot(pid)
+	if !reserved {
 		s.inflight.Delete(key)
 		return nil, false
 	}
@@ -144,30 +145,43 @@ func (s *pluginAssetImageStore) resolve(
 	uiCtx := theme.TryCurrentUI()
 	// 仅在存在活跃异步 UI 调度器时卸载后台协程，无头同步单测直接就地完成解码。
 	if uiCtx != nil {
-		go func() {
-			defer s.inflight.Delete(key)
-			if lifeCtx != nil && lifeCtx.Err() != nil {
-				return
-			}
-			bmp := loadAndDecodeStagedImage(stagedDir, relUI, normSide)
-			if epochPtr.Load() != startEpoch || (lifeCtx != nil && lifeCtx.Err() != nil) {
-				return
-			}
-			s.entries.Store(key, &assetImageEntry{ready: true, bmp: bmp})
-			if bmp != nil {
-				s.bumpRevAsync(uiCtx)
-			}
-		}()
+		go s.decodeAndCacheAsset(lifeCtx, key, stagedDir, normSide, cnt, epochPtr, startEpoch, func() {
+			s.bumpRevAsync(uiCtx)
+		})
 		return nil, false
 	}
-	defer s.inflight.Delete(key)
-	bmp := loadAndDecodeStagedImage(stagedDir, relUI, normSide)
-	if epochPtr.Load() != startEpoch {
+	return s.decodeAndCacheAsset(lifeCtx, key, stagedDir, normSide, cnt, epochPtr, startEpoch, s.bumpRevSync)
+}
+
+func (s *pluginAssetImageStore) decodeAndCacheAsset(
+	lifeCtx context.Context,
+	key assetImageCacheKey,
+	stagedDir string,
+	normSide int,
+	cnt *atomic.Int32,
+	epochPtr *atomic.Uint64,
+	startEpoch uint64,
+	onStored func(),
+) (*ui.Bitmap, bool) {
+	stored := false
+	defer func() {
+		s.inflight.Delete(key)
+		// 因为取消、换代或解码异常未入缓存时仍占着配额，所以退出前归还本次预留的计数器槽位。
+		if !stored {
+			cnt.Add(-1)
+		}
+	}()
+	if lifeCtx != nil && lifeCtx.Err() != nil {
+		return nil, false
+	}
+	bmp := loadAndDecodeStagedImage(stagedDir, key.relPath, normSide)
+	if epochPtr.Load() != startEpoch || (lifeCtx != nil && lifeCtx.Err() != nil) {
 		return nil, false
 	}
 	s.entries.Store(key, &assetImageEntry{ready: true, bmp: bmp})
-	if bmp != nil {
-		s.bumpRevSync()
+	stored = true
+	if bmp != nil && onStored != nil {
+		onStored()
 	}
 	return bmp, bmp != nil
 }
@@ -184,14 +198,14 @@ func (s *pluginAssetImageStore) isDeclaredForPlugin(host *Host, pluginID, rawRef
 	return stagedOK && isDeclaredStagedImageAsset(assets, relUI)
 }
 
-func (s *pluginAssetImageStore) reserveSlot(pluginID string) bool {
+func (s *pluginAssetImageStore) reserveSlot(pluginID string) (*atomic.Int32, bool) {
 	val, _ := s.counts.LoadOrStore(pluginID, &atomic.Int32{})
 	cnt := val.(*atomic.Int32)
 	if cnt.Add(1) > maxDecodedAssetsPerPlugin {
 		cnt.Add(-1)
-		return false
+		return nil, false
 	}
-	return true
+	return cnt, true
 }
 
 func (s *pluginAssetImageStore) clearPlugin(pluginID string) {

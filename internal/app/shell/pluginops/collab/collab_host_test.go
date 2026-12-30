@@ -73,6 +73,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		svc := turncollab.New(turncollab.Deps{
 			App:            a,
 			Runtime:        rt,
+			Store:          store,
 			ReloadSessions: func() { reconciled.Add(1) },
 			StartTurn: func(view *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 				// 触发 StartTurn 拒启前关闭 store，使 LIFO 删库补偿失败并走 OnSessionReconcile。
@@ -81,10 +82,11 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 			},
 		})
 		t.Cleanup(svc.Close)
-		host := New(Deps{Service: svc, Runtime: rt})
+		host := New(Deps{Service: svc})
 
 		var capDeps capext.Deps
-		host.BindCapextDeps(&capDeps, store)
+		capDeps.CollabSubsessionOps = host.SubsessionOps()
+		capDeps.PeerSessionOps = host.PeerOps()
 		_, launchErr := capDeps.CollabSubsessionOps.Launch(ctx, pluginapi.SubsessionLaunchRequest{
 			ParentSessionID: parent.ID,
 			Owner:           "plume.subagents",
@@ -539,17 +541,27 @@ func TestApprovalChangeReleasesReadySiblingReportImmediately(t *testing.T) {
 		}
 	})
 
-	svc := turncollab.New(turncollab.Deps{App: a, Runtime: rt})
+	peerOps := stubPeerApprovalOps{app: a, rt: rt}
+	rt.Collab.SetApprovalProbe(func(ctx context.Context, sessionIDs []string) map[string]bool {
+		live := peerOps.LiveStatuses(ctx, sessionIDs)
+		if len(live) == 0 {
+			return nil
+		}
+		waiting := make(map[string]bool, len(live))
+		for sid, info := range live {
+			if info.WaitingApproval {
+				waiting[sid] = true
+			}
+		}
+		return waiting
+	})
+	svc := turncollab.New(turncollab.Deps{App: a, Runtime: rt, Store: store})
 	t.Cleanup(svc.Close)
-	host := New(Deps{Service: svc, Runtime: rt})
 
 	releasedCh := make(chan delivery.SpawnedReportItem, 2)
 	rt.Collab.SpawnedReports().SetEnqueue(func(item delivery.SpawnedReportItem) {
 		releasedCh <- item
 	})
-
-	deps := capext.Deps{PeerOps: stubPeerApprovalOps{app: a, rt: rt}}
-	host.BindCapextDeps(&deps, store)
 
 	sr := rt.Collab.SpawnedReports()
 	sr.RegisterSibling("origin-1", "sib-a", "Worker A")

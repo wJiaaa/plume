@@ -175,3 +175,32 @@ func TestUserScrollingPausesPreparation(t *testing.T) {
 		t.Fatalf("停下近一秒应已继续预搭，实际 %d 行", n)
 	}
 }
+
+func TestScrollRestartsPreparationAfterPreviousRunCompletes(t *testing.T) {
+	h := mountWarmList(t, 200, always)
+	// 先停稳直到首轮预搭彻底结束（w.cancel == nil，覆盖视口上方 60 行）。
+	for range 260 {
+		h.Advance(16 * time.Millisecond)
+	}
+	afterFirstRun := len(h.built)
+	if afterFirstRun < 60 {
+		t.Fatalf("首轮静止预搭行数不足：%d", afterFirstRun)
+	}
+	if afterFirstRun >= 180 {
+		t.Fatalf("首轮预搭不应覆盖远端全部行：%d", afterFirstRun)
+	}
+
+	// 滚动到尚未预搭的更靠前区域，停稳后应重新调度并继续预搭新视口附近的行。
+	at := ui.Point{X: 200, Y: 160}
+	for range 40 {
+		h.Scroll(at, 0, -240)
+		h.Advance(16 * time.Millisecond)
+	}
+	afterScroll := len(h.built)
+	for range 200 {
+		h.Advance(16 * time.Millisecond)
+	}
+	if len(h.built) <= afterScroll {
+		t.Fatalf("上一轮预搭结束后滚动并停稳应重启预搭：scroll=%d final=%d", afterScroll, len(h.built))
+	}
+}

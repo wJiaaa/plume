@@ -186,3 +186,42 @@ func TestSideChatSettingsConfirmCloseRollbackAndRetry(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestSideChatSettingsStateOverlayGuardAndReset(t *testing.T) {
+	st := &SideChatState{}
+	models := []kit.ModelPickerOption{
+		{ID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
+	}
+	palSig := ui.NewSignal(newSideChatTestPalette(false))
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+			BuildSideChatPage(SideChatHost{
+				KeyPrefix: "sc-guard",
+				State:     st,
+				Models:    func() []kit.ModelPickerOption { return models },
+			})
+		})
+	}, 640, 560)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	if st.HasChildOverlay() {
+		t.Fatal("initial SideChatState.HasChildOverlay must be false")
+	}
+	zh := locales.In("zh-Hans")
+	if err := tt.Click(zh.SettingsSideChatModelTitle()); err != nil {
+		t.Fatalf("open model picker: %v", err)
+	}
+	tt.Frame()
+	if !st.HasChildOverlay() {
+		t.Fatal("opening model picker must mark SideChatState.HasChildOverlay true")
+	}
+	st.ResetOverlays()
+	tt.Frame()
+	if st.HasChildOverlay() {
+		t.Fatal("ResetOverlays must close model picker and clear HasChildOverlay")
+	}
+	assertCleanReactive(t, tt)
+}

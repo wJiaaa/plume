@@ -173,14 +173,15 @@ func ResolvePermission(in PermissionInputs) PermissionResolution {
 // WriteGrantSubject 计算文件写入的直接父目录精确授权键 write:<canonical-parent-dir>（不隐式递归子目录）。
 // 严禁对文件系统根目录、用户主目录 ~、Plume DataDir、.plume/.claude 等项目敏感配置区及持久化凭据目录签发目录级授权，命中返回空串。
 func WriteGrantSubject(scope workspace.Scope, targetPath string) string {
-	abs := workspace.Canonical(targetPath)
-	if abs == "" {
+	pair, ok := workspace.ExpandPathPair(scope.CWD, targetPath)
+	if !ok || pair.Canon == "" {
 		return ""
 	}
-	if workspace.IsProjectSensitiveConfigPath(abs) {
+	if workspace.IsProjectSensitiveConfigPath(pair.Canon) {
 		return ""
 	}
-	parent := workspace.Canonical(filepath.Dir(abs))
+	parent := workspace.Canonical(filepath.Dir(pair.Canon))
+	parentLex := filepath.Dir(pair.Lexical)
 	if parent == "" || filepath.Dir(parent) == parent {
 		return ""
 	}
@@ -192,7 +193,10 @@ func WriteGrantSubject(scope workspace.Scope, targetPath string) string {
 	if scope.DataDir != "" && workspace.IsDataDirPath(scope.DataDir, parent) {
 		return ""
 	}
-	if hasProtectedDirSegment(parent, ".plume") || hasProtectedDirSegment(parent, ".claude") || workspace.IsPersistenceOrCredWritePath(parent) {
+	if hasProtectedDirSegment(parent, ".plume") || hasProtectedDirSegment(parent, ".claude") ||
+		hasProtectedDirSegment(parentLex, ".plume") || hasProtectedDirSegment(parentLex, ".claude") ||
+		workspace.IsPersistenceOrCredWritePath(parentLex) || workspace.IsPersistenceOrCredWritePath(parent) ||
+		workspace.IsPersistenceOrCredWritePath(pair.Lexical) {
 		return ""
 	}
 	return "write:" + parent

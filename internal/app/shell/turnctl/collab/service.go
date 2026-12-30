@@ -168,7 +168,18 @@ func New(deps Deps) *Service {
 	if deps.Store != nil {
 		svc.storeOverride.Store(deps.Store)
 	}
-	svc.BindRuntimeCallbacks(deps.ListTools, deps.PeerLiveStatuses, deps.PeerOnLetterSent)
+	if deps.ListTools != nil {
+		fn := deps.ListTools
+		svc.listToolsFn.Store(&fn)
+	}
+	if deps.PeerLiveStatuses != nil {
+		fn := deps.PeerLiveStatuses
+		svc.peerLiveFn.Store(&fn)
+	}
+	if deps.PeerOnLetterSent != nil {
+		fn := deps.PeerOnLetterSent
+		svc.peerOnLetterSent.Store(&fn)
+	}
 	return svc
 }
 
@@ -188,27 +199,12 @@ func (s *Service) SetStoreOverride(store *session.Store) {
 	s.storeOverride.Store(store)
 }
 
-// BindRuntimeCallbacks 通过 atomic.Pointer 无锁原子更新工具清单与同伴实时态回调，杜绝后台并发读写数据竞态。
-func (s *Service) BindRuntimeCallbacks(
-	listTools ListToolsFunc,
-	liveStatuses PeerLiveStatusesFunc,
-	onLetterSent PeerOnLetterSentFunc,
-) {
+// PeerLiveStatuses 批量查询同伴会话的实时运行、待审批、权限与工作树分支状态（优先使用构造期注入回调）。
+func (s *Service) PeerLiveStatuses(ctx context.Context, ids []string) map[string]PeerLiveInfo {
 	if s == nil {
-		return
+		return nil
 	}
-	if listTools != nil {
-		fn := listTools
-		s.listToolsFn.Store(&fn)
-	}
-	if liveStatuses != nil {
-		fn := liveStatuses
-		s.peerLiveFn.Store(&fn)
-	}
-	if onLetterSent != nil {
-		fn := onLetterSent
-		s.peerOnLetterSent.Store(&fn)
-	}
+	return s.peerLiveStatuses(ctx, ids)
 }
 
 func (s *Service) listToolsCallback() ListToolsFunc {
@@ -495,6 +491,10 @@ func (s *Service) onSubsessionCreatedUI(sum session.Summary) {
 		return
 	}
 	s.app.InsertSessionSummary(sum, 0)
+	// 带 Fork 历史或已有消息的会话禁止预建空壳 SessionView，留给 EnsureSessionLoaded/ShowSession 完整水合 SQLite 历史。
+	if sum.MessageCount > 0 || strings.TrimSpace(sum.ForkedFrom) != "" {
+		return
+	}
 	_, _ = s.app.EnsureSessionView(sum.ID)
 }
 

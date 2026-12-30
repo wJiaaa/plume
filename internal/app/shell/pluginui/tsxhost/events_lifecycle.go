@@ -253,6 +253,7 @@ func (b *pluginHostBridge) invokeRPCWithIdentity(ctx context.Context, id *mounte
 		if errors.As(err, &apiErr) && apiErr.Code == pluginapi.CodeProcessExited {
 			if b.rec.identity.CompareAndSwap(id, nil) {
 				b.rec.initialStateRaw.Store(nil)
+				b.rec.pendingMounted.Store(nil)
 			}
 		}
 		b.reportError(err)
@@ -365,17 +366,18 @@ func (b *pluginHostBridge) ensureMountedMode(ctx context.Context, syncSiblings b
 }
 
 func (b *pluginHostBridge) finishMountCommit(ctx context.Context, id *mountedIdentity, emitState []byte, err error, syncSiblings bool) {
-	// 必须在 identity 提交并唤醒单飞等待者之后再发射 mounted 事件，
-	// 避免插件侧 onEvent("mounted") 或并发 ui.publish 误读到未提交的空身份。
+	// 必须在 identity 提交并唤醒单飞等待者之后再投递 mounted 事件；
+	// 先写入 pendingMounted 再检查 viewMounted，保证即使 eagerMount 早于 viewFn 完成也能在 markViewMounted 后必发一次。
 	if err == nil && id != nil && len(emitState) > 0 && !b.rec.closed.Load() && b.rec.app != nil {
-		b.rec.app.Emit("mounted", map[string]any{
+		payload := map[string]any{
 			"initialState":       decodeJSONAny(emitState),
 			"instanceGeneration": id.instanceGen,
 			"mountSeq":           id.mountSeq,
-		})
+		}
+		b.rec.pendingMounted.Store(&payload)
 	}
-	// 冷挂载提交（或失败收尾）后自动投递在途合批的 host.tool_card.updated / host.session.deleted，绝不丢失终态。
-	if !b.rec.closed.Load() && b.rec.viewMounted.Load() {
+	// 挂载提交（或失败收尾）后统一调度排空待投递的 mounted / host.tool_card.updated / host.session.deleted。
+	if b.rec.isHostEventReady() {
 		b.rec.scheduleFlushPendingHostEvents()
 	}
 	// 因为同插件常由多个联动表面组成（如 page + page_sidebar），子进程重启后任一表面被交互唤醒时，
@@ -584,6 +586,7 @@ func (c *Controller) ResetInstance(pluginID string, stoppedGen uint64) {
 		}
 		if rec.identity.CompareAndSwap(cur, nil) {
 			rec.initialStateRaw.Store(nil)
+			rec.pendingMounted.Store(nil)
 		}
 	}
 }

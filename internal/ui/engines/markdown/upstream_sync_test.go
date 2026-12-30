@@ -492,3 +492,26 @@ func TestRemovedFocusedLinkDoesNotTransferFocusToReplacement(t *testing.T) {
 	}
 	assertCleanTester(t, tt)
 }
+
+func TestInlineDollarMathPreservesShellVariablesAndSkillMentions(t *testing.T) {
+	var asked []string
+	opts := &Options{
+		Extensions: parser.Default | parser.ExtDollarMath,
+		InlineMath: func(tex string, _ float32) (InlineObject, bool) {
+			asked = append(asked, tex)
+			return InlineObject{Width: 18, Height: 10, Depth: 4, Draw: func(*ui.Painter, ui.Rect) {}}, true
+		},
+	}
+	src := "路径 $HOME/$USER 与技能 $skill1 和 $skill2 同段时，公式 $x^2$ 仍正常渲染。"
+	tt, st := rvView(t, ui.NewSignal(src), opts)
+	defer tt.Close()
+
+	got := rvParaText(t, st, 1)
+	if !strings.Contains(got, "$HOME/$USER") || !strings.Contains(got, "$skill1 和 $skill2") {
+		t.Fatalf("Shell 变量与技能名不应被单美元公式吞没：got=%q asked=%q", got, asked)
+	}
+	if len(asked) != 1 || asked[0] != "x^2" {
+		t.Fatalf("仅合法行内公式 x^2 应交给 InlineMath：asked=%q", asked)
+	}
+	assertCleanTester(t, tt)
+}

@@ -27,22 +27,16 @@ func (rec *surfaceRecord) initToolCardSnapshot(raw json.RawMessage) {
 	rec.lastToolCardRaw.Store(&cp)
 }
 
-func (rec *surfaceRecord) isHostEventReady(hasMountUI bool) bool {
-	if rec == nil || rec.closed.Load() || rec.app == nil {
-		return false
-	}
-	if !rec.viewMounted.Load() {
-		return false
-	}
-	return !hasMountUI || rec.identity.Load() != nil
+func (rec *surfaceRecord) isHostEventReady() bool {
+	return rec != nil && !rec.closed.Load() && rec.app != nil && rec.viewMounted.Load()
 }
 
-func (rec *surfaceRecord) markViewMounted(hasMountUI bool) {
+func (rec *surfaceRecord) markViewMounted() {
 	if rec == nil || rec.closed.Load() {
 		return
 	}
 	rec.viewMounted.Store(true)
-	if rec.isHostEventReady(hasMountUI) {
+	if rec.isHostEventReady() {
 		rec.scheduleFlushPendingHostEvents()
 	}
 }
@@ -51,7 +45,7 @@ func (rec *surfaceRecord) scheduleFlushPendingHostEvents() {
 	if rec == nil || rec.closed.Load() || rec.app == nil {
 		return
 	}
-	if rec.pendingToolCardRaw.Load() == nil && rec.pendingSessionDelRaw.Load() == nil {
+	if rec.pendingMounted.Load() == nil && rec.pendingToolCardRaw.Load() == nil && rec.pendingSessionDelRaw.Load() == nil {
 		return
 	}
 	// 通过主线程 uiCtx.Post 串行排空待投递宿主事件，在零互斥锁前提下保证投递严格按最新帧单调保序。
@@ -63,8 +57,11 @@ func (rec *surfaceRecord) scheduleFlushPendingHostEvents() {
 }
 
 func (rec *surfaceRecord) flushPendingHostEvents() {
-	if rec == nil || rec.closed.Load() || rec.app == nil || !rec.viewMounted.Load() {
+	if !rec.isHostEventReady() {
 		return
+	}
+	if ptr := rec.pendingMounted.Swap(nil); ptr != nil {
+		rec.app.Emit("mounted", *ptr)
 	}
 	if ptr := rec.pendingToolCardRaw.Swap(nil); ptr != nil {
 		rec.app.Emit(EventHostToolCardUpdated, decodeJSONAny(*ptr))
@@ -74,7 +71,7 @@ func (rec *surfaceRecord) flushPendingHostEvents() {
 	}
 }
 
-func (rec *surfaceRecord) pushToolCardUpdate(raw json.RawMessage, hasMountUI bool) bool {
+func (rec *surfaceRecord) pushToolCardUpdate(raw json.RawMessage) bool {
 	if rec == nil || rec.closed.Load() || rec.spec.SlotKind != pluginapi.UISlotToolCard {
 		return false
 	}
@@ -89,16 +86,16 @@ func (rec *surfaceRecord) pushToolCardUpdate(raw json.RawMessage, hasMountUI boo
 		}
 	}
 	rec.storeContextRaw(cp)
-	// 冷挂载在途期间合批覆盖为最新一帧，统一经 scheduleFlushPendingHostEvents（uiCtx.Post）串行单发 EventHostToolCardUpdated，
-	// 杜绝同步/异步双发乱序覆写与重复重算，且绝不丢失终态。
+	// 视图脚本未挂载完成期间合批覆盖为最新一帧，统一经 scheduleFlushPendingHostEvents（uiCtx.Post）串行单发，
+	// 杜绝同步/异步双发乱序覆写与重复重算，且不依赖慢速 MountUI 提交即可原位更新。
 	rec.pendingToolCardRaw.Store(&cp)
-	if rec.isHostEventReady(hasMountUI) {
+	if rec.isHostEventReady() {
 		rec.scheduleFlushPendingHostEvents()
 	}
 	return true
 }
 
-func (rec *surfaceRecord) pushSessionDeleted(raw json.RawMessage, hasMountUI bool) bool {
+func (rec *surfaceRecord) pushSessionDeleted(raw json.RawMessage) bool {
 	if rec == nil || rec.closed.Load() {
 		return false
 	}
@@ -107,7 +104,7 @@ func (rec *surfaceRecord) pushSessionDeleted(raw json.RawMessage, hasMountUI boo
 		cp = []byte(`{}`)
 	}
 	rec.pendingSessionDelRaw.Store(&cp)
-	if rec.isHostEventReady(hasMountUI) {
+	if rec.isHostEventReady() {
 		rec.scheduleFlushPendingHostEvents()
 	}
 	return true
@@ -144,7 +141,13 @@ func (c *Controller) syncReusedSurfaceContext(cur *surfaceRecord, spec MountSpec
 		}
 	}
 	if cur.spec.SlotKind == pluginapi.UISlotToolCard {
-		cur.pushToolCardUpdate(spec.InitialContext, c.host.Lifecycle.MountUI != nil)
+		// 仅当调用方传入的新 InitialContext 与创建期快照不同时才视为新帧，
+		// 避免首帧 Render 或父级重绘复用时用过期的 spec.InitialContext 覆写已推送的更新。
+		nextInit := bytes.TrimSpace(spec.InitialContext)
+		if !bytes.Equal(bytes.TrimSpace(cur.spec.InitialContext), nextInit) {
+			cur.spec.InitialContext = bytes.Clone(nextInit)
+			cur.pushToolCardUpdate(nextInit)
+		}
 		return
 	}
 	nextCtx := bytes.TrimSpace(spec.InitialContext)
@@ -175,7 +178,7 @@ func (c *Controller) UpdateToolCardContext(surfaceID string, raw json.RawMessage
 	if !ok || rec == nil || rec.closed.Load() || rec.spec.SlotKind != pluginapi.UISlotToolCard {
 		return false, false
 	}
-	return true, rec.pushToolCardUpdate(raw, c.host.Lifecycle.MountUI != nil)
+	return true, rec.pushToolCardUpdate(raw)
 }
 
 // DispatchHostEvent 按槽位类型、可选插件 ID 与可选会话 ID 向匹配的活跃外部 TSX 表面推送通用宿主事件
@@ -197,7 +200,6 @@ func (c *Controller) DispatchHostEvent(
 	}
 	pid := strings.TrimSpace(pluginID)
 	sid := strings.TrimSpace(sessionID)
-	hasMountUI := c.host.Lifecycle.MountUI != nil
 	decoded := decodeHostEventPayload(payload)
 	sent := 0
 	for _, rec := range *snap {
@@ -216,13 +218,13 @@ func (c *Controller) DispatchHostEvent(
 		switch event {
 		case EventHostToolCardUpdated:
 			if rec.spec.SlotKind == pluginapi.UISlotToolCard {
-				if rec.pushToolCardUpdate(payload, hasMountUI) {
+				if rec.pushToolCardUpdate(payload) {
 					sent++
 				}
 				continue
 			}
 		case EventHostSessionDeleted:
-			if rec.pushSessionDeleted(payload, hasMountUI) {
+			if rec.pushSessionDeleted(payload) {
 				sent++
 			}
 			continue

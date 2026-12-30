@@ -112,7 +112,11 @@ func TestSessionStewardGateAndTrustedPersistence(t *testing.T) {
 		Desktop: desktop,
 		Steward: h.app.steward,
 		ExtraDeps: func(deps *capext.Deps) error {
-			h.app.collab.BindCapextDeps(deps, h.store)
+			h.app.nativeCollab.SetStoreOverride(h.store)
+			deps.WorktreeCoord = h.app.worktreeCoord
+			deps.StopSessionSync = h.app.nativeCollab.StopSessionExpectedTurnSync
+			deps.CollabSubsessionOps = h.app.collab.SubsessionOps()
+			deps.PeerSessionOps = h.app.collab.PeerOps()
 			return nil
 		},
 	})

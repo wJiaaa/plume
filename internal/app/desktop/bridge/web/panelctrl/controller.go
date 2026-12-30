@@ -41,7 +41,7 @@ type Controller struct {
 	// 以下字段严格归属 UI 主线程单所有权，仅在主线程访问。
 	panelTabSessions   map[int]string
 	userDismissedPanel map[string]bool
-	userPinnedTab      map[string]bool
+	userPinnedTab      map[string]bool // concrete surfID -> pinned
 	lastPanelTabTitle  map[string]string
 }
 
@@ -156,11 +156,49 @@ func (c *Controller) SetPreviewEnabled(enabled bool) {
 
 // BrowserSurfaceID 返回指定面板标签 ID 对应的多实例浏览器表面标识（browser:<tabID>）。
 func (c *Controller) BrowserSurfaceID(tabID int) string {
-	base := string(statewf.PanelBrowser)
+	return panelSurfaceID(statewf.PanelBrowser, tabID)
+}
+
+// PreviewSurfaceID 返回指定面板标签 ID 对应的多实例交互网页预览表面标识（web-preview:<tabID>）。
+func (c *Controller) PreviewSurfaceID(tabID int) string {
+	return panelSurfaceID(statewf.PanelWebPreview, tabID)
+}
+
+func panelSurfaceID(kind statewf.PanelTabKind, tabID int) string {
+	base := string(kind)
 	if tabID > 0 {
 		return fmt.Sprintf("%s:%d", base, tabID)
 	}
 	return base
+}
+
+// ParseBrowserTabID 从具体浏览器表面 ID（browser:<tabID>）解析面板标签 ID，不匹配时返回 0。
+func ParseBrowserTabID(surfaceID string) int {
+	if !isConcreteSurface(string(statewf.PanelBrowser), surfaceID) {
+		return 0
+	}
+	return parsePanelTabIDFromSurface(surfaceID)
+}
+
+// ResolvePrimarySurfaceID 线程安全地返回指定会话池关联的具体浏览器表面 ID（无记录时回退 "browser"）。
+func (c *Controller) ResolvePrimarySurfaceID(poolSID string) string {
+	if c == nil {
+		return string(statewf.PanelBrowser)
+	}
+	// 仅在调用方给出显式 SID 时查询线程安全的 BrowserManager，避免后台协程回落读取主线程 activeSessionID。
+	return c.resolveSurfaceID(c.canonicalPoolKey(poolSID), "")
+}
+
+func (c *Controller) canonicalPoolKey(raw string) string {
+	sid := strings.TrimSpace(raw)
+	if sid == "" {
+		return ""
+	}
+	if svc := c.Service(); svc != nil && svc.BrowserManager() != nil {
+		poolSID, _ := svc.BrowserManager().ResolveActor(sid, "", "")
+		return strings.TrimSpace(poolSID)
+	}
+	return sid
 }
 
 // WatchLocal 订阅浏览器局部高频状态刷新（同帧 CAS 合并）。
@@ -193,25 +231,31 @@ func (c *Controller) NotifyPreview() {
 	}
 }
 
-// BindPanelTabSession 记录外层浏览器面板标签与工作区会话池的映射（须在 UI 主线程调用）。
+// BindPanelTabSession 记录外层浏览器面板标签与工作区会话池的映射，并同步主表面索引（须在 UI 主线程调用）。
 func (c *Controller) BindPanelTabSession(panelTabID int, poolSID string) {
 	if c == nil || panelTabID <= 0 {
 		return
 	}
-	c.panelTabSessions[panelTabID] = strings.TrimSpace(poolSID)
+	sid := strings.TrimSpace(poolSID)
+	c.panelTabSessions[panelTabID] = sid
+	c.rememberPrimarySurface(c.canonicalPoolKey(sid), c.BrowserSurfaceID(panelTabID))
 }
 
-// IsUserPinnedTab 返回用户在指定会话或表面多 Agent 期间是否手动切过标签（须在 UI 主线程调用）。
-func (c *Controller) IsUserPinnedTab(key string) bool {
-	return c != nil && c.userPinnedTab[strings.TrimSpace(key)]
+// IsUserPinnedTab 返回用户在指定浏览器表面 surfID 上多 Agent 期间是否手动切过标签（须在 UI 主线程调用）。
+func (c *Controller) IsUserPinnedTab(surfID string) bool {
+	k := strings.TrimSpace(surfID)
+	return c != nil && k != "" && c.userPinnedTab[k]
 }
 
-// SetUserPinnedTab 标记或清除用户的手动锁定标签意图（须在 UI 主线程调用）。
-func (c *Controller) SetUserPinnedTab(key string, pinned bool) {
+// SetUserPinnedTab 按单一键 surfID 标记或清除用户的手动锁定标签意图（须在 UI 主线程调用）。
+func (c *Controller) SetUserPinnedTab(surfID string, pinned bool) {
 	if c == nil {
 		return
 	}
-	k := strings.TrimSpace(key)
+	k := strings.TrimSpace(surfID)
+	if k == "" {
+		return
+	}
 	if pinned {
 		c.userPinnedTab[k] = true
 		return

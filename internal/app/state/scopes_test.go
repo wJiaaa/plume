@@ -579,3 +579,43 @@ func TestWatchPopoutModalOpenTracksEnvCardDefaultConfirm(t *testing.T) {
 		t.Fatalf("死监听：%v", got)
 	}
 }
+
+func TestResolveSessionWebViewTargetMatchesSessionWindowID(t *testing.T) {
+	const sid = "sess-offer-popout"
+	wantWinID := SessionWindowID(sid)
+
+	a := &App{}
+	sw := &SessionPopoutWindow{SessionID: sid}
+	popPane := sw.EnsurePane()
+	a.SessionWindows = map[string]*SessionPopoutWindow{sid: sw}
+
+	// 1. 通过 cp 参数解析：与 WindowForPane(popPane).WindowID 单一事实源一致。
+	if pop, winID, _ := ResolveSessionWebViewTarget(a, popPane); !pop || winID != wantWinID || winID != a.WindowForPane(popPane).WindowID {
+		t.Fatalf("cp 路径 WindowID 必须与 SessionWindowID/WindowForPane 一致：pop=%v got=%q want=%q", pop, winID, wantWinID)
+	}
+
+	// 2. 通过 RenderPane 解析：同样返回 SessionWindowID。
+	a.MainWindow().RenderPane = popPane
+	if pop, winID, _ := ResolveSessionWebViewTarget(a, nil); !pop || winID != wantWinID {
+		t.Fatalf("RenderPane 路径 WindowID 必须返回 SessionWindowID：pop=%v got=%q want=%q", pop, winID, wantWinID)
+	}
+	a.MainWindow().RenderPane = nil
+
+	// 3. 通过当前渲染窗口 BindWindowPopout 解析：同样返回 SessionWindowID。
+	var gotPop bool
+	var gotWinID string
+	tt := ui.NewTester(func() {
+		a.BindWindowPopout(sw)
+		gotPop, gotWinID, _ = ResolveSessionWebViewTarget(a, nil)
+	}, 200, 120)
+	defer tt.Close()
+	tt.Frame()
+	if !gotPop || gotWinID != wantWinID {
+		t.Fatalf("WindowPopout 路径 WindowID 必须返回 SessionWindowID：pop=%v got=%q want=%q", gotPop, gotWinID, wantWinID)
+	}
+
+	// 4. 主窗回退：返回 MainWindowID。
+	if pop, winID, _ := ResolveSessionWebViewTarget(a, a.PrimaryPane()); pop || winID != MainWindowID {
+		t.Fatalf("主窗路径必须返回 MainWindowID：pop=%v got=%q want=%q", pop, winID, MainWindowID)
+	}
+}

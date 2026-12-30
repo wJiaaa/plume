@@ -178,6 +178,7 @@ func (c *paneController) triggerDispatchAction(item collabdata.SideChatDispatchI
 		ChildSessionID:  cmp.Or(item.ChildSessionID, c.boundChildSig.Peek()),
 		Title:           item.Title,
 		Instruction:     item.Instruction,
+		Target:          item.TargetSessionID,
 	}
 	c.host.DispatchAction(req, func(res collabdata.SideChatDispatchActionResult, err error) {
 		if !c.mounted {

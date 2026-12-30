@@ -132,12 +132,12 @@ type Host struct {
 	UserPinnedTab      func(tabID int, sessionID string) bool
 	SetUserPinnedTab   func(tabID int, sessionID string, pinned bool)
 
-	Navigate        func(tabID int, sessionID, webTabID, op string) error
-	OpenFromOmnibox func(tabID int, sessionID, cwd, input string, newTab bool) error
+	Navigate        func(tabID int, sessionID, webTabID, op string, done func(error))
+	OpenFromOmnibox func(tabID int, sessionID, cwd, input string, newTab bool, done func(error))
 	SwitchTab       func(tabID int, sessionID, webTabID string) error
 	CloseTab        func(tabID int, sessionID, webTabID string) error
-	WakeTab         func(tabID int, sessionID, webTabID string) error
-	SetViewport     func(tabID int, sessionID, webTabID string, vp browserdata.ViewportSpec) error
+	WakeTab         func(tabID int, sessionID, webTabID string, done func(error))
+	SetViewport     func(tabID int, sessionID, webTabID string, vp browserdata.ViewportSpec, done func(error))
 	OpenDevTools    func(tabID int, sessionID, webTabID string) error
 	OpenExternal    func(rawURL string) error
 	RecoverCrash    func(tabID int, sessionID, webTabID string) error

@@ -85,9 +85,9 @@ func (o OfferView) IsExpired(now time.Time) bool {
 	return !now.Before(time.UnixMilli(o.ExpiresAt))
 }
 
-// WorktreeAllowed 报告当前会话所在目录是否支持开启独立 Git Worktree。
+// WorktreeAllowed 报告当前会话所在目录是否已明确支持开启独立 Git Worktree（未知态 nil 视为不允许）。
 func (o OfferView) WorktreeAllowed() bool {
-	return o.WorktreeSupported == nil || *o.WorktreeSupported
+	return o.WorktreeSupported != nil && *o.WorktreeSupported
 }
 
 // Equal 按值精确比较两个 OfferView 快照。
@@ -132,9 +132,9 @@ type SpawnProposalView struct {
 	IsHandOff         bool           `json:"isHandOff,omitempty"`
 }
 
-// WorktreeAllowed 报告当前提案是否允许启用独立 Git Worktree。
+// WorktreeAllowed 报告当前提案是否已明确允许启用独立 Git Worktree（未知态 nil 视为不允许）。
 func (p SpawnProposalView) WorktreeAllowed() bool {
-	return p.WorktreeSupported == nil || *p.WorktreeSupported
+	return p.WorktreeSupported != nil && *p.WorktreeSupported
 }
 
 // EffectiveStatus 解析提案在目标会话视图与当前时间下的最终展示状态。

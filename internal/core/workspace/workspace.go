@@ -57,10 +57,17 @@ type Scope struct {
 	ChatWorkspaceRoot string
 }
 
+// PathPair 保存同一路径的两种视图：未解符号链接的词法绝对路径（Lexical）与逐段解软链后的规范路径（Canon）。
+// 安全写边界校验同时检查双视图，防止工作区内 .git 等受保护目录经软链指向普通目录后绕过拦截。
+type PathPair struct {
+	Lexical string
+	Canon   string
+}
+
 // ExpandAndAbs 将相对路径按 cwd 解析并展开开头的 ~。
 func ExpandAndAbs(cwd, raw string) string {
-	abs, _ := expandAndAbsChecked(cwd, raw)
-	return abs
+	pair, _ := ExpandPathPair(cwd, raw)
+	return pair.Canon
 }
 
 // stripWindowsExtendedPrefix 剥离 Windows 扩展设备路径前缀（\\?\UNC\、\\.\UNC\、\\?\、\\.\），防止绕过路径边界检查。
@@ -155,16 +162,20 @@ func isASCIIAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
-func expandAndAbsChecked(cwd, raw string) (string, bool) {
+// ExpandPathPair 将 raw 相对于 cwd 解析为未解符号链接的词法绝对路径（Lexical）与逐段解软链后的规范路径（Canon），
+// 并报告规范化是否成功（无软链循环且存在有效基准目录）。
+func ExpandPathPair(cwd, raw string) (PathPair, bool) {
 	p := strings.TrimSpace(NormalizeWindowsPath(DecodeFileURI(raw), runtime.GOOS))
 	if p == "" {
 		if cwd != "" {
-			return canonicalDepth(cwd, 0)
+			canon, ok := canonicalDepth(cwd, 0)
+			return PathPair{Lexical: filepath.Clean(stripWindowsExtendedPrefix(cwd)), Canon: canon}, ok
 		}
 		if wd, err := os.Getwd(); err == nil && !IsFilesystemRoot(wd) {
-			return canonicalDepth(wd, 0)
+			canon, ok := canonicalDepth(wd, 0)
+			return PathPair{Lexical: filepath.Clean(stripWindowsExtendedPrefix(wd)), Canon: canon}, ok
 		}
-		return "", false
+		return PathPair{}, false
 	}
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -180,11 +191,13 @@ func expandAndAbsChecked(cwd, raw string) (string, bool) {
 			}
 		}
 		if base == "" {
-			return "", false
+			return PathPair{}, false
 		}
 		p = joinRawPath(base, p)
 	}
-	return canonicalDepth(p, 0)
+	lexical := filepath.Clean(stripWindowsExtendedPrefix(p))
+	canon, ok := canonicalDepth(p, 0)
+	return PathPair{Lexical: lexical, Canon: canon}, ok
 }
 
 // Canonical 解析路径中的真实符号链接（包含断裂软链），防止通过软链父目录或未落盘软链目标逃逸工作区。
@@ -367,7 +380,13 @@ func isLexicallyWithin(root, target string) bool {
 
 // relWithinCaseAware 在大小写不敏感平台（macOS/Windows）先折叠大小写再求相对路径，防大小写变体绕过边界。
 func relWithinCaseAware(root, target string) (string, bool) {
-	r, t := Canonical(root), Canonical(target)
+	return relWithinLexicalCaseAware(Canonical(root), Canonical(target))
+}
+
+// relWithinLexicalCaseAware 纯词法求相对路径（不解软链），供双视路径边界校验使用。
+func relWithinLexicalCaseAware(root, target string) (string, bool) {
+	r := filepath.Clean(stripWindowsExtendedPrefix(root))
+	t := filepath.Clean(stripWindowsExtendedPrefix(target))
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		r = strings.ToLower(r)
 		t = strings.ToLower(t)

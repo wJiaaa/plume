@@ -255,8 +255,16 @@ func (s *Service) ResolveTurnModelOnUI(
 		}
 		return pane.ComposerModel{}, fmt.Errorf("collab: bound model/engine %q is unavailable; refusing silent fallback", id)
 	}
+	wantHarness := strings.TrimSpace(parentHarness)
+	parentModel := ""
+	if parent, ok := s.app.FindSession(parentID); parentID != "" && ok {
+		wantHarness = cmp.Or(wantHarness, strings.TrimSpace(parent.HarnessID))
+		parentModel = strings.TrimSpace(parent.Model)
+	}
 	if sum, ok := s.app.FindSession(sessionID); ok && !sum.IsChild() && sum.SessionKind() == session.SessionKindTop {
-		isTopLevelSpawn = true
+		if wantHarness == "" || strings.TrimSpace(sum.Model) != "" || strings.TrimSpace(sum.HarnessID) != "" {
+			isTopLevelSpawn = true
+		}
 	}
 	if isTopLevelSpawn {
 		if m, ok := s.ResolveTopLevelSpawnModel(sessionID, ""); ok {
@@ -264,23 +272,8 @@ func (s *Service) ResolveTurnModelOnUI(
 		}
 		return pane.ComposerModel{}, errors.New("collab: no model configured to run subsession")
 	}
-	wantHarness := strings.TrimSpace(parentHarness)
-	parentModel := ""
-	if parent, ok := s.app.FindSession(parentID); parentID != "" && ok {
-		wantHarness = cmp.Or(wantHarness, strings.TrimSpace(parent.HarnessID))
-		parentModel = strings.TrimSpace(parent.Model)
-	}
 	if wantHarness != "" {
-		idx := slices.IndexFunc(s.app.Models, func(m pane.ComposerModel) bool {
-			return parentModel != "" && ModelHarnessID(m) == wantHarness && (m.Id == parentModel || m.ModelID == parentModel)
-		})
-		if idx < 0 {
-			idx = slices.IndexFunc(s.app.Models, func(m pane.ComposerModel) bool { return ModelHarnessID(m) == wantHarness })
-		}
-		if idx >= 0 {
-			return s.app.Models[idx], nil
-		}
-		return pane.ComposerModel{}, fmt.Errorf("collab: parent external engine %q is unavailable; refusing silent fallback", wantHarness)
+		return resolveModelForHarness(s.app.Models, wantHarness, parentModel)
 	}
 	for _, cand := range []string{sessionID, parentID} {
 		if m, ok := s.app.ModelForSession(cand); cand != "" && ok {
@@ -291,6 +284,51 @@ func (s *Service) ResolveTurnModelOnUI(
 		return m, nil
 	}
 	return pane.ComposerModel{}, errors.New("collab: no model configured to run subsession")
+}
+
+func resolveModelForHarness(models []pane.ComposerModel, wantHarness, parentModel string) (pane.ComposerModel, error) {
+	idx := slices.IndexFunc(models, func(m pane.ComposerModel) bool {
+		return parentModel != "" && ModelHarnessID(m) == wantHarness && (m.Id == parentModel || m.ModelID == parentModel)
+	})
+	if idx < 0 {
+		idx = slices.IndexFunc(models, func(m pane.ComposerModel) bool { return ModelHarnessID(m) == wantHarness })
+	}
+	if idx >= 0 {
+		return models[idx], nil
+	}
+	return pane.ComposerModel{}, fmt.Errorf("collab: parent external engine %q is unavailable; refusing silent fallback", wantHarness)
+}
+
+// ResolveInheritedModel 经受控 UI 线程严格解析派生会话应继承的父模型与外部引擎，拒绝静默回退全局默认。
+func (s *Service) ResolveInheritedModel(
+	ctx context.Context,
+	parentID, parentModel, parentHarness string,
+) (pane.ComposerModel, error) {
+	var (
+		mdl pane.ComposerModel
+		err error
+	)
+	if callErr := s.callUISync(ctx, func() {
+		if s == nil || s.app == nil {
+			err = errors.New("collab: no model configured to run subsession")
+			return
+		}
+		wantHarness := strings.TrimSpace(parentHarness)
+		if wantHarness == "" && parentID != "" {
+			if parent, ok := s.app.FindSession(parentID); ok {
+				wantHarness = strings.TrimSpace(parent.HarnessID)
+			}
+		}
+		// 存在父 Harness 时必须走严格引擎作用域匹配，避免同名 ModelID 绕过缺引擎守卫误选其他供应商。
+		if wantHarness != "" {
+			mdl, err = resolveModelForHarness(s.app.Models, wantHarness, strings.TrimSpace(parentModel))
+			return
+		}
+		mdl, err = s.ResolveTurnModelOnUI(parentModel, "", parentID, "", false)
+	}); callErr != nil {
+		return pane.ComposerModel{}, callErr
+	}
+	return mdl, err
 }
 
 func applySessionLaunchPolicy(ctx context.Context, store *session.Store, sid, permMode, approvalScope, peerInbound, thinkingEffort string) error {

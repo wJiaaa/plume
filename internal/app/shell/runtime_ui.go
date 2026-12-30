@@ -249,12 +249,13 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 }
 
 // restoreAndBootstrapGlobalShortcuts 在插件目录首轮就绪后恢复持久化全局快捷键，
-// 仅对尚未落盘同步过的启用态 global.shortcut 插件执行一次性冷启动引导，避免 onDemand 插件每次开机常驻。
+// 恢复完成再开放引导门控，并与安装/重装共用同一判定与唤醒入口，避免 onDemand 插件每次开机常驻。
 func (a *app) restoreAndBootstrapGlobalShortcuts(ctx context.Context, pluginRT *pluginruntime.Runtime) {
 	if a == nil || a.screenHost == nil || pluginRT == nil {
 		return
 	}
 	a.screenHost.RestorePersistedShortcuts(pluginRT.IsPluginEnabled)
+	a.shortcutsRestored.Store(true)
 	if ctx == nil {
 		ctx = a.lifecycleCtx()
 	}
@@ -262,51 +263,52 @@ func (a *app) restoreAndBootstrapGlobalShortcuts(ctx context.Context, pluginRT *
 		if ctx.Err() != nil {
 			return
 		}
-		if entry.Status != "enabled" || !pluginDeclaresCapability(entry.Capabilities, string(pluginapi.CapGlobalShortcut)) {
+		if !a.shouldBootstrapGlobalShortcut(pluginRT, entry.ID) {
 			continue
 		}
-		if a.screenHost.HasPersistedShortcutState(entry.ID) {
-			continue
-		}
-		wakeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		// 引导失败仅跳过，不阻塞其余插件初始化，用户打开设置页或点击入口时仍可再次触发注册。
-		_, _ = pluginRT.EnsurePluginReady(wakeCtx, entry.ID)
-		cancel()
+		a.wakePluginForGlobalShortcut(ctx, pluginRT, entry.ID)
 	}
 }
 
 func (a *app) bootstrapPluginGlobalShortcutIfNeeded(pluginID string) {
-	if a == nil || a.screenHost == nil || a.RT == nil {
-		return
-	}
-	pid := strings.TrimSpace(pluginID)
-	if pid == "" || a.screenHost.HasPersistedShortcutState(pid) {
+	if a == nil || a.screenHost == nil || a.RT == nil || !a.shortcutsRestored.Load() {
 		return
 	}
 	pluginRT := a.pluginRT.Load()
-	if pluginRT == nil || !pluginRT.IsPluginEnabled(pid) {
-		return
-	}
-	declares := false
-	for _, entry := range pluginRT.CatalogSnapshot() {
-		if entry.ID == pid && entry.Status == "enabled" {
-			declares = pluginDeclaresCapability(entry.Capabilities, string(pluginapi.CapGlobalShortcut))
-			break
-		}
-	}
-	if !declares {
+	pid := strings.TrimSpace(pluginID)
+	if !a.shouldBootstrapGlobalShortcut(pluginRT, pid) {
 		return
 	}
 	lifeCtx := a.lifecycleCtx()
 	a.RT.Spawn(func() {
-		if lifeCtx.Err() != nil || a.screenHost.HasPersistedShortcutState(pid) {
-			return
-		}
-		wakeCtx, cancel := context.WithTimeout(lifeCtx, 15*time.Second)
-		defer cancel()
-		// 仅在热启用后补一次轻量唤醒让插件向 screenhost 注册默认热键，失败不影响主流程。
-		_, _ = pluginRT.EnsurePluginReady(wakeCtx, pid)
+		a.wakePluginForGlobalShortcut(lifeCtx, pluginRT, pid)
 	})
+}
+
+func (a *app) shouldBootstrapGlobalShortcut(pluginRT *pluginruntime.Runtime, pluginID string) bool {
+	if a == nil || a.screenHost == nil || pluginRT == nil {
+		return false
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" || a.screenHost.HasPersistedShortcutState(pid) || !pluginRT.IsPluginEnabled(pid) {
+		return false
+	}
+	for _, entry := range pluginRT.CatalogSnapshot() {
+		if entry.ID == pid && entry.Status == "enabled" {
+			return pluginDeclaresCapability(entry.Capabilities, string(pluginapi.CapGlobalShortcut))
+		}
+	}
+	return false
+}
+
+func (a *app) wakePluginForGlobalShortcut(ctx context.Context, pluginRT *pluginruntime.Runtime, pid string) {
+	if ctx.Err() != nil || a.screenHost.HasPersistedShortcutState(pid) || !pluginRT.IsPluginEnabled(pid) {
+		return
+	}
+	wakeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	// 引导失败仅跳过，不阻塞其余插件初始化，用户打开设置页或点击入口时仍可再次触发注册。
+	_, _ = pluginRT.EnsurePluginReady(wakeCtx, pid)
 }
 
 func pluginDeclaresCapability(caps []string, want string) bool {

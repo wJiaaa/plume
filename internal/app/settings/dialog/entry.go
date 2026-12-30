@@ -104,6 +104,7 @@ type Host struct {
 	worktree                *worktreeset.State
 	browser                 *browserset.State
 	subagents               *subagentset.State
+	sideChat                *collabset.SideChatState
 	pluginsView             *pluginsview.State
 	streaming               *streamview.State
 	motion                  *motionview.State

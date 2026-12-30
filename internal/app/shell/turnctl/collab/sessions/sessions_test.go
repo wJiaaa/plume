@@ -177,7 +177,7 @@ func TestSessionsToolsPermanentRegistration(t *testing.T) {
 
 func TestSessionsToolsStaticContextHook(t *testing.T) {
 	ctx := context.Background()
-	store, _, _, _, svc, _ := newSessionsTestEnv(t)
+	store, app, rt, _, _, wtCoord := newSessionsTestEnv(t)
 
 	origin, err := store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", CWD: "/repo", Title: "Main Origin"})
 	if err != nil {
@@ -197,17 +197,24 @@ func TestSessionsToolsStaticContextHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.BindRuntimeCallbacks(nil, func(_ context.Context, ids []string) map[string]collab.PeerLiveInfo {
-		out := map[string]collab.PeerLiveInfo{}
-		for _, id := range ids {
-			out[id] = collab.PeerLiveInfo{
-				Running:       true,
-				WaitingReason: "DYNAMIC-WAIT-SENTINEL",
-				CurrentTodo:   "DYNAMIC-TODO-SENTINEL",
+	svc := collab.New(collab.Deps{
+		App:           app,
+		Runtime:       rt,
+		Store:         store,
+		WorktreeCoord: wtCoord,
+		PeerLiveStatuses: func(_ context.Context, ids []string) map[string]collab.PeerLiveInfo {
+			out := map[string]collab.PeerLiveInfo{}
+			for _, id := range ids {
+				out[id] = collab.PeerLiveInfo{
+					Running:       true,
+					WaitingReason: "DYNAMIC-WAIT-SENTINEL",
+					CurrentTodo:   "DYNAMIC-TODO-SENTINEL",
+				}
 			}
-		}
-		return out
-	}, nil)
+			return out
+		},
+	})
+	t.Cleanup(svc.Close)
 
 	mod := New(svc, Options{})
 	res, err := mod.Hook().TransformModelContext(ctx, agent.ModelContextInput{SessionID: child.ID})

@@ -256,8 +256,13 @@ func buildDataCell(
 				return s.Of(s.Background(s.Transparent), s.BorderWidth(0))
 			}
 		}),
-	).OnClick(func() {
+	).Focusable().OnClick(func() {
 		st.SelectedCell.Set(pos)
+	})
+	cellEl.OnPress(func(down bool) {
+		if down {
+			cellEl.Focus()
+		}
 	})
 	if cell.Text != "" {
 		cellEl.Tooltip(cell.Text)

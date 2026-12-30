@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/settings/appearance"
+	collabset "plume/internal/app/settings/dialog/collab"
 	scriptssettings "plume/internal/app/settings/dialog/scripts"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/settings/storage"
@@ -177,6 +178,7 @@ func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
 	h.worktree = prev.worktree
 	h.browser = prev.browser
 	h.subagents = prev.subagents
+	h.sideChat = prev.sideChat
 	h.pluginsView = prev.pluginsView
 	h.streaming = prev.streaming
 	h.motion = prev.motion
@@ -218,6 +220,16 @@ func (h *Host) storageHost() *storage.Host {
 	return h.Storage
 }
 
+func (h *Host) sideChatState() *collabset.SideChatState {
+	if h == nil {
+		return &collabset.SideChatState{}
+	}
+	if h.sideChat == nil {
+		h.sideChat = &collabset.SideChatState{}
+	}
+	return h.sideChat
+}
+
 // WatchHasChildOverlay 响应式单源聚合设置域各子页（模型、外观、存储归档、脚本、常规授权、命令、个性化、动效、默认模型与原生扩展页）的子浮层与弹窗打开态。
 func (h *Host) WatchHasChildOverlay() bool {
 	if h == nil {
@@ -237,7 +249,8 @@ func (h *Host) WatchHasChildOverlay() bool {
 		h.usageState().HasChildOverlay() ||
 		h.worktreeState().HasChildOverlay() ||
 		h.browserState().HasChildOverlay() ||
-		h.subagentsState().HasChildOverlay()
+		h.subagentsState().HasChildOverlay() ||
+		h.sideChatState().HasChildOverlay()
 }
 
 // HasChildOverlay 非追踪报告设置域是否存在任一未关闭的子浮层或弹窗（与 WatchHasChildOverlay 同源）。
@@ -295,6 +308,9 @@ func (h *Host) CloseChildOverlays() {
 	}
 	if h.subagents != nil {
 		h.subagents.ResetOverlays()
+	}
+	if h.sideChat != nil {
+		h.sideChat.ResetOverlays()
 	}
 }
 

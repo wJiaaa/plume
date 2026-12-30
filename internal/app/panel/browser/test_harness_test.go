@@ -137,18 +137,22 @@ func (h *panelTestHarness) host(inlineHeaderTabs bool) *Host {
 		OnVisibilityChange: func(_ int, shown bool) {
 			h.visibilities = append(h.visibilities, shown)
 		},
-		Navigate: func(_ int, _, webTabID, op string) error {
+		Navigate: func(_ int, _, webTabID, op string, done func(error)) {
 			h.navOps = append(h.navOps, [2]string{webTabID, op})
 			if op == "reload" {
 				h.snap.RedirectLoopBlocked = false
 			}
-			return nil
+			if done != nil {
+				done(nil)
+			}
 		},
-		OpenFromOmnibox: func(tabID int, sessionID, cwd, input string, newTab bool) error {
+		OpenFromOmnibox: func(tabID int, sessionID, cwd, input string, newTab bool, done func(error)) {
 			h.omniboxCalls = append(h.omniboxCalls, recordedOmniboxCall{
 				tabID: tabID, sessionID: sessionID, cwd: cwd, input: input, newTab: newTab,
 			})
-			return nil
+			if done != nil {
+				done(nil)
+			}
 		},
 		SwitchTab: func(_ int, _, webTabID string) error {
 			h.switchCalls = append(h.switchCalls, webTabID)
@@ -169,7 +173,7 @@ func (h *panelTestHarness) host(inlineHeaderTabs bool) *Host {
 			h.snap.Tabs = next
 			return nil
 		},
-		WakeTab: func(_ int, _, webTabID string) error {
+		WakeTab: func(_ int, _, webTabID string, done func(error)) {
 			h.wakeCalls = append(h.wakeCalls, webTabID)
 			for i := range h.snap.Tabs {
 				if h.snap.Tabs[i].ID == webTabID {
@@ -177,16 +181,20 @@ func (h *panelTestHarness) host(inlineHeaderTabs bool) *Host {
 					h.snap.Tabs[i].Loaded = true
 				}
 			}
-			return nil
+			if done != nil {
+				done(nil)
+			}
 		},
-		SetViewport: func(_ int, _, webTabID string, vp browserdata.ViewportSpec) error {
+		SetViewport: func(_ int, _, webTabID string, vp browserdata.ViewportSpec, done func(error)) {
 			h.viewportCalls = append(h.viewportCalls, vp)
 			for i := range h.snap.Tabs {
 				if h.snap.Tabs[i].ID == webTabID {
 					h.snap.Tabs[i].Viewport = vp
 				}
 			}
-			return nil
+			if done != nil {
+				done(nil)
+			}
 		},
 		OpenDevTools: func(_ int, _, webTabID string) error {
 			h.devToolsCalls = append(h.devToolsCalls, webTabID)

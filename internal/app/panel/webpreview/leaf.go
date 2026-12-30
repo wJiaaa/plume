@@ -81,7 +81,7 @@ func (l *Leaf) Dispose(tabID int) {
 	}
 }
 
-// OpenSnapshot 让指定标签显示目标网页，返回它原先显示的另一个网页（没有时为空），由宿主放回对话。
+// OpenSnapshot 让指定标签显式激活目标网页并递增激活序号，返回它原先显示的另一个网页（没有时为空），由宿主放回对话。
 func OpenSnapshot(h *Host, ref statewf.PanelTabRef, snapshotID, title string) (previous string) {
 	if h == nil || !ref.Valid() {
 		return ""
@@ -97,6 +97,7 @@ func OpenSnapshot(h *Host, ref statewf.PanelTabRef, snapshotID, title string) (p
 	}
 	st.Visible = true
 	st.MountSeq++
+	st.ActivateSeq++
 	h.notifyPersist(ref.ID)
 	return previous
 }

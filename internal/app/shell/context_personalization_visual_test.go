@@ -80,7 +80,7 @@ func TestContextPopoverNoFileExpansion(t *testing.T) {
 	}
 }
 
-func TestContextPopoverRendersRecordedKernelManifest(t *testing.T) {
+func TestContextPopoverOmitsRecordedKernelManifest(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
@@ -132,19 +132,17 @@ func TestContextPopoverRendersRecordedKernelManifest(t *testing.T) {
 	h.tester.Frame()
 
 	m := locales.In("zh")
-	for _, want := range []string{
-		m.ContextManifestTitle(),
-		m.PromptPresetCoding() + " · architect (" + m.ContextManifestRolePolicyReplace() + ")",
-		m.ContextManifestReadOnlyPlan(),
-		m.ContextManifestReadOnlyPolicy(),
-		m.ContextManifestToolsSummary(5, 11),
-		m.ContextManifestLayerCharter(),
-		m.ContextManifestLayerKnowledge(),
-		m.ContextManifestTrimmedWarn(1, "plugin.extra"),
-		m.ContextManifestRebuildTools(),
+	if !h.tester.HasText(m.ContextWindowTitle()) {
+		t.Fatalf("上下文弹层应正常展示窗口用量标题，画面文本：%v", h.tester.Texts())
+	}
+	for _, forbidden := range []string{
+		"实际请求上下文清单",
+		"architect",
+		"plugin.extra",
+		"S0",
 	} {
-		if !h.tester.HasText(want) {
-			t.Fatalf("端到端上下文弹层缺少清单项 %q，画面文本：%v", want, h.tester.Texts())
+		if h.tester.HasText(forbidden) {
+			t.Fatalf("上下文弹层不应展示已移除的实际请求清单内容 %q，画面文本：%v", forbidden, h.tester.Texts())
 		}
 	}
 }

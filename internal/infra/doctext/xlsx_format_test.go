@@ -55,6 +55,34 @@ func TestExcelStyleBookDateNumberPercentAndCurrency(t *testing.T) {
 		}
 	}
 
+	sciStyles := []byte(`<?xml version="1.0"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1">
+    <numFmt numFmtId="169" formatCode="0.000E-00"/>
+  </numFmts>
+  <cellXfs count="3">
+    <xf numFmtId="11"/>
+    <xf numFmtId="48"/>
+    <xf numFmtId="169"/>
+  </cellXfs>
+</styleSheet>`)
+	sciBook := ParseExcelStyleBook(sciStyles, false)
+	for _, tc := range []struct {
+		name     string
+		styleIdx int
+		raw      string
+		want     string
+	}{
+		{"builtin_11_sci", 0, "1234.5", "1.23E+03"},
+		{"builtin_48_sci", 1, "1234.5", "1.2E+03"},
+		{"custom_neg_exp_sci", 2, "0.012345", "1.235E-02"},
+	} {
+		got, isNum := sciBook.FormatNumber(tc.styleIdx, tc.raw)
+		if got != tc.want || !isNum {
+			t.Errorf("%s: got=(%q, num=%v), want=(%q, num=true)", tc.name, got, isNum, tc.want)
+		}
+	}
+
 	// 验证 Mac 1904 日期系统基准：序列号 1 对应 1904-01-02。
 	book1904 := ParseExcelStyleBook(stylesXML, true)
 	if got, isNum := book1904.FormatNumber(1, "1"); got != "1904-01-02" || isNum {

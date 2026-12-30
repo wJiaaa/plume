@@ -113,6 +113,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		if a.nativeCollab != nil && a.nativeCollab.IsModuleDisabled(pluginID) {
 			a.syncPluginCollabGate(pluginRT, pluginID)
 		}
+		a.bootstrapPluginGlobalShortcutIfNeeded(pluginID)
 	})
 	pluginRT.SetOnInstanceStoppedCallback(func(id string, instanceGen uint64) {
 		if a.extUI != nil {
@@ -313,7 +314,15 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 					rt.Dispatch(func() { controller.ApplyPluginSessionWrite(change) })
 				}
 			}
-			a.collab.BindCapextDeps(deps, store)
+			if store != nil && a.nativeCollab != nil {
+				a.nativeCollab.SetStoreOverride(store)
+			}
+			deps.WorktreeCoord = a.worktreeCoord
+			if a.nativeCollab != nil {
+				deps.StopSessionSync = a.nativeCollab.StopSessionExpectedTurnSync
+			}
+			deps.CollabSubsessionOps = a.collab.SubsessionOps()
+			deps.PeerSessionOps = a.collab.PeerOps()
 			deps.Appearance = appearancehost.NewCapextDeps(&a.App, &a.appearanceHost)
 			deps.TrashFn = func(_ context.Context, path string) error { return mygo.Shell.TrashItem(path) }
 			return nil

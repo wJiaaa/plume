@@ -95,14 +95,13 @@ func (m *Module) launchSpawnedSession(ctx context.Context, spec launchSpec) (col
 	if name != "" && !IsValidSpawnName(name) {
 		return collab.LaunchResult{}, fmt.Errorf("%w: invalid spawn name %q", collab.ErrInvalidArgument, name)
 	}
-	guardKey := cmp.Or(strings.TrimSpace(spec.proposalID), strings.TrimSpace(spec.toolCallID))
-	if guardKey != "" {
-		if existingID, busy := m.acquireLaunchFence(spec.proposalID, spec.toolCallID, guardKey); existingID != "" {
+	if strings.TrimSpace(spec.proposalID) != "" || strings.TrimSpace(spec.toolCallID) != "" {
+		if existingID, busy := m.acquireLaunchFence(spec.proposalID, spec.toolCallID); existingID != "" {
 			return collab.LaunchResult{SessionID: existingID}, errProposalAlreadyStarted
 		} else if busy {
 			return collab.LaunchResult{}, errProposalStarting
 		}
-		defer m.releaseLaunchFence(guardKey)
+		defer m.releaseLaunchFence(spec.proposalID, spec.toolCallID)
 	}
 	originSum := spec.originSum
 	if originSum.ID == "" {
@@ -266,30 +265,48 @@ func (m *Module) cancelOffersForSession(sid string) {
 	}
 }
 
-func (m *Module) acquireLaunchFence(proposalID, toolCallID, guardKey string) (string, bool) {
+func (m *Module) acquireLaunchFence(proposalID, toolCallID string) (string, bool) {
+	pid := strings.TrimSpace(proposalID)
+	cid := strings.TrimSpace(toolCallID)
 	var existingID string
 	var busy bool
 	m.mutate(func(st *runtimeState) bool {
-		if existing := cmp.Or(st.startedByProposal[proposalID], st.startedByProposal[toolCallID]); existing != "" {
+		if existing := cmp.Or(st.startedByProposal[pid], st.startedByProposal[cid]); existing != "" {
 			existingID = existing
 			return false
 		}
-		if st.startingProposals[guardKey] {
+		if (pid != "" && st.startingProposals[pid]) || (cid != "" && st.startingProposals[cid]) {
 			busy = true
 			return false
 		}
-		st.startingProposals[guardKey] = true
+		// 因为 Launch 会在初始化脚本与 LIFO 回滚前先写 SQLite，递增 launchRev 可让并发水合丢弃过期快照。
+		st.launchRev++
+		if pid != "" {
+			st.startingProposals[pid] = true
+		}
+		if cid != "" {
+			st.startingProposals[cid] = true
+		}
 		return true
 	})
 	return existingID, busy
 }
 
-func (m *Module) releaseLaunchFence(guardKey string) {
+func (m *Module) releaseLaunchFence(proposalID, toolCallID string) {
+	pid := strings.TrimSpace(proposalID)
+	cid := strings.TrimSpace(toolCallID)
 	m.mutate(func(st *runtimeState) bool {
-		if !st.startingProposals[guardKey] {
+		changed := false
+		for _, key := range []string{pid, cid} {
+			if key != "" && st.startingProposals[key] {
+				delete(st.startingProposals, key)
+				changed = true
+			}
+		}
+		if !changed {
 			return false
 		}
-		delete(st.startingProposals, guardKey)
+		st.launchRev++
 		return true
 	})
 }

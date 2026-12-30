@@ -31,13 +31,14 @@ type panelController struct {
 	shown    ui.Reader[bool]
 	width    ui.Reader[float32]
 
-	disposed    bool
-	viewportGen uint64
-	busy        bool
-	opening     bool   // 正在打开网页（区别于原地重新加载）
-	tried       string // 已经自动打开过的网页；打不开时等用户重试，不反复尝试
-	failure     func() string
-	snapshots   []Snapshot
+	disposed        bool
+	viewportGen     uint64
+	seenActivateSeq uint64
+	busy            bool
+	opening         bool   // 正在打开网页（区别于原地重新加载）
+	tried           string // 已经自动打开过的网页；打不开时等用户重试，不反复尝试
+	failure         func() string
+	snapshots       []Snapshot
 
 	committedW       float32
 	pendingW         float32
@@ -49,8 +50,9 @@ type panelController struct {
 
 func newPanelController(a *state.App, h *Host, ref statewf.PanelTabRef, panelKey string, opt PaneOptions) *panelController {
 	host := h.orEmpty()
+	tab := host.ensureTab(ref)
 	pc := &panelController{
-		app: a, host: host, ref: ref, tab: host.ensureTab(ref), ctx: ui.Current(), panelKey: panelKey, shown: opt.Shown, width: opt.Width,
+		app: a, host: host, ref: ref, tab: tab, seenActivateSeq: tab.ActivateSeq, ctx: ui.Current(), panelKey: panelKey, shown: opt.Shown, width: opt.Width,
 		revSig: ui.NewSignal[uint64](0),
 	}
 	pc.committedW = ui.Untrack(pc.readWidth)
@@ -174,6 +176,12 @@ func (pc *panelController) pullSnapshots() {
 
 func (pc *panelController) refresh() {
 	prevID, prevTitle := pc.tab.ActiveSnapshotID, pc.tab.Title
+	// 显式 OpenSnapshot 即使指向同一 snapshotID 也递增 ActivateSeq，重置 tried 以便重新拉起。
+	if pc.tab.ActivateSeq != pc.seenActivateSeq {
+		pc.seenActivateSeq = pc.tab.ActivateSeq
+		pc.tried = ""
+		pc.failure = nil
+	}
 	pc.pullSnapshots()
 	pc.bump()
 	if pc.app != nil && (pc.tab.ActiveSnapshotID != prevID || pc.tab.Title != prevTitle) {

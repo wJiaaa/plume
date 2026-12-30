@@ -179,5 +179,5 @@ func buildSpeedSegmentBtn(
 				)
 			}
 		},
-	})
+	}).KeepFocus()
 }

@@ -72,19 +72,41 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 	}, 640, 480)
 	tt.Frame()
 
-	// 1. 打开终端查找条并验证搜索计数与关闭。
+	// 1. 打开终端查找条并验证重复触发重聚焦、Escape 消费与关闭。
 	m := locales.In("")
 	OpenSearch(a, h, 1)
 	tt.Frame()
 	if !tt.HasText(m.PanelTerminalSearchClose()) {
 		t.Fatalf("打开终端查找条后应渲染关闭按钮，texts=%v", tt.Texts())
 	}
+	if !st.SearchBar.InputFocused() || !ConsumesEscape(h, 1) {
+		t.Fatalf("打开终端查找条后输入框应获焦且 ConsumesEscape 为 true：focused=%v", st.SearchBar.InputFocused())
+	}
+	tt.Type("alpha")
+	tt.Frame()
+	if got := st.SearchQuerySignal().Peek(); got != "alpha" {
+		t.Fatalf("在终端查找条键入后单源查询信号应为 alpha，got=%q", got)
+	}
+	if st.Handle.Valid() {
+		st.Handle.Focus()
+		tt.Frame()
+	}
+	OpenSearch(a, h, 1)
+	tt.Frame()
+	if !st.SearchBar.InputFocused() {
+		t.Fatal("终端查找条已打开时再次 OpenSearch 应重新聚焦查找输入框")
+	}
+	tt.Type("beta")
+	tt.Frame()
+	if got := st.SearchQuerySignal().Peek(); got != "beta" {
+		t.Fatalf("终端查找条重聚焦全选后键入应替换为 beta，got=%q", got)
+	}
 	if err := tt.Click(m.PanelTerminalSearchClose()); err != nil {
 		t.Fatalf("关闭终端查找条失败: %v", err)
 	}
 	tt.Frame()
-	if st.SearchOpen {
-		t.Fatalf("点击关闭后 SearchOpen 应为 false")
+	if st.SearchOpen || st.SearchBar != nil {
+		t.Fatalf("点击关闭后 SearchOpen 应为 false 且 SearchBar 清理：open=%v bar=%v", st.SearchOpen, st.SearchBar)
 	}
 
 	// 2. 重命名弹窗：输入自定义标题并保存。
@@ -266,5 +288,49 @@ func TestTerminalThemeAnimationQuantizationAndTitleDedup(t *testing.T) {
 	if st.TermDarkMix != 1 || st.TermThemeBg != darkPal.Shell || st.TermThemeFg != darkPal.Ink {
 		t.Fatalf("动画结束后应回补精确主题色：mix=%v bg=%v fg=%v", st.TermDarkMix, st.TermThemeBg, st.TermThemeFg)
 	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestTerminalHandlesViewMenuZoomCommands(t *testing.T) {
+	dir := t.TempDir()
+	a := &state.App{
+		Prefs: prefs.NewStore(prefs.Preferences{CodeFontSize: 13}),
+	}
+	h := &Host{
+		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+			opts.Command = []string{"/bin/sh"}
+			opts.Dir = dir
+			opts.ShellIntegration = false
+			return terminal.New(opts)
+		},
+	}
+	ref := statewf.PanelTabRef{
+		ID:    3,
+		Kind:  "terminal",
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID},
+	}
+	StartTab(a, h, ref, dir)
+	st := h.tab(3)
+	if st == nil || st.Term == nil {
+		t.Fatalf("启动测试终端失败：%+v", st)
+	}
+	defer StopTab(a, h, 3)
+
+	tt := ui.NewTesterWith(func() {
+		BuildTerminalPane(a, h, ref, 0)
+	}, 640, 480, ui.TesterOptions{ReduceMotion: true})
+	defer tt.Close()
+	tt.Frame()
+
+	if !st.Handle.Valid() {
+		t.Fatal("终端视图元素句柄应有效")
+	}
+	st.Handle.Focus()
+	tt.Frame()
+
+	if !tt.Command("zoomIn") || !tt.Command("zoomOut") || !tt.Command("resetZoom") {
+		t.Fatal("聚焦的 terminal.View 应原生接管 View 菜单的 zoomIn/zoomOut/resetZoom 命令")
+	}
+	tt.Frame()
 	assertNoReactiveIssues(t, tt)
 }

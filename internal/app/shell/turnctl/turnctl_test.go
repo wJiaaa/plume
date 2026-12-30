@@ -2,14 +2,19 @@ package turnctl
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -222,5 +227,88 @@ func TestSubmitQueueDBClosedWriterFeedbackAndNoPanic(t *testing.T) {
 	ran3 := false
 	if ok := tc2.SubmitQueueDB(func() { ran3 = true }); !ok || !ran3 {
 		t.Fatalf("DBWriter 为 nil 时应同步内联执行并返回 true：ok=%v ran=%v", ok, ran3)
+	}
+}
+
+type failingTurnModel struct {
+	err error
+}
+
+func (m failingTurnModel) Stream(context.Context, []llm.Message, func(string)) (llm.Message, error) {
+	return llm.Message{Role: llm.RoleAssistant}, m.err
+}
+
+func TestStartTurnInvokesInjectedProviderFailureCallback(t *testing.T) {
+	dir := t.TempDir()
+	st, err := session.Open(context.Background(), filepath.Join(dir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	updates := make(chan func(), 64)
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir:  dir,
+		Store:    st,
+		Dispatch: func(fn func()) { updates <- fn },
+	})
+	rt.Agent = agent.NewKernel(st, agent.NewRegistry())
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	wantErr := llm.Failure{Kind: llm.FailureFatal, Code: llm.FailureCodeProviderUsageLimit}
+	a := &state.App{
+		RT:               rt,
+		DataDir:          dir,
+		Prefs:            prefs.NewStore(prefs.DefaultPreferences()),
+		NewProviderModel: func(pane.ComposerModel) agent.Model { return failingTurnModel{err: wantErr} },
+		Views:            map[string]*state.SessionView{},
+	}
+	a.PushHistory("")
+	sc := sessionctl.New(a)
+	tc := New(a, sc)
+
+	var (
+		called     bool
+		gotProvID  string
+		gotFailure error
+	)
+	tc.HandleTurnProviderFailure = func(providerID string, err error) {
+		called = true
+		gotProvID = providerID
+		gotFailure = err
+	}
+	sum, err := st.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, _ := a.EnsureSessionView(sum.ID)
+	model := pane.ComposerModel{
+		Id:              "ext-sub/gpt-5.4",
+		ProviderID:      "ext-sub",
+		ModelID:         "gpt-5.4",
+		Name:            "GPT-5.4",
+		EngineModelMode: pluginapi.EngineModelModeHostModels,
+	}
+	if !tc.StartTurn(view, "hello", nil, false, model) {
+		t.Fatal("StartTurn 应成功启动以触发故障回调")
+	}
+	deadline := time.After(5 * time.Second)
+	for !called && view.Cancel != nil {
+		select {
+		case fn := <-updates:
+			fn()
+		case <-deadline:
+			t.Fatal("等待轮末故障回调超时")
+		}
+	}
+	for view.Cancel != nil {
+		select {
+		case fn := <-updates:
+			fn()
+		case <-deadline:
+			t.Fatal("等待轮次收尾超时")
+		}
+	}
+	var fail llm.Failure
+	if !called || gotProvID != "ext-sub" || !errors.As(gotFailure, &fail) || fail.Code != llm.FailureCodeProviderUsageLimit {
+		t.Fatalf("轮末故障未按注入回调透传：called=%v prov=%q err=%v", called, gotProvID, gotFailure)
 	}
 }

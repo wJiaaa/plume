@@ -2,6 +2,7 @@
 package figure
 
 import (
+	"cmp"
 	"math"
 	"strconv"
 
@@ -46,6 +47,16 @@ type Program struct {
 // Labels 是画图工具自带控件的文案。
 type Labels struct {
 	Play, Pause, Replay, Timeline string
+}
+
+// WithDefaults 用中性英文缺省文案补齐空白项，供脱离宿主语言包的渲染使用。
+func (l Labels) WithDefaults() Labels {
+	return Labels{
+		Play:     cmp.Or(l.Play, "Play"),
+		Pause:    cmp.Or(l.Pause, "Pause"),
+		Replay:   cmp.Or(l.Replay, "Replay"),
+		Timeline: cmp.Or(l.Timeline, "Time"),
+	}
 }
 
 // Spec 描述画图元素的数据来源与交互回调。
@@ -101,6 +112,7 @@ func (z canvasSize) at(width float32) float32 {
 
 // View 渲染一张图；带时长的图在画布下方附带播放按钮与可拖动时间轴。
 func View(spec Spec) ui.Element {
+	spec.Labels = spec.Labels.WithDefaults()
 	st := &stage{
 		spec: spec, pal: theme.Reader(), drag: -1, flow: NewFlow(spec.Arriving), seats: &seats{held: map[string]*seat{}},
 		time: ui.NewSignal(max(0, spec.InitialTime)), playing: ui.NewSignal(false), hot: ui.NewSignal(-1),
@@ -419,6 +431,7 @@ func (st *stage) bindPointer() {
 		}
 	})
 	ui.OnCleanup(func() {
+		st.stop()
 		if st.drag >= 0 {
 			st.hold(false)
 		}
@@ -537,7 +550,11 @@ func (st *stage) run() {
 	gen := st.playGen
 	clock := st.time.Peek()
 	ui.OnFrame(func(f ui.Frame) bool {
-		if gen != st.playGen || !st.playing.Peek() || st.prog == nil || !st.inView.Peek() {
+		if !st.el.Valid() || st.prog == nil || st.prog.Duration <= 0 {
+			st.stop()
+			return false
+		}
+		if gen != st.playGen || !st.playing.Peek() || st.inView == nil || !st.inView.Peek() {
 			return false
 		}
 		// 播放中拖动时间轴即交还给用户，停在用户选定的时刻。
@@ -562,7 +579,9 @@ func (st *stage) run() {
 func (st *stage) stop() {
 	st.playGen++
 	st.playing.Set(false)
-	st.el.Repaint()
+	if st.el.Valid() {
+		st.el.Repaint()
+	}
 }
 
 func (st *stage) mountTimeline(dur float64) {

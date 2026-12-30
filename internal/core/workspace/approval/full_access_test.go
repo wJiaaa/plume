@@ -321,7 +321,8 @@ func TestAgentCLICredentialRedlineAcrossAllModes(t *testing.T) {
 
 	for _, item := range credFiles {
 		t.Run(item.name, func(t *testing.T) {
-			if !isMustAskWriteTarget(scope, item.path, home) {
+			pair, _ := workspace.ExpandPathPair(scope.CWD, expandShellHomePrefix(item.path, home))
+			if !isMustAskWriteTarget(scope, pair, home) {
 				t.Fatalf("isMustAskWriteTarget(%q) = false, want true", item.path)
 			}
 			for _, perm := range modes {

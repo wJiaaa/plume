@@ -4,6 +4,7 @@ package providers
 import (
 	"context"
 	"fmt"
+	"log"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
@@ -189,8 +190,14 @@ func FindDisplayProvider(a *state.App, id string) *llm.ProviderConfig {
 	return newView(a, nil).findDisplayProvider(id)
 }
 
-func HandleTurnProviderFailure(a *state.App, providerID string, err error) {
-	newView(a, nil).handleTurnProviderFailure(providerID, err)
+// HandleTurnProviderFailure 在主线程处理轮次结束后的托管供应商终局故障。
+// 调用方必须传入宿主独占的非空 *Host，以保留外部引擎模型目录并刷新真实 SettingsModelsState。
+func HandleTurnProviderFailure(a *state.App, h *Host, providerID string, err error) {
+	if a == nil || h == nil {
+		log.Printf("plume: HandleTurnProviderFailure skipped due to nil app or host (provider=%q)", providerID)
+		return
+	}
+	newView(a, h).handleTurnProviderFailure(providerID, err)
 }
 
 func ImageModels(a *state.App) []pane.ComposerModel {

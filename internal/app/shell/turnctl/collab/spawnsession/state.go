@@ -115,11 +115,13 @@ type Options struct {
 	CanAutoSpawn        func(sessionID string) bool
 	WorktreeAvailable   func() bool
 	CommonDirFn         peer.CommonDirFunc
-	OnSessionArchivedUI func(sessionID string)
+	OnSessionArchivedUI func(session.ArchiveChange)
 	Locale              func() string
 	Clock               func() time.Time
 	OfferTimeout        time.Duration
 	OnOfferPending      func(collabdata.OfferView)
+	Spawn               func(func())
+	BaseCtx             func() context.Context
 }
 
 var (
@@ -161,6 +163,13 @@ type runtimeState struct {
 	pendingOffers     map[string]*offerWaiter
 	sessions          map[string]sessionTrack
 	cmdTargets        map[string]string
+	hydrated          map[string]bool
+	hydrating         map[string]bool
+	linksHydrated     bool
+	linksHydrating    bool
+	launchRev         uint64
+	wtSupported       map[string]bool
+	wtProbing         map[string]bool
 }
 
 func newRuntimeState(initialDismissed []string) *runtimeState {
@@ -173,6 +182,10 @@ func newRuntimeState(initialDismissed []string) *runtimeState {
 		pendingOffers:     map[string]*offerWaiter{},
 		sessions:          map[string]sessionTrack{},
 		cmdTargets:        map[string]string{},
+		hydrated:          map[string]bool{},
+		hydrating:         map[string]bool{},
+		wtSupported:       map[string]bool{},
+		wtProbing:         map[string]bool{},
 	}
 	for _, raw := range initialDismissed {
 		st.addDismissed(raw)
@@ -191,6 +204,13 @@ func (s *runtimeState) clone() *runtimeState {
 		pendingOffers:     maps.Clone(s.pendingOffers),
 		sessions:          maps.Clone(s.sessions),
 		cmdTargets:        maps.Clone(s.cmdTargets),
+		hydrated:          cloneBoolMap(s.hydrated),
+		hydrating:         cloneBoolMap(s.hydrating),
+		linksHydrated:     s.linksHydrated,
+		linksHydrating:    s.linksHydrating,
+		launchRev:         s.launchRev,
+		wtSupported:       cloneBoolMap(s.wtSupported),
+		wtProbing:         cloneBoolMap(s.wtProbing),
 	}
 }
 

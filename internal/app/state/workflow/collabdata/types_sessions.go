@@ -177,7 +177,6 @@ type SideChatQuote struct {
 type SideChatPanelSnapshot struct {
 	ParentSessionID     string                 `json:"parentSessionId,omitempty"`
 	ChildSessionID      string                 `json:"childSessionId,omitempty"`
-	TabKey              string                 `json:"tabKey,omitempty"`
 	Title               string                 `json:"title,omitempty"`
 	Unread              bool                   `json:"unread,omitempty"`
 	ConfirmClosePending bool                   `json:"confirmClosePending,omitempty"`
@@ -190,7 +189,6 @@ type SideChatPanelSnapshot struct {
 func (s SideChatPanelSnapshot) Equal(o SideChatPanelSnapshot) bool {
 	return s.ParentSessionID == o.ParentSessionID &&
 		s.ChildSessionID == o.ChildSessionID &&
-		s.TabKey == o.TabKey &&
 		s.Title == o.Title &&
 		s.Unread == o.Unread &&
 		s.ConfirmClosePending == o.ConfirmClosePending &&

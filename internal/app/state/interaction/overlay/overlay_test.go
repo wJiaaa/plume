@@ -149,7 +149,7 @@ func TestConfirmDialogsCrossWindowGenerationAndResetStability(t *testing.T) {
 	mainWin.SetArchivedBatchDeleteIDs([]string{"s-1", "s-2"})
 	mainWin.SetFileDelete(&FileDeleteConfirmState{Paths: []string{"/workspace/a.txt"}})
 	mainWin.SetTerminalClose(&TerminalCloseConfirmState{TabID: 3, Title: "zsh"})
-	mainWin.SetTerminalRename(&TerminalRenameState{TabID: 3, Draft: "build", FocusPending: true})
+	mainWin.SetTerminalRename(&TerminalRenameState{TabID: 3, Draft: "build"})
 	mainWin.SetModelSwitch(&ModelSwitchConfirmState{SessionID: "s-1", ModelIdx: 1, ModelID: "m-2", ModelName: "M2"})
 	mainWin.SetRevert(&RevertConfirmState{SessionID: "s-1", Seq: 4, Preview: "hi", Restore: "hi"})
 	mainWin.SetRetry(&RetryConfirmState{PaneID: "primary", SessionID: "s-1"})

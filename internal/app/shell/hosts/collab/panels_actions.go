@@ -1,4 +1,4 @@
-// panels_actions.go 负责原生协作面板快捷键、侧聊多实例标签打开/复用/键解析、
+// panels_actions.go 负责原生协作面板快捷键、侧聊多实例标签打开与复用、
 // 子智能体任务跳转、跨会话跳转、外部引擎元信息及运行时 Hook 挂载。
 package collabbridge
 
@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -30,10 +29,7 @@ type SideChatOpenTabRequest struct {
 	ParentSessionID string
 	SideSessionID   string
 	TabID           int
-	LogicalTabKey   string
-	// ReuseEmpty 控制无显式目标匹配且非 NewTab 时，是否原地复用已打开的空侧聊标签（默认复用；仅当 NewTab=true 时强制新开）。
-	ReuseEmpty *bool
-	NewTab     bool
+	NewTab          bool
 }
 
 // ToggleSubagentPanel 须在 UI 主线程调用：响应 ⌥⌘U 或斜杠命令切换子智能体右侧面板。
@@ -116,7 +112,7 @@ func (b *Bridge) StopSubagentTask(sessionID, taskID string) {
 	}
 }
 
-// OpenSideChatSession 须在 UI 主线程调用：经多实例顶层面板键打开或聚焦目标原生侧边聊天标签页。
+// OpenSideChatSession 须在 UI 主线程调用：以侧聊绑定子会话 ID 为唯一真源打开、聚焦或新建原生侧边聊天标签页。
 func (b *Bridge) OpenSideChatSession(parentID, sideID string) {
 	if b == nil {
 		return
@@ -131,7 +127,8 @@ func (b *Bridge) OpenSideChatSession(parentID, sideID string) {
 	})
 }
 
-// OpenSideChatTab 须在 UI 主线程调用：按强类型请求打开、聚焦或原地复用原生侧边聊天多实例标签页，返回顶层标签 ID。
+// OpenSideChatTab 须在 UI 主线程调用：以 SideChatHost 绑定子会话 ID 为唯一真源，
+// 按显式 TabID、已绑定 SideSessionID、未绑定空标签顺序聚焦/复用，必要时新开独立顶层标签，返回标签 ID。
 func (b *Bridge) OpenSideChatTab(req SideChatOpenTabRequest) (int, bool) {
 	fc := b.frameCtrl()
 	if b == nil || fc == nil {
@@ -140,23 +137,51 @@ func (b *Bridge) OpenSideChatTab(req SideChatOpenTabRequest) (int, bool) {
 	kindStr := string(statewf.PanelSideChat)
 	parentSID := b.resolveSideChatParentSID(fc, req.ParentSessionID)
 	sideSID := strings.TrimSpace(req.SideSessionID)
-	key := b.resolveSideChatOpenKey(fc, req, parentSID, kindStr, sideSID)
+	sh := b.deps.SideChatHost
+
+	bindAndSync := func(tabID int) {
+		cid := cmp.Or(sideSID, panelsidechat.BoundChildSessionID(sh, tabID))
+		if sideSID != "" && sh != nil {
+			panelsidechat.BindChildSession(sh, tabID, sideSID, "")
+		}
+		if cid != "" {
+			b.SyncVisibleSideChatTab(tabID, cid)
+		}
+	}
+
+	if req.TabID > 0 {
+		if ref, ok := fc.TabByID(req.TabID); ok && ref.Kind == kindStr && fc.RevealOrFocusTab(ref.ID) {
+			bindAndSync(ref.ID)
+			return ref.ID, true
+		}
+	}
+
+	snap := fc.LayoutSnapshot(parentSID)
+	if sideSID != "" {
+		if ref, ok := b.findSideChatTabByChild(snap, sideSID); ok && fc.RevealOrFocusTab(ref.ID) {
+			b.SyncVisibleSideChatTab(ref.ID, sideSID)
+			return ref.ID, true
+		}
+	}
+
+	if !req.NewTab {
+		if emptyTab, ok := b.findUnboundSideChatTab(snap); ok && fc.RevealOrFocusTab(emptyTab.ID) {
+			bindAndSync(emptyTab.ID)
+			return emptyTab.ID, true
+		}
+	}
+
+	// 标签 Key 完全由 panel/frame 负责布局去重，侧聊业务不再向 Key 编码或反解子会话 ID。
 	ref, ok := fc.Open(panelframe.OpenRequest{
 		Kind:      statewf.PanelSideChat,
 		Scope:     statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: parentSID},
-		Key:       key,
 		Multiple:  true,
 		OpenPanel: true,
 	})
 	if !ok {
 		return 0, false
 	}
-	if sideSID != "" {
-		if b.deps.SideChatHost != nil {
-			panelsidechat.BindChildSession(b.deps.SideChatHost, ref.ID, sideSID, "")
-		}
-		b.SyncVisibleSideChatTab(ref.ID, sideSID)
-	}
+	bindAndSync(ref.ID)
 	return ref.ID, true
 }
 
@@ -171,51 +196,38 @@ func (b *Bridge) resolveSideChatParentSID(fc *panelframe.Controller, explicit st
 	return cmp.Or(strings.TrimSpace(explicit), scopeSID, currentID)
 }
 
-func (b *Bridge) resolveSideChatOpenKey(fc *panelframe.Controller, req SideChatOpenTabRequest, parentSID, kindStr, sideSID string) string {
-	logicalKey := strings.TrimSpace(req.LogicalTabKey)
-	var sideKey, tabKey, explicitKey string
-	if sideSID != "" {
-		sideKey = kindStr + ":" + sideSID
+func (b *Bridge) findSideChatTabByChild(snap panelframe.LayoutSnapshot, childSessionID string) (statewf.PanelTabRef, bool) {
+	sh := b.deps.SideChatHost
+	kindStr := string(statewf.PanelSideChat)
+	for _, ref := range snap.Tabs {
+		if ref.Kind == kindStr && panelsidechat.BoundChildSessionID(sh, ref.ID) == childSessionID {
+			return ref, true
+		}
 	}
-	if logicalKey != "" {
-		tabKey = kindStr + ":" + logicalKey
+	for _, ref := range snap.Detached {
+		if ref.Kind == kindStr && panelsidechat.BoundChildSessionID(sh, ref.ID) == childSessionID {
+			return ref, true
+		}
 	}
-	snap := fc.LayoutSnapshot(parentSID)
-	var bareTab statewf.PanelTabRef
+	return statewf.PanelTabRef{}, false
+}
+
+func (b *Bridge) findUnboundSideChatTab(snap panelframe.LayoutSnapshot) (statewf.PanelTabRef, bool) {
+	sh := b.deps.SideChatHost
+	kindStr := string(statewf.PanelSideChat)
+	var chosen statewf.PanelTabRef
 	for _, ref := range snap.Tabs {
 		if ref.Kind != kindStr {
 			continue
 		}
-		if (req.TabID > 0 && ref.ID == req.TabID) || (sideKey != "" && ref.Key == sideKey) || (tabKey != "" && ref.Key == tabKey) {
-			explicitKey = ref.Key
-			break
+		if panelsidechat.BoundChildSessionID(sh, ref.ID) != "" {
+			continue
 		}
-		if IsBareSideChatTabKey(kindStr, ref.Key) && (bareTab.ID == 0 || ref.ID == snap.ActiveTabID) {
-			bareTab = ref
-		}
-	}
-	allowReuse := req.ReuseEmpty == nil || *req.ReuseEmpty
-	if explicitKey == "" && bareTab.ID > 0 && !req.NewTab && allowReuse {
-		if sideKey != "" && fc.RebindTabKey(bareTab.ID, sideKey) {
-			explicitKey = sideKey
-		} else {
-			explicitKey = bareTab.Key
+		if chosen.ID == 0 || ref.ID == snap.ActiveTabID {
+			chosen = ref
 		}
 	}
-	return cmp.Or(explicitKey, sideKey, tabKey)
-}
-
-// IsBareSideChatTabKey 判断侧聊面板标签键是否尚未绑定具体子会话 ID（空串、裸 kind 或纯数字临时后缀）。
-func IsBareSideChatTabKey(kindStr, key string) bool {
-	if key == "" || key == kindStr {
-		return true
-	}
-	suffix, ok := strings.CutPrefix(key, kindStr+":")
-	if !ok || suffix == "" {
-		return false
-	}
-	_, err := strconv.Atoi(suffix)
-	return err == nil
+	return chosen, chosen.ID > 0
 }
 
 // OpenSession 须在 UI 主线程调用：校验目标会话存在后原地切焦或在分屏窗格打开。
@@ -264,6 +276,9 @@ func (b *Bridge) AttachRuntime(store *session.Store, baseFilter agent.SessionToo
 		(*prev)()
 	}
 	detachCore := b.Service.AttachRuntime(store, baseFilter, b.onSessionTruncated)
+	if b.sideChat != nil {
+		b.sideChat.ReconcileStartupTasks(b.lifeCtx())
+	}
 
 	unsubTasks := func() {}
 	if fc := b.frameCtrl(); fc != nil && b.deps.SubagentTabs != nil {

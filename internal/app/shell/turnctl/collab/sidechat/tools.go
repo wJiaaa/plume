@@ -499,7 +499,7 @@ func (m *Module) execSendToSession(ctx context.Context, tc *agent.ToolContext, i
 		"from":      cmp.Or(res.FromSession, parent.ID),
 		"fromLabel": fromLabel,
 		"to":        cmp.Or(res.ToSession, to),
-		"toLabel":   targetLabel,
+		"toTitle":   targetLabel,
 		"toAddress": res.ToAddress,
 		"fate":      fate,
 		"reason":    res.Reason,

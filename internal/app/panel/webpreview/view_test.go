@@ -177,3 +177,27 @@ func TestPaneExplainsWhenPagesCannotRun(t *testing.T) {
 	}
 	b.assertClean(t)
 }
+
+func TestPaneExplicitOpenSnapshotRetriesSameFailedID(t *testing.T) {
+	zh := locales.In("zh-Hans")
+	b := newPaneBench(t, state.MainWindowID, func(b *paneBench) { b.openErr = errors.New("load failed") })
+	if len(b.calls) != 1 || !b.tt.HasText(zh.PreviewWebUnavailable()) {
+		t.Fatalf("首次打开失败应展示错误并停在 1 次尝试：calls=%v texts=%v", b.calls, b.tt.Texts())
+	}
+	b.notify()
+	b.settle()
+	if len(b.calls) != 1 {
+		t.Fatalf("普通刷新不得自动重试失败快照：calls=%v", b.calls)
+	}
+	b.openErr = nil
+	ref := statewf.PanelTabRef{ID: 7, Kind: PanelKind, Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-pan"}}
+	if prev := OpenSnapshot(b.host, ref, paneSnapID, "Dashboard"); prev != "" {
+		t.Fatalf("同快照显式激活应返回空 previous，got=%q", prev)
+	}
+	b.notify()
+	b.settle()
+	if len(b.calls) != 2 || !b.mounted || b.tt.HasText(zh.PreviewWebUnavailable()) {
+		t.Fatalf("显式 OpenSnapshot 同 ID 必须重置 tried 并成功拉起：calls=%v mounted=%v texts=%v", b.calls, b.mounted, b.tt.Texts())
+	}
+	b.assertClean(t)
+}

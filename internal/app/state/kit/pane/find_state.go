@@ -22,20 +22,57 @@ type ChatFindMatch struct {
 // ChatFindState 持有单个聊天窗格的会话内容查找状态，确保单屏、双分屏与独立弹出窗的查找互不串台。
 type ChatFindState struct {
 	Open             bool
-	Query            string
 	Matches          []ChatFindMatch
 	ActiveIdx        int
 	ScrollGen        uint64
-	FocusPending     bool
-	SelectAllPending bool
-	InputHandle      ui.Element
 	SelectHostHandle ui.Element
+	querySig         *ui.Signal[string]
 	rev              *ui.Signal[uint64]
+	focusBar         func()
+	focusTok         uint64
 }
 
 // NewChatFindState 创建默认关闭态的窗格查找状态容器。
 func NewChatFindState() *ChatFindState {
 	return &ChatFindState{}
+}
+
+func (s *ChatFindState) ensureQuery() *ui.Signal[string] {
+	if s.querySig == nil {
+		s.querySig = ui.NewSignal("")
+	}
+	return s.querySig
+}
+
+// QuerySignal 返回查找查询词的单一响应式信号源（零值安全惰性初始化），可直接绑定给 FindBar。
+func (s *ChatFindState) QuerySignal() *ui.Signal[string] {
+	if s == nil {
+		return nil
+	}
+	return s.ensureQuery()
+}
+
+// Query 非追踪读取当前查找查询词（未初始化时零分配返回空串）。
+func (s *ChatFindState) Query() string {
+	if s == nil || s.querySig == nil {
+		return ""
+	}
+	return s.querySig.Peek()
+}
+
+// BindFocus 注册当前挂载查找条的重聚焦回调并返回按代次校验的解绑清理函数。
+func (s *ChatFindState) BindFocus(fn func()) func() {
+	if s == nil {
+		return func() {}
+	}
+	s.focusTok++
+	tok := s.focusTok
+	s.focusBar = fn
+	return func() {
+		if s.focusTok == tok {
+			s.focusBar = nil
+		}
+	}
 }
 
 func (s *ChatFindState) ensureRev() *ui.Signal[uint64] {
@@ -45,7 +82,7 @@ func (s *ChatFindState) ensureRev() *ui.Signal[uint64] {
 	return s.rev
 }
 
-// WatchRev 响应式订阅本窗格查找条开关、查询词、命中集与当前激活项修订号。
+// WatchRev 响应式订阅本窗格查找条开关、命中集与当前激活项修订号。
 func (s *ChatFindState) WatchRev() uint64 {
 	if s == nil {
 		return 0
@@ -119,40 +156,42 @@ func (s *ChatFindState) OpenWithSeed(seed string) {
 	if s == nil {
 		return
 	}
+	wasOpen := s.Open
 	s.Open = true
-	s.FocusPending = true
-	s.SelectAllPending = true
-	if seed != "" && seed != s.Query {
-		s.Query = seed
+	if seed != "" && seed != s.Query() {
+		s.ensureQuery().Set(seed)
 		s.ActiveIdx = 0
 	}
 	s.Bump()
+	if wasOpen && s.focusBar != nil {
+		s.focusBar()
+	}
 }
 
-// Close 关闭查找条并清空查询词、命中列表与待聚焦状态；若本已关闭且无残留则返回 false。
+// Close 关闭查找条并清空查询词与命中列表；若本已关闭且无残留则返回 false。
 func (s *ChatFindState) Close() bool {
 	if s == nil {
 		return false
 	}
-	if !s.Open && s.Query == "" && len(s.Matches) == 0 && !s.FocusPending {
+	if !s.Open && s.Query() == "" && len(s.Matches) == 0 {
 		return false
 	}
 	s.Open = false
-	s.Query = ""
+	if s.querySig != nil && s.querySig.Peek() != "" {
+		s.querySig.Set("")
+	}
 	s.Matches = nil
 	s.ActiveIdx = 0
-	s.FocusPending = false
-	s.SelectAllPending = false
 	s.Bump()
 	return true
 }
 
 // SetQuery 更新查找查询词并在词条实际变化时重置激活命中下标，返回是否发生变更。
 func (s *ChatFindState) SetQuery(query string) bool {
-	if s == nil || query == s.Query {
+	if s == nil || query == s.Query() {
 		return false
 	}
-	s.Query = query
+	s.ensureQuery().Set(query)
 	s.ActiveIdx = 0
 	if query == "" {
 		s.Matches = nil
@@ -221,7 +260,7 @@ func (s *ChatFindState) Step(delta int) (ChatFindMatch, bool) {
 
 // ActiveMatch 返回当前打开且处于有效范围内的激活命中项。
 func (s *ChatFindState) ActiveMatch() (ChatFindMatch, bool) {
-	if s == nil || !s.Open || s.Query == "" || s.ActiveIdx < 0 || s.ActiveIdx >= len(s.Matches) {
+	if s == nil || !s.Open || s.Query() == "" || s.ActiveIdx < 0 || s.ActiveIdx >= len(s.Matches) {
 		return ChatFindMatch{}, false
 	}
 	return s.Matches[s.ActiveIdx], true
@@ -237,30 +276,32 @@ func (s *ChatFindState) CopyFrom(src *ChatFindState) {
 		return
 	}
 	s.Open = src.Open
-	s.Query = src.Query
+	if q := src.Query(); q != "" || s.querySig != nil {
+		s.ensureQuery().Set(q)
+	}
 	s.Matches = slices.Clone(src.Matches)
 	s.ActiveIdx = src.ActiveIdx
 	s.ScrollGen = src.ScrollGen
-	s.FocusPending = src.FocusPending
-	s.SelectAllPending = src.SelectAllPending
-	s.InputHandle = src.InputHandle
 	s.SelectHostHandle = src.SelectHostHandle
 	s.Bump()
 }
 
-// SwapChatFindState 原位互换两个窗格查找状态的数据字段，同时保留各自底层信号指针并触发刷新。
+// SwapChatFindState 原位互换两个窗格查找状态的数据字段，同时保留各自底层信号指针与焦点绑定身份。
 func SwapChatFindState(a, b *ChatFindState) {
 	if a == nil || b == nil || a == b {
 		return
 	}
+	aq, bq := a.Query(), b.Query()
 	a.Open, b.Open = b.Open, a.Open
-	a.Query, b.Query = b.Query, a.Query
+	if bq != "" || a.querySig != nil {
+		a.ensureQuery().Set(bq)
+	}
+	if aq != "" || b.querySig != nil {
+		b.ensureQuery().Set(aq)
+	}
 	a.Matches, b.Matches = b.Matches, a.Matches
 	a.ActiveIdx, b.ActiveIdx = b.ActiveIdx, a.ActiveIdx
 	a.ScrollGen, b.ScrollGen = b.ScrollGen, a.ScrollGen
-	a.FocusPending, b.FocusPending = b.FocusPending, a.FocusPending
-	a.SelectAllPending, b.SelectAllPending = b.SelectAllPending, a.SelectAllPending
-	a.InputHandle, b.InputHandle = b.InputHandle, a.InputHandle
 	a.SelectHostHandle, b.SelectHostHandle = b.SelectHostHandle, a.SelectHostHandle
 	a.Bump()
 	b.Bump()

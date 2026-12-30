@@ -12,6 +12,7 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	panelframe "plume/internal/app/panel/frame"
+	panelsidechat "plume/internal/app/panel/sidechat"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
@@ -25,6 +26,7 @@ import (
 	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 )
 
 func newBridgeTestStore(t *testing.T) *session.Store {
@@ -124,34 +126,28 @@ func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
 	}
 }
 
-func TestSideChatPanelOpenReuseAndRebind(t *testing.T) {
-	kindStr := string(statewf.PanelSideChat)
-	if !IsBareSideChatTabKey(kindStr, "") || !IsBareSideChatTabKey(kindStr, kindStr) || !IsBareSideChatTabKey(kindStr, kindStr+":42") {
-		t.Fatal("空键、裸 kind 及纯数字后缀应判定为 bare 侧聊标签键")
-	}
-	if IsBareSideChatTabKey(kindStr, kindStr+":sess-abc") {
-		t.Fatal("绑定真实会话 ID 的侧聊标签键不应判定为 bare")
-	}
-
+func TestSideChatPanelOpenReuseAndBoundIsolation(t *testing.T) {
 	store := newBridgeTestStore(t)
 	a, _ := newBridgeTestState(t, store)
-	frameHost := &panelframe.Host{}
+	sideHost := &panelsidechat.Host{}
+	frameHost := &panelframe.Host{SideChat: sideHost}
 	fc := panelframe.NewController(a, frameHost)
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "parent-1"}
 	fc.ActivateScope(scope)
 
-	// 先开一个空的侧聊裸标签，验证 OpenSideChatTab 原地复用并重绑稳定会话键。
-	bareRef, ok := fc.Open(panelframe.OpenRequest{
-		Kind: statewf.PanelSideChat, Scope: scope, Key: kindStr + ":1", Multiple: true, OpenPanel: true,
+	// 先开一个未绑定子会话的侧聊标签，验证 OpenSideChatTab 原地复用并写入唯一绑定真源。
+	emptyRef, ok := fc.Open(panelframe.OpenRequest{
+		Kind: statewf.PanelSideChat, Scope: scope, Multiple: true, OpenPanel: true,
 	})
-	if !ok || bareRef.ID <= 0 {
+	if !ok || emptyRef.ID <= 0 {
 		t.Fatal("创建初始空侧聊标签失败")
 	}
 
 	br := New(Deps{
-		App:       a,
-		PanelCtrl: func() *panelframe.Controller { return fc },
-		FrameHost: frameHost,
+		App:          a,
+		PanelCtrl:    func() *panelframe.Controller { return fc },
+		FrameHost:    frameHost,
+		SideChatHost: sideHost,
 	})
 	t.Cleanup(br.Close)
 
@@ -159,12 +155,34 @@ func TestSideChatPanelOpenReuseAndRebind(t *testing.T) {
 		ParentSessionID: "parent-1",
 		SideSessionID:   "side-42",
 	})
-	if !ok || tabID != bareRef.ID {
-		t.Fatalf("OpenSideChatTab 应原地复用裸侧聊标签 %d，实际 ok=%v tabID=%d", bareRef.ID, ok, tabID)
+	if !ok || tabID != emptyRef.ID {
+		t.Fatalf("OpenSideChatTab 应原地复用未绑定侧聊标签 %d，实际 ok=%v tabID=%d", emptyRef.ID, ok, tabID)
 	}
-	wantKey := kindStr + ":side-42"
-	if gotRef, found := fc.TabByID(tabID); !found || gotRef.Key != wantKey {
-		t.Fatalf("空侧聊标签应重绑稳定键 %q: found=%v ref=%+v", wantKey, found, gotRef)
+	if gotChild := panelsidechat.BoundChildSessionID(sideHost, tabID); gotChild != "side-42" {
+		t.Fatalf("复用后的侧聊标签应绑定 side-42，实际 %q", gotChild)
+	}
+
+	// 已绑定子会话的标签即使保留框架分配的裸布局键 "side-chat"，打开新子会话时绝不得覆写它，必须新开独立标签。
+	tab2ID, ok := br.OpenSideChatTab(SideChatOpenTabRequest{
+		ParentSessionID: "parent-1",
+		SideSessionID:   "side-99",
+	})
+	if !ok || tab2ID <= 0 || tab2ID == tabID {
+		t.Fatalf("已绑定侧聊标签不得被覆写，预期新开独立标签：tab1=%d tab2=%d ok=%v", tabID, tab2ID, ok)
+	}
+	if panelsidechat.BoundChildSessionID(sideHost, tabID) != "side-42" || panelsidechat.BoundChildSessionID(sideHost, tab2ID) != "side-99" {
+		t.Fatalf("两标签子会话绑定必须彼此独立：tab1=%q tab2=%q",
+			panelsidechat.BoundChildSessionID(sideHost, tabID),
+			panelsidechat.BoundChildSessionID(sideHost, tab2ID))
+	}
+
+	// 再次请求已有 SideSessionID 时直接聚焦原标签，不克隆重复标签。
+	refocused, ok := br.OpenSideChatTab(SideChatOpenTabRequest{
+		ParentSessionID: "parent-1",
+		SideSessionID:   "side-42",
+	})
+	if !ok || refocused != tabID || len(fc.MainTabIDsByKind(statewf.PanelSideChat)) != 2 {
+		t.Fatalf("重复打开已绑定子会话应聚焦原标签 %d 且不新增标签：got=%d tabs=%v", tabID, refocused, fc.MainTabIDsByKind(statewf.PanelSideChat))
 	}
 
 	// 4 个协作核心模块均应声明为常驻（CanDisable=false）并保留设置入口。
@@ -306,4 +324,125 @@ func TestDeriveChildLiveMeta(t *testing.T) {
 			t.Fatalf("unexpected meta: %+v", got)
 		}
 	})
+}
+
+func TestSideChatBridgeGuardsPaneGenOverlayAndTruncateIsolation(t *testing.T) {
+	ctx := context.Background()
+	store := newBridgeTestStore(t)
+	a, rt := newBridgeTestState(t, store)
+	rt.BindDispatch(func(fn func()) { fn() })
+
+	sideHost := &panelsidechat.Host{}
+	frameHost := &panelframe.Host{SideChat: sideHost}
+	fc := panelframe.NewController(a, frameHost)
+	br := New(Deps{
+		App:          a,
+		PanelCtrl:    func() *panelframe.Controller { return fc },
+		FrameHost:    frameHost,
+		SideChatHost: sideHost,
+	})
+	t.Cleanup(br.Close)
+
+	// 1. Popout 侧聊页签也可被 AskInSideChatFromSelection 命中并投递引文。
+	parent, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "Parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subChild, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: "plume.subagents", Title: "Sub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideChild, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: "plume.side-chat", Title: "Side"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.ReplaceSessionList([]session.Summary{parent, subChild, sideChild})
+
+	topID, err := br.resolveSideChatTopParent(subChild.ID)
+	if err != nil || topID != parent.ID {
+		t.Fatalf("resolveSideChatTopParent must fold child to top parent: id=%q err=%v", topID, err)
+	}
+	archivedParent := parent
+	archivedParent.ID = "sess-archived-parent"
+	archivedParent.Archived = true
+	cycleA := session.Summary{ID: "sess-cycle-a", ParentSessionID: "sess-cycle-b", Owner: "plume.side-chat"}
+	cycleB := session.Summary{ID: "sess-cycle-b", ParentSessionID: "sess-cycle-a", Owner: "plume.side-chat"}
+	a.ReplaceSessionList([]session.Summary{parent, subChild, sideChild, archivedParent, cycleA, cycleB})
+	if _, archErr := br.resolveSideChatTopParent(archivedParent.ID); archErr == nil || archErr.Error() != locales.SideChatArchivedParentForbidden() {
+		t.Fatalf("archived parent must return localized error %q, got %v", locales.SideChatArchivedParentForbidden(), archErr)
+	}
+	if _, cycErr := br.resolveSideChatTopParent(cycleA.ID); cycErr == nil || cycErr.Error() != locales.SideChatParentCycle() {
+		t.Fatalf("cyclic parent chain must return localized error %q, got %v", locales.SideChatParentCycle(), cycErr)
+	}
+	a.ReplaceSessionList([]session.Summary{parent, subChild, sideChild})
+	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: parent.ID}
+	fc.ActivateScope(scope)
+	tabRef, ok := fc.Open(panelframe.OpenRequest{Kind: statewf.PanelSideChat, Scope: scope, Multiple: true, OpenPanel: true})
+	if !ok {
+		t.Fatal("open sidechat tab failed")
+	}
+	panelsidechat.BindChildSession(sideHost, tabRef.ID, sideChild.ID, "Side")
+	if _, ok := fc.Detach(tabRef.ID, "panel-popout-1"); !ok {
+		t.Fatal("detach sidechat tab failed")
+	}
+	if gotTarget := br.findAskInSideChatTargetTab(fc, parent.ID); gotTarget != tabRef.ID {
+		t.Fatalf("expected detached popout sidechat tab %d targeted by AskInSideChatFromSelection, got %d", tabRef.ID, gotTarget)
+	}
+
+	// 2. PaneID 按 (WindowID, MountSeq) 代际隔离。
+	mainPane := formatSideChatPaneID(tabRef.ID, state.MainWindowID, 1, sideChild.ID)
+	popPane := formatSideChatPaneID(tabRef.ID, "panel-popout-1", 2, sideChild.ID)
+	if mainPane == popPane {
+		t.Fatalf("expected distinct pane IDs across window/mount generations, both=%q", mainPane)
+	}
+
+	// 3. BuildSideChatCardHost.OnOverlayChange 必须已接线且推进面板帧信号。
+	cardHost := br.BuildSideChatCardHost()
+	if cardHost.OnOverlayChange == nil {
+		t.Fatal("BuildSideChatCardHost must wire OnOverlayChange")
+	}
+	beforeFrame := a.PanelSignals().WatchFrame()
+	cardHost.OnOverlayChange(true)
+	if afterFrame := a.PanelSignals().WatchFrame(); afterFrame <= beforeFrame {
+		t.Fatalf("OnOverlayChange must bump panel frame signal: before=%d after=%d", beforeFrame, afterFrame)
+	}
+
+	// 4. CascadeParentTruncated 跳过 TaskOriginSidechat 子会话，不停止也不归档独立侧聊。
+	ledger := rt.Collab.Tasks()
+	_ = ledger.Upsert(delivery.TaskRecord{
+		ID: "side-task-trunc", ParentSessionID: parent.ID, ChildSessionID: sideChild.ID,
+		ToolCallID: "tc-side-1", Owner: "plume.side-chat", Origin: delivery.TaskOriginSidechat, State: delivery.TaskRunning,
+	})
+	truncRes, err := br.CascadeParentTruncated(ctx, parent.ID, []string{"tc-side-1"})
+	if err != nil {
+		t.Fatalf("CascadeParentTruncated failed: %v", err)
+	}
+	for _, archID := range truncRes.ArchivedSessionIDs {
+		if archID == sideChild.ID {
+			t.Fatal("CascadeParentTruncated must not archive independent sidechat child session")
+		}
+	}
+	for _, stopID := range truncRes.StoppedSessionIDs {
+		if stopID == sideChild.ID {
+			t.Fatal("CascadeParentTruncated must not stop independent sidechat child session")
+		}
+	}
+	afterSide, err := store.Get(ctx, sideChild.ID)
+	if err != nil || afterSide.Archived {
+		t.Fatalf("independent sidechat session must stay unarchived after parent truncation: sum=%+v err=%v", afterSide, err)
+	}
+
+	// 5. ResolveTurnModelOnUI 不得绕过空模型派生会话的父缺失引擎校验。
+	a.PatchSessionSummary(parent.ID, func(s *session.Summary) { s.HarnessID = "missing-engine" })
+	spawnEmpty, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		Title:       "Spawn Empty",
+		SpawnedFrom: &session.SpawnedFromInfo{SessionID: parent.ID, Name: "w"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.InsertSessionSummary(spawnEmpty, 0)
+	if _, err := br.ResolveTurnModelOnUI("", spawnEmpty.ID, parent.ID, "missing-engine", false); err == nil {
+		t.Fatal("spawned session with empty own model/harness must not bypass missing parent harness guard")
+	}
 }

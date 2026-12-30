@@ -59,7 +59,6 @@ func buildSearchBar(rc *pickerRenderCtx) {
 		InputKey:    rc.popKey + "-search-input",
 		ClearKey:    rc.popKey + "-search-clear",
 		Query:       querySig,
-		Ref:         &st.SearchHandle,
 		Placeholder: locales.ModelMenuSearchPlaceholder,
 		ClearLabel:  func() string { return rc.msgs().ModelMenuClearSearch() },
 		FontSize:    14,
@@ -126,7 +125,7 @@ func buildBrandRail(rc *pickerRenderCtx, housesMemo *ui.Memo[[]kit.ModelBrand], 
 		}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(6), s.Gap(2), s.Align(s.Center)).Children(func() {
 				allActive := func() bool { return pickSel.Is(railPickAll) }
-				buildRailButton(st, rc.popKey+"-rail-all", func() string { return rc.msgs().ModelMenuAll() }, allActive, func() {
+				buildRailButton(rc.popKey+"-rail-all", func() string { return rc.msgs().ModelMenuAll() }, allActive, func() {
 					ui.Icon(icons.Grid2x2).Style(
 						s.Width(15), s.Height(15),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -140,7 +139,7 @@ func buildBrandRail(rc *pickerRenderCtx, housesMemo *ui.Memo[[]kit.ModelBrand], 
 				ui.For(housesMemo, func(h kit.ModelBrand) kit.ModelBrand { return h }, func(h kit.ModelBrand) {
 					key := string(h)
 					isActive := func() bool { return pickSel.Is(key) }
-					buildRailButton(st, rc.popKey+"-rail-"+key, func() string { return kit.BrandDisplayName(rc.msgs(), h) }, isActive, func() {
+					buildRailButton(rc.popKey+"-rail-"+key, func() string { return kit.BrandDisplayName(rc.msgs(), h) }, isActive, func() {
 						kit.BuildModelBrandIcon(h, 16)
 					}, func() {
 						st.SetPick(key)
@@ -151,7 +150,7 @@ func buildBrandRail(rc *pickerRenderCtx, housesMemo *ui.Memo[[]kit.ModelBrand], 
 	})
 }
 
-func buildRailButton(st *State, key string, labelFn func() string, isActive func() bool, icon func(), onPress func()) {
+func buildRailButton(key string, labelFn func() string, isActive func() bool, icon func(), onPress func()) {
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:              key,
 		Label:            labelFn,
@@ -164,16 +163,11 @@ func buildRailButton(st *State, key string, labelFn func() string, isActive func
 		Align:            s.Center,
 		Justify:          s.Center,
 		Active:           isActive,
-		OnClick: func() {
-			onPress()
-			if st.SearchHandle.Valid() {
-				st.SearchHandle.Focus()
-			}
-		},
+		OnClick:          onPress,
 		Children: func(primitive.InteractiveState) {
 			icon()
 		},
-	})
+	}).KeepFocus()
 }
 
 func buildSectionHead(rc *pickerRenderCtx, row visibleRow) {
@@ -212,7 +206,7 @@ func buildSectionHead(rc *pickerRenderCtx, row visibleRow) {
 			ui.Text(titleFn).Style(s.FontSize(12), mutedText, s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			ui.Text(fmt.Sprintf("%d", row.groupCount)).Style(s.FontSize(12), mutedText, s.FontFeatures("tnum"), s.NoShrink(true))
 		},
-	})
+	}).KeepFocus()
 }
 
 func rowBackground(p theme.Palette, selected, isActive, hovered, useActive bool) s.Color {

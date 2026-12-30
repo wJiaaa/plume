@@ -175,16 +175,16 @@ func TestEmptyCWDRelativePathNeverResolvesToFilesystemRoot(t *testing.T) {
 		t.Skip("unix root check")
 	}
 	// 显式以 "/" 作为 cwd 时，CheckWrite 应拦住（落在根目录外且只读），
-	// 而当进程 wd 为 "/" 且 scope.CWD == "" 时，expandAndAbsChecked 绝不能返回 "/fibonacci.py"。
+	// 而当进程 wd 为 "/" 且 scope.CWD == "" 时，ExpandPathPair 绝不能返回 "/fibonacci.py"。
 	origWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if chErr := os.Chdir("/"); chErr == nil {
 		defer func() { _ = os.Chdir(origWD) }()
-		abs, ok := expandAndAbsChecked("", "fibonacci.py")
-		if ok || strings.HasPrefix(abs, "/fibonacci.py") {
-			t.Fatalf("进程 wd 为 / 且 cwd 为空时绝不能解析为 /fibonacci.py：abs=%q ok=%v", abs, ok)
+		pair, ok := ExpandPathPair("", "fibonacci.py")
+		if ok || strings.HasPrefix(pair.Canon, "/fibonacci.py") || strings.HasPrefix(pair.Lexical, "/fibonacci.py") {
+			t.Fatalf("进程 wd 为 / 且 cwd 为空时绝不能解析为 /fibonacci.py：pair=%+v ok=%v", pair, ok)
 		}
 		dec := CheckWrite(Scope{}, "fibonacci.py")
 		if dec.Verdict == VerdictAllow || !dec.MustAskHuman {

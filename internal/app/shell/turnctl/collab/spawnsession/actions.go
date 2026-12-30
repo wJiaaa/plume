@@ -13,25 +13,24 @@ import (
 
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state/workflow/collabdata"
-	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 )
 
-// ProposalView 返回指定提案在目标会话视角下的纯值快照（缺失时按需从会话历史懒恢复）。
+// ProposalView 返回指定提案在目标会话视角下的纯值快照（UI 读路径零同步 SQLite，未水合时触发单次后台水合）。
 func (m *Module) ProposalView(ctx context.Context, viewSessionID, proposalID string) (collabdata.SpawnProposalView, bool) {
 	pid := strings.TrimSpace(proposalID)
 	if m == nil || pid == "" {
 		return collabdata.SpawnProposalView{}, false
 	}
-	prop, ok := m.lookupProposalAny(pid)
-	if !ok && strings.TrimSpace(viewSessionID) != "" {
-		m.recoverSessionHistory(ctx, viewSessionID)
-		prop, ok = m.lookupProposalAny(pid)
+	sid := strings.TrimSpace(viewSessionID)
+	if sid != "" && !m.loadState().hydrated[sid] {
+		m.scheduleSessionHydration(ctx, sid)
 	}
+	prop, ok := m.lookupProposalAny(pid)
 	if !ok {
 		return collabdata.SpawnProposalView{}, false
 	}
-	return m.buildProposalView(ctx, prop, viewSessionID), true
+	return m.buildProposalViewCached(ctx, prop, viewSessionID), true
 }
 
 // UpdateProposalOptions 在待开启提案卡上记录工作树、模型或思考档位覆写，并返回最新视图快照。
@@ -43,14 +42,22 @@ func (m *Module) UpdateProposalOptions(
 	if m == nil || pid == "" {
 		return collabdata.SpawnProposalView{}, fmt.Errorf("%w: proposalId is required", collab.ErrInvalidArgument)
 	}
-	if _, ok := m.lookupProposalAny(pid); !ok && sid != "" {
-		m.recoverSessionHistory(ctx, sid)
+	if _, ok := m.lookupProposalAny(pid); (!ok || !m.loadState().hydrated[sid]) && sid != "" {
+		m.ensureSessionHydrated(ctx, sid)
 	}
 	var updated proposalRecord
 	found := false
+	denied := false
 	m.mutate(func(st *runtimeState) bool {
 		prop, ok := st.proposals[pid]
-		if !ok || prop.Status != collabdata.ProposalPending {
+		if !ok {
+			return false
+		}
+		if sid != "" && prop.OriginSessionID != "" && prop.OriginSessionID != sid {
+			denied = true
+			return false
+		}
+		if m.effectiveProposalStatusLocked(st, prop, cmp.Or(prop.OriginSessionID, sid)) != collabdata.ProposalPending {
 			return false
 		}
 		if opts.UseWorktree != nil {
@@ -70,6 +77,9 @@ func (m *Module) UpdateProposalOptions(
 		found = true
 		return true
 	})
+	if denied {
+		return collabdata.SpawnProposalView{}, fmt.Errorf("%w: proposal belongs to another session", collab.ErrPermissionDenied)
+	}
 	if !found {
 		return collabdata.SpawnProposalView{}, fmt.Errorf("%w: pending proposal %q not found", collab.ErrNotFound, pid)
 	}
@@ -87,8 +97,8 @@ func (m *Module) ApproveProposal(
 		return collab.LaunchResult{}, false, fmt.Errorf("%w: proposalId is required", collab.ErrInvalidArgument)
 	}
 	prop, ok := m.lookupProposalAny(pid)
-	if !ok && sid != "" {
-		m.recoverSessionHistory(ctx, sid)
+	if (!ok || !m.loadState().hydrated[sid]) && sid != "" {
+		m.ensureSessionHydrated(ctx, sid)
 		prop, ok = m.lookupProposalAny(pid)
 	}
 	if !ok {
@@ -158,8 +168,8 @@ func (m *Module) DismissProposal(ctx context.Context, sessionID, proposalID stri
 		return fmt.Errorf("%w: proposalId is required", collab.ErrInvalidArgument)
 	}
 	prop, ok := m.lookupProposalAny(pid)
-	if !ok && sid != "" {
-		m.recoverSessionHistory(ctx, sid)
+	if (!ok || !m.loadState().hydrated[sid]) && sid != "" {
+		m.ensureSessionHydrated(ctx, sid)
 		prop, ok = m.lookupProposalAny(pid)
 	}
 	if !ok {
@@ -216,6 +226,9 @@ func (m *Module) Stats() collabdata.SpawnModuleStats {
 	if m == nil {
 		return collabdata.SpawnModuleStats{OffersEnabled: true, MaxDismissed: MaxDismissedIDs}
 	}
+	if !m.loadState().linksHydrated {
+		m.scheduleLinksHydration(nil)
+	}
 	st := m.loadState()
 	active := 0
 	for _, link := range st.links {
@@ -232,30 +245,26 @@ func (m *Module) Stats() collabdata.SpawnModuleStats {
 }
 
 // WorktreeSupported 查询指定会话所在目录是否满足独立 Git Worktree 启用条件。
+// 插件停用时显式返回 &false，消除 nil 在调用方被误判为可用的语义反转，并缓存探测结果供 UI 路径零阻塞读取。
 func (m *Module) WorktreeSupported(ctx context.Context, sessionID string) *bool {
-	sid := strings.TrimSpace(sessionID)
-	store := m.sessionStore()
-	if m == nil || sid == "" || store == nil {
+	if m == nil {
 		return nil
 	}
 	if m.opts.WorktreeAvailable != nil && !m.opts.WorktreeAvailable() {
+		supported := false
+		return &supported
+	}
+	sid := strings.TrimSpace(sessionID)
+	store := m.sessionStore()
+	if sid == "" || store == nil {
 		return nil
 	}
 	sum, err := store.Get(ctx, sid)
 	if err != nil {
 		return nil
 	}
-	commonDir := m.opts.CommonDirFn
-	if commonDir == nil {
-		commonDir = gitutil.CommonDir
-	}
-	isGit := false
-	if cwd := strings.TrimSpace(sum.CWD); cwd != "" {
-		if dir, gErr := commonDir(ctx, cwd); gErr == nil && strings.TrimSpace(dir) != "" {
-			isGit = true
-		}
-	}
-	supported := strings.TrimSpace(sum.ProjectID) != "" && isGit
+	supported := m.computeWorktreeSupported(ctx, sum)
+	m.recordWorktreeSupported(sid, supported)
 	return &supported
 }
 
@@ -326,6 +335,9 @@ func (m *Module) Commands() []collab.CommandDecl {
 	decls := []collab.CommandDecl{
 		{Name: CmdViewLinked, Title: msg.SpawnCmdViewLinkedTitle(), Description: msg.SpawnCmdViewLinkedDesc()},
 	}
+	if !m.loadState().linksHydrated {
+		m.scheduleLinksHydration(nil)
+	}
 	var active []Link
 	for _, link := range m.loadState().links {
 		if link.Status == "running" || link.Status == "waiting" || link.WaitingApproval {
@@ -389,6 +401,9 @@ func (m *Module) OnTurnStarted(sessionID, turnID string) {
 	if m == nil || sid == "" {
 		return
 	}
+	if !m.loadState().linksHydrated {
+		m.scheduleLinksHydration(nil)
+	}
 	changed := false
 	m.mutate(func(st *runtimeState) bool {
 		tr := st.sessions[sid]
@@ -424,6 +439,8 @@ func (m *Module) OnTurnFinished(ctx context.Context, sessionID, turnID, outcome 
 	if m == nil || sid == "" {
 		return
 	}
+	m.ensureLinksHydrated(ctx)
+	m.ensureSessionHydrated(ctx, sid)
 	var wantArchive bool
 	var hasLink bool
 	var ignored bool
@@ -460,10 +477,10 @@ func (m *Module) OnTurnFinished(ctx context.Context, sessionID, turnID, outcome 
 	}
 	if wantArchive && (outcome == "" || strings.EqualFold(outcome, "completed")) {
 		if store := m.sessionStore(); store != nil {
-			if _, err := store.SetArchived(ctx, sid, true); err == nil {
+			if change, err := store.SetArchived(ctx, sid, true); err == nil {
 				nextStatus = "archived"
 				if m.opts.OnSessionArchivedUI != nil {
-					m.opts.OnSessionArchivedUI(sid)
+					m.opts.OnSessionArchivedUI(change)
 				}
 			} else if !errors.Is(err, context.Canceled) {
 				log.Printf("spawnsession auto archive %s warning: %v", sid, err)
@@ -492,6 +509,9 @@ func (m *Module) OnSessionLive(sessionID, turnID string, seq uint64, running boo
 	tid := strings.TrimSpace(turnID)
 	if m == nil || sid == "" {
 		return
+	}
+	if !m.loadState().linksHydrated {
+		m.scheduleLinksHydration(nil)
 	}
 	changed := false
 	m.mutate(func(st *runtimeState) bool {

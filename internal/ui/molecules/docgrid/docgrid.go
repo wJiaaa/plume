@@ -205,9 +205,13 @@ func Build(st *State, spec Spec) {
 			searchInputEl.Focus()
 		}
 	}
-	ui.Column().Key(spec.Key).Style(dgRootBaseStyle, s.Background(s.Palette.Background)).Children(func() {
-		ui.Shortcut(ui.Cmd, ui.KeyF, focusSearch)
-		ui.Shortcut(ui.Ctrl, ui.KeyF, focusSearch)
+	root := ui.Column().Key(spec.Key).Style(dgRootBaseStyle, s.Background(s.Palette.Background))
+	// 仅在焦点位于数据网格子树内时接管查找快捷键，避免遮蔽主对话区与其它面板的 Cmd/Ctrl+F 仲裁。
+	root.OnShortcut(ui.Cmd, ui.KeyF, focusSearch)
+	if ui.Cmd != ui.Ctrl {
+		root.OnShortcut(ui.Ctrl, ui.KeyF, focusSearch)
+	}
+	root.Children(func() {
 		// 1. 工作表 / 数据库表切换标签栏与紧凑表内搜索框（保留挂载不随切表重建）
 		buildTabStrip(r, st, spec, activeIdx, searchMemo, &searchInputEl)
 

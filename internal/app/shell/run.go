@@ -58,9 +58,15 @@ func Run() {
 	}
 	deepLinks := deskbridge.NewDeepLinkBuffer()
 	defer deepLinks.Close()
-	// 正常启动启用单实例锁，重复启动时唤醒已有窗口；设了 PLUME_MYGO_HOME（隔离验证/测试实例）时不互锁。
-	if os.Getenv("PLUME_MYGO_HOME") == "" && !mygo.App.RequestSingleInstanceLock() {
-		return
+	// 正常启动启用单实例锁，重复启动时唤醒已有窗口；设了 PLUME_MYGO_HOME（隔离验证/测试实例）时不互锁，
+	// 也不触发更新首启/回滚判定，避免隔离试跑干扰真实应用的更新标记。
+	if os.Getenv("PLUME_MYGO_HOME") == "" {
+		if !mygo.App.RequestSingleInstanceLock() {
+			return
+		}
+		// 因为偏好加载、会话库打开/迁移与插件初始化均在 App.Run 之前执行且可能失败退出，
+		// 所以先调用 JudgeStart 判定更新后首启状态，防止坏版本在进入 App.Run 前崩溃而无法自动回滚。
+		mygo.Updater.JudgeStart()
 	}
 
 	dataDir, err := resolveDataDir()

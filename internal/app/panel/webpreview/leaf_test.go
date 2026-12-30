@@ -84,11 +84,18 @@ func TestWebPreviewLeafLifecycleAndHelpers(t *testing.T) {
 	if st.Owner.SessionID != "sess-2" {
 		t.Fatalf("UpdateTabOwner 未生效：%+v", st.Owner)
 	}
+	actBefore := st.ActivateSeq
 	if prev := OpenSnapshot(h, ref, "prv-next99", "新仪表盘"); prev != "prv-abc123" {
 		t.Fatalf("换成另一个网页时应交回原来的那个，实际 %q", prev)
 	}
+	if st.ActivateSeq != actBefore+1 {
+		t.Fatalf("OpenSnapshot 切换网页必须递增 ActivateSeq：before=%d after=%d", actBefore, st.ActivateSeq)
+	}
 	if prev := OpenSnapshot(h, ref, "prv-next99", ""); prev != "" || h.TabShowing("prv-next99") != 7 || h.TabShowing("prv-abc123") != 0 {
 		t.Fatalf("重复打开同一个网页不算替换：prev=%q", prev)
+	}
+	if st.ActivateSeq != actBefore+2 {
+		t.Fatalf("OpenSnapshot 重复打开同一网页也必须递增 ActivateSeq：before=%d after=%d", actBefore, st.ActivateSeq)
 	}
 	if st.ActiveSnapshotID != "prv-next99" || st.Title != "新仪表盘" || len(persisted) != 2 {
 		t.Fatalf("OpenSnapshot 状态或持久化通知异常：st=%+v persisted=%v", st, persisted)

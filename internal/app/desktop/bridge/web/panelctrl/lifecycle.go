@@ -87,6 +87,9 @@ func (c *Controller) SyncSurfaceMount(
 	seq, _ := svc.SyncSurfaceMountSeq(lease, surfaceID, isPanel, max(uint64(1), minSeq), winID, popout, resolvedWV)
 	if isBrowser {
 		sid := c.resolveSessionForPanelTab(tabID)
+		if isConcreteSurface(string(statewf.PanelBrowser), surfaceID) {
+			c.rememberPrimarySurface(c.canonicalPoolKey(sid), strings.TrimSpace(surfaceID))
+		}
 		c.bindPanelSurfaceWindowKey(sid, surfaceID, tabID, popout)
 	}
 	return seq
@@ -150,12 +153,26 @@ func (c *Controller) OnSessionDeleted(sessionID string) {
 	if svc := c.Service(); svc != nil {
 		svc.OnSessionDeleted(rawSID)
 	}
+	for tabID, owner := range c.panelTabSessions {
+		trimmed := strings.TrimSpace(owner)
+		if trimmed == rawSID || trimmed == poolSID {
+			delete(c.userPinnedTab, c.BrowserSurfaceID(tabID))
+		}
+	}
+	for _, k := range []string{rawSID, poolSID} {
+		if k == "" {
+			continue
+		}
+		if v, ok := c.primarySurfaces.LoadAndDelete(k); ok {
+			if surf, _ := v.(string); surf != "" {
+				delete(c.userPinnedTab, surf)
+			}
+		}
+	}
 	delete(c.userDismissedPanel, rawSID)
-	delete(c.userPinnedTab, rawSID)
 	delete(c.lastPanelTabTitle, rawSID)
 	if poolSID != rawSID {
 		delete(c.userDismissedPanel, poolSID)
-		delete(c.userPinnedTab, poolSID)
 		delete(c.lastPanelTabTitle, poolSID)
 	}
 	c.NotifyLocal()
@@ -253,7 +270,6 @@ func (c *Controller) migrateDraftBrowserSession(fromSID, toSID string) {
 	if fromPool != fromTrim {
 		svc.MigrateLocalHTMLTokens(fromPool, toPool)
 	}
-	migrateStringBoolMap(c.userPinnedTab, fromTrim, fromPool, toPool)
 	migrateStringBoolMap(c.userDismissedPanel, fromTrim, fromPool, toPool)
 	migrateStringStringMap(c.lastPanelTabTitle, fromTrim, fromPool, toPool)
 	for _, k := range []string{fromPool, fromTrim} {
@@ -322,8 +338,8 @@ func isConcreteSurface(baseKind, surfaceID string) bool {
 	if surf == "" {
 		return false
 	}
-	if base := strings.TrimSpace(baseKind); base != "" && strings.HasPrefix(surf, base+":") {
-		return parsePanelTabIDFromSurface(surf) > 0
+	if base := strings.TrimSpace(baseKind); base != "" {
+		return strings.HasPrefix(surf, base+":") && parsePanelTabIDFromSurface(surf) > 0
 	}
 	return parsePanelTabIDFromSurface(surf) > 0
 }

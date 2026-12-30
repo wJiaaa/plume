@@ -3,8 +3,10 @@ package browser
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
+	"plume/internal/app/state/kit/browserdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
@@ -81,5 +83,65 @@ func TestLeafLifecycleRestoreSnapshotVisibilityAndDispose(t *testing.T) {
 	}
 	if got := TabLabel(host, ref, locales.In("zh-Hans")); got != locales.In("zh-Hans").BrowserPanelTitle() {
 		t.Fatalf("已释放标签应回落默认面板标题，got=%q", got)
+	}
+}
+
+func TestBrowserPanelAsyncPageActions(t *testing.T) {
+	h := newPanelTestHarness(PanelSnapshot{
+		SessionID:   "sess-async",
+		ActiveTabID: "web-1",
+		Tabs: []WebTab{{
+			ID: "web-1", URL: "https://example.com", Title: "Example",
+			ActiveForUser: true, Sleeping: true,
+		}},
+	})
+	host := h.host(false)
+	var pending []func(error)
+	deferCall := func(fn func(error)) { pending = append(pending, fn) }
+	host.Navigate = func(_ int, _, webTabID, op string, done func(error)) {
+		h.navOps = append(h.navOps, [2]string{webTabID, op})
+		deferCall(done)
+	}
+	host.OpenFromOmnibox = func(tabID int, sid, cwd, input string, newTab bool, done func(error)) {
+		h.omniboxCalls = append(h.omniboxCalls, recordedOmniboxCall{
+			tabID: tabID, sessionID: sid, cwd: cwd, input: input, newTab: newTab,
+		})
+		deferCall(done)
+	}
+	host.WakeTab = func(_ int, _, webTabID string, done func(error)) {
+		h.wakeCalls = append(h.wakeCalls, webTabID)
+		deferCall(done)
+	}
+	host.SetViewport = func(_ int, _, _ string, vp browserdata.ViewportSpec, done func(error)) {
+		h.viewportCalls = append(h.viewportCalls, vp)
+		deferCall(done)
+	}
+
+	st := newBrowserPanelState(nil, host, makePanelRef(12, "sess-async"), PaneOptions{}, nil, nil)
+	st.navigate("reload", "web-1")
+	st.navigateFromOmnibox("https://example.org", true)
+	st.applyViewport(browserdata.ViewportSpec{Preset: browserdata.ViewportMobile, Width: 390, Height: 844})
+	st.wakeDormantTab("web-1")
+	if len(pending) != 4 {
+		t.Fatalf("4 个页面动作都应异步挂起而非同步阻塞，got=%d", len(pending))
+	}
+	if !st.wakingTabs["web-1"] {
+		t.Fatal("WakeTab 回调完成前 wakingTabs 应保持去重占位")
+	}
+
+	// 唤醒失败应清除去重占位并写入 lastErr。
+	pending[3](errors.New("wake failed"))
+	if st.wakingTabs["web-1"] || st.lastErr != "wake failed" {
+		t.Fatalf("WakeTab 失败后应清理占位并记录错误：waking=%v err=%q", st.wakingTabs, st.lastErr)
+	}
+
+	// 面板销毁后迟到回调不得覆写错误或刷新状态。
+	st.lastErr = ""
+	st.disposed = true
+	pending[0](errors.New("late nav error"))
+	pending[1](errors.New("late open error"))
+	pending[2](errors.New("late viewport error"))
+	if st.lastErr != "" {
+		t.Fatalf("已销毁面板不应接收迟到回调错误，got=%q", st.lastErr)
 	}
 }

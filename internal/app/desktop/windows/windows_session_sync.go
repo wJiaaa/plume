@@ -135,6 +135,7 @@ func (a *view) cleanupPanelWindowOverlays(pw *PanelPopoutWindow) {
 		pwScope = pw.Scope
 	}
 	if pwScope != nil {
+		pwScope.Confirms.Reset()
 		pwScope.CloseImageLightbox()
 		pwScope.CloseTransientPopovers()
 	}

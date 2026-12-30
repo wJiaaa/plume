@@ -98,11 +98,10 @@ func TestTerminalLeafLifecycleRestoreSnapshotSetVisibleDisposeAndOwnerUpdate(t *
 		t.Fatal("未知 tabID 的 Snapshot 应返回 false")
 	}
 
-	// 3. SetVisible(false/true)：隐藏清查找聚焦瞬态，但保持活 PTY 零中断。
-	st.SearchFocusPending = true
+	// 3. SetVisible(false/true)：切换显隐态并保持活 PTY 零中断。
 	leaf.SetVisible(7, false)
-	if st.Visible || st.SearchFocusPending {
-		t.Fatalf("SetVisible(false) 应置 Visible=false 并清 SearchFocusPending：vis=%v focus=%v", st.Visible, st.SearchFocusPending)
+	if st.Visible {
+		t.Fatalf("SetVisible(false) 应置 Visible=false：vis=%v", st.Visible)
 	}
 	select {
 	case <-firstDone:

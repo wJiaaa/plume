@@ -435,7 +435,7 @@ func TestPPTVectorShapesArrowsSmartArtAndCharts(t *testing.T) {
 			</p:sp>
 			<p:cxnSp>
 				<p:spPr>
-					<a:xfrm><a:off x="3200000" y="600000"/><a:ext cx="1800000" cy="900000"/></a:xfrm>
+					<a:xfrm flipH="1" flipV="1"><a:off x="3200000" y="600000"/><a:ext cx="1800000" cy="900000"/></a:xfrm>
 					<a:ln w="25400"><a:solidFill><a:srgbClr val="F59E0B"/></a:solidFill><a:tailEnd type="triangle"/></a:ln>
 				</p:spPr>
 			</p:cxnSp>
@@ -464,6 +464,8 @@ func TestPPTVectorShapesArrowsSmartArtAndCharts(t *testing.T) {
 		`class="slide-geom-svg"`,
 		`推进箭头`,
 		`class="slide-el slide-line-svg"`,
+		`transform:scaleX(-1) scaleY(-1)`,
+		`<line x1="0.0" y1="0.0" x2="100.0" y2="100.0"`,
 		`<polygon points=`,
 		`季度营收对比`,
 		`class="slide-chart-svg"`,

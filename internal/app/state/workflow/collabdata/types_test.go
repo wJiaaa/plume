@@ -198,6 +198,7 @@ All clear
 func TestOfferAndSpawnProposalLifecycleAndExpiry(t *testing.T) {
 	now := time.UnixMilli(1_700_000_000_000)
 	wtFalse := false
+	wtTrue := true
 	offer := OfferView{
 		OfferID:           "off-1",
 		SessionID:         "s1",
@@ -207,6 +208,12 @@ func TestOfferAndSpawnProposalLifecycleAndExpiry(t *testing.T) {
 	}
 	if offer.ID() != "off-1" || !offer.IsPending() || !offer.IsExpired(now) || offer.WorktreeAllowed() {
 		t.Fatalf("OfferView 状态判定异常：%+v", offer)
+	}
+	if (OfferView{}).WorktreeAllowed() {
+		t.Fatal("OfferView 在 WorktreeSupported 为 nil 时必须视为不允许")
+	}
+	if !(OfferView{WorktreeSupported: &wtTrue}).WorktreeAllowed() {
+		t.Fatal("OfferView 在 WorktreeSupported 为 &true 时应允许工作树")
 	}
 
 	// 继承态优先级高于 started。
@@ -219,7 +226,7 @@ func TestOfferAndSpawnProposalLifecycleAndExpiry(t *testing.T) {
 		t.Fatalf("跨会话继承提案必须判定为 inherited，got=%q", got)
 	}
 
-	// 超过 7 天 TTL 的待定提案判定为 expired。
+	// 超过 7 天 TTL 的待定提案判定为 expired；未知态 nil 必须视为不允许工作树。
 	oldProposal := SpawnProposalView{
 		OriginSessionID: "s1",
 		CreatedAt:       now.Add(-ProposalTTL - time.Minute).UnixMilli(),
@@ -228,7 +235,13 @@ func TestOfferAndSpawnProposalLifecycleAndExpiry(t *testing.T) {
 	if got := oldProposal.EffectiveStatus("s1", now); got != ProposalExpired {
 		t.Fatalf("超过 7 天 TTL 应判定为 expired，got=%q", got)
 	}
-	if !oldProposal.WorktreeAllowed() || !oldProposal.Equal(oldProposal) {
-		t.Fatal("SpawnProposalView 默认允许工作树且自等")
+	if oldProposal.WorktreeAllowed() || !oldProposal.Equal(oldProposal) {
+		t.Fatal("SpawnProposalView 未知态 nil 应不允许工作树且自等")
+	}
+	if (SpawnProposalView{WorktreeSupported: &wtFalse}).WorktreeAllowed() {
+		t.Fatal("SpawnProposalView 在 WorktreeSupported 为 &false 时应不允许工作树")
+	}
+	if !(SpawnProposalView{WorktreeSupported: &wtTrue}).WorktreeAllowed() {
+		t.Fatal("SpawnProposalView 在 WorktreeSupported 为 &true 时应允许工作树")
 	}
 }

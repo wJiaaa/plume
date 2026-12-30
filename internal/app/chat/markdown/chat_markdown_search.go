@@ -38,12 +38,13 @@ func attachPaneSearchHighlight(opts *markdown.Options, cp *pane.ChatPane, msgID 
 	find := cp.EnsureFind()
 	opts.Search = func() markdown.SearchHighlight {
 		_ = find.WatchRev()
-		if !find.Open || find.Query == "" {
+		q := find.QuerySignal().Get()
+		if !find.Open || q == "" {
 			return markdown.SearchHighlight{}
 		}
 		cur := pal.Get()
 		hl := markdown.SearchHighlight{
-			Query:            find.Query,
+			Query:            q,
 			ActiveBlockIdx:   -1,
 			ActiveOccInBlock: -1,
 			MatchBg:          cur.Warning.Alpha(theme.Lerp(0.24, 0.30, cur.DarkMix)),

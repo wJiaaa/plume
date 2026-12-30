@@ -242,20 +242,33 @@ export default function CoalescedToolCard() {
 		InitialContext: json.RawMessage(`{"status":"pending","done":false}`),
 	}
 
+	showView := ui.NewSignal(false)
+	var (
+		rec     *surfaceRecord
+		initErr error
+	)
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		ctrl.Render(spec, false)
+		if rec == nil && initErr == nil {
+			rec, initErr = ctrl.ensureSurface(spec)
+		}
+		ui.Show(showView.Get, func() {
+			ctrl.Render(spec, false)
+		})
 	}, 480, 240)
 	defer tt.Close()
-
+	tt.Frame()
+	if initErr != nil {
+		t.Fatalf("ensureSurface failed: %v", initErr)
+	}
 	select {
 	case <-mountEntered:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for eager MountUI start")
 	}
 
-	// 冷挂载在途期间并发写入多帧更新，必须合批保留最新完成态且无竞态。
+	// 1. viewMounted 之前并发写入多帧更新，须合批暂存且不提前发射。
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		idx := i
@@ -268,30 +281,44 @@ export default function CoalescedToolCard() {
 	}
 	wg.Wait()
 
-	finalRaw := json.RawMessage(`{"status":"completed-final","done":true}`)
-	if handled, pushed := ctrl.UpdateToolCardContext(surfaceID, finalRaw); !handled || !pushed {
-		t.Fatalf("expected final cold-mount update accepted, handled=%v pushed=%v", handled, pushed)
+	coalescedRaw := json.RawMessage(`{"status":"coalesced-pre-mount","done":false}`)
+	if handled, pushed := ctrl.UpdateToolCardContext(surfaceID, coalescedRaw); !handled || !pushed {
+		t.Fatalf("expected pre-viewMounted update accepted, handled=%v pushed=%v", handled, pushed)
 	}
-	tt.Frame()
-	if tt.HasText("phase:completed-final") {
-		t.Fatalf("cold-mount update should wait until mount commit before flushing; texts=%q", tt.Texts())
+	if rec.pendingToolCardRaw.Load() == nil {
+		t.Fatal("expected pre-viewMounted updates buffered in pendingToolCardRaw")
 	}
 
-	// 释放 MountUI 提交：暂存最新一帧必须自动投递。
+	// Render 完成标记 viewMounted 后，合批的最新帧须在 MountUI 尚未返回时单次投递。
+	showView.Set(true)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("phase:coalesced-pre-mount") || !tt.HasText("hits:1") {
+		t.Fatalf("expected pre-viewMounted updates coalesced into 1 flush on viewMounted while MountUI pending; texts=%q", tt.Texts())
+	}
+
+	// 2. 视图已上屏时再次更新，不再等待 MountUI / rec.identity 提交即可原位推送。
+	finalRaw := json.RawMessage(`{"status":"completed-final","done":true}`)
+	if handled, pushed := ctrl.UpdateToolCardContext(surfaceID, finalRaw); !handled || !pushed {
+		t.Fatalf("expected final update accepted while MountUI pending, handled=%v pushed=%v", handled, pushed)
+	}
+	tt.Frame()
+	if !tt.HasText("phase:completed-final") || !tt.HasText("hits:2") {
+		t.Fatalf("mounted view should receive host.tool_card.updated immediately without waiting on MountUI; texts=%q", tt.Texts())
+	}
+
+	// 释放 MountUI 提交后不得重复发射同一帧。
 	close(releaseMount)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		tt.Frame()
-		if tt.HasText("phase:completed-final") {
+		if _, gen, _, _, ok := ctrl.SurfaceIdentity(surfaceID); ok && gen != "" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !tt.HasText("phase:completed-final") {
-		t.Fatalf("expected coalesced final state delivered after mount commit; texts=%q", tt.Texts())
-	}
-	if !tt.HasText("hits:1") {
-		t.Fatalf("expected cold-mount updates coalesced into 1 flush after commit; texts=%q", tt.Texts())
+	tt.Frame()
+	if !tt.HasText("hits:2") {
+		t.Fatalf("expected no duplicate emission after mount commit; texts=%q", tt.Texts())
 	}
 
 	// 并发推送与卸载不得触发竞态或 panic。
@@ -305,4 +332,153 @@ export default function CoalescedToolCard() {
 	}()
 	ctrl.UnmountSurface(surfaceID, "test_done")
 	<-doneRace
+}
+
+func TestMountedEventBufferedUntilViewMountedAndQuotaReleasedOnCancel(t *testing.T) {
+	// 1. eagerMount 先于 viewFn 完成时，mounted 事件须缓冲并在 markViewMounted 后必发一次。
+	src := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { onEvent } from "mygo/go"
+
+export default function MountedOrderView() {
+  const [count, setCount] = createSignal(0)
+  const [ready, setReady] = createSignal("")
+  onEvent("mounted", (ev: any) => {
+    setCount((n) => n + 1)
+    setReady(String(ev?.initialState?.greeting || ""))
+  })
+  return (
+    <Column style={{ width: "fill", gap: 4 }}>
+      <Text>{() => "mounted:" + String(count())}</Text>
+      <Text>{() => "greeting:" + ready()}</Text>
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"MountedOrderView.tsx": src})
+	var seq atomic.Uint64
+	ctrl := New(Host{
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-eager", assets, pluginID == "com.acme.eager"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return json.RawMessage(`{"greeting":"hello"}`), "inst:com.acme.eager:1", nil
+			},
+			Locale: func() string { return "en" },
+		},
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.acme.eager",
+		Origin:     "local",
+		Generation: "gen-eager",
+		SurfaceID:  "ext:com.acme.eager:panel",
+		SlotID:     "panel",
+		SlotKind:   pluginapi.UISlotPanel,
+		UISlot:     uischema.SlotPanel,
+		Entry:      "ui/MountedOrderView.tsx",
+	}
+	showView := ui.NewSignal(false)
+	var (
+		rec     *surfaceRecord
+		initErr error
+	)
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		if rec == nil && initErr == nil {
+			rec, initErr = ctrl.ensureSurface(spec)
+		}
+		ui.Show(showView.Get, func() {
+			ctrl.Render(spec, false)
+		})
+	}, 400, 200)
+	defer tt.Close()
+	tt.Frame()
+	if initErr != nil {
+		t.Fatalf("ensureSurface failed: %v", initErr)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if rec.pendingMounted.Load() != nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if rec.pendingMounted.Load() == nil {
+		t.Fatal("expected eagerMount to buffer mounted payload before viewFn runs")
+	}
+
+	showView.Set(true)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if tt.HasText("greeting:hello") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !tt.HasText("mounted:1") || !tt.HasText("greeting:hello") {
+		t.Fatalf("expected buffered mounted event delivered once after viewFn, texts=%q", tt.Texts())
+	}
+
+	// 2. asset_images 解码遇到取消或换代未入缓存时，必须经 defer 递减配额计数且不泄漏槽位。
+	imgDir, imgAssets := writeStagedTSXFixture(t, map[string]string{"icon.png": "not-a-valid-png"})
+	imgHost := &Host{
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return imgDir, "gen-img", imgAssets, pluginID == "com.acme.img"
+			},
+		},
+	}
+	var store pluginAssetImageStore
+	key := assetImageCacheKey{pluginID: "com.acme.img", generation: "gen-img", relPath: "ui/icon.png", maxSide: 64}
+
+	// 场景 A：pre-canceled resolve 提前返回，不预留槽位。
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if bmp, ok := store.resolve(imgHost, canceledCtx, "com.acme.img", "asset://ui/icon.png", 64); bmp != nil || ok {
+		t.Fatalf("canceled resolve must return nil,false; got bmp=%v ok=%v", bmp, ok)
+	}
+	if _, exists := store.counts.Load("com.acme.img"); exists {
+		t.Fatal("pre-canceled resolve must not reserve quota slot")
+	}
+
+	// 场景 B：已预留槽位后因 context 取消未入缓存，defer 须释放 inflight 并把计数归零。
+	cnt, reserved := store.reserveSlot("com.acme.img")
+	if !reserved || cnt.Load() != 1 {
+		t.Fatalf("expected reserved quota=1, reserved=%v cnt=%d", reserved, cnt.Load())
+	}
+	store.inflight.Store(key, struct{}{})
+	ep := store.pluginEpoch("com.acme.img")
+	if bmp, ok := store.decodeAndCacheAsset(canceledCtx, key, imgDir, 64, cnt, ep, ep.Load(), nil); bmp != nil || ok {
+		t.Fatalf("canceled decode must return nil,false; got bmp=%v ok=%v", bmp, ok)
+	}
+	if cnt.Load() != 0 {
+		t.Fatalf("expected canceled decode to decrement quota to 0, got %d", cnt.Load())
+	}
+	if _, busy := store.inflight.Load(key); busy {
+		t.Fatal("expected canceled decode to release inflight mark")
+	}
+
+	// 场景 C：已预留槽位后因 epoch 换代未入缓存，defer 须同样归还计数且不写入 entries。
+	cnt2, reserved2 := store.reserveSlot("com.acme.img")
+	if !reserved2 || cnt2.Load() != 1 {
+		t.Fatalf("expected second reserved quota=1, reserved=%v cnt=%d", reserved2, cnt2.Load())
+	}
+	store.inflight.Store(key, struct{}{})
+	staleEpoch := ep.Load()
+	ep.Add(1)
+	if bmp, ok := store.decodeAndCacheAsset(context.Background(), key, imgDir, 64, cnt2, ep, staleEpoch, nil); bmp != nil || ok {
+		t.Fatalf("stale-epoch decode must return nil,false; got bmp=%v ok=%v", bmp, ok)
+	}
+	if cnt2.Load() != 0 {
+		t.Fatalf("expected stale-epoch decode to decrement quota to 0, got %d", cnt2.Load())
+	}
+	if _, cached := store.entries.Load(key); cached {
+		t.Fatal("stale-epoch decode must not pollute entries cache")
+	}
 }

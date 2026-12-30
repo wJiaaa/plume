@@ -412,3 +412,81 @@ func TestDocGridSearchSelectionCopyAndMergedCols(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestDocGridFindShortcutScopedToGridFocus(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	st := NewState()
+	otherQuery := ui.NewSignal("")
+	winFindHits := 0
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Shortcut(ui.Cmd, ui.KeyF, func() { winFindHits++ })
+			ui.TextInputBase(otherQuery).Key("external-input").Label("External").Style(s.Width(120), s.Height(28))
+			Build(st, Spec{
+				Key: "scoped-dg",
+				Tables: []TableData{
+					{
+						Name:      "Sheet1",
+						Kind:      "sheet",
+						Headers:   []string{"A"},
+						Rows:      [][]Cell{{{Text: "alpha"}}},
+						TotalRows: 1,
+						TotalCols: 1,
+					},
+				},
+				TotalTables: 1,
+				Reduced:     true,
+			})
+		})
+	}, 720, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	// 1. 焦点在外部输入框时，Cmd+F 必须落到外层窗口查找仲裁，不被 docgrid 劫持。
+	if err := tt.Focus("External"); err != nil {
+		t.Fatalf("focus external input: %v", err)
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	if winFindHits != 1 {
+		t.Fatalf("焦点在网格外时 Cmd+F 应触发外层查找 1 次，实际=%d", winFindHits)
+	}
+
+	// 2. 焦点进入 docgrid 标签按钮后，Cmd+F 应聚焦网格搜索框且不触发外层查找。
+	if err := tt.Focus("Sheet1"); err != nil {
+		t.Fatalf("focus docgrid tab: %v", err)
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	if winFindHits != 1 {
+		t.Fatalf("焦点在网格内时 Cmd+F 不应穿透触发外层查找，实际=%d", winFindHits)
+	}
+	tt.Type("alpha")
+	tt.Frame()
+	if st.SearchQuery.Peek() != "alpha" {
+		t.Fatalf("网格内按 Cmd+F 后键入应写入表内搜索框，实际=%q", st.SearchQuery.Peek())
+	}
+
+	// 3. 点击网格单元格后焦点切回网格，Cmd+F 仍由网格作用域接管。
+	st.SearchQuery.Set("")
+	if err := tt.Focus("External"); err != nil {
+		t.Fatalf("refocus external input: %v", err)
+	}
+	if err := tt.Click("alpha"); err != nil {
+		t.Fatalf("click docgrid cell: %v", err)
+	}
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	if winFindHits != 1 {
+		t.Fatalf("点击单元格后 Cmd+F 不应穿透触发外层查找，实际=%d", winFindHits)
+	}
+	tt.Type("a")
+	tt.Frame()
+	if st.SearchQuery.Peek() != "a" {
+		t.Fatalf("点击单元格后按 Cmd+F 应聚焦表内搜索框，实际=%q", st.SearchQuery.Peek())
+	}
+	assertCleanReactive(t, tt)
+}

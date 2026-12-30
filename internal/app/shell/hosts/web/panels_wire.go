@@ -18,6 +18,7 @@ import (
 	"plume/internal/app/state/kit/browserdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -121,18 +122,23 @@ func (b *Bridge) BuildBrowserPanelHost(onPersist func(tabID int)) panelbrowser.H
 		OnVisibilityChange: func(tabID int, shown bool) {
 			ctrl.SetSurfaceVisible(b.resolveBrowserTabSessionID(tabID), ctrl.BrowserSurfaceID(tabID), tabID, shown)
 		},
-		UserPinnedTab: func(tabID int, sessionID string) bool {
-			return ctrl.IsUserPinnedTab(ctrl.BrowserSurfaceID(tabID) + "|" + sessionID)
+		UserPinnedTab: func(tabID int, _ string) bool {
+			return ctrl.IsUserPinnedTab(ctrl.BrowserSurfaceID(tabID))
 		},
-		SetUserPinnedTab: func(tabID int, sessionID string, pinned bool) {
-			ctrl.SetUserPinnedTab(ctrl.BrowserSurfaceID(tabID)+"|"+sessionID, pinned)
+		SetUserPinnedTab: func(tabID int, _ string, pinned bool) {
+			ctrl.SetUserPinnedTab(ctrl.BrowserSurfaceID(tabID), pinned)
 		},
-		Navigate: func(_ int, sessionID, webTabID, op string) error {
-			return ctrl.NavigateAction(b.lifeCtx(), sessionID, webTabID, op)
+		Navigate: func(_ int, sessionID, webTabID, op string, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				return ctrl.NavigateAction(ctx, sessionID, webTabID, op)
+			}, done)
 		},
-		OpenFromOmnibox: func(tabID int, sessionID, cwd, input string, newTab bool) error {
-			_, err := ctrl.OpenURL(b.lifeCtx(), sessionID, ctrl.BrowserSurfaceID(tabID), input, cwd, newTab)
-			return err
+		OpenFromOmnibox: func(tabID int, sessionID, cwd, input string, newTab bool, done func(error)) {
+			surfID := ctrl.BrowserSurfaceID(tabID)
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				_, err := ctrl.OpenURL(ctx, sessionID, surfID, input, cwd, newTab)
+				return err
+			}, done)
 		},
 		SwitchTab: func(_ int, sessionID, webTabID string) error {
 			svc := b.EnsureService()
@@ -154,12 +160,16 @@ func (b *Bridge) BuildBrowserPanelHost(onPersist func(tabID int)) panelbrowser.H
 			ctrl.NotifyLocal()
 			return err
 		},
-		WakeTab: func(_ int, sessionID, webTabID string) error {
-			return ctrl.NavigateAction(b.lifeCtx(), sessionID, webTabID, "reload")
+		WakeTab: func(_ int, sessionID, webTabID string, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				return ctrl.NavigateAction(ctx, sessionID, webTabID, "reload")
+			}, done)
 		},
-		SetViewport: func(_ int, sessionID, webTabID string, vp browserdata.ViewportSpec) error {
-			_, err := ctrl.UpdateViewport(b.lifeCtx(), sessionID, webTabID, vp)
-			return err
+		SetViewport: func(_ int, sessionID, webTabID string, vp browserdata.ViewportSpec, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				_, err := ctrl.UpdateViewport(ctx, sessionID, webTabID, vp)
+				return err
+			}, done)
 		},
 		OpenDevTools: func(_ int, sessionID, webTabID string) error {
 			ctrl.ToggleDevTools(sessionID, webTabID)
@@ -192,13 +202,45 @@ func (b *Bridge) wireBrowserInspectAndSecurityHost(h *panelbrowser.Host, ctrl *p
 		}
 		return nil
 	}
-	h.SendInspect = func(_ int, sessionID, _ string, _ bool) error {
+	h.SendInspect = func(_ int, sessionID, webTabID string, captureScreenshot bool) error {
 		capData := ctrl.InspectCapture(sessionID)
 		if capData == nil {
 			return nil
 		}
-		b.deps.Sessions.ApplyComposerDraft(sessionID, panelctrl.FormatInspectPrompt(capData), true, nil)
+		prompt := panelctrl.FormatInspectPrompt(capData)
 		ctrl.ClearInspectCapture(sessionID)
+		if !captureScreenshot {
+			b.deps.Sessions.ApplyComposerDraft(sessionID, prompt, true, nil)
+			return nil
+		}
+		targetTab := strings.TrimSpace(webTabID)
+		if targetTab == "" {
+			targetTab = strings.TrimSpace(capData.TabID)
+		}
+		dataDir := ""
+		if b.deps.App != nil {
+			dataDir = b.deps.App.DataDir
+		}
+		var attachPaths []string
+		ctrl.RunPageAction(func(ctx context.Context) error {
+			shot, err := ctrl.CaptureBrowserTabScreenshot(ctx, sessionID, targetTab)
+			if err != nil || len(shot.PNG) == 0 {
+				return err
+			}
+			_, absPath, err := llm.WriteMediaBlobAtomic(llm.MediaRoot(dataDir), ".png", shot.PNG)
+			if err != nil {
+				return err
+			}
+			attachPaths = []string{absPath}
+			return nil
+		}, func(err error) {
+			if err != nil && b.deps.App != nil {
+				b.deps.App.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			if b.deps.Sessions != nil {
+				b.deps.Sessions.ApplyComposerDraft(sessionID, prompt, true, attachPaths)
+			}
+		})
 		return nil
 	}
 	h.DismissInspect = func(_ int, sessionID, _ string) error {
@@ -322,7 +364,12 @@ func (b *Bridge) resolveBrowserPanelApproval(sessionID, approvalID string, appro
 // BuildWebPreviewPanelHost 构造原生交互网页预览右侧面板宿主。
 func (b *Bridge) BuildWebPreviewPanelHost(onPersist func(tabID int)) panelwebpreview.Host {
 	ctrl := b.panelCtrl
-	surface := string(statewf.PanelWebPreview)
+	tabForSnap := func(snapshotID string) int {
+		if b.previewHostRef == nil {
+			return 0
+		}
+		return b.previewHostRef.TabShowing(snapshotID)
+	}
 	return panelwebpreview.Host{
 		OnPersistNeeded: onPersist,
 		ListSnapshots: func(sessionID string) []panelwebpreview.Snapshot {
@@ -336,13 +383,14 @@ func (b *Bridge) BuildWebPreviewPanelHost(onPersist func(tabID int)) panelwebpre
 		WatchLocal: ctrl.WatchPreview,
 		WatchTheme: ctrl.WatchPageTheme,
 		BuildViewport: func(snapshotID string) {
+			tabID := tabForSnap(snapshotID)
 			popout := false
-			if fc := b.frameCtrl(); fc != nil && b.previewHostRef != nil {
-				if ref, ok := fc.TabByID(b.previewHostRef.TabShowing(snapshotID)); ok {
+			if fc := b.frameCtrl(); fc != nil && tabID > 0 {
+				if ref, ok := fc.TabByID(tabID); ok {
 					popout = statewf.IsPopoutWindow(ref.Owner.WindowID)
 				}
 			}
-			ctrl.BuildPreviewViewport(surface, snapshotID, 0, popout)
+			ctrl.BuildPreviewViewport(ctrl.PreviewSurfaceID(tabID), snapshotID, 0, popout)
 		},
 		WebViewAvailable: func() bool { return b.EnsureService() != nil },
 		HasLiveHandle:    ctrl.PreviewHasLiveHandle,
@@ -354,16 +402,18 @@ func (b *Bridge) BuildWebPreviewPanelHost(onPersist func(tabID int)) panelwebpre
 				return
 			}
 			_, _, _, newWV := fc.ResolveWebViewTarget(info.TabID, nil)
-			ctrl.SyncSurfaceMount(surface, info.TabID, 1, info.WindowID, info.Popout, newWV, false)
+			ctrl.SyncSurfaceMount(ctrl.PreviewSurfaceID(info.TabID), info.TabID, 1, info.WindowID, info.Popout, newWV, false)
 		},
 		Activate: func(sessionID, snapshotID string, done func(error)) {
+			surfID := ctrl.PreviewSurfaceID(tabForSnap(snapshotID))
 			ctrl.RunPageAction(func(ctx context.Context) error {
-				return ctrl.PreviewMoveToPanel(ctx, sessionID, surface, snapshotID)
+				return ctrl.PreviewMoveToPanel(ctx, sessionID, surfID, snapshotID)
 			}, done)
 		},
 		Reload: func(sessionID, snapshotID string, done func(error)) {
+			surfID := ctrl.PreviewSurfaceID(tabForSnap(snapshotID))
 			ctrl.RunPageAction(func(ctx context.Context) error {
-				return ctrl.PreviewReload(ctx, sessionID, surface, snapshotID)
+				return ctrl.PreviewReload(ctx, sessionID, surfID, snapshotID)
 			}, done)
 		},
 		ReturnToChat: b.returnWebPageToChat,

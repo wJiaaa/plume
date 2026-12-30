@@ -115,7 +115,7 @@ func seedSearchQueryFromSelection(st *TabState) {
 	if sel == "" || strings.ContainsAny(sel, "\r\n") || len([]rune(sel)) > maxSearchSeedRunes {
 		return
 	}
-	st.SearchQuery = sel
+	st.setSearchQuery(sel)
 	st.Term.Search(sel)
 }
 
@@ -123,12 +123,14 @@ func (a *view) openTerminalSearch(st *TabState) {
 	if st == nil || st.Term == nil {
 		return
 	}
+	wasOpen := st.SearchOpen
 	seedSearchQueryFromSelection(st)
 	st.SearchOpen = true
-	st.SearchFocusPending = true
 	a.notifyPanel()
 	a.notifyPopoutWindows()
-	a.focusElementDeferred(st, &st.SearchHandle)
+	if wasOpen {
+		st.SearchBar.Focus()
+	}
 }
 
 func (a *view) closeTerminalSearch(st *TabState) {
@@ -136,7 +138,7 @@ func (a *view) closeTerminalSearch(st *TabState) {
 		return
 	}
 	st.SearchOpen = false
-	st.SearchQuery = ""
+	st.setSearchQuery("")
 	if st.Term != nil {
 		st.Term.EndSearch()
 	}

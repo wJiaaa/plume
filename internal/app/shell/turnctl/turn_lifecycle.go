@@ -86,6 +86,7 @@ func (t *Controller) StartAutoTitleAsync(
 			if err == nil && ok && !view.Disposed && a.Views[sid] == view {
 				sidebarsess.ApplyAutoTitle(a, updated)
 				a.SidebarSignals().BumpSessions()
+				a.PanelSignals().BumpTabMeta()
 				a.ViewSignal(sid, view).BumpMeta()
 			}
 		})

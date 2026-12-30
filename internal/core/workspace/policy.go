@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 
 	"plume/internal/infra/locales"
@@ -98,13 +97,15 @@ func IsHostSecretPath(path string) bool {
 }
 
 // IsWorkspaceEnvPath 判断目标路径经规范化解软链后是否为严格位于当前工作区根目录（CWD 或 ExtraRoots）内的本地 .env 配置文件，
-// 且不属于宿主机私钥/凭据目录、Plume DataDir 或宿主持久化后门路径。
+// 且不属于宿主机私钥/凭据目录、Plume DataDir、.git 目录（含软链）或宿主持久化后门路径。
 func IsWorkspaceEnvPath(scope Scope, path string) bool {
-	abs, ok := expandAndAbsChecked(scope.CWD, path)
-	if !ok || abs == "" {
+	pair, ok := ExpandPathPair(scope.CWD, path)
+	if !ok || pair.Canon == "" {
 		return false
 	}
-	if IsHostSecretPath(abs) || IsDataDirPath(scope.DataDir, abs) || IsPersistenceOrCredWritePath(abs) {
+	abs := pair.Canon
+	if IsHostSecretPath(abs) || IsDataDirPath(scope.DataDir, abs) || isPersistenceOrCredWritePair(pair) ||
+		isUnderGitDir(abs) || isUnderGitDir(pair.Lexical) {
 		return false
 	}
 	if !isDotEnvSecretPath(filepath.ToSlash(abs)) {
@@ -119,6 +120,14 @@ func IsWorkspaceEnvPath(scope Scope, path string) bool {
 		}
 	}
 	return false
+}
+
+func isUnderGitDir(p string) bool {
+	if p == "" {
+		return false
+	}
+	slash := strings.ToLower(filepath.ToSlash(p))
+	return strings.Contains(slash, "/.git/") || strings.HasPrefix(slash, ".git/")
 }
 
 // IsSecretPath 判断路径是否命中敏感凭据/私钥/.env 文件（.env.example 仅豁免 .env 规则，绝不绕过敏感目录规则）。
@@ -138,68 +147,123 @@ func IsSensitiveWritePath(cwd, target string) bool {
 	return IsSensitiveWritePathForRoots([]string{cwd}, target)
 }
 
+var sysPersistenceRoots = []string{
+	"/Library/LaunchAgents", "/Library/LaunchDaemons",
+	"/System/Library/LaunchAgents", "/System/Library/LaunchDaemons",
+	"/etc/crontab", "/etc/cron.d", "/etc/cron.daily", "/etc/cron.hourly",
+	"/etc/cron.weekly", "/etc/cron.monthly", "/etc/sudoers", "/etc/sudoers.d",
+	"/etc/systemd", "/etc/profile", "/etc/profile.d", "/etc/zshrc", "/etc/bashrc",
+	"/private/etc/crontab", "/private/etc/cron.d", "/private/etc/cron.daily",
+	"/private/etc/cron.hourly", "/private/etc/cron.weekly", "/private/etc/cron.monthly",
+	"/private/etc/sudoers", "/private/etc/sudoers.d", "/private/etc/systemd",
+	"/private/etc/profile", "/private/etc/profile.d", "/private/etc/zshrc", "/private/etc/bashrc",
+}
+
+func pathPairForTarget(target string) PathPair {
+	pair, _ := ExpandPathPair("", target)
+	if pair.Lexical == "" && pair.Canon == "" {
+		clean := filepath.Clean(stripWindowsExtendedPrefix(target))
+		return PathPair{Lexical: clean, Canon: Canonical(clean)}
+	}
+	return pair
+}
+
 // IsPersistenceOrCredWritePath 判断写入目标是否命中宿主持久化后门、高危凭证目录或外部编码代理 CLI 凭据
 // （如 Shell RC、LaunchAgents/LaunchDaemons、.git/hooks、~/.ssh、~/.aws、~/.codex/auth.json、~/.pi/agent/auth.json、
 // ~/.gemini/antigravity-cli、antigravity-oauth-token、~/.claude/.credentials.json、.git-credentials、chatgpt_auth.json 等）。
 // 命中此集合的路径在 ask / auto 模式下强制人工确认（MustAskHuman），完全访问下按方案 B 直通。
 func IsPersistenceOrCredWritePath(target string) bool {
-	t := Canonical(target)
-	slash := filepath.ToSlash(t)
-	// 同时检查规范化前后路径，阻断工作区内 .git 软链指向普通目录绕过控制文件保护。
-	if isGitAdminWritePath(t) || isGitAdminWritePath(filepath.Clean(target)) || sshDirSegmentPattern.MatchString(slash) || agentCLICredPattern.MatchString(slash) {
+	if strings.TrimSpace(target) == "" {
+		return false
+	}
+	return isPersistenceOrCredWritePair(pathPairForTarget(target))
+}
+
+func isPersistenceOrCredWritePair(pair PathPair) bool {
+	if isPersistenceOrCredWriteView(pair.Canon, false) {
+		return true
+	}
+	return pair.Lexical != "" && pair.Lexical != pair.Canon && isPersistenceOrCredWriteView(pair.Lexical, true)
+}
+
+func isPersistenceOrCredWriteView(p string, lexical bool) bool {
+	if p == "" {
+		return false
+	}
+	slash := filepath.ToSlash(p)
+	if isGitAdminWritePath(p) || sshDirSegmentPattern.MatchString(slash) || agentCLICredPattern.MatchString(slash) {
 		return true
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		homeCanon := Canonical(home)
-		for _, sub := range hostProtectedPaths.HomeDirs {
-			if WithinOrIs(filepath.Join(homeCanon, sub), t) {
-				return true
-			}
-		}
-		if rel, ok := relWithinCaseAware(homeCanon, t); ok && !strings.ContainsRune(rel, filepath.Separator) {
-			if IsHomeStartupFile(rel) {
-				return true
-			}
+		if matchesHomePersistencePath(home, p, lexical) {
+			return true
 		}
 	}
-	if isTempWriteRoot(t) {
+	if isTempWriteRootView(p, lexical) {
 		return false
 	}
-	sysPersistenceRoots := []string{
-		"/Library/LaunchAgents", "/Library/LaunchDaemons",
-		"/System/Library/LaunchAgents", "/System/Library/LaunchDaemons",
-		"/etc/crontab", "/etc/cron.d", "/etc/cron.daily", "/etc/cron.hourly",
-		"/etc/cron.weekly", "/etc/cron.monthly", "/etc/sudoers", "/etc/sudoers.d",
-		"/etc/systemd", "/etc/profile", "/etc/profile.d", "/etc/zshrc", "/etc/bashrc",
-		"/private/etc/crontab", "/private/etc/cron.d", "/private/etc/cron.daily",
-		"/private/etc/cron.hourly", "/private/etc/cron.weekly", "/private/etc/cron.monthly",
-		"/private/etc/sudoers", "/private/etc/sudoers.d", "/private/etc/systemd",
-		"/private/etc/profile", "/private/etc/profile.d", "/private/etc/zshrc", "/private/etc/bashrc",
-	}
 	for _, root := range sysPersistenceRoots {
-		if WithinOrIs(root, t) {
+		if matchesRootView(root, p, lexical) {
 			return true
 		}
 	}
 	return false
 }
 
+func matchesHomePersistencePath(home, p string, lexical bool) bool {
+	homeBase := Canonical(home)
+	if lexical {
+		homeBase = filepath.Clean(stripWindowsExtendedPrefix(home))
+	}
+	for _, sub := range hostProtectedPaths.HomeDirs {
+		if matchesRootView(filepath.Join(homeBase, sub), p, lexical) {
+			return true
+		}
+	}
+	var (
+		rel string
+		ok  bool
+	)
+	if lexical {
+		rel, ok = relWithinLexicalCaseAware(homeBase, p)
+	} else {
+		rel, ok = relWithinCaseAware(homeBase, p)
+	}
+	return ok && !strings.ContainsRune(rel, filepath.Separator) && IsHomeStartupFile(rel)
+}
+
+func matchesRootView(root, p string, lexical bool) bool {
+	if lexical {
+		return isLexicallyWithin(root, p)
+	}
+	return WithinOrIs(root, p)
+}
+
 // IsSensitiveWritePathForRoots 对多根工作区（含 ExtraRoots）执行主目录敏感区与系统目录写入拦截。
 // 包含持久化后门/凭证路径（MustAskHuman）以及常规开发敏感路径（如 ~/.gitconfig、/usr/local、/opt 等）。
 func IsSensitiveWritePathForRoots(roots []string, target string) bool {
-	t := Canonical(target)
-	if IsPersistenceOrCredWritePath(t) {
+	if strings.TrimSpace(target) == "" {
+		return false
+	}
+	return isSensitiveWritePairForRoots(roots, pathPairForTarget(target))
+}
+
+func isSensitiveWritePairForRoots(roots []string, pair PathPair) bool {
+	if isPersistenceOrCredWritePair(pair) {
 		return true
 	}
+	t := pair.Canon
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		homeCanon := Canonical(home)
-		if rel, ok := relWithinCaseAware(homeCanon, t); ok && !strings.ContainsRune(rel, filepath.Separator) {
-			if strings.ToLower(rel) == ".gitconfig" {
+		if rel, ok := relWithinCaseAware(Canonical(home), t); ok && !strings.ContainsRune(rel, filepath.Separator) && strings.ToLower(rel) == ".gitconfig" {
+			return true
+		}
+		if pair.Lexical != "" && pair.Lexical != t {
+			if rel, ok := relWithinLexicalCaseAware(home, pair.Lexical); ok && !strings.ContainsRune(rel, filepath.Separator) && strings.ToLower(rel) == ".gitconfig" {
 				return true
 			}
 		}
 	}
-	if isTempWriteRoot(t) {
+	if isTempWriteRootView(t, false) {
 		return false
 	}
 	for _, r := range roots {
@@ -220,10 +284,10 @@ func IsSensitiveWritePathForRoots(roots []string, target string) bool {
 	return false
 }
 
-func isTempWriteRoot(target string) bool {
+func isTempWriteRootView(target string, lexical bool) bool {
 	tempRoots := []string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders", os.TempDir()}
 	for _, root := range tempRoots {
-		if root != "" && WithinOrIs(root, target) {
+		if root != "" && matchesRootView(root, target, lexical) {
 			return true
 		}
 	}
@@ -348,36 +412,27 @@ func CheckSymlinkWriteEscape(scope Scope, rawTarget string) (realPath string, es
 	if scope.CWD == "" || strings.TrimSpace(rawTarget) == "" {
 		return "", false
 	}
-	lexical := strings.TrimSpace(NormalizeWindowsPath(rawTarget, runtime.GOOS))
-	if lexical == "~" || strings.HasPrefix(lexical, "~/") || strings.HasPrefix(lexical, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			lexical = filepath.Join(home, lexical[1:])
-		}
-	}
-	if !filepath.IsAbs(lexical) {
-		lexical = filepath.Join(scope.CWD, lexical)
-	}
-	lexical = filepath.Clean(stripWindowsExtendedPrefix(lexical))
+	pair, ok := ExpandPathPair(scope.CWD, rawTarget)
 	cwdClean := filepath.Clean(stripWindowsExtendedPrefix(scope.CWD))
 	cwdCanon := Canonical(scope.CWD)
 	// 必须使用纯词法判断（严禁对 lexical 解软链），确保工作区内软链指向外部时能准确命中逃逸拦截。
-	inLexical := isLexicallyWithin(cwdClean, lexical) || isLexicallyWithin(cwdCanon, lexical)
+	inLexical := isLexicallyWithin(cwdClean, pair.Lexical) || isLexicallyWithin(cwdCanon, pair.Lexical)
 	if !inLexical {
 		return "", false
 	}
-	realPath, ok := expandAndAbsChecked(scope.CWD, rawTarget)
 	if !ok {
-		return realPath, true
+		return pair.Canon, true
 	}
-	if WithinOrIs(cwdCanon, realPath) || IsScratchPath(scope.ScratchDirs, realPath) {
-		return realPath, false
+	if WithinOrIs(cwdCanon, pair.Canon) || IsScratchPath(scope.ScratchDirs, pair.Canon) {
+		return pair.Canon, false
 	}
-	return realPath, true
+	return pair.Canon, true
 }
 
 // CheckRead 判定读取 target 是否直接放行或需要人工确认。
 func CheckRead(scope Scope, target string) Decision {
-	abs, ok := expandAndAbsChecked(scope.CWD, target)
+	pair, ok := ExpandPathPair(scope.CWD, target)
+	abs := pair.Canon
 	if !ok {
 		return Decision{
 			Verdict:      VerdictAsk,
@@ -442,7 +497,8 @@ func CheckRead(scope Scope, target string) Decision {
 // 命中任意 .plume/config.json、.plume/skills/*（先于 ScratchDirs 核验真实路径）或非临时区 Plume 数据目录时，
 // 置 BypassNonExempt=true、MustAskHuman=true 且禁止永久授权，防止完全访问或免审批临时区写穿权限配置与技能目录。
 func CheckWrite(scope Scope, target string) Decision {
-	abs, ok := expandAndAbsChecked(scope.CWD, target)
+	pair, ok := ExpandPathPair(scope.CWD, target)
+	abs := pair.Canon
 	if !ok {
 		return Decision{
 			Verdict:      VerdictAsk,
@@ -507,11 +563,11 @@ func CheckWrite(scope Scope, target string) Decision {
 			MustAskHuman:   true,
 			AllowAlways:    false,
 			IsSecret:       true,
-			IsWorkspaceEnv: !symlinkEscaped && IsWorkspaceEnvPath(scope, abs),
+			IsWorkspaceEnv: !symlinkEscaped && IsWorkspaceEnvPath(scope, pair.Lexical),
 			SymlinkEscape:  symlinkEscaped,
 		}
 	}
-	if IsPersistenceOrCredWritePath(abs) {
+	if isPersistenceOrCredWritePair(pair) {
 		return Decision{
 			Verdict:          VerdictAsk,
 			Path:             abs,
@@ -527,7 +583,7 @@ func CheckWrite(scope Scope, target string) Decision {
 		allRoots = append(allRoots, scope.CWD)
 	}
 	allRoots = append(allRoots, scope.ExtraRoots...)
-	if IsSensitiveWritePathForRoots(allRoots, abs) {
+	if isSensitiveWritePairForRoots(allRoots, pair) {
 		// 非后门类常规敏感路径（如 ~/.gitconfig、/usr/local、/opt 等）：
 		// 标记 IsSensitiveWrite=true 但 MustAskHuman=false，使 PermissionAuto 询问而 PermissionBypass 直通。
 		return Decision{

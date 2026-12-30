@@ -32,9 +32,8 @@ const (
 // State 维护单个模型选择弹层的展开态、检索词、厂商筛选、折叠分组与滚动位置。
 // 全部可变交互状态由私有 MyGo 1.0 信号单源持有，指针接收者方法支持零值安全惰性初始化。
 type State struct {
-	Scroll       *ui.ScrollState
-	Anchor       ui.Element
-	SearchHandle ui.Element
+	Scroll *ui.ScrollState
+	Anchor ui.Element
 
 	openSig     *ui.Signal[bool]
 	querySig    *ui.Signal[string]

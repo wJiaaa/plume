@@ -12,10 +12,8 @@ import (
 	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -23,120 +21,54 @@ func (a *view) buildTerminalSearchBar(st *TabState, panelRev *ui.Signal[uint64])
 	if st == nil || st.Term == nil {
 		return
 	}
-	pal := theme.Reader()
-	querySig := ui.NewSignal(st.SearchQuery)
-	st.SearchFocusPending = false
-
-	watchFirst := true
-	ui.Watch(panelRev.Get, func(_, _ uint64) {
-		if watchFirst {
-			watchFirst = false
-			return
-		}
-		if st.SearchQuery != querySig.Peek() {
-			querySig.Set(st.SearchQuery)
-		}
-		if st.SearchFocusPending {
-			st.SearchFocusPending = false
-			a.focusElementDeferred(st, &st.SearchHandle)
-		}
+	bar := form.FindBar(form.FindBarSpec{
+		Variant:     form.FindBarDocked,
+		BarKey:      fmt.Sprintf("term-search-%d", st.ID),
+		InputKey:    fmt.Sprintf("term-search-inp-%d", st.ID),
+		PrevKey:     fmt.Sprintf("term-search-prev-%d", st.ID),
+		NextKey:     fmt.Sprintf("term-search-next-%d", st.ID),
+		CloseKey:    fmt.Sprintf("term-search-close-%d", st.ID),
+		Query:       st.SearchQuerySignal(),
+		Placeholder: locales.PanelTerminalSearchPlaceholder,
+		PrevLabel:   locales.PanelTerminalSearchPrev,
+		NextLabel:   locales.PanelTerminalSearchNext,
+		CloseLabel:  locales.PanelTerminalSearchClose,
+		AutoFocus:   true,
+		Count: func() (int, int) {
+			_ = panelRev.Get()
+			return st.SearchStatus.Selected, st.SearchStatus.Total
+		},
+		ShiftHeld: func() bool {
+			win := a.app.CurrentWindow()
+			return win != nil && win.ShiftHeld
+		},
+		OnChange: func(v string) {
+			if st.Term == nil {
+				return
+			}
+			if v == "" {
+				st.Term.EndSearch()
+			} else {
+				st.Term.Search(v)
+			}
+		},
+		OnPrev: func() {
+			if st.Term != nil {
+				st.Term.SearchPrevious()
+			}
+		},
+		OnNext: func() {
+			if st.Term != nil {
+				st.Term.SearchNext()
+			}
+		},
+		OnClose: func() { a.closeTerminalSearch(st) },
 	})
-
-	ui.Row().Key(fmt.Sprintf("term-search-%d", st.ID)).Style(
-		s.NoShrink(true), s.Width(s.Fill),
-		s.Padding(6, 10), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-		s.Background(s.Palette.Surface),
-		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
-	).Children(func() {
-		// 同一条消息只说一次再两处原样传入，MyGo 才能把这次语言读取认领为绑定。
-		searchLabel := locales.PanelTerminalSearchPlaceholder()
-		box, _ := form.TextField(form.TextFieldSpec{
-			InputKey:    fmt.Sprintf("term-search-inp-%d", st.ID),
-			Value:       querySig,
-			Ref:         &st.SearchHandle,
-			Label:       func() string { return searchLabel },
-			Placeholder: func() string { return searchLabel },
-			Height:      26,
-			FontSize:    12.5,
-			AutoFocus:   true,
-			OnChange: func(v string) {
-				st.SearchQuery = v
-				if st.Term == nil {
-					return
-				}
-				if v == "" {
-					st.Term.EndSearch()
-				} else {
-					st.Term.Search(v)
-				}
-			},
-			OnTextKey: func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEnter {
-					if st.Term != nil {
-						win := a.app.CurrentWindow()
-						if k.Mods == ui.Shift || (win != nil && win.ShiftHeld) {
-							st.Term.SearchPrevious()
-						} else if k.Mods == 0 {
-							st.Term.SearchNext()
-						}
-					}
-					return true
-				}
-				if k.Mods == 0 && k.Key == ui.KeyEscape {
-					a.closeTerminalSearch(st)
-					return true
-				}
-				return false
-			},
-		})
-		box.Style(s.Grow(1), s.MinWidth(0))
-
-		ui.Show(func() bool { return querySig.Get() != "" }, func() {
-			ui.Text(func() string {
-				_ = panelRev.Get()
-				status := st.SearchStatus
-				return fmt.Sprintf("%d / %d", status.Selected, status.Total)
-			}).Style(
-				s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-			)
-		})
-
-		action.IconButton(action.IconSpec{
-			Key:      fmt.Sprintf("term-search-prev-%d", st.ID),
-			Icon:     icons.ChevronUp,
-			Label:    locales.PanelTerminalSearchPrev,
-			Size:     24,
-			IconSize: 13,
-			Radius:   pal.Peek().RSM,
-			OnClick: func() {
-				if st.Term != nil {
-					st.Term.SearchPrevious()
-				}
-			},
-		})
-		action.IconButton(action.IconSpec{
-			Key:      fmt.Sprintf("term-search-next-%d", st.ID),
-			Icon:     icons.ChevronDown,
-			Label:    locales.PanelTerminalSearchNext,
-			Size:     24,
-			IconSize: 13,
-			Radius:   pal.Peek().RSM,
-			OnClick: func() {
-				if st.Term != nil {
-					st.Term.SearchNext()
-				}
-			},
-		})
-		action.IconButton(action.IconSpec{
-			Key:      fmt.Sprintf("term-search-close-%d", st.ID),
-			Icon:     icons.Close,
-			Label:    locales.PanelTerminalSearchClose,
-			Size:     24,
-			IconSize: 13,
-			Radius:   pal.Peek().RSM,
-			OnClick:  func() { a.closeTerminalSearch(st) },
-		})
+	st.SearchBar = bar
+	ui.OnCleanup(func() {
+		if st.SearchBar == bar {
+			st.SearchBar = nil
+		}
 	})
 }
 
@@ -194,9 +126,8 @@ func (a *view) openTerminalRenameDialog(st *TabState) {
 		return
 	}
 	win.Confirms.SetTerminalRename(&stateoverlay.TerminalRenameState{
-		TabID:        st.ID,
-		Draft:        st.CustomTitle,
-		FocusPending: true,
+		TabID: st.ID,
+		Draft: st.CustomTitle,
 	})
 }
 
@@ -240,7 +171,6 @@ func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
 			return
 		}
 		draftSig := ui.NewSignal(st.Draft)
-		st.FocusPending = false
 
 		closeDialog := func() {
 			win.Confirms.SetTerminalRename(nil)

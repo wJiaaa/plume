@@ -345,31 +345,10 @@ func (m *Manager) dispatchTSXHostEvent(slot pluginapi.UISlotKind, pluginID, sess
 	return 0
 }
 
-// AuthorizeCallerPage 严格双向核验请求来源 *mygo.Page 是否归属指定 (pluginID, surfaceID) 的活跃隔离实例。
+// AuthorizeCallerPage 严格双向核验请求来源 *mygo.Page 是否归属指定 (pluginID, surfaceID) 的活跃或退场握手实例。
 func (m *Manager) AuthorizeCallerPage(pluginID, surfaceID string, caller *mygo.Page) bool {
-	pluginID, surfaceID = strings.TrimSpace(pluginID), strings.TrimSpace(surfaceID)
-	if m == nil || m.st == nil || caller == nil || pluginID == "" || surfaceID == "" {
-		return false
-	}
-	m.mu.RLock()
-	if m.st.closed {
-		m.mu.RUnlock()
-		return false
-	}
-	bind, ok := m.st.boundPages[caller]
-	if !ok || bind.pluginID != pluginID || bind.surfaceID != surfaceID {
-		m.mu.RUnlock()
-		return false
-	}
-	inst := m.st.instances[surfaceID]
-	if inst == nil || inst.desc.PluginID != pluginID || inst.page != caller || inst.handle == nil {
-		m.mu.RUnlock()
-		return false
-	}
-	handle := inst.handle
-	m.mu.RUnlock()
-	// 因为严禁持锁调用 WebView 句柄方法，所以在解锁后再核验 IsDestroyed。
-	return !handle.IsDestroyed()
+	_, ok := m.authorizeCallerInstance(pluginID, surfaceID, caller)
+	return ok
 }
 
 // HandleBridgeCall 处理隔离页面发往 /__plume_bridge 的结构化桥接请求，先强校验页面归属并锁定精确挂载实例再路由。

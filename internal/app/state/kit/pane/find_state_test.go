@@ -8,9 +8,20 @@ func TestChatFindStateLifecycleAndWrapAround(t *testing.T) {
 		t.Fatal("默认查找状态应为关闭")
 	}
 
+	refocusCalls := 0
+	unbind := st.BindFocus(func() { refocusCalls++ })
 	st.OpenWithSeed("timeout")
-	if !st.IsOpen() || st.Query != "timeout" || !st.FocusPending {
-		t.Fatalf("OpenWithSeed 后状态异常：open=%v query=%q focus=%v", st.IsOpen(), st.Query, st.FocusPending)
+	if !st.IsOpen() || st.Query() != "timeout" || refocusCalls != 0 {
+		t.Fatalf("首次 OpenWithSeed 后状态异常：open=%v query=%q refocus=%d", st.IsOpen(), st.Query(), refocusCalls)
+	}
+	st.OpenWithSeed("")
+	if refocusCalls != 1 {
+		t.Fatalf("查找条已开时再次 OpenWithSeed 应直接触发重聚焦回调，实际=%d", refocusCalls)
+	}
+	unbind()
+	st.OpenWithSeed("")
+	if refocusCalls != 1 {
+		t.Fatalf("解绑后再次 OpenWithSeed 不应触发已失效重聚焦回调，实际=%d", refocusCalls)
 	}
 
 	matches := []ChatFindMatch{
@@ -50,17 +61,17 @@ func TestChatFindStateLifecycleAndWrapAround(t *testing.T) {
 	other := NewChatFindState()
 	other.OpenWithSeed("other")
 	SwapChatFindState(st, other)
-	if st.Query != "other" || other.Query != "timeout" || len(other.Matches) != 4 {
-		t.Fatalf("SwapChatFindState 状态互换异常：st=%q other=%q", st.Query, other.Query)
+	if st.Query() != "other" || other.Query() != "timeout" || len(other.Matches) != 4 {
+		t.Fatalf("SwapChatFindState 状态互换异常：st=%q other=%q", st.Query(), other.Query())
 	}
 
 	dst := NewChatFindState()
 	dst.CopyFrom(other)
-	if !dst.IsOpen() || dst.Query != "timeout" || len(dst.Matches) != 4 {
+	if !dst.IsOpen() || dst.Query() != "timeout" || len(dst.Matches) != 4 {
 		t.Fatalf("CopyFrom 复制异常：%+v", dst)
 	}
 
-	if !dst.Close() || dst.IsOpen() || dst.Query != "" || len(dst.Matches) != 0 {
+	if !dst.Close() || dst.IsOpen() || dst.Query() != "" || len(dst.Matches) != 0 {
 		t.Fatalf("Close 后应彻底清态：%+v", dst)
 	}
 	if dst.Close() {

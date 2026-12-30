@@ -33,9 +33,8 @@ type PendingModelResend struct {
 
 // ModelMenuUIState 封装单个窗格模型选择弹层的响应式状态、折叠组与缓存（主线程独占，零镜像字段）。
 type ModelMenuUIState struct {
-	Cache        pane.ModelMenuCache
-	Scroll       *ui.ScrollState
-	SearchHandle ui.Element
+	Cache  pane.ModelMenuCache
+	Scroll *ui.ScrollState
 
 	openSig     *ui.Signal[bool]
 	querySig    *ui.Signal[string]

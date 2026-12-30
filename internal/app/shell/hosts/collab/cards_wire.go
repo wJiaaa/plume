@@ -68,7 +68,8 @@ func (b *Bridge) BuildSideChatCardHost() sidechatcards.Host {
 				}
 			})
 		},
-		OpenSession: func(sessionID string) { _ = b.OpenSession(sessionID, false) },
+		OpenSession:     func(sessionID string) { _ = b.OpenSession(sessionID, false) },
+		OnOverlayChange: func(_ bool) { app.PanelSignals().BumpFrame() },
 	}
 }
 

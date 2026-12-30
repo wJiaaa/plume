@@ -245,6 +245,7 @@ func (a *app) wireControllerDeps() {
 		SnapshotWorkspacePanelState: a.snapshotWorkspacePanelState,
 		SnapshotBrowserPanelContext: a.nativeWeb.SnapshotBrowserPanelContext,
 		ResolveComposerModelPricing: bind1HR(s, &a.settings.providers, setproviders.ResolveComposerModelPricing),
+		HandleTurnProviderFailure:   bind2H(s, &a.settings.providers, setproviders.HandleTurnProviderFailure),
 		OnTurnStarted:               a.publishTurnStarted,
 		OnTurnFinished:              a.publishTurnFinished,
 	}

@@ -95,4 +95,34 @@ func TestShortcutsPersistAcrossRestartAndSurviveIdleRelease(t *testing.T) {
 	if svc4.HasPersistedShortcutState(pid) {
 		t.Fatal("disabled plugin shortcut must be removed from disk")
 	}
+
+	// 5. 异步 PostUI 尚未排空前，HasPersistedShortcutState 须同步返回 true；
+	//    若期间发生 ClosePlugin，排空 PostUI 时不得误绑已停用插件的旧热键。
+	if _, err := svc4.RegisterShortcut(ctx, pid, "capture", "Alt+F", 5); err != nil {
+		t.Fatalf("RegisterShortcut Alt+F failed: %v", err)
+	}
+	var queued []func()
+	binder5 := newFakeBinder()
+	svc5 := New(Config{
+		DataDir:      dataDir,
+		HotkeyBinder: binder5,
+		PostUI:       func(fn func()) { queued = append(queued, fn) },
+	})
+	svc5.RestorePersistedShortcuts(func(string) bool { return true })
+	if !svc5.HasPersistedShortcutState(pid) {
+		t.Fatal("HasPersistedShortcutState must be true immediately after RestorePersistedShortcuts returns")
+	}
+	if len(queued) != 1 {
+		t.Fatalf("expected 1 queued PostUI bind task, got %d", len(queued))
+	}
+	svc5.ClosePlugin(pid)
+	for _, fn := range queued {
+		fn()
+	}
+	binder5.mu.Lock()
+	boundCount := len(binder5.handlers)
+	binder5.mu.Unlock()
+	if boundCount != 0 || svc5.HasPersistedShortcutState(pid) {
+		t.Fatalf("ClosePlugin before queued restore must leave shortcut unbound and cleared, bound=%d persisted=%v", boundCount, svc5.HasPersistedShortcutState(pid))
+	}
 }

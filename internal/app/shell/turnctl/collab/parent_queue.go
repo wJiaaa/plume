@@ -310,6 +310,9 @@ func (s *Service) CascadeParentTruncated(ctx context.Context, parentID string, r
 					toStop = append(toStop, rec)
 				}
 				cid := strings.TrimSpace(rec.ChildSessionID)
+				if s.isSideChatTaskRecord(rec) {
+					continue
+				}
 				if cid != "" && !rec.IsProviderNative() && !archivedSeen[cid] && st != nil {
 					archivedSeen[cid] = true
 					if _, archErr := st.SetArchived(ctx, cid, true); archErr == nil {
@@ -320,7 +323,18 @@ func (s *Service) CascadeParentTruncated(ctx context.Context, parentID string, r
 		}
 		cancelled := ledger.OnSessionTruncated(pid)
 		toStop = append(toStop, cancelled...)
-		res.CancelledTaskIDs, res.StoppedSessionIDs = s.stopTasksChildren(ctx, toStop, "")
+		var stopTargets []delivery.TaskRecord
+		for _, rec := range toStop {
+			// 侧聊子会话是独立并行会话，父会话截断仅收敛账本记录，不得停跑或归档独立侧聊子会话。
+			if s.isSideChatTaskRecord(rec) {
+				res.CancelledTaskIDs = append(res.CancelledTaskIDs, rec.ID)
+				continue
+			}
+			stopTargets = append(stopTargets, rec)
+		}
+		stoppedIDs, stopped := s.stopTasksChildren(ctx, stopTargets, "")
+		res.CancelledTaskIDs = append(res.CancelledTaskIDs, stoppedIDs...)
+		res.StoppedSessionIDs = stopped
 	}
 	if st != nil {
 		removed, _, err := s.removeMatchingQueueItems(ctx, st, pid, isCollabQueueItem)
@@ -506,6 +520,13 @@ func (s *Service) removeMatchingQueueItems(ctx context.Context, st *session.Stor
 		}
 	}
 	return removed, remaining, nil
+}
+
+func (s *Service) isSideChatTaskRecord(rec delivery.TaskRecord) bool {
+	if rec.Origin == delivery.TaskOriginSidechat {
+		return true
+	}
+	return s.deps.IsSideChatOwner != nil && s.deps.IsSideChatOwner(rec.Owner)
 }
 
 func (s *Service) stopTasksChildren(ctx context.Context, tasks []delivery.TaskRecord, skipSessionID string) ([]string, []string) {

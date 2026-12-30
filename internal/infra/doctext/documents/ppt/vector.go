@@ -98,12 +98,7 @@ func renderPPTLineSVG(posStyle string, r pptRect, col string, wPx float64, dash,
 	} else if r.cx <= r.cy*0.05 {
 		x1, y1, x2, y2 = 50, 0, 50, 100
 	}
-	if r.flipH {
-		x1, x2 = x2, x1
-	}
-	if r.flipV {
-		y1, y2 = y2, y1
-	}
+	// flipH / flipV 已由调用方 pptBoxPositionCSS 统一输出 scaleX/scaleY 变换，这里不再二次交换端点以免双重翻转相互抵消。
 	dashAttr := ""
 	if dash == "dashed" {
 		dashAttr = ` stroke-dasharray="6,4"`

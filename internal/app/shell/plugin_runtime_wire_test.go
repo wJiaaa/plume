@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	panelframe "plume/internal/app/panel/frame"
+	panelsidechat "plume/internal/app/panel/sidechat"
 	collabbridge "plume/internal/app/shell/hosts/collab"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginui"
@@ -937,14 +939,13 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	tab1, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		SideSessionID:   "side-child-1",
-		LogicalTabKey:   "sc-tab-1",
 	})
 	if !ok || tab1 <= 0 {
 		t.Fatalf("首次打开原生侧聊应成功创建顶层多实例标签: tab1=%d ok=%v", tab1, ok)
 	}
 	ref1, found := h.app.panelCtrl.TabByID(tab1)
-	if !found || ref1.Kind != string(statewf.PanelSideChat) || ref1.Key != string(statewf.PanelSideChat)+":side-child-1" {
-		t.Fatalf("首次打开侧聊标签元信息异常: found=%v ref=%+v", found, ref1)
+	if !found || ref1.Kind != string(statewf.PanelSideChat) || panelsidechat.BoundChildSessionID(&h.app.panels.sidechat, tab1) != "side-child-1" {
+		t.Fatalf("首次打开侧聊标签元信息异常: found=%v ref=%+v child=%q", found, ref1, panelsidechat.BoundChildSessionID(&h.app.panels.sidechat, tab1))
 	}
 
 	// 相同 sideSessionId 再次打开：聚焦已有顶层标签，不重复新建。
@@ -982,17 +983,19 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 		t.Fatalf("按 TabID 聚焦后激活标签应为 %d，实际=%+v (ok=%v)", tab1, act, ok)
 	}
 
-	// 携带逻辑键但不绑定子会话时，应新开标签并保留逻辑键而不误将父会话 ID 当作子会话键。
+	// 强制新开未绑定侧聊标签时，应分配独立标签且不误把父会话 ID 或去重键当作绑定子会话 ID。
 	tabGuard, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
-		LogicalTabKey:   "sc-tab-parent-guard",
 		NewTab:          true,
 	})
 	if !ok || tabGuard <= 0 {
-		t.Fatalf("携带 parentSessionId 与逻辑键打开侧聊应成功: tab=%d ok=%v", tabGuard, ok)
+		t.Fatalf("新建未绑定侧聊标签应成功: tab=%d ok=%v", tabGuard, ok)
 	}
 	if refGuard, ok := h.app.panelCtrl.TabByID(tabGuard); !ok || strings.Contains(refGuard.Key, s1.ID) {
 		t.Fatalf("未提供 sideSessionId 时不得误将父会话 ID 写入标签键: ok=%v ref=%+v", ok, refGuard)
+	}
+	if bound := panelsidechat.BoundChildSessionID(&h.app.panels.sidechat, tabGuard); bound != "" {
+		t.Fatalf("未提供 sideSessionId 的新标签不得预填伪子会话 ID，实际=%q", bound)
 	}
 }
 
@@ -1307,4 +1310,90 @@ func TestPluginSessionWriteSyncsDesktop(t *testing.T) {
 	if h.app.SavedSessionDraft(child.ID).Text != "" {
 		t.Fatal("已删除子会话的草稿仍然保留")
 	}
+}
+
+func TestGlobalShortcutBootstrapWaitsForPersistedRestore(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	pluginRT := pluginruntime.New(h.app.DataDir, nil)
+	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
+	h.app.pluginRT.Store(pluginRT)
+	if err := h.app.initPluginUIManager(pluginRT, h.app.DataDir); err != nil {
+		t.Fatalf("initPluginUIManager failed: %v", err)
+	}
+	t.Cleanup(func() { h.app.rollbackPluginUIManager(pluginRT) })
+
+	const (
+		persistedPID = "com.test.shortcut.persisted"
+		freshPID     = "com.test.shortcut.fresh"
+		hotPID       = "com.test.shortcut.hot"
+	)
+	// 预先为 persistedPID 写入宿主快捷键持久化记录（含显式空记录），用于验证恢复后免冷启动唤醒。
+	persistedJSON := `{"version":1,"plugins":{"` + persistedPID + `":{"shortcuts":[]}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(h.app.DataDir, "plugin-shortcuts.json"), []byte(persistedJSON), 0o600); err != nil {
+		t.Fatalf("write plugin-shortcuts.json: %v", err)
+	}
+	h.app.initScreenHost(pluginRT, h.app.DataDir)
+
+	var persistedWakes, freshWakes, hotWakes atomic.Int32
+	registerShortcutPlugin := func(pid string, wakes *atomic.Int32) {
+		t.Helper()
+		if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+			Manifest: pluginapi.Manifest{
+				ManifestVersion: pluginapi.ManifestVersion,
+				ID:              pid,
+				DisplayName:     pid,
+				Version:         "1.0.0",
+				API:             pluginapi.V2_15Range,
+				Runtime:         pluginapi.RuntimeNativeBin,
+				Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+				Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapGlobalShortcut}},
+				Callbacks:       []pluginapi.HostCallback{pluginapi.CallbackShortcutTriggered},
+			},
+			RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+				wakes.Add(1)
+				srv := pluginsdk.New(pluginapi.Identity{ID: pid, Version: "1.0.0", API: pluginapi.V2_15Range})
+				return srv.RunStream(ctx, r, w)
+			},
+		}); err != nil {
+			t.Fatalf("RegisterTestInProcessPlugin(%s): %v", pid, err)
+		}
+		if err := pluginRT.RefreshAndSync(ctx); err != nil {
+			t.Fatalf("RefreshAndSync(%s): %v", pid, err)
+		}
+	}
+	registerShortcutPlugin(persistedPID, &persistedWakes)
+	registerShortcutPlugin(freshPID, &freshWakes)
+
+	// 1. 持久化恢复完成前，引导入口必须短路等待，不得提前唤醒 onDemand 插件。
+	h.app.bootstrapPluginGlobalShortcutIfNeeded(freshPID)
+	h.app.bootstrapPluginGlobalShortcutIfNeeded(persistedPID)
+	if h.app.shortcutsRestored.Load() {
+		t.Fatal("shortcutsRestored should remain false before restoreAndBootstrapGlobalShortcuts runs")
+	}
+	if freshWakes.Load() != 0 || persistedWakes.Load() != 0 {
+		t.Fatalf("bootstrap before restore must not wake plugins: fresh=%d persisted=%d", freshWakes.Load(), persistedWakes.Load())
+	}
+
+	// 2. 恢复持久化快捷键后再开放门控：已持久化插件免唤醒，首次未持久化插件精确唤醒 1 次。
+	h.app.restoreAndBootstrapGlobalShortcuts(ctx, pluginRT)
+	if !h.app.shortcutsRestored.Load() {
+		t.Fatal("restoreAndBootstrapGlobalShortcuts must set shortcutsRestored=true")
+	}
+	if !h.app.screenHost.HasPersistedShortcutState(persistedPID) {
+		t.Fatal("persisted plugin must be marked restored synchronously")
+	}
+	if persistedWakes.Load() != 0 {
+		t.Fatalf("persisted shortcut plugin must stay cold on startup, wakes=%d", persistedWakes.Load())
+	}
+	if freshWakes.Load() != 1 {
+		t.Fatalf("fresh shortcut plugin must be woken once for default bootstrap, wakes=%d", freshWakes.Load())
+	}
+
+	// 3. 恢复完成后，新启用/安装的 global.shortcut 插件经同一引导入口被异步唤醒 1 次。
+	registerShortcutPlugin(hotPID, &hotWakes)
+	h.app.bootstrapPluginGlobalShortcutIfNeeded(hotPID)
+	h.applyUntil("恢复后热启插件经统一入口唤醒", func() bool {
+		return hotWakes.Load() == 1
+	})
 }

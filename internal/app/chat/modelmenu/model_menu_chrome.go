@@ -28,7 +28,6 @@ func (a *view) buildModelMenuSearch(
 		InputKey:    "model-menu-search-input",
 		ClearKey:    "model-search-clear",
 		Query:       querySig,
-		Ref:         &ps.ModelMenu.SearchHandle,
 		Placeholder: func() string { return m.ModelMenuSearchPlaceholder() },
 		ClearLabel:  func() string { return m.ModelMenuClearSearch() },
 		FontSize:    14,
@@ -90,9 +89,6 @@ func (a *view) buildModelRail(
 	selectPick := func(next pane.ModelRailPick) {
 		ps.ModelMenu.SetPick(next)
 		resetList()
-		if ps.ModelMenu.SearchHandle.Valid() {
-			ps.ModelMenu.SearchHandle.Focus()
-		}
 	}
 	railIconStyle := func(active func() bool) s.Attr {
 		return theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -153,5 +149,5 @@ func buildModelRailButton(_ ui.Reader[theme.Palette], key string, label func() s
 		Active:   active,
 		OnClick:  onPress,
 		Children: func(_ primitive.InteractiveState) { icon() },
-	})
+	}).KeepFocus()
 }

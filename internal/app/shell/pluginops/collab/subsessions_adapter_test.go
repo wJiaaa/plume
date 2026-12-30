@@ -26,12 +26,14 @@ func TestCapextSubsessionAdapterWaitAndReportMarshalSessionSnapshot(t *testing.T
 	ctx := context.Background()
 	store := newCollabTestStore(t)
 	a, rt, _ := newCollabTestState(t, store)
-	svc := turncollab.New(turncollab.Deps{App: a, Runtime: rt})
+	svc := turncollab.New(turncollab.Deps{App: a, Runtime: rt, Store: store})
 	t.Cleanup(svc.Close)
-	host := New(Deps{Service: svc, Runtime: rt})
+	host := New(Deps{Service: svc})
 
-	deps := &capext.Deps{}
-	host.BindCapextDeps(deps, store)
+	deps := &capext.Deps{
+		CollabSubsessionOps: host.SubsessionOps(),
+		PeerSessionOps:      host.PeerOps(),
+	}
 
 	sum, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		Owner: "plume.bots",
@@ -121,6 +123,7 @@ func TestCapextSubsessionAdapterStartForwardsDisplayTextAndSteerIgnoresIt(t *tes
 	svc := turncollab.New(turncollab.Deps{
 		App:     a,
 		Runtime: rt,
+		Store:   store,
 		Turns:   turnCtl,
 		StartTurn: func(_ *state.SessionView, text, displayText string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			gotPrompt = text
@@ -129,10 +132,12 @@ func TestCapextSubsessionAdapterStartForwardsDisplayTextAndSteerIgnoresIt(t *tes
 		},
 	})
 	t.Cleanup(svc.Close)
-	host := New(Deps{Service: svc, Runtime: rt})
+	host := New(Deps{Service: svc})
 
-	deps := &capext.Deps{}
-	host.BindCapextDeps(deps, store)
+	deps := &capext.Deps{
+		CollabSubsessionOps: host.SubsessionOps(),
+		PeerSessionOps:      host.PeerOps(),
+	}
 
 	sum, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		Owner: "com.plumeai.bots",

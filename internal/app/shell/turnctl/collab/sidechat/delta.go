@@ -213,10 +213,11 @@ func formatChangesBlock(newPaths, revertedPaths []string, rewound bool) string {
 }
 
 func recordEffectiveSeq(idx int, rec session.Record) int {
-	if rec.Seq > 0 {
+	// SQLite records.seq 从 0 起始；仅在 Seq<0 或非首条 Seq==0（未编号夹具）时退回 idx，避免 seq=0 与 seq=1 碰撞。
+	if rec.Seq > 0 || (idx == 0 && rec.Seq == 0) {
 		return rec.Seq
 	}
-	return idx + 1
+	return idx
 }
 
 func computeRecordsDigest(recs []session.Record, upToSeq int) string {

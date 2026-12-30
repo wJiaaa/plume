@@ -292,6 +292,10 @@ func buildPopoverCard(
 
 	popSpec.OnCard = func(card ui.Element) {
 		cardSize = card.Size()
+		if !mode.searchable {
+			// 无搜索框时把初始焦点从外侧触发按钮移入卡片（非 Tab 停靠点），避免 Enter 先激活触发按钮关掉弹层。
+			card.TabStop(false).FocusRing(false).AutoFocus(ui.FocusOptions{PreventScroll: true})
+		}
 		card.OnPointerMove(func(x, y float32) {
 			pointerGate.ObserveMove(card, x, y)
 		})

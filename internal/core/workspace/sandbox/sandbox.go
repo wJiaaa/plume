@@ -6,7 +6,9 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -201,9 +203,8 @@ func sbplRegex(pattern string) string {
 	return `#"` + strings.ReplaceAll(pattern, `"`, `\"`) + `"`
 }
 
-func seatbeltGitAdminDenyParts(wsCanon string) []string {
-	gitRoot := filepath.Join(wsCanon, ".git")
-	parts := []string{
+func seatbeltGitDirAdminRules(gitRoot string) []string {
+	return []string{
 		fmt.Sprintf("(literal %s)", sbplString(filepath.Join(gitRoot, "config"))),
 		fmt.Sprintf("(literal %s)", sbplString(filepath.Join(gitRoot, "config.worktree"))),
 		fmt.Sprintf("(literal %s)", sbplString(filepath.Join(gitRoot, "commondir"))),
@@ -215,11 +216,60 @@ func seatbeltGitAdminDenyParts(wsCanon string) []string {
 			sbplRegex("^"+regexp.QuoteMeta(filepath.ToSlash(gitRoot))+"/(modules|worktrees)/.+/(config|config\\.worktree|commondir|hooks(/.*)?|objects/info/(alternates|http-alternates))$"),
 		),
 	}
+}
+
+func seatbeltGitAdminDenyParts(wsCanon string) []string {
+	gitRoot := filepath.Join(wsCanon, ".git")
+	parts := seatbeltGitDirAdminRules(gitRoot)
+	info, err := os.Lstat(gitRoot)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			// Lstat 出现非缺失类系统错误时记录诊断并封锁 .git 路径本身（fail-closed）。
+			log.Printf("plume: sandbox lstat %q failed: %v", gitRoot, err)
+			parts = append(parts, fmt.Sprintf("(literal %s)", sbplString(gitRoot)))
+		}
+		return parts
+	}
 	// linked worktree 与 submodule 根目录下的 .git 为指针文件（或软链）而非目录时，禁止篡改其 gitdir 指向。
-	if info, err := os.Lstat(gitRoot); err == nil && !info.IsDir() {
+	if !info.IsDir() {
 		parts = append(parts, fmt.Sprintf("(literal %s)", sbplString(gitRoot)))
 	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return parts
+	}
+	// Seatbelt 按内核解软链后的真实路径匹配；软链目标除同构控制文件外一并封锁 HEAD/packed-refs/refs/info，
+	// 避免把 .git 软链到普通目录或工作区外目标后绕过保护（常规 .git 目录仍保留 git commit 所需的 refs/HEAD 写权限）。
+	realGit := resolveSeatbeltGitSymlinkTarget(gitRoot)
+	if realGit == "" || realGit == gitRoot {
+		return parts
+	}
+	parts = append(parts, seatbeltGitDirAdminRules(realGit)...)
+	parts = append(parts,
+		fmt.Sprintf("(literal %s)", sbplString(filepath.Join(realGit, "HEAD"))),
+		fmt.Sprintf("(literal %s)", sbplString(filepath.Join(realGit, "packed-refs"))),
+		fmt.Sprintf("(subpath %s)", sbplString(filepath.Join(realGit, "refs"))),
+		fmt.Sprintf("(subpath %s)", sbplString(filepath.Join(realGit, "info"))),
+	)
+	if targetInfo, tErr := os.Lstat(realGit); tErr == nil && !targetInfo.IsDir() {
+		parts = append(parts, fmt.Sprintf("(literal %s)", sbplString(realGit)))
+	} else if tErr != nil && !errors.Is(tErr, os.ErrNotExist) {
+		log.Printf("plume: sandbox lstat symlink target %q failed: %v", realGit, tErr)
+		parts = append(parts, fmt.Sprintf("(literal %s)", sbplString(realGit)))
+	}
 	return parts
+}
+
+func resolveSeatbeltGitSymlinkTarget(gitRoot string) string {
+	resolved, err := filepath.EvalSymlinks(gitRoot)
+	if err == nil {
+		return filepath.Clean(resolved)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		// 悬空软链目标尚未创建时仍用 Canonical 解析相对或绝对指向，防止命令内 mkdir 后直接写入。
+		return workspace.Canonical(gitRoot)
+	}
+	log.Printf("plume: sandbox eval symlink %q failed: %v", gitRoot, err)
+	return workspace.Canonical(gitRoot)
 }
 
 // SeatbeltProfile 生成对应的 macOS SBPL profile 字符串。

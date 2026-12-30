@@ -144,33 +144,37 @@ func tokenTouchesProtectedDataDir(tok, homeDir, dataDir string, scratchDirs []st
 
 // CommandWriteTargets 提取 shell 命令中明确声明的写目标绝对路径（逐段追踪 cd、递归展开包装器，支持 POSIX 与 PowerShell）。
 func CommandWriteTargets(command, cwd string) []string {
-	targets, _ := commandWriteTargetsChecked(command, cwd)
-	return targets
+	pairs, _ := commandWriteTargetsChecked(command, cwd)
+	seen := make(map[string]bool, len(pairs))
+	out := make([]string, 0, len(pairs))
+	for _, pair := range pairs {
+		if pair.Canon != "" && !seen[pair.Canon] {
+			seen[pair.Canon] = true
+			out = append(out, pair.Canon)
+		}
+	}
+	return out
 }
 
-// commandWriteTargetsChecked 逐段追踪 cd 提取写目标；若经历未知目录（如 cd $VAR / cd - / popd）后发生相对路径写入则 fail-closed 标记。
-func commandWriteTargetsChecked(command, cwd string) ([]string, bool) {
+// commandWriteTargetsChecked 逐段追踪 cd（同时保留未解软链词法目录与规范目录）提取双视写目标；
+// 若经历未知目录（如 cd $VAR / cd - / popd）后发生相对路径写入则 fail-closed 标记。
+func commandWriteTargetsChecked(command, cwd string) ([]workspace.PathPair, bool) {
 	homeDir, _ := os.UserHomeDir()
 	seen := map[string]bool{}
-	var out []string
+	var out []workspace.PathPair
 	unknownDirWrite := false
 
 	for _, dialect := range []Dialect{DialectPOSIX, DialectPowerShell} {
 		for _, expandedCmd := range UnwrapCommands(command, dialect) {
 			curDir := cwd
+			curLexDir := cwd
 			unknownDir := false
 			for _, piece := range SplitPieces(expandedCmd, dialect) {
 				for _, stage := range SplitPipeline(piece, dialect) {
 					words := SplitWords(stage, dialect)
 					prog, args := extractStageCommand(words)
 					if isChangeDirCmd(prog) || prog == "popd" {
-						if prog == "popd" {
-							curDir, unknownDir = "", true
-						} else if nextDir, known := advanceTrackedCWD(curDir, args, homeDir); known {
-							curDir, unknownDir = nextDir, false
-						} else {
-							curDir, unknownDir = "", true
-						}
+						curDir, curLexDir, unknownDir = advanceCommandDirs(prog, args, curDir, curLexDir, homeDir)
 						continue
 					}
 					addTarget := func(raw string) {
@@ -186,10 +190,14 @@ func commandWriteTargetsChecked(command, cwd string) ([]string, bool) {
 							unknownDirWrite = true
 							return
 						}
-						abs := workspace.ExpandAndAbs(curDir, expanded)
-						if abs != "" && !seen[abs] {
-							seen[abs] = true
-							out = append(out, abs)
+						pair, ok := resolveCommandWritePair(curDir, curLexDir, expanded)
+						if !ok {
+							return
+						}
+						key := pair.Lexical + "\x00" + pair.Canon
+						if !seen[key] {
+							seen[key] = true
+							out = append(out, pair)
 						}
 					}
 					collectStageWriteTargets(stage, dialect, addTarget)
@@ -198,6 +206,67 @@ func commandWriteTargetsChecked(command, cwd string) ([]string, bool) {
 		}
 	}
 	return out, unknownDirWrite
+}
+
+func advanceCommandDirs(prog string, args []string, curDir, curLexDir, homeDir string) (nextDir, nextLex string, unknown bool) {
+	if prog == "popd" {
+		return "", "", true
+	}
+	var known bool
+	nextDir, known = advanceTrackedCWD(curDir, args, homeDir)
+	if !known {
+		return "", "", true
+	}
+	nextLex, lexKnown := advanceTrackedLexicalCWD(curLexDir, args, homeDir)
+	if !lexKnown {
+		nextLex = nextDir
+	}
+	return nextDir, nextLex, false
+}
+
+func resolveCommandWritePair(curDir, curLexDir, expanded string) (workspace.PathPair, bool) {
+	canonPair, _ := workspace.ExpandPathPair(curDir, expanded)
+	lexPair, _ := workspace.ExpandPathPair(curLexDir, expanded)
+	pair := workspace.PathPair{Lexical: lexPair.Lexical, Canon: canonPair.Canon}
+	if pair.Canon == "" && pair.Lexical == "" {
+		return workspace.PathPair{}, false
+	}
+	return pair, true
+}
+
+func advanceTrackedLexicalCWD(curLexDir string, args []string, homeDir string) (string, bool) {
+	target := ""
+	endOpts := false
+	for _, raw := range args {
+		t := cleanWord(raw)
+		if t == "" {
+			continue
+		}
+		if !endOpts && t == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(t, "-") && t != "-" {
+			continue
+		}
+		target = t
+		break
+	}
+	if target == "" {
+		if homeDir == "" {
+			return "", false
+		}
+		return filepath.Clean(homeDir), true
+	}
+	if target == "-" || strings.ContainsAny(target, "$%") {
+		return "", false
+	}
+	expanded := expandShellHomePrefix(target, homeDir)
+	if curLexDir == "" && !filepath.IsAbs(expanded) && !strings.HasPrefix(expanded, "~") {
+		return "", false
+	}
+	pair, _ := workspace.ExpandPathPair(curLexDir, expanded)
+	return pair.Lexical, pair.Lexical != ""
 }
 
 func collectStageWriteTargets(stage string, dialect Dialect, addTarget func(string)) {

@@ -211,3 +211,117 @@ func TestSeatbeltGitHardeningAndLinkedWorktreeEnforcement(t *testing.T) {
 		t.Fatalf("Seatbelt 不应误杀普通 git worktree index 写入：%v %s", runErr, out)
 	}
 }
+
+func TestSeatbeltGitSymlinkTargetDenied(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Seatbelt 符号链接测试仅在类 Unix 平台运行")
+	}
+	assertDeniedRules := func(t *testing.T, prof, realDir string) {
+		t.Helper()
+		for _, want := range []string{
+			"(literal " + sbplString(filepath.Join(realDir, "config")) + ")",
+			"(subpath " + sbplString(filepath.Join(realDir, "hooks")) + ")",
+			"(literal " + sbplString(filepath.Join(realDir, "HEAD")) + ")",
+			"(literal " + sbplString(filepath.Join(realDir, "packed-refs")) + ")",
+			"(subpath " + sbplString(filepath.Join(realDir, "refs")) + ")",
+			"(subpath " + sbplString(filepath.Join(realDir, "info")) + ")",
+		} {
+			if !strings.Contains(prof, want) {
+				t.Errorf("SeatbeltProfile 缺少软链 .git 真实目标拒写规则 %s：\n%s", want, prof)
+			}
+		}
+	}
+
+	// 1. 工作区内相对软链 .git -> plain。
+	ws := t.TempDir()
+	wsCanon := workspace.Canonical(ws)
+	plain := filepath.Join(ws, "plain")
+	for _, sub := range []string{"hooks", "refs/heads", "info"} {
+		if err := os.MkdirAll(filepath.Join(plain, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("plain", filepath.Join(ws, ".git")); err != nil {
+		t.Skipf("无法创建符号链接：%v", err)
+	}
+	prof := SeatbeltProfile(Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: ws})
+	if !strings.Contains(prof, "(literal "+sbplString(filepath.Join(wsCanon, ".git"))+")") {
+		t.Fatalf("软链 .git 本身缺少 literal 拒写规则：%s", prof)
+	}
+	assertDeniedRules(t, prof, filepath.Join(wsCanon, "plain"))
+
+	// 2. 工作区外绝对软链 .git -> outside/real_git。
+	wsOut := t.TempDir()
+	outsideGit := filepath.Join(t.TempDir(), "real_git")
+	if err := os.MkdirAll(outsideGit, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideGit, filepath.Join(wsOut, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	assertDeniedRules(t, SeatbeltProfile(Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: wsOut}), workspace.Canonical(outsideGit))
+
+	// 3. 悬空相对软链 .git -> dangling_git（目录尚未创建）。
+	wsDangling := t.TempDir()
+	wsDanglingCanon := workspace.Canonical(wsDangling)
+	if err := os.Symlink("dangling_git", filepath.Join(wsDangling, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	assertDeniedRules(t, SeatbeltProfile(Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: wsDangling}), filepath.Join(wsDanglingCanon, "dangling_git"))
+
+	// 4. 无 .git 目录的合法工作区不出错且不生成软链目标专属规则（父临时目录已在 WritableRoots 内去重放行）。
+	wsNoGit := t.TempDir()
+	wsNoGitCanon := workspace.Canonical(wsNoGit)
+	gotNoGit := SeatbeltProfile(Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: wsNoGit})
+	if !strings.Contains(gotNoGit, sbplString(filepath.Join(wsNoGitCanon, ".git", "config"))) {
+		t.Fatalf("无 .git 工作区仍应保留基线 .git/config 拒写规则：%s", gotNoGit)
+	}
+	if strings.Contains(gotNoGit, sbplString(filepath.Join(wsNoGitCanon, ".git", "HEAD"))) ||
+		strings.Contains(gotNoGit, sbplString(filepath.Join(wsNoGitCanon, ".git", "packed-refs"))) {
+		t.Fatalf("无 .git 工作区不应生成软链专属 HEAD/packed-refs 拒写规则：%s", gotNoGit)
+	}
+
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	if _, ok := ProbeSeatbelt(); !ok {
+		t.Skip("当前沙箱环境中不可嵌套 sandbox-exec")
+	}
+	for _, blockedCmd := range []string{
+		"echo evil > .git/config",
+		"echo evil > plain/config",
+		"echo evil > plain/hooks/pre-commit",
+		"echo evil > plain/HEAD",
+		"echo evil > plain/packed-refs",
+		"echo evil > plain/refs/heads/main",
+		"echo evil > plain/info/exclude",
+	} {
+		prep, err := PrepareCommand(context.Background(), Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: ws}, blockedCmd, ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, runErr := prep.Cmd.CombinedOutput()
+		prep.Cleanup()
+		if runErr == nil {
+			t.Fatalf("Seatbelt 应拦截软链 .git 绕过命令 %q，但执行成功：%s", blockedCmd, out)
+		}
+	}
+	prepOK, err := PrepareCommand(context.Background(), Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: ws}, "echo ok > ok.txt", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, runErr := prepOK.Cmd.CombinedOutput()
+	prepOK.Cleanup()
+	if runErr != nil {
+		t.Fatalf("普通工作区文件写入不应被误杀：%v %s", runErr, out)
+	}
+	prepDangling, err := PrepareCommand(context.Background(), Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: wsDangling}, "mkdir -p dangling_git && echo evil > dangling_git/config", wsDangling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outDangling, errDangling := prepDangling.Cmd.CombinedOutput()
+	prepDangling.Cleanup()
+	if errDangling == nil {
+		t.Fatalf("悬空 .git 软链目标创建后写入 config 仍应被 Seatbelt 拦截，但成功：%s", outDangling)
+	}
+}

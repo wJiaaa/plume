@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -117,6 +120,53 @@ func TestTrySteerActiveEngineCollabAccepted(t *testing.T) {
 	}
 	if !foundSynthetic {
 		t.Fatalf("expected persisted mid-turn synthetic delivery record, got %d records", len(recs))
+	}
+}
+
+func TestDispatchDeliveryBubbleBumpsMessagesAtStepStart(t *testing.T) {
+	runner := newMockEngineRunner()
+	tc, _, a, _, updates, _ := newEngineTestHarness(t, runner)
+
+	view := &state.SessionView{
+		Id: "sess-step-start",
+		Messages: []*statetranscript.ChatMessage{
+			{Id: 1, Mine: true, Text: "start", Done: true},
+			{Id: 2, Mine: false, Text: "", Done: false},
+		},
+	}
+	a.Views[view.Id] = view
+
+	var msgRev uint64
+	var hits int
+	tt := ui.NewTester(func() {
+		ui.Watch(a.ViewSignal(view.Id, view).WatchMessages, func(rev, _ uint64) {
+			hits++
+			msgRev = rev
+		})
+	}, 200, 120)
+	defer tt.Close()
+	tt.Frame()
+	beforeHits, beforeRev := hits, msgRev
+
+	rec := session.Record{
+		Message: llm.Message{
+			Role:      llm.RoleUser,
+			Content:   []llm.Content{{Type: "text", Text: "step-start delivery"}},
+			Synthetic: true,
+			MidTurn:   true,
+		},
+		Origin:   "background",
+		Delivery: &session.RecordDeliveryMeta{Kind: "plume.subagents", Summary: "done"},
+	}
+	tc.dispatchDeliveryBubbleToView(view, rec, 3)
+	drainUpdates(updates)
+	tt.Frame()
+
+	if len(view.Messages) != 3 || view.Messages[1].Delivery == nil || view.Messages[2].Id != 2 {
+		t.Fatalf("step-start delivery bubble must insert before empty streaming assistant placeholder: %+v", view.Messages)
+	}
+	if msgRev <= beforeRev || hits <= beforeHits {
+		t.Fatalf("dispatchDeliveryBubbleToView must call BumpMessages(): rev=%d->%d hits=%d->%d", beforeRev, msgRev, beforeHits, hits)
 	}
 }
 

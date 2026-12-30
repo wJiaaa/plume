@@ -32,7 +32,7 @@ type spawnTestHarness struct {
 	svc       *collab.Service
 	started   atomic.Int32
 	now       atomic.Int64
-	archived  atomic.Pointer[string]
+	archived  atomic.Pointer[session.ArchiveChange]
 	autoSpawn atomic.Bool
 }
 
@@ -87,8 +87,8 @@ func (h *spawnTestHarness) newModule(opts Options) *Module {
 		opts.Locale = func() string { return "en" }
 	}
 	if opts.OnSessionArchivedUI == nil {
-		opts.OnSessionArchivedUI = func(sid string) {
-			copied := sid
+		opts.OnSessionArchivedUI = func(change session.ArchiveChange) {
+			copied := change
 			h.archived.Store(&copied)
 		}
 	}
@@ -289,8 +289,8 @@ func TestSpawnToolsLaunchHandOffAndArchive(t *testing.T) {
 	if err != nil || !afterTop.Archived {
 		t.Fatalf("expected session archived on turn finish: sum=%+v err=%v", afterTop, err)
 	}
-	if p := h.archived.Load(); p == nil || *p != top.ID {
-		t.Fatalf("expected OnSessionArchivedUI callback for %s, got %v", top.ID, p)
+	if p := h.archived.Load(); p == nil || p.ID != top.ID || !p.Archived || p.WasArchived {
+		t.Fatalf("expected single-commit ArchiveChange(Archived=true,WasArchived=false) for %s, got %+v", top.ID, p)
 	}
 }
 

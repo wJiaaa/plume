@@ -49,7 +49,8 @@ func TestAdoptDraftMigratesBrowserPoolWithoutStealingFocus(t *testing.T) {
 		t.Fatal(err)
 	}
 	bctrl.BindPanelTabSession(11, "")
-	bctrl.SetUserPinnedTab("", true)
+	surf11 := bctrl.BrowserSurfaceID(11)
+	bctrl.SetUserPinnedTab(surf11, true)
 	bctrl.markUserDismissed("")
 
 	bctrl.AdoptDraft("sess-promoted")
@@ -60,8 +61,11 @@ func TestAdoptDraftMigratesBrowserPoolWithoutStealingFocus(t *testing.T) {
 	if len(pctrl.adoptedTo) != 1 || pctrl.adoptedTo[0] != "sess-promoted" {
 		t.Fatalf("PanelCtrl.AdoptDraft 未收到目标会话：%+v", pctrl.adoptedTo)
 	}
-	if !bctrl.IsUserPinnedTab("sess-promoted") {
-		t.Fatal("userPinnedTab 状态应随草稿过继到正式会话")
+	if !bctrl.IsUserPinnedTab(surf11) {
+		t.Fatal("userPinnedTab 按 surfID 键应在草稿过继后保留")
+	}
+	if got := bctrl.ResolvePrimarySurfaceID("sess-promoted"); got != surf11 {
+		t.Fatalf("AdoptDraft 后 ResolvePrimarySurfaceID 应指向 %q，got=%q", surf11, got)
 	}
 	snaps := bctrl.SnapshotBrowserPanelContext("sess-promoted")
 	if len(snaps) != 1 || snaps[0].TabID != prep.Info.ID || snaps[0].URL != "https://example.com/draft" {
@@ -497,5 +501,77 @@ func TestColdOpenURLAdoptedImmediatelyWhenBrowserPanelOpens(t *testing.T) {
 	}
 	if all := svc.BrowserManager().ListTabs(sid); len(all) != 1 {
 		t.Fatalf("二次点击后会话池应仅有 1 张标签，实际=%d (%+v)", len(all), all)
+	}
+}
+
+func TestPreviewSurfaceIDAndPrimarySurfacePinCleanup(t *testing.T) {
+	drv := &fakeWebDriver{}
+	svc := deskweb.NewService(deskweb.ServiceOptions{DataDir: t.TempDir(), PageDriver: drv})
+	defer svc.Close()
+
+	pctrl := newFakePanelController()
+	mainRef := statewf.PanelTabRef{ID: 3, Kind: string(statewf.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-a"}}
+	popRef := statewf.PanelTabRef{ID: 8, Kind: string(statewf.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: "popout:8", SessionID: "sess-a"}}
+	pctrl.addTab(mainRef, false)
+	pctrl.addTab(popRef, true)
+
+	bctrl := New(Deps{Service: svc, PanelCtrl: pctrl, ActiveSessionID: func() string { return "sess-other" }})
+	defer bctrl.Close()
+
+	if got := bctrl.PreviewSurfaceID(3); got != "web-preview:3" {
+		t.Fatalf("PreviewSurfaceID(3)=%q, want web-preview:3", got)
+	}
+	if got := bctrl.PreviewSurfaceID(0); got != "web-preview" {
+		t.Fatalf("PreviewSurfaceID(0)=%q, want web-preview", got)
+	}
+	if got := ParseBrowserTabID("browser:8"); got != 8 {
+		t.Fatalf("ParseBrowserTabID(browser:8)=%d, want 8", got)
+	}
+	if got := ParseBrowserTabID("web-preview:8"); got != 0 {
+		t.Fatalf("ParseBrowserTabID(web-preview:8)=%d, want 0", got)
+	}
+
+	bctrl.BindPanelTabSession(3, "sess-a")
+	if got := bctrl.ResolvePrimarySurfaceID("sess-a"); got != "browser:3" {
+		t.Fatalf("BindPanelTabSession 后应记录 browser:3，got=%q", got)
+	}
+	bctrl.SetUserPinnedTab("browser:3", true)
+	bctrl.SetUserPinnedTab("browser:8", true)
+
+	bctrl.SyncSurfaceMount("browser:8", 8, 1, "popout:8", true, nil, true)
+	if got := bctrl.ResolvePrimarySurfaceID("sess-a"); got != "browser:8" {
+		t.Fatalf("副窗 SyncSurfaceMount 后应更新为 browser:8，got=%q", got)
+	}
+	bctrl.SetSurfaceVisible("sess-a", "browser:8", 8, false)
+	if got := bctrl.ResolvePrimarySurfaceID("sess-a"); got != "browser:3" {
+		t.Fatalf("隐藏 browser:8 且 browser:3 可见时应切换到 browser:3，got=%q", got)
+	}
+
+	// 直接关闭副窗 browser:8（未先触发 SetSurfaceVisible(false)）且 browser:3 仍可见时，不得清空回泛化 "browser"。
+	bctrl.BindPanelTabSession(8, "sess-a")
+	bctrl.CleanupPanelTab(8, statewf.PanelBrowser)
+	if bctrl.IsUserPinnedTab("browser:8") {
+		t.Fatal("CleanupPanelTab(8) 必须清理已关页签的 userPinnedTab")
+	}
+	if got := bctrl.ResolvePrimarySurfaceID("sess-a"); got != "browser:3" {
+		t.Fatalf("关闭 browser:8 且 browser:3 可见时应保持为 browser:3，got=%q", got)
+	}
+
+	bctrl.CleanupPanelTab(3, statewf.PanelBrowser)
+	if bctrl.IsUserPinnedTab("browser:3") {
+		t.Fatal("CleanupPanelTab(3) 必须清理已关页签的 userPinnedTab")
+	}
+
+	bctrl.BindPanelTabSession(8, "sess-a")
+	bctrl.SetUserPinnedTab("browser:8", true)
+	bctrl.OnSessionDeleted("sess-a")
+	if bctrl.IsUserPinnedTab("browser:8") {
+		t.Fatal("OnSessionDeleted 必须清理被删会话关联的 userPinnedTab")
+	}
+	if got := bctrl.ResolvePrimarySurfaceID("sess-a"); got != string(statewf.PanelBrowser) {
+		t.Fatalf("OnSessionDeleted 后 ResolvePrimarySurfaceID 应回退 browser，got=%q", got)
+	}
+	if got := bctrl.ResolvePrimarySurfaceID(""); got != string(statewf.PanelBrowser) {
+		t.Fatalf("空 SID 不得回读主线程 activeSessionID，got=%q", got)
 	}
 }

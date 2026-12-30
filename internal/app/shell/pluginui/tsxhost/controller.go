@@ -67,6 +67,7 @@ type surfaceRecord struct {
 	popoutAtomic         atomic.Bool
 	contextRaw           atomic.Pointer[[]byte]
 	lastToolCardRaw      atomic.Pointer[[]byte]
+	pendingMounted       atomic.Pointer[map[string]any]
 	pendingToolCardRaw   atomic.Pointer[[]byte]
 	pendingSessionDelRaw atomic.Pointer[[]byte]
 	initialStateRaw      atomic.Pointer[[]byte]
@@ -258,7 +259,7 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 			return 0
 		})
 	})
-	rec.markViewMounted(c.host.Lifecycle.MountUI != nil)
+	rec.markViewMounted()
 }
 
 func (c *Controller) unmountSurfaceIfToken(surfaceID string, token uint64, reason string) {

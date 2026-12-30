@@ -78,6 +78,98 @@ func TestSideChatOpenKeepsWelcomePosition(t *testing.T) {
 	}
 }
 
+func TestSideChatSecondTabOpensWithLiveComposer(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	h := newSplitE2EHarness(t)
+	attachContractPluginsForCollabE2E(t, h)
+	h.tester.SetLocale("zh-Hans")
+	h.tester.Resize(1440, 880)
+
+	mainSession := seedTestSession(t, h, "多侧聊主会话", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "主会话上下文"}}, Timestamp: time.Now().UnixMilli()},
+	})
+	h.app.sessions.OpenSession(mainSession.ID)
+	waitSessionLoaded(t, h, mainSession.ID)
+	h.settle()
+
+	const subtitle = "围绕当前对话聊一聊"
+
+	// 1. 打开第 1 个侧边聊天标签并等待子会话就绪，同时模拟该侧聊正在运行。
+	panelframe.LaunchPanelKind(&h.app.panels.frame, statewf.PanelSideChat)
+	h.applyUntil("第 1 个侧聊标签绑定真实子会话", func() bool {
+		h.tester.Frame()
+		return len(h.app.Composer.VisibleChildPanes) == 1 &&
+			h.app.Composer.VisibleChildPanes[0].SessionID != "" &&
+			h.app.Composer.VisibleChildPanes[0].Composer.InputHandle.Valid()
+	})
+	tab1, ok := h.activePanelTab()
+	if !ok || tab1.Kind != string(statewf.PanelSideChat) {
+		t.Fatalf("预期激活第 1 个侧聊标签，实际 ok=%v tab=%+v", ok, tab1)
+	}
+	firstChildID := h.app.Composer.VisibleChildPanes[0].SessionID
+	sv1, _ := h.app.EnsureSessionView(firstChildID)
+	sv1.Loading = false
+	sv1.Cancel = func() {}
+	sv1.Messages = []*statetranscript.ChatMessage{
+		{Id: 1, Seq: 0, Mine: true, Text: "第 1 个侧聊提问", CreatedAt: time.Now()},
+		{Id: 2, Seq: 1, Mine: false, Text: "第 1 个侧聊正在输出...", Done: false, CreatedAt: time.Now()},
+	}
+	h.app.SessionSignal(firstChildID).BumpLifecycle()
+	h.settle()
+
+	// 2. 通过面板启动入口再开第 2 个侧边聊天标签（框架分配去重键 side-chat:2），首帧与绑定后均不得白屏。
+	panelframe.LaunchPanelKind(&h.app.panels.frame, statewf.PanelSideChat)
+	h.tester.Frame()
+	tab2, ok := h.activePanelTab()
+	if !ok || tab2.ID == tab1.ID || tab2.Kind != string(statewf.PanelSideChat) {
+		t.Fatalf("预期打开独立第 2 个侧聊标签，实际 ok=%v tab1=%+v tab2=%+v", ok, tab1, tab2)
+	}
+	if _, visible := h.tester.Find(subtitle); !visible {
+		t.Fatalf("第 2 个侧聊标签（key=%q）首帧白屏，未渲染空态引导文案 %q；当前画面=%q", tab2.Key, subtitle, h.tester.Texts())
+	}
+	h.applyUntil("第 2 个侧聊标签绑定独立真实子会话并挂载输入框", func() bool {
+		h.tester.Frame()
+		return len(h.app.Composer.VisibleChildPanes) == 1 &&
+			h.app.Composer.VisibleChildPanes[0].SessionID != "" &&
+			h.app.Composer.VisibleChildPanes[0].SessionID != firstChildID &&
+			h.app.Composer.VisibleChildPanes[0].Composer.InputHandle.Valid()
+	})
+	secondChildID := h.app.Composer.VisibleChildPanes[0].SessionID
+
+	// 3. 通过窗格快捷键 ⌥⌘N 再开第 3 个侧聊标签，验证同样能独立建会话并渲染。
+	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyN)
+	h.applyUntil("第 3 个侧聊标签绑定独立真实子会话并挂载输入框", func() bool {
+		h.tester.Frame()
+		tab, ok := h.activePanelTab()
+		return ok && tab.ID != tab1.ID && tab.ID != tab2.ID &&
+			len(h.app.Composer.VisibleChildPanes) == 1 &&
+			h.app.Composer.VisibleChildPanes[0].SessionID != "" &&
+			h.app.Composer.VisibleChildPanes[0].SessionID != firstChildID &&
+			h.app.Composer.VisibleChildPanes[0].SessionID != secondChildID &&
+			h.app.Composer.VisibleChildPanes[0].Composer.InputHandle.Valid()
+	})
+
+	// 4. 切回第 1 个侧聊标签，确认原运行中子会话完好无损。
+	h.app.panelCtrl.Select(tab1.ID)
+	h.applyUntil("切回第 1 个侧聊标签恢复原会话", func() bool {
+		h.tester.Frame()
+		return len(h.app.Composer.VisibleChildPanes) == 1 &&
+			h.app.Composer.VisibleChildPanes[0].SessionID == firstChildID
+	})
+	if !h.tester.HasText("第 1 个侧聊正在输出...") {
+		t.Fatalf("切回第 1 个侧聊标签后未恢复原消息流，画面=%q", h.tester.Texts())
+	}
+	if got := h.tester.Untracked(); len(got) > 0 {
+		t.Fatalf("存在未追踪信号读取：%v", got)
+	}
+	if got := h.tester.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("存在构建期写信号告警：%v", got)
+	}
+	if got := h.tester.StaticEffects(); len(got) > 0 {
+		t.Fatalf("存在静态 Effect 告警：%v", got)
+	}
+}
+
 func TestSideChatSelectionQuotePopoverAndIsolation(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newSplitE2EHarness(t)

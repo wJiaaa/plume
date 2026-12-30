@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
+	setworktree "plume/internal/app/settings/dialog/worktree"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnhost"
@@ -62,6 +63,7 @@ type Deps struct {
 	SnapshotWorkspacePanelState func(sessionID string) turnhost.WorkspacePanelStateSnapshot
 	SnapshotBrowserPanelContext func(sessionID string) []turnhost.BrowserPanelTabSnapshot
 	ResolveComposerModelPricing func(model pane.ComposerModel) *llm.ModelPricing
+	HandleTurnProviderFailure   func(providerID string, err error)
 	OnTurnStarted               func(sessionID, parentID, cwd string)
 	OnTurnFinished              func(sessionID, outcome string)
 }
@@ -282,6 +284,13 @@ func (t *Controller) captureWorktreeLaunchOnUI(sessionID, newProjectID, newCWD s
 	if sessionID == "" {
 		projID, projRoot = newProjectID, newCWD
 		if t.Worktree != nil && projID != "" {
+			if !a.Prefs.PluginEnabled(setworktree.PluginID, true) {
+				if t.Worktree.ConsumePickForProject(projID) {
+					a.Workspace.BumpWorkspace()
+				}
+				sel := false
+				return projID, projRoot, &sel
+			}
 			sel := t.Worktree.ConsumePickForProject(projID)
 			selected = &sel
 			if sel {

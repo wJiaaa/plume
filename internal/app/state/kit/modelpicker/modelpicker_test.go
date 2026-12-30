@@ -397,3 +397,168 @@ func TestModelPickerReactiveHeightAndThemeZeroRebuild(t *testing.T) {
 	}
 	assertCleanReactive(t, tester)
 }
+
+func TestModelPickerAuxiliaryControlsPreserveKeyboardSubmitAndTabOrder(t *testing.T) {
+	opts := samplePickerOptions()
+	effortOpts := []EffortOption{
+		{ID: "low", Label: func() string { return "低" }},
+		{ID: "high", Label: func() string { return "高" }},
+		{ID: "max", Label: func() string { return "最高" }},
+	}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	// 1. 完整搜索+侧栏态：点击侧栏品牌、分组头、点阵滑杆与推理刻度后，键盘输入与 Enter 提交不受阻断，且 Tab 可达所有辅助控件。
+	st := &State{}
+	selectedSig := ui.NewSignal("")
+	effortSig := ui.NewSignal("high")
+	effortSpec := &EffortSpec{
+		Options:    func() []EffortOption { return effortOpts },
+		SelectedID: effortSig.Get,
+		OnSelect: func(id string) {
+			effortSig.Set(id)
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
+			BuildTrigger(st, TriggerSpec{
+				Key:                "aux-picker-trigger",
+				Label:              func() string { return "辅助焦点测试" },
+				SelectedID:         selectedSig.Get,
+				Options:            func() []kit.ModelPickerOption { return opts },
+				FollowDefaultLabel: func() string { return "跟随默认模型" },
+				Effort:             effortSpec,
+				Width:              220,
+			})
+		})
+		BuildPopover(st, Spec{
+			Key:                "aux-picker-popover",
+			Label:              func() string { return "辅助焦点测试" },
+			SelectedID:         selectedSig.Get,
+			Options:            func() []kit.ModelPickerOption { return opts },
+			FollowDefaultLabel: func() string { return "跟随默认模型" },
+			Effort:             effortSpec,
+			Reduced:            true,
+			OnSelect:           func(id string) { selectedSig.Set(id) },
+		})
+	}, 520, 560)
+	defer tester.Close()
+
+	tester.Frame()
+	if err := tester.Click("辅助焦点测试"); err != nil {
+		t.Fatalf("打开选择器失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("OpenAI"); err != nil {
+		t.Fatalf("点击 OpenAI 品牌轨失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("全部模型"); err != nil {
+		t.Fatalf("切回全部模型品牌轨失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("Magpie"); err != nil {
+		t.Fatalf("折叠 Magpie 分组失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("Magpie"); err != nil {
+		t.Fatalf("展开 Magpie 分组失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("调整推理强度"); err != nil {
+		t.Fatalf("点击推理滑杆失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("最高"); err != nil {
+		t.Fatalf("点击最高推理刻度失败：%v", err)
+	}
+	tester.Frame()
+	if effortSig.Peek() != "max" || !st.IsOpen() {
+		t.Fatalf("点击最高刻度后应更新推理档位且保持打开：effort=%q open=%v", effortSig.Peek(), st.IsOpen())
+	}
+	tester.Key(0, ui.KeyDown)
+	tester.Frame()
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if st.IsOpen() || selectedSig.Peek() != "magpie/claude-haiku-5-5" {
+		t.Fatalf("点击辅助控件后 Down+Enter 应提交高亮模型：open=%v selected=%q", st.IsOpen(), selectedSig.Peek())
+	}
+
+	// 验证 Tab 仍可遍历辅助控件。
+	if err := tester.Click("辅助焦点测试"); err != nil {
+		t.Fatalf("重开选择器失败：%v", err)
+	}
+	tester.Frame()
+	reached := map[string]bool{}
+	for range 20 {
+		tester.Key(0, ui.KeyTab)
+		tester.Frame()
+		for _, lbl := range []string{"全部模型", "Magpie", "调整推理强度", "低"} {
+			if tester.Focused(lbl) {
+				reached[lbl] = true
+			}
+		}
+	}
+	for _, lbl := range []string{"全部模型", "Magpie", "调整推理强度", "低"} {
+		if !reached[lbl] {
+			t.Fatalf("Tab 应能到达辅助控件 %q，reached=%v", lbl, reached)
+		}
+	}
+	assertCleanReactive(t, tester)
+
+	// 2. 紧凑无搜索框态（< 8 个模型）：点击触发器打开并点击推理刻度后，Down+Enter 应提交高亮模型。
+	compactOpts := opts[:3]
+	compactSt := &State{}
+	compactSel := ui.NewSignal("")
+	compactEffort := ui.NewSignal("high")
+	compactEffortSpec := &EffortSpec{
+		Options:    func() []EffortOption { return effortOpts },
+		SelectedID: compactEffort.Get,
+		OnSelect:   func(id string) { compactEffort.Set(id) },
+	}
+	compactTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
+			BuildTrigger(compactSt, TriggerSpec{
+				Key:                "compact-aux-trigger",
+				Label:              func() string { return "紧凑选择器" },
+				SelectedID:         compactSel.Get,
+				Options:            func() []kit.ModelPickerOption { return compactOpts },
+				FollowDefaultLabel: func() string { return "跟随默认模型" },
+				Effort:             compactEffortSpec,
+				Width:              220,
+			})
+		})
+		BuildPopover(compactSt, Spec{
+			Key:                "compact-aux-popover",
+			Label:              func() string { return "紧凑选择器" },
+			SelectedID:         compactSel.Get,
+			Options:            func() []kit.ModelPickerOption { return compactOpts },
+			FollowDefaultLabel: func() string { return "跟随默认模型" },
+			Effort:             compactEffortSpec,
+			Reduced:            true,
+			OnSelect:           func(id string) { compactSel.Set(id) },
+		})
+	}, 520, 520)
+	defer compactTester.Close()
+
+	compactTester.Frame()
+	if err := compactTester.Click("紧凑选择器"); err != nil {
+		t.Fatalf("打开紧凑选择器失败：%v", err)
+	}
+	compactTester.Frame()
+	if err := compactTester.Click("最高"); err != nil {
+		t.Fatalf("紧凑态点击最高刻度失败：%v", err)
+	}
+	compactTester.Frame()
+	compactTester.Key(0, ui.KeyDown)
+	compactTester.Frame()
+	compactTester.Key(0, ui.KeyEnter)
+	compactTester.Frame()
+	if compactSt.IsOpen() || compactSel.Peek() != "magpie/claude-haiku-5-5" {
+		t.Fatalf("紧凑态点击刻度后 Down+Enter 应提交高亮模型：open=%v selected=%q", compactSt.IsOpen(), compactSel.Peek())
+	}
+	assertCleanReactive(t, compactTester)
+}

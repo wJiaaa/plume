@@ -82,6 +82,9 @@ func (a *view) resetNativeSettingsOverlays() {
 	if a.host.subagents != nil {
 		a.host.subagents.ResetOverlays()
 	}
+	if a.host.sideChat != nil {
+		a.host.sideChat.ResetOverlays()
+	}
 }
 
 func (a *view) hasNativeSettingsOverlay(sec statenav.SettingsSectionID, blockingOnly bool) bool {
@@ -105,6 +108,8 @@ func (a *view) hasNativeSettingsOverlay(sec statenav.SettingsSectionID, blocking
 			return a.browserSettingsState().HasChildOverlay()
 		case subagentset.PluginID:
 			return a.subagentsSettingsState().HasChildOverlay()
+		case collabset.SideChatPluginID:
+			return a.sideChatSettingsState().HasChildOverlay()
 		}
 	}
 	return false
@@ -157,8 +162,13 @@ func (a *view) spawnSettingsHost() collabset.SpawnSessionHost {
 	return h
 }
 
+func (a *view) sideChatSettingsState() *collabset.SideChatState {
+	return a.host.sideChatState()
+}
+
 func (a *view) sideChatSettingsHost() collabset.SideChatHost {
 	return collabset.SideChatHost{
+		State: a.sideChatSettingsState(),
 		Models: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(a.app.Models)

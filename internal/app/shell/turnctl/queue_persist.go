@@ -522,5 +522,8 @@ func (t *Controller) dispatchDeliveryBubbleToView(view *state.SessionView, rec s
 		}
 		view.RecordEnvProjectionMessage(msg)
 		t.App.ResetTranscriptToLatestForSession(view)
+		if sig := t.App.ViewSignal(view.Id, view); sig != nil {
+			sig.BumpMessages()
+		}
 	})
 }

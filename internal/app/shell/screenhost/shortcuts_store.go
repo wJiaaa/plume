@@ -87,16 +87,28 @@ func (s *Service) RestorePersistedShortcuts(isEnabled func(pluginID string) bool
 		}
 	}
 
+	// 先在 shortcutMu 下同步登记已恢复的持久化标记，确保启动引导紧随返回即可准确判定跳过冷启动；
+	// 随后主线程绑定阶段仍须在锁外复核 isEnabled、锁内复核 persistedPlugins，防止并发 ClosePlugin 后误绑已停用插件热键。
+	s.shortcutMu.Lock()
+	for _, pid := range pids {
+		s.persistedPlugins[pid] = true
+	}
+	s.shortcutMu.Unlock()
+
 	s.postUI(func() {
+		active := make(map[string]bool, len(pids))
+		for _, pid := range pids {
+			active[pid] = isEnabled == nil || isEnabled(pid)
+		}
 		var pending []struct {
 			key   shortcutKey
 			entry *shortcutEntry
 		}
 		s.shortcutMu.Lock()
-		for _, pid := range pids {
-			s.persistedPlugins[pid] = true
-		}
 		for _, it := range toBind {
+			if !active[it.pid] || !s.persistedPlugins[it.pid] {
+				continue
+			}
 			key := shortcutKey{pluginID: it.pid, id: it.id}
 			// 若运行中插件已先一步注册了更新代际的热键，则保留运行期权威条目不被旧磁盘快照覆盖。
 			if cur := s.shortcuts[key]; cur != nil {

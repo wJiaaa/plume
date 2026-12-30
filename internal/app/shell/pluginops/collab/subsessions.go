@@ -13,79 +13,26 @@ import (
 
 	turncollab "plume/internal/app/shell/turnctl/collab"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
-// BindCapextDeps 将 L3 原生协作服务经极薄协议适配器绑定至 capext.Deps。
-func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
-	if h == nil || h.svc == nil || deps == nil {
-		return
+// SubsessionOps 返回将 capext 子会话协议直连至原生协作服务的无状态适配器。
+func (h *Host) SubsessionOps() subsessions.CollabSubsessionOps {
+	if h == nil || h.svc == nil {
+		return nil
 	}
-	if store != nil {
-		h.svc.SetStoreOverride(store)
-	}
-	deps.WorktreeCoord = h.worktreeCoord
-	deps.StopSessionSync = h.svc.StopSessionExpectedTurnSync
-	if h.rt != nil && h.rt.Collab != nil {
-		c := h.rt.Collab
-		deps.TaskLedger = c.Tasks()
-		deps.SpawnedReports = c.SpawnedReports()
-		if deps.PeerOps != nil {
-			peerOps := deps.PeerOps
-			c.SetApprovalProbe(func(ctx context.Context, sessionIDs []string) map[string]bool {
-				live := peerOps.LiveStatuses(ctx, sessionIDs)
-				if len(live) == 0 {
-					return nil
-				}
-				waiting := make(map[string]bool, len(live))
-				for sid, info := range live {
-					if info.WaitingApproval {
-						waiting[sid] = true
-					}
-				}
-				return waiting
-			})
-		}
-	}
-	var listToolsFn func(context.Context, string) ([]turncollab.ToolMetaSummary, error)
-	if rawList := deps.ListTools; rawList != nil {
-		listToolsFn = func(ctx context.Context, sid string) ([]turncollab.ToolMetaSummary, error) {
-			metas, err := rawList(ctx, sid)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]turncollab.ToolMetaSummary, len(metas))
-			for i, m := range metas {
-				out[i] = turncollab.ToolMetaSummary{Name: m.Name, Kind: m.Kind, Plugin: m.Plugin, Category: m.Category}
-			}
-			return out, nil
-		}
-	}
-	var liveStatusesFn func(context.Context, []string) map[string]turncollab.PeerLiveInfo
-	var onLetterSentFn func(delivery.PeerLetter, delivery.LetterReceipt)
-	if peerOps := deps.PeerOps; peerOps != nil {
-		liveStatusesFn = func(ctx context.Context, ids []string) map[string]turncollab.PeerLiveInfo {
-			raw := peerOps.LiveStatuses(ctx, ids)
-			out := make(map[string]turncollab.PeerLiveInfo, len(raw))
-			for id, info := range raw {
-				out[id] = turncollab.PeerLiveInfo{
-					Running: info.Running, WaitingApproval: info.WaitingApproval, WaitingReason: info.WaitingReason,
-					ActiveTurnID: info.ActiveTurnID, Permission: info.Permission, InboundPolicy: info.InboundPolicy,
-					WorktreeBranch: info.WorktreeBranch, CurrentTodo: info.CurrentTodo,
-				}
-			}
-			return out
-		}
-		onLetterSentFn = peerOps.OnLetterSent
-	}
-	h.svc.BindRuntimeCallbacks(listToolsFn, liveStatusesFn, onLetterSentFn)
+	return &capextSubsessionAdapter{svc: h.svc}
+}
 
-	deps.CollabSubsessionOps = &capextSubsessionAdapter{svc: h.svc}
-	deps.PeerSessionOps = &capextPeerAdapter{svc: h.svc}
+// PeerOps 返回将 capext 同伴会话协议直连至原生协作服务的无状态适配器。
+func (h *Host) PeerOps() capext.PeerSessionOps {
+	if h == nil || h.svc == nil {
+		return nil
+	}
+	return &capextPeerAdapter{svc: h.svc}
 }
 
 type capextSubsessionAdapter struct {

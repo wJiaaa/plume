@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	setworktree "plume/internal/app/settings/dialog/worktree"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -139,6 +140,26 @@ func TestTurnCtlPrepareWorktreeCreateAndPermissionRecompute(t *testing.T) {
 	}
 	if _, statErr := os.Stat(existingSnap.scopeSnap.CWD); statErr != nil {
 		t.Fatalf("restored worktree path should exist: %v", statErr)
+	}
+}
+
+func TestTurnCtlCaptureWorktreeLaunchDisabledPlugin(t *testing.T) {
+	tc, a, _ := newTestTurnController(t)
+	coord := wt.NewCoordinator(a.DataDir)
+	tc.Worktree = coord
+	coord.SetPickForProject("proj-wt", true)
+	a.Prefs.SetPluginEnabled(setworktree.PluginID, false)
+
+	beforeRev := a.Workspace.WatchWorkspaceRev()
+	projID, projRoot, selected := tc.captureWorktreeLaunchOnUI("", "proj-wt", "/repo")
+	if projID != "proj-wt" || projRoot != "/repo" || selected == nil || *selected {
+		t.Fatalf("disabled plume.worktree must force selected=&false, got pid=%q root=%q sel=%v", projID, projRoot, selected)
+	}
+	if coord.PickForProject("proj-wt") {
+		t.Fatal("disabled plume.worktree launch guard must clear stale project pick")
+	}
+	if a.Workspace.WatchWorkspaceRev() == beforeRev {
+		t.Fatal("consuming stale worktree pick must bump workspace signal")
 	}
 }
 

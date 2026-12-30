@@ -223,7 +223,7 @@ func buildModelSectionHead(rc *menuRenderCtx, ref visibleRowRef) {
 				theme.HoverOf(pal),
 			)
 		},
-	})
+	}).KeepFocus()
 }
 
 func modelRowBackground(p theme.Palette, selected, isActive, hovered, useActive bool) s.Color {
@@ -381,7 +381,7 @@ func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 					)
 				},
 			})
-			star.IgnoreInput(func() bool { return !hovered.Get() })
+			star.KeepFocus().IgnoreInput(func() bool { return !hovered.Get() })
 		})
 	})
 }

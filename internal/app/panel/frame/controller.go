@@ -586,7 +586,7 @@ func extractPreviewBlobPath(blob json.RawMessage) string {
 }
 
 // RebindTabKey 将指定停靠或弹出标签的稳定 Key 原地更新为 newKey（若不与同作用域已有标签冲突），
-// 供空侧聊标签首次绑定 sideSessionId 后复用既有 ref.ID 而不再克隆重复标签。
+// 供子智能体等按任务键复用的多实例标签原位重绑 Key 而不克隆重复标签。
 func (c *Controller) RebindTabKey(tabID int, newKey string) bool {
 	trimmed := strings.TrimSpace(newKey)
 	if c == nil || tabID <= 0 || trimmed == "" {

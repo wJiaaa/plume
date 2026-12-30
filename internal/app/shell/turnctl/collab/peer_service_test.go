@@ -374,7 +374,12 @@ func TestPeerStopGuardsAndPeerDetachWorktreePreservesForkedFrom(t *testing.T) {
 		t.Fatalf("expected PeerStop to cancel running child: res=%+v stopped=%v err=%v", stopRes, stopped.Load(), err)
 	}
 
-	// 5. PeerDetach：共享工作目录会话拒绝解绑；独立工作树会话允许自行解绑（to="self"）并保留 ForkedFrom。
+	// 5. PeerDetach：共享工作目录会话拒绝解绑；独立工作树会话允许自行解绑（to="self"），保留 ForkedFrom 并同步清理 UI 内存摘要。
+	a.InsertSessionSummary(origin, 0)
+	a.InsertSessionSummary(wtChild, 0)
+	var popoutNotified atomic.Int32
+	a.Host.NotifyPopoutWindows = func() { popoutNotified.Add(1) }
+	beforeSessRev := a.SessionListRevision()
 	if _, err := svc.PeerDetach(ctx, origin.ID, PeerDetachRequest{To: sameDirChild.ID}); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("same-CWD spawned child must be denied PeerDetach, got=%v", err)
 	}
@@ -385,5 +390,13 @@ func TestPeerStopGuardsAndPeerDetachWorktreePreservesForkedFrom(t *testing.T) {
 	afterDetach, err := store.Get(ctx, wtChild.ID)
 	if err != nil || afterDetach.SpawnedFromMeta != nil || afterDetach.ForkedFrom != origin.ID {
 		t.Fatalf("PeerDetach must clear SpawnedFromMeta and preserve ForkedFrom: sum=%+v err=%v", afterDetach, err)
+	}
+	uiSum, found := a.FindSession(wtChild.ID)
+	if !found || uiSum.SpawnedFromMeta != nil || uiSum.ForkedFrom != origin.ID {
+		t.Fatalf("PeerDetach must sync cleared SpawnedFromMeta to UI summary: found=%v sum=%+v", found, uiSum)
+	}
+	if a.SessionListRevision() <= beforeSessRev || popoutNotified.Load() == 0 {
+		t.Fatalf("PeerDetach must bump session list revision and notify popout windows: rev=%d->%d popout=%d",
+			beforeSessRev, a.SessionListRevision(), popoutNotified.Load())
 	}
 }

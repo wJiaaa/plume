@@ -16,7 +16,9 @@ import (
 
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/desktop/media"
+	"plume/internal/app/state"
 	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -94,7 +96,38 @@ func (a *view) copyLightboxImage(cur stateoverlay.LightboxImage, m locales.Messa
 	return true
 }
 
-func (a *view) openLightboxAnnotate(cur stateoverlay.LightboxImage, m locales.Messages, openAnnotate func(string, bool, string)) {
+func (a *view) resolveLightboxSessionID(win *state.WindowScope, paneID string) string {
+	if a == nil || a.app == nil {
+		return ""
+	}
+	if pid := strings.TrimSpace(paneID); pid != "" {
+		if sw := a.app.PopoutWindowForPane(pid); sw != nil && strings.TrimSpace(sw.SessionID) != "" {
+			return strings.TrimSpace(sw.SessionID)
+		}
+		if cp := a.app.Composer.Panes.PaneByID(pid); cp != nil && strings.TrimSpace(cp.SessionID) != "" {
+			return strings.TrimSpace(cp.SessionID)
+		}
+	}
+	if win != nil {
+		if sid := strings.TrimSpace(win.AnchorSessionID()); sid != "" {
+			return sid
+		}
+		if win.Popout {
+			if sw := a.app.PopoutWindowForPane(win.WindowID); sw != nil && strings.TrimSpace(sw.SessionID) != "" {
+				return strings.TrimSpace(sw.SessionID)
+			}
+			// 独立会话窗 WindowID 固定为 popout:<sessionID>（排除 popout:panel:*），无登记句柄时仍可还原目标会话。
+			if strings.HasPrefix(win.WindowID, pane.PopoutPrefix) && !strings.HasPrefix(win.WindowID, "popout:panel:") {
+				if sid := strings.TrimSpace(strings.TrimPrefix(win.WindowID, pane.PopoutPrefix)); sid != "" {
+					return sid
+				}
+			}
+		}
+	}
+	return a.app.ActiveSessionID()
+}
+
+func (a *view) openLightboxAnnotate(win *state.WindowScope, paneID string, cur stateoverlay.LightboxImage, m locales.Messages, openAnnotate func(string, bool, string)) {
 	src := cur.Path
 	if src == "" && cur.Data != "" {
 		src = "data:image/png;base64," + cur.Data
@@ -111,12 +144,22 @@ func (a *view) openLightboxAnnotate(cur stateoverlay.LightboxImage, m locales.Me
 		}
 		src = validated
 	}
+	targetSID := a.resolveLightboxSessionID(win, paneID)
 	host := a.host.orEmpty()
 	if cur.OnAttach != nil && host.Annotate != nil {
-		deskannotate.OpenWithCallback(host.Annotate, src, a.app.ActiveSessionID(), cur.OnAttach)
-		return
+		deskannotate.OpenWithCallback(host.Annotate, src, targetSID, cur.OnAttach)
+	} else {
+		openAnnotate(src, cur.FromBubble, targetSID)
 	}
-	openAnnotate(src, cur.FromBubble, a.app.ActiveSessionID())
+	// 标注模态层统一挂载在主窗口：副窗触发打开成功后须关闭发起副窗灯箱并切焦主窗口，杜绝跨窗误关或遮挡。
+	if win != nil && win.Popout && (host.Annotate == nil || deskannotate.HasOpen(host.Annotate)) {
+		if win.Lightbox.PeekActive() != nil {
+			win.CloseImageLightbox()
+		}
+		if a.app.Host.FocusMainWindow != nil {
+			a.app.Host.FocusMainWindow()
+		}
+	}
 }
 
 var shareLightboxFn = mygo.Share
@@ -281,7 +324,11 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 			}
 			if openAnnotate != nil {
 				glassIconBtn("lightbox-annotate", icons.Pencil, locales.Messages.AnnotateButton, locales.Messages.AnnotateButtonTooltip, theme.TooltipBottom, func() {
-					a.openLightboxAnnotate(ctrl.imageAt(ctrl.idxSig.Peek()), curMsg(), openAnnotate)
+					paneID := ""
+					if lb := ui.Untrack(ctrl.curLB); lb != nil {
+						paneID = lb.PaneID
+					}
+					a.openLightboxAnnotate(ctrl.win, paneID, ctrl.imageAt(ctrl.idxSig.Peek()), curMsg(), openAnnotate)
 				})
 			}
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -332,7 +379,7 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 					},
 				})
 			}
-			glassIconBtn("lightbox-close", icons.Close, locales.Messages.LightboxCloseLabel, locales.Messages.SettingsCloseTooltip, theme.TooltipBottom, a.app.CloseImageLightbox)
+			glassIconBtn("lightbox-close", icons.Close, locales.Messages.LightboxCloseLabel, locales.Messages.SettingsCloseTooltip, theme.TooltipBottom, ctrl.win.CloseImageLightbox)
 		})
 	})
 

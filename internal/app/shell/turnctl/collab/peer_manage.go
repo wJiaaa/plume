@@ -283,12 +283,40 @@ func (s *Service) PeerDetach(ctx context.Context, callerSessionID string, req Pe
 	if rep := s.spawnedReports(); rep != nil {
 		rep.ForgetSession(target.ID)
 	}
+	s.syncPeerDetachedUI(updated, originID)
 	return PeerDetachResult{
 		SessionID:           updated.ID,
 		Address:             SummaryToPeerSnapshot(updated).Address(),
 		DetachedFrom:        originID,
 		ForkedFromPreserved: strings.TrimSpace(updated.ForkedFrom) != "",
 	}, nil
+}
+
+func (s *Service) syncPeerDetachedUI(updated session.Summary, originID string) {
+	if s == nil || s.app == nil || s.rt == nil || strings.TrimSpace(updated.ID) == "" {
+		return
+	}
+	sid, updatedAt := updated.ID, updated.UpdatedAt
+	origin := strings.TrimSpace(originID)
+	// PeerDetach 运行在后台工具/网关协程，必须经 RT.Dispatch 回主线程更新内存摘要与响应式信号。
+	s.rt.Dispatch(func() {
+		s.app.PatchSessionSummary(sid, func(sum *session.Summary) {
+			sum.SpawnedFromMeta = nil
+			if updatedAt > 0 {
+				sum.UpdatedAt = updatedAt
+			}
+		})
+		s.app.SidebarSignals().BumpSessions()
+		if sig := s.app.SessionSignal(sid); sig != nil {
+			sig.BumpMeta()
+		}
+		if origin != "" {
+			if sig := s.app.SessionSignal(origin); sig != nil {
+				sig.BumpMeta()
+			}
+		}
+		s.app.NotifyPopoutWindows()
+	})
 }
 
 func (s *Service) isCallerPeerTriggered(sessionID string) bool {

@@ -142,8 +142,9 @@ func isForbiddenWorkspaceOrDataDelete(target string, scope workspace.Scope) bool
 			return true
 		}
 	}
-	abs := workspace.ExpandAndAbs(scope.CWD, target)
-	if abs == "" {
+	pair, ok := workspace.ExpandPathPair(scope.CWD, target)
+	abs := pair.Canon
+	if !ok || abs == "" {
 		return true
 	}
 	if workspace.IsProjectPlumeConfigPath(abs) || workspace.IsProjectSensitiveConfigPath(abs) {
@@ -154,10 +155,12 @@ func isForbiddenWorkspaceOrDataDelete(target string, scope workspace.Scope) bool
 	}
 	if scope.CWD != "" {
 		cwdCanon := workspace.Canonical(scope.CWD)
+		cwdClean := filepath.Clean(scope.CWD)
 		if sameCanonicalPath(abs, cwdCanon) {
 			return true
 		}
-		if workspace.WithinOrIs(cwdCanon, abs) && isProtectedWorkspaceSubpath(cwdCanon, abs) {
+		if (workspace.WithinOrIs(cwdCanon, abs) && isProtectedWorkspaceSubpath(cwdCanon, abs)) ||
+			isProtectedLexicalWorkspaceSubpath(cwdClean, cwdCanon, pair.Lexical) {
 			return true
 		}
 	}
@@ -180,14 +183,16 @@ func isSafeWorkspaceSubdirTarget(raw string, scope workspace.Scope, staysInside 
 		return false
 	}
 	cwdCanon := workspace.Canonical(scope.CWD)
-	abs := workspace.ExpandAndAbs(scope.CWD, raw)
-	if cwdCanon == "" || abs == "" || !workspace.WithinOrIs(cwdCanon, abs) || sameCanonicalPath(abs, cwdCanon) {
+	cwdClean := filepath.Clean(scope.CWD)
+	pair, ok := workspace.ExpandPathPair(scope.CWD, raw)
+	abs := pair.Canon
+	if !ok || cwdCanon == "" || abs == "" || !workspace.WithinOrIs(cwdCanon, abs) || sameCanonicalPath(abs, cwdCanon) {
 		return false
 	}
-	if isProtectedWorkspaceSubpath(cwdCanon, abs) {
+	if isProtectedWorkspaceSubpath(cwdCanon, abs) || isProtectedLexicalWorkspaceSubpath(cwdClean, cwdCanon, pair.Lexical) {
 		return false
 	}
-	if workspace.IsSecretPath(abs) || workspace.IsPersistenceOrCredWritePath(abs) ||
+	if workspace.IsSecretPath(abs) || workspace.IsPersistenceOrCredWritePath(pair.Lexical) || workspace.IsPersistenceOrCredWritePath(abs) ||
 		workspace.IsProjectPlumeConfigPath(abs) || workspace.IsProjectSensitiveConfigPath(abs) {
 		return false
 	}
@@ -247,6 +252,30 @@ func hasGlobLiteralChar(base string) bool {
 	return false
 }
 
+func isProtectedLexicalWorkspaceSubpath(cwdClean, cwdCanon, lexical string) bool {
+	if lexical == "" {
+		return false
+	}
+	for _, root := range []string{cwdClean, cwdCanon} {
+		if root == "" {
+			continue
+		}
+		rCmp, lCmp := root, lexical
+		if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+			rCmp = strings.ToLower(rCmp)
+			lCmp = strings.ToLower(lCmp)
+		}
+		rel, err := filepath.Rel(rCmp, lCmp)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			continue
+		}
+		if isProtectedWorkspaceSubpath(root, lexical) {
+			return true
+		}
+	}
+	return false
+}
+
 func isProtectedWorkspaceSubpath(cwdCanon, abs string) bool {
 	cCmp, aCmp := cwdCanon, abs
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
@@ -266,14 +295,23 @@ func isProtectedWorkspaceSubpath(cwdCanon, abs string) bool {
 	return false
 }
 
-func hasProtectedDirSegment(abs, name string) bool {
+func hasDirSegment(raw, name string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
 	lowName := strings.ToLower(name)
-	for _, seg := range strings.Split(filepath.ToSlash(workspace.Canonical(abs)), "/") {
+	for _, seg := range strings.Split(filepath.ToSlash(filepath.Clean(raw)), "/") {
 		if strings.ToLower(seg) == lowName {
 			return true
 		}
 	}
 	return false
+}
+
+// hasProtectedDirSegment 同时检查未解软链词法路径与规范路径是否包含受保护目录段，
+// 防止通过 <ws>/.plume -> plain 或反向软链绕过目录级写保护。
+func hasProtectedDirSegment(raw, name string) bool {
+	return hasDirSegment(raw, name) || hasDirSegment(workspace.Canonical(raw), name)
 }
 
 func sameCanonicalPath(a, b string) bool {

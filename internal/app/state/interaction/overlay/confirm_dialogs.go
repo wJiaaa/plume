@@ -40,12 +40,11 @@ type TerminalCloseConfirmState struct {
 	Title string
 }
 
-// TerminalRenameState 保存终端标签重命名弹窗的草稿与焦点状态。
+// TerminalRenameState 保存终端标签重命名弹窗的草稿与输入框引用。
 type TerminalRenameState struct {
-	TabID        int
-	Draft        string
-	InputHandle  ui.Element
-	FocusPending bool
+	TabID       int
+	Draft       string
+	InputHandle ui.Element
 }
 
 // ModelSwitchConfirmState 保存活跃回合中切换模型触发的二次确认目标信息。

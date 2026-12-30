@@ -233,3 +233,75 @@ func TestNeighbouringBodyNamesMoveApart(t *testing.T) {
 		t.Fatalf("不在同一高度的名称不应移动：%v", below)
 	}
 }
+
+func TestFigureLabelsWithDefaultsAndPlaybackLifecycleGuards(t *testing.T) {
+	// 1. Labels{}.WithDefaults() 提供非空中性英文文案。
+	def := (Labels{}).WithDefaults()
+	for name, val := range map[string]string{
+		"Play":     def.Play,
+		"Pause":    def.Pause,
+		"Replay":   def.Replay,
+		"Timeline": def.Timeline,
+	} {
+		if val == "" {
+			t.Fatalf("Labels.WithDefaults().%s must not be empty", name)
+		}
+		for _, r := range val {
+			if r >= 0x3000 && r <= 0x9FFF || r >= 0xFF00 && r <= 0xFFEF {
+				t.Fatalf("Labels.WithDefaults().%s must stay neutral English, got %q", name, val)
+			}
+		}
+	}
+
+	// 2. 播放中卸载（OnCleanup）应停钟并清理，无 OwnedWrites 或 panic；
+	//    播放中 Program 切换为 Duration <= 0 时帧回调首行守卫须安全停播。
+	show := ui.NewSignal(true)
+	progSig := ui.NewSignal(movingBall(2))
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Show(show.Get, func() {
+			View(Spec{
+				Key:         "fig-life",
+				Program:     progSig.Get,
+				Label:       func() string { return "生命周期图" },
+				Interactive: func() bool { return true },
+			})
+		})
+	}, 400, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	if err := tt.Click("Play"); err != nil {
+		t.Fatalf("未注入 Labels 时应使用默认 Play 按钮：%v", err)
+	}
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+
+	// 切换为 Duration=0 后下一帧不应触发除零 NaN 或持续请求帧。
+	progSig.Set(movingBall(0))
+	tt.Advance(16 * time.Millisecond)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatal("Program Duration<=0 后帧回调应立即停播")
+	}
+
+	// 重新切换回可播放图并卸载组件，应通过 OnCleanup 停播且无 OwnedWrites。
+	progSig.Set(movingBall(2))
+	tt.Frame()
+	if err := tt.Click("Play"); err != nil {
+		t.Fatalf("重新播放失败：%v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	tt.Frame()
+	show.Set(false)
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatal("组件卸载后 OnCleanup 应调用 st.stop() 停止帧循环")
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("unexpected OwnedWrites: %v", ow)
+	}
+}

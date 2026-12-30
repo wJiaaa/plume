@@ -75,6 +75,7 @@ type Bridge struct {
 	spawnOfferCoord     *spawncards.OfferCoordinator
 	mentionAgg          *mentions.Aggregator
 	sideChatChildPanes  map[int]*chattranscript.ChildPane
+	sideChatPaneIDs     map[int]string
 	visibleSideChatTabs sync.Map
 	spawnLiveSeq        atomic.Uint64
 	detachRuntime       atomic.Pointer[func()]
@@ -92,14 +93,17 @@ func New(deps Deps) *Bridge {
 		startTurn = deps.Turns.StartTurnAs
 	}
 	b.Service = turncollab.New(turncollab.Deps{
-		App:           app,
-		Runtime:       app.RT,
-		DataDir:       app.DataDir,
-		Sessions:      deps.Sessions,
-		Turns:         deps.Turns,
-		SubagentTabs:  deps.SubagentTabs,
-		WorktreeCoord: deps.WorktreeCoord,
-		StartTurn:     startTurn,
+		App:              app,
+		Runtime:          app.RT,
+		DataDir:          app.DataDir,
+		Sessions:         deps.Sessions,
+		Turns:            deps.Turns,
+		SubagentTabs:     deps.SubagentTabs,
+		WorktreeCoord:    deps.WorktreeCoord,
+		StartTurn:        startTurn,
+		ListTools:        b.listTools,
+		PeerLiveStatuses: b.peerLiveStatuses,
+		PeerOnLetterSent: b.onPeerLetterSent,
 		OnOfferDismiss: func(owner, _, offerID string) {
 			if (owner == "" || strings.EqualFold(owner, collabspawnsession.ModuleID)) && b.spawn != nil {
 				_, _ = b.spawn.ResolveOffer(offerID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss})
@@ -227,14 +231,16 @@ func (b *Bridge) initModules() {
 		},
 		CanAutoSpawn:      app.RT.Collab.Causes().CanAutoSpawn,
 		WorktreeAvailable: func() bool { return app.RT.Config().IsPluginEnabled(setworktree.PluginID, true) },
-		OnSessionArchivedUI: func(sid string) {
+		OnSessionArchivedUI: func(change session.ArchiveChange) {
 			app.RT.PostUI(func() {
 				if b.deps.SidebarSessions != nil {
-					sidebarsess.SetSessionArchived(app, b.deps.SidebarSessions, sid, true)
+					sidebarsess.ApplyCommittedArchive(app, b.deps.SidebarSessions, change)
 				}
 			})
 		},
-		Locale: locales.ActiveLocale,
+		Locale:  locales.ActiveLocale,
+		Spawn:   app.RT.Spawn,
+		BaseCtx: b.lifeCtx,
 		OnOfferPending: func(_ collabdata.OfferView) {
 			app.RT.PostUI(func() {
 				app.BumpApprovals()
@@ -242,12 +248,28 @@ func (b *Bridge) initModules() {
 			})
 		},
 	})
+	if app.RT.Collab != nil {
+		app.RT.Collab.SetApprovalProbe(func(ctx context.Context, sessionIDs []string) map[string]bool {
+			live := b.peerLiveStatuses(ctx, sessionIDs)
+			if len(live) == 0 {
+				return nil
+			}
+			waiting := make(map[string]bool, len(live))
+			for sid, info := range live {
+				if info.WaitingApproval {
+					waiting[sid] = true
+				}
+			}
+			return waiting
+		})
+	}
 	b.sideChat = collabsidechat.New(svc, collabsidechat.Config{
-		Store:        app.RT.Data.Store,
-		Turns:        b.deps.Turns,
-		App:          app,
-		Runtime:      app.RT,
-		DefaultModel: func() string { return app.RT.Config().SideChatDefaultModel() },
+		Store:            app.RT.Data.Store,
+		Turns:            b.deps.Turns,
+		App:              app,
+		Runtime:          app.RT,
+		DefaultModel:     func() string { return app.RT.Config().SideChatDefaultModel() },
+		PeerLiveStatuses: svc.PeerLiveStatuses,
 		IsSideVisible: func(_, sideID string) bool {
 			return b.isSideChatChildVisible(sideID)
 		},
@@ -370,10 +392,21 @@ func (b *Bridge) MountWatchers() {
 	})
 }
 
-// SyncTurnStarted 向衍生会话模块广播回合开始事件。
+// SyncTurnStarted 向衍生会话与侧聊模块广播回合开始事件。
 func (b *Bridge) SyncTurnStarted(sid, tid string) {
-	if b != nil && b.spawn != nil {
+	if b == nil {
+		return
+	}
+	if b.spawn != nil {
 		b.spawn.OnTurnStarted(sid, tid)
+	}
+	if b.sideChat != nil && b.deps.App != nil && b.deps.App.RT != nil {
+		app := b.deps.App
+		app.RT.Spawn(func() {
+			ctx, cancel := context.WithTimeout(b.lifeCtx(), 10*time.Second)
+			defer cancel()
+			b.sideChat.OnTurnStarted(ctx, sid, tid)
+		})
 	}
 }
 
@@ -406,10 +439,21 @@ func (b *Bridge) SyncTurnFinished(sid, tid string, normOutcome pluginapi.HookOut
 	}
 }
 
-// SyncSessionArchived 同步会话归档状态给衍生会话模块。
+// SyncSessionArchived 同步会话归档状态给衍生会话与侧聊模块。
 func (b *Bridge) SyncSessionArchived(sid string, archived bool) {
-	if b != nil && b.spawn != nil {
+	if b == nil {
+		return
+	}
+	if b.spawn != nil {
 		b.spawn.OnSessionArchived(sid, archived)
+	}
+	if b.sideChat != nil && b.deps.App != nil && b.deps.App.RT != nil {
+		app := b.deps.App
+		app.RT.Spawn(func() {
+			ctx, cancel := context.WithTimeout(b.lifeCtx(), 10*time.Second)
+			defer cancel()
+			b.sideChat.OnSessionArchived(ctx, sid, archived)
+		})
 	}
 }
 

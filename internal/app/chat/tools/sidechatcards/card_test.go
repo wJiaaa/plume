@@ -371,7 +371,7 @@ func TestSideChatCardColdReloadFailedRecoveryAndJumpIsolation(t *testing.T) {
 	}
 	assertCardClean(t, ttCold)
 
-	// 2. Failed jumpable row must NOT nest a Retry button inside its ClickableBox.
+	// 2. Failed jumpable row exposes Retry as a sibling outside ClickableBox so jump and retry act independently.
 	jumpFailedDet, _ := json.Marshal(collabdata.SideChatDispatchItem{
 		TaskID:          "task-jump-fail",
 		CallID:          "call-jump-fail",
@@ -399,19 +399,104 @@ func TestSideChatCardColdReloadFailedRecoveryAndJumpIsolation(t *testing.T) {
 				OpenSession: func(sid string) { opened = sid },
 			})
 		})
-	}, 520, 220)
+	}, 520, 420)
 	defer ttJump.Close()
 	ttJump.SetLocale("zh-Hans")
 	ttJump.Frame()
 
-	if err := ttJump.Click(zh.CommonRetry()); err == nil {
-		t.Fatalf("jumpable resolved row must not nest a retry button inside ClickableBox")
-	}
 	if err := ttJump.Click(zh.SideChatDispatchOpenSession() + ": Spawned 7"); err != nil {
 		t.Fatalf("click jumpable failed row: %v", err)
 	}
 	if opened != "spawn-7" {
 		t.Fatalf("expected OpenSession(spawn-7), got %q", opened)
 	}
+	opened = ""
+	if err := ttJump.Click(zh.CommonRetry()); err != nil {
+		t.Fatalf("expected sibling retry button on jumpable failed row: %v", err)
+	}
+	ttJump.Frame()
+	if opened != "" {
+		t.Fatalf("clicking sibling retry must not trigger OpenSession, got %q", opened)
+	}
+	if !slices.Contains(ttJump.Texts(), zh.SideChatDispatchToMain()) {
+		t.Fatalf("expected jumpable failed row reset to pending after cold retry, texts=%q", ttJump.Texts())
+	}
 	assertCardClean(t, ttJump)
+}
+
+func TestSideChatCardLivePeersReplaceStaleSnapshotAndImmutableIDs(t *testing.T) {
+	palSig := ui.NewSignal(newCardPalette(false))
+	zh := locales.In("zh-Hans")
+	var watchRefresh func()
+	livePeers := []collabdata.SideChatPeerOption{
+		{SessionID: "peer-live", Title: "Live Peer"},
+	}
+	detBytes, _ := json.Marshal(struct {
+		collabdata.SideChatDispatchItem
+		Peers []collabdata.SideChatPeerOption `json:"peers"`
+	}{
+		SideChatDispatchItem: collabdata.SideChatDispatchItem{
+			CallID:          "call-immutable",
+			TaskID:          "task-immutable",
+			ParentSessionID: "parent-1",
+			ChildSessionID:  "side-1",
+			Title:           "Peer sync check",
+			Instruction:     "Ensure stale peer disappears",
+			Status:          collabdata.DispatchPending,
+		},
+		Peers: []collabdata.SideChatPeerOption{
+			{SessionID: "peer-stale", Title: "Deleted Peer"},
+		},
+	})
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+			BuildCard(CardSpec{
+				KeyPrefix: "sc-peers",
+				ToolCardReq: stateplugins.ToolCardReq{
+					PaneID:    "main",
+					SessionID: "side-1",
+					CallID:    "call-immutable",
+					ToolName:  ToolDispatchTask,
+					Done:      true,
+					Details:   detBytes,
+				},
+			}, Host{
+				WatchLocal: func(_ *ui.Context, fn func()) func() {
+					watchRefresh = fn
+					return func() { watchRefresh = nil }
+				},
+				ListPeers: func(_, _ string) []collabdata.SideChatPeerOption {
+					return livePeers
+				},
+			})
+		})
+	}, 520, 420)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	joined := strings.Join(tt.Texts(), " | ")
+	if strings.Contains(joined, "Deleted Peer") || !strings.Contains(joined, "Live Peer") {
+		t.Fatalf("expected live peers to replace stale snapshot peers, texts=%s", joined)
+	}
+
+	livePeers = nil
+	if watchRefresh != nil {
+		watchRefresh()
+	}
+	tt.Frame()
+	if strings.Contains(strings.Join(tt.Texts(), " | "), zh.SideChatDispatchContinue("Live Peer")) {
+		t.Fatalf("expected empty live peer list to clear previous peers, texts=%q", tt.Texts())
+	}
+
+	merged := mergeDispatchItem(
+		collabdata.SideChatDispatchItem{CallID: "call-immutable", TaskID: "task-immutable"},
+		collabdata.SideChatDispatchItem{CallID: "call-other", TaskID: "pq-queue-99", QueueItemID: "pq-queue-99"},
+	)
+	if merged.CallID != "call-immutable" || merged.TaskID != "task-immutable" || merged.QueueItemID != "pq-queue-99" {
+		t.Fatalf("mergeDispatchItem must keep CallID/TaskID immutable: got %+v", merged)
+	}
+	assertCardClean(t, tt)
 }

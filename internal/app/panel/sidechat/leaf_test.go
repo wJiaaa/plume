@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/infra/locales"
@@ -29,7 +30,7 @@ func TestSideChatLeafLifecyclePopoutAndMetadata(t *testing.T) {
 	liveTitle := "Auth Discussion"
 
 	host := &Host{
-		Snapshot: func(_ int, _, childID, _ string) collabdata.SideChatPanelSnapshot {
+		Snapshot: func(_ int, _, childID string) collabdata.SideChatPanelSnapshot {
 			return collabdata.SideChatPanelSnapshot{
 				ChildSessionID: childID,
 				Title:          liveTitle,
@@ -197,5 +198,44 @@ func TestSideChatCloseConfirmGuardMainAndPopout(t *testing.T) {
 	}
 	if len(closedTabs) != 2 || closedTabs[1] != 32 {
 		t.Fatalf("expected tab 32 closed immediately, got %v", closedTabs)
+	}
+}
+
+func TestBindChildSessionReportsVisibilityAndMountGeneration(t *testing.T) {
+	type visEv struct {
+		tabID   int
+		childID string
+		visible bool
+	}
+	var events []visEv
+	host := &Host{
+		OnVisibilityChange: func(tabID int, childID string, visible bool) {
+			events = append(events, visEv{tabID: tabID, childID: childID, visible: visible})
+		},
+	}
+	leaf := NewLeaf(nil, host)
+	ref := makeSideChatRef(41, "parent-41")
+	_ = leaf.Restore(ref, statewf.PanelRestoreVersionV1, json.RawMessage(`{}`))
+
+	winID, seq := MountGeneration(host, 41)
+	if winID != state.MainWindowID || seq != 1 {
+		t.Fatalf("unexpected initial mount generation: win=%q seq=%d", winID, seq)
+	}
+	BindChildSession(host, 41, "side-41", "Side 41")
+	if len(events) != 1 || events[0] != (visEv{tabID: 41, childID: "side-41", visible: true}) {
+		t.Fatalf("BindChildSession must synchronously report visible=true: got %+v", events)
+	}
+
+	ResetPopoutState(host, 41, "panel-popout-9")
+	winID2, seq2 := MountGeneration(host, 41)
+	if winID2 != "panel-popout-9" || seq2 <= seq {
+		t.Fatalf("ResetPopoutState must advance mount generation: win=%q seq=%d->%d", winID2, seq, seq2)
+	}
+
+	BindChildSession(host, 41, "side-42", "Side 42")
+	if len(events) < 3 ||
+		events[len(events)-2] != (visEv{tabID: 41, childID: "side-41", visible: false}) ||
+		events[len(events)-1] != (visEv{tabID: 41, childID: "side-42", visible: true}) {
+		t.Fatalf("rebinding child session must release previous visibility and report new child visible: %+v", events)
 	}
 }

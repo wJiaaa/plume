@@ -398,6 +398,8 @@ func applyNumericFormatChar(
 	case 'E', 'e':
 		if *seenNum && i+1 < len(cleaned) && (cleaned[i+1] == '+' || cleaned[i+1] == '-') {
 			sp.isSci = true
+			// 因为指数位占位符不属于尾数小数位，所以重置 inDec 防止科学计数法多计小数位数。
+			*inDec = false
 			return 1
 		}
 		appendNumLiteral(pre, suf, *seenNum, ch)

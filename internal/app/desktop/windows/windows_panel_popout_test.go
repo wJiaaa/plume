@@ -533,3 +533,87 @@ func TestPopoutCaptionDimmingTracksWindowModalSources(t *testing.T) {
 		t.Fatalf("面板弹出窗存在静态 Effect：%v", got)
 	}
 }
+
+func TestPanelPopoutWindowMountsFilesConfirmDialogs(t *testing.T) {
+	a := &state.App{}
+	a.Prefs.SetReduceMotion("on")
+	focusMainCalls := 0
+	a.Host.FocusMainWindow = func() { focusMainCalls++ }
+
+	pw := &PanelPopoutWindow{
+		ID:       14,
+		WindowID: state.PanelWindowID(14),
+		TabRef: statewf.PanelTabRef{
+			ID:    14,
+			Kind:  string(statewf.PanelFiles),
+			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(14), SessionID: "sess-files"},
+		},
+	}
+	pwScope := pw.EnsureScope(a)
+
+	ovHost := &overlays.Host{
+		OverlayCoreHost: overlays.OverlayCoreHost{
+			Builders: &overlays.OverlayBuilders{
+				BuildFilesConfirmDialogs: func(win *state.WindowScope) {
+					ui.Show(func() bool {
+						dc := win.Confirms.WatchFileDelete()
+						return dc != nil && len(dc.Paths) > 0
+					}, func() {
+						dc := win.Confirms.PeekFileDelete()
+						ui.Text("files-popout-delete:" + filepath.Base(dc.Paths[0]))
+					})
+					ui.Show(func() bool {
+						return win.Confirms.WatchFileConflict() != nil
+					}, func() {
+						fc := win.Confirms.PeekFileConflict()
+						ui.Text("files-popout-conflict:" + fc.Name)
+					})
+				},
+			},
+		},
+	}
+	pwHost := &Host{
+		WindowChromeHost: WindowChromeHost{
+			Overlays: ovHost,
+		},
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			PanelTabIcon:  func(statewf.PanelTabRef) *ui.SVG { return icons.FileText },
+			PanelTabLabel: func(statewf.PanelTabRef, locales.Messages) string { return "Files" },
+		},
+	}
+
+	var pwCtx *ui.Context
+	pwTester := ui.NewTester(func() {
+		pwCtx = ui.Current()
+		newView(a, pwHost).buildPanelWindowView(pw)
+	}, 640, 420)
+	t.Cleanup(pwTester.Close)
+	pwTester.SetLocale("zh-Hans")
+	pwTester.Frame()
+
+	pwCtx.Post(func() {
+		pwScope.Confirms.SetFileDelete(&stateoverlay.FileDeleteConfirmState{Paths: []string{"/ws/secret.txt"}})
+	})
+	pwTester.Frame()
+	if !pwTester.HasText("files-popout-delete:secret.txt") {
+		t.Fatalf("独立文件面板窗必须渲染归属本窗的删除确认弹窗，texts=%q", pwTester.Texts())
+	}
+	if a.MainWindow().Confirms.PeekFileDelete() != nil || focusMainCalls != 0 {
+		t.Fatalf("独立文件面板窗确认框不应串入主窗或抢焦主窗：main=%+v focusMain=%d", a.MainWindow().Confirms.PeekFileDelete(), focusMainCalls)
+	}
+
+	pwCtx.Post(func() {
+		pwScope.Confirms.SetFileDelete(nil)
+		pwScope.Confirms.SetFileConflict(&stateoverlay.FileConflictConfirmState{Name: "dup.go"})
+	})
+	pwTester.Frame()
+	if !pwTester.HasText("files-popout-conflict:dup.go") {
+		t.Fatalf("独立文件面板窗必须渲染归属本窗的同名冲突确认弹窗，texts=%q", pwTester.Texts())
+	}
+
+	newView(a, pwHost).cleanupPanelWindowOverlays(pw)
+	if pwScope.Confirms.PeekFileConflict() != nil {
+		t.Fatal("关闭独立面板窗清理浮层时应清空本窗确认框状态")
+	}
+	assertReactiveClean(t, pwTester)
+}

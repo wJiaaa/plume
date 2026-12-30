@@ -24,7 +24,12 @@ func (c *Controller) CleanupPanelTab(tabID int, kind statewf.PanelTabKind) {
 	surfID := c.BrowserSurfaceID(tabID)
 	c.cancelInspectPollersBySurface(baseKind, surfID)
 	poolSID := c.resolvePoolSID(c.resolveSessionForPanelTab(tabID))
-	c.forgetPrimarySurface(poolSID, surfID)
+	if alt := findOtherVisibleBrowserSurface(c.activeSessionID(), c.deps.PanelCtrl, c, poolSID, tabID); alt != "" {
+		c.rememberPrimarySurface(poolSID, alt)
+	} else {
+		c.forgetPrimarySurface(poolSID, surfID)
+	}
+	delete(c.userPinnedTab, surfID)
 	c.cleanupBrowserPanelTab(tabID)
 }
 
@@ -363,23 +368,23 @@ func (c *Controller) cleanupBrowserPanelTab(tabID int) {
 	c.NotifyLocal()
 }
 
-func hasOtherVisibleBrowserSurface(
+func findOtherVisibleBrowserSurface(
 	activeSID string,
 	ctrl PanelController,
 	bctrl *Controller,
 	poolSID string,
 	excludeTabID int,
-) bool {
-	if ctrl == nil {
-		return false
+) string {
+	if ctrl == nil || bctrl == nil {
+		return ""
 	}
 	curActive := strings.TrimSpace(activeSID)
 	for _, id := range ctrl.VisibleTabIDsByKind(statewf.PanelBrowser) {
 		if id != excludeTabID && browserPanelTabMatchesPool(ctrl, bctrl, curActive, poolSID, id) {
-			return true
+			return bctrl.BrowserSurfaceID(id)
 		}
 	}
-	return false
+	return ""
 }
 
 func hasOtherLiveBrowserPanel(

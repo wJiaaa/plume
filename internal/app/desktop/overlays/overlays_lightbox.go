@@ -86,6 +86,7 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*stateov
 
 	ctrl := &lightboxModalCtrl{
 		v:              a,
+		win:            win,
 		c:              c,
 		r:              r,
 		st:             st,
@@ -194,6 +195,7 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*stateov
 
 type lightboxModalCtrl struct {
 	v                          *view
+	win                        *state.WindowScope
 	c                          *ui.Context
 	r                          ui.Reader[theme.Palette]
 	st                         *lightboxMotionState

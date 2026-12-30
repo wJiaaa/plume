@@ -20,6 +20,7 @@ type CreateOptions struct {
 	ProjectID          string
 	SourceCWD          string
 	BaseBranch         string
+	Branch             string
 	FetchFirstOverride *bool
 	FetchTimeout       time.Duration
 }
@@ -145,7 +146,11 @@ func (e *Engine) Create(ctx context.Context, opts CreateOptions) (SessionRecord,
 	if opts.FetchFirstOverride != nil {
 		fetchFirst = *opts.FetchFirstOverride
 	}
-	branch := pickAvailableBranch(ctx, repoRoot, SessionBranchName(sid))
+	preferredBranch := strings.TrimSpace(opts.Branch)
+	if preferredBranch == "" {
+		preferredBranch = SessionBranchName(sid)
+	}
+	branch := pickAvailableBranch(ctx, repoRoot, preferredBranch)
 
 	if fetchFirst {
 		if err := runGitFetch(ctx, repoRoot, opts.FetchTimeout); err != nil {

@@ -61,7 +61,7 @@ func TestSideChatPaneUnboundPendingComposerAndBindChild(t *testing.T) {
 			watchRefresh = fn
 			return func() { watchRefresh = nil }
 		},
-		Snapshot: func(_ int, _, childID, _ string) collabdata.SideChatPanelSnapshot {
+		Snapshot: func(_ int, _, childID string) collabdata.SideChatPanelSnapshot {
 			cp := liveSnap
 			cp.ChildSessionID = childID
 			return cp
@@ -71,7 +71,7 @@ func TestSideChatPaneUnboundPendingComposerAndBindChild(t *testing.T) {
 			ui.OnCleanup(func() { pendingMounted = false })
 			ui.Text("PENDING_COMPOSER_ZERO_FOCUS")
 		},
-		BuildChild: func(_ statewf.PanelTabRef, childID string, aboveComposer func()) {
+		BuildChild: func(_ statewf.PanelTabRef, childID string, aboveComposer func()) bool {
 			childMounts++
 			ui.Column().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 				ui.Text("CHILD_PANE:" + childID)
@@ -79,6 +79,7 @@ func TestSideChatPaneUnboundPendingComposerAndBindChild(t *testing.T) {
 					aboveComposer()
 				}
 			})
+			return true
 		},
 		AddChildQuote: func(_ int, childID, quote, role string) bool {
 			deliveredQuotes = append(deliveredQuotes, childID+"|"+role+"|"+quote)
@@ -271,6 +272,51 @@ func TestSideChatPaneDeleteFailurePreservesTabAndShowsError(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(tt.Texts(), " | "), "sqlite database locked") {
 		t.Fatalf("expected delete error banner visible in pane, texts=%q", tt.Texts())
+	}
+	assertPaneClean(t, tt)
+}
+
+func TestSideChatPaneUnavailableChildFallsBackToStartAction(t *testing.T) {
+	created := 0
+	host := &Host{
+		BuildChild: func(_ statewf.PanelTabRef, childID string, _ func()) bool {
+			if childID == "deleted-child" {
+				return false
+			}
+			ui.Text("CHILD_PANE:" + childID)
+			return true
+		},
+		CreateSideChat: func(_ string, _ string, done func(string, error)) {
+			created++
+			done("fresh-child-1", nil)
+		},
+	}
+	ref := makeSideChatRef(44, "parent-44")
+	// 先建立 TabState 后再绑定失效子会话 ID，模拟持久化恢复了已被删库的历史侧聊。
+	host.ensureTab(ref)
+	BindChildSession(host, 44, "deleted-child", "")
+
+	palSig := ui.NewSignal(newPaneTestPalette(false))
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildSideChatPane(nil, host, ref)
+		})
+	}, 560, 620)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	zh := locales.In("zh-Hans")
+	if !slices.Contains(tt.Texts(), zh.SideChatEmptySubtitle()) || !slices.Contains(tt.Texts(), zh.SideChatStartButton()) {
+		t.Fatalf("失效子会话不得白屏，应展示空态与新建按钮；texts=%q", tt.Texts())
+	}
+	if err := tt.Click(zh.SideChatStartButton()); err != nil {
+		t.Fatalf("点击新建侧聊按钮失败：%v", err)
+	}
+	tt.Frame()
+	if created != 1 || !slices.Contains(tt.Texts(), "CHILD_PANE:fresh-child-1") {
+		t.Fatalf("点击新建按钮后应重绑真实子会话：created=%d texts=%q", created, tt.Texts())
 	}
 	assertPaneClean(t, tt)
 }

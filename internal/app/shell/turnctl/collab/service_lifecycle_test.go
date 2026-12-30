@@ -842,7 +842,7 @@ func TestPeerInboxMustAskHumanApproveRefuseAndRejudge(t *testing.T) {
 	})
 }
 
-func TestBindRuntimeCallbacksConcurrentSafety(t *testing.T) {
+func TestInjectedRuntimeCallbacksConcurrentSafety(t *testing.T) {
 	ctx := context.Background()
 	store := newCollabTestStore(t)
 	a, rt, _ := newCollabTestApp(t, store)
@@ -851,25 +851,22 @@ func TestBindRuntimeCallbacksConcurrentSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := New(Deps{App: a, Runtime: rt, Store: store})
+	svc := New(Deps{
+		App:     a,
+		Runtime: rt,
+		Store:   store,
+		ListTools: func(context.Context, string) ([]ToolMetaSummary, error) {
+			return []ToolMetaSummary{{Name: "read"}, {Name: "bash", Category: "shell"}}, nil
+		},
+		PeerLiveStatuses: func(context.Context, []string) map[string]PeerLiveInfo {
+			return map[string]PeerLiveInfo{top.ID: {Permission: "auto"}}
+		},
+		PeerOnLetterSent: func(delivery.PeerLetter, delivery.LetterReceipt) {},
+	})
 	t.Cleanup(svc.Close)
 
 	var wg sync.WaitGroup
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		for range 50 {
-			svc.BindRuntimeCallbacks(
-				func(context.Context, string) ([]ToolMetaSummary, error) {
-					return []ToolMetaSummary{{Name: "read"}, {Name: "bash", Category: "shell"}}, nil
-				},
-				func(context.Context, []string) map[string]PeerLiveInfo {
-					return map[string]PeerLiveInfo{top.ID: {Permission: "auto"}}
-				},
-				func(delivery.PeerLetter, delivery.LetterReceipt) {},
-			)
-		}
-	}()
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		for range 50 {
@@ -883,4 +880,151 @@ func TestBindRuntimeCallbacksConcurrentSafety(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestApplyLaunchRoleAndTaskHandlesNilRolesAndForwardsBranch(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	a, rt, _ := newCollabTestApp(t, store)
+	parent, err := store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", CWD: "/repo", Title: "Parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotBranch string
+	svc := New(Deps{
+		App:     a,
+		Runtime: rt,
+		Store:   store,
+		CreateWorktree: func(_ context.Context, req WorktreeCreateRequest) (WorktreeCreateResult, error) {
+			gotBranch = req.Branch
+			return WorktreeCreateResult{CWD: "/wt", Root: "/wt", Branch: req.Branch}, nil
+		},
+	})
+	t.Cleanup(svc.Close)
+	svc.roles = nil
+
+	res, err := svc.Launch(ctx, LaunchRequest{
+		CallerOwner:     "plume.custom",
+		ParentSessionID: parent.ID,
+		CWD:             "/repo",
+		UseWorktree:     true,
+		WorktreeBranch:  "feat/custom-branch",
+	})
+	if err != nil {
+		t.Fatalf("Launch with nil roles failed: %v", err)
+	}
+	if gotBranch != "feat/custom-branch" || res.WorktreeBranch != "feat/custom-branch" {
+		t.Fatalf("expected custom worktree branch forwarded, got req=%q res=%q", gotBranch, res.WorktreeBranch)
+	}
+}
+
+func TestLaunchWithForkDefersEmptySessionViewUntilHydration(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	a, rt, _ := newCollabTestApp(t, store)
+
+	// 用单 goroutine 通道模拟真实主 UI 事件循环，避免同步内联 Dispatch 在并发水合回包时与 CallUI 竞争。
+	uiCh := make(chan func(), 64)
+	uiDone := make(chan struct{})
+	go func() {
+		defer close(uiDone)
+		for fn := range uiCh {
+			if fn != nil {
+				fn()
+			}
+		}
+	}()
+	rt.BindDispatch(func(fn func()) { uiCh <- fn })
+	t.Cleanup(func() {
+		rt.Close(time.Second, nil, nil)
+		close(uiCh)
+		<-uiDone
+	})
+
+	parent, err := store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", CWD: "/repo", Title: "Parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, parent.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "forked context seed"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sessCtl := sessionctl.New(a)
+	var hydratedOnStart atomic.Int32
+	svc := New(Deps{
+		App:      a,
+		Runtime:  rt,
+		Store:    store,
+		Sessions: sessCtl,
+		StartTurn: func(view *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+			hydratedOnStart.Store(int32(len(view.Messages)))
+			return true
+		},
+	})
+	t.Cleanup(svc.Close)
+
+	// 1. 不启动首轮的 Fork 派生：插入带真实 MessageCount 的摘要，但严禁预建空 SessionView。
+	resDeferred, err := svc.Launch(ctx, LaunchRequest{
+		CallerOwner:       "plume.subagents",
+		ParentSessionID:   parent.ID,
+		Owner:             "plume.subagents",
+		CWD:               "/repo",
+		Title:             "Deferred Fork",
+		ForkFromSessionID: parent.ID,
+	})
+	if err != nil {
+		t.Fatalf("deferred fork Launch failed: %v", err)
+	}
+	var (
+		preView *state.SessionView
+		sum     session.Summary
+		ok      bool
+	)
+	rt.CallUI(ctx, func() {
+		preView = a.Views[resDeferred.SessionID]
+		sum, ok = a.FindSession(resDeferred.SessionID)
+	})
+	if preView != nil {
+		t.Fatalf("Launch with ForkFromSessionID must not pre-create empty SessionView: %+v", preView)
+	}
+	if !ok || sum.MessageCount != 1 || sum.ForkedFrom != parent.ID {
+		t.Fatalf("forked summary must reflect copied history count=1 and ForkedFrom=%q, got=%+v ok=%v", parent.ID, sum, ok)
+	}
+	if err := sessCtl.EnsureSessionLoaded(ctx, resDeferred.SessionID); err != nil {
+		t.Fatalf("EnsureSessionLoaded failed: %v", err)
+	}
+	var hydratedCount int
+	var hydratedText string
+	rt.CallUI(ctx, func() {
+		if v := a.Views[resDeferred.SessionID]; v != nil {
+			hydratedCount = len(v.Messages)
+			if hydratedCount > 0 {
+				hydratedText = v.Messages[0].Text
+			}
+		}
+	})
+	if hydratedCount != 1 || hydratedText != "forked context seed" {
+		t.Fatalf("EnsureSessionLoaded must hydrate forked history from SQLite, got count=%d text=%q", hydratedCount, hydratedText)
+	}
+
+	// 2. 启动首轮的 Fork 派生：StartSubsessionTurn 在发首轮前必须看到已水合的 Fork 历史而非空视图。
+	resStarted, err := svc.Launch(ctx, LaunchRequest{
+		CallerOwner:       "plume.subagents",
+		ParentSessionID:   parent.ID,
+		Owner:             "plume.subagents",
+		CWD:               "/repo",
+		Title:             "Started Fork",
+		ForkFromSessionID: parent.ID,
+		StartTurn:         true,
+		Prompt:            "continue from fork",
+	})
+	if err != nil {
+		t.Fatalf("started fork Launch failed: %v", err)
+	}
+	if hydratedOnStart.Load() != 1 {
+		t.Fatalf("StartTurn for forked launch must receive hydrated history (1 msg), got=%d (sid=%s)", hydratedOnStart.Load(), resStarted.SessionID)
+	}
 }

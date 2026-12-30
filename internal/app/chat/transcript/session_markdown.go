@@ -13,7 +13,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/chat/composer"
 	chatmd "plume/internal/app/chat/markdown"
@@ -181,12 +180,6 @@ func (a *view) attachUserBubbleInlineTokens(opts *markdown.Options, spec userBub
 			}
 		}
 		return kit.SentSkillRef{}, false
-	}
-
-	// 因为用户气泡内出现 $skill 与其他 $（如多个技能或公式符号）同段时会被 ExtDollarMath 吞成行内公式，
-	// 所以只要命中至少一枚技能引用就关闭单美元行内公式（保留 $$ 与 \(...\)）。
-	if strings.ContainsRune(spec.spoken, '$') && len(kit.FindSkillMentionSpans(spec.spoken, resolveSkill)) > 0 {
-		opts.Extensions &^= parser.ExtDollarMath
 	}
 
 	// 预先在整段 spoken 上完成一次性【附件】匹配，确保主题切换重算 InlineTokens 时始终幂等且不重复消费附件。

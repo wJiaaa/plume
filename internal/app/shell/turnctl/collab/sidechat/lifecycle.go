@@ -19,20 +19,14 @@ import (
 )
 
 // CreateSideChatSession 经宿主 Prefs 默认模型（回退父会话模型）创建新的侧聊子会话；Title 留空保留首轮自动命名。
+// 若传入子会话 ID 则自动折叠至顶层父会话，并拒绝为已归档父会话创建新侧聊。
 func (m *Module) CreateSideChatSession(ctx context.Context, parentID, initialPrompt string) (session.Summary, error) {
 	if m == nil || m.svc == nil {
 		return session.Summary{}, fmt.Errorf("%w: side-chat service unavailable", collab.ErrUnsupported)
 	}
-	pid := strings.TrimSpace(parentID)
-	if !isSafeID(pid) {
-		return session.Summary{}, fmt.Errorf("%w: parentSessionId is required", collab.ErrInvalidArgument)
-	}
-	var parent session.Summary
-	if st := m.store(); st != nil {
-		var err error
-		if parent, err = st.Get(ctx, pid); err != nil {
-			return session.Summary{}, err
-		}
+	parent, pid, err := resolveTopLevelParent(ctx, m.store(), parentID)
+	if err != nil {
+		return session.Summary{}, err
 	}
 	model := ""
 	if m.cfg.DefaultModel != nil {
@@ -146,10 +140,43 @@ func (m *Module) DeleteSideChatSession(ctx context.Context, sideID string) error
 	return nil
 }
 
+func resolveTopLevelParent(ctx context.Context, st *session.Store, rawParentID string) (session.Summary, string, error) {
+	pid := strings.TrimSpace(rawParentID)
+	if !isSafeID(pid) {
+		return session.Summary{}, "", fmt.Errorf("%w: parentSessionId is required", collab.ErrInvalidArgument)
+	}
+	if st == nil {
+		return session.Summary{}, pid, nil
+	}
+	seen := make(map[string]bool)
+	curID := pid
+	for {
+		if seen[curID] {
+			return session.Summary{}, "", fmt.Errorf("%w: cyclic parent chain for %q", collab.ErrInvalidArgument, pid)
+		}
+		seen[curID] = true
+		sum, err := st.Get(ctx, curID)
+		if err != nil {
+			return session.Summary{}, "", err
+		}
+		if sum.Archived {
+			return session.Summary{}, "", fmt.Errorf("%w: cannot create side-chat for archived session %q", collab.ErrInvalidArgument, sum.ID)
+		}
+		if !sum.IsChild() {
+			return sum, sum.ID, nil
+		}
+		nextParent := strings.TrimSpace(sum.ParentID())
+		if !isSafeID(nextParent) {
+			return sum, sum.ID, nil
+		}
+		curID = nextParent
+	}
+}
+
 // PanelSnapshot 生成面向 panel/sidechat 的原生纯值快照（零 pluginapi / 零 KV 重复状态）。
 func (m *Module) PanelSnapshot(
 	ctx context.Context,
-	parentID, childID, tabKey string,
+	parentID, childID string,
 	confirmPending bool,
 ) collabdata.SideChatPanelSnapshot {
 	pid := strings.TrimSpace(parentID)
@@ -160,11 +187,11 @@ func (m *Module) PanelSnapshot(
 			title = strings.TrimSpace(sum.Title)
 			pid = cmp.Or(pid, strings.TrimSpace(sum.ParentID()))
 		}
+		m.ensureChildHydrated(ctx, cid, pid)
 	}
 	return collabdata.SideChatPanelSnapshot{
 		ParentSessionID:     pid,
 		ChildSessionID:      cid,
-		TabKey:              strings.TrimSpace(tabKey),
 		Title:               title,
 		Unread:              m.IsSideUnread(cid),
 		ConfirmClosePending: confirmPending,
@@ -180,6 +207,9 @@ func (m *Module) ListDispatchPeers(ctx context.Context, parentID, childID string
 	cid := strings.TrimSpace(childID)
 	if st == nil || pid == "" {
 		return nil
+	}
+	if cid != "" {
+		m.ensureChildHydrated(ctx, cid, pid)
 	}
 	all, err := st.List(ctx)
 	if err != nil {

@@ -11,9 +11,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 	deskwin "plume/internal/app/desktop/windows"
-	setproviders "plume/internal/app/settings/providers"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
@@ -367,7 +367,9 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 			}
 		}
 		turnhost.RecoverReviewingOnTurnEnd(a, sessionID)
-		setproviders.HandleTurnProviderFailure(a, snap.modelSnap.ProviderID, err)
+		if t.HandleTurnProviderFailure != nil {
+			t.HandleTurnProviderFailure(snap.modelSnap.ProviderID, err)
+		}
 		if t.Sessions != nil {
 			t.Sessions.ReloadSessions()
 		}

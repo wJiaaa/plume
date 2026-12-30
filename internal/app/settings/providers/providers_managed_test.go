@@ -8,6 +8,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/app/state/prefs"
@@ -131,11 +134,23 @@ func TestManagedPluginProviderLifecycleAndTokenSource(t *testing.T) {
 		ProviderRegistry:   reg,
 		ProviderHTTPClient: srv.Client(),
 	}
-	host := &setproviders.Host{}
+	host := &setproviders.Host{
+		ExternalEngines: &setproviders.ExternalEngineSource{
+			Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
+				return []setproviders.ExternalEngineModel{{
+					AgentID:   "ext-cli",
+					PluginID:  "com.example.cli",
+					AgentName: "Ext CLI",
+					ModelMode: pluginapi.EngineModelModeOwnModels,
+					Model:     llm.ProviderModel{ModelID: "agent-1", Name: "Agent 1"},
+				}}, false
+			},
+		},
+	}
 	setproviders.SyncPluginProviders(a, host)
 
-	if len(a.PluginProviders) != 1 || a.ModelIndexByID("ext-sub/gpt-5.4") < 0 {
-		t.Fatalf("expected plugin provider model in catalog: providers=%+v models=%+v", a.PluginProviders, a.Models)
+	if len(a.PluginProviders) != 1 || a.ModelIndexByID("ext-sub/gpt-5.4") < 0 || a.ModelIndexByID("ext-cli/agent-1") < 0 {
+		t.Fatalf("expected plugin provider and external engine models in catalog: providers=%+v models=%+v", a.PluginProviders, a.Models)
 	}
 
 	// 1. 测速应经 Registry 的 TokenSource 注入动态 Bearer 令牌。
@@ -164,13 +179,27 @@ func TestManagedPluginProviderLifecycleAndTokenSource(t *testing.T) {
 		t.Fatal("deleted managed model should be removed from catalog")
 	}
 
-	// 3. 终局错误应经 Registry.NotifyFailure 暂停供应商并下线模型。
-	setproviders.HandleTurnProviderFailure(a, "ext-sub", llm.Failure{
+	// 3. 终局错误传入真实 Host 应暂停供应商、保留外部引擎模型并刷新真实 SettingsModelsState；nil Host 不得擦除模型目录。
+	beforePageRev := ui.Untrack(host.ModelsState().WatchPageRev)
+	setproviders.HandleTurnProviderFailure(a, nil, "ext-sub", llm.Failure{
+		Kind: llm.FailureFatal,
+		Code: llm.FailureCodeProviderUsageLimit,
+	})
+	if a.ModelIndexByID("ext-cli/agent-1") < 0 || a.ModelIndexByID("ext-sub/gpt-5.4") < 0 {
+		t.Fatalf("nil Host 不应触发目录重建擦除外部引擎模型或误改状态：models=%+v", a.Models)
+	}
+	setproviders.HandleTurnProviderFailure(a, host, "ext-sub", llm.Failure{
 		Kind: llm.FailureFatal,
 		Code: llm.FailureCodeProviderUsageLimit,
 	})
 	if a.ModelIndexByID("ext-sub/gpt-5.4") >= 0 || a.PluginProviders[0].Enabled {
 		t.Fatalf("expected fatal usage-limit to pause managed provider: providers=%+v models=%+v", a.PluginProviders, a.Models)
+	}
+	if a.ModelIndexByID("ext-cli/agent-1") < 0 {
+		t.Fatalf("故障处理后必须保留外部引擎模型 ext-cli/agent-1，models=%+v", a.Models)
+	}
+	if afterPageRev := ui.Untrack(host.ModelsState().WatchPageRev); afterPageRev <= beforePageRev {
+		t.Fatalf("故障处理后必须刷新真实 SettingsModelsState.PageRev：before=%d after=%d", beforePageRev, afterPageRev)
 	}
 
 	// 4. 删除托管供应商应转发到 RemoveProvider。

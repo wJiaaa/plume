@@ -385,10 +385,11 @@ func isSafeIsolatedPlumeHomeValue(val string, scope workspace.Scope, homeDir str
 		return false
 	}
 	expanded := expandShellHomePrefix(val, homeDir)
-	abs := workspace.ExpandAndAbs(scope.CWD, expanded)
-	if abs == "" {
+	pair, ok := workspace.ExpandPathPair(scope.CWD, expanded)
+	if !ok || pair.Canon == "" {
 		return false
 	}
+	abs := pair.Canon
 	if workspace.IsDataDirPath(scope.DataDir, abs) || workspace.WithinOrIs(abs, scope.DataDir) {
 		return false
 	}
@@ -404,7 +405,7 @@ func isSafeIsolatedPlumeHomeValue(val string, scope workspace.Scope, homeDir str
 		tokenTouchesProtectedDataDir(abs, homeDir, scope.DataDir, scope.ScratchDirs) {
 		return false
 	}
-	if workspace.IsHostSecretPath(abs) || workspace.IsPersistenceOrCredWritePath(abs) {
+	if workspace.IsHostSecretPath(abs) || workspace.IsPersistenceOrCredWritePath(pair.Lexical) || workspace.IsPersistenceOrCredWritePath(abs) {
 		return false
 	}
 	return true

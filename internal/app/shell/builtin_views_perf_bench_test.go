@@ -1253,15 +1253,16 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 			notifyFn = fn
 			return func() { notifyFn = nil }
 		},
-		Snapshot: func(int, string, string, string) collabdata.SideChatPanelSnapshot {
+		Snapshot: func(int, string, string) collabdata.SideChatPanelSnapshot {
 			return snap
 		},
-		BuildChild: func(_ statewf.PanelTabRef, sid string, aboveComposer func()) {
+		BuildChild: func(_ statewf.PanelTabRef, sid string, aboveComposer func()) bool {
 			childPane.Build(&h.app.App, chattranscript.ChildPaneOptions{
 				PaneID:            "perf-sidechat-pane",
 				SessionID:         sid,
 				AboveComposerSlot: aboveComposer,
 			})
+			return true
 		},
 	}
 	sideRef := statewf.PanelTabRef{

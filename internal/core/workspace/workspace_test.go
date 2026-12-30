@@ -491,3 +491,66 @@ func TestGitPointerNestedLastIndexSymlinkAndChatGPTAuth(t *testing.T) {
 		}
 	}
 }
+
+func TestGitSymlinkDualViewWriteProtection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("符号链接双视校验测试仅在类 Unix 平台运行")
+	}
+	// 1. 工作区内相对软链 .git -> plain：词法路径命中 .git 管理文件，规范路径为 plain，双视校验均须拦截。
+	ws := t.TempDir()
+	plain := filepath.Join(ws, "plain")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("plain", filepath.Join(ws, ".git")); err != nil {
+		t.Skipf("无法创建符号链接：%v", err)
+	}
+	scope := Scope{CWD: ws}
+	for _, target := range []string{
+		filepath.Join(ws, ".git", "config"),
+		filepath.Join(ws, ".git", "hooks", "pre-commit"),
+		".git/config",
+		"plain/../.git/config",
+	} {
+		dec := CheckWrite(scope, target)
+		if dec.Verdict != VerdictAsk || !dec.MustAskHuman || dec.AllowAlways {
+			t.Errorf("CheckWrite(%q) via symlinked .git 必须人审且禁止永久放行，got=%+v", target, dec)
+		}
+		absLex := target
+		if !filepath.IsAbs(absLex) {
+			absLex = filepath.Join(ws, absLex)
+		}
+		if !IsPersistenceOrCredWritePath(absLex) {
+			t.Errorf("IsPersistenceOrCredWritePath(%q) = false, want true", absLex)
+		}
+		if !IsSensitiveWritePathForRoots([]string{ws}, absLex) {
+			t.Errorf("IsSensitiveWritePathForRoots(%q) = false, want true", absLex)
+		}
+	}
+	if IsWorkspaceEnvPath(scope, filepath.Join(ws, ".git", ".env")) {
+		t.Fatal(".git 软链下的 .env 不得命中 IsWorkspaceEnvPath")
+	}
+	if dec := CheckWrite(scope, filepath.Join(ws, "plain", "config")); dec.Verdict != VerdictAllow {
+		t.Fatalf("直接写入普通目录 plain/config 不应被误杀，got=%+v", dec)
+	}
+
+	// 2. 工作区外软链目标与悬空软链同样必须触发人审/拒绝。
+	outside := t.TempDir()
+	wsOutside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(wsOutside, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	decOut := CheckWrite(Scope{CWD: wsOutside}, filepath.Join(wsOutside, ".git", "config"))
+	if decOut.Verdict != VerdictAsk || !decOut.MustAskHuman || !decOut.SymlinkEscape {
+		t.Fatalf(".git 指向工作区外时必须同时命中 MustAskHuman 与 SymlinkEscape，got=%+v", decOut)
+	}
+
+	wsDangling := t.TempDir()
+	if err := os.Symlink("missing_plain", filepath.Join(wsDangling, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	decDangling := CheckWrite(Scope{CWD: wsDangling}, filepath.Join(wsDangling, ".git", "config"))
+	if decDangling.Verdict != VerdictAsk || !decDangling.MustAskHuman || decDangling.AllowAlways {
+		t.Fatalf("悬空 .git 软链目标写入仍须强制人审，got=%+v", decDangling)
+	}
+}

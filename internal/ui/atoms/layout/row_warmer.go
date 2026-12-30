@@ -61,6 +61,10 @@ func NewRowWarmer[T any, K comparable](spec RowWarmerSpec[T, K]) *RowWarmer[T, K
 		dy, grew := float64(cur.y-prev.y), float64(cur.maxY-prev.maxY)
 		if math.Abs(dy) > still && math.Abs(dy-grew) > still {
 			w.movedAt = w.c.Now()
+			// 上一轮预搭跑完后 cancel 为空，滚动进入新视口时须重新预约停稳后的预搭。
+			if w.cancel == nil && ui.Untrack(w.spec.Idle) {
+				w.schedule(rowWarmQuiet)
+			}
 		}
 	})
 	ui.OnCleanup(w.stop)

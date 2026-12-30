@@ -81,10 +81,9 @@ type OverlayCoreHost struct {
 	OpenLightboxAnnotate        func(srcPath string, fromBubble bool, sessionID string)
 }
 
-// SessionActionsHost 封装撤回、重试、上下文用量、实际请求清单与会话可见性状态查询回调（12 字段）。
+// SessionActionsHost 封装撤回、重试、上下文用量与会话可见性状态查询回调（11 字段）。
 type SessionActionsHost struct {
 	ConfirmRevertMessage         func()
-	ContextManifestForSession    func(sessionID string) (statediag.ContextManifestInfo, bool)
 	ContextUsageForSession       func(sessionID string) (statediag.ContextUsageInfo, bool)
 	CurrentContextUsage          func() (statediag.ContextUsageInfo, bool)
 	DeleteAllArchivedSessions    func()
@@ -327,6 +326,15 @@ func BuildPanelWindowLightbox(a *state.App, h *Host, win *state.WindowScope, pan
 	newView(a, h).buildImageLightboxFor(win, func(lb *stateoverlay.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && lb.PaneID == paneID
 	})
+}
+
+// BuildPanelWindowConfirmDialogs 在独立面板窗内挂载归属该窗口作用域的确认弹窗（文件永久删除与同名替换确认）。
+func BuildPanelWindowConfirmDialogs(a *state.App, h *Host, win *state.WindowScope) {
+	if a == nil || win == nil || h == nil || h.Builders == nil || h.Builders.BuildFilesConfirmDialogs == nil {
+		return
+	}
+	v := newView(a, h)
+	v.showByCond(func() { h.Builders.BuildFilesConfirmDialogs(win) }, win.Confirms.WatchFilesConfirmOpen)
 }
 
 // ComputeLightboxDisplaySize 按自然逻辑尺寸计算灯箱初始展示尺寸与真实适配比例（委托 L2 lightbox 分子）。

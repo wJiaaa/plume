@@ -308,3 +308,96 @@ func TestLightboxToAnnotateHandoffKeepsDarkroomScrimWithoutBrightFlash(t *testin
 	}
 	assertReactiveClean(t, tester)
 }
+
+func TestPopoutLightboxCloseAndAnnotateStayScopedToSourceWindow(t *testing.T) {
+	dir := t.TempDir()
+	a := &state.App{
+		DataDir:   dir,
+		CurrentID: "main-sess",
+	}
+	a.Prefs.SetReduceMotion("on")
+	focusMainCalls := 0
+	a.Host.FocusMainWindow = func() { focusMainCalls++ }
+	mediaPath := saveGreenTestMedia(t, a, 320, 200)
+
+	sw := &state.SessionPopoutWindow{SessionID: "popout-sess"}
+	popPane := sw.EnsurePane()
+	popScope := sw.EnsureScope(a)
+	a.SessionWindows = map[string]*state.SessionPopoutWindow{"popout-sess": sw}
+
+	var gotAnnotateSID string
+	var annHost *deskannotate.Host
+	annHost = &deskannotate.Host{
+		CloseLightbox: func() bool {
+			curWin := a.CurrentWindow()
+			if curWin == nil || !curWin.Lightbox.IsOpen() {
+				return false
+			}
+			curWin.CloseImageLightbox()
+			return !curWin.Popout
+		},
+		MediaDir: func() string { return deskmedia.MediaDir(a) },
+	}
+	ovHost := &Host{
+		OverlayCoreHost: OverlayCoreHost{
+			Annotate: annHost,
+			OpenLightboxAnnotate: func(srcPath string, fromBubble bool, sid string) {
+				gotAnnotateSID = sid
+				deskannotate.Open(annHost, srcPath, fromBubble, sid)
+			},
+		},
+	}
+
+	// 同时打开主窗口与独立会话副窗两套灯箱。
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "main.png", Path: mediaPath, FromBubble: true}}, 0)
+	popScope.OpenImageLightbox(popPane.ID, []stateoverlay.LightboxImage{{Title: "pop.png", Path: mediaPath, FromBubble: true}}, 0)
+
+	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
+	popTester := ui.NewTester(func() {
+		theme.Bind(palSig)
+		a.BindWindowPopout(sw)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildSessionWindowOverlays(a, ovHost, popScope, popScope.EnsurePane(popPane))
+		})
+	}, 900, 640)
+	defer popTester.Close()
+	popTester.SetLocale("zh-Hans")
+	popTester.Frame()
+
+	m := locales.In("zh-Hans")
+	// 1. 点击副窗灯箱右上角关闭按钮：只关闭副窗灯箱，不得误关主窗灯箱。
+	if err := popTester.Click(m.LightboxCloseLabel()); err != nil {
+		t.Fatalf("点击副窗灯箱关闭按钮失败：%v", err)
+	}
+	popTester.Frame()
+	if popScope.Lightbox.PeekActive() != nil {
+		t.Fatal("点击副窗灯箱关闭按钮后副窗灯箱应关闭")
+	}
+	if a.MainWindow().Lightbox.PeekActive() == nil {
+		t.Fatal("关闭副窗灯箱不得跨窗误关主窗灯箱")
+	}
+
+	// 2. 副窗重开灯箱并点击标注：必须透传副窗会话 ID、仅关副窗灯箱（主窗灯箱保留）并聚焦主窗。
+	popScope.OpenImageLightbox(popPane.ID, []stateoverlay.LightboxImage{{Title: "pop.png", Path: mediaPath, FromBubble: true}}, 0)
+	popTester.Frame()
+	if err := popTester.Click(m.AnnotateButton()); err != nil {
+		t.Fatalf("点击副窗灯箱标注按钮失败：%v", err)
+	}
+	popTester.Frame()
+	if gotAnnotateSID != "popout-sess" {
+		t.Fatalf("副窗灯箱标注应归属副窗会话 popout-sess，got=%q", gotAnnotateSID)
+	}
+	if !deskannotate.HasOpen(annHost) || deskannotate.Active(annHost).SeamlessEnter {
+		t.Fatalf("副窗打开标注应成功且不把主窗误标为 SeamlessEnter：sess=%+v", deskannotate.Active(annHost))
+	}
+	if popScope.Lightbox.PeekActive() != nil {
+		t.Fatal("副窗触发标注成功后应关闭副窗灯箱")
+	}
+	if a.MainWindow().Lightbox.PeekActive() == nil {
+		t.Fatal("副窗触发标注不得跨窗误关主窗灯箱")
+	}
+	if focusMainCalls != 1 {
+		t.Fatalf("副窗触发标注后应切焦主窗一次，got=%d", focusMainCalls)
+	}
+	assertReactiveClean(t, popTester)
+}

@@ -62,9 +62,7 @@ func (a *app) wirePluginOpsHosts() {
 		ScopeForSession:              bind1R(s, sidebarproj.ScopeForSession),
 	})
 	a.collab = collab.New(collab.Deps{
-		Service:       a.nativeCollab.Service,
-		Runtime:       a.RT,
-		WorktreeCoord: a.worktreeCoord,
+		Service: a.nativeCollab.Service,
 	})
 	a.actions = actions.New(actions.Deps{
 		App:                    s,
@@ -181,6 +179,9 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 			SetEnabled: func(enabled bool) error {
 				a.Prefs.SetPluginEnabled(setworktree.PluginID, enabled)
 				a.SavePreferences()
+				if !enabled && a.worktreeCoord != nil {
+					a.worktreeCoord.ClearPicks()
+				}
 				a.PluginsSignals().BumpCatalog()
 				a.Workspace.BumpWorkspace()
 				return nil

@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
@@ -97,29 +96,13 @@ func (m *Module) transformModelContext(ctx context.Context, in agent.ModelContex
 }
 
 func (m *Module) collectPromptLineage(ctx context.Context, sid string) (Link, bool, []Link) {
+	m.ensureLinksHydrated(ctx)
 	st := m.loadState()
 	link, isSpawned := st.links[sid]
 	var children []Link
 	for _, item := range st.links {
 		if item.OriginSessionID == sid {
 			children = append(children, item)
-		}
-	}
-	if !isSpawned {
-		if store := m.sessionStore(); store != nil {
-			if sum, err := store.Get(ctx, sid); err == nil && sum.SpawnedFromMeta != nil && sum.SpawnedFromMeta.ReportBack {
-				sf := sum.SpawnedFromMeta
-				link = Link{
-					ChildSessionID:  sid,
-					OriginSessionID: sf.SessionID,
-					CallIn:          sf.CallIn,
-					Name:            cmp.Or(sf.Name, DeriveSpawnName("", sum.Title)),
-					Title:           cmp.Or(sum.Title, sid),
-					ReportBack:      sf.ReportBack,
-					CreatedAt:       sum.CreatedAt,
-				}
-				isSpawned = true
-			}
 		}
 	}
 	slices.SortFunc(children, func(a, b Link) int {
@@ -135,77 +118,6 @@ func (m *Module) isGuideEligibleSession(ctx context.Context, sid string) bool {
 		}
 	}
 	return false
-}
-
-func (m *Module) recoverSessionHistory(ctx context.Context, sid string) {
-	store := m.sessionStore()
-	if store == nil || strings.TrimSpace(sid) == "" {
-		return
-	}
-	curSum, sumErr := store.Get(ctx, sid)
-	isForked := sumErr == nil && (curSum.ForkedFrom != "" || curSum.SpawnOriginID() != "")
-	byCall := map[string]session.Summary{}
-	if all, err := store.List(ctx); err == nil {
-		for _, item := range all {
-			if item.SpawnedFromMeta != nil && strings.TrimSpace(item.SpawnedFromMeta.ToolCallID) != "" {
-				byCall[strings.TrimSpace(item.SpawnedFromMeta.ToolCallID)] = item
-			}
-		}
-	}
-	recs, err := store.Records(ctx, sid)
-	if err != nil && len(byCall) == 0 {
-		return
-	}
-	props, withdrawn, results := scanHistoryProposals(recs, sid, curSum, isForked)
-	m.mutate(func(st *runtimeState) bool {
-		mergeRecoveredStateLocked(st, sid, byCall, props, withdrawn, results)
-		return true
-	})
-}
-
-func mergeRecoveredStateLocked(
-	st *runtimeState,
-	sid string,
-	byCall map[string]session.Summary,
-	props map[string]proposalRecord,
-	withdrawn map[string]bool,
-	results map[string]collabdata.SpawnProposalView,
-) {
-	for cid, child := range byCall {
-		if _, ok := st.startedByProposal[cid]; !ok {
-			st.startedByProposal[cid] = child.ID
-		}
-		if _, ok := st.links[child.ID]; !ok {
-			sf := child.SpawnedFromMeta
-			st.links[child.ID] = Link{
-				ChildSessionID:  child.ID,
-				OriginSessionID: cmp.Or(sf.SessionID, sid),
-				CallIn:          sf.CallIn,
-				ProposalID:      cid,
-				ToolCallID:      cid,
-				Name:            sf.Name,
-				Title:           cmp.Or(child.Title, sf.Name, child.ID),
-				ReportBack:      sf.ReportBack,
-				CreatedAt:       child.CreatedAt,
-				Status:          "started",
-			}
-		}
-	}
-	for wid := range withdrawn {
-		st.withdrawnIDs[wid] = true
-	}
-	for _, prop := range props {
-		prop = applyRecoveredDetails(prop, sid, byCall[prop.CallID], results[prop.CallID], withdrawn)
-		if _, ok := st.proposals[prop.ProposalID]; !ok {
-			putProposalLocked(st, prop)
-		}
-		if prop.StartedSessionID != "" {
-			st.startedByProposal[prop.ProposalID] = prop.StartedSessionID
-			if prop.CallID != "" {
-				st.startedByProposal[prop.CallID] = prop.StartedSessionID
-			}
-		}
-	}
 }
 
 func (m *Module) countCurrentTurnOwnInitiatives(ctx context.Context, sid, currentCallID string) int {
@@ -278,7 +190,11 @@ func (m *Module) recoverUnstartedAcceptedOffers(sid string) {
 	})
 }
 
-func (m *Module) hasOwnedProposal(sid, pid string) bool {
+func (m *Module) hasOwnedProposal(ctx context.Context, sid, pid string) bool {
+	if _, ok := m.lookupOwnedProposal(sid, pid); ok {
+		return true
+	}
+	m.ensureSessionHydrated(ctx, sid)
 	_, ok := m.lookupOwnedProposal(sid, pid)
 	return ok
 }
@@ -305,15 +221,18 @@ func (m *Module) startedSessionForProposal(pid string) string {
 }
 
 func (m *Module) effectiveProposalStatus(prop proposalRecord, currentSessionID string) collabdata.ProposalStatus {
+	return m.effectiveProposalStatusLocked(m.loadState(), prop, currentSessionID)
+}
+
+func (m *Module) effectiveProposalStatusLocked(st *runtimeState, prop proposalRecord, currentSessionID string) collabdata.ProposalStatus {
 	curSID := strings.TrimSpace(currentSessionID)
-	if prop.Status == collabdata.ProposalInherited || (prop.OriginSessionID != "" && curSID != "" && prop.OriginSessionID != curSID) {
+	if prop.OriginSessionID != "" && curSID != "" && prop.OriginSessionID != curSID {
 		return collabdata.ProposalInherited
 	}
 	if prop.Initiation == string(InitiationOffer) && prop.Status == collabdata.ProposalOfferAccepted &&
 		prop.LaunchedByCallID != "" && prop.LaunchedByCallID != prop.CallID {
 		return collabdata.ProposalOfferAccepted
 	}
-	st := m.loadState()
 	if prop.StartedSessionID != "" || st.startedByProposal[prop.ProposalID] != "" || st.startedByProposal[prop.CallID] != "" {
 		return collabdata.ProposalStarted
 	}
@@ -326,7 +245,15 @@ func (m *Module) effectiveProposalStatus(prop proposalRecord, currentSessionID s
 	return prop.EffectiveStatus(curSID, m.now())
 }
 
+func (m *Module) buildProposalViewCached(ctx context.Context, prop proposalRecord, viewSessionID string) collabdata.SpawnProposalView {
+	return m.buildProposalViewWithWT(prop, viewSessionID, m.cachedWorktreeSupported(ctx, prop.OriginSessionID))
+}
+
 func (m *Module) buildProposalView(ctx context.Context, prop proposalRecord, viewSessionID string) collabdata.SpawnProposalView {
+	return m.buildProposalViewWithWT(prop, viewSessionID, m.WorktreeSupported(ctx, prop.OriginSessionID))
+}
+
+func (m *Module) buildProposalViewWithWT(prop proposalRecord, viewSessionID string, wtSupported *bool) collabdata.SpawnProposalView {
 	v := prop.SpawnProposalView
 	viewSID := cmp.Or(strings.TrimSpace(viewSessionID), v.OriginSessionID)
 	v.Status = m.effectiveProposalStatus(prop, viewSID)
@@ -338,7 +265,7 @@ func (m *Module) buildProposalView(ctx context.Context, prop proposalRecord, vie
 	} else {
 		v.StartedSessionID = ""
 	}
-	v.WorktreeSupported = m.WorktreeSupported(ctx, v.OriginSessionID)
+	v.WorktreeSupported = wtSupported
 	if v.StartedSessionID != "" {
 		if link, ok := m.loadState().links[v.StartedSessionID]; ok {
 			v.StartedStatus = strings.TrimSpace(link.Status)
@@ -393,103 +320,6 @@ func (m *Module) pickPriorityLinkedTarget(ctx context.Context, sid string) (Link
 	}
 	slices.SortFunc(all, compareLinkPriority)
 	return all[0], true
-}
-
-func scanHistoryProposals(
-	recs []session.Record, sid string, curSum session.Summary, isForked bool,
-) (map[string]proposalRecord, map[string]bool, map[string]collabdata.SpawnProposalView) {
-	props := map[string]proposalRecord{}
-	withdrawn := map[string]bool{}
-	results := map[string]collabdata.SpawnProposalView{}
-	for _, rec := range recs {
-		for _, c := range rec.Message.Content {
-			if c.Type == "tool_result" && c.ToolUseID != "" && len(c.Details) > 0 {
-				var det collabdata.SpawnProposalView
-				if json.Unmarshal(c.Details, &det) == nil {
-					results[c.ToolUseID] = det
-				}
-				continue
-			}
-			if c.Type != "tool_use" {
-				continue
-			}
-			switch canonicalToolShortName(c.Name) {
-			case ToolSpawnSession:
-				var in spawnToolArgs
-				if len(c.Input) == 0 || json.Unmarshal(c.Input, &in) != nil {
-					continue
-				}
-				pid := cmp.Or(strings.TrimSpace(c.ID), strings.TrimSpace(in.ProposalID))
-				if pid == "" {
-					continue
-				}
-				originSID := sid
-				status := collabdata.ProposalPending
-				if isForked && curSum.CreatedAt > 0 && rec.Message.Timestamp > 0 && rec.Message.Timestamp < curSum.CreatedAt {
-					originSID = cmp.Or(curSum.ForkedFrom, curSum.SpawnOriginID())
-					status = collabdata.ProposalInherited
-				}
-				props[pid] = proposalRecord{
-					SpawnProposalView: collabdata.SpawnProposalView{
-						ProposalID:      pid,
-						CallID:          strings.TrimSpace(c.ID),
-						OriginSessionID: originSID,
-						Initiation:      string(in.Initiation),
-						Title:           strings.TrimSpace(in.Title),
-						Prompt:          strings.TrimSpace(in.Prompt),
-						Background:      strings.TrimSpace(in.Background),
-						Summary:         strings.TrimSpace(in.Summary),
-						Context:         string(in.Context),
-						Name:            DeriveSpawnName(in.Name, in.Title),
-						UseWorktree:     in.UseWorktree,
-						Model:           strings.TrimSpace(in.Model),
-						ThinkingEffort:  normalizeEffort(in.ThinkingEffort),
-						CreatedAt:       rec.Message.Timestamp,
-						Status:          status,
-					},
-				}
-			case ToolDismissTask:
-				var in struct {
-					ProposalID string `json:"proposal_id"`
-				}
-				if len(c.Input) > 0 && json.Unmarshal(c.Input, &in) == nil && strings.TrimSpace(in.ProposalID) != "" {
-					withdrawn[strings.TrimSpace(in.ProposalID)] = true
-				}
-			}
-		}
-	}
-	return props, withdrawn, results
-}
-
-func applyRecoveredDetails(
-	prop proposalRecord, sid string, child session.Summary, det collabdata.SpawnProposalView, withdrawn map[string]bool,
-) proposalRecord {
-	prop.OriginSessionID = cmp.Or(strings.TrimSpace(det.OriginSessionID), prop.OriginSessionID)
-	prop.StartedSessionID = cmp.Or(strings.TrimSpace(det.StartedSessionID), prop.StartedSessionID)
-	prop.ProposalID = cmp.Or(strings.TrimSpace(det.ProposalID), prop.ProposalID)
-	prop.Model = cmp.Or(strings.TrimSpace(det.Model), prop.Model)
-	prop.ThinkingEffort = cmp.Or(normalizeEffort(det.ThinkingEffort), prop.ThinkingEffort)
-	prop.WorktreePath = cmp.Or(strings.TrimSpace(det.WorktreePath), prop.WorktreePath)
-	prop.WorktreeBranch = cmp.Or(strings.TrimSpace(det.WorktreeBranch), prop.WorktreeBranch)
-	if det.CreatedAt > 0 {
-		prop.CreatedAt = det.CreatedAt
-	}
-	if prop.OriginSessionID != "" && prop.OriginSessionID != sid {
-		prop.Status = collabdata.ProposalInherited
-	} else if det.Status != "" {
-		prop.Status = collabdata.NormalizeProposalStatus(string(det.Status))
-	}
-	if child.ID != "" {
-		prop.StartedSessionID = cmp.Or(prop.StartedSessionID, child.ID)
-		if prop.Status != collabdata.ProposalInherited {
-			prop.Status = collabdata.ProposalStarted
-		}
-	}
-	if (withdrawn[prop.ProposalID] || withdrawn[prop.CallID]) &&
-		prop.Status != collabdata.ProposalInherited && prop.Status != collabdata.ProposalStarted {
-		prop.Status = collabdata.ProposalWithdrawn
-	}
-	return prop
 }
 
 func buildGuideContribution() agent.ContextContribution {

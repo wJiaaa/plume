@@ -203,7 +203,7 @@ func TestRootManagedChatGPTPlanReadOnlyAndAutoPause(t *testing.T) {
 	}
 
 	// 验证运行期配额用尽错误经 Registry.NotifyFailure 自动暂停托管供应商并下线模型。
-	setproviders.HandleTurnProviderFailure(&h.app.App, providers.ChatGPTProviderID, llm.Failure{
+	setproviders.HandleTurnProviderFailure(&h.app.App, &h.app.providersHost, providers.ChatGPTProviderID, llm.Failure{
 		Kind: llm.FailureFatal,
 		Code: llm.FailureCodeProviderUsageLimit,
 	})

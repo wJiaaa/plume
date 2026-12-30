@@ -367,6 +367,14 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 		}
 		a.refreshPanelPopoutTitle(pw, locales.In(loc))
 	})
+	firstTabMeta := true
+	ui.Watch(a.app.PanelSignals().WatchTabMeta, func(_, _ uint64) {
+		if firstTabMeta {
+			firstTabMeta = false
+			return
+		}
+		a.refreshPanelPopoutTitle(pw, locales.In(locales.ActiveLocale()))
+	})
 	a.dispatchPanelWindowShortcuts(pw)
 	a.app.MountPendingToastConsumer(c, pw, &pw.PendingToasts, func() bool { return !pw.Closing })
 
@@ -431,6 +439,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 		}, maxSig)
 	})
 	a.buildPanelWindowExtras(pw)
+	overlays.BuildPanelWindowConfirmDialogs(a.app, a.host.Overlays, winScope)
 	overlays.BuildPanelWindowLightbox(a.app, a.host.Overlays, winScope, paneID)
 	ui.DynamicOn(headerHFn, func(h float32) {
 		overlays.BuildToastViewportAt(a.app, h+8)

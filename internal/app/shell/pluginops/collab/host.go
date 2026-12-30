@@ -7,9 +7,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	turncollab "plume/internal/app/shell/turnctl/collab"
-	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery/rolepolicy"
-	wt "plume/internal/core/workspace/gitutil/worktree"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -17,24 +15,18 @@ const sideChatModuleID = "plume.side-chat"
 
 // Deps 汇集构造外部插件协作协议适配器所需的最小底层依赖。
 type Deps struct {
-	Service       *turncollab.Service
-	Runtime       *state.Runtime
-	WorktreeCoord *wt.Coordinator
+	Service *turncollab.Service
 }
 
-// Host 面向外部插件运行期暴露目录角色策略同步与 capext 能力绑定，不持有 UI 状态或原生面板调度。
+// Host 面向外部插件运行期暴露目录角色策略同步与纯协议适配器访问器，不持有 UI 状态、互斥锁或反向回填逻辑。
 type Host struct {
-	svc           *turncollab.Service
-	rt            *state.Runtime
-	worktreeCoord *wt.Coordinator
+	svc *turncollab.Service
 }
 
 // New 构造外部插件协作协议适配器。
 func New(deps Deps) *Host {
 	return &Host{
-		svc:           deps.Service,
-		rt:            deps.Runtime,
-		worktreeCoord: deps.WorktreeCoord,
+		svc: deps.Service,
 	}
 }
 

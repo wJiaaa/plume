@@ -180,6 +180,9 @@ type Module struct {
 	dispatches        dispatchStore
 	spawnedBySide     sync.Map
 	unreadBySide      sync.Map
+	hydratedSides     sync.Map
+	hydratedMarks     sync.Map
+	startupReconciled atomic.Bool
 	listeners         sync.Map
 	listenerSeq       atomic.Uint64
 }

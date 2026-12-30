@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -37,6 +38,8 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
+
+const sessionQueryTimeout = 2 * time.Second
 
 var (
 	errClipboardImageWriterMissing = errors.New("web: clipboard image writer unavailable")
@@ -159,40 +162,42 @@ func (b *Bridge) WireRuntime() {
 		FocusBrowserTab:   func(tabID int) bool { return b.frameCtrl().RevealOrFocusTab(tabID) },
 		PopoutPanelTab:    b.deps.PopoutPanelTab,
 		OpenBackgroundTab: b.openBackgroundTab,
-		OnNewBlankTab: func(_ string, _ string) {
-			if ref, ok := b.frameCtrl().ActiveTab(); ok && ref.Kind == string(statewf.PanelBrowser) {
-				if b.deps.App != nil {
-					b.onNewBlankTab(ref.ID)
-				}
+		OnNewBlankTab: func(poolSID, surfID string) {
+			if b.deps.App == nil || b.panelCtrl == nil {
+				return
+			}
+			if tabID := panelctrl.ParseBrowserTabID(surfID); tabID > 0 {
+				b.onNewBlankTab(tabID)
+				return
+			}
+			if tabID := panelctrl.ParseBrowserTabID(b.panelCtrl.ResolvePrimarySurfaceID(poolSID)); tabID > 0 {
+				b.onNewBlankTab(tabID)
 			}
 		},
 	})
 	homeDir, _ := os.UserHomeDir()
 	b.tools = webtools.New(webtools.Options{
-		DataDir:        app.DataDir,
-		HomeDir:        homeDir,
-		BrowserLease:   b.panelCtrl.BrowserLease,
-		PreviewLease:   b.panelCtrl.PreviewLease,
-		BrowserEnabled: b.panelCtrl.BrowserEnabled,
-		PreviewEnabled: b.panelCtrl.PreviewEnabled,
-		ResolveSurfaceID: func(_ string) string {
-			fc := b.frameCtrl()
-			if fc == nil {
-				return string(statewf.PanelBrowser)
-			}
-			if ref, ok := fc.ActiveTab(); ok && ref.Kind == string(statewf.PanelBrowser) {
-				return b.panelCtrl.BrowserSurfaceID(ref.ID)
-			}
-			if ids := fc.MainTabIDsByKind(statewf.PanelBrowser); len(ids) > 0 {
-				return b.panelCtrl.BrowserSurfaceID(ids[len(ids)-1])
-			}
-			return string(statewf.PanelBrowser)
-		},
+		DataDir:          app.DataDir,
+		HomeDir:          homeDir,
+		BrowserLease:     b.panelCtrl.BrowserLease,
+		PreviewLease:     b.panelCtrl.PreviewLease,
+		BrowserEnabled:   b.panelCtrl.BrowserEnabled,
+		PreviewEnabled:   b.panelCtrl.PreviewEnabled,
+		ResolveSurfaceID: b.panelCtrl.ResolvePrimarySurfaceID,
 		ResolveSessionCWD: func(sid string) string {
 			return b.resolveSessionCWDSafe(b.lifeCtx(), sid)
 		},
 		OnStopInspectForAgent: b.panelCtrl.StopInspectForAgent,
 		OnRevealBrowserPanel:  func(sid string) { app.RT.PostUI(func() { b.panelCtrl.RevealBrowserPanelPolite(sid) }) },
+		OnToggleDevTools:      func(sid string) { b.panelCtrl.ToggleDevTools(sid, "") },
+		OnStartNewBlankTab: func(sid string) {
+			app.RT.PostUI(func() {
+				b.panelCtrl.OpenBrowserPanel(sid)
+				if tabID := panelctrl.ParseBrowserTabID(b.panelCtrl.ResolvePrimarySurfaceID(sid)); tabID > 0 {
+					b.onNewBlankTab(tabID)
+				}
+			})
+		},
 		OnOpenBrowserSettings: func() { app.RT.PostUI(func() { app.OpenSettings(statenav.SecBrowser) }) },
 		OnBrowserMutated:      func(sid, tabID string) { b.panelCtrl.NotifyBrowserPageMeta(sid, tabID) },
 		OnPreviewMutated:      func(_, _ string) { b.panelCtrl.NotifyPreview() },
@@ -245,7 +250,9 @@ func (b *Bridge) EnsureServiceWithDriver(drv deskweb.PageDriver) *deskweb.Servic
 		DefaultNewWebView:   b.defaultMainWindowWebViewFactory(),
 		PageDriver:          drv,
 		HasAnyWindowFocused: b.hasWindowFocused,
-		ResolveSessionCWD:   app.SessionCWD,
+		ResolveSessionCWD: func(sid string) string {
+			return b.resolveSessionCWDSafe(b.lifeCtx(), sid)
+		},
 		ActiveSessionID:     app.ActiveSessionID,
 		IsSessionReadOnly:   b.IsSessionReadOnly,
 		SendSessionMessage:  b.sendSessionMessage,
@@ -564,31 +571,46 @@ func (b *Bridge) openBackgroundTab(kind statewf.PanelTabKind, title string, icon
 }
 
 func (b *Bridge) resolveSessionCWDSafe(ctx context.Context, sid string) string {
-	if b == nil || b.deps.App == nil {
+	if b == nil || b.deps.App == nil || b.deps.App.RT == nil || b.deps.App.RT.Data == nil || b.deps.App.RT.Data.Store == nil {
 		return ""
 	}
-	app := b.deps.App
 	target := strings.TrimSpace(sid)
-	if target != "" && app.RT != nil && app.RT.Data.Store != nil {
-		if ctx == nil {
-			ctx = b.lifeCtx()
-		}
-		if sum, err := app.RT.Data.Store.Get(ctx, target); err == nil {
-			if cwd := strings.TrimSpace(sum.CWD); cwd != "" {
-				return cwd
-			}
-		}
+	if target == "" {
+		return ""
 	}
-	return strings.TrimSpace(ui.Untrack(func() string { return app.SessionCWD(target) }))
+	if ctx == nil {
+		ctx = b.lifeCtx()
+	}
+	qctx, cancel := context.WithTimeout(ctx, sessionQueryTimeout)
+	defer cancel()
+	sum, err := b.deps.App.RT.Data.Store.Get(qctx, target)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(sum.CWD)
 }
 
-// IsSessionReadOnly 报告指定会话是否处于已归档只读状态。
+// IsSessionReadOnly 线程安全地经 SQLite 与 Agent 实时计划态判定会话是否只读；缺依赖、不存在或查库出错时严格 fail-closed 返回 true。
 func (b *Bridge) IsSessionReadOnly(sessionID string) bool {
-	if b == nil || b.deps.App == nil || b.deps.App.RT == nil || b.deps.App.RT.Data == nil || b.deps.App.RT.Data.Store == nil {
-		return false
+	if b == nil || b.deps.App == nil || b.deps.App.RT == nil || b.deps.App.RT.Data == nil || b.deps.App.RT.Data.Store == nil || b.deps.App.RT.Agent == nil {
+		return true
 	}
-	sum, ok := b.deps.App.FindSession(strings.TrimSpace(sessionID))
-	return ok && sum.Archived
+	target := strings.TrimSpace(sessionID)
+	if target == "" {
+		return true
+	}
+	qctx, cancel := context.WithTimeout(b.lifeCtx(), sessionQueryTimeout)
+	defer cancel()
+	store := b.deps.App.RT.Data.Store
+	sum, err := store.Get(qctx, target)
+	if err != nil || strings.TrimSpace(sum.ID) == "" || sum.Archived || sum.IsChild() {
+		return true
+	}
+	ctxRec, err := store.Context(qctx, target)
+	if err != nil || ctxRec.PlanMode {
+		return true
+	}
+	return b.deps.App.RT.Agent.IsEffectivePlanReadOnly(qctx, target)
 }
 
 // WriteClipboardPNG 将非空 PNG 字节写入宿主剪贴板。

@@ -24,10 +24,42 @@ import (
 // SideChatPluginID 是侧边聊天原生协作模块的稳定标识。
 const SideChatPluginID = "plume.side-chat"
 
+// SideChatState 持有侧边聊天设置页模型选择器状态，供设置弹窗统一执行子浮层守卫与复位。
+type SideChatState struct {
+	Picker *modelpicker.State
+}
+
+func (s *SideChatState) ensurePicker() *modelpicker.State {
+	if s == nil {
+		return &modelpicker.State{}
+	}
+	if s.Picker == nil {
+		s.Picker = &modelpicker.State{}
+	}
+	return s.Picker
+}
+
+// HasChildOverlay 响应式报告侧聊设置页模型选择弹层当前是否处于展开态。
+func (s *SideChatState) HasChildOverlay() bool {
+	if s == nil || s.Picker == nil {
+		return false
+	}
+	return s.Picker.WatchOpen()
+}
+
+// ResetOverlays 关闭侧聊设置页展开的模型选择弹层。
+func (s *SideChatState) ResetOverlays() {
+	if s != nil && s.Picker != nil {
+		s.Picker.Close()
+	}
+}
+
 // SideChatHost 汇集侧边聊天设置页直连宿主 Prefs 的最小读写与订阅回调，杜绝任何插件 KV 或双写镜像。
 type SideChatHost struct {
 	// KeyPrefix 为同屏多实例提供稳定组件键前缀，留空时默认 "sidechat-settings"。
 	KeyPrefix string
+	// State 可选：由外层设置弹窗持有的浮层状态句柄，用于统一 Esc/切页守卫与复位。
+	State *SideChatState
 	// Models 返回当前可用于侧边聊天的模型候选项（透传给 shared modelpicker）。
 	Models func() []kit.ModelPickerOption
 	// DefaultModel 读取宿主 Prefs 中持久化的侧聊默认模型 ID（空串表示跟随主会话）。
@@ -66,6 +98,7 @@ const (
 
 type sideChatPageController struct {
 	host    SideChatHost
+	state   *SideChatState
 	viewKey string
 	r       ui.Reader[theme.Palette]
 	scope   *modelpicker.Scope
@@ -85,9 +118,14 @@ type sideChatPageController struct {
 func BuildSideChatPage(host SideChatHost) {
 	initModel := strings.TrimSpace(host.readDefaultModel())
 	initConfirm := host.readConfirmClose()
+	st := host.State
+	if st == nil {
+		st = &SideChatState{}
+	}
 
 	ctrl := &sideChatPageController{
 		host:               host,
+		state:              st,
 		viewKey:            cmp.Or(strings.TrimSpace(host.KeyPrefix), "sidechat-settings"),
 		r:                  theme.Reader(),
 		scope:              modelpicker.MountScope(),
@@ -236,6 +274,7 @@ func (c *sideChatPageController) buildDefaultModelRow(faintCol func() s.Color) {
 		})
 		modelpicker.BuildPicker(modelpicker.Options{
 			Key:                c.viewKey + "-model-picker",
+			State:              c.state.ensurePicker(),
 			Scope:              c.scope,
 			Selected:           c.defaultModelSig.Get,
 			Models:             c.host.Models,

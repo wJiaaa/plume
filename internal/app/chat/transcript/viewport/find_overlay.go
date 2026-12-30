@@ -114,20 +114,11 @@ func buildChatFindBarMounted(spec ChatFindOverlaySpec, find *pane.ChatFindState)
 	view := spec.View
 	vp := spec.Viewport
 	sid := paneSessionID(cp, view)
-	querySig := ui.NewSignal(find.Query)
+	querySig := find.QuerySignal()
 	lastQuery := ""
 	lastMsgSig := uint64(0)
 	scanned := false
 
-	focusInput := func() {
-		find.FocusPending = false
-		find.SelectAllPending = false
-		c.Post(func() {
-			if find.IsOpen() && find.InputHandle.Valid() {
-				find.InputHandle.Focus()
-			}
-		})
-	}
 	syncMatches := func(q string, scrollToActive bool) {
 		matches := spec.ScanMatches(q, ui.Untrack(spec.ReadMsgs))
 		find.SetMatches(matches, scrollToActive)
@@ -142,32 +133,34 @@ func buildChatFindBarMounted(spec ChatFindOverlaySpec, find *pane.ChatFindState)
 			JumpToFindMatch(view, vp, act, ui.Untrack(spec.ReadSnap), spec.BumpWindow)
 		}
 	}
-	// 挂载首帧经 c.Post 延迟聚焦与初始扫描，避免在构建体内直接写信号触发 OwnedWrites。
+	// 挂载首帧经 c.Post 执行初始扫描，避免在构建体内直接写信号触发 OwnedWrites。
 	c.Post(func() {
 		if !find.IsOpen() {
 			return
 		}
-		if find.FocusPending {
-			focusInput()
-		}
 		if !scanned {
+			q := find.Query()
 			scanned = true
-			lastQuery = find.Query
+			lastQuery = q
 			lastMsgSig = spec.MessagesSig()
-			if find.Query != "" {
-				syncMatches(find.Query, true)
+			if q != "" {
+				syncMatches(q, true)
 			}
 		}
 	})
 
+	type scanKey struct {
+		query  string
+		msgRev uint64
+	}
 	firstWatch := true
-	ui.Watch(func() [2]uint64 {
+	ui.Watch(func() scanKey {
 		var msgRev uint64
 		if sig := spec.App.ViewSignal(sid, view); sig != nil {
 			msgRev = sig.WatchMessages()
 		}
-		return [2]uint64{find.WatchRev(), msgRev}
-	}, func(_, _ [2]uint64) {
+		return scanKey{query: querySig.Get(), msgRev: msgRev}
+	}, func(cur, _ scanKey) {
 		if firstWatch {
 			firstWatch = false
 			return
@@ -175,19 +168,13 @@ func buildChatFindBarMounted(spec ChatFindOverlaySpec, find *pane.ChatFindState)
 		if !find.IsOpen() {
 			return
 		}
-		if find.Query != querySig.Peek() {
-			querySig.Set(find.Query)
-		}
-		if find.FocusPending {
-			focusInput()
-		}
 		curMsgSig := spec.MessagesSig()
-		if !scanned || find.Query != lastQuery || curMsgSig != lastMsgSig {
-			queryChanged := !scanned || find.Query != lastQuery
+		if !scanned || cur.query != lastQuery || curMsgSig != lastMsgSig {
+			queryChanged := !scanned || cur.query != lastQuery
 			scanned = true
-			lastQuery = find.Query
+			lastQuery = cur.query
 			lastMsgSig = curMsgSig
-			syncMatches(find.Query, queryChanged)
+			syncMatches(cur.query, queryChanged)
 		}
 	})
 
@@ -201,14 +188,13 @@ func buildChatFindBarMounted(spec ChatFindOverlaySpec, find *pane.ChatFindState)
 		}),
 		s.ZIndex(36),
 	).Children(func() {
-		form.FindBar(form.FindBarSpec{
+		bar := form.FindBar(form.FindBarSpec{
 			BarKey:      paneScopedKey(cp, "chat-find-bar"),
 			InputKey:    paneScopedKey(cp, "chat-find-input"),
 			PrevKey:     paneScopedKey(cp, "chat-find-prev"),
 			NextKey:     paneScopedKey(cp, "chat-find-next"),
 			CloseKey:    paneScopedKey(cp, "chat-find-close"),
 			Query:       querySig,
-			Ref:         &find.InputHandle,
 			Placeholder: locales.ChatFindPlaceholder,
 			PrevLabel:   locales.ChatFindPrev,
 			NextLabel:   locales.ChatFindNext,
@@ -228,10 +214,10 @@ func buildChatFindBarMounted(spec ChatFindOverlaySpec, find *pane.ChatFindState)
 				}
 				return false
 			},
-			OnChange: func(v string) { find.SetQuery(v) },
-			OnPrev:   func() { stepMatch(-1) },
-			OnNext:   func() { stepMatch(+1) },
-			OnClose:  func() { find.Close() },
+			OnPrev:  func() { stepMatch(-1) },
+			OnNext:  func() { stepMatch(+1) },
+			OnClose: func() { find.Close() },
 		})
+		ui.OnCleanup(find.BindFocus(bar.Focus))
 	})
 }

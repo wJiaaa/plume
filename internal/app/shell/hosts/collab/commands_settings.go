@@ -76,8 +76,14 @@ func (b *Bridge) ExecuteSlashCommand(sessionID, name, args string) stateplugins.
 		b.ToggleSubagentPanel()
 		return stateplugins.CommandExecDispatched
 	}
-	if parentID == "" {
+	rawParent := cmp.Or(strings.TrimSpace(sessionID), strings.TrimSpace(app.ActiveSessionID()))
+	if rawParent == "" {
 		app.PushToast(ui.Toast{Title: locales.SideChatRequiresActiveSession(), Type: "info"})
+		return stateplugins.CommandExecBlocked
+	}
+	parentID, pErr := b.resolveSideChatTopParent(rawParent)
+	if pErr != nil {
+		app.PushToast(ui.Toast{Title: pErr.Error(), Type: "error"})
 		return stateplugins.CommandExecBlocked
 	}
 	prompt := strings.TrimSpace(args)
@@ -173,7 +179,12 @@ func (b *Bridge) CmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 			stateplugins.PluginCmdKEntry{
 				ID: "sidechat-new-tab", Group: actGroup, Title: m.SideChatCmdNewTabTitle(), Subtitle: m.SideChatCmdNewTabDesc(), Icon: icons.MessagesSquare,
 				Run: func() {
-					_, _ = b.OpenSideChatTab(SideChatOpenTabRequest{ParentSessionID: sid, NewTab: true})
+					topID, pErr := b.resolveSideChatTopParent(sid)
+					if pErr != nil {
+						app.PushToast(ui.Toast{Title: pErr.Error(), Type: "error"})
+						return
+					}
+					_, _ = b.OpenSideChatTab(SideChatOpenTabRequest{ParentSessionID: topID, NewTab: true})
 				},
 			},
 			stateplugins.PluginCmdKEntry{
@@ -239,15 +250,71 @@ func (b *Bridge) QueueActions(req stateplugins.QueueActionReq) []stateplugins.Qu
 	}}
 }
 
-// AskInSideChatFromSelection 将主对话选区内容作为引用投递至活跃或新建的侧聊标签页。
+// resolveSideChatTopParent 将子会话折叠至顶层祖先并拒绝已归档父会话，保证所有新建侧聊入口语义一致。
+func (b *Bridge) resolveSideChatTopParent(rawSessionID string) (string, error) {
+	sid := strings.TrimSpace(rawSessionID)
+	if sid == "" {
+		return "", errors.New(locales.SideChatRequiresActiveSession())
+	}
+	app := b.deps.App
+	if app == nil {
+		return sid, nil
+	}
+	seen := make(map[string]bool)
+	curID := sid
+	for {
+		if seen[curID] {
+			return "", errors.New(locales.SideChatParentCycle())
+		}
+		seen[curID] = true
+		sum, ok := app.FindSession(curID)
+		if !ok {
+			return curID, nil
+		}
+		if sum.Archived {
+			return "", errors.New(locales.SideChatArchivedParentForbidden())
+		}
+		if !sum.IsChild() {
+			return sum.ID, nil
+		}
+		nextParent := strings.TrimSpace(sum.ParentID())
+		if nextParent == "" {
+			return sum.ID, nil
+		}
+		curID = nextParent
+	}
+}
+
+func (b *Bridge) findAskInSideChatTargetTab(fc *panelframe.Controller, parentID string) int {
+	kindStr := string(statewf.PanelSideChat)
+	if fc.IsPanelOpen() {
+		if cur, ok := fc.ActiveTab(); ok && cur.Kind == kindStr {
+			return cur.ID
+		}
+	}
+	snap := fc.LayoutSnapshot(parentID)
+	for _, ref := range snap.Detached {
+		if ref.Kind == kindStr {
+			return ref.ID
+		}
+	}
+	return 0
+}
+
+// AskInSideChatFromSelection 将主对话选区内容作为引用投递至活跃（含 Popout 独立窗）或新建的侧聊标签页。
 func (b *Bridge) AskInSideChatFromSelection(sessionID, rawText, fromLabel string) {
 	fc := b.frameCtrl()
 	if b.sideChat == nil || fc == nil {
 		return
 	}
 	app := b.deps.App
-	parentID := cmp.Or(strings.TrimSpace(sessionID), strings.TrimSpace(app.ActiveSessionID()))
-	if parentID == "" {
+	rawParent := cmp.Or(strings.TrimSpace(sessionID), strings.TrimSpace(app.ActiveSessionID()))
+	if rawParent == "" {
+		return
+	}
+	parentID, pErr := b.resolveSideChatTopParent(rawParent)
+	if pErr != nil {
+		app.PushToast(ui.Toast{Title: pErr.Error(), Type: "error"})
 		return
 	}
 	clipped := strings.TrimSpace(rawText)
@@ -262,13 +329,7 @@ func (b *Bridge) AskInSideChatFromSelection(sessionID, rawText, fromLabel string
 		Text:     clipped,
 		FromRole: fromLabel,
 	}
-	var targetTabID int
-	if fc.IsPanelOpen() {
-		if cur, ok := fc.ActiveTab(); ok && cur.Kind == string(statewf.PanelSideChat) {
-			targetTabID = cur.ID
-		}
-	}
-	if targetTabID > 0 {
+	if targetTabID := b.findAskInSideChatTargetTab(fc, parentID); targetTabID > 0 {
 		if childID := panelsidechat.BoundChildSessionID(b.deps.SideChatHost, targetTabID); childID != "" {
 			quote.SessionID = childID
 		}
@@ -291,9 +352,8 @@ func (b *Bridge) AskInSideChatFromSelection(sessionID, rawText, fromLabel string
 			if !ok || tabID <= 0 {
 				return
 			}
-			if b.deps.SideChatHost != nil && b.deps.SideChatHost.AddChildQuote != nil {
-				b.deps.SideChatHost.AddChildQuote(tabID, sum.ID, quote.Text, quote.FromRole)
-			}
+			quote.SessionID = sum.ID
+			panelsidechat.DeliverQuote(b.deps.SideChatHost, tabID, quote)
 		})
 	})
 }

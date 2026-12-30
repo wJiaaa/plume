@@ -74,7 +74,7 @@ func (m *Module) execSpawnSession(ctx context.Context, tc *agent.ToolContext, in
 		return *errOut
 	}
 	callID := toolCallIDFrom(tc)
-	if in.ProposalID != "" && (in.Initiation != InitiationOwnInitiative || in.Title == "" || m.hasOwnedProposal(sid, in.ProposalID)) {
+	if in.ProposalID != "" && (in.Initiation != InitiationOwnInitiative || in.Title == "" || m.hasOwnedProposal(ctx, sid, in.ProposalID)) {
 		return m.execProposalContinue(ctx, sid, callID, sum, in)
 	}
 	if in.Title == "" {
@@ -98,8 +98,8 @@ func (m *Module) execProposalContinue(ctx context.Context, sid, callID string, s
 		return agent.ToolOutput{Content: fmt.Sprintf("Already started as %s.", startedID)}
 	}
 	prop, found := m.lookupOwnedProposal(sid, in.ProposalID)
-	if !found {
-		m.recoverSessionHistory(ctx, sid)
+	if !found || !m.loadState().hydrated[sid] {
+		m.ensureSessionHydrated(ctx, sid)
 		prop, found = m.lookupOwnedProposal(sid, in.ProposalID)
 	}
 	if !found {
@@ -350,29 +350,34 @@ func (m *Module) execHandOffToSession(ctx context.Context, tc *agent.ToolContext
 	}
 	finalTitle := cmp.Or(resp.Title, in.Title)
 	finalName := cmp.Or(resp.Name, name)
-	view := collabdata.SpawnProposalView{
-		ProposalID:       callID,
-		CallID:           callID,
-		Title:            finalTitle,
-		Prompt:           plan,
-		Name:             finalName,
-		UseWorktree:      in.UseWorktree || strings.TrimSpace(resp.WorktreePath) != "",
-		Model:            cmp.Or(resp.Model, in.Model),
-		ThinkingEffort:   effort,
-		OriginSessionID:  sid,
-		StartedSessionID: resp.SessionID,
-		WorktreePath:     resp.WorktreePath,
-		WorktreeBranch:   resp.WorktreeBranch,
-		CreatedAt:        m.now().UnixMilli(),
-		Status:           collabdata.ProposalStarted,
-		StartedStatus:    "running",
-		IsHandOff:        true,
+	pid := cmp.Or(callID, newShortID("handoff"))
+	prop := proposalRecord{
+		SpawnProposalView: collabdata.SpawnProposalView{
+			ProposalID:       pid,
+			CallID:           callID,
+			Title:            finalTitle,
+			Prompt:           plan,
+			Context:          string(ContextFork),
+			Name:             finalName,
+			UseWorktree:      in.UseWorktree || strings.TrimSpace(resp.WorktreePath) != "",
+			Model:            cmp.Or(resp.Model, in.Model),
+			ThinkingEffort:   effort,
+			OriginSessionID:  sid,
+			StartedSessionID: resp.SessionID,
+			WorktreePath:     resp.WorktreePath,
+			WorktreeBranch:   resp.WorktreeBranch,
+			CreatedAt:        m.now().UnixMilli(),
+			Status:           collabdata.ProposalStarted,
+			StartedStatus:    "running",
+			IsHandOff:        true,
+		},
+		LaunchedByCallID: callID,
 	}
-	detRaw, _ := json.Marshal(view)
+	m.storeProposal(prop)
 	return agent.ToolOutput{
 		Content: fmt.Sprintf(`Handed %q off to %s. Stop working on that task in this session. Don't repeat the introduction; answer their latest message now.`, finalTitle, formatHandle(finalName, resp.SessionID)),
 		Summary: locales.In(m.currentLocale()).SpawnSummaryHandedOff(finalTitle),
-		Details: detRaw,
+		Details: m.marshalProposalDetails(ctx, prop, sid),
 	}
 }
 
@@ -395,8 +400,8 @@ func (m *Module) execDismissTask(ctx context.Context, tc *agent.ToolContext, inp
 		return toolErr("proposal_id is required.")
 	}
 	prop, found := m.lookupOwnedProposal(sid, pid)
-	if !found {
-		m.recoverSessionHistory(ctx, sid)
+	if !found || !m.loadState().hydrated[sid] {
+		m.ensureSessionHydrated(ctx, sid)
 		prop, found = m.lookupOwnedProposal(sid, pid)
 	}
 	if !found {

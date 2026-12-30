@@ -65,11 +65,13 @@ func (a *app) wireDesktopHosts() {
 		},
 		PushToast: s.PushToast,
 		CloseLightbox: func() bool {
-			if !s.MainWindow().Lightbox.IsOpen() {
+			curWin := s.CurrentWindow()
+			if curWin == nil || !curWin.Lightbox.IsOpen() {
 				return false
 			}
-			s.CloseImageLightbox()
-			return true
+			curWin.CloseImageLightbox()
+			// 标注浮层挂载在主窗口：仅主窗同舞台交接时返回 true 启用无缝暗房淡入，副窗触发仅关闭副窗自身灯箱。
+			return !curWin.Popout
 		},
 		MediaDir:       func() string { return deskmedia.MediaDir(s) },
 		SaveFileDialog: saveDlg,
@@ -188,9 +190,8 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			},
 		},
 		SessionActionsHost: deskoverlays.SessionActionsHost{
-			ConfirmRevertMessage:      func() { sessionops.ConfirmRevertMessage(s) },
-			ContextManifestForSession: s.ContextManifestForSession,
-			ContextUsageForSession:    bind1HR2(s, &a.chat.composer, chatcomposer.ContextUsageForSession),
+			ConfirmRevertMessage:   func() { sessionops.ConfirmRevertMessage(s) },
+			ContextUsageForSession: bind1HR2(s, &a.chat.composer, chatcomposer.ContextUsageForSession),
 			CurrentContextUsage: func() (statediag.ContextUsageInfo, bool) {
 				return chatcomposer.CurrentContextUsage(s, &a.chat.composer)
 			},

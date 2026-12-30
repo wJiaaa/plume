@@ -77,9 +77,12 @@ func TestChatFindShortcutSearchJumpAndFoldExpand(t *testing.T) {
 		t.Fatalf("应渲染会话查找条占位文案 %q，texts=%q", m.ChatFindPlaceholder(), h.tester.Texts())
 	}
 
-	// 输入跨窗、折叠气泡与代码块的关键词。
-	find.SetQuery("needle_ancient")
+	// 直接在聚焦的查找条中输入，单源信号应即时同步到 find.Query() 并命中首轮历史与代码片段。
+	h.tester.Type("needle_ancient")
 	h.settle()
+	if find.Query() != "needle_ancient" {
+		t.Fatalf("在查找条直接键入后 find.Query() 应为 needle_ancient，got=%q", find.Query())
+	}
 
 	// 期望命中：首轮用户 1 + 首轮回复 1 + 折叠长用户 1 + 最新回复正文 1 + 代码块 1 = 5 处。
 	if len(find.Matches) != 5 {
@@ -87,6 +90,18 @@ func TestChatFindShortcutSearchJumpAndFoldExpand(t *testing.T) {
 	}
 	if !h.tester.HasText("1 / 5") {
 		t.Fatalf("查找计数应显示 1 / 5，texts=%q", h.tester.Texts())
+	}
+	// 查找条已打开时再次按 Cmd/Ctrl+F 应重新聚焦并全选已有查询词，直接键入可原地替换。
+	if h.app.ActivePane().PaneHandle.Valid() {
+		h.app.ActivePane().PaneHandle.Focus()
+		h.settle()
+	}
+	h.tester.Key(ui.Cmd, ui.KeyF)
+	h.settle()
+	h.tester.Type("needle_ancient")
+	h.settle()
+	if find.Query() != "needle_ancient" {
+		t.Fatalf("重开聚焦全选后键入应替换原词而非追加，got=%q", find.Query())
 	}
 	// 首处命中位于第 0 轮（原本在窗口外），视口窗口应已自动展开至包含第 0 轮。
 	if !h.tester.HasText("第一轮历史提问包含") {
@@ -118,8 +133,8 @@ func TestChatFindShortcutSearchJumpAndFoldExpand(t *testing.T) {
 	// Esc 关闭查找条并清理查询与命中。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if find.IsOpen() || find.Query != "" || len(find.Matches) != 0 {
-		t.Fatalf("按 Esc 应关闭查找条并清空状态：open=%v query=%q matches=%d", find.IsOpen(), find.Query, len(find.Matches))
+	if find.IsOpen() || find.Query() != "" || len(find.Matches) != 0 {
+		t.Fatalf("按 Esc 应关闭查找条并清空状态：open=%v query=%q matches=%d", find.IsOpen(), find.Query(), len(find.Matches))
 	}
 
 	// 再次打开后切换会话，查找条应自动关闭。

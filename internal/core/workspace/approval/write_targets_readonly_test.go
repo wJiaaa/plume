@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"plume/internal/core/workspace"
@@ -191,5 +192,88 @@ func TestApprovalWriteTargetsUnifiedHostProtectedPaths(t *testing.T) {
 		if !r.Risky {
 			t.Errorf("统一宿主保护清单目标写入在 PermissionAuto 下必须拦截：%s", cmd)
 		}
+	}
+}
+
+func TestGitSymlinkApprovalWriteDeleteAndGrantGuards(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("符号链接审批校验测试仅在类 Unix 平台运行")
+	}
+	ws := t.TempDir()
+	plain := filepath.Join(ws, "plain")
+	if err := os.MkdirAll(filepath.Join(plain, "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(plain, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("plain", filepath.Join(ws, ".git")); err != nil {
+		t.Skipf("无法创建符号链接：%v", err)
+	}
+	scope := workspace.Scope{CWD: ws, DataDir: filepath.Join(t.TempDir(), ".plume-mygo")}
+
+	// 1. EvaluateWrite 必须拦截 .git 软链管理文件写入且禁止永久授权。
+	for _, target := range []string{
+		filepath.Join(ws, ".git", "config"),
+		filepath.Join(ws, ".git", "hooks", "pre-commit"),
+		".git/config",
+	} {
+		wDec := EvaluateWrite(scope, target, PermissionAuto, false)
+		if !wDec.NeedAsk || !wDec.MustAskHuman || wDec.MaxGrant != GrantOnce {
+			t.Errorf("EvaluateWrite(%q) 应强制人审且 MaxGrant=GrantOnce，got=%+v", target, wDec)
+		}
+		if subj := WriteGrantSubject(scope, target); subj != "" {
+			t.Errorf("WriteGrantSubject(%q) 不得签发目录写键，got=%q", target, subj)
+		}
+	}
+
+	// 2. AssessCommand 必须封堵直接重定向、cd .git 后重定向、递归删除与 PLUME_MYGO_HOME 伪装。
+	for _, cmd := range []string{
+		`echo evil > .git/config`,
+		`cd .git && echo evil > config`,
+		`echo evil > .git/hooks/pre-commit`,
+		`rm -rf .git/hooks`,
+		`rm -rf .git/sub`,
+		`PLUME_MYGO_HOME=` + filepath.Join(ws, ".git", "config") + ` env`,
+	} {
+		r := AssessCommand(cmd, scope, PermissionAuto)
+		if !r.Risky {
+			t.Errorf("审批层必须拦截 .git 软链绕过命令：%s，got=%+v", cmd, r)
+		}
+	}
+	if r := AssessCommand(`echo ok > plain/note.txt`, scope, PermissionAuto); r.Risky {
+		t.Fatalf("普通工作区文件写入 plain/note.txt 不应被误拦：%+v", r)
+	}
+
+	// 3. .git 指向工作区外时 EvaluateWrite 必须硬拒绝（SymlinkEscape），命令行写入仍须拦截。
+	wsOut := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(wsOut, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	scopeOut := workspace.Scope{CWD: wsOut}
+	if wDec := EvaluateWrite(scopeOut, filepath.Join(wsOut, ".git", "config"), PermissionAuto, false); !wDec.Denied {
+		t.Fatalf(".git 软链逃逸到工作区外时 EvaluateWrite 必须 Denied，got=%+v", wDec)
+	}
+	if r := AssessCommand(`echo evil > .git/config`, scopeOut, PermissionAuto); !r.Risky || !r.MustAskHuman {
+		t.Fatalf(".git 软链逃逸命令必须拦截且强制人审，got=%+v", r)
+	}
+
+	// 4. .plume / .claude 软链指向普通目录时，WriteGrantSubject 同样必须按词法路径拒绝签发目录写键。
+	for _, hiddenDir := range []string{".plume", ".claude"} {
+		if err := os.Symlink("plain", filepath.Join(ws, hiddenDir)); err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range []string{
+			filepath.Join(ws, hiddenDir, "config.json"),
+			filepath.Join(ws, hiddenDir, "sub", "rules.md"),
+		} {
+			if subj := WriteGrantSubject(scope, target); subj != "" {
+				t.Errorf("WriteGrantSubject(%q) 命中 %s 软链段不得签发目录写键，got=%q", target, hiddenDir, subj)
+			}
+		}
+	}
+	if subj := WriteGrantSubject(scope, filepath.Join(ws, "plain", "note.txt")); !strings.HasPrefix(subj, "write:") {
+		t.Errorf("普通工作区子目录应正常签发目录写键，got=%q", subj)
 	}
 }

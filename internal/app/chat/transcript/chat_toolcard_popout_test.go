@@ -98,7 +98,7 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 		t.Fatalf("主窗 ToolCardReq.NewWebView 应调用主窗工厂，calls=%d", mainWVCalls)
 	}
 
-	// 2. 独立会话窗渲染：Popout=true, WindowID="session-<sid>", NewWebView 转发独立窗工厂且不串用主窗。
+	// 2. 独立会话窗渲染：Popout=true, WindowID=SessionWindowID(sid), NewWebView 转发独立窗工厂且不串用主窗。
 	popWin := &stubSessionPopoutWVWin{}
 	popSW := &state.SessionPopoutWindow{SessionID: "sess-pop-9", Win: popWin}
 	popPane := popSW.EnsurePane()
@@ -116,7 +116,7 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 		t.Fatal("独立会话窗应派发 BuildToolCard")
 	}
 	popReq := plug.reqs[len(plug.reqs)-1]
-	if !popReq.Popout || popReq.WindowID != "session-sess-pop-9" || popReq.NewWebView == nil {
+	if !popReq.Popout || popReq.WindowID != state.SessionWindowID("sess-pop-9") || popReq.NewWebView == nil {
 		t.Fatalf("独立会话窗 ToolCardReq 字段异常：popout=%v windowID=%q hasWV=%v", popReq.Popout, popReq.WindowID, popReq.NewWebView != nil)
 	}
 	_ = popReq.NewWebView(mygo.WebViewOptions{})

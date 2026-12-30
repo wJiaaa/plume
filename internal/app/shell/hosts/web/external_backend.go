@@ -3,6 +3,7 @@
 package webbridge
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -89,7 +90,8 @@ func toAPIPreviewArtifact(svc *deskweb.Service, snap webprev.PreviewSnapshot, re
 		LastCheckErrors: append([]string(nil), snap.LastCheckErrors...),
 		Published:       snap.Published, InPanel: svc.PreviewHost().IsMovedToPanel(snap.ID), ReadOnly: readOnly,
 		State: snap.State, Tweak: tweak, StateVersion: snap.StateVersion,
-		DirtyForModel: snap.DirtyForModel, UpdatedAtUnix: snap.UpdatedAt.Unix(),
+		DirtyForModel: snap.DirtyForModel, TweakDirty: svc.PreviewHost().TweakDirty(snap.ID),
+		UpdatedAtUnix: snap.UpdatedAt.Unix(),
 	}
 }
 
@@ -184,6 +186,20 @@ func (b *externalBackend) PreviewList(
 	return pluginapi.WebPreviewListResponse{Items: items, Limit: limit}, nil
 }
 
+func (b *externalBackend) isReadOnlyForSnapshot(wctx capabilities.ExternalWebContext, snapSessionID string) bool {
+	if wctx.ReadOnly || b == nil || b.bridge == nil {
+		return true
+	}
+	// 以宿主 IsSessionReadOnly 作为单一权威，防止空会话或调用方传入的陈旧 ReadOnly=false 绕过 fail-closed。
+	return b.bridge.IsSessionReadOnly(cmp.Or(strings.TrimSpace(snapSessionID), strings.TrimSpace(wctx.SessionID)))
+}
+
+func (b *externalBackend) notifyPreview() {
+	if b != nil && b.bridge != nil && b.bridge.panelCtrl != nil {
+		b.bridge.panelCtrl.NotifyPreview()
+	}
+}
+
 func (b *externalBackend) PreviewSetTweaks(
 	_ context.Context,
 	_ webhost.WebLease,
@@ -195,8 +211,27 @@ func (b *externalBackend) PreviewSetTweaks(
 		return pluginapi.PreviewArtifactView{}, webhost.ErrWebHostClosed
 	}
 	snapID := strings.TrimSpace(req.SnapshotID)
-	if _, ok := svc.PreviewStore().Get(snapID); !ok {
+	snap, ok := svc.PreviewStore().Get(snapID)
+	if !ok {
 		return pluginapi.PreviewArtifactView{}, webhost.ErrWebNotFound
+	}
+	if b.isReadOnlyForSnapshot(wctx, snap.SessionID) {
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebPermissionDenied
+	}
+	if req.Schema != nil {
+		rawSchema, err := json.Marshal(req.Schema)
+		if err != nil {
+			return pluginapi.PreviewArtifactView{}, webhost.ErrWebInvalidArgument
+		}
+		var schema webprev.TweakSchema
+		if err := json.Unmarshal(rawSchema, &schema); err != nil {
+			return pluginapi.PreviewArtifactView{}, webhost.ErrWebInvalidArgument
+		}
+		updated, err := svc.PreviewStore().UpdateTweak(snapID, schema)
+		if err != nil {
+			return pluginapi.PreviewArtifactView{}, mapDeskWebErr(err)
+		}
+		svc.PreviewHost().MergeTweakDefaults(snapID, updated)
 	}
 	if req.Reset {
 		svc.PreviewHost().ResetTweaks(snapID, req.Values)
@@ -205,12 +240,16 @@ func (b *externalBackend) PreviewSetTweaks(
 			svc.PreviewHost().UpdateTweakValue(snapID, k, v)
 		}
 	}
-	raw, _ := json.Marshal(req.Values)
-	snap, err := svc.PreviewStore().UpdateState(snapID, raw, !req.Reset)
-	if err != nil {
-		return pluginapi.PreviewArtifactView{}, mapDeskWebErr(err)
+	if len(bytes.TrimSpace(req.State)) > 0 {
+		if _, err := svc.PreviewStore().UpdateState(snapID, req.State, req.MarkDirty); err != nil {
+			return pluginapi.PreviewArtifactView{}, mapDeskWebErr(err)
+		}
 	}
-	return toAPIPreviewArtifact(svc, snap, wctx.ReadOnly), nil
+	b.notifyPreview()
+	if latest, exists := svc.PreviewStore().Get(snapID); exists {
+		snap = latest
+	}
+	return toAPIPreviewArtifact(svc, snap, false), nil
 }
 
 func (b *externalBackend) PreviewCapturePNG(
@@ -273,21 +312,77 @@ func (b *externalBackend) PreviewControl(
 	if !ok {
 		return pluginapi.PreviewArtifactView{}, webhost.ErrWebNotFound
 	}
+	deskLease := toDeskWebLease(lease)
+	if req.MountSeq > 0 {
+		surf := strings.TrimSpace(req.SurfaceID)
+		if surf == "" {
+			return pluginapi.PreviewArtifactView{}, webhost.ErrWebInvalidArgument
+		}
+		if curSeq := svc.CurrentSurfaceMountSeq(deskLease, surf); curSeq == 0 || curSeq != req.MountSeq {
+			return pluginapi.PreviewArtifactView{}, webhost.ErrWebPermissionDenied
+		}
+	}
+	ro := b.isReadOnlyForSnapshot(wctx, snap.SessionID)
+	sid := cmp.Or(strings.TrimSpace(snap.SessionID), wctx.SessionID)
 	switch strings.ToLower(strings.TrimSpace(req.Op)) {
-	case "move_to_panel":
-		if _, err := svc.PreviewHost().MoveToPanel(ctx, toDeskWebLease(lease), wctx.SessionID, req.SurfaceID, snapID); err != nil {
+	case "activate":
+		if _, err := svc.PreviewHost().ActivateInChat(ctx, deskLease, sid, req.SurfaceID, snapID); err != nil {
 			return pluginapi.PreviewArtifactView{}, mapDeskWebErr(err)
 		}
-	case "return_to_chat":
-		svc.PreviewHost().ReturnFromPanel(snapID)
-	case "deactivate_chat":
+	case "deactivate":
 		svc.PreviewHost().DeactivateChatToPoster(snapID, false)
-	case "close", "reload":
+	case "move_to_panel":
+		if _, err := svc.PreviewHost().MoveToPanel(ctx, deskLease, sid, req.SurfaceID, snapID); err != nil {
+			return pluginapi.PreviewArtifactView{}, mapDeskWebErr(err)
+		}
+	case "return_from_panel":
+		svc.PreviewHost().ReturnFromPanel(snapID)
+	case "reload":
+		if err := reloadExternalPreview(ctx, svc, deskLease, sid, req.SurfaceID, snapID); err != nil {
+			return pluginapi.PreviewArtifactView{}, mapDeskWebErr(err)
+		}
+	case "resize":
+		if req.Height > 0 {
+			if ro {
+				return pluginapi.PreviewArtifactView{}, webhost.ErrWebPermissionDenied
+			}
+			snap.Height = req.Height
+			if _, err := svc.PreviewStore().Upsert(snap); err != nil {
+				return pluginapi.PreviewArtifactView{}, mapDeskWebErr(err)
+			}
+		}
+	case "toggle_tweaks":
+		// PreviewHost 当前无持久化调参栏显隐态，此处仅触发 UI 刷新并回传最新快照。
+	case "close":
+		if ro {
+			return pluginapi.PreviewArtifactView{}, webhost.ErrWebPermissionDenied
+		}
 		svc.PreviewHost().DisposeSnapshots(snapID)
 	default:
 		return pluginapi.PreviewArtifactView{}, webhost.ErrWebInvalidArgument
 	}
-	return toAPIPreviewArtifact(svc, snap, wctx.ReadOnly), nil
+	b.notifyPreview()
+	if latest, exists := svc.PreviewStore().Get(snapID); exists {
+		snap = latest
+	}
+	return toAPIPreviewArtifact(svc, snap, ro), nil
+}
+
+func reloadExternalPreview(
+	ctx context.Context,
+	svc *deskweb.Service,
+	lease webpage.Lease,
+	sid, surfaceID, snapID string,
+) error {
+	if live := svc.PreviewHost().LiveHandle(snapID); live != nil && !live.IsDestroyed() {
+		return live.LoadURL(webprev.SnapshotURL(snapID))
+	}
+	if svc.PreviewHost().IsMovedToPanel(snapID) {
+		_, err := svc.PreviewHost().MoveToPanel(ctx, lease, sid, surfaceID, snapID)
+		return err
+	}
+	_, err := svc.PreviewHost().ActivateInChat(ctx, lease, sid, surfaceID, snapID)
+	return err
 }
 
 func (b *externalBackend) PreviewDeleteSession(

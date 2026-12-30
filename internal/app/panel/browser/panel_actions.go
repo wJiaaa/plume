@@ -47,12 +47,21 @@ func (st *browserPanelState) navigate(op, webTabID string) {
 	}
 	targetID := panelFirstNonEmpty(webTabID, st.activeWebTabID())
 	st.lastErr = ""
-	if st.host.Navigate != nil {
-		if err := st.host.Navigate(st.tab.ID, st.sessionID(), targetID, op); err != nil {
-			st.lastErr = err.Error()
-			st.bumpPanel()
-			return
-		}
+	if st.host.Navigate == nil {
+		st.refreshFromHost()
+		return
+	}
+	st.host.Navigate(st.tab.ID, st.sessionID(), targetID, op, st.finishPageAction)
+}
+
+func (st *browserPanelState) finishPageAction(err error) {
+	if st.disposed {
+		return
+	}
+	if err != nil {
+		st.lastErr = err.Error()
+		st.bumpPanel()
+		return
 	}
 	st.refreshFromHost()
 }
@@ -122,14 +131,11 @@ func (st *browserPanelState) navigateFromOmnibox(raw string, newTab bool) {
 	st.awaitingNavSync = true
 	st.blurAddrInput()
 	st.lastErr = ""
-	if st.host.OpenFromOmnibox != nil {
-		if err := st.host.OpenFromOmnibox(st.tab.ID, st.sessionID(), st.cwd, input, newTab); err != nil {
-			st.lastErr = err.Error()
-			st.bumpPanel()
-			return
-		}
+	if st.host.OpenFromOmnibox == nil {
+		st.refreshFromHost()
+		return
 	}
-	st.refreshFromHost()
+	st.host.OpenFromOmnibox(st.tab.ID, st.sessionID(), st.cwd, input, newTab, st.finishPageAction)
 }
 
 // toggleFavorite 直接切换 browser.json 单轨 StartPage.Apps 收藏项（彻底消除旧书签 KV 双轨）。
@@ -166,14 +172,11 @@ func (st *browserPanelState) applyViewport(vp browserdata.ViewportSpec) {
 		}
 	}
 	st.bumpPanel()
-	if st.host.SetViewport != nil {
-		if err := st.host.SetViewport(st.tab.ID, st.sessionID(), active.ID, norm); err != nil {
-			st.lastErr = err.Error()
-			st.bumpPanel()
-			return
-		}
+	if st.host.SetViewport == nil {
+		st.refreshFromHost()
+		return
 	}
-	st.refreshFromHost()
+	st.host.SetViewport(st.tab.ID, st.sessionID(), active.ID, norm, st.finishPageAction)
 }
 
 func (st *browserPanelState) toggleInspect(explicit *bool) {
@@ -339,18 +342,26 @@ func (st *browserPanelState) wakeDormantTab(webTabID string) {
 		return
 	}
 	st.wakingTabs[webTabID] = true
-	var err error
-	if st.host.WakeTab != nil {
-		err = st.host.WakeTab(st.tab.ID, st.sessionID(), webTabID)
-	} else if st.host.Navigate != nil {
-		err = st.host.Navigate(st.tab.ID, st.sessionID(), webTabID, "reload")
+	done := func(err error) {
+		if st.disposed {
+			return
+		}
+		if err != nil {
+			delete(st.wakingTabs, webTabID)
+			st.lastErr = err.Error()
+			st.bumpPanel()
+			return
+		}
+		st.pullHostSnapshot()
+		st.bumpLocal()
 	}
-	if err != nil {
-		delete(st.wakingTabs, webTabID)
-		st.lastErr = err.Error()
-		st.bumpPanel()
+	if st.host.WakeTab != nil {
+		st.host.WakeTab(st.tab.ID, st.sessionID(), webTabID, done)
 		return
 	}
-	st.pullHostSnapshot()
-	st.bumpLocal()
+	if st.host.Navigate != nil {
+		st.host.Navigate(st.tab.ID, st.sessionID(), webTabID, "reload", done)
+		return
+	}
+	done(nil)
 }

@@ -52,11 +52,9 @@ func BuildSideChatPane(a *state.App, h *Host, ref statewf.PanelTabRef, opts ...P
 	tab := host.ensureTab(ref)
 	c := ui.Current()
 
+	// TabState.ChildSessionID 是侧聊子会话绑定的唯一真源，快照仅作只读投影，绝不反写绑定态。
+	initChild := strings.TrimSpace(tab.ChildSessionID)
 	initSnap := sampleSnapshot(a, host, tab)
-	initChild := cmp.Or(strings.TrimSpace(tab.ChildSessionID), strings.TrimSpace(initSnap.ChildSessionID))
-	if initChild != "" && tab.ChildSessionID == "" {
-		tab.ChildSessionID = initChild
-	}
 
 	ctrl := &paneController{
 		app:             a,
@@ -145,10 +143,7 @@ func (c *paneController) refreshFromHost() {
 		return
 	}
 	snap := sampleSnapshot(c.app, c.host, c.tab)
-	childID := cmp.Or(strings.TrimSpace(c.tab.ChildSessionID), strings.TrimSpace(snap.ChildSessionID))
-	if childID != "" && c.tab.ChildSessionID == "" {
-		c.tab.ChildSessionID = childID
-	}
+	childID := strings.TrimSpace(c.tab.ChildSessionID)
 	if t := strings.TrimSpace(snap.Title); t != "" {
 		c.tab.Title = t
 	}
@@ -283,11 +278,17 @@ func (c *paneController) buildMainBody() {
 				return
 			}
 			if c.host.BuildChild != nil {
+				ref := c.ref
+				if c.tab != nil {
+					ref.Owner = c.tab.Owner
+				}
 				ui.Column().Key(c.viewKey+"-child-"+collabdata.SanitizeKey(childSessionID)).Style(
 					s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
 				).Children(func() {
 					c.buildLocalQuoteBar()
-					c.host.BuildChild(c.ref, childSessionID, c.buildTaskStrip)
+					if !c.host.BuildChild(ref, childSessionID, c.buildTaskStrip) {
+						c.buildEmptyCenter(c.viewKey+"-unavailable", true)
+					}
 				})
 				return
 			}
@@ -300,27 +301,31 @@ func (c *paneController) buildUnboundBody() {
 	ui.Column().Key(c.viewKey+"-unbound").Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
 	).Children(func() {
-		ui.Column().Style(
-			s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-			s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space12),
-		).Children(func() {
-			BuildEmptyState(c.viewKey + "-empty")
-			if c.host.BuildPendingComposer == nil && c.host.CreateSideChat != nil {
-				action.Button(action.ButtonSpec{
-					Key:      c.viewKey + "-start-btn",
-					Icon:     icons.Plus,
-					Label:    locales.SideChatStartButton,
-					Tone:     action.ToneSecondary,
-					Size:     action.SizeSM,
-					Disabled: c.creatingSig.Get,
-					OnClick:  c.startNewChildSession,
-				})
-			}
-		})
+		c.buildEmptyCenter(c.viewKey, c.host.BuildPendingComposer == nil)
 		if c.host.BuildPendingComposer != nil {
 			c.host.BuildPendingComposer()
 		}
 		c.buildTaskStrip()
+	})
+}
+
+func (c *paneController) buildEmptyCenter(keyPrefix string, showStartBtn bool) {
+	ui.Column().Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+		s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space12),
+	).Children(func() {
+		BuildEmptyState(keyPrefix + "-empty")
+		if showStartBtn && c.host.CreateSideChat != nil {
+			action.Button(action.ButtonSpec{
+				Key:      keyPrefix + "-start-btn",
+				Icon:     icons.Plus,
+				Label:    locales.SideChatStartButton,
+				Tone:     action.ToneSecondary,
+				Size:     action.SizeSM,
+				Disabled: c.creatingSig.Get,
+				OnClick:  c.startNewChildSession,
+			})
+		}
 	})
 }
 
@@ -333,5 +338,5 @@ func sampleSnapshot(a *state.App, h *Host, st *TabState) collabdata.SideChatPane
 		fallback = a.PanelSessionID()
 	}
 	parentID := st.Owner.ResolveSessionID(fallback)
-	return h.Snapshot(st.ID, parentID, st.ChildSessionID, st.Key)
+	return h.Snapshot(st.ID, parentID, st.ChildSessionID)
 }

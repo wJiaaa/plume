@@ -12,6 +12,8 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -249,4 +251,167 @@ func TestModelMenuEntryKeyboardScrollSearchCollapseAndFavorites(t *testing.T) {
 	}
 
 	assertModelMenuReactiveClean(t, tt)
+}
+
+func TestModelMenuAuxiliaryControlsPreserveKeyboardSubmitAndTabOrder(t *testing.T) {
+	effortOpts := []llm.ThinkingOption{
+		{ID: llm.ThinkingLow},
+		{ID: llm.ThinkingHigh, IsDefault: true},
+		{ID: llm.ThinkingMax},
+	}
+	models := makeLargeModelMenuCatalog(10)
+	for i := range models {
+		if i < 5 {
+			models[i].ModelID = fmt.Sprintf("gpt-5-%02d", i)
+			models[i].Name = fmt.Sprintf("gpt-5-%02d", i)
+		} else {
+			models[i].ModelID = fmt.Sprintf("claude-sonnet-%02d", i)
+			models[i].Name = fmt.Sprintf("claude-sonnet-%02d", i)
+		}
+		models[i].SupportsThinking = true
+		models[i].ThinkingOptions = effortOpts
+		models[i].SupportsFastMode = true
+	}
+
+	a := &state.App{
+		Models:   models,
+		ModelIdx: 0,
+	}
+	a.Prefs.SetReduceMotion("on")
+	cp := a.EnsurePanes().Primary
+	ps := a.PaneScopeFor(cp)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	p.Reduced = true
+	m := locales.In("zh-Hans")
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Justify(s.End)).Children(func() {
+			BuildModelTriggerFor(a, nil, false, cp)
+		})
+		BuildModelMenuFor(a, nil, a.MainWindow(), ps)
+	}, 640, 560)
+	defer tt.Close()
+
+	// 1. 搜索+侧栏态：点击品牌轨、收藏星、分组折叠、点阵滑杆、推理刻度与速度分段后，仍保留搜索焦点且 Enter 提交高亮模型。
+	tt.Frame()
+	if err := tt.Click("gpt-5-00"); err != nil {
+		t.Fatalf("打开模型菜单失败：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Claude"); err != nil {
+		t.Fatalf("点击 Claude 侧栏失败：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click(m.ModelMenuAll()); err != nil {
+		t.Fatalf("点击全部模型侧栏失败：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Hover("gpt-5-01"); err != nil {
+		t.Fatalf("悬停 gpt-5-01 失败：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click(m.ModelMenuFavoriteTooltip() + " gpt-5-01"); err != nil {
+		t.Fatalf("点击收藏星失败：%v", err)
+	}
+	tt.Frame()
+	if !a.IsModelStarred("openai/model-01") || !ps.ModelMenu.IsOpen() {
+		t.Fatalf("点击收藏星后应加入收藏且菜单保持打开：starred=%v open=%v", a.IsModelStarred("openai/model-01"), ps.ModelMenu.IsOpen())
+	}
+	if err := tt.Click("OpenAI"); err != nil {
+		t.Fatalf("点击 OpenAI 分组头折叠失败：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("OpenAI"); err != nil {
+		t.Fatalf("再次点击 OpenAI 分组头展开失败：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("调整推理强度"); err != nil {
+		t.Fatalf("点击推理强度滑杆失败：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("最高"); err != nil {
+		t.Fatalf("点击最高推理刻度失败：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("快速"); err != nil {
+		t.Fatalf("点击快速分段失败：%v", err)
+	}
+	tt.Frame()
+	if ThinkingEffortForPane(a, nil, cp) != llm.ThinkingMax || !PaneFastModeActive(a, nil, cp) {
+		t.Fatalf("底栏调节后推理与速度应生效：effort=%q fast=%v", ThinkingEffortForPane(a, nil, cp), PaneFastModeActive(a, nil, cp))
+	}
+	tt.Type("gpt-5-02")
+	tt.Frame()
+	if ps.ModelMenu.Query() != "gpt-5-02" {
+		t.Fatalf("点击辅助控件后搜索框应保留输入焦点，query=%q", ps.ModelMenu.Query())
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if ps.ModelMenu.IsOpen() || a.ModelIdx != 2 {
+		t.Fatalf("按 Enter 应提交高亮模型 gpt-5-02 并关闭菜单：open=%v idx=%d", ps.ModelMenu.IsOpen(), a.ModelIdx)
+	}
+
+	// 2. 键盘 Tab 仍可依次到达弹层内的辅助控件，保持完整键盘可达性。
+	if err := tt.Click("gpt-5-02"); err != nil {
+		t.Fatalf("重开模型菜单失败：%v", err)
+	}
+	tt.Frame()
+	reached := map[string]bool{}
+	for range 20 {
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		for _, lbl := range []string{m.ModelMenuAll(), "调整推理强度", "低", "快速"} {
+			if tt.Focused(lbl) {
+				reached[lbl] = true
+			}
+		}
+	}
+	for _, lbl := range []string{m.ModelMenuAll(), "调整推理强度", "低", "快速"} {
+		if !reached[lbl] {
+			t.Fatalf("Tab 键应仍能到达辅助控件 %q，reached=%v", lbl, reached)
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// 3. 紧凑无搜索框态（< 8 个模型）：点击触发按钮打开并点击推理刻度与速度分段后，Down+Enter 应提交高亮模型而非误触外侧触发器。
+	compact := &state.App{
+		Models:   models[:3],
+		ModelIdx: 0,
+	}
+	compact.Prefs.SetReduceMotion("on")
+	cpCompact := compact.EnsurePanes().Primary
+	psCompact := compact.PaneScopeFor(cpCompact)
+	ttCompact := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Justify(s.End)).Children(func() {
+			BuildModelTriggerFor(compact, nil, false, cpCompact)
+		})
+		BuildModelMenuFor(compact, nil, compact.MainWindow(), psCompact)
+	}, 640, 480)
+	defer ttCompact.Close()
+
+	ttCompact.Frame()
+	if err := ttCompact.Click("gpt-5-00"); err != nil {
+		t.Fatalf("打开紧凑模型菜单失败：%v", err)
+	}
+	ttCompact.Frame()
+	if err := ttCompact.Click("最高"); err != nil {
+		t.Fatalf("紧凑态点击最高刻度失败：%v", err)
+	}
+	ttCompact.Frame()
+	if err := ttCompact.Click("快速"); err != nil {
+		t.Fatalf("紧凑态点击快速分段失败：%v", err)
+	}
+	ttCompact.Frame()
+	ttCompact.Key(0, ui.KeyDown)
+	ttCompact.Frame()
+	ttCompact.Key(0, ui.KeyEnter)
+	ttCompact.Frame()
+	if psCompact.ModelMenu.IsOpen() || compact.ModelIdx != 1 {
+		t.Fatalf("紧凑态点击底栏控件后按 Down+Enter 应提交 model-01 并关闭菜单：open=%v idx=%d", psCompact.ModelMenu.IsOpen(), compact.ModelIdx)
+	}
+	assertModelMenuReactiveClean(t, tt)
+	assertModelMenuReactiveClean(t, ttCompact)
 }

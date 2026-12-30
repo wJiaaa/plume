@@ -140,7 +140,7 @@ func ConsumesEscape(h *Host, tabID int) bool {
 	if st == nil {
 		return false
 	}
-	return isElementFocused(st.Handle) || (st.SearchOpen && isElementFocused(st.SearchHandle))
+	return isElementFocused(st.Handle) || (st.SearchOpen && st.SearchBar.InputFocused())
 }
 
 // NeedsCloseConfirm 报告关闭指定终端标签前是否因存在运行中前台进程而需要二次确认。

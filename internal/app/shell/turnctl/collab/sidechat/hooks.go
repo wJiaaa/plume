@@ -56,6 +56,7 @@ func (m *Module) buildSideChildContextPatch(ctx context.Context, side session.Su
 	var upsert []agent.ContextContribution
 	var remove []string
 	if recs, err := m.store().Records(ctx, parentID); err == nil {
+		m.ensureReadMarkHydrated(ctx, parentID, side.ID, recs)
 		mark := ReadMark{ParentID: parentID, LastSeq: -1}
 		if raw, ok := m.marks.Load(side.ID); ok {
 			mark = raw.(ReadMark)
@@ -241,6 +242,80 @@ func (m *Module) isParentPlanReadOnly(ctx context.Context, parentID string) bool
 	return false
 }
 
+// OnTurnStarted 在父会话真实出队启动新一轮时，将已离队的 DispatchQueued 派单推进为 DispatchRunning。
+func (m *Module) OnTurnStarted(ctx context.Context, sessionID, _ string) {
+	sid := strings.TrimSpace(sessionID)
+	if m == nil || m.svc == nil || sid == "" {
+		return
+	}
+	stillQueued, queueListed := m.listQueuedItemKeys(ctx, sid)
+	if !queueListed {
+		return
+	}
+	now := m.now().UnixMilli()
+	changed := false
+	for _, rec := range m.dispatches.snapshotSorted() {
+		if rec.Item.ParentSessionID != sid || rec.Item.Status != collabdata.DispatchQueued {
+			continue
+		}
+		qid := cmp.Or(rec.Item.QueueItemID, rec.Item.TaskID)
+		if qid == "" || stillQueued[qid] {
+			continue
+		}
+		rec.Item.Status = collabdata.DispatchRunning
+		m.dispatches.upsert(rec, now)
+		changed = true
+		if rec.LedgerRegistered || rec.Mode == "direct" {
+			_, _, _ = m.svc.UpdateTask(ctx, ModuleID, collab.UpdateTaskRequest{
+				TaskID: rec.Item.TaskID,
+				State:  delivery.TaskRunning,
+			})
+		}
+	}
+	if changed {
+		m.notifyListeners(sid)
+	}
+}
+
+// OnSessionArchived 在会话归档时清除未读并中止关联未结派单，避免归档后遗留虚假活跃任务条。
+func (m *Module) OnSessionArchived(ctx context.Context, sessionID string, archived bool) {
+	sid := strings.TrimSpace(sessionID)
+	if m == nil || sid == "" || !archived {
+		return
+	}
+	m.unreadBySide.Delete(sid)
+	affected := map[string]bool{sid: true}
+	var stoppedIDs []string
+	now := m.now().UnixMilli()
+	for _, rec := range m.dispatches.snapshotSorted() {
+		if rec.Item.ParentSessionID != sid && rec.Item.ChildSessionID != sid && rec.Item.TargetSessionID != sid {
+			continue
+		}
+		if rec.Item.Status != collabdata.DispatchPending &&
+			rec.Item.Status != collabdata.DispatchQueued &&
+			rec.Item.Status != collabdata.DispatchRunning {
+			continue
+		}
+		rec.Item.Status = collabdata.DispatchStopped
+		m.dispatches.upsert(rec, now)
+		affected[rec.Item.ParentSessionID] = true
+		if (rec.LedgerRegistered || rec.Mode == "direct") && rec.Item.TaskID != "" {
+			stoppedIDs = append(stoppedIDs, rec.Item.TaskID)
+		}
+	}
+	if m.svc != nil {
+		for _, tid := range stoppedIDs {
+			_, _ = m.svc.CancelTask(ctx, ModuleID, collab.CancelTaskRequest{
+				TaskID: tid,
+				Reason: "session_archived",
+			})
+		}
+	}
+	for pid := range affected {
+		m.notifyListeners(pid)
+	}
+}
+
 // OnTurnFinished 处理任意会话轮次结束：兜底提交或丢弃两阶段送达、更新未读并收敛派单与账本终态。
 func (m *Module) OnTurnFinished(ctx context.Context, sessionID, outcome string) {
 	sid := strings.TrimSpace(sessionID)
@@ -305,6 +380,10 @@ func (m *Module) OnSessionTruncated(
 		if rec.Item.ParentSessionID != pid {
 			continue
 		}
+		// 父会话截断仅撤回目标为 main 的派单，独立发往 new / here / existing 的派单不受影响。
+		if dest := strings.ToLower(strings.TrimSpace(rec.Item.Destination)); dest != "" && dest != "main" {
+			continue
+		}
 		if rec.Item.Status == collabdata.DispatchPending ||
 			rec.Item.Status == collabdata.DispatchQueued ||
 			rec.Item.Status == collabdata.DispatchRunning {
@@ -333,13 +412,15 @@ func (m *Module) OnSessionDeleted(_ context.Context, sessionID string) {
 		})
 	}
 	m.changes.forgetSession(sid)
-	m.dispatches.items.Range(func(k, v any) bool {
+	m.dispatches.items.Range(func(_, v any) bool {
 		rec := v.(dispatchRecord)
 		if rec.Item.ParentSessionID == sid || rec.Item.ChildSessionID == sid {
-			m.dispatches.items.Delete(k)
+			m.dispatches.deleteRecord(rec)
 		}
 		return true
 	})
+	m.hydratedSides.Delete(sid)
+	m.hydratedMarks.Delete(sid)
 	m.parentCancelNotes.Delete(sid)
 	m.pendingCancelGen.Delete(sid)
 	m.unreadBySide.Delete(sid)
@@ -365,19 +446,7 @@ func (m *Module) reconcileDispatchesOnTurnFinished(ctx context.Context, sid, out
 		nextState = delivery.TaskStopped
 		stopReason = "parent_turn_cancelled"
 	}
-	stillQueued := map[string]bool{}
-	queueListed := false
-	if listRes, err := m.svc.ListParentQueue(ctx, collab.ParentListRequest{ParentSessionID: sid}); err == nil {
-		queueListed = true
-		for _, it := range listRes.Items {
-			stillQueued[it.ID] = true
-			if it.Delivery != nil {
-				if tid := strings.TrimSpace(it.Delivery.ToolCallID); tid != "" {
-					stillQueued[tid] = true
-				}
-			}
-		}
-	}
+	stillQueued, queueListed := m.listQueuedItemKeys(ctx, sid)
 	now := m.now().UnixMilli()
 	for _, rec := range m.dispatches.snapshotSorted() {
 		if dispatchTargetSID(rec.Item) != sid {
@@ -396,30 +465,40 @@ func (m *Module) reconcileDispatchesOnTurnFinished(ctx context.Context, sid, out
 				})
 			}
 		case collabdata.DispatchQueued:
+			// Queued -> Running 统一由 OnTurnStarted 在真实出队启动时触发，此处仅收敛取消且已离队的条目。
 			qid := cmp.Or(rec.Item.QueueItemID, rec.Item.TaskID)
-			if rec.Item.ParentSessionID != sid || !queueListed || qid == "" || stillQueued[qid] {
+			if outcome != "cancelled" || rec.Item.ParentSessionID != sid || !queueListed || qid == "" || stillQueued[qid] {
 				continue
 			}
-			st := collabdata.DispatchRunning
-			lState := delivery.TaskRunning
-			reason := ""
-			if outcome == "cancelled" {
-				st = collabdata.DispatchStopped
-				lState = delivery.TaskStopped
-				reason = stopReason
-			}
-			rec.Item.Status = st
+			rec.Item.Status = collabdata.DispatchStopped
 			m.dispatches.upsert(rec, now)
 			affected[rec.Item.ParentSessionID] = true
 			if rec.LedgerRegistered || rec.Mode == "direct" {
 				_, _, _ = m.svc.UpdateTask(ctx, ModuleID, collab.UpdateTaskRequest{
 					TaskID:     rec.Item.TaskID,
-					State:      lState,
-					StopReason: reason,
+					State:      delivery.TaskStopped,
+					StopReason: stopReason,
 				})
 			}
 		}
 	}
+}
+
+func (m *Module) listQueuedItemKeys(ctx context.Context, parentID string) (map[string]bool, bool) {
+	stillQueued := map[string]bool{}
+	listRes, err := m.svc.ListParentQueue(ctx, collab.ParentListRequest{ParentSessionID: parentID})
+	if err != nil {
+		return stillQueued, false
+	}
+	for _, it := range listRes.Items {
+		stillQueued[it.ID] = true
+		if it.Delivery != nil {
+			if tid := strings.TrimSpace(it.Delivery.ToolCallID); tid != "" {
+				stillQueued[tid] = true
+			}
+		}
+	}
+	return stillQueued, true
 }
 
 func (m *Module) rewindMarksForParent(parentID string, remaining []session.Record) {

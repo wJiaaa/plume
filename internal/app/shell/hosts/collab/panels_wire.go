@@ -106,38 +106,18 @@ func (b *Bridge) wireSideChatPanelHost() {
 			}
 		})
 	}
-	sh.Snapshot = func(tabID int, parentID, childID, tabKey string) collabdata.SideChatPanelSnapshot {
+	sh.Snapshot = func(tabID int, parentID, childID string) collabdata.SideChatPanelSnapshot {
 		cid := strings.TrimSpace(childID)
-		if cid == "" {
-			if suffix, ok := strings.CutPrefix(strings.TrimSpace(tabKey), string(statewf.PanelSideChat)+":"); ok {
-				cid = strings.TrimSpace(suffix)
-			}
-		}
 		if b.sideChat == nil {
-			return collabdata.SideChatPanelSnapshot{ParentSessionID: parentID, ChildSessionID: cid, TabKey: tabKey}
+			return collabdata.SideChatPanelSnapshot{ParentSessionID: parentID, ChildSessionID: cid}
 		}
-		return b.sideChat.PanelSnapshot(b.lifeCtx(), parentID, cid, tabKey, panelsidechat.HasOpenCloseConfirm(sh, tabID))
+		return b.sideChat.PanelSnapshot(b.lifeCtx(), parentID, cid, panelsidechat.HasOpenCloseConfirm(sh, tabID))
 	}
 	sh.BuildChild = b.buildSideChatChild
 	sh.BuildPendingComposer = func() { chatcomposer.BuildPendingChildComposer(app) }
 	sh.AddChildQuote = b.addSideChatChildQuote
 	sh.RefillChildDraft = b.refillSideChatChildDraft
-	sh.CreateSideChat = func(parentID, initialPrompt string, done func(string, error)) {
-		if b.sideChat == nil {
-			if done != nil {
-				done("", fmt.Errorf("sidechat module unavailable"))
-			}
-			return
-		}
-		app.RT.Spawn(func() {
-			ctx, cancel := context.WithTimeout(b.lifeCtx(), 10*time.Second)
-			defer cancel()
-			sum, err := b.sideChat.CreateSideChatSession(ctx, parentID, initialPrompt)
-			if done != nil {
-				app.RT.PostUI(func() { done(sum.ID, err) })
-			}
-		})
-	}
+	sh.CreateSideChat = b.createSideChatSessionAsync
 	sh.DeleteSideChat = b.deleteSideChatSessionAsync
 	sh.SideSessionHasMessages = func(childSessionID string) bool {
 		return b.sideChat != nil && b.sideChat.SideSessionHasMessages(b.lifeCtx(), childSessionID)
@@ -148,22 +128,7 @@ func (b *Bridge) wireSideChatPanelHost() {
 		app.SavePreferences()
 		return nil
 	}
-	sh.DispatchAction = func(req collabdata.SideChatDispatchActionRequest, done func(collabdata.SideChatDispatchActionResult, error)) {
-		if b.sideChat == nil {
-			if done != nil {
-				done(collabdata.SideChatDispatchActionResult{}, fmt.Errorf("sidechat module unavailable"))
-			}
-			return
-		}
-		app.RT.Spawn(func() {
-			ctx, cancel := context.WithTimeout(b.lifeCtx(), 10*time.Second)
-			defer cancel()
-			res, err := b.sideChat.ExecuteDispatchAction(ctx, req)
-			if done != nil {
-				app.RT.PostUI(func() { done(res, err) })
-			}
-		})
-	}
+	sh.DispatchAction = b.dispatchSideChatActionAsync
 	sh.OpenNewTab = func(parentID string) {
 		_, _ = b.OpenSideChatTab(SideChatOpenTabRequest{ParentSessionID: parentID, NewTab: true})
 	}
@@ -177,23 +142,33 @@ func (b *Bridge) wireSideChatPanelHost() {
 	sh.NotifyOverlayOpen = func(_ int, _ bool) { app.PanelSignals().BumpFrame() }
 }
 
-func (b *Bridge) buildSideChatChild(ref statewf.PanelTabRef, childSessionID string, aboveComposer func()) {
+func (b *Bridge) buildSideChatChild(ref statewf.PanelTabRef, childSessionID string, aboveComposer func()) bool {
 	app := b.deps.App
 	sh := b.deps.SideChatHost
 	if !turnhost.VerifyChildSessionOwnership(app, collabsidechat.ModuleID, ref.Owner.SessionID, ref.Owner.SessionID, childSessionID, false) {
-		return
+		return false
 	}
 	if b.sideChatChildPanes == nil {
 		b.sideChatChildPanes = map[int]*chattranscript.ChildPane{}
+	}
+	if b.sideChatPaneIDs == nil {
+		b.sideChatPaneIDs = map[int]string{}
 	}
 	cp := b.sideChatChildPanes[ref.ID]
 	if cp == nil {
 		cp = chattranscript.NewChildPane(b.deps.TranscriptHost)
 		b.sideChatChildPanes[ref.ID] = cp
 	}
-	paneID := fmt.Sprintf("sidechat-%d-%s", ref.ID, childSessionID)
+	winID, mountSeq := panelsidechat.MountGeneration(sh, ref.ID)
+	winID = cmp.Or(winID, strings.TrimSpace(ref.Owner.WindowID), state.MainWindowID)
+	paneID := formatSideChatPaneID(ref.ID, winID, mountSeq, childSessionID)
+	b.sideChatPaneIDs[ref.ID] = paneID
 	ui.OnCleanup(func() {
+		// 仅释放匹配本窗口挂载代际的窗格，防止 Detach/Dock 切窗时旧窗晚到卸载误杀新窗活跃窗格。
 		cp.Release(paneID)
+		if b.sideChatPaneIDs[ref.ID] == paneID {
+			delete(b.sideChatPaneIDs, ref.ID)
+		}
 		if cp.Empty() && b.sideChatChildPanes[ref.ID] == cp {
 			delete(b.sideChatChildPanes, ref.ID)
 		}
@@ -206,6 +181,43 @@ func (b *Bridge) buildSideChatChild(ref statewf.PanelTabRef, childSessionID stri
 		EmptySlot:         func() { panelsidechat.BuildEmptyState("sidechat-empty-" + paneID) },
 		AboveComposerSlot: aboveComposer,
 		ClaimApprovals:    true,
+	})
+	return true
+}
+
+func (b *Bridge) createSideChatSessionAsync(parentID, initialPrompt string, done func(string, error)) {
+	if b.sideChat == nil {
+		if done != nil {
+			done("", fmt.Errorf("sidechat module unavailable"))
+		}
+		return
+	}
+	app := b.deps.App
+	app.RT.Spawn(func() {
+		ctx, cancel := context.WithTimeout(b.lifeCtx(), 10*time.Second)
+		defer cancel()
+		sum, err := b.sideChat.CreateSideChatSession(ctx, parentID, initialPrompt)
+		if done != nil {
+			app.RT.PostUI(func() { done(sum.ID, err) })
+		}
+	})
+}
+
+func (b *Bridge) dispatchSideChatActionAsync(req collabdata.SideChatDispatchActionRequest, done func(collabdata.SideChatDispatchActionResult, error)) {
+	if b.sideChat == nil {
+		if done != nil {
+			done(collabdata.SideChatDispatchActionResult{}, fmt.Errorf("sidechat module unavailable"))
+		}
+		return
+	}
+	app := b.deps.App
+	app.RT.Spawn(func() {
+		ctx, cancel := context.WithTimeout(b.lifeCtx(), 10*time.Second)
+		defer cancel()
+		res, err := b.sideChat.ExecuteDispatchAction(ctx, req)
+		if done != nil {
+			app.RT.PostUI(func() { done(res, err) })
+		}
 	})
 }
 
@@ -238,13 +250,25 @@ func (b *Bridge) discardSideChatChildDrafts(sessionID string) {
 	}
 }
 
+func formatSideChatPaneID(tabID int, windowID string, mountSeq uint64, childSessionID string) string {
+	return fmt.Sprintf("sidechat-%d-%s-%d-%s", tabID, collabdata.SanitizeKey(cmp.Or(strings.TrimSpace(windowID), state.MainWindowID)), mountSeq, childSessionID)
+}
+
+func (b *Bridge) activeSideChatPaneID(tabID int, childSessionID string) string {
+	if paneID := b.sideChatPaneIDs[tabID]; paneID != "" {
+		return paneID
+	}
+	winID, mountSeq := panelsidechat.MountGeneration(b.deps.SideChatHost, tabID)
+	return formatSideChatPaneID(tabID, winID, mountSeq, childSessionID)
+}
+
 func (b *Bridge) addSideChatChildQuote(tabID int, childSessionID, quoteText, fromRole string) bool {
 	app := b.deps.App
 	if fromRole != "user" {
 		fromRole = "assistant"
 	}
 	if cp := b.sideChatChildPanes[tabID]; cp != nil {
-		paneID := fmt.Sprintf("sidechat-%d-%s", tabID, childSessionID)
+		paneID := b.activeSideChatPaneID(tabID, childSessionID)
 		if p := cp.Lookup(paneID); p != nil {
 			comp := p.EnsureComposer()
 			comp.Quotes = append(comp.Quotes, pane.DraftQuote{
@@ -275,7 +299,7 @@ func (b *Bridge) refillSideChatChildDraft(tabID int, childSessionID, draftText s
 	if cp == nil {
 		return false
 	}
-	paneID := fmt.Sprintf("sidechat-%d-%s", tabID, childSessionID)
+	paneID := b.activeSideChatPaneID(tabID, childSessionID)
 	p := cp.Lookup(paneID)
 	if p == nil {
 		return false

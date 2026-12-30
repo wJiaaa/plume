@@ -55,7 +55,6 @@ type ctxPopoverView struct {
 	r                   ui.Reader[theme.Palette]
 	reducedFn           func() bool
 	usage               *ui.Memo[ctxUsageSnap]
-	manifest            *ui.Memo[ctxManifestSnap]
 	onOpenFile          func(path, title string)
 	canHandoffNewChat   func() bool
 	onHandoffNewSession func()
@@ -162,24 +161,6 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 				lastSnap = snap
 				return snap
 			}, nil)
-			manifestMemo := ui.NewMemoFunc(func() ctxManifestSnap {
-				_ = a.app.WatchStageNav()
-				_ = a.app.WatchViewsRev()
-				_ = compSig.WatchDraftRev()
-				_ = ps.WatchContextOpen()
-				sid := resolveSessionID()
-				if sig := a.app.ViewSignal(sid, a.app.ViewForPane(ps.Pane)); sig != nil {
-					_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
-				}
-				if sid == "" || a.host.ContextManifestForSession == nil {
-					return ctxManifestSnap{}
-				}
-				info, ok := a.host.ContextManifestForSession(sid)
-				if !ok {
-					return ctxManifestSnap{}
-				}
-				return ctxManifestSnap{info: info, ok: true}
-			}, nil)
 			closePopover := func() {
 				if win.AnchorPaneID == ps.PaneID {
 					win.ClearAnchorPane()
@@ -187,7 +168,7 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 				ps.SetContextOpen(false)
 			}
 			v := &ctxPopoverView{
-				c: c, r: r, reducedFn: reducedFn, usage: usageMemo, manifest: manifestMemo,
+				c: c, r: r, reducedFn: reducedFn, usage: usageMemo,
 				activeMain: activeMain, activeCache: activeCache, memoryFilesOpen: memoryFilesOpen,
 				onOpenFile: func(path, title string) {
 					if a.host.OpenMemoryFilePreview != nil {
@@ -231,9 +212,6 @@ func (v *ctxPopoverView) render() {
 			snap := v.usage.Get()
 			return snap.info.Measured && snap.stepTotal > 0
 		}, v.renderCacheSection)
-		ui.Show(func() bool {
-			return v.manifest != nil && v.manifest.Get().ok
-		}, v.renderManifestSection)
 		ui.Show(func() bool { return v.usage.Get().info.Ratio >= 0.80 }, func() {
 			ui.Column().Key("ctx-near-limit").Style(
 				s.Width(s.Fill), s.Padding(theme.Space8, 8, 0, 8), s.Gap(theme.Space6),

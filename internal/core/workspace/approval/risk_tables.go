@@ -168,13 +168,12 @@ func matchesSecretGlob(tok string) bool {
 	return secretGlobPattern.MatchString(tok)
 }
 
-// isMustAskWriteTarget 判断写目标是否命中自保护配置、项目敏感配置区（.plume/*、.claude/*、.mcp.json）、持久化后门或高危凭证路径（与 workspace.CheckWrite 100% 对齐）。
-func isMustAskWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bool {
-	if strings.TrimSpace(rawTarget) == "" {
+// isMustAskWriteTarget 判断双视写目标是否命中自保护配置、项目敏感配置区（.plume/*、.claude/*、.mcp.json）、持久化后门或高危凭证路径（与 workspace.CheckWrite 100% 对齐）。
+func isMustAskWriteTarget(scope workspace.Scope, target workspace.PathPair, homeDir string) bool {
+	abs := target.Canon
+	if abs == "" && target.Lexical == "" {
 		return false
 	}
-	expanded := expandShellHomePrefix(rawTarget, homeDir)
-	abs := workspace.ExpandAndAbs(scope.CWD, expanded)
 	if workspace.IsPlumeProtectedConfigOrSkillsPath(abs) {
 		return true
 	}
@@ -184,7 +183,7 @@ func isMustAskWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bool
 	if workspace.IsProjectSensitiveConfigPath(abs) {
 		return true
 	}
-	if workspace.IsPersistenceOrCredWritePath(abs) {
+	if workspace.IsPersistenceOrCredWritePath(target.Lexical) || workspace.IsPersistenceOrCredWritePath(abs) {
 		return true
 	}
 	if homeDir != "" {
@@ -210,17 +209,15 @@ func isMustAskWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bool
 	return false
 }
 
-// isProtectedWriteTarget 判断目标路径是否属于系统敏感目录、用户凭据目录或主目录顶层 Shell 启动文件。
-func isProtectedWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bool {
-	if strings.TrimSpace(rawTarget) == "" {
+// isProtectedWriteTarget 判断双视写目标路径是否属于系统敏感目录、用户凭据目录或主目录顶层 Shell 启动文件。
+func isProtectedWriteTarget(scope workspace.Scope, target workspace.PathPair, homeDir string) bool {
+	abs := target.Canon
+	if abs == "" && target.Lexical == "" {
 		return false
 	}
-	expanded := expandShellHomePrefix(rawTarget, homeDir)
-	slash := filepath.ToSlash(expanded)
-	if winProtectedRe.MatchString(slash) {
+	if winProtectedRe.MatchString(filepath.ToSlash(target.Lexical)) || winProtectedRe.MatchString(filepath.ToSlash(abs)) {
 		return true
 	}
-	abs := workspace.ExpandAndAbs(scope.CWD, expanded)
 	if workspace.IsScratchPath(scope.ScratchDirs, abs) {
 		return false
 	}
@@ -229,7 +226,7 @@ func isProtectedWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bo
 		allRoots = append(allRoots, scope.CWD)
 	}
 	allRoots = append(allRoots, scope.ExtraRoots...)
-	if workspace.IsSensitiveWritePathForRoots(allRoots, abs) {
+	if workspace.IsSensitiveWritePathForRoots(allRoots, target.Lexical) || workspace.IsSensitiveWritePathForRoots(allRoots, abs) {
 		return true
 	}
 	if homeDir != "" {

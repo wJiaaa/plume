@@ -843,7 +843,6 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("凭预检 ID 发布交互预览失败，got isErr=%v content=%s", pubOut.IsError, pubOut.Content)
 	}
 
-	previewPanelSurfID := string(statewf.PanelWebPreview)
 	h.app.nativeWeb.OpenNativeWebPreviewPanel(sid, "demo-widget")
 	h.applyUntil("原生交互预览面板创建并挂载活页面", func() bool {
 		h.tester.Frame()
@@ -852,6 +851,12 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	})
 	h.settle()
 	assertReactiveClean(t, h.tester, "交互预览面板挂载")
+
+	previewTab, ok := h.findPanelTab(statewf.PanelWebPreview)
+	if !ok {
+		t.Fatal("未找到已打开的交互预览面板标签")
+	}
+	previewPanelSurfID := h.app.nativeWeb.PanelCtrl().PreviewSurfaceID(previewTab.ID)
 
 	livePreview := drv.latestPreviewPage("demo-widget")
 	if livePreview == nil || livePreview.IsDestroyed() {

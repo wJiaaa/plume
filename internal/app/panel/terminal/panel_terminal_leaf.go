@@ -16,6 +16,7 @@ import (
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/form"
 )
 
 // TerminalFactory 创建终端实例，默认使用 terminal.New，测试可替换为自定义 shell 或故障替身。
@@ -23,33 +24,53 @@ type TerminalFactory func(opts terminal.Options) (*terminal.Terminal, error)
 
 // TabState 持有单个终端面板标签的完整私有运行态（主线程独占，零互斥锁）。
 type TabState struct {
-	ID                 int
-	Owner              statewf.PanelOwnerKey
-	Number             int
-	Gen                int
-	Dir                string
-	DirIsFallbackHome  bool
-	Term               *terminal.Terminal
-	Title              string
-	ShellStatus        terminal.ShellStatus
-	CustomTitle        string
-	Exited             bool
-	ExitCode           int
-	InitErr            string
-	SearchOpen         bool
-	SearchFocusPending bool
-	SearchQuery        string
-	SearchHandle       ui.Element
-	SearchStatus       terminal.SearchStatus
-	TermDarkMix        float32
-	TermDarkMixSet     bool
-	TermThemeBg        s.Color
-	TermThemeFg        s.Color
-	TermFontFamily     string
-	TermFontSize       float32
-	Handle             ui.Element
-	uiCtx              *ui.Context
-	Visible            bool
+	ID                int
+	Owner             statewf.PanelOwnerKey
+	Number            int
+	Gen               int
+	Dir               string
+	DirIsFallbackHome bool
+	Term              *terminal.Terminal
+	Title             string
+	ShellStatus       terminal.ShellStatus
+	CustomTitle       string
+	Exited            bool
+	ExitCode          int
+	InitErr           string
+	SearchOpen        bool
+	SearchBar         *form.FindBarElement
+	SearchStatus      terminal.SearchStatus
+	searchQuerySig    *ui.Signal[string]
+	TermDarkMix       float32
+	TermDarkMixSet    bool
+	TermThemeBg       s.Color
+	TermThemeFg       s.Color
+	TermFontFamily    string
+	TermFontSize      float32
+	Handle            ui.Element
+	uiCtx             *ui.Context
+	Visible           bool
+}
+
+// SearchQuerySignal 返回终端查找查询词的单一响应式信号源（零值安全惰性初始化）。
+func (st *TabState) SearchQuerySignal() *ui.Signal[string] {
+	if st == nil {
+		return nil
+	}
+	if st.searchQuerySig == nil {
+		st.searchQuerySig = ui.NewSignal("")
+	}
+	return st.searchQuerySig
+}
+
+func (st *TabState) setSearchQuery(q string) {
+	if st == nil {
+		return
+	}
+	if q == "" && st.searchQuerySig == nil {
+		return
+	}
+	st.SearchQuerySignal().Set(q)
 }
 
 type terminalRestoreBlobV1 struct {
@@ -97,8 +118,8 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 	st.DirIsFallbackHome = false
 	st.CustomTitle = strings.TrimSpace(payload.CustomTitle)
 	st.SearchOpen = false
-	st.SearchFocusPending = false
-	st.SearchQuery = ""
+	st.SearchBar = nil
+	st.setSearchQuery("")
 	st.SearchStatus = terminal.SearchStatus{}
 	st.Visible = true
 	l.v.startTerminal(st)
@@ -132,16 +153,13 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 	return snap, true
 }
 
-// SetVisible 更新终端标签的显隐态；隐藏时仅清理查找聚焦等瞬态，保持活 PTY 零中断运行。
+// SetVisible 更新终端标签的显隐态，保持活 PTY 零中断运行。
 func (l *Leaf) SetVisible(tabID int, visible bool) {
 	st := l.h.tab(tabID)
 	if st == nil {
 		return
 	}
 	st.Visible = visible
-	if !visible {
-		st.SearchFocusPending = false
-	}
 }
 
 // Dispose 彻底停止并释放指定终端标签的 PTY 进程、移除私有运行态表项并清理关联托管元数据（幂等）。
@@ -152,7 +170,8 @@ func (l *Leaf) Dispose(tabID int) {
 	if st := l.h.tab(tabID); st != nil {
 		l.v.stopTerminal(st)
 		st.SearchOpen = false
-		st.SearchFocusPending = false
+		st.SearchBar = nil
+		st.setSearchQuery("")
 		st.Visible = false
 		delete(l.h.tabs, tabID)
 		l.v.notifyTerminalMetaAndFrame()

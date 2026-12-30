@@ -4,7 +4,6 @@ package panelctrl
 
 import (
 	"cmp"
-	"fmt"
 	"net/url"
 	"path"
 	"strings"
@@ -80,7 +79,7 @@ func (c *Controller) SampleBrowserSnapshot(sessionID, surfaceID string) BrowserP
 		rawTabs = mgr.ListTabs(poolSID)
 	}
 
-	pinKey := cmp.Or(surf, poolSID)
+	pinKey := c.resolveSurfaceID(poolSID, surf)
 	aggLock := mgr.AgentLock(poolSID)
 	activeAgents := mgr.ActiveAgentSessions(poolSID)
 	if !aggLock.Locked && len(activeAgents) == 0 {
@@ -199,11 +198,7 @@ func (c *Controller) BrowserPanelTabMeta(panelTabID int, m locales.Messages) sta
 	rawSID := c.resolveSessionForPanelTab(panelTabID)
 	poolSID := c.resolvePoolSID(rawSID)
 	baseKind := string(statewf.PanelBrowser)
-	surfID := ""
-	if panelTabID > 0 {
-		surfID = fmt.Sprintf("%s:%d", baseKind, panelTabID)
-	}
-	pinKey := cmp.Or(surfID, poolSID)
+	surfID := c.BrowserSurfaceID(panelTabID)
 	meta := stateplugins.PanelTabMeta{
 		Title: m.BrowserPanelTitle(),
 		Watch: c.notifier.watch,
@@ -240,7 +235,7 @@ func (c *Controller) BrowserPanelTabMeta(panelTabID int, m locales.Messages) sta
 		if tab.ID == activeID {
 			meta.Title = title
 		}
-		inline = append(inline, c.buildInlineBrowserTab(mgr, panelTabID, poolSID, baseKind, surfID, pinKey, tab, title, activeID, canMoveOut))
+		inline = append(inline, c.buildInlineBrowserTab(mgr, panelTabID, poolSID, baseKind, surfID, tab, title, activeID, canMoveOut))
 	}
 	meta.InlineTabs = inline
 	return meta
@@ -249,7 +244,7 @@ func (c *Controller) BrowserPanelTabMeta(panelTabID int, m locales.Messages) sta
 func (c *Controller) buildInlineBrowserTab(
 	mgr *deskweb.BrowserManager,
 	panelTabID int,
-	poolSID, baseKind, surfID, pinKey string,
+	poolSID, baseKind, surfID string,
 	t deskweb.TabInfo,
 	title, activeID string,
 	canMoveOut bool,
@@ -283,15 +278,15 @@ func (c *Controller) buildInlineBrowserTab(
 		AgentColors:       agColors,
 		AgentQueued:       agQueued,
 		AgentCount:        len(t.ActiveAgents),
-		OnSelect:          func() { c.selectInlineTab(mgr, poolSID, pinKey, tid) },
+		OnSelect:          func() { c.selectInlineTab(mgr, poolSID, surfID, tid) },
 		OnClose:           func() { c.closeInlineTab(mgr, panelTabID, poolSID, baseKind, surfID, tid) },
 		OnToggleMute:      func() { c.toggleMute(poolSID, tid) },
 		OnMoveToNewWindow: moveOutFn,
 	}
 }
 
-func (c *Controller) selectInlineTab(mgr *deskweb.BrowserManager, poolSID, pinKey, tabID string) {
-	c.SetUserPinnedTab(pinKey, true)
+func (c *Controller) selectInlineTab(mgr *deskweb.BrowserManager, poolSID, surfID, tabID string) {
+	c.SetUserPinnedTab(surfID, true)
 	// UI 交互切页忽略标签并发关闭的瞬时错误，并立即触发局部刷新。
 	_, _ = mgr.SwitchTab(poolSID, tabID, false)
 	c.NotifyLocal()

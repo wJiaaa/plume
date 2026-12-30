@@ -163,6 +163,20 @@ func (c *Controller) RecoverCrash(sessionID, tabID string) bool {
 	return false
 }
 
+// CaptureBrowserTabScreenshot 在后台异步抓取指定浏览器标签页的 PNG 截图（用户发起，不受 Agent 锁阻断）。
+func (c *Controller) CaptureBrowserTabScreenshot(ctx context.Context, sessionID, tabID string) (deskweb.ScreenshotResult, error) {
+	svc := c.Service()
+	if svc == nil || svc.BrowserManager() == nil {
+		return deskweb.ScreenshotResult{}, webpage.ErrDriverUnavailable
+	}
+	poolSID := c.canonicalPoolKey(sessionID)
+	handle, _ := svc.BrowserManager().ResolveControlHandle(poolSID, strings.TrimSpace(tabID))
+	if handle == nil {
+		return deskweb.ScreenshotResult{}, deskweb.ErrTabNotFound
+	}
+	return handle.Screenshot(ctx)
+}
+
 // SecurityPromptPage 返回指定标签页的安全提示控制接口（证书信任、HTTP 认证与设备权限）。
 func (c *Controller) SecurityPromptPage(sessionID, tabID string) deskweb.SecurityPromptPage {
 	svc := c.Service()
@@ -204,9 +218,11 @@ func (c *Controller) SetSurfaceVisible(sessionID, surfaceID string, panelTabID i
 	if surfID != "" {
 		mgr.SilenceSurfaceMedia(poolSID, surfID)
 	}
-	if !hasOtherVisibleBrowserSurface(c.activeSessionID(), c.deps.PanelCtrl, c, poolSID, panelTabID) {
-		mgr.SilenceSessionMedia(poolSID)
+	if alt := findOtherVisibleBrowserSurface(c.activeSessionID(), c.deps.PanelCtrl, c, poolSID, panelTabID); alt != "" {
+		c.rememberPrimarySurface(poolSID, alt)
+		return
 	}
+	mgr.SilenceSessionMedia(poolSID)
 }
 
 // OpenVerificationTab 在主线程揭示目标浏览器面板并确定权威租约与表面后，于后台协程打开人机验证页。

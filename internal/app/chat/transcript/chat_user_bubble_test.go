@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -237,4 +238,46 @@ func absDiffInt(a, b int) int {
 		return a - b
 	}
 	return b - a
+}
+
+func TestUserBubbleSkillMentionCoexistsWithInlineMath(t *testing.T) {
+	app := newWiringTestApp()
+	app.Prefs.SetReduceMotion("on")
+	app.Composer.Ac.Skills = []pane.LocalSkill{
+		{Name: "plan", Path: "/tmp/skills/plan/SKILL.md"},
+		{Name: "review", Path: "/tmp/skills/review/SKILL.md"},
+	}
+	cp := app.Composer.Panes.Primary
+	cp.SessionID = "bubble-skill-math"
+	msg := &statetranscript.ChatMessage{
+		Id:   12,
+		Seq:  1,
+		Mine: true,
+		Done: true,
+		Text: "先用 $plan 和 $review 检查，再计算 $x^2$ 结果。",
+	}
+	sv := &state.SessionView{Id: cp.SessionID, Messages: []*statetranscript.ChatMessage{msg}}
+	app.Views[sv.Id] = sv
+	chips := map[ui.Element]map[int]string{}
+
+	tt := ui.NewTester(func() {
+		newView(app, &Host{}).buildUserBubbleFor(sv, cp, msg,
+			func() bool { return true }, func() bool { return false }, false, nil, nil, nil,
+			func() float32 { return 560 }, chips, nil)
+	}, 640, 240)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	// 两枚技能引用均应保留为技能芯片，不得被单美元公式吞没。
+	if !tt.HasText("$plan") || !tt.HasText("$review") {
+		t.Fatalf("技能引用芯片缺失：texts=%q", tt.Texts())
+	}
+	// 行内公式 $x^2$ 应被渲染为公式内联对象（不再残留原始字面量 "$x^2$"）。
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "$x^2$") {
+			t.Fatalf("行内公式 $x^2$ 不应退化为原始文本：texts=%q", tt.Texts())
+		}
+	}
+	assertCleanReactive(t, tt)
 }

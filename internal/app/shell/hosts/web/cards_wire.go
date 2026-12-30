@@ -57,7 +57,12 @@ func (b *Bridge) OpenNativeWebPreviewPanel(sessionID, snapshotID string) {
 				title = snap.Title
 			}
 		}
-		b.returnWebPageToChat(panelwebpreview.OpenSnapshot(b.previewHostRef, ref, snapshotID, title))
+		if prev := panelwebpreview.OpenSnapshot(b.previewHostRef, ref, snapshotID, title); prev != "" {
+			b.returnWebPageToChat(prev)
+		}
+		if b.panelCtrl != nil {
+			b.panelCtrl.NotifyPreview()
+		}
 	}
 }
 

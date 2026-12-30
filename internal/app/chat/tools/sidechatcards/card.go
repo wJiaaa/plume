@@ -69,7 +69,7 @@ func BuildCard(spec CardSpec, host Host) {
 		}
 	}
 	if host.ListPeers != nil {
-		initPeers = collabdata.EligiblePeers(item.ChildSessionID, initPeers, host.ListPeers(item.ParentSessionID, item.ChildSessionID))
+		initPeers = collabdata.EligiblePeers(item.ChildSessionID, host.ListPeers(item.ParentSessionID, item.ChildSessionID))
 	}
 
 	prefix := cmp.Or(strings.TrimSpace(spec.KeyPrefix), "sidechat-dispatch")
@@ -139,7 +139,7 @@ func (c *cardController) refreshFromHost() {
 		}
 	}
 	if c.host.ListPeers != nil {
-		nextPeers := collabdata.EligiblePeers(cur.ChildSessionID, c.peersSig.Peek(), c.host.ListPeers(cur.ParentSessionID, cur.ChildSessionID))
+		nextPeers := collabdata.EligiblePeers(cur.ChildSessionID, c.host.ListPeers(cur.ParentSessionID, cur.ChildSessionID))
 		c.peersSig.Set(nextPeers)
 	}
 }
@@ -430,6 +430,29 @@ func (c *cardController) buildResolvedRow(targetID, dest string, canJump bool) {
 	}
 
 	if canJump && c.host.OpenSession != nil {
+		c.buildJumpableResolvedRow(targetID, tipFn, isFailedFn, renderInner)
+		return
+	}
+
+	ui.Row().Key(c.cardKey+"-done").Style(
+		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Align(s.Center), s.Gap(theme.Space4),
+	).Tooltip(tipFn).Children(func() {
+		renderInner(false)
+		ui.Show(isFailedFn, func() { c.buildRetryIconButton("-done-retry") })
+	})
+	c.buildResolvedErrorNotice()
+}
+
+func (c *cardController) buildJumpableResolvedRow(
+	targetID string,
+	tipFn func() string,
+	isFailedFn func() bool,
+	renderInner func(interactive bool),
+) {
+	// 重试按钮必须与 ClickableBox 并列放在外层 Row 内，既保证可跳转失败卡片可独立重试又避免嵌套点击误触。
+	ui.Row().Key(c.cardKey+"-jump-row").Style(
+		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Align(s.Center), s.Gap(theme.Space4),
+	).Children(func() {
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key: c.cardKey + "-jump-" + collabdata.SanitizeKey(targetID),
 			Label: func() string {
@@ -443,39 +466,32 @@ func (c *cardController) buildResolvedRow(targetID, dest string, canJump bool) {
 			Height:  24,
 			Align:   s.Center,
 			ExtraStyle: []s.Attr{
-				s.AlignSelf(s.Start),
+				s.Shrink(1),
+				s.MinWidth(0),
 				s.MaxWidth(s.Percent(100)),
 				theme.HoverOf(c.r),
 			},
-			OnClick: func() {
-				c.host.OpenSession(targetID)
-			},
+			OnClick: func() { c.host.OpenSession(targetID) },
 			Children: func(_ primitive.InteractiveState) {
 				renderInner(true)
 			},
 		})
-		c.buildResolvedErrorNotice()
-		return
-	}
-
-	ui.Row().Key(c.cardKey+"-done").Style(
-		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Align(s.Center), s.Gap(theme.Space4),
-	).Tooltip(tipFn).Children(func() {
-		renderInner(false)
-		ui.Show(isFailedFn, func() {
-			action.IconButton(action.IconSpec{
-				Key:        c.cardKey + "-done-retry",
-				Icon:       icons.RotateCcw,
-				Label:      locales.CommonRetry,
-				Tooltip:    locales.CommonRetry,
-				Size:       20,
-				IconSize:   11,
-				ShrinkZero: true,
-				OnClick:    c.recoverFailedDispatch,
-			})
-		})
+		ui.Show(isFailedFn, func() { c.buildRetryIconButton("-jump-retry") })
 	})
 	c.buildResolvedErrorNotice()
+}
+
+func (c *cardController) buildRetryIconButton(keySuffix string) {
+	action.IconButton(action.IconSpec{
+		Key:        c.cardKey + keySuffix,
+		Icon:       icons.RotateCcw,
+		Label:      locales.CommonRetry,
+		Tooltip:    locales.CommonRetry,
+		Size:       20,
+		IconSize:   11,
+		ShrinkZero: true,
+		OnClick:    c.recoverFailedDispatch,
+	})
 }
 
 func (c *cardController) recoverFailedDispatch() {
@@ -518,8 +534,9 @@ func resolveDestIcon(dest string, st collabdata.SideChatDispatchStatus) *ui.SVG 
 
 func mergeDispatchItem(cur, incoming collabdata.SideChatDispatchItem) collabdata.SideChatDispatchItem {
 	out := cur
-	out.TaskID = cmp.Or(strings.TrimSpace(incoming.TaskID), cur.TaskID)
-	out.CallID = cmp.Or(strings.TrimSpace(incoming.CallID), cur.CallID)
+	// CallID 与 TaskID 为不可变派单标识，仅在本地为空时回填，绝不覆盖既有值。
+	out.CallID = cmp.Or(cur.CallID, strings.TrimSpace(incoming.CallID))
+	out.TaskID = cmp.Or(cur.TaskID, strings.TrimSpace(incoming.TaskID))
 	out.QueueItemID = cmp.Or(strings.TrimSpace(incoming.QueueItemID), cur.QueueItemID)
 	out.ParentSessionID = cmp.Or(strings.TrimSpace(incoming.ParentSessionID), cur.ParentSessionID)
 	out.ChildSessionID = cmp.Or(strings.TrimSpace(incoming.ChildSessionID), cur.ChildSessionID)

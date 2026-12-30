@@ -40,7 +40,7 @@ The native UI rules below apply where the app uses package `ui`; preserve a web 
 
 ## Plume-Specific Contracts & Verification (Single Source of Truth)
 
-Plume's repository-specific MyGo `v1.0.0-beta.18` pitfalls, zero-rebuild theme/locale rules, UI composition gates (`U1–U7`), and two-tier verification commands live in `spec/` — load only the matching files instead of duplicating rules here:
+Plume's repository-specific MyGo `v1.0.0-beta.19` pitfalls, zero-rebuild theme/locale rules, UI composition gates (`U1–U7`), and two-tier verification commands live in `spec/` — load only the matching files instead of duplicating rules here:
 
 - MyGo 1.0 runtime, theme transitions, zero-rebuild locale, and 26 CI-enforced pitfalls (`P1–P28`): `spec/tech/mygo-runtime.md`
 - L2 atomic UI primitives and `U1–U7` composition gates: `spec/tech/ui-design-system.md`

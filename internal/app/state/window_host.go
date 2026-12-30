@@ -345,10 +345,11 @@ func ExtractPopoutWebViewFactory(win PopoutWindow) func(mygo.WebViewOptions) *my
 }
 
 // ResolveSessionWebViewTarget 解析当前对话流/审批/代码块所属窗口（主窗或独立会话弹出窗）及其 WebView 构造工厂。
+// 独立会话窗统一返回 SessionWindowID（与 WindowScope.WindowID / ComposerAboveReq.WindowID 单一事实源一致）。
 func ResolveSessionWebViewTarget(a *App, cp *pane.ChatPane) (popout bool, windowID string, newWV func(mygo.WebViewOptions) *mygo.WebView) {
-	windowID = "main"
+	windowID = MainWindowID
 	if sw := a.WindowPopout(); sw != nil {
-		return true, "session-" + sw.SessionID, ExtractPopoutWebViewFactory(sw.Win)
+		return true, SessionWindowID(sw.SessionID), ExtractPopoutWebViewFactory(sw.Win)
 	}
 	if a != nil {
 		var renderPane *pane.ChatPane
@@ -360,15 +361,18 @@ func ResolveSessionWebViewTarget(a *App, cp *pane.ChatPane) (popout bool, window
 				continue
 			}
 			if sw := a.PopoutWindowForPane(cand.ID); sw != nil {
-				return true, "session-" + sw.SessionID, ExtractPopoutWebViewFactory(sw.Win)
+				return true, SessionWindowID(sw.SessionID), ExtractPopoutWebViewFactory(sw.Win)
 			}
 			if cand.SessionID != "" {
 				if sw := a.SessionWindows[cand.SessionID]; sw != nil {
-					return true, "session-" + sw.SessionID, ExtractPopoutWebViewFactory(sw.Win)
+					return true, SessionWindowID(sw.SessionID), ExtractPopoutWebViewFactory(sw.Win)
 				}
-				return true, "session-" + cand.SessionID, nil
+				return true, SessionWindowID(cand.SessionID), nil
 			}
-			return true, "session-", nil
+			if cand.ID != "" {
+				return true, cand.ID, nil
+			}
+			return true, SessionWindowID(""), nil
 		}
 		newWV = WrapWebViewFactory(a.Host.NewWebView)
 	}

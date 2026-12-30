@@ -3,8 +3,6 @@
 package sidechat
 
 import (
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 
 	statewf "plume/internal/app/state/workflow"
@@ -38,7 +36,6 @@ type CloseConfirmState struct {
 type TabState struct {
 	ID             int
 	Owner          statewf.PanelOwnerKey
-	Key            string
 	ChildSessionID string
 	Title          string
 	TabIndex       int
@@ -58,9 +55,10 @@ type Host struct {
 	// WatchLocal 订阅宿主侧聊状态变更通知，返回幂等取消函数。
 	WatchLocal func(c *ui.Context, fn func()) func()
 	// Snapshot 读取指定侧聊标签当前的纯值面板快照（零 pluginapi / 零 KV 重复状态）。
-	Snapshot func(tabID int, parentID, childID, tabKey string) collabdata.SideChatPanelSnapshot
-	// BuildChild 挂载绑定了 childSessionID 的原生子对话窗格，并通过 aboveComposer 渲染 TaskStrip。
-	BuildChild func(ref statewf.PanelTabRef, childSessionID string, aboveComposer func())
+	Snapshot func(tabID int, parentID, childID string) collabdata.SideChatPanelSnapshot
+	// BuildChild 挂载绑定了 childSessionID 的原生子对话窗格，并通过 aboveComposer 渲染 TaskStrip；
+	// 返回 false 表示子会话已失效或归属校验未通过，由面板视图回退为空态与新建入口（杜绝静默白屏）。
+	BuildChild func(ref statewf.PanelTabRef, childSessionID string, aboveComposer func()) bool
 	// BuildPendingComposer 在尚未绑定子会话时挂载零焦点占位输入框（对接 composer.BuildPendingChildComposer）。
 	BuildPendingComposer func()
 	// AddChildQuote 向已挂载的侧聊子会话输入框注入结构化引文芯片，返回是否已接管展示。
@@ -116,14 +114,10 @@ func (h *Host) ensureTab(ref statewf.PanelTabRef) *TabState {
 		st = &TabState{
 			ID:      ref.ID,
 			Owner:   ref.Owner.Normalized(),
-			Key:     strings.TrimSpace(ref.Key),
 			Visible: true,
 		}
 		h.tabs[ref.ID] = st
 		return st
-	}
-	if key := strings.TrimSpace(ref.Key); key != "" {
-		st.Key = key
 	}
 	if !ref.Owner.IsDraft() || st.Owner.IsDraft() {
 		st.Owner = ref.Owner.Normalized()

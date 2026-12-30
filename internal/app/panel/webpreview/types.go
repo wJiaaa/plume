@@ -35,6 +35,7 @@ type TabState struct {
 	Title            string
 	Visible          bool
 	MountSeq         uint64
+	ActivateSeq      uint64
 }
 
 // PageAction 是一个要等网页截图或加载的动作：宿主在后台执行，结果确定后回到界面线程调用一次 done。

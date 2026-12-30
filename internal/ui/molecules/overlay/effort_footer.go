@@ -209,7 +209,7 @@ func buildSteppedEffortDotSlider(
 	}
 	slider := ui.SliderBase(sliderSig, 0, float64(maxIdx), ui.SliderOptions{Step: 1}).Key(keyPrefix+"-slider").Style(
 		s.Width(s.Fill), s.Height(24), s.Cursor(theme.ControlCursor()),
-	).Label(labelFn)
+	).Label(labelFn).KeepFocus()
 
 	syncSliderSignal := func(idx int) {
 		if float64(idx) == sliderSig.Peek() {
@@ -513,7 +513,7 @@ func buildEffortStopLabels(
 							}),
 						)
 					},
-				})
+				}).KeepFocus()
 			})
 		}
 	})

@@ -193,8 +193,10 @@ func (a *view) moveOrCopyFilePaths(st *TabState, srcs []string, dstDir string, c
 				if a.app.RT != nil && a.app.RT.HasDispatch() {
 					a.app.RT.Dispatch(func() {})
 				}
-				if a.app.Host.FocusMainWindow != nil {
+				if !win.Popout && a.app.Host.FocusMainWindow != nil {
 					a.app.Host.FocusMainWindow()
+				} else if win.Popout {
+					a.app.NotifyPopoutWindows()
 				}
 				return true
 			}
@@ -312,8 +314,10 @@ func (a *view) requestPermanentDeleteFiles(st *TabState, paths []string) {
 	if a.app.RT != nil && a.app.RT.HasDispatch() {
 		a.app.RT.Dispatch(func() {})
 	}
-	if a.app.Host.FocusMainWindow != nil {
+	if !win.Popout && a.app.Host.FocusMainWindow != nil {
 		a.app.Host.FocusMainWindow()
+	} else if win.Popout {
+		a.app.NotifyPopoutWindows()
 	}
 }
 

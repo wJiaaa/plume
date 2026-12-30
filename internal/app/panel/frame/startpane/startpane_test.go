@@ -539,6 +539,99 @@ func TestStartPanePluginsPopoverZeroJitterOnPressHold(t *testing.T) {
 	assertNoReactiveIssues(t, tester)
 }
 
+func TestStartPaneCustomizePopoverKeepFocusAndKeyboardToggle(t *testing.T) {
+	st := &statewf.StartPaneState{}
+	spPrefs := prefs.StartPanePrefs{}
+	rev := ui.NewSignal[uint64](0)
+	data := startpane.ViewData{
+		Quick:   []startpane.QuickEntry{{Key: "files", Title: "项目文件", Icon: icons.Folder}},
+		Reduced: true,
+	}
+	host := startpane.Host{
+		Revision:            rev,
+		IsSectionHidden:     func(id startpane.SectionID) bool { return spPrefs.IsSectionHidden(string(id)) },
+		ToggleSectionHidden: func(id startpane.SectionID) { spPrefs = spPrefs.ToggleSectionHidden(string(id)) },
+		ShowAllSections:     func() { spPrefs = spPrefs.ShowAllSections() },
+		HiddenCount:         func() int { return spPrefs.HiddenCount() },
+	}
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+	localeReady := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(p))
+		ui.Show(localeReady, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				startpane.Build(st, data, host)
+				startpane.BuildOverlays(st, data, host)
+			})
+		})
+	}, 640, 640)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	localeReady.Set(true)
+	tester.Frame()
+	tester.Frame()
+
+	lbl := startpane.LabelsFor("zh-Hans")
+	bgItem := lbl.ToggleSectionAria(lbl.SectionTitle(startpane.SectionBackgroundTasks))
+	modItem := lbl.ToggleSectionAria(lbl.SectionTitle(startpane.SectionModifiedFiles))
+	skillItem := lbl.ToggleSectionAria(lbl.SectionTitle(startpane.SectionSkillsUsed))
+
+	if err := tester.Click("自定义分区"); err != nil {
+		t.Fatalf("打开自定义分区菜单失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click(bgItem); err != nil {
+		t.Fatalf("点击后台任务菜单项失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Hover(modItem); err != nil {
+		t.Fatalf("悬停修改的文件失败：%v", err)
+	}
+	tester.Frame()
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if !st.CustomizeMenuOpen || !spPrefs.IsSectionHidden(string(startpane.SectionModifiedFiles)) || !spPrefs.IsSectionHidden(string(startpane.SectionBackgroundTasks)) {
+		t.Fatalf("点击一项再悬停另一项后按 Enter 应切换新高亮项且不误关菜单：open=%v hidden=%d", st.CustomizeMenuOpen, spPrefs.HiddenCount())
+	}
+	tester.Key(0, ui.KeySpace)
+	tester.Frame()
+	if spPrefs.IsSectionHidden(string(startpane.SectionModifiedFiles)) {
+		t.Fatal("按 Space 应再次切换当前高亮项为显示状态")
+	}
+
+	if err := tester.Click(lbl.ShowAllSections); err != nil {
+		t.Fatalf("点击全部显示失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Hover(skillItem); err != nil {
+		t.Fatalf("悬停使用过的技能失败：%v", err)
+	}
+	tester.Frame()
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if !spPrefs.IsSectionHidden(string(startpane.SectionSkillsUsed)) {
+		t.Fatal("点击全部显示后悬停目标项并按 Enter 应切换该目标项")
+	}
+
+	// Tab 仍可顺序聚焦菜单内部按钮并由 Enter 直接激活当前聚焦项。
+	foundTabItem := false
+	for range 8 {
+		tester.Key(0, ui.KeyTab)
+		tester.Frame()
+		if tester.Focused(lbl.ShowAllSections) {
+			foundTabItem = true
+			tester.Key(0, ui.KeyEnter)
+			tester.Frame()
+			break
+		}
+	}
+	if !foundTabItem || spPrefs.HiddenCount() != 0 {
+		t.Fatalf("Tab 应能聚焦全部显示按钮并通过 Enter 触发恢复：found=%v hidden=%d", foundTabItem, spPrefs.HiddenCount())
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
 func savePNG(t *testing.T, path string, img image.Image) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

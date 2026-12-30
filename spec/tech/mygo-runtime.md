@@ -1,6 +1,6 @@
 # MyGo 1.0 运行时、主题动效与防坑契约
 
-本规范沉淀 Plume 在 MyGo `v1.0.0-beta.18`（Retained Mode）下已实证的零重建主题、零重建语言与 26 条高危 API 及架构防回流红线（`P1–P28`），由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
+本规范沉淀 Plume 在 MyGo `v1.0.0-beta.19`（Retained Mode）下已实证的零重建主题、零重建语言与 26 条高危 API 及架构防回流红线（`P1–P28`），由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
 
 ## 开发准则
 
@@ -18,12 +18,12 @@
 - 挂载态视图构建体严禁直接调用 `c.Locale()` 或 `i18n.Locale()`（会置位 MyGo `e.langInBody=true` 导致切换语言时全树重建），亦严禁在 `internal/app/state/kit/` 之外直调 `editor.DiffView(...)`（P20，统一复用 `kit.DiffView`）。
 - 所有响应式界面文案必须放进 `func() string`、`ui.NewMemo`、`ui.Watch` 或 `ui.DynamicOn` 的键函数中读取；无参多语函数直接传 `locales.Xxx`，严禁套一层冗余闭包 `func() string { return locales.Xxx() }`（P21）。
 
-### 3. MyGo v1.0.0-beta.18 高危 API 与架构防回流契约（26 条防回归红线，P1–P28）
+### 3. MyGo v1.0.0-beta.19 高危 API 与架构防回流契约（26 条防回归红线，P1–P28）
 
 - **构建与测试参数**：所有 Go 命令显式 `GOWORK=off`，所有 `go test` 显式 `-trimpath=false`（保障 MyGo 1.0 自动源码调用点身份稳定）。
 - **信号写入与渲染纯净**：
   - 严禁在视图构建体或 `ui.Effect` 同步体内调用 `Signal.Set` 或任意原生信号的 `Bump*`/`Set*` 写方法（触发 `OwnedWrites`，改用 `ui.NewMemo`、`ui.Watch` 回调或 `c.Post`）。
-  - 严禁在非主线程 goroutine 中读取信号（`Signal.Get()` 或向 `fmt.*` 传入信号，自 `beta.16` 起由 `go tool mygo vet .` 与开发期 Inspector 联合拦截），须在启动协程前于主线程取值或经 `c.Post` 读取。
+  - 严禁在非主线程 goroutine 中读取信号（`Signal.Get()`、`Async.Err()` 或向 `fmt.*` 传入信号，由 `go tool mygo vet .` 与开发期 Inspector 联合拦截），须在启动协程前于主线程取值或经 `c.Post` 读取。
   - **主线程窗外探针禁调 `ui.Current()` 判空**：MyGo `ui.Current()` 在窗口上下文外会直接 `panic`（不会返回 `nil`）。托盘菜单、`Application.Ready` 生命周期、跨窗口切会话/切目录、剪贴板兜底等可能在窗口外执行的主线程路径严禁写 `if c := ui.Current(); c != nil`，须改用主线程有窗/无窗安全探针 `theme.TryCurrentUI()`（仅限主线程使用，不可在后台协程中用作线程身份判断）。
   - 严禁在 `.Draw`/`.DrawOver` 回调内调用 `Signal.Get()` 或写回 `*Rects[...]` 命中缓存（改用 `Peek()` + `theme.RepaintOn` / `ui.Watch` 调 `el.Repaint()`，命中几何用稳定句柄 + `Element.Bounds()`）。
   - 严禁调用全窗 `win.Invalidate()`（改用响应式信号或目标元素 `el.Repaint()`）。
@@ -49,7 +49,7 @@
   - 全屏暗幕模态弹窗已有 `backdrop.OnPress` 时严禁叠写 `card.OnPressOutside` / `PressedOutside`（防点击上层 Toast 误关弹窗）。
   - `Modal()` 会使底层整棵树 inert 并屏蔽无障碍与 Hover：预热帧/退场不可见态绝不可挂 `.Modal()` 且须挂载透明离屏效果；常驻可复开大弹窗统一使用 `overlay.BindDialogHost`、`DialogHost.Build` 与 `BindCard`，由同一宿主处理首绘、退场、重开和键鼠焦点归还。
   - MyGo 1.0 `Tooltip` 带 `layerEscape` 且依赖稳定 `nodeID`，交互开关按钮不得在点击后通过 `ui.Dynamic` 销毁重建；内嵌于模态窗的浮层统一使用 `overlay.Popover`。
-  - 生产 UI 严禁使用 `.OnShortcut(0, ui.KeyEscape, ...)`，按三层消费模型分别使用控件 `OnKey` → 浮层 `.OverlayShortcut(0, ui.KeyEscape, ...)` → `ui.Show` 门控的 `ui.Shortcut`。
+  - 生产 UI 严禁使用 `.OnShortcut(0, ui.KeyEscape, ...)`，按三层消费模型分别使用控件 `OnKey` → 浮层 `.OverlayShortcut(0, ui.KeyEscape, ...)` → `ui.Show` 门控的 `ui.Shortcut`；自 `beta.19` 起，浮层内聚焦按钮优先消费无修饰 `Enter`/`Space`，再回落至 `OverlayShortcut`。
 - **拖拽与托盘契约**：
   - 状态化拖拽使用 `DragEnded()` 时必须配套 `PressCanceled()` 清态防卡死；`Dragged()` 返回单帧位移增量，严禁对其做 `dx*dx+dy*dy` 阈值判断（须累计位移并用指针坐标命中 `Bounds`）。
   - `mygo.Tray.OnClick` 仅在无 `Menu` 时生效，配置了 `Menu:` 的托盘严禁注册 `OnClick`。

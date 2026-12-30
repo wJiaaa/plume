@@ -412,32 +412,39 @@ func shouldReportUnmountErr(reason string, err error) bool {
 	return true
 }
 
-func (m *Manager) authorizeCallerInstance(pluginID, surfaceID string, caller *mygo.Page) (*SurfaceInstance, bool) {
-	if m == nil || m.st == nil || caller == nil || pluginID == "" || surfaceID == "" {
-		return nil, false
-	}
-	m.mu.RLock()
-	if m.st.closed {
-		m.mu.RUnlock()
+func (m *Manager) authorizeCallerInstanceLocked(pluginID, surfaceID string, caller *mygo.Page) (*SurfaceInstance, bool) {
+	if m.st == nil || m.st.closed || caller == nil || pluginID == "" || surfaceID == "" {
 		return nil, false
 	}
 	bind, bound := m.st.boundPages[caller]
 	if !bound || bind.pluginID != pluginID || bind.surfaceID != surfaceID {
-		m.mu.RUnlock()
 		return nil, false
 	}
 	inst := m.st.instances[surfaceID]
-	if inst == nil || inst.desc.PluginID != pluginID || inst.page != caller || inst.handle == nil {
-		flushing := m.st.flushingPages[caller]
-		if flushing == nil || flushing.desc.PluginID != pluginID || flushing.desc.SurfaceID != surfaceID || flushing.handle == nil {
-			m.mu.RUnlock()
-			return nil, false
-		}
-		inst = flushing
+	if inst != nil && inst.desc.PluginID == pluginID && inst.page == caller && inst.handle != nil {
+		return inst, true
 	}
-	handle := inst.handle
+	flushing := m.st.flushingPages[caller]
+	if flushing != nil && flushing.desc.PluginID == pluginID && flushing.desc.SurfaceID == surfaceID && flushing.page == caller && flushing.handle != nil {
+		return flushing, true
+	}
+	return nil, false
+}
+
+func (m *Manager) authorizeCallerInstance(pluginID, surfaceID string, caller *mygo.Page) (*SurfaceInstance, bool) {
+	pluginID, surfaceID = strings.TrimSpace(pluginID), strings.TrimSpace(surfaceID)
+	if m == nil || m.st == nil || caller == nil || pluginID == "" || surfaceID == "" {
+		return nil, false
+	}
+	m.mu.RLock()
+	inst, ok := m.authorizeCallerInstanceLocked(pluginID, surfaceID, caller)
+	var handle WebViewHandle
+	if ok {
+		handle = inst.handle
+	}
 	m.mu.RUnlock()
-	if handle.IsDestroyed() {
+	// 因为严禁持锁调用 WebView 句柄方法，所以在解锁后再核验 IsDestroyed。
+	if !ok || handle.IsDestroyed() {
 		return nil, false
 	}
 	return inst, true
@@ -460,8 +467,8 @@ func (m *Manager) waitAuthorizedInstanceIdentity(
 		}
 	}
 	m.mu.RLock()
-	valid := !m.st.closed && m.st.instances[surfaceID] == authInst &&
-		authInst.desc.PluginID == pluginID && authInst.page == caller && authInst.handle != nil
+	cur, ok := m.authorizeCallerInstanceLocked(pluginID, surfaceID, caller)
+	valid := ok && cur == authInst
 	gen, seq := authInst.instanceGeneration, authInst.mountSeq
 	mountErr, handle := authInst.mountErr, authInst.handle
 	m.mu.RUnlock()

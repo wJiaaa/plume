@@ -338,10 +338,18 @@ func TestEnsureMountedDelayedLRUEvictAsyncNonBlockingReuseAndClose(t *testing.T)
 
 	for i := 0; i < MaxActivePanelWebViews; i++ {
 		sid := fmt.Sprintf("panel-%d", i)
-		if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+		inst, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
 			PluginID: "com.flush.ui", SurfaceID: sid, Slot: uischema.SlotPanel,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("mount %s: %v", sid, err)
+		}
+		if i == 0 && inst.mountDone != nil {
+			select {
+			case <-inst.mountDone:
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for panel-0 mountDone")
+			}
 		}
 		mgr.MarkSurfaceReady(sid)
 	}
@@ -357,6 +365,23 @@ func TestEnsureMountedDelayedLRUEvictAsyncNonBlockingReuseAndClose(t *testing.T)
 	if _, _, panels := mgr.ActiveCounts(); panels != MaxActivePanelWebViews {
 		t.Fatalf("active panel cap must stay <= %d during async flush, got %d", MaxActivePanelWebViews, panels)
 	}
+	// 场景 1b：驱逐握手窗口内，AuthorizeCallerPage 与 remote.call 身份复核均应放行 flushingPages 原实例。
+	if !mgr.AuthorizeCallerPage("com.flush.ui", "panel-0", created[0].pg) {
+		t.Fatal("AuthorizeCallerPage must allow flushing page during beforeUnmount handshake")
+	}
+	mgr.mu.RLock()
+	flushingInst := mgr.st.flushingPages[created[0].pg]
+	mgr.mu.RUnlock()
+	if flushingInst == nil {
+		t.Fatal("expected panel-0 in flushingPages during handshake")
+	}
+	if gen, seq, err := mgr.waitAuthorizedInstanceIdentity(context.Background(), "com.flush.ui", "panel-0", created[0].pg, flushingInst); err != nil || gen != "inst-seq-1" || seq == 0 {
+		t.Fatalf("waitAuthorizedInstanceIdentity must allow flushing page: gen=%q seq=%d err=%v", gen, seq, err)
+	}
+	if mgr.AuthorizeCallerPage("com.flush.ui", "panel-overflow", created[0].pg) {
+		t.Fatal("AuthorizeCallerPage must reject mismatched surfaceID for flushing page")
+	}
+
 	tok := waitFlushToken(t, created[0])
 	if _, err := mgr.HandleBridgeCall(context.Background(), "com.flush.ui", "panel-0", created[0].pg, BridgeRequest{
 		Kind: "surface.flush_ack", Target: tok,

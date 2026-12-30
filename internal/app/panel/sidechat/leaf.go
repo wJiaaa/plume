@@ -48,7 +48,6 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 	}
 	st := l.host.ensureTab(ref)
 	st.Owner = ref.Owner.Normalized()
-	st.Key = cmp.Or(strings.TrimSpace(ref.Key), st.Key)
 	st.ChildSessionID = strings.TrimSpace(payload.ChildSessionID)
 	st.Title = strings.TrimSpace(payload.Title)
 	if payload.TabIndex > 0 {
@@ -69,7 +68,7 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 	title := strings.TrimSpace(st.Title)
 	if l.host.Snapshot != nil && st.ChildSessionID != "" {
 		parentID := l.resolveSessionID(st)
-		snap := l.host.Snapshot(tabID, parentID, st.ChildSessionID, st.Key)
+		snap := l.host.Snapshot(tabID, parentID, st.ChildSessionID)
 		if t := strings.TrimSpace(snap.Title); t != "" {
 			title = t
 		}
@@ -156,14 +155,24 @@ func IsPopoutTab(h *Host, tabID int) bool {
 	return st != nil && statewf.IsPopoutWindow(st.Owner.WindowID)
 }
 
-// BindChildSession 将创建好的侧聊子会话绑定至指定顶层面板标签并触发视图与持久化刷新。
+// MountGeneration 返回指定侧聊标签当前的窗口 ID 与挂载代际序号，供宿主隔离释放跨窗移交的旧窗格。
+func MountGeneration(h *Host, tabID int) (string, uint64) {
+	st := h.tab(tabID)
+	if st == nil {
+		return "", 0
+	}
+	return strings.TrimSpace(st.Owner.WindowID), st.MountSeq
+}
+
+// BindChildSession 将创建好的侧聊子会话绑定至指定顶层面板标签，同步上报可见性并触发视图与持久化刷新。
 func BindChildSession(h *Host, tabID int, childSessionID, title string) {
 	st := h.tab(tabID)
 	if st == nil {
 		return
 	}
+	prevChild := strings.TrimSpace(st.ChildSessionID)
 	cid := strings.TrimSpace(childSessionID)
-	changed := st.ChildSessionID != cid
+	changed := prevChild != cid
 	st.ChildSessionID = cid
 	if t := strings.TrimSpace(title); t != "" && t != st.Title {
 		st.Title = t
@@ -171,6 +180,14 @@ func BindChildSession(h *Host, tabID int, childSessionID, title string) {
 	}
 	if changed && h.OnPersistNeeded != nil {
 		h.OnPersistNeeded(tabID)
+	}
+	if st.Visible && h.OnVisibilityChange != nil {
+		if prevChild != "" && prevChild != cid {
+			h.OnVisibilityChange(tabID, prevChild, false)
+		}
+		if cid != "" {
+			h.OnVisibilityChange(tabID, cid, true)
+		}
 	}
 	h.notifyTabState(st)
 }
@@ -316,7 +333,7 @@ func TabLabel(h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
 	st := h.tab(ref.ID)
 	if st != nil {
 		if h != nil && h.Snapshot != nil && st.ChildSessionID != "" {
-			snap := h.Snapshot(ref.ID, st.Owner.SessionID, st.ChildSessionID, st.Key)
+			snap := h.Snapshot(ref.ID, st.Owner.SessionID, st.ChildSessionID)
 			if t := strings.TrimSpace(snap.Title); t != "" {
 				return t
 			}
@@ -345,7 +362,7 @@ func TabUnread(h *Host, ref statewf.PanelTabRef) bool {
 	if st == nil || strings.TrimSpace(st.ChildSessionID) == "" {
 		return false
 	}
-	return h.Snapshot(ref.ID, st.Owner.SessionID, st.ChildSessionID, st.Key).Unread
+	return h.Snapshot(ref.ID, st.Owner.SessionID, st.ChildSessionID).Unread
 }
 
 // BuildEmptyState 绘制居中侧边聊天空态，供未绑定占位态及宿主 ChildPane EmptySlot 复用。

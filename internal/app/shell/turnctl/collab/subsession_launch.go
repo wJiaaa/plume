@@ -140,10 +140,13 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 		created = updated
 	}
 
-	// 2. 可选从来源会话复制历史并剥离末尾悬空 tool_use。
+	// 2. 可选从来源会话复制历史并剥离末尾悬空 tool_use；复制后回读摘要同步真实 MessageCount。
 	if req.ForkFromSessionID != "" {
 		if err := forkRecordsIntoSession(ctx, store, req.ForkFromSessionID, created.ID, req.ForkUpToSeq, req.ToolCallID); err != nil {
 			return fail(err)
+		}
+		if refreshed, gErr := store.Get(ctx, created.ID); gErr == nil {
+			created = refreshed
 		}
 	}
 
@@ -275,7 +278,7 @@ func (s *Service) createLaunchWorktree(ctx context.Context, created session.Summ
 	if s.deps.WorktreeCoord != nil && s.deps.WorktreeCoord.Engine() != nil {
 		rec, err := s.deps.WorktreeCoord.Engine().Create(ctx, wt.CreateOptions{
 			SessionID: wtReq.SessionID, ProjectID: wtReq.ProjectID,
-			SourceCWD: wtReq.SourceCWD, BaseBranch: wtReq.BaseBranch,
+			SourceCWD: wtReq.SourceCWD, BaseBranch: wtReq.BaseBranch, Branch: wtReq.Branch,
 		})
 		if err != nil {
 			return WorktreeCreateResult{}, err
@@ -336,8 +339,11 @@ func (s *Service) applyLaunchRoleAndTask(
 	}
 	callerOwner := cmp.Or(req.CallerOwner, req.Owner)
 	hasExplicit := hasLaunchRoleSpec(req)
-	_, hasDefault := s.roles.LookupDeclaredRole(callerOwner, callerOwner)
-	hasDeclaredDefault := !restricted && !hasExplicit && callerOwner != "" && s.roles != nil && hasDefault
+	hasDefault := false
+	if s.roles != nil {
+		_, hasDefault = s.roles.LookupDeclaredRole(callerOwner, callerOwner)
+	}
+	hasDeclaredDefault := !restricted && !hasExplicit && callerOwner != "" && hasDefault
 	if (restricted || hasExplicit || hasDeclaredDefault) && s.roles != nil {
 		spec := buildLaunchRoleSpec(req)
 		if _, err := s.roles.ApplyForStore(ctx, store, callerOwner, created.ID, spec); err != nil {
