@@ -12,9 +12,9 @@ import (
 
 	"plume/internal/app/chat/composer/spawnbar"
 	"plume/internal/app/chat/tools/spawncards"
-	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )

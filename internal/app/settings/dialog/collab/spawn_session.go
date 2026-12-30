@@ -5,8 +5,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/extensions/collabdata"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"

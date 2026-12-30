@@ -13,7 +13,7 @@ import (
 	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
-	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/session"

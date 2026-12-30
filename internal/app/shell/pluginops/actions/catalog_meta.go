@@ -13,10 +13,10 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/turnhost"
-	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/extproviders"

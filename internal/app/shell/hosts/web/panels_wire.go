@@ -15,7 +15,7 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	browserset "plume/internal/app/settings/dialog/browser"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/ui/tokens/theme"

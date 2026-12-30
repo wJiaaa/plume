@@ -33,7 +33,7 @@ import (
 	webprev "plume/internal/app/desktop/bridge/web/preview"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	panelbrowser "plume/internal/app/panel/browser"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"

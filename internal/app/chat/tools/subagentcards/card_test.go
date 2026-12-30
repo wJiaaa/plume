@@ -9,8 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"

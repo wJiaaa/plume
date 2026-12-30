@@ -4,7 +4,7 @@ package startpane
 import (
 	"strings"
 
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 )
 
 // LooksLikeDirectURL 判断用户输入是否属于明确的网页地址、本地回环地址或本地 HTML 文件路径。

@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webstorage "plume/internal/app/desktop/bridge/web/storage"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 )
 
 func TestBrowserBlankAndSrcdocCallbacksDoNotOverwriteTarget(t *testing.T) {

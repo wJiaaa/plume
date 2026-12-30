@@ -2,8 +2,8 @@
 package spawnbar
 
 import (
-	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/workflow/collabdata"
 )
 
 // OfferMount 描述经宿主单一路径委托渲染（如 spawncards.BuildOffer）的挂起 Offer 挂载上下文。

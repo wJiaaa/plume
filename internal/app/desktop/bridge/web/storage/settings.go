@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 	"plume/internal/infra/storage/jsonstore"
 )
 

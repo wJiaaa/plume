@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 
 	"plume/internal/app/shell/turnctl/collab"
-	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"

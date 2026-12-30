@@ -9,7 +9,7 @@ import (
 	"time"
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 )
 
 // hydrateTabInfoFromHandle 在状态快照外从无锁页面句柄同步最新加载态、实际地址、网页标题与音频态，

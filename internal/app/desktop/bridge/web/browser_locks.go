@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 )
 
 type tabLockSyncItem struct {

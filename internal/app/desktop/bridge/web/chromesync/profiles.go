@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 )
 
 // EnvChromeUserDataDir 指定 Chrome 用户数据根目录的测试隔离环境变量名；

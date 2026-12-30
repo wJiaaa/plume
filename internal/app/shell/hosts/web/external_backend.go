@@ -19,7 +19,7 @@ import (
 	webprev "plume/internal/app/desktop/bridge/web/preview"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	"plume/internal/app/shell/pluginops/capabilities"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 	"plume/internal/plugin/runtime/capext/webhost"
 )
 
