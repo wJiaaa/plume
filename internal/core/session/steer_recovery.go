@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -274,20 +276,13 @@ func recoverOneAcceptedSteerOn(ctx context.Context, rw *sqlitedb.DB, sessionID s
 		return false, err
 	}
 
-	stmts := make([]sqlitedb.Statement, 0, 8)
+	stmts := make([]sqlitedb.Statement, 0, 12)
 	if needShift {
-		// 因为 records 有 UNIQUE(session_id, seq) 约束且 SQLite 逐行校验，
-		// 所以先映射至严格负区间再翻回正数，避免顺延 +1 时与尚未更新的相邻行冲突。
-		stmts = append(stmts,
-			sqlitedb.Statement{
-				SQL:  "UPDATE records SET seq = -(seq + 1) WHERE session_id = ? AND seq >= ?",
-				Args: []any{sessionID, insertSeq},
-			},
-			sqlitedb.Statement{
-				SQL:  "UPDATE records SET seq = -seq WHERE session_id = ? AND seq < 0",
-				Args: []any{sessionID},
-			},
-		)
+		var shiftErr error
+		stmts, shiftErr = appendSteerShiftStatementsOn(ctx, rw, sessionID, insertSeq, insertIdx, stmts)
+		if shiftErr != nil {
+			return false, shiftErr
+		}
 	}
 	stmts = append(stmts, sqlitedb.Statement{
 		SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
@@ -301,13 +296,6 @@ func recoverOneAcceptedSteerOn(ctx context.Context, rw *sqlitedb.DB, sessionID s
 		return false, err
 	}
 	stmts = append(stmts, updateSum)
-	if needShift {
-		if ctxStmt, cErr := shiftedContextStatementOn(ctx, rw, sessionID, insertSeq, insertIdx); cErr != nil {
-			return false, cErr
-		} else if ctxStmt != nil {
-			stmts = append(stmts, *ctxStmt)
-		}
-	}
 	stmts = append(stmts, sqlitedb.Statement{
 		SQL:  "DELETE FROM queue WHERE id = ? AND session_id = ?",
 		Args: []any{item.ID, sessionID},
@@ -318,12 +306,108 @@ func recoverOneAcceptedSteerOn(ctx context.Context, rw *sqlitedb.DB, sessionID s
 	return false, nil
 }
 
+func appendSteerShiftStatementsOn(
+	ctx context.Context,
+	rw *sqlitedb.DB,
+	sessionID string,
+	insertSeq, insertIdx int,
+	stmts []sqlitedb.Statement,
+) ([]sqlitedb.Statement, error) {
+	// 因为 records 有 UNIQUE(session_id, seq) 约束且 SQLite 逐行校验，
+	// 所以先映射至严格负区间再翻回正数，避免顺延 +1 时与尚未更新的相邻行冲突。
+	stmts = append(stmts,
+		sqlitedb.Statement{
+			SQL:  "UPDATE records SET seq = -(seq + 1) WHERE session_id = ? AND seq >= ?",
+			Args: []any{sessionID, insertSeq},
+		},
+		sqlitedb.Statement{
+			SQL:  "UPDATE records SET seq = -seq WHERE session_id = ? AND seq < 0",
+			Args: []any{sessionID},
+		},
+		sqlitedb.Statement{
+			SQL:  "UPDATE trace_events SET record_seq = record_seq + 1 WHERE session_id = ? AND record_seq >= ?",
+			Args: []any{sessionID, insertSeq},
+		},
+	)
+	uiStmts, err := shiftedNativeUIStateStatementsOn(ctx, rw, sessionID, insertSeq)
+	if err != nil {
+		return nil, err
+	}
+	stmts = append(stmts, uiStmts...)
+	ctxStmt, err := shiftedContextStatementOn(ctx, rw, sessionID, insertSeq, insertIdx)
+	if err != nil {
+		return nil, err
+	}
+	if ctxStmt != nil {
+		stmts = append(stmts, *ctxStmt)
+	}
+	return stmts, nil
+}
+
+type nativeUIKeyShift struct {
+	oldSeq int
+	oldKey string
+	newKey string
+}
+
+func shiftedNativeUIStateStatementsOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, insertSeq int) ([]sqlitedb.Statement, error) {
+	rows, err := rw.Query(ctx, "SELECT block_key FROM native_ui_states WHERE session_id = ? AND block_key LIKE 'seq:%'", sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var shifts []nativeUIKeyShift
+	for _, r := range rows.Values {
+		oldKey := sqlitedb.RowOf(r).String(0)
+		newKey, oldSeq, ok := shiftNativeUIStateKey(oldKey, insertSeq)
+		if ok {
+			shifts = append(shifts, nativeUIKeyShift{oldSeq: oldSeq, oldKey: oldKey, newKey: newKey})
+		}
+	}
+	if len(shifts) == 0 {
+		return nil, nil
+	}
+	// 按原 seq 严格降序更新 block_key，避免同后缀相邻序号递增 +1 时撞击 PRIMARY KEY(session_id, block_key)。
+	slices.SortFunc(shifts, func(a, b nativeUIKeyShift) int {
+		if c := cmp.Compare(b.oldSeq, a.oldSeq); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.oldKey, a.oldKey)
+	})
+	stmts := make([]sqlitedb.Statement, 0, len(shifts))
+	for _, s := range shifts {
+		stmts = append(stmts, sqlitedb.Statement{
+			SQL:  "UPDATE native_ui_states SET block_key = ? WHERE session_id = ? AND block_key = ?",
+			Args: []any{s.newKey, sessionID, s.oldKey},
+		})
+	}
+	return stmts, nil
+}
+
+func shiftNativeUIStateKey(blockKey string, insertSeq int) (string, int, bool) {
+	if !strings.HasPrefix(blockKey, "seq:") {
+		return "", 0, false
+	}
+	rest := blockKey[len("seq:"):]
+	sep := strings.IndexByte(rest, ':')
+	if sep <= 0 {
+		return "", 0, false
+	}
+	seq, err := strconv.Atoi(rest[:sep])
+	if err != nil || seq < insertSeq {
+		return "", 0, false
+	}
+	return "seq:" + strconv.Itoa(seq+1) + rest[sep:], seq, true
+}
+
 func shiftedContextStatementOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, insertSeq, insertIdx int) (*sqlitedb.Statement, error) {
 	rawCtx, err := readContextRawOn(ctx, rw, sessionID)
 	if err != nil || strings.TrimSpace(rawCtx) == "" {
 		return nil, err
 	}
-	cur := parseContextRecord(rawCtx)
+	cur, err := parseContextRecordStrict(rawCtx)
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
+	}
 	changed := false
 	for i := range cur.Runs {
 		if cur.Runs[i].AfterSeq >= insertSeq {

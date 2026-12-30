@@ -292,7 +292,9 @@ func TestVersionedMigrationDDLDecoupledFromBaselineTail(t *testing.T) {
 		t.Fatalf("open v8 fixture: %v", err)
 	}
 	defer func() { _ = rw.Close() }()
-	if err := migrateV8ToV9(ctx, rw); err != nil {
+	if err := rw.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+		return migrateV8ToV9(ctx, tx)
+	}); err != nil {
 		t.Fatalf("migrateV8ToV9 failed: %v", err)
 	}
 	rows, err := rw.Query(ctx, "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('trace_events', 'future_v10_probe') ORDER BY name")
@@ -314,7 +316,9 @@ func TestVersionedMigrationDDLDecoupledFromBaselineTail(t *testing.T) {
 	if _, err := v6RW.Query(ctx, `CREATE TABLE media_refs (session_id TEXT, media_path TEXT)`); err != nil {
 		t.Fatalf("seed legacy media_refs: %v", err)
 	}
-	if err := migrateV6ToV7(ctx, v6RW); err != nil {
+	if err := v6RW.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+		return migrateV6ToV7(ctx, tx)
+	}); err != nil {
 		t.Fatalf("migrateV6ToV7 failed when sessionBaselineDDL is cleared: %v", err)
 	}
 	hasScope, err := sqlitedb.TableHasColumn(ctx, v6RW, "media_refs", "scope")
@@ -324,5 +328,64 @@ func TestVersionedMigrationDDLDecoupledFromBaselineTail(t *testing.T) {
 	idxRows, err := v6RW.Query(ctx, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'media_refs' AND name LIKE 'idx_media_refs_%' ORDER BY name")
 	if err != nil || len(idxRows.Values) != 2 {
 		t.Fatalf("expected 2 v7 media_refs indexes, rows=%+v err=%v", idxRows, err)
+	}
+}
+
+func TestSessionV4MigrationRollbackOnBackfillFailure(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "v3-rollback.db")
+
+	execSQLStatements(t, ctx, dbPath, []string{
+		`CREATE TABLE sessions (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, summary TEXT NOT NULL, context TEXT)`,
+		`CREATE TABLE records (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE (session_id, seq))`,
+		`CREATE TABLE queue (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+		`CREATE TABLE media_refs (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, media_path TEXT NOT NULL, PRIMARY KEY (session_id, media_path))`,
+		`CREATE TABLE drafts (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+		`CREATE TABLE draft_chunks (session_id TEXT NOT NULL REFERENCES drafts(session_id) ON DELETE CASCADE, n INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (session_id, n))`,
+		`INSERT INTO sessions (id, updated_at, summary) VALUES ('s-root', 1000, '{"id":"s-root","title":"根会话","createdAt":1000,"updatedAt":1000}')`,
+		`INSERT INTO sessions (id, updated_at, summary) VALUES ('s-child-ok', 1100, '{"id":"s-child-ok","title":"正常子会话","parentId":"s-root","owner":"plume.subagents","createdAt":1100,"updatedAt":1100}')`,
+		`INSERT INTO sessions (id, updated_at, summary) VALUES ('s-child-fail', 1200, '{"id":"s-child-fail","title":"触发回滚子会话","parentId":"s-root","owner":"plume.subagents","createdAt":1200,"updatedAt":1200}')`,
+		`CREATE TRIGGER fail_v4_backfill BEFORE UPDATE ON sessions WHEN NEW.id = 's-child-fail' BEGIN SELECT RAISE(ABORT, 'simulated v4 backfill failure'); END`,
+		`PRAGMA user_version = 3`,
+	})
+
+	if st, err := Open(ctx, dbPath); err == nil {
+		_ = st.Close()
+		t.Fatal("expected v4 migration to fail on simulated backfill trigger")
+	}
+
+	probe, err := sqlite.Open(ctx, dbPath, sqlite.OpenOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("open db after failed v4 migration: %v", err)
+	}
+	verRows, err := probe.Query(ctx, "PRAGMA user_version")
+	if err != nil || len(verRows.Values) == 0 || sqlitedb.RowOf(verRows.Values[0]).Int(0) != 3 {
+		_ = probe.Close()
+		t.Fatalf("user_version after failed v4 = %+v err=%v, want 3", verRows.Values, err)
+	}
+	hasParent, err := sqlitedb.TableHasColumn(ctx, probe, "sessions", "parent_id")
+	if err != nil || hasParent {
+		_ = probe.Close()
+		t.Fatalf("ALTER TABLE parent_id must be rolled back on backfill error: hasParent=%v err=%v", hasParent, err)
+	}
+	idxRows, err := probe.Query(ctx, `SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_parent'`)
+	_ = probe.Close()
+	if err != nil || len(idxRows.Values) != 0 {
+		t.Fatalf("idx_sessions_parent must be rolled back on backfill error: rows=%+v err=%v", idxRows.Values, err)
+	}
+
+	// 移除故障触发器后重试 Open，应完整从 v3 升级至当前版本且两行子会话均完成回填。
+	execSQLStatements(t, ctx, dbPath, []string{`DROP TRIGGER fail_v4_backfill`})
+	st, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("retry Open after clearing v4 trigger failed: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	if ver, err := st.SchemaVersion(ctx); err != nil || ver != CurrentSchemaVersion {
+		t.Fatalf("retried SchemaVersion = %d err=%v, want %d", ver, err, CurrentSchemaVersion)
+	}
+	kids, err := st.ListChildren(ctx, "s-root")
+	if err != nil || len(kids) != 2 {
+		t.Fatalf("expected 2 backfilled child sessions after retry, got=%+v err=%v", kids, err)
 	}
 }

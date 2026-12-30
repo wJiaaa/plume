@@ -2,13 +2,17 @@
 package vault
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"plume/internal/infra/storage/atomicfile"
 )
@@ -25,25 +29,30 @@ func ProviderSecretID(providerID string) string {
 // Secrets 读取并解密 credentials.json 中的全部有效 v1: 密钥条目。
 // 若文件不存在或 JSON 损坏则返回空表；非 ENOENT 读错或 vault.key 不可读均返回错误。
 func (v *Vault) Secrets() (map[string]string, error) {
-	out, _, err := v.secrets()
+	out, _, _, err := v.secrets()
 	return out, err
 }
 
-// secrets 同 Secrets，另外返回盘上存在、但用当前主密钥解不开的条目 ID。
-func (v *Vault) secrets() (map[string]string, map[string]bool, error) {
+// secrets 同 Secrets，另外返回盘上存在但用当前主密钥解不开的条目 ID 及顶层/条目损坏诊断原因。
+func (v *Vault) secrets() (map[string]string, map[string]bool, string, error) {
 	v.storeMu.Lock()
 	defer v.storeMu.Unlock()
 
-	rawMap, err := v.readRawSecretsLocked()
+	readRes, err := v.readRawSecretsLocked()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
+	if readRes.corruptReason != "" {
+		// 严禁输出凭据原文或密钥值，仅记录损坏类型与路径供排障（含 0 字节截断文件）。
+		log.Printf("plume: vault detected corrupt credentials (%s) at %s", readRes.corruptReason, v.credFile)
+	}
+	rawMap := readRes.secrets
 	out := make(map[string]string, len(rawMap))
 	sealedOnly := map[string]bool{}
 	for id, sealed := range rawMap {
 		plain, ok, uerr := v.Unseal(sealed)
 		if uerr != nil {
-			return nil, nil, uerr
+			return nil, nil, "", uerr
 		}
 		if ok {
 			out[id] = plain
@@ -51,7 +60,7 @@ func (v *Vault) secrets() (map[string]string, map[string]bool, error) {
 			sealedOnly[id] = true
 		}
 	}
-	return out, sealedOnly, nil
+	return out, sealedOnly, readRes.corruptReason, nil
 }
 
 // PutSecrets 串行化更新 credentials.json：
@@ -62,10 +71,11 @@ func (v *Vault) PutSecrets(entries map[string]string, keep func(id string) bool)
 	v.storeMu.Lock()
 	defer v.storeMu.Unlock()
 
-	existing, err := v.readRawSecretsLocked()
+	readRes, err := v.readRawSecretsLocked()
 	if err != nil {
 		return err
 	}
+	existing := readRes.secrets
 	next := maps.Clone(existing)
 	if next == nil {
 		next = map[string]string{}
@@ -109,6 +119,12 @@ func (v *Vault) PutSecrets(entries map[string]string, keep func(id string) bool)
 	if !changed {
 		return nil
 	}
+	// 覆写损坏（含 0 字节截断）或含非法条目的 credentials.json 前，先以 0600 原子落盘取证备份，备份失败则中止写入防永久损毁。
+	if readRes.corruptReason != "" {
+		if err := v.backupCorruptCredentialsLocked(readRes.corruptRaw, readRes.corruptReason); err != nil {
+			return err
+		}
+	}
 	return v.writeRawSecretsLocked(next)
 }
 
@@ -129,12 +145,15 @@ func NewProviderKeyTracker(v *Vault) *ProviderKeyTracker {
 }
 
 // Hydrate 根据 providerIDs 从 Vault 加载供应商 API Key（绝不采用外部 settings 文件里的明文 key）。
-// 若 Vault 暂时不可读，记录对应条目到 unreadable 集合并返回 (空表, err) 供界面继续降级展示；
+// 若 Vault 暂时不可读或 credentials.json 顶层损坏，记录对应条目到 unreadable 集合并返回 (空表, err) 供界面降级展示告警；
 // 个别条目盘上有密文却解不开时，返回其余能解开的 Key 与 ErrSecretUndecryptable。
 func (t *ProviderKeyTracker) Hydrate(providerIDs []string) (map[string]string, error) {
-	secrets, sealedOnly, err := t.vault.secrets()
+	secrets, sealedOnly, corruptReason, err := t.vault.secrets()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if err == nil && (corruptReason == "invalid_json" || corruptReason == "missing_secrets_object") {
+		err = fmt.Errorf("%w (%s)", ErrStoreCorrupted, corruptReason)
+	}
 	if err != nil {
 		for _, pid := range providerIDs {
 			t.unreadable[ProviderSecretID(pid)] = true
@@ -224,29 +243,76 @@ func (t *ProviderKeyTracker) Clear(providerID string) error {
 	return nil
 }
 
-func (v *Vault) readRawSecretsLocked() (map[string]string, error) {
+type rawSecretsRead struct {
+	secrets       map[string]string
+	corruptRaw    []byte
+	corruptReason string
+}
+
+func (v *Vault) readRawSecretsLocked() (rawSecretsRead, error) {
 	raw, err := os.ReadFile(v.credFile)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return map[string]string{}, nil
+			return rawSecretsRead{secrets: map[string]string{}}, nil
 		}
-		return nil, fmt.Errorf("%w: %v", ErrStoreUnreadable, err)
+		return rawSecretsRead{}, fmt.Errorf("%w: %v", ErrStoreUnreadable, err)
 	}
 	var doc struct {
 		Secrets map[string]json.RawMessage `json:"secrets"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil || doc.Secrets == nil {
-		// 顶层 JSON 损坏视为无可用凭据（对齐旧版行为），非 I/O 错误不阻塞启动。
-		return map[string]string{}, nil
+		reason := "invalid_json"
+		if err == nil {
+			reason = "missing_secrets_object"
+		}
+		// 顶层 JSON 损坏仍返回空凭据表以保持非阻塞启动，同时保留原始字节供写前备份。
+		return rawSecretsRead{
+			secrets:       map[string]string{},
+			corruptRaw:    raw,
+			corruptReason: reason,
+		}, nil
 	}
 	out := make(map[string]string, len(doc.Secrets))
+	hasMalformedEntry := false
 	for k, rawVal := range doc.Secrets {
 		var str string
 		if json.Unmarshal(rawVal, &str) == nil {
 			out[k] = str
+		} else {
+			hasMalformedEntry = true
 		}
 	}
-	return out, nil
+	res := rawSecretsRead{secrets: out}
+	if hasMalformedEntry {
+		res.corruptRaw = raw
+		res.corruptReason = "malformed_secret_entries"
+	}
+	return res, nil
+}
+
+func (v *Vault) backupCorruptCredentialsLocked(raw []byte, reason string) error {
+	if err := os.MkdirAll(v.dir, 0o700); err != nil {
+		return fmt.Errorf("%w: mkdir %s: %v", ErrStoreUnreadable, v.dir, err)
+	}
+	nowFn := v.nowFn
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	ts := nowFn().UnixMilli()
+	dst := fmt.Sprintf("%s.corrupt-%d.bak", v.credFile, ts)
+	if _, err := os.Stat(dst); err == nil {
+		var suffix [4]byte
+		if _, rerr := rand.Read(suffix[:]); rerr != nil {
+			return fmt.Errorf("%w: generate corrupt backup path: %v", ErrStoreUnreadable, rerr)
+		}
+		dst = fmt.Sprintf("%s.corrupt-%d-%s.bak", v.credFile, ts, hex.EncodeToString(suffix[:]))
+	}
+	if err := atomicfile.WritePrivate(dst, raw); err != nil {
+		return fmt.Errorf("%w: backup corrupt credentials: %v", ErrStoreUnreadable, err)
+	}
+	// 严禁打印凭据正文或任何密钥字段，仅输出损坏类型与 0600 备份路径。
+	log.Printf("plume: vault preserved corrupt credentials (%s) to %s before overwrite", reason, dst)
+	return nil
 }
 
 func (v *Vault) writeRawSecretsLocked(secrets map[string]string) error {

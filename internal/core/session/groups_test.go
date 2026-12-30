@@ -2,8 +2,13 @@ package session
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"plume/internal/infra/storage/jsonstore"
 )
 
 func TestGroupsPersistenceAndNormalization(t *testing.T) {
@@ -164,5 +169,48 @@ func TestSummaryEqual(t *testing.T) {
 	diffStop.Stop = nil
 	if base.Equal(diffStop) {
 		t.Fatal("Stop 指针变化时应判为不等")
+	}
+}
+
+func TestLoadGroupsBackupsCorruptFileBeforeSave(t *testing.T) {
+	dir := t.TempDir()
+	groupsPath := filepath.Join(dir, "session_groups.json")
+	const corruptPayload = `{"groups":[{"id":"g1","name":"broken`
+	if err := os.WriteFile(groupsPath, []byte(corruptPayload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := LoadGroups(dir); !errors.Is(err, jsonstore.ErrCorruptData) {
+		t.Fatalf("加载损坏 session_groups.json 应返回包装 ErrCorruptData 的错误，got=%v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupPath := ""
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "session_groups.json.corrupt-") && strings.HasSuffix(e.Name(), ".bak") {
+			backupPath = filepath.Join(dir, e.Name())
+			break
+		}
+	}
+	if backupPath == "" {
+		t.Fatal("损坏的 session_groups.json 必须被原子隔离为 .corrupt-*.bak 备份")
+	}
+	rawBackup, err := os.ReadFile(backupPath)
+	if err != nil || string(rawBackup) != corruptPayload {
+		t.Fatalf("备份内容应与损坏原文件一致: got=%q err=%v", rawBackup, err)
+	}
+
+	// 后续新建并保存分组时，不得覆盖已留证的 .corrupt-*.bak 备份文件。
+	g, err := NewGroup("新分组")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveGroups(dir, []Group{g}); err != nil {
+		t.Fatalf("备份隔离后 SaveGroups 应可正常写入: %v", err)
+	}
+	if rawAfter, err := os.ReadFile(backupPath); err != nil || string(rawAfter) != corruptPayload {
+		t.Fatalf("SaveGroups 后原损坏备份必须仍完好: got=%q err=%v", rawAfter, err)
 	}
 }

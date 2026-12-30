@@ -249,13 +249,20 @@ func openStore(ctx context.Context, path string, runRecovery bool) (*Store, erro
 	})
 	if err != nil {
 		if errors.Is(err, ErrSchemaTooNew) {
-			return nil, fmt.Errorf("%s: %w", locales.SessionSchemaTooNew(0, CurrentSchemaVersion), err)
+			gotVer := 0
+			var tooNew *sqlitedb.SchemaTooNewError
+			if errors.As(err, &tooNew) {
+				gotVer = tooNew.DiskVersion
+			}
+			return nil, fmt.Errorf("%s: %w", locales.SessionSchemaTooNew(gotVer, CurrentSchemaVersion), err)
 		}
 		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
 	}
 	// 对存量 v8 或由历史版本升上来的库幂等补齐辅助索引，不改动历史迁移链与 CurrentSchemaVersion。
 	if err := eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		return execMigrationDDL(ctx, rw, sessionSecondaryIndexDDL)
+		return rw.TransactionFunc(ctx, func(tx *sqlitedb.Tx) error {
+			return execMigrationDDL(ctx, tx, sessionSecondaryIndexDDL)
+		})
 	}); err != nil {
 		_ = eng.Close()
 		return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
@@ -282,16 +289,19 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	return s.eng.ReadSchemaVersion(ctx)
 }
 
-func execMigrationDDL(ctx context.Context, rw *sqlitedb.DB, stmts []string) error {
+func execMigrationDDL(ctx context.Context, tx *sqlitedb.Tx, stmts []string) error {
 	for _, stmt := range stmts {
-		if _, err := rw.Query(ctx, stmt); err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := tx.Query(stmt); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func migrateToV2(ctx context.Context, rw *sqlitedb.DB) error {
+func migrateToV2(ctx context.Context, tx *sqlitedb.Tx) error {
 	ddl := []string{
 		`CREATE TABLE IF NOT EXISTS sessions (
 			id TEXT PRIMARY KEY,
@@ -308,10 +318,10 @@ func migrateToV2(ctx context.Context, rw *sqlitedb.DB) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_media_refs_path ON media_refs(media_path)`,
 	}
-	return execMigrationDDL(ctx, rw, ddl)
+	return execMigrationDDL(ctx, tx, ddl)
 }
 
-func migrateToV3(ctx context.Context, rw *sqlitedb.DB) error {
+func migrateToV3(ctx context.Context, tx *sqlitedb.Tx) error {
 	ddl := []string{
 		ddlDraftsTable,
 		ddlDraftChunksTable,
@@ -319,36 +329,36 @@ func migrateToV3(ctx context.Context, rw *sqlitedb.DB) error {
 		ddlSpendSessionIdx,
 		ddlSpendTsIdx,
 	}
-	return execMigrationDDL(ctx, rw, ddl)
+	return execMigrationDDL(ctx, tx, ddl)
 }
 
-func migrateToV4(ctx context.Context, rw *sqlitedb.DB) error {
-	hasParent, err := sqlitedb.TableHasColumn(ctx, rw, "sessions", "parent_id")
+func migrateToV4(ctx context.Context, tx *sqlitedb.Tx) error {
+	hasParent, err := sqlitedb.TableHasColumnTx(ctx, tx, "sessions", "parent_id")
 	if err != nil {
 		return err
 	}
 	if !hasParent {
-		if _, err := rw.Query(ctx, "ALTER TABLE sessions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err := tx.Query("ALTER TABLE sessions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
 	}
-	if _, err := rw.Query(ctx, "CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)"); err != nil {
+	if _, err := tx.Query("CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)"); err != nil {
 		return err
 	}
-	return backfillParentIDs(ctx, rw)
+	return backfillParentIDs(ctx, tx)
 }
 
-func migrateToV5(ctx context.Context, rw *sqlitedb.DB) error {
+func migrateToV5(ctx context.Context, tx *sqlitedb.Tx) error {
 	ddl := []string{
 		ddlNativeUIStatesTable,
 		ddlNativeUIStatesSessionIdx,
 	}
-	return execMigrationDDL(ctx, rw, ddl)
+	return execMigrationDDL(ctx, tx, ddl)
 }
 
-func migrateV5ToV6(ctx context.Context, rw *sqlitedb.DB) error {
+func migrateV5ToV6(ctx context.Context, tx *sqlitedb.Tx) error {
 	// 兜底确保非 sessions 表在任意旧库路径下齐全（media_refs 由 v7 统一重建）。
-	if err := execMigrationDDL(ctx, rw, []string{
+	if err := execMigrationDDL(ctx, tx, []string{
 		ddlRecordsTable,
 		ddlQueueTable,
 		ddlDraftsTable,
@@ -372,12 +382,12 @@ func migrateV5ToV6(ctx context.Context, rw *sqlitedb.DB) error {
 		{"pinned", "ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, col := range cols {
-		has, err := sqlitedb.TableHasColumn(ctx, rw, "sessions", col.name)
+		has, err := sqlitedb.TableHasColumnTx(ctx, tx, "sessions", col.name)
 		if err != nil {
 			return err
 		}
 		if !has {
-			if _, err := rw.Query(ctx, col.ddl); err != nil {
+			if _, err := tx.Query(col.ddl); err != nil {
 				return err
 			}
 		}
@@ -387,37 +397,39 @@ func migrateV5ToV6(ctx context.Context, rw *sqlitedb.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_sessions_list ON sessions(archived, pinned DESC, updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at DESC)`,
 	}
-	if err := execMigrationDDL(ctx, rw, indexes); err != nil {
+	if err := execMigrationDDL(ctx, tx, indexes); err != nil {
 		return err
 	}
-	return backfillSessionProjections(ctx, rw)
+	return backfillSessionProjections(ctx, tx)
 }
 
-func migrateV6ToV7(ctx context.Context, rw *sqlitedb.DB) error {
+func migrateV6ToV7(ctx context.Context, tx *sqlitedb.Tx) error {
 	ddl := append([]string{`DROP TABLE IF EXISTS media_refs`}, sessionV7MediaRefsDDL...)
-	return execMigrationDDL(ctx, rw, ddl)
+	return execMigrationDDL(ctx, tx, ddl)
 }
 
-func migrateV7ToV8(ctx context.Context, rw *sqlitedb.DB) error {
-	return execMigrationDDL(ctx, rw, sessionV8DDL)
+func migrateV7ToV8(ctx context.Context, tx *sqlitedb.Tx) error {
+	return execMigrationDDL(ctx, tx, sessionV8DDL)
 }
 
-func migrateV8ToV9(ctx context.Context, rw *sqlitedb.DB) error {
-	return execMigrationDDL(ctx, rw, sessionV9DDL)
+func migrateV8ToV9(ctx context.Context, tx *sqlitedb.Tx) error {
+	return execMigrationDDL(ctx, tx, sessionV9DDL)
 }
 
-func backfillParentIDs(ctx context.Context, rw *sqlitedb.DB) error {
+func backfillParentIDs(ctx context.Context, tx *sqlitedb.Tx) error {
 	const batchSize = 500
 	var lastRowID int64
 	for {
-		rows, err := rw.Query(ctx, "SELECT rowid, id, summary, parent_id FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT ?", lastRowID, batchSize)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rows, err := tx.Query("SELECT rowid, id, summary, parent_id FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT ?", lastRowID, batchSize)
 		if err != nil {
 			return err
 		}
 		if len(rows.Values) == 0 {
 			return nil
 		}
-		var stmts []sqlitedb.Statement
 		for _, r := range rows.Values {
 			row := sqlitedb.RowOf(r)
 			nextID := row.Int64(0)
@@ -436,15 +448,10 @@ func backfillParentIDs(ctx context.Context, rw *sqlitedb.DB) error {
 				continue
 			}
 			if want := storedParentID(sum); want != curParent {
-				stmts = append(stmts, sqlitedb.Statement{
-					SQL:  "UPDATE sessions SET parent_id = ? WHERE id = ?",
-					Args: []any{want, id},
-				})
-			}
-		}
-		if len(stmts) > 0 {
-			if _, err := rw.Transaction(ctx, stmts); err != nil {
-				return err
+				// 迁移步骤运行在 sqlitedb 外层 BEGIN IMMEDIATE 事务内，直接经 tx 更新避免嵌套事务并保证整阶原子性。
+				if _, err := tx.Execute("UPDATE sessions SET parent_id = ? WHERE id = ?", want, id); err != nil {
+					return err
+				}
 			}
 		}
 		if len(rows.Values) < batchSize {
@@ -453,12 +460,14 @@ func backfillParentIDs(ctx context.Context, rw *sqlitedb.DB) error {
 	}
 }
 
-func backfillSessionProjections(ctx context.Context, rw *sqlitedb.DB) error {
+func backfillSessionProjections(ctx context.Context, tx *sqlitedb.Tx) error {
 	const batchSize = 500
 	var lastRowID int64
 	for {
-		rows, err := rw.Query(
-			ctx,
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rows, err := tx.Query(
 			"SELECT rowid, id, summary, parent_id, project_id, owner, archived, pinned FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT ?",
 			lastRowID, batchSize,
 		)
@@ -468,7 +477,6 @@ func backfillSessionProjections(ctx context.Context, rw *sqlitedb.DB) error {
 		if len(rows.Values) == 0 {
 			return nil
 		}
-		var stmts []sqlitedb.Statement
 		for _, r := range rows.Values {
 			row := sqlitedb.RowOf(r)
 			nextID := row.Int64(0)
@@ -497,13 +505,11 @@ func backfillSessionProjections(ctx context.Context, rw *sqlitedb.DB) error {
 				wantPinned == row.Int(7) {
 				continue
 			}
-			stmts = append(stmts, sqlitedb.Statement{
-				SQL:  "UPDATE sessions SET parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ? WHERE id = ?",
-				Args: []any{wantParent, wantProject, wantOwner, wantArchived, wantPinned, id},
-			})
-		}
-		if len(stmts) > 0 {
-			if _, err := rw.Transaction(ctx, stmts); err != nil {
+			// 迁移步骤运行在 sqlitedb 外层 BEGIN IMMEDIATE 事务内，直接经 tx 更新避免嵌套事务并保证整阶原子性。
+			if _, err := tx.Execute(
+				"UPDATE sessions SET parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ? WHERE id = ?",
+				wantParent, wantProject, wantOwner, wantArchived, wantPinned, id,
+			); err != nil {
 				return err
 			}
 		}

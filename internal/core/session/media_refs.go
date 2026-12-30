@@ -4,6 +4,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -197,9 +198,9 @@ func (s *Store) referencedMediaSets(ctx context.Context) (map[string]bool, map[s
 		if qerr != nil {
 			return qerr
 		}
-		// 排队表查询失败不阻断已收集到的正式媒体引用。
-		queueRows, _ = ro.Query(ctx, "SELECT body FROM queue")
-		return nil
+		// 排队表查询失败必须中止并返回错误，否则 GC 会误判排队附件与图片为孤儿并永久删除。
+		queueRows, qerr = ro.Query(ctx, "SELECT body FROM queue")
+		return qerr
 	})
 	if err != nil {
 		return nil, nil, err
@@ -212,11 +213,12 @@ func (s *Store) referencedMediaSets(ctx context.Context) (map[string]bool, map[s
 			refs[id] = true
 		}
 	}
-	// 同时保留排队队列里待发消息引用的图片与托管导入附件，防止刚排队就被误删。
+	// 同时保留排队队列里待发消息引用的图片与托管导入附件，防止刚排队就被误删；
+	// 任一队列项无法解码时放弃本轮回收，避免误删可能藏在损坏载荷里的活媒体。
 	for _, r := range queueRows.Values {
 		var item QueueItem
-		if json.Unmarshal([]byte(sqlitedb.RowOf(r).String(0)), &item) != nil {
-			continue
+		if err := json.Unmarshal([]byte(sqlitedb.RowOf(r).String(0)), &item); err != nil {
+			return nil, nil, fmt.Errorf("session: decode queue item for media refs: %w", err)
 		}
 		for _, att := range item.Attachments {
 			if att.Type == "image" {

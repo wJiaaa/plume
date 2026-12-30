@@ -33,14 +33,14 @@ func TestOpenFreshEmptyUsesBaselineWithoutMigrations(t *testing.T) {
 			Migrations: []MigrationStep{
 				{
 					ToVersion: 2,
-					Apply: func(ctx context.Context, rw *sqlite.DB) error {
+					Apply: func(ctx context.Context, tx *sqlite.Tx) error {
 						migrationCalled = true
 						return errors.New("fresh empty db must never execute migrations")
 					},
 				},
 				{
 					ToVersion: 3,
-					Apply: func(ctx context.Context, rw *sqlite.DB) error {
+					Apply: func(ctx context.Context, tx *sqlite.Tx) error {
 						migrationCalled = true
 						return errors.New("fresh empty db must never execute migrations")
 					},
@@ -118,14 +118,14 @@ func TestOpenMigrateV1ToV3WithBackupAndVerify(t *testing.T) {
 			Migrations: []MigrationStep{
 				{
 					ToVersion: 2,
-					Apply: func(ctx context.Context, rw *sqlite.DB) error {
+					Apply: func(ctx context.Context, tx *sqlite.Tx) error {
 						order = append(order, 2)
-						has, err := TableHasColumn(ctx, rw, "notes", "tag")
+						has, err := TableHasColumnTx(ctx, tx, "notes", "tag")
 						if err != nil {
 							return err
 						}
 						if !has {
-							if _, err := rw.Execute(ctx, `ALTER TABLE notes ADD COLUMN tag TEXT NOT NULL DEFAULT 'migrated-v2'`); err != nil {
+							if _, err := tx.Execute(`ALTER TABLE notes ADD COLUMN tag TEXT NOT NULL DEFAULT 'migrated-v2'`); err != nil {
 								return err
 							}
 						}
@@ -134,12 +134,12 @@ func TestOpenMigrateV1ToV3WithBackupAndVerify(t *testing.T) {
 				},
 				{
 					ToVersion: 3,
-					Apply: func(ctx context.Context, rw *sqlite.DB) error {
+					Apply: func(ctx context.Context, tx *sqlite.Tx) error {
 						order = append(order, 3)
-						if _, err := rw.Execute(ctx, `ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 1`); err != nil {
+						if _, err := tx.Execute(`ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 1`); err != nil {
 							return err
 						}
-						_, err := rw.Execute(ctx, `CREATE INDEX IF NOT EXISTS idx_notes_pinned ON notes(pinned)`)
+						_, err := tx.Execute(`CREATE INDEX IF NOT EXISTS idx_notes_pinned ON notes(pinned)`)
 						return err
 					},
 				},
@@ -217,14 +217,14 @@ func TestOpenMigrateV0ExistingTables(t *testing.T) {
 			Migrations: []MigrationStep{
 				{
 					ToVersion: 1,
-					Apply: func(ctx context.Context, rw *sqlite.DB) error {
+					Apply: func(ctx context.Context, tx *sqlite.Tx) error {
 						return nil
 					},
 				},
 				{
 					ToVersion: 2,
-					Apply: func(ctx context.Context, rw *sqlite.DB) error {
-						_, err := rw.Execute(ctx, `ALTER TABLE notes ADD COLUMN extra TEXT NOT NULL DEFAULT 'ok'`)
+					Apply: func(ctx context.Context, tx *sqlite.Tx) error {
+						_, err := tx.Execute(`ALTER TABLE notes ADD COLUMN extra TEXT NOT NULL DEFAULT 'ok'`)
 						return err
 					},
 				},

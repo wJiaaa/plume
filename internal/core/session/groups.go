@@ -4,9 +4,7 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -51,22 +49,31 @@ func NewGroup(name string) (Group, error) {
 	}, nil
 }
 
+func newGroupsStore(dataDir string) *jsonstore.Store[groupsFile] {
+	return jsonstore.New[groupsFile](jsonstore.Options[groupsFile]{
+		Path:          groupsFilePath(dataDir),
+		BackupCorrupt: true,
+		Indent:        true,
+	})
+}
+
 // LoadGroups 读取 dataDir/session_groups.json；文件不存在时返回空列表。
+// 当文件内容为损坏 JSON 时，经 jsonstore 先原子隔离备份为 session_groups.json.corrupt-<ms>.bak 再返回错误，
+// 避免后续保存用空列表覆盖原文件造成永久丢数。
 func LoadGroups(dataDir string) ([]Group, error) {
-	raw, err := os.ReadFile(groupsFilePath(dataDir))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	res, err := newGroupsStore(dataDir).LoadWithStatus()
 	if err != nil {
+		if errors.Is(err, jsonstore.ErrCorruptData) {
+			return nil, locales.Wrap(locales.SessionGroupErrInvalidJSON(err.Error()), err)
+		}
 		return nil, locales.Wrap(locales.SessionGroupErrReadList(err.Error()), err)
 	}
-	var gf groupsFile
-	if err := json.Unmarshal(raw, &gf); err != nil {
-		return nil, locales.Wrap(locales.SessionGroupErrInvalidJSON(err.Error()), err)
+	if !res.Existed {
+		return nil, nil
 	}
-	out := make([]Group, 0, len(gf.Groups))
-	seen := make(map[string]bool, len(gf.Groups))
-	for _, g := range gf.Groups {
+	out := make([]Group, 0, len(res.Value.Groups))
+	seen := make(map[string]bool, len(res.Value.Groups))
+	for _, g := range res.Value.Groups {
 		norm := normalizeGroup(g)
 		if norm.ID == "" || norm.Name == "" || seen[norm.ID] {
 			continue
@@ -89,11 +96,7 @@ func SaveGroups(dataDir string, list []Group) error {
 		seen[norm.ID] = true
 		clean = append(clean, norm)
 	}
-	store := jsonstore.New[groupsFile](jsonstore.Options[groupsFile]{
-		Path:   groupsFilePath(dataDir),
-		Indent: true,
-	})
-	return store.Save(groupsFile{Groups: clean})
+	return newGroupsStore(dataDir).Save(groupsFile{Groups: clean})
 }
 
 // CloneGroups 深拷贝逻辑分组切片及其手动排序序列，供后台串行写盘隔离快照使用。

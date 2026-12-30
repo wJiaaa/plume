@@ -415,3 +415,111 @@ func TestProviderKeyTrackerHoldsUndecryptableKeysUntilOriginalKeyReturns(t *test
 		t.Fatalf("换回原主密钥后应找回未重填的旧 Key，got=%v err=%v", got, err)
 	}
 }
+
+func TestCorruptCredentialsBackedUpBeforeOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	v := New(dir)
+	fixedNow := time.UnixMilli(1700000000456)
+	v.nowFn = func() time.Time { return fixedNow }
+
+	// 1. 顶层 JSON 损坏：Secrets() 非阻塞、无变更 PutSecrets 不碰盘、Hydrate 显式上报 ErrStoreCorrupted，
+	//    发生写入前先以 0600 原子落盘取证备份。
+	corruptPayload := []byte(`{"secrets":{"provider:legacy":"v1:truncated-broken`)
+	if err := os.WriteFile(v.CredentialsFile(), corruptPayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := v.Secrets(); err != nil || len(got) != 0 {
+		t.Fatalf("损坏 JSON 读取应非阻塞返回空表，got=%+v err=%v", got, err)
+	}
+	tracker := NewProviderKeyTracker(v)
+	if _, err := tracker.Hydrate([]string{"anthropic"}); !errors.Is(err, ErrStoreCorrupted) || !tracker.Unreadable("anthropic") {
+		t.Fatalf("顶层 JSON 损坏时 Hydrate 必须上报 ErrStoreCorrupted 并标记 unreadable，got err=%v unreadable=%v", err, tracker.Unreadable("anthropic"))
+	}
+	if err := v.PutSecrets(map[string]string{}, nil); err != nil {
+		t.Fatalf("无变更 PutSecrets 不应失败：%v", err)
+	}
+	if stillRaw, err := os.ReadFile(v.CredentialsFile()); err != nil || !bytes.Equal(stillRaw, corruptPayload) {
+		t.Fatalf("无变更前不得改写损坏的 credentials.json：got=%q err=%v", stillRaw, err)
+	}
+	if err := v.PutSecrets(map[string]string{ProviderSecretID("openai"): "sk-oai-fresh"}, nil); err != nil {
+		t.Fatalf("损坏 JSON 场景写入新密钥失败：%v", err)
+	}
+	bakPath := v.CredentialsFile() + ".corrupt-1700000000456.bak"
+	bakRaw, err := os.ReadFile(bakPath)
+	if err != nil || !bytes.Equal(bakRaw, corruptPayload) {
+		t.Fatalf("损坏 credentials.json 覆写前必须原样备份至 %s，got=%q err=%v", bakPath, bakRaw, err)
+	}
+	if runtime.GOOS != "windows" {
+		if info, serr := os.Stat(bakPath); serr != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("损坏备份文件权限必须为 0600，got=%o err=%v", info.Mode().Perm(), serr)
+		}
+	}
+	got, err := v.Secrets()
+	if err != nil || got[ProviderSecretID("openai")] != "sk-oai-fresh" {
+		t.Fatalf("写入新密钥后读取异常：got=%+v err=%v", got, err)
+	}
+
+	// 2. 0 字节截断文件：同样触发 Hydrate 报错与写前备份留证。
+	fixedNow = time.UnixMilli(1700000000600)
+	if err := os.WriteFile(v.CredentialsFile(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tracker.Hydrate([]string{"openai"}); !errors.Is(err, ErrStoreCorrupted) {
+		t.Fatalf("0 字节 credentials.json 应触发 ErrStoreCorrupted，got=%v", err)
+	}
+	if err := v.PutSecrets(map[string]string{ProviderSecretID("openai"): "sk-oai-after-empty"}, nil); err != nil {
+		t.Fatalf("0 字节恢复写入失败：%v", err)
+	}
+	emptyBakPath := v.CredentialsFile() + ".corrupt-1700000000600.bak"
+	if info, serr := os.Stat(emptyBakPath); serr != nil || info.Size() != 0 {
+		t.Fatalf("0 字节截断文件写前必须生成 0 字节备份 %s，err=%v", emptyBakPath, serr)
+	}
+
+	// 3. 单条非 string 脏字段：PutSecrets 丢弃非法条目前保留原文件取证备份，且有效兄弟密钥可读。
+	fixedNow = time.UnixMilli(1700000000789)
+	sealedGood, err := v.Seal("sk-good-keep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	partialCorrupt := []byte(`{"secrets":{"provider:good":"` + sealedGood + `","provider:bad":12345}}`)
+	if err := os.WriteFile(v.CredentialsFile(), partialCorrupt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.PutSecrets(map[string]string{ProviderSecretID("anthropic"): "sk-ant-added"}, nil); err != nil {
+		t.Fatalf("含非法条目场景写入新密钥失败：%v", err)
+	}
+	partialBakPath := v.CredentialsFile() + ".corrupt-1700000000789.bak"
+	partialBakRaw, err := os.ReadFile(partialBakPath)
+	if err != nil || !bytes.Equal(partialBakRaw, partialCorrupt) {
+		t.Fatalf("丢弃非法条目前必须原样备份至 %s，got=%q err=%v", partialBakPath, partialBakRaw, err)
+	}
+	got2, err := v.Secrets()
+	if err != nil || got2[ProviderSecretID("good")] != "sk-good-keep" || got2[ProviderSecretID("anthropic")] != "sk-ant-added" {
+		t.Fatalf("写入后有效密钥与新增密钥均应可读：got=%+v err=%v", got2, err)
+	}
+
+	// 4. 备份失败时（目录只读）必须中止覆写并保全原损坏 credentials.json。
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		roDir := t.TempDir()
+		roVault := New(roDir)
+		// 先建主密钥，再写入损坏凭据并把目录设为只读，迫使写前备份失败。
+		if _, err := roVault.Seal("init-key"); err != nil {
+			t.Fatal(err)
+		}
+		roCorrupt := []byte(`{corrupt-must-survive`)
+		if err := os.WriteFile(roVault.CredentialsFile(), roCorrupt, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(roDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+
+		if err := roVault.PutSecrets(map[string]string{ProviderSecretID("openai"): "sk-fail"}, nil); !errors.Is(err, ErrStoreUnreadable) {
+			t.Fatalf("备份失败时 PutSecrets 必须返回 ErrStoreUnreadable 中止覆写，got=%v", err)
+		}
+		if afterRaw, err := os.ReadFile(roVault.CredentialsFile()); err != nil || !bytes.Equal(afterRaw, roCorrupt) {
+			t.Fatalf("备份失败中止后原损坏 credentials.json 必须完好，got=%q err=%v", afterRaw, err)
+		}
+	}
+}

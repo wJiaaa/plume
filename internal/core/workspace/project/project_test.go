@@ -1,11 +1,14 @@
 package project
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"plume/internal/infra/storage/jsonstore"
 )
 
 func TestProjectLifecycleAndPersistence(t *testing.T) {
@@ -140,5 +143,49 @@ func TestLoadProjectConfigRejectsSymlinkAndSanitizesLongToken(t *testing.T) {
 	cfg := LoadProjectConfig(ws, PermAuto)
 	if len(cfg.Warnings) == 0 || strings.Contains(cfg.Warnings[0], longBad) {
 		t.Fatalf("无效配置值告警不应完整回显超长原文：%v", cfg.Warnings)
+	}
+}
+
+func TestLoadProjectsBackupsCorruptFileBeforeSave(t *testing.T) {
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+	projPath := filepath.Join(dataDir, "projects.json")
+	const corruptPayload = `{"projects":[{"id":"p1","name":"broken`
+	if err := os.WriteFile(projPath, []byte(corruptPayload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Load(dataDir); !errors.Is(err, jsonstore.ErrCorruptData) {
+		t.Fatalf("加载损坏 projects.json 应返回包装 ErrCorruptData 的错误，got=%v", err)
+	}
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupPath := ""
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "projects.json.corrupt-") && strings.HasSuffix(e.Name(), ".bak") {
+			backupPath = filepath.Join(dataDir, e.Name())
+			break
+		}
+	}
+	if backupPath == "" {
+		t.Fatal("损坏的 projects.json 必须被原子隔离为 .corrupt-*.bak 备份")
+	}
+	rawBackup, err := os.ReadFile(backupPath)
+	if err != nil || string(rawBackup) != corruptPayload {
+		t.Fatalf("备份内容应与损坏原文件一致: got=%q err=%v", rawBackup, err)
+	}
+
+	// 隔离备份后保存新项目应写入新文件且保留备份完好。
+	p, err := New(wsDir, "新项目")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(dataDir, []Project{p}); err != nil {
+		t.Fatalf("备份隔离后 Save 应正常写入: %v", err)
+	}
+	if rawAfter, err := os.ReadFile(backupPath); err != nil || string(rawAfter) != corruptPayload {
+		t.Fatalf("Save 后原损坏备份必须仍完好: got=%q err=%v", rawAfter, err)
 	}
 }

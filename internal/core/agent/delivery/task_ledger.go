@@ -152,7 +152,7 @@ type TaskLedger struct {
 	dbPath                string
 	closed                bool
 	startupIDs            map[string]struct{}
-	dirty                 map[string]struct{}
+	dirty                 taskDirtyTracker
 	pendingDeleteSessions map[string]struct{}
 	pendingDeleteIDs      map[string]struct{}
 	flushInterval         time.Duration
@@ -178,7 +178,7 @@ func NewTaskLedger() *TaskLedger {
 	return &TaskLedger{
 		clock:                 time.Now,
 		startupIDs:            make(map[string]struct{}),
-		dirty:                 make(map[string]struct{}),
+		dirty:                 newTaskDirtyTracker(),
 		pendingDeleteSessions: make(map[string]struct{}),
 		pendingDeleteIDs:      make(map[string]struct{}),
 		parentVers:            make(map[string]uint64),
@@ -381,7 +381,7 @@ func (l *TaskLedger) upsert(rec TaskRecord, flush bool) error {
 		l.order = append(l.order, stored.ID)
 	}
 	l.tasks[stored.ID] = stored
-	delete(l.dirty, stored.ID)
+	l.dirty.delete(stored.ID)
 	delete(l.pendingDeleteIDs, stored.ID)
 	parents := collectDistinctParents(old.ParentSessionID, stored.ParentSessionID)
 	if oldNow.ParentSessionID != "" && oldNow.ParentSessionID != old.ParentSessionID && oldNow.ParentSessionID != stored.ParentSessionID {

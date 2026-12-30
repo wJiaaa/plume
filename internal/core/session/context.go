@@ -173,6 +173,23 @@ func (s *Store) Context(ctx context.Context, sessionID string) (ContextRecord, e
 	return parseContextRecord(row.String(0)), nil
 }
 
+// ContextStrict 经无锁只读 WAL 句柄读取并严格解码 sessions.context；非空 JSON 损坏时返回错误，
+// 供协作子会话分叉等严禁静默丢失压缩摘要与隐私撤回清单的路径使用。
+func (s *Store) ContextStrict(ctx context.Context, sessionID string) (ContextRecord, error) {
+	row, ok, err := s.eng.QueryRowRO(ctx, "SELECT COALESCE(context, '') FROM sessions WHERE id = ?", sessionID)
+	if err != nil {
+		return ContextRecord{}, locales.Wrap(locales.SessionErrRead(sessionID, err.Error()), err)
+	}
+	if !ok {
+		return ContextRecord{}, nil
+	}
+	rec, err := parseContextRecordStrict(row.String(0))
+	if err != nil {
+		return ContextRecord{}, locales.Wrap(locales.SessionErrRead(sessionID, err.Error()), err)
+	}
+	return rec, nil
+}
+
 // SaveContext 将更新后的上下文记录原子写回 sessions.context 列。
 func (s *Store) SaveContext(ctx context.Context, sessionID string, rec ContextRecord) error {
 	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
@@ -181,6 +198,7 @@ func (s *Store) SaveContext(ctx context.Context, sessionID string, rec ContextRe
 }
 
 // UpdateContext 在持有写锁的前提下原子读取、修改并写回 sessions.context，杜绝多协程并发覆盖局部字段。
+// 若库中已有非空 context JSON 损坏，直接返回错误而不是用空白结构覆写抹除原有压缩与撤销状态。
 func (s *Store) UpdateContext(ctx context.Context, sessionID string, mutate func(*ContextRecord)) error {
 	if mutate == nil {
 		return nil
@@ -190,7 +208,10 @@ func (s *Store) UpdateContext(ctx context.Context, sessionID string, mutate func
 		if err != nil {
 			return err
 		}
-		rec := parseContextRecord(raw)
+		rec, err := parseContextRecordStrict(raw)
+		if err != nil {
+			return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
+		}
 		mutate(&rec)
 		return saveContextOn(ctx, rw, sessionID, rec)
 	})
@@ -215,28 +236,13 @@ func saveContextOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, rec C
 
 // SetTurnStop 原子更新 sessions.context 中的最近一轮停机原因（传入 nil 清空）。
 func (s *Store) SetTurnStop(ctx context.Context, sessionID string, stop *TurnStop) error {
-	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		raw, err := readContextRawOn(ctx, rw, sessionID)
-		if err != nil {
-			return err
-		}
-		rec := parseContextRecord(raw)
+	return s.UpdateContext(ctx, sessionID, func(rec *ContextRecord) {
 		if stop == nil {
 			rec.Stop = nil
-		} else {
-			cp := *stop
-			rec.Stop = &cp
+			return
 		}
-		if rec.IsEmpty() {
-			_, err = rw.Execute(ctx, "UPDATE sessions SET context = NULL WHERE id = ?", sessionID)
-			return err
-		}
-		body, err := json.Marshal(rec)
-		if err != nil {
-			return err
-		}
-		_, err = rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sessionID)
-		return err
+		cp := *stop
+		rec.Stop = &cp
 	})
 }
 
@@ -253,8 +259,8 @@ func (s *Store) PeekRecoveredStopFailures(ctx context.Context) ([]RecoveredStopF
 		}
 		for _, raw := range rows.Values {
 			row := sqlitedb.RowOf(raw)
-			rec := parseContextRecord(row.String(1))
-			if rec.PendingStopFailure == nil {
+			rec, err := parseContextRecordStrict(row.String(1))
+			if err != nil || rec.PendingStopFailure == nil {
 				continue
 			}
 			failure := *rec.PendingStopFailure
@@ -280,7 +286,10 @@ func (s *Store) ClearRecoveredStopFailure(ctx context.Context, sessionID, turnID
 		if err != nil || len(rows.Values) == 0 {
 			return err
 		}
-		rec := parseContextRecord(sqlitedb.RowOf(rows.Values[0]).String(0))
+		rec, err := parseContextRecordStrict(sqlitedb.RowOf(rows.Values[0]).String(0))
+		if err != nil {
+			return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
+		}
 		if rec.PendingStopFailure == nil {
 			return nil
 		}
@@ -288,16 +297,7 @@ func (s *Store) ClearRecoveredStopFailure(ctx context.Context, sessionID, turnID
 			return nil
 		}
 		rec.PendingStopFailure = nil
-		if rec.IsEmpty() {
-			_, err = rw.Execute(ctx, "UPDATE sessions SET context = NULL WHERE id = ?", sessionID)
-			return err
-		}
-		body, err := json.Marshal(rec)
-		if err != nil {
-			return err
-		}
-		_, err = rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sessionID)
-		return err
+		return saveContextOn(ctx, rw, sessionID, rec)
 	})
 }
 
@@ -315,8 +315,8 @@ func (s *Store) TakeRecoveredStopFailures(ctx context.Context) ([]RecoveredStopF
 		var statements []sqlitedb.Statement
 		for _, raw := range rows.Values {
 			row := sqlitedb.RowOf(raw)
-			rec := parseContextRecord(row.String(1))
-			if rec.PendingStopFailure == nil {
+			rec, err := parseContextRecordStrict(row.String(1))
+			if err != nil || rec.PendingStopFailure == nil {
 				continue
 			}
 			failure := *rec.PendingStopFailure
@@ -374,7 +374,10 @@ func (s *Store) SettleStaleCompactionRuns(ctx context.Context) error {
 			if sid == "" || !strings.Contains(raw, `"running"`) {
 				continue
 			}
-			rec := parseContextRecord(raw)
+			rec, err := parseContextRecordStrict(raw)
+			if err != nil {
+				continue
+			}
 			changed := false
 			for i := range rec.Runs {
 				if rec.Runs[i].Status == "running" {
@@ -411,13 +414,21 @@ func readContextRawOn(ctx context.Context, db *sqlitedb.DB, sessionID string) (s
 	return sqlitedb.RowOf(rows.Values[0]).String(0), nil
 }
 
-func parseContextRecord(raw string) ContextRecord {
+func parseContextRecordStrict(raw string) (ContextRecord, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return ContextRecord{}
+		return ContextRecord{}, nil
 	}
 	var rec ContextRecord
 	if err := json.Unmarshal([]byte(trimmed), &rec); err != nil {
+		return ContextRecord{}, err
+	}
+	return rec, nil
+}
+
+func parseContextRecord(raw string) ContextRecord {
+	rec, err := parseContextRecordStrict(raw)
+	if err != nil {
 		return ContextRecord{}
 	}
 	return rec
@@ -432,15 +443,23 @@ type CompactionBaseline struct {
 	RecordCount     int
 }
 
+// CompactionCommit 封装单次上下文压缩原子提交的新增条目、运行记录、可选估算与剪枝视图快照。
+type CompactionCommit struct {
+	Entry        CompactionEntry
+	Run          CompactionRun
+	Estimate     *ContextEstimate
+	ViewsChanged bool
+	Views        map[string][]string
+	ViewsAt      int64
+}
+
 // AppendCompactionAtomic 在单写锁内严格校验历史消息边界、压缩计数、HistoryRevision、RevocationGen 与记录数基线
-// 未被并发撤回、隐私撤销或覆盖后，原子追加压缩条目、运行记录并推进世代与外部引擎待重置标记。
+// 未被并发撤回、隐私撤销或覆盖后，原子提交压缩条目、运行记录、可选估算及剪枝视图，并推进世代与外部引擎待重置标记。
 func (s *Store) AppendCompactionAtomic(
 	ctx context.Context,
 	sessionID string,
 	base CompactionBaseline,
-	entry CompactionEntry,
-	run CompactionRun,
-	est *ContextEstimate,
+	commit CompactionCommit,
 ) (bool, error) {
 	appended := false
 	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
@@ -451,17 +470,20 @@ func (s *Store) AppendCompactionAtomic(
 		if base.RecordCount > 0 && len(recs) < base.RecordCount {
 			return nil
 		}
-		if entry.KeptFrom < 0 || entry.KeptFrom >= len(recs) {
+		if commit.Entry.KeptFrom < 0 || commit.Entry.KeptFrom >= len(recs) {
 			return nil
 		}
-		if entry.KeptStamp > 0 && recs[entry.KeptFrom].Message.Timestamp != entry.KeptStamp {
+		if commit.Entry.KeptStamp > 0 && recs[commit.Entry.KeptFrom].Message.Timestamp != commit.Entry.KeptStamp {
 			return nil
 		}
 		raw, err := readContextRawOn(ctx, rw, sessionID)
 		if err != nil {
 			return err
 		}
-		cur := parseContextRecord(raw)
+		cur, err := parseContextRecordStrict(raw)
+		if err != nil {
+			return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
+		}
 		if len(cur.Compactions) != base.CompactionCount {
 			return nil
 		}
@@ -474,8 +496,8 @@ func (s *Store) AppendCompactionAtomic(
 		if cur.State.RevocationGen != base.RevocationGen {
 			return nil
 		}
-		cur.Compactions = append(cur.Compactions, entry)
-		cur.Runs = append(cur.Runs, run)
+		cur.Compactions = append(cur.Compactions, commit.Entry)
+		cur.Runs = append(cur.Runs, commit.Run)
 		cur.Withheld = nil
 		cur.State.HistoryRevision++
 		cur.State.Epoch++
@@ -484,9 +506,14 @@ func (s *Store) AppendCompactionAtomic(
 			cp.PendingReset = true
 			cur.EngineBinding = &cp
 		}
-		if est != nil {
-			cp := *est
+		if commit.Estimate != nil {
+			cp := *commit.Estimate
 			cur.Estimate = &cp
+		}
+		// Views 必须在同一 RevocationGen 校验写锁内提交，杜绝提交后被并发隐私撤销遮蔽交错覆写。
+		if commit.ViewsChanged {
+			cur.Views = commit.Views
+			cur.ViewsAt = commit.ViewsAt
 		}
 		if err := saveContextOn(ctx, rw, sessionID, cur); err != nil {
 			return err

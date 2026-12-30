@@ -184,11 +184,11 @@ func TestStoreDemoteSteeredOrderForkRemapAndAtomicRejectOnTruncate(t *testing.T)
 		HistoryRevision: preTruncCtx.State.HistoryRevision,
 		RevocationGen:   preTruncCtx.State.RevocationGen,
 		RecordCount:     2,
-	},
-		CompactionEntry{At: 999, KeptFrom: 1, KeptStamp: 200},
-		CompactionRun{ID: "stale-idle", Status: "done", AfterSeq: 0},
-		&ContextEstimate{Messages: 100},
-	)
+	}, CompactionCommit{
+		Entry:    CompactionEntry{At: 999, KeptFrom: 1, KeptStamp: 200},
+		Run:      CompactionRun{ID: "stale-idle", Status: "done", AfterSeq: 0},
+		Estimate: &ContextEstimate{Messages: 100},
+	})
 	if err != nil || applied {
 		t.Fatalf("会话已被截断后 AppendCompactionAtomic 必须原子拒绝过期压缩结果，applied=%v err=%v", applied, err)
 	}
@@ -212,11 +212,11 @@ func TestStoreDemoteSteeredOrderForkRemapAndAtomicRejectOnTruncate(t *testing.T)
 		HistoryRevision: baseRec.State.HistoryRevision,
 		RevocationGen:   baseRec.State.RevocationGen,
 		RecordCount:     2,
-	},
-		CompactionEntry{At: 1001, KeptFrom: 1, KeptStamp: 200},
-		CompactionRun{ID: "stale-rev", Status: "done", AfterSeq: 0},
-		&ContextEstimate{Messages: 50},
-	)
+	}, CompactionCommit{
+		Entry:    CompactionEntry{At: 1001, KeptFrom: 1, KeptStamp: 200},
+		Run:      CompactionRun{ID: "stale-rev", Status: "done", AfterSeq: 0},
+		Estimate: &ContextEstimate{Messages: 50},
+	})
 	if err != nil || appliedRev {
 		t.Fatalf("并发隐私撤销后 AppendCompactionAtomic 必须拒绝提交过期压缩，applied=%v err=%v", appliedRev, err)
 	}
@@ -597,4 +597,111 @@ func TestTurnStopReasonsBatchReadAndCorruptContextTolerance(t *testing.T) {
 	if _, exists := got[sCorrupt.ID]; exists {
 		t.Fatalf("corrupt context session must be skipped cleanly: %+v", got)
 	}
+}
+
+func TestCorruptContextBlocksWritePathsAndPreservesRawColumn(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	s, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AppendReturningSeq(ctx, s.ID, llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: "m0"}},
+		Timestamp: 1000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seq1, err := st.AppendReturningSeq(ctx, s.ID, llm.Message{
+		Role:      llm.RoleAssistant,
+		Content:   []llm.Content{{Type: "text", Text: "m1"}},
+		Timestamp: 2000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const corruptRaw = `{"withheld":["tu-secret"],"pendingStopFailure":{"turnId":"t1"},"runs":[{"status":"running"`
+	if err := st.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, e := rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", corruptRaw, s.ID)
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertRawIntact := func(action string) {
+		t.Helper()
+		var gotRaw string
+		if err := st.eng.QueryRO(ctx, func(ro *sqlitedb.DB) error {
+			rows, qerr := ro.Query(ctx, "SELECT context FROM sessions WHERE id = ?", s.ID)
+			if qerr != nil {
+				return qerr
+			}
+			gotRaw = sqlitedb.RowOf(rows.Values[0]).String(0)
+			return nil
+		}); err != nil {
+			t.Fatalf("%s 后读取原始 context 失败: %v", action, err)
+		}
+		if gotRaw != corruptRaw {
+			t.Fatalf("%s 覆写了损坏的 context 原列: got=%q want=%q", action, gotRaw, corruptRaw)
+		}
+	}
+
+	if err := st.UpdateContext(ctx, s.ID, func(cur *ContextRecord) { cur.PlanMode = true }); err == nil {
+		t.Fatal("UpdateContext 遇损坏 context 必须报错拒绝覆写")
+	}
+	assertRawIntact("UpdateContext")
+
+	if err := st.SetTurnStop(ctx, s.ID, &TurnStop{Reason: StopReasonDone}); err == nil {
+		t.Fatal("SetTurnStop 遇损坏 context 必须报错拒绝覆写")
+	}
+	assertRawIntact("SetTurnStop")
+
+	if err := st.ClearRecoveredStopFailure(ctx, s.ID, "t1"); err == nil {
+		t.Fatal("ClearRecoveredStopFailure 遇损坏 context 必须报错拒绝覆写")
+	}
+	assertRawIntact("ClearRecoveredStopFailure")
+
+	if applied, err := st.AppendCompactionAtomic(ctx, s.ID, CompactionBaseline{RecordCount: 2}, CompactionCommit{
+		Entry: CompactionEntry{At: 999, KeptFrom: 1, KeptStamp: 2000},
+		Run:   CompactionRun{ID: "r1", Status: "done", AfterSeq: 0},
+	}); err == nil || applied {
+		t.Fatalf("AppendCompactionAtomic 遇损坏 context 必须报错拒绝覆写: applied=%v err=%v", applied, err)
+	}
+	assertRawIntact("AppendCompactionAtomic")
+
+	if _, err := st.TruncateFrom(ctx, s.ID, seq1); err == nil {
+		t.Fatal("TruncateFrom 遇损坏 context 必须报错拒绝覆写")
+	}
+	assertRawIntact("TruncateFrom")
+
+	if _, err := st.Fork(ctx, s.ID, seq1); err == nil {
+		t.Fatal("Fork 遇损坏 context 必须报错避免丢失隐私与压缩上下文")
+	}
+	assertRawIntact("Fork")
+
+	if _, err := st.ContextStrict(ctx, s.ID); err == nil {
+		t.Fatal("ContextStrict 遇损坏 context 必须返回解码错误")
+	}
+	if got, err := st.Context(ctx, s.ID); err != nil || !got.IsEmpty() {
+		t.Fatalf("只读 Context 遇损坏列应安全降级为空记录: got=%+v err=%v", got, err)
+	}
+	assertRawIntact("ContextStrict/Context")
+
+	// 冷启动批扫与只读读取应安全跳过损坏行而不覆写原列。
+	if err := st.SettleStaleCompactionRuns(ctx); err != nil {
+		t.Fatalf("SettleStaleCompactionRuns 应跳过损坏会话而不失败: %v", err)
+	}
+	assertRawIntact("SettleStaleCompactionRuns")
+
+	if claimed, err := st.TakeRecoveredStopFailures(ctx); err != nil || len(claimed) != 0 {
+		t.Fatalf("TakeRecoveredStopFailures 应跳过损坏会话: claimed=%+v err=%v", claimed, err)
+	}
+	assertRawIntact("TakeRecoveredStopFailures")
 }

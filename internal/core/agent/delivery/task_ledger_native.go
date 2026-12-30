@@ -142,13 +142,14 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 		// 所有修改记录但未同步落盘的事件（同状态补充元数据与高频活动日志）统一标脏，交由 1.5s 周期与 Close 落盘。
 		l.markDirtyLocked(rec.ID)
 	}
+	dirtyRev := l.dirty.rev(rec.ID)
 	subs := l.snapshotSubsLocked()
 	result := rec.Clone()
 	l.mu.Unlock()
 
 	if shouldFlush {
 		// persistUpsertsBestEffortWriteLocked 仅同步读取序列化，返回前不暴露给外部调用方，免去二次 Clone。
-		l.persistUpsertsBestEffortWriteLocked("apply_engine_event", result)
+		l.persistUpsertsBestEffortWriteLocked("apply_engine_event", taskPersistSnapshot{rec: result, rev: dirtyRev})
 	}
 	l.writeMu.Unlock()
 
@@ -230,7 +231,7 @@ func (l *TaskLedger) FinishEngineTurn(parentID, turnID string, aborted bool) int
 		return 0
 	}
 	now := l.nowMsLocked()
-	var finished []TaskRecord
+	var finished []taskPersistSnapshot
 	for _, id := range l.order {
 		rec, ok := l.tasks[id]
 		if !ok || rec.ParentSessionID != pid || !rec.IsProviderNative() || !rec.State.IsActive() {
@@ -255,7 +256,7 @@ func (l *TaskLedger) FinishEngineTurn(parentID, turnID string, aborted bool) int
 			rec.Reported = &reported
 		}
 		l.tasks[id] = rec
-		finished = append(finished, rec.Clone())
+		finished = append(finished, taskPersistSnapshot{rec: rec.Clone(), rev: l.dirty.rev(id)})
 	}
 	if len(finished) == 0 {
 		l.mu.Unlock()

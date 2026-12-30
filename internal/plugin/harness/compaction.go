@@ -266,21 +266,20 @@ func (h *DefaultHarness) persistCompactionResult(
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	applied, saveErr := store.AppendCompactionAtomic(context.WithoutCancel(ctx), sessionID, base, res.Entry, res.Run, &est)
+	commit := session.CompactionCommit{
+		Entry:        res.Entry,
+		Run:          res.Run,
+		Estimate:     &est,
+		ViewsChanged: res.ViewsChanged,
+		Views:        res.Record.Views,
+		ViewsAt:      res.Record.ViewsAt,
+	}
+	applied, saveErr := store.AppendCompactionAtomic(context.WithoutCancel(ctx), sessionID, base, commit)
 	if saveErr != nil {
 		return saveErr
 	}
 	if !applied {
 		return context.Canceled
-	}
-	if res.ViewsChanged {
-		viewsCopy, viewsAt := res.Record.Views, res.Record.ViewsAt
-		// 压缩尾部定向剪枝视图属缓存优化，落盘失败记日志但不回滚已原子提交的压缩边界。
-		if err := store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
-			cur.Views, cur.ViewsAt = viewsCopy, viewsAt
-		}); err != nil {
-			logPersistErr("save compaction views", sessionID, err)
-		}
 	}
 	return nil
 }

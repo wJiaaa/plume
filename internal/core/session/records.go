@@ -335,19 +335,27 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 // UpdateRecord 原地更新指定 seq 的消息体（用于流式回复增量落盘与收尾写入），保留已有协作扩展元数据。
 func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, message llm.Message) error {
 	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, "SELECT body FROM records WHERE session_id = ? AND seq = ?", sessionID, seq)
+		if err != nil {
+			return locales.Wrap(locales.SessionErrReadMessages(sessionID, err.Error()), err)
+		}
 		rec := Record{Seq: seq, Message: message}
-		if rows, err := rw.Query(ctx, "SELECT body FROM records WHERE session_id = ? AND seq = ?", sessionID, seq); err == nil && len(rows.Values) > 0 {
-			if raw := sqlitedb.RowOf(rows.Values[0]).String(0); raw != "" {
+		if len(rows.Values) > 0 {
+			if raw := sqlitedb.RowOf(rows.Values[0]).String(0); strings.TrimSpace(raw) != "" {
 				var prev storedRecordBody
-				if json.Unmarshal([]byte(raw), &prev) == nil {
-					rec.ClientID = prev.ClientID
-					rec.Origin = prev.Origin
-					rec.FromPlugin = prev.FromPlugin
-					rec.AnsweredBy = prev.AnsweredBy
-					rec.Delivery = prev.Delivery
-					rec.Peer = prev.Peer
-					rec.TurnContext = prev.TurnContext
+				// 拒绝在旧记录 JSON 损坏时静默覆盖，防止无声抹除既有协作与交互元数据。
+				if err := json.Unmarshal([]byte(raw), &prev); err != nil {
+					return locales.Wrap(locales.SessionErrUpdateMessage(sessionID, seq, err.Error()), err)
 				}
+				rec.ClientID = prev.ClientID
+				rec.Origin = prev.Origin
+				rec.FromPlugin = prev.FromPlugin
+				rec.AnsweredBy = prev.AnsweredBy
+				rec.Delivery = prev.Delivery
+				rec.Peer = prev.Peer
+				rec.TurnContext = prev.TurnContext
+				rec.InteractionCard = prev.InteractionCard
+				rec.OutcomeReply = prev.OutcomeReply
 			}
 		}
 		return updateRecordEntryOn(ctx, rw, sessionID, rec)
@@ -500,7 +508,34 @@ func keptContextArgOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, ke
 	if err != nil || strings.TrimSpace(rawCtx) == "" {
 		return nil, err
 	}
-	keptRec := KeptContextRecordForRecords(parseContextRecord(rawCtx), kept, false)
+	rec, err := parseContextRecordStrict(rawCtx)
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
+	}
+	keptRec := KeptContextRecordForRecords(rec, kept, false)
+	if keptRec.IsEmpty() {
+		return nil, nil
+	}
+	body, err := json.Marshal(keptRec)
+	if err != nil {
+		return nil, err
+	}
+	return string(body), nil
+}
+
+func forkContextArgOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, copiedRecs []Record) (any, error) {
+	rawCtx, err := readContextRawOn(ctx, rw, sessionID)
+	if err != nil || strings.TrimSpace(rawCtx) == "" {
+		return nil, err
+	}
+	rec, err := parseContextRecordStrict(rawCtx)
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrFork(sessionID, err.Error()), err)
+	}
+	keptRec := KeptContextRecordForRecords(rec, copiedRecs, true)
+	// 分叉后的新会话拥有独立 scratch/spill 命名空间，不可沿用指向原会话 artifact:// 的剪枝视图。
+	keptRec.Views = nil
+	keptRec.ViewsAt = 0
 	if keptRec.IsEmpty() {
 		return nil, nil
 	}
@@ -556,17 +591,9 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 			CreatedAt:      now,
 			UpdatedAt:      now,
 		}
-		var forkCtxArg any
-		if rawCtx, rErr := readContextRawOn(ctx, rw, sessionID); rErr == nil && strings.TrimSpace(rawCtx) != "" {
-			keptRec := KeptContextRecordForRecords(parseContextRecord(rawCtx), copiedRecs, true)
-			// 分叉后的新会话拥有独立 scratch/spill 命名空间，不可沿用指向原会话 artifact:// 的剪枝视图。
-			keptRec.Views = nil
-			keptRec.ViewsAt = 0
-			if !keptRec.IsEmpty() {
-				if b, mErr := json.Marshal(keptRec); mErr == nil {
-					forkCtxArg = string(b)
-				}
-			}
+		forkCtxArg, err := forkContextArgOn(ctx, rw, sessionID, copiedRecs)
+		if err != nil {
+			return err
 		}
 		insert, err := insertSummaryStatement(forkSummary, forkCtxArg)
 		if err != nil {

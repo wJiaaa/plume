@@ -19,6 +19,22 @@ import (
 // 打开流程会在未写入任何磁盘变更前立即关闭连接，避免老版本破坏新版本数据库结构。
 var ErrSchemaTooNew = errors.New("sqlitedb: schema version is newer than supported")
 
+// SchemaTooNewError 携带磁盘实际 PRAGMA user_version 与当前支持上限，并经 Unwrap 兼容 ErrSchemaTooNew。
+type SchemaTooNewError struct {
+	DiskVersion      int
+	SupportedVersion int
+}
+
+// Error 返回包含磁盘版本与支持上限的可读错误描述。
+func (e *SchemaTooNewError) Error() string {
+	return fmt.Sprintf("sqlitedb: disk schema v%d > supported v%d: %s", e.DiskVersion, e.SupportedVersion, ErrSchemaTooNew.Error())
+}
+
+// Unwrap 使 errors.Is(err, ErrSchemaTooNew) 对 SchemaTooNewError 恒成立。
+func (e *SchemaTooNewError) Unwrap() error {
+	return ErrSchemaTooNew
+}
+
 var sqliteFileHeader = []byte("SQLite format 3\x00")
 
 // SchemaSpec 声明式定义单个 SQLite 数据库的完整最新基线结构与历史版本升级阶梯。
@@ -36,11 +52,12 @@ type SchemaSpec struct {
 type MigrationStep struct {
 	// ToVersion 是本步迁移完成后的目标 PRAGMA user_version。
 	ToVersion int
-	// Apply 在引擎持写锁且已完成升级前热备的上下文中执行单步升级，返回 nil 后引擎自动推进 user_version。
-	Apply func(ctx context.Context, rw *sqlite.DB) error
+	// Apply 在引擎持写锁、已完成升级前热备并开启单阶 BEGIN IMMEDIATE 事务的上下文中执行升级；
+	// 返回 nil 后引擎在同一事务内自动推进 user_version 并提交，任一错误或取消均完整回滚本阶变更。
+	Apply func(ctx context.Context, tx *sqlite.Tx) error
 }
 
-// TableHasColumn 检查指定表是否已包含 column 列（列名大小写不敏感），供迁移步骤安全做幂等列扩展。
+// TableHasColumn 检查指定表是否已包含 column 列（列名大小写不敏感），供读写连接句柄安全做表结构探测。
 func TableHasColumn(ctx context.Context, db *sqlite.DB, table, column string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -52,12 +69,32 @@ func TableHasColumn(ctx context.Context, db *sqlite.DB, table, column string) (b
 	if err != nil {
 		return false, err
 	}
-	for _, r := range rows.Values {
+	return rowsHaveColumn(rows.Values, column), nil
+}
+
+// TableHasColumnTx 在活跃 SQLite 事务内检查指定表是否已包含 column 列（列名大小写不敏感），
+// 供 MigrationStep.Apply 事务内安全做幂等列扩展，避免事务回调持有连接门锁期间误调 *sqlite.DB 导致死锁。
+func TableHasColumnTx(ctx context.Context, tx *sqlite.Tx, table, column string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if tx == nil {
+		return false, errors.New("sqlitedb: nil transaction handle")
+	}
+	rows, err := tx.Query(fmt.Sprintf("PRAGMA table_info(%s)", quoteIdent(table)))
+	if err != nil {
+		return false, err
+	}
+	return rowsHaveColumn(rows.Values, column), nil
+}
+
+func rowsHaveColumn(rows [][]any, column string) bool {
+	for _, r := range rows {
 		if strings.EqualFold(RowOf(r).String(1), column) {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 func validateSchemaSpec(spec SchemaSpec) error {
@@ -79,6 +116,12 @@ func validateSchemaSpec(spec SchemaSpec) error {
 			return fmt.Errorf("%w: migration[%d] (v%d) Apply is nil", ErrInvalidConfig, i, step.ToVersion)
 		}
 		prev = step.ToVersion
+	}
+	if spec.CurrentVersion > 0 && len(spec.Migrations) > 0 && prev != spec.CurrentVersion {
+		return fmt.Errorf(
+			"%w: last migration ToVersion %d does not match CurrentVersion %d",
+			ErrInvalidConfig, prev, spec.CurrentVersion,
+		)
 	}
 	return nil
 }
@@ -122,7 +165,7 @@ func preflightExistingDiskDB(ctx context.Context, path string, currentVersion in
 		return fmt.Errorf("sqlitedb: read schema version: %w", err)
 	}
 	if diskVer > currentVersion {
-		return fmt.Errorf("sqlitedb: disk schema v%d > supported v%d: %w", diskVer, currentVersion, ErrSchemaTooNew)
+		return &SchemaTooNewError{DiskVersion: diskVer, SupportedVersion: currentVersion}
 	}
 	return nil
 }
@@ -171,7 +214,7 @@ func initOrMigrateSchema(ctx context.Context, rw *sqlite.DB, cfg Config, inMemor
 	}
 	spec := cfg.Schema
 	if spec.CurrentVersion > 0 && diskVer > spec.CurrentVersion {
-		return 0, fmt.Errorf("sqlitedb: disk schema v%d > supported v%d: %w", diskVer, spec.CurrentVersion, ErrSchemaTooNew)
+		return 0, &SchemaTooNewError{DiskVersion: diskVer, SupportedVersion: spec.CurrentVersion}
 	}
 
 	userTables, err := hasUserTables(ctx, rw)
@@ -195,18 +238,15 @@ func initOrMigrateSchema(ctx context.Context, rw *sqlite.DB, cfg Config, inMemor
 
 	if spec.CurrentVersion == 0 {
 		if isEmptyFresh && len(spec.BaselineDDL) > 0 {
-			if err := execStatements(ctx, rw, spec.BaselineDDL); err != nil {
-				return 0, fmt.Errorf("sqlitedb: apply baseline ddl: %w", err)
+			if err := applyBaselineInTx(ctx, rw, spec.BaselineDDL, 0, "sqlitedb: apply baseline ddl"); err != nil {
+				return 0, err
 			}
 		}
 		return diskVer, nil
 	}
 
 	if isEmptyFresh {
-		if err := execStatements(ctx, rw, spec.BaselineDDL); err != nil {
-			return 0, fmt.Errorf("sqlitedb: apply baseline ddl: %w", err)
-		}
-		if err := writeUserVersion(ctx, rw, spec.CurrentVersion); err != nil {
+		if err := applyBaselineInTx(ctx, rw, spec.BaselineDDL, spec.CurrentVersion, "sqlitedb: apply baseline ddl"); err != nil {
 			return 0, err
 		}
 		return spec.CurrentVersion, nil
@@ -225,29 +265,58 @@ func initOrMigrateSchema(ctx context.Context, rw *sqlite.DB, cfg Config, inMemor
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		if err := step.Apply(ctx, rw); err != nil {
-			return 0, fmt.Errorf("sqlitedb: migrate to v%d: %w", step.ToVersion, err)
-		}
-		if err := writeUserVersion(ctx, rw, step.ToVersion); err != nil {
+		if err := applyMigrationStepInTx(ctx, rw, step); err != nil {
 			return 0, err
 		}
 		curVer = step.ToVersion
 		appliedSteps++
 	}
 
-	// 若旧库存在无关外部表且无匹配迁移步骤（如单版本库首次初始化），安全补跑幂等 BaselineDDL。
+	// 若旧库存在无关外部表且无匹配迁移步骤（如单版本库首次初始化），在同一事务内原子补跑幂等 BaselineDDL 并推进版本。
+	var fallbackDDL []string
 	if appliedSteps == 0 && len(spec.BaselineDDL) > 0 {
-		if err := execStatements(ctx, rw, spec.BaselineDDL); err != nil {
-			return 0, fmt.Errorf("sqlitedb: apply baseline ddl on existing db: %w", err)
-		}
+		fallbackDDL = spec.BaselineDDL
 	}
+	targetVer := 0
 	if curVer < spec.CurrentVersion {
-		if err := writeUserVersion(ctx, rw, spec.CurrentVersion); err != nil {
+		targetVer = spec.CurrentVersion
+	}
+	if len(fallbackDDL) > 0 || targetVer > 0 {
+		if err := applyBaselineInTx(ctx, rw, fallbackDDL, targetVer, "sqlitedb: apply baseline ddl on existing db"); err != nil {
 			return 0, err
 		}
-		curVer = spec.CurrentVersion
+		if targetVer > 0 {
+			curVer = targetVer
+		}
 	}
 	return curVer, nil
+}
+
+// applyBaselineInTx 在单个 BEGIN IMMEDIATE 事务内原子执行基线 DDL 并按需推进 PRAGMA user_version，
+// 消除新库或无迁移旧库建表中途失败后留下“user_version=0 但已含半成品表”的破损重启陷阱。
+func applyBaselineInTx(ctx context.Context, rw *sqlite.DB, ddl []string, targetVersion int, ddlErrPrefix string) error {
+	return rw.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+		if len(ddl) > 0 {
+			if err := execStatementsTx(ctx, tx, ddl); err != nil {
+				return fmt.Errorf("%s: %w", ddlErrPrefix, err)
+			}
+		}
+		if targetVersion > 0 {
+			return writeUserVersionTx(tx, targetVersion)
+		}
+		return nil
+	})
+}
+
+// applyMigrationStepInTx 将单阶迁移逻辑与 PRAGMA user_version 推进合并进同一 BEGIN IMMEDIATE 事务；
+// 任一语句失败、上下文取消或提交失败均由驱动原子回滚本阶 DDL/DML 与版本号。
+func applyMigrationStepInTx(ctx context.Context, rw *sqlite.DB, step MigrationStep) error {
+	return rw.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+		if err := step.Apply(ctx, tx); err != nil {
+			return fmt.Errorf("sqlitedb: migrate to v%d: %w", step.ToVersion, err)
+		}
+		return writeUserVersionTx(tx, step.ToVersion)
+	})
 }
 
 type pragmaTargetState struct {
@@ -284,8 +353,8 @@ func applyStandardPragmas(ctx context.Context, rw *sqlite.DB, cfg Config, target
 	return nil
 }
 
-func writeUserVersion(ctx context.Context, rw *sqlite.DB, version int) error {
-	if _, err := rw.Query(ctx, fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
+func writeUserVersionTx(tx *sqlite.Tx, version int) error {
+	if _, err := tx.Query(fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
 		return fmt.Errorf("sqlitedb: set user_version=%d: %w", version, err)
 	}
 	return nil
@@ -302,6 +371,23 @@ func execStatements(ctx context.Context, rw *sqlite.DB, stmts []string) error {
 		}
 		// PRAGMA journal_mode 等语句会返回行结果，统一使用 Query 避免 Execute 拒绝返回行。
 		if _, err := rw.Query(ctx, trimmed); err != nil {
+			return fmt.Errorf("execute %q: %w", abbreviateSQL(trimmed), err)
+		}
+	}
+	return nil
+}
+
+func execStatementsTx(ctx context.Context, tx *sqlite.Tx, stmts []string) error {
+	for _, stmt := range stmts {
+		trimmed := strings.TrimSpace(stmt)
+		if trimmed == "" {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// 统一使用 Query 以兼容可能返回结果行的 DDL/PRAGMA 语句。
+		if _, err := tx.Query(trimmed); err != nil {
 			return fmt.Errorf("execute %q: %w", abbreviateSQL(trimmed), err)
 		}
 	}

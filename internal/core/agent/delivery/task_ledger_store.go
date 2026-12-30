@@ -223,7 +223,7 @@ func (l *TaskLedger) hasPendingFlush() bool {
 		return false
 	}
 	l.mu.RLock()
-	pending := !l.closed && (len(l.dirty) > 0 || len(l.pendingDeleteIDs) > 0 || len(l.pendingDeleteSessions) > 0)
+	pending := !l.closed && (l.dirty.len() > 0 || len(l.pendingDeleteIDs) > 0 || len(l.pendingDeleteSessions) > 0)
 	l.mu.RUnlock()
 	return pending
 }
@@ -249,7 +249,7 @@ func (l *TaskLedger) Close() error {
 		eng := l.eng
 		l.eng = nil
 		l.mu.Lock()
-		clear(l.dirty)
+		l.dirty.clearAll()
 		clear(l.pendingDeleteSessions)
 		clear(l.pendingDeleteIDs)
 		l.mu.Unlock()
@@ -281,17 +281,66 @@ func (l *TaskLedger) flushPending(op string) error {
 	return l.flushPendingWriteLocked(op)
 }
 
+// taskDirtyTracker 为每个待刷盘任务维护单调递增的脏修订号，确保后台 SQLite 刷盘 I/O 期间到达的新增量不会被误清。
+type taskDirtyTracker struct {
+	revs          map[string]uint64
+	seq           uint64
+	beforePersist func()
+}
+
+type dirtyRevSnapshot struct {
+	id  string
+	rev uint64
+}
+
+type taskPersistSnapshot struct {
+	rec TaskRecord
+	rev uint64
+}
+
+func newTaskDirtyTracker() taskDirtyTracker {
+	return taskDirtyTracker{revs: make(map[string]uint64)}
+}
+
+func (t *taskDirtyTracker) mark(id string) uint64 {
+	if t.revs == nil {
+		t.revs = make(map[string]uint64)
+	}
+	t.seq++
+	t.revs[id] = t.seq
+	return t.seq
+}
+
+func (t *taskDirtyTracker) rev(id string) uint64 {
+	return t.revs[id]
+}
+
+func (t *taskDirtyTracker) clearIfRev(id string, rev uint64) {
+	if cur, ok := t.revs[id]; ok && cur == rev {
+		delete(t.revs, id)
+	}
+}
+
+func (t *taskDirtyTracker) delete(id string) {
+	delete(t.revs, id)
+}
+
+func (t *taskDirtyTracker) clearAll() {
+	clear(t.revs)
+}
+
+func (t *taskDirtyTracker) len() int {
+	return len(t.revs)
+}
+
 func (l *TaskLedger) markDirtyLocked(taskIDs ...string) {
 	if l.eng == nil {
 		return
 	}
-	if l.dirty == nil {
-		l.dirty = make(map[string]struct{})
-	}
 	marked := false
 	for _, id := range taskIDs {
 		if id != "" {
-			l.dirty[id] = struct{}{}
+			l.dirty.mark(id)
 			marked = true
 		}
 	}
@@ -300,9 +349,18 @@ func (l *TaskLedger) markDirtyLocked(taskIDs ...string) {
 	}
 }
 
-func (l *TaskLedger) clearDirtyLocked(taskIDs ...string) {
-	for _, id := range taskIDs {
-		delete(l.dirty, id)
+func (l *TaskLedger) clearDirtySnapshotsLocked(snaps []dirtyRevSnapshot) {
+	for _, snap := range snaps {
+		l.dirty.clearIfRev(snap.id, snap.rev)
+	}
+}
+
+func (l *TaskLedger) runBeforeDirtyPersistHook() {
+	l.mu.RLock()
+	hook := l.dirty.beforePersist
+	l.mu.RUnlock()
+	if hook != nil {
+		hook()
 	}
 }
 
@@ -348,15 +406,15 @@ func (l *TaskLedger) flushPendingWriteLocked(op string) error {
 		}
 	}
 
-	// 2. 批量落盘所有仍存活在内存中的脏任务记录。
+	// 2. 批量落盘所有仍存活在内存中的脏任务记录，并按快照时的脏修订号做条件清理，避免吞掉刷盘 I/O 期间的新增量。
 	l.mu.RLock()
-	recs := make([]TaskRecord, 0, len(l.dirty))
-	ids := make([]string, 0, len(l.dirty))
-	var staleDirty []string
-	for id := range l.dirty {
+	recs := make([]TaskRecord, 0, l.dirty.len())
+	flushed := make([]dirtyRevSnapshot, 0, l.dirty.len())
+	var staleDirty []dirtyRevSnapshot
+	for id, rev := range l.dirty.revs {
 		rec, ok := l.tasks[id]
 		if !ok {
-			staleDirty = append(staleDirty, id)
+			staleDirty = append(staleDirty, dirtyRevSnapshot{id: id, rev: rev})
 			continue
 		}
 		if _, blocked := l.pendingDeleteIDs[id]; blocked {
@@ -370,23 +428,24 @@ func (l *TaskLedger) flushPendingWriteLocked(op string) error {
 				continue
 			}
 		}
-		ids = append(ids, id)
+		flushed = append(flushed, dirtyRevSnapshot{id: id, rev: rev})
 		recs = append(recs, rec.Clone())
 	}
 	l.mu.RUnlock()
 
 	if len(staleDirty) > 0 {
 		l.mu.Lock()
-		l.clearDirtyLocked(staleDirty...)
+		l.clearDirtySnapshotsLocked(staleDirty)
 		l.mu.Unlock()
 	}
 	if len(recs) > 0 {
+		l.runBeforeDirtyPersistHook()
 		if err := l.persistUpsertsWriteLocked(recs); err != nil {
 			log.Printf("plume: task ledger dirty flush (%s) failed: %v", op, err)
 			errs = append(errs, err)
 		} else {
 			l.mu.Lock()
-			l.clearDirtyLocked(ids...)
+			l.clearDirtySnapshotsLocked(flushed)
 			l.mu.Unlock()
 		}
 	}
@@ -426,28 +485,30 @@ func (l *TaskLedger) persistUpsertsWriteLocked(recs []TaskRecord) error {
 }
 
 // persistUpsertsBestEffortWriteLocked 须在持有 l.writeMu 且未持有 l.mu 时调用；
-// 落盘失败时将对应存活任务重新标脏交由后台周期与 Close 重试，避免静默丢失终态结果。
-func (l *TaskLedger) persistUpsertsBestEffortWriteLocked(op string, recs ...TaskRecord) {
-	if l.eng == nil || len(recs) == 0 {
+// 落盘失败时将对应存活任务重新标脏交由后台周期与 Close 重试，成功时仅在脏修订号未变的前提下清除脏标，避免吞掉并发 delta。
+func (l *TaskLedger) persistUpsertsBestEffortWriteLocked(op string, items ...taskPersistSnapshot) {
+	if l.eng == nil || len(items) == 0 {
 		return
 	}
-	ids := make([]string, 0, len(recs))
-	for _, rec := range recs {
-		ids = append(ids, rec.ID)
+	recs := make([]TaskRecord, 0, len(items))
+	snaps := make([]dirtyRevSnapshot, 0, len(items))
+	for _, item := range items {
+		recs = append(recs, item.rec)
+		snaps = append(snaps, dirtyRevSnapshot{id: item.rec.ID, rev: item.rev})
 	}
 	if err := l.persistUpsertsWriteLocked(recs); err != nil {
 		log.Printf("plume: task ledger persist (%s) failed, queued for retry: %v", op, err)
 		l.mu.Lock()
-		for _, id := range ids {
-			if _, ok := l.tasks[id]; ok {
-				l.markDirtyLocked(id)
+		for _, snap := range snaps {
+			if _, ok := l.tasks[snap.id]; ok {
+				l.markDirtyLocked(snap.id)
 			}
 		}
 		l.mu.Unlock()
 		return
 	}
 	l.mu.Lock()
-	l.clearDirtyLocked(ids...)
+	l.clearDirtySnapshotsLocked(snaps)
 	l.mu.Unlock()
 }
 
@@ -538,7 +599,7 @@ func (l *TaskLedger) PruneOrphans(keepSessionIDs map[string]bool) int {
 	for _, id := range l.order {
 		if _, rm := removeSet[id]; rm {
 			delete(l.tasks, id)
-			delete(l.dirty, id)
+			l.dirty.delete(id)
 			delete(l.startupIDs, id)
 			continue
 		}

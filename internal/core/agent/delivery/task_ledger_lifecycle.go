@@ -41,9 +41,10 @@ func (l *TaskLedger) Cancel(taskID, reason string) (TaskRecord, bool) {
 	onCancel := l.onCancel
 	subs := l.snapshotSubsLocked()
 	result := rec.Clone()
+	dirtyRev := l.dirty.rev(id)
 	l.mu.Unlock()
 
-	l.persistUpsertsBestEffortWriteLocked("cancel", result.Clone())
+	l.persistUpsertsBestEffortWriteLocked("cancel", taskPersistSnapshot{rec: result.Clone(), rev: dirtyRev})
 	l.writeMu.Unlock()
 
 	if onCancel != nil {
@@ -88,9 +89,10 @@ func (l *TaskLedger) AppendQueuedPrompt(taskID, extra string) (TaskRecord, bool)
 	l.invalidateParentsLocked(rec.ParentSessionID)
 	subs := l.snapshotSubsLocked()
 	result := rec.Clone()
+	dirtyRev := l.dirty.rev(id)
 	l.mu.Unlock()
 
-	l.persistUpsertsBestEffortWriteLocked("append_queued_prompt", result.Clone())
+	l.persistUpsertsBestEffortWriteLocked("append_queued_prompt", taskPersistSnapshot{rec: result.Clone(), rev: dirtyRev})
 	l.writeMu.Unlock()
 
 	notifySubscribers(subs, []string{result.ParentSessionID})
@@ -144,9 +146,10 @@ func (l *TaskLedger) BeginResume(taskID, prompt string) (TaskRecord, bool) {
 	l.invalidateParentsLocked(rec.ParentSessionID)
 	subs := l.snapshotSubsLocked()
 	result := rec.Clone()
+	dirtyRev := l.dirty.rev(id)
 	l.mu.Unlock()
 
-	l.persistUpsertsBestEffortWriteLocked("begin_resume", result.Clone())
+	l.persistUpsertsBestEffortWriteLocked("begin_resume", taskPersistSnapshot{rec: result.Clone(), rev: dirtyRev})
 	l.writeMu.Unlock()
 
 	notifySubscribers(subs, []string{result.ParentSessionID})
@@ -170,6 +173,7 @@ func (l *TaskLedger) CancelForParent(parentID, reason string) []TaskRecord {
 	}
 	now := l.nowMsLocked()
 	var cancelled []TaskRecord
+	var persistItems []taskPersistSnapshot
 	for _, id := range l.order {
 		rec, ok := l.tasks[id]
 		if !ok || rec.ParentSessionID != pid || !rec.State.IsActive() {
@@ -177,7 +181,9 @@ func (l *TaskLedger) CancelForParent(parentID, reason string) []TaskRecord {
 		}
 		markTaskStopped(&rec, stopReason, now)
 		l.tasks[id] = rec.Clone()
-		cancelled = append(cancelled, rec.Clone())
+		cp := rec.Clone()
+		cancelled = append(cancelled, cp)
+		persistItems = append(persistItems, taskPersistSnapshot{rec: cp, rev: l.dirty.rev(id)})
 	}
 	if len(cancelled) == 0 {
 		l.mu.Unlock()
@@ -189,7 +195,7 @@ func (l *TaskLedger) CancelForParent(parentID, reason string) []TaskRecord {
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()
 
-	l.persistUpsertsBestEffortWriteLocked("cancel_for_parent", cancelled...)
+	l.persistUpsertsBestEffortWriteLocked("cancel_for_parent", persistItems...)
 	l.writeMu.Unlock()
 
 	if onCancel != nil {
@@ -252,7 +258,7 @@ func (l *TaskLedger) DeleteForSession(sessionID string) ([]TaskRecord, error) {
 	for _, id := range l.order {
 		if _, rm := removeSet[id]; rm {
 			delete(l.tasks, id)
-			delete(l.dirty, id)
+			l.dirty.delete(id)
 			delete(l.startupIDs, id)
 			delete(l.pendingDeleteIDs, id)
 			continue
@@ -318,7 +324,7 @@ func (l *TaskLedger) PruneTruncatedToolCalls(parentID string, removedToolCallIDs
 				removed = append(removed, rec.Clone())
 				removeIDs = append(removeIDs, id)
 				delete(l.tasks, id)
-				delete(l.dirty, id)
+				l.dirty.delete(id)
 				delete(l.startupIDs, id)
 				continue
 			}
@@ -395,7 +401,7 @@ func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 			}
 			removed = append(removed, rec.Clone())
 			delete(l.tasks, id)
-			delete(l.dirty, id)
+			l.dirty.delete(id)
 			delete(l.startupIDs, id)
 			delete(l.pendingDeleteIDs, id)
 			if !seenParent[rec.ParentSessionID] {

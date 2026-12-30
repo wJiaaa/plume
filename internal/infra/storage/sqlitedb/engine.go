@@ -34,6 +34,7 @@ var (
 // 批量事务与错误码判定，彻底消除业务包对 github.com/egoist/mygo/plugins/sqlite 的直接导入。
 type (
 	DB        = sqlite.DB
+	Tx        = sqlite.Tx
 	Statement = sqlite.Statement
 	Result    = sqlite.Result
 	Rows      = sqlite.Rows
@@ -434,12 +435,10 @@ func (e *Engine) CloseAsSingleFile(ctx context.Context) error {
 	e.roOwned = false
 
 	var finalizeErr error
+	checkpointOK := false
 	if e.rw != nil && !e.inMemory {
-		if _, err := e.rw.Query(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
-			finalizeErr = err
-		} else if _, err := e.rw.Query(ctx, "PRAGMA journal_mode = DELETE"); err != nil {
-			finalizeErr = err
-		}
+		finalizeErr = finalizeSingleFileWAL(ctx, e.rw)
+		checkpointOK = finalizeErr == nil
 	}
 
 	var rwErr error
@@ -447,11 +446,34 @@ func (e *Engine) CloseAsSingleFile(ctx context.Context) error {
 		rwErr = e.rw.Close()
 		e.rw = nil
 	}
-	if !e.inMemory && e.path != "" {
+	// 仅在 WAL 已完整截断、journal_mode 已切回 DELETE 且写句柄成功关闭后，才安全移除伴随文件，防止误删未刷盘帧。
+	if !e.inMemory && e.path != "" && finalizeErr == nil && checkpointOK && rwErr == nil {
 		_ = os.Remove(e.path + "-wal")
 		_ = os.Remove(e.path + "-shm")
 	}
 	return errors.Join(roErr, finalizeErr, rwErr)
+}
+
+func finalizeSingleFileWAL(ctx context.Context, rw *sqlite.DB) error {
+	ckptRows, err := rw.Query(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	if err != nil {
+		return err
+	}
+	if !checkpointComplete(ckptRows.Values) {
+		return errors.New("sqlitedb: wal_checkpoint(TRUNCATE) incomplete during single-file close")
+	}
+	jmRows, err := rw.Query(ctx, "PRAGMA journal_mode = DELETE")
+	if err != nil {
+		return err
+	}
+	gotMode := ""
+	if len(jmRows.Values) > 0 {
+		gotMode = RowOf(jmRows.Values[0]).String(0)
+	}
+	if !strings.EqualFold(gotMode, "delete") {
+		return fmt.Errorf("sqlitedb: journal_mode remained %q instead of DELETE", gotMode)
+	}
+	return nil
 }
 
 func (e *Engine) afterWriteLocked(ctx context.Context) {

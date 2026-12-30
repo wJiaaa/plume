@@ -370,3 +370,88 @@ func TestPeerGrantsDedupCapAndClearSpawnedFromPreservesForkedFrom(t *testing.T) 
 		t.Fatalf("ClearSpawnedFrom 幂等调用异常：got=%+v err=%v", again, err)
 	}
 }
+
+func TestUpdateRecordPreservesAllMetadataAndRejectsCorruptBody(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "update-meta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	sum, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := Record{
+		ClientID:   "cid-1",
+		Origin:     "child",
+		FromPlugin: "plume.side-chat",
+		AnsweredBy: "agent-a",
+		Delivery:   &RecordDeliveryMeta{Kind: "report", Summary: "ok"},
+		Peer:       &RecordPeerMeta{Letters: []RecordPeerLetter{{LetterID: "l-1", FromSessionID: "peer-1"}}},
+		TurnContext: &RecordTurnContext{
+			PanelContext: "panel-ctx",
+		},
+		InteractionCard: &RecordInteractionCard{
+			CardID:   "choice:s:0",
+			Question: "Pick one",
+			Options:  []RecordChoiceOption{{OptionID: "opt-0", Label: "A", Send: "choose A"}},
+		},
+		OutcomeReply: &RecordOutcomeReply{
+			CardID:   "choice:prev:0",
+			OptionID: "opt-1",
+		},
+		Message: llm.Message{
+			Role:    llm.RoleAssistant,
+			Content: []llm.Content{{Type: "text", Text: "v1"}},
+		},
+	}
+	seq, err := st.AppendRecord(ctx, sum.ID, orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.UpdateRecord(ctx, sum.ID, seq, llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: []llm.Content{{Type: "text", Text: "v2"}},
+	}); err != nil {
+		t.Fatalf("UpdateRecord failed: %v", err)
+	}
+
+	recs, err := st.Records(ctx, sum.ID)
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("read updated record failed: len=%d err=%v", len(recs), err)
+	}
+	got := recs[0]
+	if got.Message.Text() != "v2" || got.ClientID != "cid-1" || got.Origin != "child" ||
+		got.FromPlugin != "plume.side-chat" || got.AnsweredBy != "agent-a" ||
+		got.Delivery == nil || got.Peer == nil || got.TurnContext == nil {
+		t.Fatalf("UpdateRecord lost base collaboration metadata: %+v", got)
+	}
+	if got.InteractionCard == nil || got.InteractionCard.CardID != "choice:s:0" || len(got.InteractionCard.Options) != 1 {
+		t.Fatalf("UpdateRecord wiped InteractionCard: %+v", got.InteractionCard)
+	}
+	if got.OutcomeReply == nil || got.OutcomeReply.CardID != "choice:prev:0" || got.OutcomeReply.OptionID != "opt-1" {
+		t.Fatalf("UpdateRecord wiped OutcomeReply: %+v", got.OutcomeReply)
+	}
+
+	// 旧记录 body JSON 损坏时必须报错且保留磁盘原始字节，不得静默覆写。
+	const rawCorrupt = "{corrupted-record-json"
+	if err := st.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, uerr := rw.Execute(ctx, "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?", rawCorrupt, sum.ID, seq)
+		return uerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateRecord(ctx, sum.ID, seq, llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: []llm.Content{{Type: "text", Text: "v3"}},
+	}); err == nil {
+		t.Fatal("UpdateRecord must return error on corrupt existing record JSON")
+	}
+	row, ok, err := st.eng.QueryRowRO(ctx, "SELECT body FROM records WHERE session_id = ? AND seq = ?", sum.ID, seq)
+	if err != nil || !ok || row.String(0) != rawCorrupt {
+		t.Fatalf("corrupt record body must remain intact after rejected UpdateRecord: ok=%v err=%v body=%q", ok, err, row.String(0))
+	}
+}

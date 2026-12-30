@@ -390,8 +390,9 @@ func maybeCheckpointWALLocked(ctx context.Context, rw *sqlite.DB, dbPath string,
 }
 
 func checkpointComplete(rows [][]any) bool {
+	// PRAGMA wal_checkpoint(TRUNCATE) 正常必返回 (busy, log, checkpointed) 三列；空行或短行按未完成 fail-closed 处理。
 	if len(rows) == 0 || len(rows[0]) < 3 {
-		return true
+		return false
 	}
 	row := RowOf(rows[0])
 	busy := row.Int(0)

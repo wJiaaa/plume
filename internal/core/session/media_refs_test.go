@@ -347,3 +347,71 @@ func TestGarbageCollectMediaProtectsImportedFileAttachmentsAndQueueFileRefs(t *t
 		t.Fatalf("引用全部移除后应回收 3 份导入副本，got removed=%d err=%v", removed2, err)
 	}
 }
+
+func TestGarbageCollectMediaAbortsOnQueueErrorOrCorruptQueueRow(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	store, err := Open(ctx, filepath.Join(tmp, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	mediaDir := llm.MediaRoot(tmp)
+	blobsDir := llm.MediaBlobsDir(mediaDir)
+	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	queuedImg := filepath.Join(blobsDir, "queued-only.png")
+	orphanImg := filepath.Join(blobsDir, "orphan-wait.png")
+	oldTime := time.Now().Add(-5 * time.Minute)
+	for _, f := range []string{queuedImg, orphanImg} {
+		if err := os.WriteFile(f, []byte("img"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(f, oldTime, oldTime)
+	}
+
+	sum, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Enqueue(ctx, sum.ID, QueueItem{
+		Text:        "pending with image",
+		Attachments: []llm.Content{{Type: "image", Path: queuedImg, MediaType: "image/png"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. queue 表存在损坏 JSON 行时，GC 必须中止报错且不删任何文件。
+	if err := store.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, e := rw.Execute(ctx, "INSERT INTO queue (id, session_id, seq, body, created_at) VALUES (?, ?, ?, ?, ?)", "q-bad", sum.ID, 99, "{corrupt-queue", int64(100))
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if removed, gcErr := store.GarbageCollectMediaWithGrace(ctx, mediaDir, nil, 0); gcErr == nil || removed != 0 {
+		t.Fatalf("队列含损坏载荷时 GC 必须中止且不删文件: removed=%d err=%v", removed, gcErr)
+	}
+	for _, keep := range []string{queuedImg, orphanImg} {
+		if _, statErr := os.Stat(keep); statErr != nil {
+			t.Fatalf("队列损坏中止 GC 后文件必须完好保留：%s err=%v", keep, statErr)
+		}
+	}
+
+	// 2. queue 表不可读（查询失败）时，GC 同样必须中止报错且不删任何文件。
+	if err := store.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, dropErr := rw.Execute(ctx, "DROP TABLE queue")
+		return dropErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if removed, gcErr := store.GarbageCollectMediaWithGrace(ctx, mediaDir, nil, 0); gcErr == nil || removed != 0 {
+		t.Fatalf("queue 查询失败时 GC 必须中止报错且不删任何文件，got removed=%d err=%v", removed, gcErr)
+	}
+	for _, keep := range []string{queuedImg, orphanImg} {
+		if _, statErr := os.Stat(keep); statErr != nil {
+			t.Fatalf("GC 中止后文件必须完好保留：%s err=%v", keep, statErr)
+		}
+	}
+}

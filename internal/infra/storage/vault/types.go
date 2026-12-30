@@ -27,6 +27,8 @@ var (
 	ErrKeyInvalid = errors.New("vault: key file invalid length")
 	// ErrStoreUnreadable 表示 credentials.json 因非 ENOENT 的 I/O 错误无法读取。
 	ErrStoreUnreadable = errors.New("vault: credentials store unreadable")
+	// ErrStoreCorrupted 表示 credentials.json 已存在但顶层 JSON 损坏或缺少 secrets 对象。
+	ErrStoreCorrupted = errors.New("vault: credentials store corrupted")
 	// ErrSecretUndecryptable 表示 credentials.json 里有密文，但用当前 vault.key 解不开（主密钥丢失或被换掉）。
 	ErrSecretUndecryptable = errors.New("vault: saved keys cannot be decrypted with vault.key")
 )

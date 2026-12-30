@@ -6,7 +6,6 @@ package project
 
 import (
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -57,21 +56,30 @@ func filePath(dataDir string) string {
 	return filepath.Join(dataDir, "projects.json")
 }
 
+func newProjectsStore(dataDir string) *jsonstore.Store[projectsFile] {
+	return jsonstore.New[projectsFile](jsonstore.Options[projectsFile]{
+		Path:          filePath(dataDir),
+		BackupCorrupt: true,
+		Indent:        true,
+	})
+}
+
 // Load 读取 dataDir/projects.json；文件不存在时返回空列表。
+// 当文件内容为损坏 JSON 时，经 jsonstore 先原子隔离备份为 projects.json.corrupt-<ms>.bak 再返回错误，
+// 避免后续保存用空列表覆盖原文件造成永久丢数。
 func Load(dataDir string) ([]Project, error) {
-	raw, err := os.ReadFile(filePath(dataDir))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	res, err := newProjectsStore(dataDir).LoadWithStatus()
 	if err != nil {
+		if errors.Is(err, jsonstore.ErrCorruptData) {
+			return nil, locales.Wrap(locales.ProjectErrInvalidJSON(err.Error()), err)
+		}
 		return nil, locales.Wrap(locales.ProjectErrReadList(err.Error()), err)
 	}
-	var pf projectsFile
-	if err := json.Unmarshal(raw, &pf); err != nil {
-		return nil, locales.Wrap(locales.ProjectErrInvalidJSON(err.Error()), err)
+	if !res.Existed {
+		return nil, nil
 	}
-	out := make([]Project, 0, len(pf.Projects))
-	for _, p := range pf.Projects {
+	out := make([]Project, 0, len(res.Value.Projects))
+	for _, p := range res.Value.Projects {
 		norm := normalizeProject(p)
 		if norm.ID != "" && norm.Path != "" {
 			out = append(out, norm)
@@ -86,11 +94,7 @@ func Save(dataDir string, list []Project) error {
 	for _, p := range list {
 		clean = append(clean, normalizeProject(p))
 	}
-	store := jsonstore.New[projectsFile](jsonstore.Options[projectsFile]{
-		Path:   filePath(dataDir),
-		Indent: true,
-	})
-	return store.Save(projectsFile{Projects: clean})
+	return newProjectsStore(dataDir).Save(projectsFile{Projects: clean})
 }
 
 // New 根据主目录创建一个新项目（校验目录存在并规范化路径）。

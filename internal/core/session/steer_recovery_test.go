@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -210,5 +211,182 @@ func TestUnsteerAllPrunesAlreadyPersistedQueueItems(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].ID != unacceptedItem.ID || rows[0].Steered {
 		t.Fatalf("UnsteerAll 应清理已落盘残留项并仅洗白未受理插话，实际=%+v", rows)
+	}
+}
+
+func TestAcceptedSteerShiftUpdatesTraceEventsAndNativeUIStates(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "steer-shift.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	sum, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "U0"}}, Timestamp: 100},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "A1"}}, Timestamp: 200},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "A2"}}, Timestamp: 300},
+	} {
+		if _, err := st.AppendReturningSeq(ctx, sum.ID, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 写入关联 seq=-1/0/1/2 的 trace_events 与相邻同后缀 seq:1:idx:1 / seq:2:idx:1 的 native_ui_states。
+	for _, recSeq := range []int{-1, 0, 1, 2} {
+		rs := recSeq
+		if _, stored, err := st.AppendTraceEvent(ctx, TraceEvent{
+			SessionID: sum.ID,
+			RecordSeq: &rs,
+			Source:    "request",
+			Summary:   "ev",
+			Detail:    string(rune('A' + recSeq + 1)),
+		}); err != nil || !stored {
+			t.Fatalf("AppendTraceEvent(%d) failed: stored=%v err=%v", recSeq, stored, err)
+		}
+	}
+	for _, kv := range [][2]string{
+		{"seq:0:idx:0", `{"owner":"u0"}`},
+		{"seq:1:idx:1", `{"owner":"a1"}`},
+		{"seq:2:idx:1", `{"owner":"a2-same-suffix"}`},
+		{"seq:2:idx:2", `{"owner":"a2-second"}`},
+		{"legacy-key", `{"owner":"legacy"}`},
+	} {
+		if err := st.SaveNativeUIState(ctx, sum.ID, kv[0], json.RawMessage(kv[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s1 := QueueItem{ID: "steer-1", Text: "S1", Steered: true, CreatedAt: 110}
+	s2 := QueueItem{ID: "steer-2", Text: "S2", Steered: true, CreatedAt: 210}
+	if err := st.MarkQueueItemAccepted(ctx, sum.ID, s1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkQueueItemAccepted(ctx, sum.ID, s2, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	// 事务中途失败必须回滚 trace_events 与 native_ui_states 顺延。
+	execSessionTriggerSQL(t, st.Path(), `
+		CREATE TRIGGER block_steer_shift
+		BEFORE INSERT ON records
+		WHEN NEW.body LIKE '%"steered":true%'
+		BEGIN
+			SELECT RAISE(ABORT, 'abort_shift');
+		END;
+	`)
+	if _, err := st.ReconcileAcceptedQueue(ctx, sum.ID); err == nil {
+		t.Fatal("expected trigger error during ReconcileAcceptedQueue")
+	}
+	beforeUI, err := st.LoadNativeUIStates(ctx, sum.ID)
+	if err != nil || string(beforeUI["seq:1:idx:1"]) != `{"owner":"a1"}` || string(beforeUI["seq:2:idx:1"]) != `{"owner":"a2-same-suffix"}` {
+		t.Fatalf("failed tx must roll back native_ui_states shift: got=%+v err=%v", beforeUI, err)
+	}
+	execSessionTriggerSQL(t, st.Path(), `DROP TRIGGER block_steer_shift;`)
+
+	res, err := st.ReconcileAcceptedQueue(ctx, sum.ID)
+	if err != nil || res.Recovered != 2 || res.Pending != 0 {
+		t.Fatalf("ReconcileAcceptedQueue failed: res=%+v err=%v", res, err)
+	}
+
+	// 最终消息序列为 [U0(0), S1(1), A1(2), S2(3), A2(4)]：trace_events 应映射为 -1, 0, 2, 4。
+	traceRows, err := st.eng.QueryRowsRO(ctx, "SELECT record_seq FROM trace_events WHERE session_id = ? ORDER BY seq ASC", sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTraceSeqs := []int{-1, 0, 2, 4}
+	if len(traceRows.Values) != len(wantTraceSeqs) {
+		t.Fatalf("trace_events count = %d, want %d", len(traceRows.Values), len(wantTraceSeqs))
+	}
+	for i, want := range wantTraceSeqs {
+		if got := sqlitedb.RowOf(traceRows.Values[i]).Int(0); got != want {
+			t.Fatalf("trace_events[%d].record_seq = %d, want %d", i, got, want)
+		}
+	}
+
+	// native_ui_states 键同步顺延且保留原内容，非 seq: 键与 seq:0 不受影响。
+	uiStates, err := st.LoadNativeUIStates(ctx, sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantUI := map[string]string{
+		"seq:0:idx:0": `{"owner":"u0"}`,
+		"seq:2:idx:1": `{"owner":"a1"}`,
+		"seq:4:idx:1": `{"owner":"a2-same-suffix"}`,
+		"seq:4:idx:2": `{"owner":"a2-second"}`,
+		"legacy-key":  `{"owner":"legacy"}`,
+	}
+	if len(uiStates) != len(wantUI) {
+		t.Fatalf("native_ui_states size = %d, want %d, got=%v", len(uiStates), len(wantUI), uiStates)
+	}
+	for k, wantVal := range wantUI {
+		if string(uiStates[k]) != wantVal {
+			t.Fatalf("native_ui_states[%q] = %q, want %q", k, string(uiStates[k]), wantVal)
+		}
+	}
+}
+
+func TestReconcileAcceptedQueueFailsClosedOnCorruptContext(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	sum, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AppendReturningSeq(ctx, sum.ID, llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: "u0"}},
+		Timestamp: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AppendReturningSeq(ctx, sum.ID, llm.Message{
+		Role:      llm.RoleAssistant,
+		Content:   []llm.Content{{Type: "text", Text: "a1"}},
+		Timestamp: 200,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	item, err := st.PushSteered(ctx, sum.ID, QueueItem{Text: "steer-mid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// AcceptedAnchorSeq=0 < maxSeq=1，迫使插话插入到 seq=1（needShift=true）并读取更新 sessions.context。
+	if err := st.MarkQueueItemAccepted(ctx, sum.ID, item, 0); err != nil {
+		t.Fatal(err)
+	}
+	const corruptCtx = `{"runs":[{"afterSeq":1`
+	if err := st.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, e := rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", corruptCtx, sum.ID)
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := st.ReconcileAcceptedQueue(ctx, sum.ID); err == nil {
+		t.Fatal("插话顺延遇损坏 context 必须报错拒绝修改")
+	}
+	var gotRaw string
+	if err := st.eng.QueryRO(ctx, func(ro *sqlitedb.DB) error {
+		rows, qerr := ro.Query(ctx, "SELECT context FROM sessions WHERE id = ?", sum.ID)
+		if qerr != nil {
+			return qerr
+		}
+		gotRaw = sqlitedb.RowOf(rows.Values[0]).String(0)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if gotRaw != corruptCtx {
+		t.Fatalf("损坏 context 原列不得被改写: got=%q want=%q", gotRaw, corruptCtx)
 	}
 }
