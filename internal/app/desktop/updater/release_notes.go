@@ -18,9 +18,19 @@ var embeddedReleaseNotes = map[string]string{
 ### 修复拍档无法新建
 - **重装后马上能用**：插件卸载后再装回来，不用重启 Plume 就能正常使用。之前会提示“is disabled”，新建不了拍档。
 
+### 对话和输入更顺手
+- **滚动条拖到底就停在底**：在长对话里来回拖动滚动条，位置不再漂移，拖到底部也不会弹回去。
+- **提示气泡不再残留**：鼠标移开链接和文件图标后，提示会正常消失。
+- **多行输入框不再溢出**：导入配置等固定高度的输入框，文字和滚动条都留在框内。
+
 <!-- lang:en -->
 ### Fixed: Couldn't Create a Partner
-- **Works right after reinstalling**: Plugins you uninstall and install again now work without restarting Plume. Before this fix, creating a partner could fail with an "is disabled" error.`,
+- **Works right after reinstalling**: Plugins you uninstall and install again now work without restarting Plume. Before this fix, creating a partner could fail with an "is disabled" error.
+
+### Smoother Chats and Input
+- **The scrollbar stays where you drag it**: Dragging back and forth in a long chat no longer drifts, and it stays at the bottom when you reach it.
+- **No more leftover tooltips**: Tooltips on links and file icons now go away when you move the pointer.
+- **Multi-line fields stay in bounds**: Text and scrollbars no longer spill out of fixed-height fields, such as when importing a configuration.`,
 	"0.3.20": `<!-- lang:zh-Hans -->
 ### 智能界面更好看、更跟手
 - **图和练习融进回答**：函数图、几何图、天气、单词卡片、测验和流程图与正文同宽同底色，不再有多余的边框和按钮。复制图片、在侧栏打开等操作放进了右键菜单。
