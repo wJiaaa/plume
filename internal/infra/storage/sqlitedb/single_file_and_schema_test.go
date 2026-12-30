@@ -468,3 +468,51 @@ func TestMigrationCancellationRollsBackDDLAndVersion(t *testing.T) {
 		t.Fatalf("canceled migration table must be rolled back: rows=%+v err=%v", tblRows.Values, err)
 	}
 }
+
+func TestExportLogicalSnapshotPreservesFTS5VirtualTableAndRowID(t *testing.T) {
+	ctx := context.Background()
+	eng, err := Open(ctx, Config{
+		Path: ":memory:",
+		Schema: SchemaSpec{
+			CurrentVersion: 1,
+			BaselineDDL: []string{
+				`CREATE TABLE records (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)`,
+				`CREATE VIRTUAL TABLE records_fts USING fts5(text, tokenize='trigram')`,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("open memory db with fts5: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+
+	err = eng.ExecWrite(ctx, func(rw *sqlite.DB) error {
+		_, err := rw.Transaction(ctx, []sqlite.Statement{
+			{SQL: `INSERT INTO records (id, body) VALUES (42, 'payload')`},
+			{SQL: `INSERT INTO records_fts (rowid, text) VALUES (42, 'alpha trigram_backup_ok omega')`},
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed fts5 rows: %v", err)
+	}
+
+	backupPath := filepath.Join(t.TempDir(), "logical-fts5-backup.db")
+	if err := eng.Backup(ctx, backupPath); err != nil {
+		t.Fatalf("logical backup with fts5 failed: %v", err)
+	}
+
+	verifyDB, err := sqlite.Open(ctx, backupPath, sqlite.OpenOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("open backup db: %v", err)
+	}
+	defer func() { _ = verifyDB.Close() }()
+
+	rows, err := verifyDB.Query(ctx, `SELECT rowid, text FROM records_fts WHERE text MATCH '"trigram_backup_ok"'`)
+	if err != nil {
+		t.Fatalf("query backup records_fts: %v", err)
+	}
+	if len(rows.Values) != 1 || RowOf(rows.Values[0]).Int64(0) != 42 {
+		t.Fatalf("expected backup records_fts rowid=42, got %+v", rows.Values)
+	}
+}

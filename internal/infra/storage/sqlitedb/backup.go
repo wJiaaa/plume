@@ -261,19 +261,30 @@ func copyLogicalObjectsAndData(ctx context.Context, src, dst *sqlite.DB) error {
 	if err != nil {
 		return fmt.Errorf("sqlitedb: list tables for logical backup: %w", err)
 	}
+	virtualTables := make(map[string]bool)
 	for _, r := range tables.Values {
 		row := RowOf(r)
+		if isVirtualTableDDL(row.String(1)) {
+			virtualTables[row.String(0)] = true
+		}
+	}
+	for _, r := range tables.Values {
+		row := RowOf(r)
+		tableName := row.String(0)
 		ddl := row.String(1)
-		if strings.TrimSpace(ddl) == "" {
+		if strings.TrimSpace(ddl) == "" || isFTSShadowTable(tableName, virtualTables) {
 			continue
 		}
 		if _, err := dst.Query(ctx, ddl); err != nil {
-			return fmt.Errorf("sqlitedb: recreate table %s: %w", row.String(0), err)
+			return fmt.Errorf("sqlitedb: recreate table %s: %w", tableName, err)
 		}
 	}
 	for _, r := range tables.Values {
 		tableName := RowOf(r).String(0)
-		if err := copyTableRows(ctx, src, dst, tableName); err != nil {
+		if isFTSShadowTable(tableName, virtualTables) {
+			continue
+		}
+		if err := copyTableRows(ctx, src, dst, tableName, virtualTables[tableName]); err != nil {
 			return err
 		}
 	}
@@ -303,9 +314,33 @@ func copyLogicalObjectsAndData(ctx context.Context, src, dst *sqlite.DB) error {
 	return nil
 }
 
-func copyTableRows(ctx context.Context, src, dst *sqlite.DB, tableName string) error {
+func isVirtualTableDDL(ddl string) bool {
+	fields := strings.Fields(strings.ToUpper(ddl))
+	return len(fields) >= 3 && fields[0] == "CREATE" && fields[1] == "VIRTUAL" && fields[2] == "TABLE"
+}
+
+// isFTSShadowTable 识别 SQLite FTS 虚拟表自动生成的影子表，避免逻辑快照重复建表冲突或破坏内部索引。
+func isFTSShadowTable(name string, virtualTables map[string]bool) bool {
+	for vt := range virtualTables {
+		if !strings.HasPrefix(name, vt+"_") {
+			continue
+		}
+		switch name[len(vt)+1:] {
+		case "data", "idx", "content", "docsize", "config", "segments", "segdir", "stat":
+			return true
+		}
+	}
+	return false
+}
+
+func copyTableRows(ctx context.Context, src, dst *sqlite.DB, tableName string, includeRowID bool) error {
 	quotedTable := quoteIdent(tableName)
-	rows, err := src.Query(ctx, "SELECT * FROM "+quotedTable)
+	selectSQL := "SELECT * FROM " + quotedTable
+	if includeRowID {
+		// FTS5 虚表依赖显式 rowid 与主表主键对齐，逻辑复制必须显式携带 rowid。
+		selectSQL = "SELECT rowid, * FROM " + quotedTable
+	}
+	rows, err := src.Query(ctx, selectSQL)
 	if err != nil {
 		return fmt.Errorf("sqlitedb: read table %s for backup: %w", tableName, err)
 	}
