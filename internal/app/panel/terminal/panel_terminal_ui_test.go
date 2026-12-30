@@ -187,6 +187,7 @@ func TestTerminalThemeAnimationQuantizationAndTitleDedup(t *testing.T) {
 		RT: state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { fn() }}),
 	}
 	popoutCalls := 0
+	a.Host.NotifyPopoutWindows = func() { popoutCalls++ }
 	h := &Host{
 		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
 			capturedOpts = opts
@@ -195,7 +196,6 @@ func TestTerminalThemeAnimationQuantizationAndTitleDedup(t *testing.T) {
 			opts.ShellIntegration = false
 			return terminal.New(opts)
 		},
-		NotifyPopoutWindows: func() { popoutCalls++ },
 	}
 	ref := statewf.PanelTabRef{
 		ID:    2,

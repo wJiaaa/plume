@@ -29,7 +29,7 @@ type Host struct {
 	ExportSessionSQLite          func(sessionID string)
 	ForgetSessionScratchAsync    func(ids ...string)
 	GarbageCollectMediaAsync     func()
-	HasAnyOverlayOpen            func() bool
+	WatchAnyOverlayOpen          func() bool
 	HasPendingApprovalForSession func(sessionID string) bool
 	MoveSessionToProject         func(sessionID, projectID string)
 	OnSessionArchivedOrDeleted   func(sessionID string, deleted, wasArchived bool)
@@ -310,8 +310,9 @@ func RemoveDeletedSessions(a *state.App, h *Host, ids []string, removed map[stri
 	newView(a, h).removeDeletedSessions(ids, removed)
 }
 
-func NotifySessionDeleted(a *state.App, h *Host, id string) {
-	newView(a, h).notifySessionArchivedOrDeleted(id, true, false)
+// ClearLocalSessionUI 清理侧栏自身持有的会话活动态、右键菜单与撤回确认框，不经 Host 回调外层生命周期控制器。
+func ClearLocalSessionUI(a *state.App, h *Host, id string) {
+	newView(a, h).clearLocalSessionUI(id)
 }
 
 // ApplyAutoTitle 仅应用自动标题字段，保留异步回包之后的模型选择和手动命名。

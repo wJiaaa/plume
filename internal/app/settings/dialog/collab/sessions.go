@@ -26,7 +26,7 @@ const (
 // SessionsHost 由设置宿主在主线程注入只读统计读口与可选响应式版本信号（直接消费 collabdata.PeerStatsSnapshot 单一真源）。
 type SessionsHost struct {
 	Stats    func() collabdata.PeerStatsSnapshot
-	WatchRev func() uint64
+	WatchRev func() uint64 `wire:"optional"`
 }
 
 // BuildSessionsPage 渲染「设置 › 模块 › 会话互通」原生详情页。

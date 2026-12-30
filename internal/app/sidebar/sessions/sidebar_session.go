@@ -285,7 +285,7 @@ func (a *view) publishSessionLifecycleEvent(kind, id string, deleted, archived b
 	a.host.PublishSessionLifecycle(kind, id, parentID, projectID, a.app.SessionCWD(id), deleted, archived)
 }
 
-func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bool) {
+func (a *view) clearLocalSessionUI(id string) {
 	a.setSessionActivity(id, statenav.ActivityNone)
 	if menu := a.app.SessionList.Menu; menu != nil && menu.SessionID == id {
 		a.app.CloseSessionMenu()
@@ -298,6 +298,10 @@ func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bo
 	}
 	clearRevert(a.app.MainWindow())
 	clearRevert(a.app.Window(state.SessionWindowID(id)))
+}
+
+func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bool) {
+	a.clearLocalSessionUI(id)
 	if a.host.OnSessionArchivedOrDeleted != nil {
 		a.host.OnSessionArchivedOrDeleted(id, deleted, wasArchived)
 		return

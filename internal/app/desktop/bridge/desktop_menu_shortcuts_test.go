@@ -204,9 +204,9 @@ func TestMainWindowFocusBridgeHandlesBlurImmediately(t *testing.T) {
 	focusCallback := 0
 	a := &state.App{}
 	a.MainWindow().ShiftHeld = true
+	a.Host.NotifyPopoutWindows = func() { popoutNotified++ }
 	h := &Host{
 		OnMainWindowFocused: func() { focusCallback++ },
-		NotifyPopoutWindows: func() { popoutNotified++ },
 	}
 	win := &fakeFocusWin{nativeFocused: true}
 	offFocus, offBlur := bindMainWindowFocusBridge(a, h, win)

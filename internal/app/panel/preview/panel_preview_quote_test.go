@@ -18,6 +18,24 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type stubOverlayState struct {
+	hasModal   func() bool
+	watchModal func() bool
+	watchAny   func() bool
+}
+
+func (s stubOverlayState) HasModalBackdropOpen() bool {
+	return s.hasModal != nil && s.hasModal()
+}
+
+func (s stubOverlayState) WatchModalBackdropOpen() bool {
+	return s.watchModal != nil && s.watchModal()
+}
+
+func (s stubOverlayState) WatchAnyOverlayOpen() bool {
+	return s.watchAny != nil && s.watchAny()
+}
+
 type capturedFileQuote struct {
 	quote      pane.DraftQuote
 	sessionID  string
@@ -296,7 +314,7 @@ func TestPreviewSelectionQuoteOverlayGuardAndPopoutRouting(t *testing.T) {
 	var got []capturedFileQuote
 	a := &state.App{}
 	h := &Host{
-		HasAnyOverlayOpen: func() bool { return overlayOpen },
+		OverlayState: stubOverlayState{watchAny: func() bool { return overlayOpen }},
 		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
 			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
 		},

@@ -23,8 +23,7 @@ type Host struct {
 	MediaInlineThumbBitmapState func(relOrAbsPath, dataB64, mediaType string, maxSide int) (ui.ImageSource, bool)
 	VideoThumbState             func(absPath string, maxSide int) (pane.VideoThumbMeta, bool)
 	BeforeOpenVideoLightbox     func(paneID string)
-	OpenFilePreview             func(filePath string)
-	OpenPlanPanel               func(sessionID, reqID, title, filePath, md string)
+	WorkspaceNav                statewf.WorkspaceNavigator
 	OpenReviewPanel             func(sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary)
 	SyncDeliveryReviewSummary   func(sessionID, turnKey string, sum filechanges.Summary, undoing bool)
 	OpenSession                 func(sessionID string)

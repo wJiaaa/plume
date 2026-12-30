@@ -172,26 +172,31 @@ func (c *Controller) prepareStartPaneView(
 	}
 	// 因为开始页条目 OnClick 会随当前帧缓存，所以仅在宿主已注入时提供点击期动态读宿主字段的单轨分发；未注入时保持 nil。
 	var openFile func(string)
-	if c.host != nil && c.host.OpenFilePreview != nil {
+	var openPlan func(string, string, string, string, string)
+	var openURL func(string, string, bool) error
+	if c.host != nil && c.host.WorkspaceNav != nil {
 		openFile = func(path string) {
-			if c.host != nil && c.host.OpenFilePreview != nil {
-				c.host.OpenFilePreview(path)
+			if c.host != nil && c.host.WorkspaceNav != nil {
+				c.host.WorkspaceNav.OpenFilePreview(path)
 			}
 		}
-	}
-	var openPlan func(string, string, string, string, string)
-	if c.host != nil && c.host.OpenPlanPanel != nil {
 		openPlan = func(targetSID, reqID, title, filePath, md string) {
-			if c.host != nil && c.host.OpenPlanPanel != nil {
-				c.host.OpenPlanPanel(targetSID, reqID, title, filePath, md)
+			if c.host != nil && c.host.WorkspaceNav != nil {
+				c.host.WorkspaceNav.OpenPlanPanel(targetSID, reqID, title, filePath, md)
 			}
+		}
+		openURL = func(rawURL, targetSID string, forceExternal bool) error {
+			if c.host != nil && c.host.WorkspaceNav != nil {
+				return c.host.WorkspaceNav.OpenURL(rawURL, targetSID, forceExternal)
+			}
+			return nil
 		}
 	}
 	var openSession func(string)
-	if c.host != nil && c.host.SessionActions != nil {
+	if c.host != nil && c.host.OpenSession != nil {
 		openSession = func(sessionID string) {
-			if c.host != nil && c.host.SessionActions != nil {
-				c.host.SessionActions.OpenSession(sessionID)
+			if c.host != nil && c.host.OpenSession != nil {
+				c.host.OpenSession(sessionID)
 			}
 		}
 	}
@@ -244,7 +249,7 @@ func (c *Controller) prepareStartPaneView(
 		OpenFilePreview:     openFile,
 		OpenPlanPanel:       openPlan,
 		OpenImagesLightbox:  c.host.OpenImagesLightbox,
-		OpenURL:             c.host.OpenURL,
+		OpenURL:             openURL,
 		OpenBrowserOmnibox:  c.host.OpenBrowserOmnibox,
 		FocusBrowserTab:     c.host.FocusBrowserTab,
 		OpenSubagentTask:    c.host.OpenSubagentTask,

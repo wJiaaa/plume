@@ -53,7 +53,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 	h := &Host{
 		Sessions: &sidebarsess.Host{
 			HasPendingApprovalForSession: func(string) bool { return false },
-			HasAnyOverlayOpen:            func() bool { return false },
+			WatchAnyOverlayOpen:          func() bool { return false },
 		},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
 		OpenSession: func(sid string) {

@@ -175,12 +175,10 @@ func (a *view) invalidateFileExistCacheForCWD(cwd string) {
 func (a *view) invalidateWorkspaceIndexes() {
 	var onRefresh func()
 	if update := a.app.RT.DispatchFn(); update != nil {
-		notify := a.host.NotifyPopoutWindows
+		app := a.app
 		onRefresh = func() {
 			update(func() {
-				if notify != nil {
-					notify()
-				}
+				app.NotifyPopoutWindows()
 			})
 		}
 	}

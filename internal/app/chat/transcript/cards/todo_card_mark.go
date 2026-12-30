@@ -466,7 +466,7 @@ func buildDynamicUnifiedPlanCallbacks(
 				plans.SelectStepAuto(planKey, stepID)
 			}
 		}
-		if h.OpenPlanPanel == nil {
+		if h.WorkspaceNav == nil {
 			return
 		}
 		reqID := resolvePendingReqID(planKey)
@@ -475,7 +475,7 @@ func buildDynamicUnifiedPlanCallbacks(
 			title = strings.TrimSpace(st.Plan.DisplayGoal())
 			md = st.Plan.RenderMarkdown()
 		}
-		h.OpenPlanPanel(planKey, reqID, title, "", md)
+		h.WorkspaceNav.OpenPlanPanel(planKey, reqID, title, "", md)
 	}
 	return agentplan.Callbacks{
 		OnToggleOpen: func(open bool) {

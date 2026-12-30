@@ -45,7 +45,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	var railHost Host
 	sessHost := &sidebarsess.Host{
 		HasPendingApprovalForSession: func(string) bool { return false },
-		HasAnyOverlayOpen:            func() bool { return false },
+		WatchAnyOverlayOpen:          func() bool { return false },
 	}
 	projHost := &sidebarproj.Host{
 		Sessions: sessHost,
@@ -277,7 +277,7 @@ func TestSidebarGroupPagination(t *testing.T) {
 
 	sessHost := &sidebarsess.Host{
 		HasPendingApprovalForSession: func(string) bool { return false },
-		HasAnyOverlayOpen:            func() bool { return false },
+		WatchAnyOverlayOpen:          func() bool { return false },
 	}
 	projHost := &sidebarproj.Host{Sessions: sessHost}
 	railHost := &Host{Projects: projHost, Sessions: sessHost}

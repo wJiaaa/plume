@@ -101,7 +101,7 @@ func TestListRowHoverButtonsPinAndArchive(t *testing.T) {
 // 悬停 420ms 后弹出插件给的卡片内容（标题、项目、摘要），没到时间不弹；登记随行卸载注销。
 func TestListRowHoverCardShowsPluginContent(t *testing.T) {
 	a := &state.App{SessionList: sidebarsess.NewSessionListState()}
-	h := &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}
+	h := &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	mounted := ui.NewSignal(true)

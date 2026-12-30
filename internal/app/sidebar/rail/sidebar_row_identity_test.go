@@ -52,7 +52,7 @@ func TestSidebarSessionRenameAndMutationsKeepSiblingRowIdentity(t *testing.T) {
 
 	var h *Host
 	sessHost := &sidebarsess.Host{
-		HasAnyOverlayOpen:            func() bool { return false },
+		WatchAnyOverlayOpen:          func() bool { return false },
 		HasPendingApprovalForSession: func(string) bool { return false },
 	}
 	projHost := &sidebarproj.Host{Sessions: sessHost}
@@ -238,7 +238,7 @@ func TestSidebarStickyLifecycleAndProjectReorderOrder(t *testing.T) {
 		SessionList: sidebarsess.NewSessionListState(),
 	}
 	sessHost := &sidebarsess.Host{
-		HasAnyOverlayOpen:            func() bool { return false },
+		WatchAnyOverlayOpen:          func() bool { return false },
 		HasPendingApprovalForSession: func(string) bool { return false },
 	}
 	h := &Host{

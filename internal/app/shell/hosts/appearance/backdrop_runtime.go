@@ -206,7 +206,7 @@ func ClearGlobalBackground(a *state.App, h *Host) {
 	ClearBackdropCache(h)
 	a.SavePreferences()
 	a.Appearance.BumpBackdrop()
-	notifyPopout(h)
+	a.NotifyPopoutWindows()
 	PruneOrphanBackdrops(a)
 }
 
@@ -222,7 +222,7 @@ func SetGrain(a *state.App, h *Host, enabled bool) {
 	}
 	a.SavePreferences()
 	a.Appearance.BumpBackdrop()
-	notifyPopout(h)
+	a.NotifyPopoutWindows()
 }
 
 func loadBackdropResource(a *state.App, rt *backdropRuntime, eff background.EffectiveLayer, engineEff backdrop.Effect) (ui.ImageSource, *ui.Bitmap) {

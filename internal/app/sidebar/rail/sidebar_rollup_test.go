@@ -47,7 +47,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 		{Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"}},
 	}
 	sessHost := &sidebarsess.Host{
-		HasAnyOverlayOpen: func() bool { return false },
+		WatchAnyOverlayOpen: func() bool { return false },
 		HasPendingApprovalForSession: func(sid string) bool {
 			for _, pa := range a.AgentRuntime.Approvals {
 				if pa.Req.SessionID == sid {
@@ -201,7 +201,7 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 		RT:          &state.Runtime{Ext: &state.ExtensionHub{BgJobs: mgr}},
 	}
 	sessHost := &sidebarsess.Host{
-		HasAnyOverlayOpen: func() bool { return false },
+		WatchAnyOverlayOpen: func() bool { return false },
 		HasPendingApprovalForSession: func(sid string) bool {
 			for _, pa := range a.AgentRuntime.Approvals {
 				if pa != nil && pa.Req.SessionID == sid {

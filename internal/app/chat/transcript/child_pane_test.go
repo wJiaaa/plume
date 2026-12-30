@@ -19,6 +19,16 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type stubOverlayState struct {
+	hasModal   func() bool
+	watchModal func() bool
+	watchAny   func() bool
+}
+
+func (s stubOverlayState) HasModalBackdropOpen() bool   { return s.hasModal != nil && s.hasModal() }
+func (s stubOverlayState) WatchModalBackdropOpen() bool { return s.watchModal != nil && s.watchModal() }
+func (s stubOverlayState) WatchAnyOverlayOpen() bool    { return s.watchAny != nil && s.watchAny() }
+
 func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	a := newWiringTestApp()
 	a.ReplaceSessionList([]session.Summary{
@@ -547,7 +557,7 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 
 		popWin := a.EnsureWindow(state.PanelWindowID(9), true)
 		// 模拟主窗口存在打开弹层，验证独立面板弹出窗内的子窗格绝不被主窗弹层误拦截。
-		host := &Host{HasAnyOverlayOpen: func() bool { return true }}
+		host := &Host{OverlayState: stubOverlayState{watchAny: func() bool { return true }}}
 		child := NewChildPane(host)
 		pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
 		tt := ui.NewTester(func() {

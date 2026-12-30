@@ -66,7 +66,7 @@ type Host struct {
 	// SessionCardDecoration 在行的响应式作用域中读取原生状态，外部 session_mark 独立求值。
 	SessionCardDecoration func(sessionID string, showTimer, clearDoneOnView bool) sessioncards.Decoration
 
-	HasModalBackdropOpen          func() bool
+	WatchModalBackdropOpen        func() bool
 	IsSessionHighlightedInSidebar func(sessionID string) bool
 	OpenPluginSettings            func(pluginID string)
 	OpenSession                   func(sessionID string)
@@ -154,7 +154,7 @@ func (h *Host) metersHostFor(a *state.App) *railmeters.Host {
 	win := a.MainWindow()
 	sb := a.SidebarSignals()
 	return &railmeters.Host{
-		HasModalBackdropOpen: h.HasModalBackdropOpen,
+		WatchModalBackdropOpen: h.WatchModalBackdropOpen,
 		WatchRev: func() uint64 {
 			ps := a.PluginsSignals()
 			rev := ps.WatchLightSlots() + ps.WatchCatalog()

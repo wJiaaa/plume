@@ -53,7 +53,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 	a := &state.App{SidebarOpen: true}
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts, testSidebarShortcutGallery, testSidebarShortcutScheduled})
 	h := &Host{
-		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
 	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
@@ -106,7 +106,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 	a := &state.App{SidebarOpen: true}
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
 	h := &Host{
-		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: PluginSlotsHost{
 			RailPages:          func(locales.Messages) []stateplugins.RailPageSpec { return pages },
 			HasRailPageSidebar: func(pageID string) bool { return pageID == testSidebarShortcutHosts },

@@ -381,7 +381,7 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 				win.HasSessionDialog() || a.app.Workspace.ProjectMenu != nil || a.app.SessionList.Groups.Menu != nil ||
 				a.app.SessionList.ProjectSortMenuOpen ||
 				a.app.SessionList.Shortcuts.HasOverlay() || a.app.HasProjectDialog() || a.app.HasGroupDialog() ||
-				(a.host.HasModalBackdropOpen != nil && ui.Untrack(a.host.HasModalBackdropOpen)) {
+				(a.host.WatchModalBackdropOpen != nil && ui.Untrack(a.host.WatchModalBackdropOpen)) {
 				return
 			}
 			a.app.SetSidebarOpen(false)

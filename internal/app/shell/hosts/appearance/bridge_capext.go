@@ -63,7 +63,7 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 				ClearBackdropCache(h)
 				a.SavePreferences()
 				a.Appearance.BumpBackdrop()
-				notifyPopout(h)
+				a.NotifyPopoutWindows()
 				h.NotifyThumbReady()
 				PruneOrphanBackdrops(a)
 				return nil
@@ -74,7 +74,7 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 				a.Prefs.SetGrain(strings.TrimSpace(grain))
 				a.SavePreferences()
 				a.Appearance.BumpBackdrop()
-				notifyPopout(h)
+				a.NotifyPopoutWindows()
 				return nil
 			})
 		},

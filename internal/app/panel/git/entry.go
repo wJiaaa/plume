@@ -33,7 +33,6 @@ type Host struct {
 	CreateTurnModel             func(model pane.ComposerModel) agent.Model
 	EnsureGitTab                func() (statewf.PanelTabRef, bool)
 	LoadBranchesFor             func(cwd string)
-	NotifyPopoutWindows         func()
 	OnPersistNeeded             func(tabID int)
 	OpenFilePreview             func(filePath string)
 	PanelBoundsWidth            func() float32
@@ -139,8 +138,8 @@ func (a *view) closePanelAddMenu() {
 }
 
 func (a *view) notifyPopoutWindows() {
-	if a != nil && a.host != nil && a.host.NotifyPopoutWindows != nil {
-		a.host.NotifyPopoutWindows()
+	if a != nil {
+		a.app.NotifyPopoutWindows()
 	}
 }
 

@@ -538,9 +538,7 @@ func (a *view) closePanelAddMenu() {
 }
 
 func (a *view) notifyPopoutWindows() {
-	if a.host.NotifyPopoutWindows != nil {
-		a.host.NotifyPopoutWindows()
-	}
+	a.app.NotifyPopoutWindows()
 }
 
 func (a *view) notifyPersist(tabID int) {

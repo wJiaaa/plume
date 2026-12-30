@@ -47,9 +47,7 @@ func (a *view) updateRetryRule(kind llm.FailureKind, mutate func(*llm.RetryRule)
 	norm := llm.NormalizeRetryPolicy(pol)
 	a.app.Prefs.SetRetryPolicy(&norm)
 	a.app.SavePreferences()
-	if a.host.NotifyPopoutWindows != nil {
-		a.host.NotifyPopoutWindows()
-	}
+	a.app.NotifyPopoutWindows()
 }
 
 func (a *view) retryRuleFor(kind llm.FailureKind) llm.RetryRule {

@@ -23,6 +23,7 @@ import (
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -113,7 +114,7 @@ type Host struct {
 	SyncSessionWindowDraft, OpenSession, ContinueSession func(string)
 	EnsureSessionLoaded                                  func(string)
 	RetryLastTurnFor                                     func(string)
-	HasModalBackdropOpen, HasAnyOverlayOpen              func() bool
+	OverlayState                                         statewf.OverlayStateReader
 	StopSessionSteward                                   func(string)
 	ContinueCurrent, StopSteward                         func()
 	FocusPane                                            func(target *pane.ChatPane)

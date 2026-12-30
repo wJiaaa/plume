@@ -49,9 +49,7 @@ func (a *view) ensureGitFilesIndex(cwd string) []string {
 			e.GitFiles = files
 			e.GitFilesLoaded = true
 			e.GitFilesLoading = false
-			if a.host.NotifyPopoutWindows != nil {
-				a.host.NotifyPopoutWindows()
-			}
+			a.app.NotifyPopoutWindows()
 		}
 		if async {
 			rt.Dispatch(apply)
@@ -131,15 +129,10 @@ func (a *view) resolveAbsoluteLocalFileRef(rawPath string, line, endLine int) pa
 	if a.app.RT != nil && a.app.RT.HasDispatch() {
 		var onReady func()
 		if update := a.app.RT.DispatchFn(); update != nil {
-			var notify func()
-			if a.host != nil {
-				notify = a.host.NotifyPopoutWindows
-			}
+			app := a.app
 			onReady = func() {
 				update(func() {
-					if notify != nil {
-						notify()
-					}
+					app.NotifyPopoutWindows()
 				})
 			}
 		}

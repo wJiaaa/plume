@@ -147,6 +147,19 @@ func (b *Bridge) SideChatModule() *collabsidechat.Module {
 	return b.sideChat
 }
 
+// CanAskInSideChat 报告指定会话是否允许从选区发起侧聊（须具备侧聊模块且非子会话）。
+func (b *Bridge) CanAskInSideChat(sessionID string) bool {
+	if b == nil || b.sideChat == nil || b.deps.App == nil {
+		return false
+	}
+	if sid := strings.TrimSpace(sessionID); sid != "" {
+		if sum, ok := b.deps.App.FindSession(sid); ok && sum.IsChild() {
+			return false
+		}
+	}
+	return true
+}
+
 // SubagentsModule 返回子智能体协作模块。
 func (b *Bridge) SubagentsModule() *collabsubagents.Module {
 	if b == nil {

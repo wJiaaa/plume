@@ -19,6 +19,7 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -207,20 +208,20 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 	}
 
 	// === 2. 三窗格独立切换 /plan 模式，互不串扰 ===
-	h.app.chat.composer.TogglePlanMode(primaryPane)
+	turnhost.TogglePlanModeFor(&h.app.App, primaryPane.SessionID)
 	if !h.app.AgentRuntime.Workflow.PlanModeBySess[sumA.ID] ||
 		h.app.AgentRuntime.Workflow.PlanModeBySess[sumB.ID] ||
 		h.app.AgentRuntime.Workflow.PlanModeBySess[sumC.ID] {
 		t.Fatalf("仅主槽开启 /plan 后不得污染分屏或弹出窗：map=%+v", h.app.AgentRuntime.Workflow.PlanModeBySess)
 	}
-	h.app.chat.composer.TogglePlanMode(popoutPane)
+	turnhost.TogglePlanModeFor(&h.app.App, popoutPane.SessionID)
 	if !h.app.AgentRuntime.Workflow.PlanModeBySess[sumA.ID] ||
 		h.app.AgentRuntime.Workflow.PlanModeBySess[sumB.ID] ||
 		!h.app.AgentRuntime.Workflow.PlanModeBySess[sumC.ID] {
 		t.Fatalf("弹出窗开启 /plan 后应仅 A/C 为 true：map=%+v", h.app.AgentRuntime.Workflow.PlanModeBySess)
 	}
-	h.app.chat.composer.TogglePlanMode(splitPane)
-	h.app.chat.composer.TogglePlanMode(primaryPane)
+	turnhost.TogglePlanModeFor(&h.app.App, splitPane.SessionID)
+	turnhost.TogglePlanModeFor(&h.app.App, primaryPane.SessionID)
 	if h.app.AgentRuntime.Workflow.PlanModeBySess[sumA.ID] ||
 		!h.app.AgentRuntime.Workflow.PlanModeBySess[sumB.ID] ||
 		!h.app.AgentRuntime.Workflow.PlanModeBySess[sumC.ID] {

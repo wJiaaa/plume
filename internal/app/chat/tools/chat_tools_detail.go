@@ -448,8 +448,8 @@ func (a *view) buildToolPathHeader(key, shownPath, openPath string, m locales.Me
 			}),
 		},
 		OnClick: func() {
-			if a.host.OpenFilePreview != nil {
-				a.host.OpenFilePreview(openPath)
+			if a.host.WorkspaceNav != nil {
+				a.host.WorkspaceNav.OpenFilePreview(openPath)
 			}
 		},
 		Children: func(_ primitive.InteractiveState) {

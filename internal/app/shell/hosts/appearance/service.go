@@ -18,9 +18,8 @@ import (
 
 // Host 定义 appearancehost 与宿主其他大域之间的最小单轨回调契约（主线程独占，零锁）。
 type Host struct {
-	NotifyPopoutWindows func()
-	ResolvedDarkTarget  func() bool
-	SetThemeSource      func(source mygo.ThemeSource)
+	ResolvedDarkTarget func() bool
+	SetThemeSource     func(source mygo.ThemeSource)
 
 	backdrop *backdropRuntime
 }
@@ -102,7 +101,7 @@ func CommitView(a *state.App, h *Host, view appearance.View, syncAppearance bool
 	}
 	a.Appearance.BumpSkin()
 	a.Appearance.BumpBackdrop()
-	notifyPopout(h)
+	a.NotifyPopoutWindows()
 }
 
 // DesiredNativeThemeSource 计算当前应同步至系统原生窗口（NSAppearance）的明暗源。
@@ -199,7 +198,7 @@ func SetThemeSource(a *state.App, h *Host, source mygo.ThemeSource) {
 		a.Host.ApplyThemeSource(source)
 	}
 	a.SavePreferences()
-	notifyPopout(h)
+	a.NotifyPopoutWindows()
 }
 
 // SetWindowVibrancy 切换主窗口系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）并落盘偏好；
@@ -286,7 +285,7 @@ func SwitchSystemTheme(a *state.App, h *Host, source mygo.ThemeSource) error {
 	}
 	if h != nil && h.SetThemeSource != nil {
 		h.SetThemeSource(source)
-		notifyPopout(h)
+		a.NotifyPopoutWindows()
 	} else {
 		SetThemeSource(a, h, source)
 	}
@@ -389,10 +388,4 @@ func ApplyOrClearSkinID(a *state.App, h *Host, id *string) bool {
 		return SelectStaticSkin(a, h, *id) == nil
 	}
 	return false
-}
-
-func notifyPopout(h *Host) {
-	if h != nil && h.NotifyPopoutWindows != nil {
-		h.NotifyPopoutWindows()
-	}
 }

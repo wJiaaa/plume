@@ -14,7 +14,6 @@ type Host struct {
 	ActiveSkinOverride         func() *theme.SkinOverride
 	ActiveStudioSkinInfo       func() (name, base string, ok bool)
 	ApplySkinStudioID          func(id *string) bool
-	NotifyPopoutWindows        func()
 	ResolvedDarkTarget         func() bool
 	SetFontSmoothingPreference func(on bool, restartToast string)
 	SetThemeSource             func(source mygo.ThemeSource)
@@ -146,9 +145,7 @@ func (a *view) applySkinStudioID(id *string) bool {
 }
 
 func (a *view) notifyPopoutWindows() {
-	if a.host.NotifyPopoutWindows != nil {
-		a.host.NotifyPopoutWindows()
-	}
+	a.app.NotifyPopoutWindows()
 }
 
 func (a *view) setThemeSource(source mygo.ThemeSource) {

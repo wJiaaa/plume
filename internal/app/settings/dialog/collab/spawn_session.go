@@ -30,7 +30,7 @@ type SpawnSessionHost struct {
 	Stats            func() collabdata.SpawnModuleStats
 	ClearDismissed   func() bool
 	WatchRev         func() uint64
-	NotifyToast      func(level, title, body string)
+	NotifyToast      func(level, title, body string) `wire:"optional"`
 }
 
 // BuildSpawnSessionGeneralRow 渲染嵌入「设置 › 常规 › 行为」分组的「另开会话前先问我」单行开关。

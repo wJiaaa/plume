@@ -77,8 +77,8 @@ func (a *view) loadBranchesFor(cwd string) {
 			}
 			cur.Branches, cur.HasBranch = list, true
 			a.app.Workspace.BumpBranchMenu()
-			if len(a.app.SessionWindows) > 0 && a.host.NotifyPopoutWindows != nil {
-				a.host.NotifyPopoutWindows()
+			if len(a.app.SessionWindows) > 0 {
+				a.app.NotifyPopoutWindows()
 			}
 		})
 	}()
@@ -118,8 +118,8 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 			}
 			a.app.Workspace.BumpWorkspace()
 			a.app.Workspace.BumpBranchMenu()
-			if len(a.app.SessionWindows) > 0 && a.host.NotifyPopoutWindows != nil {
-				a.host.NotifyPopoutWindows()
+			if len(a.app.SessionWindows) > 0 {
+				a.app.NotifyPopoutWindows()
 			}
 		})
 	}()

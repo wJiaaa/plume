@@ -60,26 +60,20 @@ func (a *app) wireNativeHostBridges() {
 		},
 	})
 	a.nativeCollab = collabbridge.New(collabbridge.Deps{
-		App:             s,
-		Sessions:        a.sessions,
-		Turns:           a.turns,
-		SubagentTabs:    a.panels.subagentTabs,
-		WorktreeCoord:   a.worktreeCoord,
-		PluginRuntime:   a.pluginRT.Load,
-		PanelCtrl:       func() *panelframe.Controller { return a.panelCtrl },
-		FrameHost:       &a.panels.frame,
-		SideChatHost:    &a.panels.sidechat,
-		SubagentsHost:   &a.panels.subagents,
-		TranscriptHost:  &a.chat.transcript,
-		SidebarSessions: &a.sidebar.sessions,
-		OpenSplitSession: func(sid string) bool {
-			if a.stage != nil && a.stage.OpenSplit(sid) {
-				a.sessionCards.RecordViewed(sid)
-				return true
-			}
-			return false
-		},
-		LifeCtx: a.lifecycleCtx,
+		App:              s,
+		Sessions:         a.sessions,
+		Turns:            a.turns,
+		SubagentTabs:     a.panels.subagentTabs,
+		WorktreeCoord:    a.worktreeCoord,
+		PluginRuntime:    a.pluginRT.Load,
+		PanelCtrl:        func() *panelframe.Controller { return a.panelCtrl },
+		FrameHost:        &a.panels.frame,
+		SideChatHost:     &a.panels.sidechat,
+		SubagentsHost:    &a.panels.subagents,
+		TranscriptHost:   &a.chat.transcript,
+		SidebarSessions:  &a.sidebar.sessions,
+		OpenSplitSession: a.openSplitSession,
+		LifeCtx:          a.lifecycleCtx,
 		ExternalMentions: func(req stateplugins.MentionQuery, m locales.Messages) []stateplugins.MentionItem {
 			if a.actions == nil || a.actions.Commands() == nil {
 				return nil
@@ -97,13 +91,6 @@ func (a *app) wireSettingsHosts() {
 	prevDlg := a.settings.dialog
 	a.settings.providers = setproviders.Host{
 		EffectiveProjectImageModel: func(cwd string) string { return sidebarproj.EffectiveProjectConfigFor(s, cwd).Effective.ImageModel },
-		NotifyPopoutWindows:        a.notifyPopoutWindows,
-		ExternalEngines: &setproviders.ExternalEngineSource{
-			CatalogVersion: func() uint64 { return 0 },
-			RegistryGen:    func() uint64 { return 0 },
-			Snapshot:       func() ([]setproviders.ExternalEngineModel, bool) { return nil, false },
-			WarmupAll:      func() {},
-		},
 	}
 	a.settings.providers.PreserveRuntimeStateFrom(&prevProv)
 	a.settings.models = setmodels.Host{
@@ -111,9 +98,8 @@ func (a *app) wireSettingsHosts() {
 		Providers:       &a.settings.providers,
 	}
 	a.appearanceHost = appearancehost.Host{
-		NotifyPopoutWindows: a.notifyPopoutWindows,
-		ResolvedDarkTarget:  bind0R(s, appearancehost.ResolvedDarkTarget),
-		SetThemeSource:      bind1H(s, &a.appearanceHost, appearancehost.SetThemeSource),
+		ResolvedDarkTarget: bind0R(s, appearancehost.ResolvedDarkTarget),
+		SetThemeSource:     bind1H(s, &a.appearanceHost, appearancehost.SetThemeSource),
 	}
 	a.settings.appearance = setappearance.Host{
 		ActiveSkinOverride:   bind0R(s, appearancehost.ActiveSkinOverride),
@@ -121,7 +107,6 @@ func (a *app) wireSettingsHosts() {
 		ApplySkinStudioID: func(id *string) bool {
 			return appearancehost.ApplyOrClearSkinID(s, &a.appearanceHost, id)
 		},
-		NotifyPopoutWindows:        a.notifyPopoutWindows,
 		ResolvedDarkTarget:         bind0R(s, appearancehost.ResolvedDarkTarget),
 		SetFontSmoothingPreference: bind2(s, appearancehost.SetFontSmoothingPreference),
 		SetThemeSource:             bind1H(s, &a.appearanceHost, appearancehost.SetThemeSource),
@@ -172,7 +157,6 @@ func (a *app) wireSettingsHosts() {
 			turnhost.ResolveMemorySummarizeCapability(s, &a.turnHost, "")
 			return s.AgentRuntime.MemoryPreview.SummarizeDisabledReason()
 		},
-		NotifyPopoutWindows:      a.notifyPopoutWindows,
 		OnWorktreeMutated:        a.sessions.OnWorktreeMutated,
 		OpenOnboarding:           a.replayFoxIntro,
 		OpenSession:              a.sessions.OpenSession,
@@ -203,18 +187,15 @@ func (a *app) wirePanelHosts() {
 		OpenFilePreview:      a.openFilePreview,
 		PromoteChatWorkspace: func(sid, dir string) { sidebarproj.PromoteChatWorkspace(s, &a.sidebar.projects, sid, dir) },
 		RefreshGitStatusFor:  bind2(s, sidebarproj.RefreshGitStatusFor),
-		NotifyPopoutWindows:  a.notifyPopoutWindows,
 	}
 	a.panels.preview = panelpreview.Host{
 		AddFileQuote:                     a.sessions.AddFileQuote,
 		ConfigureDocumentMarkdownOptions: docMdOpts,
-		HasAnyOverlayOpen:                a.watchAnyOverlayOpen,
-		HasModalBackdropOpen:             a.watchModalBackdropOpen,
+		OverlayState:                     a.overlayState(),
 		OpenURL:                          a.actions.OpenURL,
 		PlumeEditorTheme:                 editorTheme,
 		ReplyMarkdownTheme:               replyMdTheme,
 		RequestDeliveryUndo:              func(sid, cwd, tk, sp string, ids []string) { turnhost.RequestDeliveryUndo(s, sid, cwd, tk, sp, ids) },
-		NotifyPopoutWindows:              a.notifyPopoutWindows,
 		MatchDocumentViewer: func(req stateplugins.DocumentViewerReq) bool {
 			return a.extUI != nil && a.extUI.MatchDocumentViewer(req)
 		},
@@ -243,15 +224,13 @@ func (a *app) wirePanelHosts() {
 			}
 			_ = a.turns.SendDiffCommentsToSession(sessionID, prompt)
 		},
-		SwitchGitBranch:     func(cwd, target string) { sidebarproj.SwitchGitBranch(s, &a.sidebar.projects, cwd, target) },
-		NotifyPopoutWindows: a.notifyPopoutWindows,
+		SwitchGitBranch: func(cwd, target string) { sidebarproj.SwitchGitBranch(s, &a.sidebar.projects, cwd, target) },
 	}
 	a.panels.plan = panelplan.Host{
 		ConfigureDocumentMarkdownOptions: docMdOpts,
 		DocumentMarkdownTheme:            docMdTheme,
 		PlumeEditorTheme:                 editorTheme,
 		ReplyMarkdownTheme:               replyMdTheme,
-		NotifyPopoutWindows:              a.notifyPopoutWindows,
 	}
 	a.wirePlanPanelCallbacks(&a.panels.plan, a.openFilePreview)
 	a.panels.terminal = panelterminal.Host{
@@ -261,7 +240,6 @@ func (a *app) wirePanelHosts() {
 		OpenFilePreviewAtLine: a.openFilePreviewAtLine,
 		OpenURL:               a.actions.OpenURL,
 		ToggleSidebarClean:    bind0(s, deskbridge.ToggleSidebarClean),
-		NotifyPopoutWindows:   a.notifyPopoutWindows,
 		RunInTerminal: func(req stateplugins.TerminalRunReq, onFallback func(), onError func(error)) bool {
 			if a.extUI == nil {
 				return false
@@ -282,9 +260,8 @@ func (a *app) wirePanelHosts() {
 		OnPopoutSessionAdopted:   func(oldSID, newSID string) { deskwin.UpdatePopoutSessionOwner(&a.desktop.windows, oldSID, newSID) },
 		SyncStageGeometry:        a.syncStageGeometryForCurrentSession,
 		OnPanelTabMountSeq:       a.onPanelTabMountSeq,
-		SessionActions:           a.sessions, StopSession: a.turns.StopSession,
-		OpenURL: a.actions.OpenURL, OpenFilePreview: a.openFilePreview,
-		OpenPlanPanel:      a.openPlanPanel,
+		OpenSession:              a.sessions.OpenSession, StopSession: a.turns.StopSession,
+		WorkspaceNav:       a.workspaceNav(),
 		OpenImagesLightbox: func(imgs []llm.Content, idx int) { deskoverlays.OpenContentImagesLightbox(s, imgs, idx) },
 		OpenPluginMarket: func() {
 			s.LeavePluginRailPage()
@@ -335,7 +312,7 @@ func (a *app) wireSidebarHosts() {
 		ExportSessionSQLite:          a.sessions.ExportSessionSQLite,
 		ForgetSessionScratchAsync:    bindVar1(s, sessionops.ForgetSessionScratchAsync),
 		GarbageCollectMediaAsync:     bind0(s, deskmedia.GarbageCollectMediaAsync),
-		HasAnyOverlayOpen:            a.watchAnyOverlayOpen,
+		WatchAnyOverlayOpen:          a.watchAnyOverlayOpen,
 		HasPendingApprovalForSession: bind1R(s, chattools.HasPendingApprovalForSession),
 		MoveSessionToProject:         func(sid, pid string) { sidebarproj.MoveSessionToProject(s, &a.sidebar.projects, sid, pid) },
 		OnSessionArchivedOrDeleted:   a.sessions.OnSessionArchivedOrDeleted,
@@ -347,11 +324,7 @@ func (a *app) wireSidebarHosts() {
 			a.sessionCards.RecordViewed(sid)
 			deskwin.OpenSessionWindow(s, &a.desktop.windows, sid)
 		},
-		OpenSplitSession: func(sid string) {
-			if a.stage != nil && a.stage.OpenSplit(sid) {
-				a.sessionCards.RecordViewed(sid)
-			}
-		},
+		OpenSplitSession:         func(sid string) { _ = a.openSplitSession(sid) },
 		ReloadSessions:           a.sessions.ReloadSessions,
 		ResetActiveSession:       a.sessions.ResetActiveSession,
 		SetAllProjectsCollapsed:  bind1(s, sidebarproj.SetAllProjectsCollapsed),
@@ -376,7 +349,6 @@ func (a *app) wireSidebarHosts() {
 		SetWorktreePickForProject:    a.worktreeCoord.SetPickForProject,
 		IsPluginEnabled:              a.actions.IsPluginEnabled,
 		InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
-		NotifyPopoutWindows:          a.notifyPopoutWindows,
 		OpenFilesPanelFor:            func(cwd string, extra []string) { panelfiles.OpenFilesPanelFor(s, &a.panels.files, cwd, extra) },
 		OpenGitPanel: func(cwd string) {
 			if cwd != "" {
@@ -393,7 +365,7 @@ func (a *app) wireSidebarHosts() {
 		Projects:                      &a.sidebar.projects,
 		Sessions:                      &a.sidebar.sessions,
 		PluginSlotsHost:               a.sidebarRailPluginSlots(),
-		HasModalBackdropOpen:          a.watchModalBackdropOpen,
+		WatchModalBackdropOpen:        a.watchModalBackdropOpen,
 		IsSessionHighlightedInSidebar: bind1R(s, deskwin.IsSessionHighlightedInSidebar),
 		OpenPluginSettings:            bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
 		OpenSession:                   a.sessions.OpenSession,

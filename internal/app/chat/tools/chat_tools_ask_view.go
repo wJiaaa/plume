@@ -139,10 +139,10 @@ func buildAskActionURLRow(cp *pane.ChatPane, a *view, pa *state.PendingApproval)
 			Disabled:   func() bool { return pa.Answering },
 			OnClick: func() {
 				m := locales.In(c.Locale())
-				openURL := a.host.OpenURL
-				if openURL == nil {
+				nav := a.host.WorkspaceNav
+				if nav == nil {
 					a.app.PushToast(ui.Toast{Title: m.AskUserActionOpenUnavailable(), Type: "warning"})
-				} else if err := openURL(act.URL, pa.Req.SessionID, true); err != nil {
+				} else if err := nav.OpenURL(act.URL, pa.Req.SessionID, true); err != nil {
 					a.app.PushToast(ui.Toast{Title: m.AskUserActionOpenFailed(err.Error()), Type: "warning"})
 				}
 			},

@@ -47,6 +47,7 @@ type HostBridgeState struct {
 	OpenPathFn, OpenCommandFileFn, TrashPathFn func(path string) error
 	RevealPathFn                               func(path string)
 	ExtraSessionVisible                        func(sessionID string) bool
+	NotifyPopoutWindows                        func()
 	PushPanelWindowToast                       func(ui.Toast) bool
 	IsPanelAddMenuOpen                         func() bool
 	ClosePanelAddMenu                          func()
@@ -127,6 +128,13 @@ func (sw *SessionPopoutWindow) EnsureScope(a *App) *WindowScope {
 		sw.Scope.UICtx = sw.UICtx
 	}
 	return sw.Scope
+}
+
+// NotifyPopoutWindows 唤醒全部已打开的独立会话窗与独立面板窗重绘（须在主线程调用，未接线时静默无操作）。
+func (a *App) NotifyPopoutWindows() {
+	if a != nil && a.Host.NotifyPopoutWindows != nil {
+		a.Host.NotifyPopoutWindows()
+	}
 }
 
 // WindowVibrancySupported 返回当前主窗口是否具备系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）能力（非追踪读）。

@@ -136,7 +136,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	p.Reduced = false
 	m := locales.In("zh-Hans")
 
-	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	host := &Host{Providers: &setproviders.Host{}}
 	st := host.ModelsState()
 	st.SelectedID = provID
 	tester := ui.NewTester(func() {
@@ -280,7 +280,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	p.Reduced = true
 	m := locales.In("zh-Hans")
 
-	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	host := &Host{Providers: &setproviders.Host{}}
 	st := host.ModelsState()
 	st.SelectedID = "custom"
 	tester := ui.NewTester(func() {
@@ -392,7 +392,7 @@ func TestManagedProviderBrandDoesNotVoteByModels(t *testing.T) {
 	a.Settings.SetOpen(true)
 	a.Settings.SetSection(statenav.SecModels)
 	a.Prefs.SetModel("magpie/china-magpie/group/deepseek")
-	provHost := &setproviders.Host{NotifyPopoutWindows: func() {}}
+	provHost := &setproviders.Host{}
 	provHost.ModelsState().SelectedID = "magpie"
 	setproviders.RebuildModels(a, provHost)
 

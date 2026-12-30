@@ -131,7 +131,8 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 		app.ClearNativeUIDiagnostics(id)
 		app.HandleSplitSessionRemovalQuiet(id, false)
 		app.ForgetSessionSignal(id)
-		sidebarsess.NotifySessionDeleted(app, s.SidebarSess, id)
+		sidebarsess.ClearLocalSessionUI(app, s.SidebarSess, id)
+		s.OnSessionArchivedOrDeleted(id, true, false)
 		if s.pendingDeletedSnapshots != nil {
 			delete(s.pendingDeletedSnapshots, strings.TrimSpace(id))
 		}

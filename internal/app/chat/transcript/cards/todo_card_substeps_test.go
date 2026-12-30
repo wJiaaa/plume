@@ -134,8 +134,10 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	openPanelCalls := 0
 	host := &Host{
-		OpenPlanPanel: func(sessionID, requestID, title, file, plan string) {
-			openPanelCalls++
+		WorkspaceNav: stubWorkspaceNav{
+			openPlan: func(sessionID, requestID, title, file, plan string) {
+				openPanelCalls++
+			},
 		},
 	}
 	a.Prefs.SetTodoPosition("transcript")

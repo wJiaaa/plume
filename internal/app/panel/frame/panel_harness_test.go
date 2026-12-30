@@ -132,13 +132,15 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		Plan:           &a.planHost,
 		Preview:        &a.previewHost,
 		PopoutPanelTab: func(int) {},
-		SessionActions: &stubHarnessSessionActions{},
+		OpenSession:    func(string) {},
 		StopSession:    func(string) {},
-		OpenFilePreview: func(filePath string) {
-			panelpreview.OpenFilePreview(&a.App, &a.previewHost, filePath)
-		},
-		OpenPlanPanel: func(sid, reqID, title, filePath, md string) {
-			panelplan.OpenPlanPanel(&a.App, &a.planHost, sid, reqID, title, filePath, md)
+		WorkspaceNav: harnessWorkspaceNav{
+			openFile: func(filePath string) {
+				panelpreview.OpenFilePreview(&a.App, &a.previewHost, filePath)
+			},
+			openPlan: func(sid, reqID, title, filePath, md string) {
+				panelplan.OpenPlanPanel(&a.App, &a.planHost, sid, reqID, title, filePath, md)
+			},
 		},
 	}
 	ctrl := panelframe.NewController(&a.App, &a.frameHost)
@@ -341,10 +343,21 @@ func TestPanelHarnessCloseAddMenuViaAppHost(t *testing.T) {
 	}
 }
 
-type stubHarnessSessionActions struct{}
+type harnessWorkspaceNav struct {
+	openFile func(string)
+	openPlan func(string, string, string, string, string)
+}
 
-func (*stubHarnessSessionActions) OpenSession(string)             {}
-func (*stubHarnessSessionActions) ShowSession(string)             {}
-func (*stubHarnessSessionActions) SessionTitleByID(string) string { return "" }
-func (*stubHarnessSessionActions) ReloadSessions()                {}
-func (*stubHarnessSessionActions) DiscardDraft() bool             { return false }
+func (n harnessWorkspaceNav) OpenFilePreview(p string) {
+	if n.openFile != nil {
+		n.openFile(p)
+	}
+}
+
+func (n harnessWorkspaceNav) OpenPlanPanel(sid, reqID, title, filePath, md string) {
+	if n.openPlan != nil {
+		n.openPlan(sid, reqID, title, filePath, md)
+	}
+}
+
+func (harnessWorkspaceNav) OpenURL(string, string, bool) error { return nil }

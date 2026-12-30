@@ -77,7 +77,6 @@ type Host struct {
 	IsOpenAtLogin                 func() bool
 	IsWorktreeSessionRunning      func(ctx context.Context, sessionID string) bool
 	MemorySummarizeDisabledReason func() string
-	NotifyPopoutWindows           func()
 	OnWorktreeMutated             func(sessionID string)
 	OpenOnboarding                func()
 	OpenSession                   func(sessionID string)
@@ -306,6 +305,18 @@ func OpenCommandsSettings(a *state.App, h *Host) {
 // OpenPluginSettings 打开设置弹窗定位到「插件」页，并直接进入指定插件的二级配置详情页。
 func OpenPluginSettings(a *state.App, h *Host, pluginID string) {
 	newView(a, h).openPluginSettings(pluginID)
+}
+
+// BuildSettingsChildOverlays 按既定挂载顺序统一渲染全部设置子浮层（模型、命令、个性化、脚本与扩展子页）。
+func BuildSettingsChildOverlays(a *state.App, h *Host) {
+	if h != nil && h.Models != nil {
+		models.BuildSettingsModelsOverlays(a, h.Models)
+	}
+	v := newView(a, h)
+	v.buildCommandsSettingsOverlays()
+	v.buildPersonalizationSettingsOverlays()
+	v.buildScriptsSettingsOverlays()
+	v.buildExtSettingsOverlays()
 }
 
 // BuildCommandsSettingsOverlays 渲染设置命令页的表单与删除确认子浮层。

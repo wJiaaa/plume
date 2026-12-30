@@ -288,7 +288,7 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 		})
 		renderExpiryMetaText(st.expiryReader, meta)
 		a.renderQueuedMoreMeta(paneScopedKey(st.cp, "plan-more-"+st.reqID), st.readExtra, st.pal)
-		if a.host.OpenPlanPanel != nil {
+		if a.host.WorkspaceNav != nil {
 			openLbl := func() string { return st.readMsgs().PlanOpenPanelButton() }
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:        paneScopedKey(st.cp, "plan-open-panel-"+st.reqID),
@@ -302,7 +302,7 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 						return s.Of(s.Hover(s.Background(cur.AccentDim)), theme.HoverAttr(cur.Animating))
 					}),
 				},
-				OnClick: func() { a.host.OpenPlanPanel(st.pa.Req.SessionID, st.reqID, st.subject, pp.File, pp.Plan) },
+				OnClick: func() { a.host.WorkspaceNav.OpenPlanPanel(st.pa.Req.SessionID, st.reqID, st.subject, pp.File, pp.Plan) },
 				Children: func(_ primitive.InteractiveState) {
 					ui.Text(openLbl).Style(s.FontSize(theme.FontSmall), s.TextColor(palAccent(st.pal)), s.SingleLine(true))
 				},

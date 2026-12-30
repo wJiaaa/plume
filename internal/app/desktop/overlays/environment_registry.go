@@ -98,11 +98,11 @@ func (a *view) environmentProviderCtx(
 		return err
 	}
 	openRouted := func(rawURL, targetSession string) error {
-		openURL := a.host.orEmpty().OpenURL
-		if openURL == nil {
+		nav := a.host.orEmpty().WorkspaceNav
+		if nav == nil {
 			return openExt(rawURL)
 		}
-		if err := openURL(rawURL, targetSession, win.ShiftHeld); err != nil {
+		if err := nav.OpenURL(rawURL, targetSession, win.ShiftHeld); err != nil {
 			a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			return err
 		}

@@ -62,7 +62,7 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 		return
 	}
 	ac.FileCacheKey, ac.FileCacheLoading, ac.FileCacheGen = key, true, ac.FileCacheGen+1
-	gen, notify := ac.FileCacheGen, a.host.NotifyPopoutWindows
+	gen := ac.FileCacheGen
 	go func() {
 		entries := scanWorkspaceEntries(roots, acMaxFiles)
 		update(func() {
@@ -75,8 +75,8 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 			ac.CachedItemsValid = false
 			ac.FileCacheGen++
 			pc.cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
-			if len(a.app.SessionWindows) > 0 && notify != nil {
-				notify()
+			if len(a.app.SessionWindows) > 0 {
+				a.app.NotifyPopoutWindows()
 			}
 		})
 	}()
@@ -163,7 +163,6 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 	ac.ExtCacheGen++
 	gen := ac.ExtCacheGen
 	skillMgr := a.skillManager()
-	notify := a.host.NotifyPopoutWindows
 	go func() {
 		cmds, skills := discoverLocalCommands(cwd, dataDir), discoverManagedSkills(skillMgr, cwd, dataDir)
 		update(func() {
@@ -179,8 +178,8 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 			compSig := pc.cp.EnsureComposer().ComposerSignals()
 			compSig.BumpAutocomplete()
 			compSig.BumpDraft()
-			if len(a.app.SessionWindows) > 0 && notify != nil {
-				notify()
+			if len(a.app.SessionWindows) > 0 {
+				a.app.NotifyPopoutWindows()
 			}
 		})
 	}()

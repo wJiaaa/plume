@@ -74,7 +74,7 @@ func (a *view) watchHoverCardBlocker(c *ui.Context) bool {
 	if c != nil && c.PopoverMenuOpen() {
 		return true
 	}
-	if a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen() {
+	if a.host.WatchAnyOverlayOpen != nil && a.host.WatchAnyOverlayOpen() {
 		return true
 	}
 	if a.app.WatchProjectDialog() || a.app.WatchGroupDialog() {

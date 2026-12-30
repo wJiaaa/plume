@@ -3,6 +3,7 @@ package turnhost
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"log"
@@ -363,7 +364,7 @@ func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanRes
 			a.AgentRuntime.Workflow.BumpPlanModeRev()
 		}
 		a.ViewSignal(pa.Req.SessionID, a.Views[pa.Req.SessionID]).BumpRunning()
-		deskwin.NotifyPopoutWindows(a)
+		notifyPopoutWindows(a)
 		return true
 	}
 	return false
@@ -371,24 +372,25 @@ func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanRes
 
 // SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送（对齐 Electron ChoiceCard.pick）：
 // 严格定位 a.Views[sessionID] 与 ModelForSession(sessionID)，运行中同样支持经 SendMessageToViewWithDelivery 正常排队发送；
-// 发送前校验失败时清除瞬时 picking 状态并写入 ChoiceError，允许用户立即重选。
-func SendChoiceCardMessageFor(a *state.App, h *Host, sessionID, cardKey, text string) {
+// 当 reply 非空时自动维护 PendingOutcomeReply，并在发送前校验失败或未入队时清理该暂存状态与瞬时 picking 状态。
+func SendChoiceCardMessageFor(a *state.App, h *Host, sessionID, cardKey, text string, reply *workflow.OutcomeReply) {
 	if a == nil || strings.TrimSpace(text) == "" {
 		return
 	}
 	a.AgentRuntime.Workflow.EnsureInit()
+	resolvedSID := cmp.Or(strings.TrimSpace(sessionID), a.ActiveSessionID())
 	nowMs := time.Now().UnixMilli()
 	if prev, ok := a.AgentRuntime.Workflow.ChoicePicking[cardKey]; ok && prev.StartedAt > 0 && nowMs-prev.StartedAt < 1000 && prev.Send == text {
 		return
 	}
-	view := sessionops.ResolveSessionView(a, sessionID)
+	view := sessionops.ResolveSessionView(a, resolvedSID)
 	if view == nil || view.Disposed || a.RT.Agent == nil || view.Loading || view.Truncating || view.Compacting || h == nil || h.SendMessageToViewWithDelivery == nil {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardSendFailed()
-		a.ViewSignal(sessionID, view).BumpMeta()
+		a.ViewSignal(resolvedSID, view).BumpMeta()
 		return
 	}
-	targetSID := strings.TrimSpace(sessionID)
+	targetSID := strings.TrimSpace(resolvedSID)
 	if targetSID == "" {
 		targetSID = view.Id
 	}
@@ -414,7 +416,13 @@ func SendChoiceCardMessageFor(a *state.App, h *Host, sessionID, cardKey, text st
 	pick.SettleAt = 0
 	a.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
 	a.ViewSignal(targetSID, view).BumpMeta()
+	if reply != nil {
+		a.AgentRuntime.Workflow.SetPendingOutcomeReply(targetSID, reply)
+	}
 	if !h.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false) {
+		if reply != nil {
+			a.AgentRuntime.Workflow.ClearPendingOutcomeReply(targetSID)
+		}
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.ViewSignal(targetSID, view).BumpMeta()
 	}

@@ -47,9 +47,8 @@ func TestPreviewHTMLModeTogglePersistenceAndFallback(t *testing.T) {
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
 	persistedTabs := 0
 	h := &Host{
-		PlumeEditorTheme:    func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
-		NotifyPopoutWindows: func() {},
-		OnPersistNeeded:     func(int) { persistedTabs++ },
+		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+		OnPersistNeeded:  func(int) { persistedTabs++ },
 	}
 
 	// 1. .html 与 .htm 默认打开为 ModeHTML 预览态（ShowSource=false）。
@@ -338,7 +337,7 @@ func TestPreviewHTMLLargeFileJumpToLineAndExternalOpen(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-html-large", CWD: ws}},
 	}
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
-	h := &Host{NotifyPopoutWindows: func() {}}
+	h := &Host{}
 
 	OpenFilePreview(a, h, largeHTML)
 	largeID := h.sortedTabIDs()[0]
@@ -403,7 +402,7 @@ func TestPreviewHTMLHotReloadPopoutResetAndRepath(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-reload", CWD: ws}},
 	}
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
-	h := &Host{NotifyPopoutWindows: func() {}}
+	h := &Host{}
 
 	OpenFilePreview(a, h, htmlPath)
 	tabID := h.sortedTabIDs()[0]
@@ -453,8 +452,10 @@ func TestPreviewWebViewSlotModalBackdropPlacementGate(t *testing.T) {
 	anyOverlaySig := ui.NewSignal(false)
 	modalBackdropSig := ui.NewSignal(false)
 	h := &Host{
-		HasAnyOverlayOpen:    anyOverlaySig.Get,
-		HasModalBackdropOpen: modalBackdropSig.Get,
+		OverlayState: stubOverlayState{
+			watchAny:   anyOverlaySig.Get,
+			watchModal: modalBackdropSig.Get,
+		},
 	}
 	v := newView(a, h)
 

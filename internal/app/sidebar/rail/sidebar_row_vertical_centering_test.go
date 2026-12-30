@@ -97,7 +97,7 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 
 	sessHost := &sidebarsess.Host{
 		HasPendingApprovalForSession: func(sid string) bool { return sid == "s-approval" },
-		HasAnyOverlayOpen:            func() bool { return false },
+		WatchAnyOverlayOpen:          func() bool { return false },
 	}
 	projHost := &projects.Host{
 		Sessions: sessHost,
@@ -252,7 +252,7 @@ func TestSidebarFullChromeRowsVerticalCentering(t *testing.T) {
 	shortcuts := []string{prefs.SidebarShortcutExtensions, testSidebarShortcutScheduled, testSidebarShortcutGallery}
 	a.Prefs.SetSidebarTopNav(topNav)
 	a.Prefs.SetSidebarShortcuts(shortcuts)
-	sessHost := &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}
+	sessHost := &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }}
 	slotsHost := fx.pluginSlotsHost()
 	slotsHost.BuildFooterPluginButtons = func(keyPrefix string) {
 		ui.ButtonBase().Key(keyPrefix+"footer-plugin-probe").Style(s.Width(30), s.Height(30)).Label("插件底栏项")

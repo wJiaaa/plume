@@ -39,8 +39,10 @@ func TestPlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *testing.T) {
 
 	var openPanelCalls int
 	host := &Host{
-		OpenPlanPanel: func(sessionID, requestID, title, file, plan string) {
-			openPanelCalls++
+		WorkspaceNav: stubWorkspaceNav{
+			openPlan: func(sessionID, requestID, title, file, plan string) {
+				openPanelCalls++
+			},
 		},
 	}
 

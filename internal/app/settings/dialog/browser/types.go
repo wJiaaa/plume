@@ -50,10 +50,10 @@ type Snapshot struct {
 
 // Host 定义浏览器原生设置页向设置宿主申请的最小强类型依赖契约（主线程独占，零互斥锁）。
 type Host struct {
-	BaseCtx          func() context.Context
-	Shown            func() bool
+	BaseCtx          func() context.Context `wire:"optional"`
+	Shown            func() bool            `wire:"optional"`
 	WatchSettingsRev func() uint64
-	RunAsync         func(work func() error, onDone func(error))
+	RunAsync         func(work func() error, onDone func(error)) `wire:"optional"`
 
 	LoadSnapshot  func(ctx context.Context) (Snapshot, error)
 	SaveSettings  func(ctx context.Context, next browserdata.BrowserSettings) (Snapshot, error)
@@ -61,7 +61,7 @@ type Host struct {
 	SyncChromeNow func(ctx context.Context) (Snapshot, error)
 	ClearSiteData func(ctx context.Context) (Snapshot, error)
 	OpenURL       func(rawURL string) error
-	NotifyToast   func(level, title, body string)
+	NotifyToast   func(level, title, body string) `wire:"optional"`
 	OnMutated     func()
 }
 

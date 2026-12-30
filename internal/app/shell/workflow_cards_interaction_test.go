@@ -106,7 +106,7 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	// 验证会话正在加载等不可发送状态下点击选择卡报错并记录 ChoiceError。
 	view.Loading = true
 	cardKey := sess.ID + ":seq:1:idx:9"
-	turnhost.SendChoiceCardMessageFor(&h.app.App, &h.app.turnHost, sess.ID, cardKey, "重试发送")
+	turnhost.SendChoiceCardMessageFor(&h.app.App, &h.app.turnHost, sess.ID, cardKey, "重试发送", nil)
 	if h.app.AgentRuntime.Workflow.ChoiceError[cardKey] == "" {
 		t.Fatalf("会话加载中发送选择卡应写入 ChoiceError 提示")
 	}
@@ -115,7 +115,7 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	// 对齐 Electron：会话运行中点击选择卡可正常排队发送（入队后不写入 ChoiceError）。
 	view.Cancel = func() {}
 	runCardKey := sess.ID + ":seq:1:idx:10"
-	turnhost.SendChoiceCardMessageFor(&h.app.App, &h.app.turnHost, sess.ID, runCardKey, "排队发送")
+	turnhost.SendChoiceCardMessageFor(&h.app.App, &h.app.turnHost, sess.ID, runCardKey, "排队发送", nil)
 	if h.app.AgentRuntime.Workflow.ChoiceError[runCardKey] != "" {
 		t.Fatalf("会话运行中发送选择卡应允许入队而非报错，err=%q", h.app.AgentRuntime.Workflow.ChoiceError[runCardKey])
 	}
@@ -510,7 +510,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		return &fakePopoutWindow{}
 	}
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "other-session-id"})
-	h.app.turnHost.OpenPlanPanel("other-session-id", "", "会话A旧计划", "", "old")
+	h.app.openPlanPanel("other-session-id", "", "会话A旧计划", "", "old")
 	otherTab, ok := h.findPanelTab(statewf.PanelPlan)
 	if !ok {
 		t.Fatal("应为 other-session-id 打开计划标签")
@@ -521,7 +521,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		t.Fatal("应弹出 other-session-id 的独立计划窗")
 	}
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sess.ID})
-	h.app.turnHost.OpenPlanPanel(sess.ID, "", "会话B新计划", "", "## B")
+	h.app.openPlanPanel(sess.ID, "", "会话B新计划", "", "## B")
 	if got := h.panelTabLabel(otherPop.TabRef); got != "会话A旧计划" {
 		t.Fatalf("打开当前会话计划不得跨会话覆写其他会话的独立计划窗：actual=%q", got)
 	}

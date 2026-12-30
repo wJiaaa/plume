@@ -15,8 +15,7 @@ import (
 // Host 定义供应商管理包所需的最小跨大域回调契约，并持有本域长生命周期私有状态指针。
 type Host struct {
 	EffectiveProjectImageModel func(cwd string) string
-	NotifyPopoutWindows        func()
-	ExternalEngines            *ExternalEngineSource
+	ExternalEngines            *ExternalEngineSource `wire:"optional"`
 
 	// models、providerStore 与 activeTests 仅在主线程读写，私有持有避免 shell 反射接线误检并支持重接线保留。
 	models        *SettingsModelsState
@@ -103,9 +102,7 @@ func (a *view) modelsState() *SettingsModelsState {
 }
 
 func (a *view) notifyPopoutWindows() {
-	if a.host != nil && a.host.NotifyPopoutWindows != nil {
-		a.host.NotifyPopoutWindows()
-	}
+	a.app.NotifyPopoutWindows()
 }
 
 func AddProvider(a *state.App, h *Host, name, baseURL string, api llm.APIFormat, apiKey string, autoFetch bool) error {

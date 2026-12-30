@@ -470,8 +470,8 @@ func buildToolDocumentCards(a *state.App, h *Host, cp *pane.ChatPane, sid, keyPr
 							a.PushToast(ui.Toast{Title: "文档快照不可用", Type: "warning"})
 							return
 						}
-						if h.OpenFilePreview != nil {
-							h.OpenFilePreview(docPath)
+						if h.WorkspaceNav != nil {
+							h.WorkspaceNav.OpenFilePreview(docPath)
 							focusMainFromPopoutPane(a, popoutPane)
 						}
 					},

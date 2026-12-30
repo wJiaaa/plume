@@ -18,7 +18,6 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	panelterminal "plume/internal/app/panel/terminal"
 	setdialog "plume/internal/app/settings/dialog"
-	setmodels "plume/internal/app/settings/models"
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/shell/pluginops/actions"
@@ -87,6 +86,7 @@ func bindVar1[A any](s *state.App, fn func(*state.App, ...A)) func(...A) {
 func (a *app) wireHosts() {
 	s := &a.App
 	a.wirePluginOpsHosts()
+	s.Host.NotifyPopoutWindows = a.notifyPopoutWindows
 	s.Host.PushPanelWindowToast = func(t ui.Toast) bool {
 		return deskwin.PushToastToFocusedPanelWindow(s, &a.desktop.windows, t)
 	}
@@ -127,11 +127,7 @@ func (a *app) wireHosts() {
 		BuildDiagnosticsOverlays:             func() { panelframe.BuildDiagnosticsOverlays(&a.panels.frame) },
 		BuildEnvCommitDialogOverlay:          bind0H(s, &a.panels.git, panelgit.BuildEnvCommitDialogOverlay),
 		BuildSettingsOverlay:                 bind0H(s, &a.settings.dialog, setdialog.BuildSettingsOverlay),
-		BuildSettingsModelsOverlays:          bind0H(s, &a.settings.models, setmodels.BuildSettingsModelsOverlays),
-		BuildCommandsSettingsOverlays:        bind0H(s, &a.settings.dialog, setdialog.BuildCommandsSettingsOverlays),
-		BuildPersonalizationSettingsOverlays: bind0H(s, &a.settings.dialog, setdialog.BuildPersonalizationSettingsOverlays),
-		BuildScriptsSettingsOverlays:         bind0H(s, &a.settings.dialog, setdialog.BuildScriptsSettingsOverlays),
-		BuildSettingsExtOverlays:             bind0H(s, &a.settings.dialog, setdialog.BuildSettingsExtOverlays),
+		BuildSettingsChildOverlays:           bind0H(s, &a.settings.dialog, setdialog.BuildSettingsChildOverlays),
 		BuildExtensionsOverlays:              bind0H(s, &a.turnHost, turnhost.BuildExtensionsOverlays),
 		IsUpdateDialogOpen:                   bind0R(s, deskupdater.IsUpdateDialogOpen),
 		BuildUpdateDialog:                    bind0H(s, &a.desktop.updater, deskupdater.BuildUpdateDialog),
@@ -249,7 +245,6 @@ func (a *app) wireControllerDeps() {
 		SnapshotWorkspacePanelState: a.snapshotWorkspacePanelState,
 		SnapshotBrowserPanelContext: a.nativeWeb.SnapshotBrowserPanelContext,
 		ResolveComposerModelPricing: bind1HR(s, &a.settings.providers, setproviders.ResolveComposerModelPricing),
-		NotifyPopoutWindows:         a.notifyPopoutWindows,
 		OnTurnStarted:               a.publishTurnStarted,
 		OnTurnFinished:              a.publishTurnFinished,
 	}
@@ -265,7 +260,6 @@ func (a *app) buildTurnHost() turnhost.Host {
 			OpenMemoryDocumentPreview: func(sessionID, docID, name string, raw []byte) error {
 				return panelpreview.OpenMemoryDocumentPreview(s, &a.panels.preview, sessionID, docID, name, raw)
 			},
-			OpenPlanPanel:  a.openPlanPanel,
 			OpenSession:    a.sessions.OpenSession,
 			ReloadSessions: a.sessions.ReloadSessions,
 		},
@@ -278,12 +272,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 			CancelApproval:                func(id string) { chattools.CancelApprovalWithHost(s, &a.chat.tools, id) },
 			ClaimSteward:                  a.steward.Claim,
 			StopSteward:                   a.steward.Stop,
-			OnSessionPermissionApplied: func(targetSID string) {
-				if targetSID != "" {
-					a.turns.ApplySessionPermissionChange(targetSID)
-					a.nativeCollab.RejudgeSessionOnUI(targetSID)
-				}
-			},
+			OnSessionPermissionApplied:    a.onSessionPermissionApplied,
 		},
 		WorkspaceOps: turnhost.WorkspaceOps{
 			OpenURL:                 a.actions.OpenURL,
@@ -295,8 +284,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 			SyncDeliveryReviewSummary: func(sid, turnKey string, sum filechanges.Summary, undoing bool) {
 				turnhost.SyncDeliveryReviewSummary(s, &a.panels.preview, sid, turnKey, sum, undoing)
 			},
-			NotifyPopoutWindows: a.notifyPopoutWindows,
-			OnWorkspaceMutated:  a.sessions.NotifyWorkspaceMutated,
+			OnWorkspaceMutated: a.sessions.NotifyWorkspaceMutated,
 		},
 		ExtensionOps: turnhost.ExtensionOps{
 			RefreshPlugins:        a.actions.RefreshPlugins,

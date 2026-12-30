@@ -58,7 +58,7 @@ func TestElapsedTickNoSettingsShellBroadcastAndRenameKeepsFocus(t *testing.T) {
 		<-r.Context().Done()
 		return nil, r.Context().Err()
 	})}
-	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	host := &Host{Providers: &setproviders.Host{}}
 	st := host.ModelsState()
 	st.SelectedID = "prov-1"
 	t.Cleanup(func() {
@@ -223,7 +223,7 @@ func TestProviderSelectionFallbackKeepsSignalInSync(t *testing.T) {
 	a.Settings.SetOpen(true)
 	a.Settings.SetSection(statenav.SecModels)
 	// 初始 SelectedID 留空，验证首次挂载默认落位到首项且 WatchSelectedID() 同步。
-	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	host := &Host{Providers: &setproviders.Host{}}
 	st := host.ModelsState()
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 

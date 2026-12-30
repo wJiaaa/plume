@@ -152,8 +152,8 @@ func (a *view) populateEnvironmentRefHost(host *envview.Host, sv *state.SessionV
 	fromPopout := popoutPaneID != ""
 	if len(refFiles) > 0 {
 		host.OnOpenFile = func(path string) {
-			if a.host.OpenFilePreview != nil {
-				a.host.OpenFilePreview(path)
+			if a.host.WorkspaceNav != nil {
+				a.host.WorkspaceNav.OpenFilePreview(path)
 			}
 			a.focusMainWindowIf(fromPopout)
 		}
@@ -161,10 +161,10 @@ func (a *view) populateEnvironmentRefHost(host *envview.Host, sv *state.SessionV
 	if len(dedupedImages) > 0 {
 		host.OnOpenImage = func(index int) { a.openContentImagesLightboxFor(popoutPaneID, dedupedImages, index) }
 	}
-	if len(approvedPlans) > 0 && a.host.OpenPlanPanel != nil {
+	if len(approvedPlans) > 0 && a.host.WorkspaceNav != nil {
 		sid := sv.Id
 		host.OnOpenPlan = func(pl envview.ApprovedPlanRef) {
-			a.host.OpenPlanPanel(sid, "", pl.Title, pl.FilePath, pl.Markdown)
+			a.host.WorkspaceNav.OpenPlanPanel(sid, "", pl.Title, pl.FilePath, pl.Markdown)
 			a.focusMainWindowIf(fromPopout)
 		}
 	}
@@ -212,9 +212,7 @@ func (a *view) environmentHostFor(
 	host.OnSelectOpenTarget = func(targetID string) {
 		a.app.Prefs.SetPreferredEditor(strings.TrimSpace(targetID))
 		a.app.SavePreferences()
-		if a.host.NotifyPopoutWindows != nil {
-			a.host.NotifyPopoutWindows()
-		}
+		a.app.NotifyPopoutWindows()
 	}
 	if a.host.PopulateEnvironmentGitHost != nil {
 		a.host.PopulateEnvironmentGitHost(&host, cwd)

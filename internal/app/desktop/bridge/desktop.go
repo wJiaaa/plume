@@ -178,18 +178,14 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			if host.OnMainWindowFocused != nil {
 				host.OnMainWindowFocused()
 			}
-			if host.NotifyPopoutWindows != nil {
-				host.NotifyPopoutWindows()
-			}
+			a.NotifyPopoutWindows()
 		})
 	})
 	offBlur = win.OnBlur(func() {
 		focusState.Store(-1)
 		win.Update(func() {
 			a.MainWindow().ShiftHeld = false
-			if host.NotifyPopoutWindows != nil {
-				host.NotifyPopoutWindows()
-			}
+			a.NotifyPopoutWindows()
 		})
 	})
 	return offFocus, offBlur
@@ -239,9 +235,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		}
 		window.Update(func() {
 			a.NotifyEditorsProbed()
-			if host.NotifyPopoutWindows != nil {
-				host.NotifyPopoutWindows()
-			}
+			a.NotifyPopoutWindows()
 		})
 	})
 	a.Host.OpenAtLogin = mygo.App.OpenAtLogin
@@ -381,9 +375,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		if host.RefreshPopoutTitles != nil {
 			window.Update(func() { host.RefreshPopoutTitles(locale) })
 		}
-		if host.NotifyPopoutWindows != nil {
-			host.NotifyPopoutWindows()
-		}
+		a.NotifyPopoutWindows()
 	})
 
 	// 7. 深链与二次启动唤醒。

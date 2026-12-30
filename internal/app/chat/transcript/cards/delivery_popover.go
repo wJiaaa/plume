@@ -432,9 +432,9 @@ func mountDeliveryRowContextMenu(ctx *deliveryCardCtx) {
 		}
 		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 			if !f.IsDeleted {
-				if h.OpenFilePreview != nil {
+				if h.WorkspaceNav != nil {
 					add("open-preview", locales.MdContextOpenInFiles, func() {
-						h.OpenFilePreview(f.Path)
+						h.WorkspaceNav.OpenFilePreview(f.Path)
 					})
 				}
 				add("reveal", locales.SettingsRevealInFinder, func() {

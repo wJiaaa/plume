@@ -310,9 +310,8 @@ func TestFilesLeafStaleInflightCallbacksDroppedAfterHideAndDispose(t *testing.T)
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 
 	popoutNotifies := 0
-	h := &Host{
-		NotifyPopoutWindows: func() { popoutNotifies++ },
-	}
+	a.Host.NotifyPopoutWindows = func() { popoutNotifies++ }
+	h := &Host{}
 	leaf := NewLeaf(a, h)
 	blob, err := json.Marshal(filesRestoreBlobV1{Dir: root})
 	if err != nil {

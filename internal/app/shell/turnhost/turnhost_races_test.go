@@ -57,20 +57,53 @@ func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 		},
 	}
 
-	// 1. 激活会话为 sess-a，显式点击非激活分屏 sess-b 的选择卡必须精确投递到 sess-b。
-	SendChoiceCardMessageFor(a, th, "sess-b", "sess-b:seq:1:idx:0", "在副屏执行方案 B")
+	// 1. 激活会话为 sess-a，显式点击非激活分屏 sess-b 的选择卡必须精确投递到 sess-b 并保留 OutcomeReply。
+	reply := &workflow.OutcomeReply{CardID: "card-1", OptionID: "opt-b"}
+	SendChoiceCardMessageFor(a, th, "sess-b", "sess-b:seq:1:idx:0", "在副屏执行方案 B", reply)
 	if sentViewID != "sess-b" || sentText != "在副屏执行方案 B" {
 		t.Fatalf("SendChoiceCardMessageFor 应精确投递到 sess-b，got view=%q text=%q", sentViewID, sentText)
 	}
+	if got := a.AgentRuntime.Workflow.TakePendingOutcomeReply("sess-b"); got == nil || got.CardID != "card-1" || got.OptionID != "opt-b" {
+		t.Fatalf("SendChoiceCardMessageFor 发送成功后应保留 PendingOutcomeReply，got=%+v", got)
+	}
 
-	// 2. 显式传入不存在的会话 ID 时应记错并拒绝发送，绝不得静默回落到当前激活会话 sess-a。
+	// 2. 1000ms 防抖窗口内重复点击同一选项：拒绝重复发送，且绝不得残留陈旧 PendingOutcomeReply 污染后续消息。
 	sentViewID, sentText = "", ""
-	SendChoiceCardMessageFor(a, th, "sess-missing", "sess-missing:seq:1:idx:0", "不应误发")
+	SendChoiceCardMessageFor(a, th, "sess-b", "sess-b:seq:1:idx:0", "在副屏执行方案 B", reply)
+	if sentViewID != "" {
+		t.Fatalf("1000ms 防抖窗口内双击不应重复发送，got view=%q", sentViewID)
+	}
+	if got := a.AgentRuntime.Workflow.TakePendingOutcomeReply("sess-b"); got != nil {
+		t.Fatalf("防抖拦截后严禁残留 PendingOutcomeReply，got=%+v", got)
+	}
+
+	// 3. 发送器返回 false 拒收时，必须清理 PendingOutcomeReply 与 ChoicePicking。
+	rejectHost := &Host{
+		TurnOps: TurnOps{
+			SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []pane.PendingAttachment, []pane.DraftQuote, commands.Delivery, bool) bool {
+				return false
+			},
+		},
+	}
+	SendChoiceCardMessageFor(a, rejectHost, "sess-b", "sess-b:seq:2:idx:0", "被拒收的选项", reply)
+	if got := a.AgentRuntime.Workflow.TakePendingOutcomeReply("sess-b"); got != nil {
+		t.Fatalf("发送器返回 false 时必须清理 PendingOutcomeReply，got=%+v", got)
+	}
+	if _, picking := a.AgentRuntime.Workflow.ChoicePicking["sess-b:seq:2:idx:0"]; picking {
+		t.Fatal("发送器返回 false 时必须清理 ChoicePicking")
+	}
+
+	// 4. 显式传入不存在的会话 ID 时应记错、拒绝发送并清理 PendingOutcomeReply，绝不得静默回落到当前激活会话 sess-a。
+	sentViewID, sentText = "", ""
+	SendChoiceCardMessageFor(a, th, "sess-missing", "sess-missing:seq:1:idx:0", "不应误发", reply)
 	if sentViewID != "" {
 		t.Fatalf("不存在的显式 sessionID 绝不得误发到激活会话，got view=%q", sentViewID)
 	}
 	if a.AgentRuntime.Workflow.ChoiceError["sess-missing:seq:1:idx:0"] == "" {
 		t.Fatal("显式目标会话缺失时应写入 ChoiceError")
+	}
+	if got := a.AgentRuntime.Workflow.TakePendingOutcomeReply("sess-missing"); got != nil {
+		t.Fatalf("发送失败时应清理 PendingOutcomeReply，got=%+v", got)
 	}
 }
 
@@ -91,16 +124,9 @@ func TestBuildHumanRequesterNeverAutoOpensPlanPanel(t *testing.T) {
 			close(ch)
 		}
 	})
-	var openedSessions []string
-	planHost := &Host{
-		SessionOps: SessionOps{
-			OpenPlanPanel: func(sid, _, _, _, _ string) {
-				openedSessions = append(openedSessions, sid)
-			},
-		},
-	}
+	planHost := &Host{}
 
-	// 模拟主屏、副屏可见与后台会话：无论可见与否，提交计划草案均加载至 UnifiedPlanManager，绝不自动弹出右侧计划侧边栏（#010-D）。
+	// 模拟主屏、副屏可见与后台会话：无论可见与否，提交计划草案均加载至 UnifiedPlanManager，绝不自动弹出右侧计划侧边栏（#010-D，Host 已彻底移除 OpenPlanPanel 回调）。
 	deskwin.SetExtraSessionVisibilityCheck(a, func(sid string) bool { return sid == "sess-b" })
 	t.Cleanup(func() { deskwin.SetExtraSessionVisibilityCheck(a, nil) })
 
@@ -145,10 +171,6 @@ func TestBuildHumanRequesterNeverAutoOpensPlanPanel(t *testing.T) {
 		}
 		cancel()
 		<-done
-	}
-
-	if len(openedSessions) != 0 {
-		t.Fatalf("#010-D 计划草案发起时绝不应自动打开右侧计划侧边栏：got=%v", openedSessions)
 	}
 }
 

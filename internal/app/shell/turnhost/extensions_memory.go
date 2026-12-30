@@ -41,7 +41,7 @@ type InstalledPluginMeta = stateext.InstalledPluginMeta
 // PluginServiceConflict 转发 stateext.PluginServiceConflict，供 shell 透传跨插件命名服务冲突快照。
 type PluginServiceConflict = stateext.PluginServiceConflict
 
-// SessionOps 封装 turnhost 对会话导航、压缩进度与记忆/计划面板入口的回调依赖（7 字段）。
+// SessionOps 封装 turnhost 对会话导航、压缩进度与记忆文档预览入口的回调依赖（6 字段）。
 type SessionOps struct {
 	FileLink                *chatfilelink.Host
 	ApplyCompactionProgress func(
@@ -56,7 +56,6 @@ type SessionOps struct {
 	)
 	InvalidateAutocompleteCaches func()
 	OpenMemoryDocumentPreview    func(sessionID, docID, name string, raw []byte) error
-	OpenPlanPanel                func(sid, reqID, title, filePath, md string)
 	OpenSession                  func(id string)
 	ReloadSessions               func()
 }
@@ -82,14 +81,13 @@ type TurnOps struct {
 	OnSessionPermissionApplied func(sessionID string)
 }
 
-// WorkspaceOps 封装 turnhost 刷新工作区面板、交付审核面板、外链预览与广播文件变更回调（7 字段）。
+// WorkspaceOps 封装 turnhost 刷新工作区面板、交付审核面板、外链预览与广播文件变更回调（6 字段）。
 type WorkspaceOps struct {
 	OpenURL                   func(rawURL, sessionID string, forceExternal bool) error
 	SyncOpenPanelsWorkspace   func(force bool)
 	SyncPopoutPanelsForCWD    func(cleanScope string)
 	SetDeliveryReviewUndoing  func(sessionID, turnKey string, undoing bool)
 	SyncDeliveryReviewSummary func(sessionID, turnKey string, sum filechanges.Summary, undoing bool)
-	NotifyPopoutWindows       func()
 	OnWorkspaceMutated        func(cwd string, paths ...string)
 }
 

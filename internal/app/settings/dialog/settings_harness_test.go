@@ -105,7 +105,6 @@ func newSettingsApp(t *testing.T, dataDir string, pref prefs.Preferences, dispat
 	a.appearanceHost = setappearance.Host{
 		ActiveSkinOverride:   func() *theme.SkinOverride { return nil },
 		ActiveStudioSkinInfo: func() (string, string, bool) { return "", "", false },
-		NotifyPopoutWindows:  func() {},
 		ResolvedDarkTarget: func() bool {
 			switch a.Prefs.Theme() {
 			case string(mygo.ThemeDark):
@@ -127,7 +126,6 @@ func newSettingsApp(t *testing.T, dataDir string, pref prefs.Preferences, dispat
 		Providers:           &a.providersHost,
 		Storage:             &a.storageHost,
 		HasBlockingNavModal: func(bool, bool) bool { return false },
-		NotifyPopoutWindows: func() {},
 		CurrentChosenLocale: func() string { return "zh-Hans" },
 	}
 	return a

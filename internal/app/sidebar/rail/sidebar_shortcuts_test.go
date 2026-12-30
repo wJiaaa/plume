@@ -126,7 +126,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	a.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
 	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
-		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 		OpenSession:     func(string) { openNewCount++ },
 	}
@@ -340,7 +340,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 	}
 	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
-		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
 	// 非减弱动效：验证新增项自 0 平滑展开、移出项原地平滑收拢，而非硬闪现/硬蒸发。
@@ -401,7 +401,7 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 	}
 	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
-		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
@@ -431,7 +431,7 @@ func TestSidebarFooterToolsNotifyPluginSlotAndNoDuplicateUpdate(t *testing.T) {
 	a.HostRuntime.Upd.Status = stateupd.UpdateReady
 	a.HostRuntime.Upd.Version = "2.5.0"
 	h := &Host{
-		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: PluginSlotsHost{
 			BuildFooterPluginButtons: func(keyPrefix string) {
 				btn := ui.ButtonBase().Key(keyPrefix+"footer-plugin-demo").Style(s.Width(30), s.Height(30)).Label("插件外观")
@@ -492,7 +492,7 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 	}
 	a.SessionList.Shortcuts.PickerOpen = true
 	h := &Host{
-		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
 
@@ -556,7 +556,7 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
 	h := &Host{
-		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
 	v := newView(a, h)

@@ -140,13 +140,12 @@ func (c *Controller) persistForTabID(tabID int) {
 	}
 }
 
-func (c *Controller) wireNativeWebLeafHosts(h *Host) {
-	if bh := h.Browser; bh != nil && bh.OnPersistNeeded == nil {
-		bh.OnPersistNeeded = c.persistForTabID
+// PersistTabFunc 返回按 tabID 触发停靠面板快照持久化的回调，供外部单一装配者直接注入叶子 Host。
+func (c *Controller) PersistTabFunc() func(tabID int) {
+	if c == nil {
+		return nil
 	}
-	if wph := h.WebPreview; wph != nil && wph.OnPersistNeeded == nil {
-		wph.OnPersistNeeded = c.persistForTabID
-	}
+	return c.persistForTabID
 }
 
 func (c *Controller) wireLeafHosts(a *state.App) {
@@ -154,7 +153,6 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 		return
 	}
 	h := c.host
-	c.wireNativeWebLeafHosts(h)
 	c.wireNativeCollabLeafHosts(h)
 
 	if fh := h.Files; fh != nil {

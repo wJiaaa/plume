@@ -4,7 +4,6 @@ package shell
 import (
 	"cmp"
 	"context"
-	"strings"
 
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
@@ -37,12 +36,10 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
-	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/mascot/pixelfox"
@@ -61,7 +58,7 @@ func (a *app) wireChatHosts() {
 	}
 
 	a.chat.filelink = chatfilelink.Host{
-		IsPluginEnabled: a.actions.IsPluginEnabled, NotifyPopoutWindows: a.notifyPopoutWindows,
+		IsPluginEnabled:       a.actions.IsPluginEnabled,
 		OpenFilePreviewAtLine: a.openChatFilePreviewAtLine, OpenURL: a.actions.OpenURL,
 		PreviewRelPath: bind1R(s, panelpreview.PreviewRelPath),
 	}
@@ -88,7 +85,7 @@ func (a *app) wireChatHosts() {
 		BeforeOpenVideoLightbox: func(pid string) {
 			chatmd.ReleaseInlineVideosForPane(&a.chat.markdown, pid)
 		},
-		OpenFilePreview: a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
+		WorkspaceNav: a.workspaceNav(),
 		OpenReviewPanel: func(sid, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
 			panelpreview.OpenReviewPanel(s, &a.panels.preview, sid, cwd, turnKey, title, singleFile, sum)
 		},
@@ -119,26 +116,16 @@ func (a *app) wireChatHosts() {
 	a.chat.transcript = chattranscript.Host{
 		FocusPane: a.sessions.FocusPane, Composer: &a.chat.composer, Markdown: &a.chat.markdown,
 		Running: &a.chat.running, Tools: &a.chat.tools, Cards: &a.chat.cards,
-		AddQuote: a.sessions.AddQuote,
-		CanAskInSideChat: func(sessionID string) bool {
-			if a.nativeCollab.SideChatModule() == nil {
-				return false
-			}
-			if sid := strings.TrimSpace(sessionID); sid != "" {
-				if sum, ok := a.FindSession(sid); ok && sum.IsChild() {
-					return false
-				}
-			}
-			return true
-		},
+		AddQuote:                a.sessions.AddQuote,
+		CanAskInSideChat:        a.nativeCollab.CanAskInSideChat,
 		AskInSideChat:           a.nativeCollab.AskInSideChatFromSelection,
 		ExportSessionDiagnostic: a.sessions.ExportSessionDiagnostic,
 		BuildBackdropLayer:      bind1H(s, &a.appearanceHost, appearancehost.BuildBackdropLayer),
 		SyncSessionWindowDraft:  bind1(s, deskwin.SyncSessionWindowDraftByID),
-		HasModalBackdropOpen:    a.hasModalBackdropOpen, HasAnyOverlayOpen: a.watchAnyOverlayOpen,
-		AttachFilePaths:      a.sessions.AttachFilePathsFor,
-		BuildEnvironmentCard: bind2H(s, &a.desktop.overlays, deskoverlays.BuildEnvironmentCard),
-		OpenSession:          a.sessions.OpenSession, ContinueSession: a.turns.ContinueSession, ContinueCurrent: a.turns.ContinueCurrent,
+		OverlayState:            a.overlayState(),
+		AttachFilePaths:         a.sessions.AttachFilePathsFor,
+		BuildEnvironmentCard:    bind2H(s, &a.desktop.overlays, deskoverlays.BuildEnvironmentCard),
+		OpenSession:             a.sessions.OpenSession, ContinueSession: a.turns.ContinueSession, ContinueCurrent: a.turns.ContinueCurrent,
 		EnsureSessionLoaded: a.sessions.ShowSession,
 		RetryLastTurnFor:    func(sid string) { sessionops.RetryLastTurnFor(s, sid, a.turns.TruncateAndRunTurn) },
 		RequestRevertMessage: func(cp *pane.ChatPane, msg *statetranscript.ChatMessage, isLastUser bool) {
@@ -195,23 +182,12 @@ func (a *app) buildChatMarkdownHost() chatmd.Host {
 		OpenSingleMarkdownImageLightbox:   bind3(s, deskoverlays.OpenSingleMarkdownImageLightbox),
 		OpenMediaRef:                      a.actions.OpenAuthorizedMediaLightbox,
 		OpenSession:                       a.sessions.OpenSession,
-		OpenSplitSession: func(sid string) bool {
-			if a.stage != nil && a.stage.OpenSplit(sid) {
-				a.sessionCards.RecordViewed(sid)
-				return true
-			}
-			return false
-		},
-		OpenURL: a.actions.OpenURL, RecordNativeUIDiagnostic: s.RecordNativeUIDiagnostic,
+		OpenSplitSession:                  a.openSplitSession,
+		OpenURL:                           a.actions.OpenURL, RecordNativeUIDiagnostic: s.RecordNativeUIDiagnostic,
 		RunCommandInTerminal: bind1H(s, &a.panels.terminal, panelterminal.RunCommandInTerminal),
 		SaveNativeUIState:    bind3(s, turnhost.SaveNativeUIState),
 		SendChoiceCardMessage: func(sid, cardKey, text string, reply workflow.OutcomeReply) {
-			targetSID := cmp.Or(sid, s.ActiveSessionID())
-			s.AgentRuntime.Workflow.SetPendingOutcomeReply(targetSID, &reply)
-			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, targetSID, cardKey, text)
-			if pick, ok := s.AgentRuntime.Workflow.ChoicePicking[cardKey]; !ok || pick.StartedAt == 0 {
-				s.AgentRuntime.Workflow.ClearPendingOutcomeReply(targetSID)
-			}
+			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, sid, cardKey, text, &reply)
 		},
 		SendNativeUIMessage: func(sid, key, disp, model string, proposalEpoch uint64) bool {
 			targetSID := cmp.Or(sid, s.ActiveSessionID())
@@ -228,20 +204,15 @@ func (a *app) buildChatToolsHost() chattools.Host {
 	resolvePlanApproval := bind2H(s, &a.turnHost, turnhost.ResolvePlanApproval)
 	return chattools.Host{
 		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),
-		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.watchAnyOverlayOpen,
-		HasModalBackdropOpen: a.watchModalBackdropOpen,
-		OpenBrowserPanel:     a.nativeWeb.OpenChatBrowserPanel,
-		OpenFilePreview:      a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
+		EffectivePermission: a.turns.EffectivePermissionForSession, OverlayState: a.overlayState(),
+		OpenBrowserPanel:        a.nativeWeb.OpenChatBrowserPanel,
+		WorkspaceNav:            a.workspaceNav(),
 		OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },
-		OpenURL:                 a.actions.OpenURL,
 		PanelFocusWithin:        func() bool { return panelframe.PanelFocusWithin(&a.panels.frame) },
 		RefreshProjectConfigFor: bind1H(s, &a.sidebar.projects, sidebarproj.RefreshProjectConfigFor),
 		SetSessionPermission: func(sid string, choice agent.PermissionMode) {
 			sessionops.SetSessionPermissionAsync(s, sid, choice, func(targetSID string, _ bool) {
-				if targetSID != "" {
-					a.turns.ApplySessionPermissionChange(targetSID)
-					a.nativeCollab.RejudgeSessionOnUI(targetSID)
-				}
+				a.onSessionPermissionApplied(targetSID)
 			})
 		},
 		SetDefaultPermission: a.setDefaultPermission,
@@ -306,11 +277,10 @@ func (a *app) buildComposerHost(
 			EngineSlashCommands: a.actions.Commands().EngineSlashCommands,
 		},
 		SessionSyncHost: chatcomposer.SessionSyncHost{
-			FocusPane: a.sessions.FocusPane, NotifyPopoutWindows: a.notifyPopoutWindows,
+			FocusPane:                a.sessions.FocusPane,
 			SessionActions:           a.sessions,
 			SyncSessionWindowDraft:   bind1(s, deskwin.SyncSessionWindowDraftByID),
 			PushDraftToSessionWindow: bind2(s, deskwin.PushDraftToSessionWindow),
-			TogglePlanMode:           func(cp *pane.ChatPane) { turnhost.TogglePlanModeFor(s, paneSID(cp)) },
 			HandleGlobalKey:          a.handleRichInputConflictShortcut,
 		},
 		TurnQueueHost: chatcomposer.TurnQueueHost{
@@ -324,37 +294,6 @@ func (a *app) buildComposerHost(
 		},
 		PluginSlotsHost: a.chatComposerPluginSlots(),
 	}
-}
-
-func (a *app) isProtectedPendingRequest(requestID string) bool {
-	if a == nil || a.steward == nil || strings.TrimSpace(requestID) == "" {
-		return false
-	}
-	for _, pa := range a.AgentRuntime.Approvals {
-		if pa != nil && pa.Req.ID == requestID {
-			if pa.Kind == statewf.RequestKindOffer {
-				return false
-			}
-			if pa.Kind == statewf.RequestKindElicitation {
-				return true
-			}
-			return a.steward.IsProtectedPluginApproval(pa)
-		}
-	}
-	return false
-}
-
-func (a *app) setDefaultPermission(mode agent.PermissionMode) {
-	s := &a.App
-	norm := approval.NormalizeMode(mode)
-	s.Prefs.SetPermissionMode(string(norm))
-	s.SavePreferences()
-	if cwd := s.CurrentSessionCWD(); cwd != "" {
-		sidebarproj.RefreshProjectConfigFor(s, &a.sidebar.projects, cwd)
-	}
-	a.turns.ApplyDefaultPermissionChange()
-	a.nativeCollab.RejudgeAllAwaitingOnUI()
-	s.Workspace.BumpWorkspace()
 }
 
 func (a *app) onActiveSessionChanged(sessionID string) {

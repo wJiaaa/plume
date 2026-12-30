@@ -364,7 +364,7 @@ func (a *view) buildMediaFallbackPane(tabID int, st *TabState, ic *ui.SVG) {
 }
 
 // watchPreviewWebViewModalOccluded 响应式订阅主窗键盘阻塞模态遮罩态（仅主窗，独立弹出窗始终返回 false）。
-// 唯一事实源来自宿主 HasModalBackdropOpen（对应 MainModalState.HasBackdrop），严禁回退至非模态浮层 HasAnyOverlayOpen。
+// 唯一事实源来自宿主 OverlayState.WatchModalBackdropOpen（对应 MainModalState.HasBackdrop），严禁回退至非模态浮层 WatchAnyOverlayOpen。
 func (a *view) watchPreviewWebViewModalOccluded(st *TabState) bool {
 	if a == nil || a.app == nil {
 		return false
@@ -375,7 +375,7 @@ func (a *view) watchPreviewWebViewModalOccluded(st *TabState) bool {
 	if win := a.app.CurrentWindow(); win != nil && win.Popout {
 		return false
 	}
-	return a.host != nil && a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()
+	return a.host != nil && a.host.OverlayState != nil && a.host.OverlayState.WatchModalBackdropOpen()
 }
 
 // buildPreviewWebViewSlot 为文档/HTML/PDF 预览挂载原生 WebView：

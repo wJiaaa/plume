@@ -45,11 +45,7 @@ type OverlayBuilders struct {
 	BuildDiagnosticsOverlays             func()
 	BuildEnvCommitDialogOverlay          func()
 	BuildSettingsOverlay                 func()
-	BuildSettingsModelsOverlays          func()
-	BuildCommandsSettingsOverlays        func()
-	BuildPersonalizationSettingsOverlays func()
-	BuildScriptsSettingsOverlays         func()
-	BuildSettingsExtOverlays             func()
+	BuildSettingsChildOverlays           func()
 	BuildExtensionsOverlays              func()
 	IsUpdateDialogOpen                   func() bool
 	BuildUpdateDialog                    func()
@@ -74,17 +70,15 @@ type OverlayBuilders struct {
 	BuildSidebarCarriedPill              func()
 }
 
-// OverlayCoreHost 封装全局浮层挂载所需子宿主、皮肤外观、外链与看图器回调（9 字段）。
+// OverlayCoreHost 封装全局浮层挂载所需子宿主、皮肤外观、工作区导航与看图器回调（7 字段）。
 type OverlayCoreHost struct {
 	Builders                    *OverlayBuilders
 	Annotate                    *deskannotate.Host
 	ChooseSkinStudioSystemTheme func(source mygo.ThemeSource)
 	HasActiveStudioSkin         func() bool
-	NotifyPopoutWindows         func()
-	OpenFilePreview             func(filePath string)
+	WorkspaceNav                statewf.WorkspaceNavigator
 	OpenFilePreviewAtTime       func(filePath string, startPos time.Duration, autoplay bool)
 	OpenLightboxAnnotate        func(srcPath string, fromBubble bool, sessionID string)
-	OpenURL                     func(rawURL, sessionID string, forceExternal bool) error
 }
 
 // SessionActionsHost 封装撤回、重试、上下文用量、实际请求清单与会话可见性状态查询回调（12 字段）。
@@ -114,18 +108,16 @@ type SessionMetaHost struct {
 	SetSessionPinned     func(id string, pinned bool)
 }
 
-// PanelNavigationHost 封装命令面板与浮层触发右侧各类工具面板及活动栏页的导航与只读状态查询回调（14 字段）。
+// PanelNavigationHost 封装命令面板与浮层触发右侧各类工具面板及活动栏页的导航与只读状态查询回调（12 字段）。
 type PanelNavigationHost struct {
 	CollectStartPanePlugins func(sessionID, cwd string, m locales.Messages) statewf.StartPanePluginSnapshot
 	HasEnvCommitDialog      func() bool
 	HasStartPaneMenuOpen    func() bool
-	IsPanelAddMenuOpen      func() bool
 	IsTerminalPanelActive   func() bool
 	LaunchPanelKind         func(kind statewf.PanelTabKind)
 	OpenFilesPanel          func()
 	OpenGitPanel            func()
 	OpenMemoryFilePreview   func(path, title string)
-	OpenPlanPanel           func(sessionID, reqID, title, filePath, md string)
 	OpenPluginMarket        func()
 	OpenRailPage            func(pageID string)
 	OpenTasksPanel          func(locateJobID string)

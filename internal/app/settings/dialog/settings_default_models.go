@@ -203,9 +203,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			a.app.LastChosenThinkingEffort = ""
 			a.app.SavePreferences()
 			a.app.SyncSessionModelAndEffortOnSwitch()
-			if a.host.NotifyPopoutWindows != nil {
-				a.host.NotifyPopoutWindows()
-			}
+			a.app.NotifyPopoutWindows()
 		},
 		OnSelectChatModel: func(modelID string) {
 			setproviders.SetDefaultModelID(a.app, a.host.Providers, modelID)

@@ -115,11 +115,7 @@ func (t *Controller) startTurnWithID(
 		snap.rt.Dispatch(func() {
 			fn()
 			if len(a.SessionWindows) > 0 {
-				if t.NotifyPopoutWindows != nil {
-					t.NotifyPopoutWindows()
-				} else {
-					deskwin.NotifyPopoutWindows(a)
-				}
+				t.refreshPopoutAndTray()
 			}
 		})
 	}

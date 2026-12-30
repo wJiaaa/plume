@@ -38,7 +38,7 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 	ctrl.SelectSession("s2", "s1")
 	sessHost := &sidebarsess.Host{
 		HasPendingApprovalForSession: func(string) bool { return false },
-		HasAnyOverlayOpen:            func() bool { return false },
+		WatchAnyOverlayOpen:          func() bool { return false },
 	}
 	h := &Host{
 		Sessions: sessHost,

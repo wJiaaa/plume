@@ -41,10 +41,8 @@ type Host struct {
 	EnsurePreviewTab                 func(filePath string) (statewf.PanelTabRef, bool)
 	EnsureReviewTab                  func() (statewf.PanelTabRef, bool)
 	FocusLatestPreviewTab            func() bool
-	HasAnyOverlayOpen                func() bool
-	HasModalBackdropOpen             func() bool
+	OverlayState                     statewf.OverlayStateReader
 	MatchDocumentViewer              func(req stateplugins.DocumentViewerReq) bool
-	NotifyPopoutWindows              func()
 	OnPersistNeeded                  func(tabID int)
 	OpenFilesPanel                   func()
 	OpenURL                          func(rawURL, sessionID string, forceExternal bool) error
@@ -207,8 +205,8 @@ func (a *view) closePanelAddMenu() {
 }
 
 func (a *view) notifyPopoutWindows() {
-	if a != nil && a.host != nil && a.host.NotifyPopoutWindows != nil {
-		a.host.NotifyPopoutWindows()
+	if a != nil {
+		a.app.NotifyPopoutWindows()
 	}
 }
 

@@ -551,8 +551,8 @@ func (a *view) isHumanCardPaneActive(cp *pane.ChatPane) bool {
 	return a.app.IsActivePane(cp)
 }
 func (a *view) canConsumeHumanCardShortcutForPane(cp *pane.ChatPane) bool {
-	return a.isHumanCardPaneActive(cp) && (cp == nil || !cp.EnsureApprovalExiting().Get()) && (a.host.HasModalBackdropOpen == nil || !a.host.HasModalBackdropOpen()) &&
-		(a.host.HasAnyOverlayOpen == nil || !a.host.HasAnyOverlayOpen()) &&
+	return a.isHumanCardPaneActive(cp) && (cp == nil || !cp.EnsureApprovalExiting().Get()) &&
+		(a.host.OverlayState == nil || (!a.host.OverlayState.WatchModalBackdropOpen() && !a.host.OverlayState.WatchAnyOverlayOpen())) &&
 		(a.app.Composer.InputHandle == (ui.Element{}) || !a.app.Composer.InputHandle.Focused()) &&
 		(cp == nil || cp.Composer.InputHandle == (ui.Element{}) || !cp.Composer.InputHandle.Focused()) &&
 		(a.host.PanelFocusWithin == nil || !a.host.PanelFocusWithin())

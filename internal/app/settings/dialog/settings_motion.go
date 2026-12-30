@@ -21,9 +21,7 @@ func (a *view) deactivateMotionSettings() {
 func (a *view) motionHost() motionview.Host {
 	notifyPopout := func() {
 		a.app.SavePreferences()
-		if a.host != nil && a.host.NotifyPopoutWindows != nil {
-			a.host.NotifyPopoutWindows()
-		}
+		a.app.NotifyPopoutWindows()
 	}
 	return motionview.Host{
 		ReadPref: func() prefs.InteractionMotionPref {

@@ -66,7 +66,7 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	a := &state.App{SidebarOpen: true}
 	h := &Host{
-		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 	}
 	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
@@ -111,7 +111,7 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 	}
 	a.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutHosts, testSidebarShortcutScheduled})
 	h := &Host{
-		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: PluginSlotsHost{
 			RailPages:          func(locales.Messages) []stateplugins.RailPageSpec { return pages },
 			HasRailPageSidebar: func(pageID string) bool { return pageID == testSidebarShortcutHosts },

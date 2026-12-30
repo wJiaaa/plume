@@ -26,6 +26,31 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type stubWorkspaceNav struct {
+	openFile func(string)
+	openPlan func(string, string, string, string, string)
+	openURL  func(string, string, bool) error
+}
+
+func (s stubWorkspaceNav) OpenFilePreview(p string) {
+	if s.openFile != nil {
+		s.openFile(p)
+	}
+}
+
+func (s stubWorkspaceNav) OpenPlanPanel(sid, reqID, title, filePath, md string) {
+	if s.openPlan != nil {
+		s.openPlan(sid, reqID, title, filePath, md)
+	}
+}
+
+func (s stubWorkspaceNav) OpenURL(rawURL, sid string, forceExternal bool) error {
+	if s.openURL != nil {
+		return s.openURL(rawURL, sid, forceExternal)
+	}
+	return nil
+}
+
 func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	planDet, _ := json.Marshal(workflow.PlanDetails{
 		Title:  "开始页重构方案",
@@ -113,10 +138,12 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	}
 
 	h := &Host{
-		PopoutPanelTab:      func(int) {},
-		OpenFilePreview:     func(p string) { openedFile = p },
-		OpenURL:             func(u, _ string, _ bool) error { openedURL = u; return nil },
-		OpenPlanPanel:       func(_, _, title, _, _ string) { openedPlan = title },
+		PopoutPanelTab: func(int) {},
+		WorkspaceNav: stubWorkspaceNav{
+			openFile: func(p string) { openedFile = p },
+			openURL:  func(u, _ string, _ bool) error { openedURL = u; return nil },
+			openPlan: func(_, _, title, _, _ string) { openedPlan = title },
+		},
 		OpenImagesLightbox:  func(imgs []llm.Content, _ int) { openedImages = len(imgs) },
 		OpenSubagentTask:    func(_, tid string) { openedSub = tid },
 		OpenSideChatSession: func(_, sid string) { openedSide = sid },

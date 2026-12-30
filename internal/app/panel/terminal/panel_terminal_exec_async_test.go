@@ -345,8 +345,7 @@ func TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit(t *testing.T) {
 			opts.ShellIntegration = false
 			return terminal.New(opts)
 		},
-		NotifyPopoutWindows: func() {},
-		OnPersistNeeded:     func(int) {},
+		OnPersistNeeded: func(int) {},
 	})
 	t.Cleanup(func() {
 		leaf := NewLeaf(app, h)

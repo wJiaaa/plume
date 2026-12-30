@@ -43,18 +43,7 @@ func TestFrameDiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 		},
 		Views: map[string]*state.SessionView{},
 	}
-	h := &Host{
-		SessionActions: &stubFrameSessionActions{
-			titleByID: func(id string) string {
-				for _, s := range a.Sessions {
-					if s.ID == id {
-						return s.Title
-					}
-				}
-				return ""
-			},
-		},
-	}
+	h := &Host{}
 	ctrl := NewController(a, h)
 
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
@@ -108,18 +97,7 @@ func TestFramePanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T) {
 			},
 		}),
 	}
-	h := &Host{
-		SessionActions: &stubFrameSessionActions{
-			titleByID: func(id string) string {
-				for _, s := range a.Sessions {
-					if s.ID == id {
-						return s.Title
-					}
-				}
-				return ""
-			},
-		},
-	}
+	h := &Host{}
 	ctrl := NewController(a, h)
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-A"})
 
@@ -187,7 +165,7 @@ func TestFramePanelResizerClearsChatScrollbarThumb(t *testing.T) {
 			},
 		}),
 	}
-	h := &Host{SessionActions: &stubFrameSessionActions{}}
+	h := &Host{}
 	ctrl := NewController(a, h)
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-resizer-clear"})
 
@@ -221,21 +199,6 @@ func TestFramePanelResizerClearsChatScrollbarThumb(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
-
-type stubFrameSessionActions struct {
-	titleByID func(string) string
-}
-
-func (*stubFrameSessionActions) OpenSession(string) {}
-func (*stubFrameSessionActions) ShowSession(string) {}
-func (s *stubFrameSessionActions) SessionTitleByID(id string) string {
-	if s.titleByID != nil {
-		return s.titleByID(id)
-	}
-	return ""
-}
-func (*stubFrameSessionActions) ReloadSessions()    {}
-func (*stubFrameSessionActions) DiscardDraft() bool { return false }
 
 func TestDiagnosticsStopsActiveSubagents(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})

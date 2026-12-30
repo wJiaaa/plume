@@ -311,7 +311,7 @@ const (
 	kindApp
 	kindSessionView
 	kindUISubstatePtr
-	kindUIActionIface  // 主线程 UI 动作接口（如 state/workflow.SessionActions），不向匿名嵌入外层结构体传播
+	kindUIActionIface  // 主线程 UI 动作接口（state/workflow.{SessionActions,WorkspaceNavigator,OverlayStateReader}），不向匿名嵌入外层结构体传播
 	kindReactiveHandle // 仅限 8 个 MyGo 响应式原语（值/指针），沿 structInfo.fieldKinds 逐字段传播，严禁设 embedsUISubstate 或进 Rule 1
 	kindRuntime
 	kindWindow
@@ -1582,7 +1582,7 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 			}
 		}
 	case "stateworkflow":
-		if name == "SessionActions" {
+		if isStateWorkflowUIActionIface(name) {
 			return kindUIActionIface, ""
 		}
 	case "pane":
@@ -6079,7 +6079,7 @@ func (c *checker) uiActionMethodExpr(pf *parsedFile, sc *lexScope, expr ast.Expr
 			return x.Sel.Name
 		}
 		cat, tname, _ := c.resolveStateTypeName(pf, x.X)
-		if cat == "stateworkflow" && tname == "SessionActions" {
+		if cat == "stateworkflow" && isStateWorkflowUIActionIface(tname) {
 			return x.Sel.Name
 		}
 	}
@@ -6197,7 +6197,7 @@ func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding
 	}
 	k, sname := c.evalExprKind(pf, sc, rhs)
 	if k == kindUnknown && (prevKind == kindUIActionIface || prevKind == kindReactiveHandle) {
-		// 显式声明为 state/workflow.SessionActions 或 MyGo 响应式原语的变量经外部返回值赋值时保留静态分类
+		// 显式声明为 state/workflow 主线程动作接口或 MyGo 响应式原语的变量经外部返回值赋值时保留静态分类
 		k = prevKind
 	}
 	b.kind = k
@@ -7535,7 +7535,7 @@ func (c *checker) checkBgSelector(ctx *bgContext, sel *ast.SelectorExpr, isCallF
 	}
 
 	if isCallFun {
-		if cat, tname, _ := c.resolveStateTypeName(ctx.pf, sel.X); cat == "stateworkflow" && tname == "SessionActions" {
+		if cat, tname, _ := c.resolveStateTypeName(ctx.pf, sel.X); cat == "stateworkflow" && isStateWorkflowUIActionIface(tname) {
 			c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), member))
 			return
 		}
@@ -7543,6 +7543,15 @@ func (c *checker) checkBgSelector(ctx *bgContext, sel *ast.SelectorExpr, isCallF
 
 	// 始终递归遍历接收者/基础表达式（修复原代码跳过普通方法调用接收者如 a.Prefs.Mode() / a.Host.Focus() 的漏检）
 	c.inspectBgExpr(ctx, sel.X)
+}
+
+func isStateWorkflowUIActionIface(name string) bool {
+	switch name {
+	case "SessionActions", "WorkspaceNavigator", "OverlayStateReader":
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *checker) isBgPrefsSaveOrLoad(ctx *bgContext, call *ast.CallExpr) bool {

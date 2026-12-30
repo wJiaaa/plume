@@ -71,7 +71,7 @@ type DeleteRoleRequest struct {
 // Host 定义子智能体原生设置页向设置宿主申请的最小强类型依赖契约（主线程独占、零 RPC、零互斥锁）。
 type Host struct {
 	BaseCtx  func() context.Context
-	Shown    func() bool
+	Shown    func() bool `wire:"optional"`
 	RunAsync func(work func() error, onDone func(error))
 
 	ReadCatalog func() Catalog
@@ -82,7 +82,7 @@ type Host struct {
 	SetDisabled func(ctx context.Context, agent string, disabled bool) (RolesSnapshot, error)
 	EngineMeta  func(provider string) (displayName, icon string, ok bool)
 
-	OnChildOverlayChange func(open bool)
+	OnChildOverlayChange func(open bool) `wire:"optional"`
 	OnMutated            func()
 }
 

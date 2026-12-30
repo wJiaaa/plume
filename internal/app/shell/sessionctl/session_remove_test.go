@@ -43,13 +43,16 @@ func TestCleanupDeletedSessions(t *testing.T) {
 	app.Host.OnSessionChanged = func(id string) { changes = append(changes, id) }
 	controller := New(app)
 	controller.SidebarSess = &sidebarsess.Host{
-		OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
-			if _, exists := app.FindSession(id); !exists || !deleted || wasArchived {
-				t.Fatal("删除事件应在移除会话摘要前发布")
-			}
-			events = append(events, id)
-			app.SaveSessionDraft("active", state.SessionDraft{Text: "关窗写回"})
+		OnSessionArchivedOrDeleted: func(string, bool, bool) {
+			t.Fatal("CleanupDeletedSessions 不应经 SidebarSess.OnSessionArchivedOrDeleted 回调绕回")
 		},
+	}
+	controller.PublishSessionDeletedHook = func(id, _, _ string) {
+		if _, exists := app.FindSession(id); !exists {
+			t.Fatal("删除事件应在移除会话摘要前发布")
+		}
+		events = append(events, id)
+		app.SaveSessionDraft("active", state.SessionDraft{Text: "关窗写回"})
 	}
 	controller.CleanupDeletedSessions([]string{"active", "", "unloaded", "active"}, nil)
 	if !slices.Equal(events, []string{"active", "unloaded"}) || !slices.Equal(changes, []string{""}) {

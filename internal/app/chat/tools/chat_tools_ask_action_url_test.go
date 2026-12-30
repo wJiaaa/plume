@@ -30,6 +30,19 @@ func assertCleanReactive(t *testing.T, tt *ui.Tester) {
 	}
 }
 
+type stubWorkspaceNav struct {
+	openURL func(string, string, bool) error
+}
+
+func (stubWorkspaceNav) OpenFilePreview(string)                               {}
+func (stubWorkspaceNav) OpenPlanPanel(string, string, string, string, string) {}
+func (s stubWorkspaceNav) OpenURL(raw, sid string, forceExternal bool) error {
+	if s.openURL != nil {
+		return s.openURL(raw, sid, forceExternal)
+	}
+	return nil
+}
+
 func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 	const targetURL = "https://accounts.google.com/signin/continue?plt=tok123&continue=https%3A%2F%2Fdevelopers.google.com%2Fgemini-code-assist%2Fauth%2Fauth_success_gemini"
 	type openCall struct {
@@ -71,9 +84,11 @@ func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 		},
 	}
 	h := &Host{
-		OpenURL: func(raw, sessionID string, forceExternal bool) error {
-			opened = append(opened, openCall{raw: raw, sessionID: sessionID, forceExternal: forceExternal})
-			return nil
+		WorkspaceNav: stubWorkspaceNav{
+			openURL: func(raw, sessionID string, forceExternal bool) error {
+				opened = append(opened, openCall{raw: raw, sessionID: sessionID, forceExternal: forceExternal})
+				return nil
+			},
 		},
 	}
 	v := newView(a, h)
@@ -105,9 +120,11 @@ func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 		t.Fatalf("成功打开链接不应触发错误 Toast，got=%+v", a.PendingToasts)
 	}
 
-	// 验证 Host.OpenURL 返回错误时通过 PushToast 反馈，不静默吞错。
-	h.OpenURL = func(string, string, bool) error {
-		return errors.New("browser unavailable")
+	// 验证 Host.WorkspaceNav.OpenURL 返回错误时通过 PushToast 反馈，不静默吞错。
+	h.WorkspaceNav = stubWorkspaceNav{
+		openURL: func(string, string, bool) error {
+			return errors.New("browser unavailable")
+		},
 	}
 	tt.Frame()
 	if err := tt.Click("前往验证"); err != nil {
@@ -145,9 +162,11 @@ func TestAskUserCardActionURLFallbackLabel(t *testing.T) {
 		},
 	}
 	v := newView(a, &Host{
-		OpenURL: func(raw, sessionID string, forceExternal bool) error {
-			opened, openedSID, openedForceExternal = raw, sessionID, forceExternal
-			return nil
+		WorkspaceNav: stubWorkspaceNav{
+			openURL: func(raw, sessionID string, forceExternal bool) error {
+				opened, openedSID, openedForceExternal = raw, sessionID, forceExternal
+				return nil
+			},
 		},
 	})
 	p := theme.Compute(true, s.Hex("#3b82f6"), 0)
@@ -214,9 +233,11 @@ func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
 				},
 			}
 			v := newView(a, &Host{
-				OpenURL: func(string, string, bool) error {
-					called = true
-					return nil
+				WorkspaceNav: stubWorkspaceNav{
+					openURL: func(string, string, bool) error {
+						called = true
+						return nil
+					},
 				},
 			})
 			cp := a.EnsurePanes().Primary

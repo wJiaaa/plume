@@ -62,11 +62,8 @@ type Deps struct {
 	SnapshotWorkspacePanelState func(sessionID string) turnhost.WorkspacePanelStateSnapshot
 	SnapshotBrowserPanelContext func(sessionID string) []turnhost.BrowserPanelTabSnapshot
 	ResolveComposerModelPricing func(model pane.ComposerModel) *llm.ModelPricing
-	// NotifyPopoutWindows 刷新全部弹出窗（独立会话窗 + 独立面板窗）；
-	// 仅变更会话队列或输入框草稿时，由调用点直接调用无 Host 的 deskwin.NotifyPopoutWindows 仅刷新独立会话窗。
-	NotifyPopoutWindows func()
-	OnTurnStarted       func(sessionID, parentID, cwd string)
-	OnTurnFinished      func(sessionID, outcome string)
+	OnTurnStarted               func(sessionID, parentID, cwd string)
+	OnTurnFinished              func(sessionID, outcome string)
 }
 
 // Controller 封装无窗口依赖的轮次与发送队列核心状态机。

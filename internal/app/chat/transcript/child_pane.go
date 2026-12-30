@@ -549,7 +549,7 @@ func (cp *ChildPane) buildCustomChildPaneBody(
 ) {
 	dragOver := ui.NewSignal(false)
 	isModalOpen := func() bool {
-		return cp.host != nil && cp.host.HasModalBackdropOpen != nil && cp.host.HasModalBackdropOpen()
+		return cp.host != nil && cp.host.OverlayState != nil && cp.host.OverlayState.HasModalBackdropOpen()
 	}
 	paneEl := ui.Column().Key(chatPane.ScopedKey("childchat-pane")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(s.Palette.Background))
 	chatPane.PaneHandle = paneEl

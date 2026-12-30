@@ -14,6 +14,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type stubWorkspaceNav struct {
+	openFile func(string)
+}
+
+func (s stubWorkspaceNav) OpenFilePreview(p string) {
+	if s.openFile != nil {
+		s.openFile(p)
+	}
+}
+
+func (stubWorkspaceNav) OpenPlanPanel(string, string, string, string, string) {}
+func (stubWorkspaceNav) OpenURL(string, string, bool) error                   { return nil }
+
 func TestQuotePreviewPopoverAnchorsToInlineChipRectAndRemoves(t *testing.T) {
 	a := &state.App{}
 	a.Composer.Quotes = []pane.DraftQuote{
@@ -113,7 +126,7 @@ func TestQuotePreviewPopoverShowsFileSourceAndOpensPreview(t *testing.T) {
 
 	openedPath := ""
 	h := &Host{OverlayCoreHost: OverlayCoreHost{
-		OpenFilePreview: func(path string) { openedPath = path },
+		WorkspaceNav: stubWorkspaceNav{openFile: func(path string) { openedPath = path }},
 	}}
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	v := newView(a, h)

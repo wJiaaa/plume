@@ -32,7 +32,7 @@ func TestHoverCardMouseDownKeepsAnchorAndNoGhostRevival(t *testing.T) {
 		},
 		SessionList: NewSessionListState(),
 	}
-	h := &Host{HasAnyOverlayOpen: func() bool { return false }}
+	h := &Host{WatchAnyOverlayOpen: func() bool { return false }}
 	rowRect := ui.Rect{X: 12, Y: 260, W: 220, H: 32}
 
 	tester := ui.NewTester(func() {
@@ -129,7 +129,7 @@ func TestHoverCardLeaveADoesNotKillRowBAndRelaysSmoothly(t *testing.T) {
 		},
 		SessionList: NewSessionListState(),
 	}
-	h := &Host{HasAnyOverlayOpen: func() bool { return false }}
+	h := &Host{WatchAnyOverlayOpen: func() bool { return false }}
 	rectA := ui.Rect{X: 12, Y: 100, W: 220, H: 32}
 	rectB := ui.Rect{X: 12, Y: 136, W: 220, H: 32}
 	rectC := ui.Rect{X: 12, Y: 172, W: 220, H: 32}
@@ -220,7 +220,7 @@ func TestHoverCardClickSuppressionAndMoveWakeUp(t *testing.T) {
 		},
 		SessionList: NewSessionListState(),
 	}
-	h := &Host{HasAnyOverlayOpen: func() bool { return false }}
+	h := &Host{WatchAnyOverlayOpen: func() bool { return false }}
 	rowRect := ui.Rect{X: 12, Y: 120, W: 220, H: 32}
 
 	tester := ui.NewTester(func() {
@@ -294,7 +294,7 @@ func TestHoverCardBottomRowInitialHeightNoLargeJump(t *testing.T) {
 			Loaded:    true,
 		},
 	}
-	h := &Host{HasAnyOverlayOpen: func() bool { return false }}
+	h := &Host{WatchAnyOverlayOpen: func() bool { return false }}
 	a.SessionList.HoverCard.ShownKind = statenav.HoverCardSession
 	a.SessionList.HoverCard.ShownID = "s-bottom"
 	// 窗口高 480，行位于底部 Y=420：若沿用旧假高度 224 会被强顶到 Y=248 再跳回 ~390（跳动 >140px）。
@@ -383,7 +383,7 @@ func TestMinimalSessionHoverCardContentAndWorkspaceFilter(t *testing.T) {
 	}
 
 	h := &Host{
-		HasAnyOverlayOpen:   func() bool { return false },
+		WatchAnyOverlayOpen: func() bool { return false },
 		AllDisplayProviders: func() []llm.ProviderConfig { return providers },
 	}
 

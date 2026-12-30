@@ -65,15 +65,13 @@ type Host struct {
 	OnPopoutSessionAdopted   func(oldSID, newSID string)
 	SyncStageGeometry        func()
 	OnPanelTabMountSeq       func(tabID int, kind, windowID string, popout bool, mountSeq uint64)
-	SessionActions           statewf.SessionActions
+	OpenSession              func(sessionID string)
 	StopSession              func(sessionID string)
 
 	// 开始页搜索/网址导航与 11 类会话动态分区跨大域回调。
 	OpenBrowserOmnibox      func(sessionID, cwd, raw string)
 	FocusBrowserTab         func(sessionID, surfaceID, tabID string) bool
-	OpenURL                 func(rawURL, sessionID string, forceExternal bool) error
-	OpenFilePreview         func(filePath string)
-	OpenPlanPanel           func(sessionID, reqID, title, filePath, md string)
+	WorkspaceNav            statewf.WorkspaceNavigator
 	OpenImagesLightbox      func(imgs []llm.Content, index int)
 	OpenPluginMarket        func()
 	OpenRailPage            func(pageID string)

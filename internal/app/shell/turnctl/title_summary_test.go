@@ -146,7 +146,7 @@ func TestInitialSessionTitleAppearsBeforeTurnCompletes(t *testing.T) {
 	tc, _, a, _, updates, engModel := newEngineTestHarness(t, runner)
 	tc.BindSessionSync()
 	var popoutRefreshes int
-	tc.NotifyPopoutWindows = func() { popoutRefreshes++ }
+	a.Host.NotifyPopoutWindows = func() { popoutRefreshes++ }
 
 	draft := a.CreateDraftView()
 	a.EnsurePanes().Primary.SessionID = ""
@@ -222,7 +222,7 @@ func TestInitialSessionTitleInExistingEmptySessionAndSmartUpgrade(t *testing.T) 
 		return blockingDirectModel{started: started, release: release}
 	}
 	var popoutRefreshes int
-	tc.NotifyPopoutWindows = func() { popoutRefreshes++ }
+	a.Host.NotifyPopoutWindows = func() { popoutRefreshes++ }
 
 	emptySess, err := store.Create(context.Background())
 	if err != nil {

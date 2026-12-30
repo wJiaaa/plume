@@ -160,7 +160,6 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		HasSettingsModalOverlay:      func() bool { return setdialog.HasSettingsModalOverlay(s, &a.settings.dialog) },
 		IsFoxIntroActive:             func() bool { return a.foxIntro != nil && a.foxIntro.IsActive() },
 		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
-		NotifyPopoutWindows:          a.notifyPopoutWindows,
 		OnMainWindowFocused:          a.onMainWindowFocused,
 		OpenAboutAndCheckUpdates:     bind0(s, deskupdater.OpenAboutAndCheckUpdates),
 		OpenLooseNewChat:             a.sessions.OpenLooseNewChat,
@@ -182,13 +181,11 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			Annotate:                    &a.desktop.annotate,
 			ChooseSkinStudioSystemTheme: func(src mygo.ThemeSource) { _ = appearancehost.SwitchSystemTheme(s, &a.appearanceHost, src) },
 			HasActiveStudioSkin:         bind0R(s, appearancehost.HasActiveSkin),
-			NotifyPopoutWindows:         a.notifyPopoutWindows,
-			OpenFilePreview:             a.openFilePreview,
+			WorkspaceNav:                a.workspaceNav(),
 			OpenFilePreviewAtTime:       a.openChatVideoPreviewAt,
 			OpenLightboxAnnotate: func(src string, fromBubble bool, sid string) {
 				deskannotate.Open(&a.desktop.annotate, src, fromBubble, sid)
 			},
-			OpenURL: a.actions.OpenURL,
 		},
 		SessionActionsHost: deskoverlays.SessionActionsHost{
 			ConfirmRevertMessage:      func() { sessionops.ConfirmRevertMessage(s) },
@@ -230,7 +227,6 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			CollectStartPanePlugins: a.actions.CollectStartPanePlugins,
 			HasEnvCommitDialog:      func() bool { return panelgit.HasEnvCommitDialog(&a.panels.git) },
 			HasStartPaneMenuOpen:    func() bool { return a.panelCtrl.HasStartPaneMenuOpen() },
-			IsPanelAddMenuOpen:      func() bool { return a.panelCtrl.HasAddMenuOpen() },
 			IsTerminalPanelActive: func() bool {
 				if !a.panelCtrl.IsPanelOpen() {
 					return false
@@ -242,7 +238,6 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			OpenFilesPanel:          func() { panelfiles.OpenFilesPanel(s, &a.panels.files) },
 			OpenGitPanel:            func() { panelgit.OpenGitPanel(s, &a.panels.git) },
 			OpenMemoryFilePreview:   bind2(s, turnhost.OpenMemoryFilePreview),
-			OpenPlanPanel:           a.openPlanPanel,
 			OpenPluginMarket:        a.panels.frame.OpenPluginMarket,
 			OpenRailPage:            a.actions.OpenRailPage,
 			OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },

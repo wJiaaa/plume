@@ -29,8 +29,8 @@ func (e *Executor) detachClosedTabsOnUI(closed []closedTabRef) {
 			e.host.CloseTab(item.sessionID, item.panelTabID)
 		}
 	}
-	if e.host.NotifyPopoutWindows != nil {
-		e.host.NotifyPopoutWindows()
+	if e.notifyPopout != nil {
+		e.notifyPopout()
 	}
 	e.notifyTerminalMetaAndFrame()
 }

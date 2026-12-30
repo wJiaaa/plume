@@ -126,7 +126,7 @@ func TestSessionHoverCardOmitsPluginGridAndShowsMinimalSummary(t *testing.T) {
 		}
 	})
 	h := &Host{
-		HasAnyOverlayOpen:   func() bool { return false },
+		WatchAnyOverlayOpen: func() bool { return false },
 		AllDisplayProviders: func() []llm.ProviderConfig { return nil },
 	}
 	a.SessionList.HoverCard.ShownKind = statenav.HoverCardSession

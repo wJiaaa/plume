@@ -63,9 +63,7 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 }
 
 func newNarrowSettingsHost() *Host {
-	prov := &setproviders.Host{
-		NotifyPopoutWindows: func() {},
-	}
+	prov := &setproviders.Host{}
 	stHost := &storage.Host{
 		AppVersionString:    func() string { return "0.9.0" },
 		UpdateProgressRatio: func() float32 { return 0 },
@@ -82,9 +80,8 @@ func newNarrowSettingsHost() *Host {
 	}
 	return &Host{
 		Appearance: &appearance.Host{
-			ResolvedDarkTarget:  func() bool { return true },
-			ActiveSkinOverride:  func() *theme.SkinOverride { return nil },
-			NotifyPopoutWindows: func() {},
+			ResolvedDarkTarget: func() bool { return true },
+			ActiveSkinOverride: func() *theme.SkinOverride { return nil },
 		},
 		Models:               &models.Host{Providers: prov},
 		Providers:            prov,
@@ -92,7 +89,6 @@ func newNarrowSettingsHost() *Host {
 		CurrentChosenLocale:  func() string { return "" },
 		ChangeLocale:         func(string) {},
 		HasBlockingNavModal:  func(bool, bool) bool { return false },
-		NotifyPopoutWindows:  func() {},
 		SetDefaultPermission: func(agent.PermissionMode) {},
 	}
 }

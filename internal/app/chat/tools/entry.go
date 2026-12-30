@@ -33,13 +33,10 @@ type Host struct {
 
 	BuildThinkingBlock      func(view *state.SessionView, m *statetranscript.ChatMessage, live bool)
 	EffectivePermission     func(sessionID string) (mode agent.PermissionMode, tightened bool, warnings []string)
-	HasAnyOverlayOpen       func() bool
-	HasModalBackdropOpen    func() bool
+	OverlayState            statewf.OverlayStateReader
 	OpenBrowserPanel        func(sessionID string)
-	OpenFilePreview         func(filePath string)
-	OpenPlanPanel           func(sessionID, reqID, title, filePath, md string)
+	WorkspaceNav            statewf.WorkspaceNavigator
 	OpenTasksPanel          func(locateJobID string)
-	OpenURL                 func(rawURL, sessionID string, forceExternal bool) error
 	PanelFocusWithin        func() bool
 	RefreshProjectConfigFor func(cwd string)
 	SetSessionPermission    func(sessionID string, choice agent.PermissionMode)

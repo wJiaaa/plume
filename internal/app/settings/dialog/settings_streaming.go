@@ -19,9 +19,7 @@ func (a *view) deactivateStreamingSettings() {
 func (a *view) streamingHost() streamview.Host {
 	notify := func() {
 		a.app.SavePreferences()
-		if a.host != nil && a.host.NotifyPopoutWindows != nil {
-			a.host.NotifyPopoutWindows()
-		}
+		a.app.NotifyPopoutWindows()
 	}
 	return streamview.Host{
 		ReadConfig: func() markdown.StreamTextConfig {

@@ -54,6 +54,7 @@ type Executor struct {
 	rt            *state.Runtime
 	panelSignals  *statewf.PanelReactiveSignals
 	currentID     func() string
+	notifyPopout  func()
 	startTermTab  func(st *TabState, extraEnv map[string]string, onExit func(code int))
 	host          *Host
 	pollInterval  time.Duration
@@ -115,6 +116,7 @@ func NewExecutorWithOptions(a *state.App, opts ExecutorOptions) *Executor {
 		ex.rt = a.RT
 		ex.panelSignals = a.PanelSignals()
 		ex.currentID = func() string { return a.PanelSessionID() }
+		ex.notifyPopout = func() { a.NotifyPopoutWindows() }
 		ex.startTermTab = func(st *TabState, extraEnv map[string]string, onExit func(code int)) {
 			newView(a, host).startTerminalWithEnvAndExit(st, extraEnv, onExit)
 		}

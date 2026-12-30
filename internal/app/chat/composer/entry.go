@@ -58,14 +58,12 @@ type MediaHost struct {
 	EngineSlashCommands       func(agentID, cwd string) []commands.Entry
 }
 
-// SessionSyncHost 封装输入框跨窗口草稿同步、会话跳转、计划模式与快捷键转发回调。
+// SessionSyncHost 封装输入框跨窗口草稿同步、会话跳转与快捷键转发回调。
 type SessionSyncHost struct {
-	NotifyPopoutWindows      func()
 	SessionActions           statewf.SessionActions
 	FocusPane                func(target *pane.ChatPane)
 	SyncSessionWindowDraft   func(sessionID string)
 	PushDraftToSessionWindow func(sessionID, text string)
-	TogglePlanMode           func(cp *pane.ChatPane)
 	HandleGlobalKey          func(mods ui.Modifiers, key ui.Key) bool
 }
 

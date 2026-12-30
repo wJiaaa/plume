@@ -64,7 +64,7 @@ func (a *view) buildVideoLightboxFor(win *state.WindowScope, match func(*stateov
 			win.CloseVideoLightbox()
 		}
 		var onOpenPreview func(pos time.Duration)
-		if a.host != nil && (a.host.OpenFilePreviewAtTime != nil || a.host.OpenFilePreview != nil) {
+		if a.host != nil && (a.host.OpenFilePreviewAtTime != nil || a.host.WorkspaceNav != nil) {
 			onOpenPreview = func(pos time.Duration) {
 				if vlb.OnClosePos != nil {
 					vlb.OnClosePos(pos)
@@ -74,7 +74,7 @@ func (a *view) buildVideoLightboxFor(win *state.WindowScope, match func(*stateov
 					a.host.OpenFilePreviewAtTime(vlb.Path, pos, true)
 					return
 				}
-				a.host.OpenFilePreview(vlb.Path)
+				a.host.WorkspaceNav.OpenFilePreview(vlb.Path)
 			}
 		}
 		onOpenExt := func() {

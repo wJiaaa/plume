@@ -82,7 +82,7 @@ func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testi
 		RT:          &state.Runtime{Ext: &state.ExtensionHub{BgJobs: mgr}},
 	}
 	sessHost := &sidebarsess.Host{
-		HasAnyOverlayOpen:            func() bool { return false },
+		WatchAnyOverlayOpen:          func() bool { return false },
 		HasPendingApprovalForSession: func(string) bool { return false },
 	}
 	h := &Host{

@@ -273,8 +273,8 @@ func TestTerminalNativeShellStatusDrivesCloseConfirmLabelAndIdle(t *testing.T) {
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 
 	popoutNotifies := 0
+	a.Host.NotifyPopoutWindows = func() { popoutNotifies++ }
 	h := &Host{
-		NotifyPopoutWindows: func() { popoutNotifies++ },
 		NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
 			opts.Conn = newBlockingTermConn()
 			opts.ShellIntegration = false

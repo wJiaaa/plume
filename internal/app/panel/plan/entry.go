@@ -24,10 +24,9 @@ type Host struct {
 	ReplyMarkdownTheme               func(p theme.Palette) *markdown.Theme
 
 	// 面板宿主窄回调，由右侧面板框架在装配期注入。
-	NotifyPopoutWindows func()
-	OnPersistNeeded     func(tabID int)
-	EnsurePlanTab       func(sessionID string) (ref statewf.PanelTabRef, poppedOut bool)
-	ActivePlanTabID     func() int
+	OnPersistNeeded func(tabID int)
+	EnsurePlanTab   func(sessionID string) (ref statewf.PanelTabRef, poppedOut bool)
+	ActivePlanTabID func() int
 
 	// 统一计划右侧详情联动可选回调（nil 时对应交互优雅降级或隐藏）。
 	OnOpenFile     func(path string)              // 点击目标文件或改动文件时打开/预览该文件
@@ -82,8 +81,8 @@ func (a *view) notifyPersistNeeded(tabID int) {
 }
 
 func (a *view) notifyPopoutWindows() {
-	if a != nil && a.host != nil && a.host.NotifyPopoutWindows != nil {
-		a.host.NotifyPopoutWindows()
+	if a != nil {
+		a.app.NotifyPopoutWindows()
 	}
 }
 

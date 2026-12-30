@@ -210,7 +210,7 @@ func (a *view) buildSelectionQuoteHostCore(
 			}
 			overlayBlocked = a.app.WatchPopoutModalOpen(winID) || popWin.WatchHasPanePopoverOrAnchor()
 		} else {
-			overlayBlocked = a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
+			overlayBlocked = a.host.OverlayState != nil && a.host.OverlayState.WatchAnyOverlayOpen()
 		}
 		if paneOverlayOpen || overlayBlocked {
 			return selQuoteGeom{}

@@ -157,7 +157,7 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	pSig := a.app.PanelSignals()
 	a.showPopoverByCond(b.BuildPanelAddMenu, func() bool {
 		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
-		return a.host.IsPanelAddMenuOpen != nil && a.host.IsPanelAddMenuOpen()
+		return a.app.Host.IsPanelAddMenuOpen != nil && a.app.Host.IsPanelAddMenuOpen()
 	})
 	a.showPopoverByCond(b.BuildStartPaneOverlays, func() bool {
 		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
@@ -177,11 +177,7 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	callOverlay(b.BuildSettingsOverlay)
 	callOverlay(b.BuildPluginNativeOverlays)
 	ui.Show(a.app.Settings.WatchOpen, func() {
-		callOverlay(b.BuildSettingsModelsOverlays)
-		callOverlay(b.BuildCommandsSettingsOverlays)
-		callOverlay(b.BuildPersonalizationSettingsOverlays)
-		callOverlay(b.BuildScriptsSettingsOverlays)
-		callOverlay(b.BuildSettingsExtOverlays)
+		callOverlay(b.BuildSettingsChildOverlays)
 	})
 	callOverlay(b.BuildExtensionsOverlays)
 	a.showByCond(b.BuildUpdateDialog, func() bool {

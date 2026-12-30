@@ -223,7 +223,7 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 			refreshOpenReviewPanelsAsync(a, h, mgr, sid, cwd, turnKey, entry, ids)
 			refreshAfterDiskChange(a, h, cwd)
 			a.PushToast(ui.Toast{Title: locales.FileUndoSuccessToast(len(restored)), Type: "success"})
-			notifyPopoutWindowsForHost(a, h)
+			notifyPopoutWindows(a)
 		}
 		if async {
 			rt.Dispatch(apply)
@@ -238,9 +238,9 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 	rt.Spawn(func() { run(true) })
 }
 
-func notifyPopoutWindowsForHost(a *state.App, h *Host) {
-	if h != nil && h.NotifyPopoutWindows != nil {
-		h.NotifyPopoutWindows()
+func notifyPopoutWindows(a *state.App) {
+	if a != nil && a.Host.NotifyPopoutWindows != nil {
+		a.NotifyPopoutWindows()
 		return
 	}
 	deskwin.NotifyPopoutWindows(a)
@@ -301,7 +301,7 @@ func refreshOpenReviewPanelsAsync(
 		update(func() {
 			h.SyncDeliveryReviewSummary(sid, turnKey, nextSum, false)
 			a.PanelSignals().BumpPreview()
-			notifyPopoutWindowsForHost(a, h)
+			notifyPopoutWindows(a)
 		})
 	}()
 }

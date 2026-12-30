@@ -5,11 +5,13 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/app/state/prefs"
@@ -18,6 +20,37 @@ import (
 	turnengine "plume/internal/plugin/engine"
 	"plume/internal/plugin/runtime/extproviders"
 )
+
+func hasOptionalWireTag(sf reflect.StructField) bool {
+	return slices.Contains(strings.Split(sf.Tag.Get("wire"), ","), "optional")
+}
+
+func structHasWireableFields(t reflect.Type, visiting map[reflect.Type]bool) bool {
+	if t.Kind() != reflect.Struct || visiting[t] {
+		return false
+	}
+	visiting[t] = true
+	for i := 0; i < t.NumField(); i++ {
+		sf := t.Field(i)
+		if !sf.IsExported() {
+			continue
+		}
+		ft := sf.Type
+		switch ft.Kind() {
+		case reflect.Func, reflect.Interface:
+			return true
+		case reflect.Struct:
+			if structHasWireableFields(ft, visiting) {
+				return true
+			}
+		case reflect.Ptr:
+			if ft.Elem().Kind() == reflect.Struct && structHasWireableFields(ft.Elem(), visiting) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func collectUnwiredHostFields(label string, v reflect.Value, seen map[uintptr]bool) (int, []string) {
 	typ := v.Type()
@@ -28,18 +61,21 @@ func collectUnwiredHostFields(label string, v reflect.Value, seen map[uintptr]bo
 		if !sf.IsExported() {
 			continue
 		}
+		optional := hasOptionalWireTag(sf)
 		f := v.Field(i)
 		fieldName := sf.Name
 		switch f.Kind() {
 		case reflect.Func:
 			checked++
-			if f.IsNil() {
+			if f.IsNil() && !optional {
 				errs = append(errs, fmt.Sprintf("%s.%s 未在 wireHosts() 中绑定", label, fieldName))
 			}
 		case reflect.Interface:
 			checked++
 			if f.IsNil() {
-				errs = append(errs, fmt.Sprintf("%s.%s 接口为 nil（未在 wireHosts() 中装配）", label, fieldName))
+				if !optional {
+					errs = append(errs, fmt.Sprintf("%s.%s 接口为 nil（未在 wireHosts() 中装配）", label, fieldName))
+				}
 				continue
 			}
 			elem := f.Elem()
@@ -50,7 +86,7 @@ func collectUnwiredHostFields(label string, v reflect.Value, seen map[uintptr]bo
 				}
 			}
 		case reflect.Struct:
-			if !sf.Anonymous {
+			if !sf.Anonymous && !structHasWireableFields(f.Type(), map[reflect.Type]bool{}) {
 				continue
 			}
 			checked++
@@ -65,7 +101,9 @@ func collectUnwiredHostFields(label string, v reflect.Value, seen map[uintptr]bo
 			}
 			checked++
 			if f.IsNil() {
-				errs = append(errs, fmt.Sprintf("%s.%s 嵌套 Host 指针为 nil（未在 wireHosts() 中装配）", label, fieldName))
+				if !optional {
+					errs = append(errs, fmt.Sprintf("%s.%s 嵌套 Host 指针为 nil（未在 wireHosts() 中装配）", label, fieldName))
+				}
 				continue
 			}
 			elemType := f.Type().Elem()
@@ -109,7 +147,7 @@ func assertAllFuncFieldsWired(t *testing.T, label string, v reflect.Value) {
 	assertAllHostFieldsWired(t, label, v, map[uintptr]bool{})
 }
 
-// TestWiringCompleteOnNewApp 断言 newApp 返回后控制器、全部 26 个域 Host（含插件槽位）、OverlayBuilders 与 turnhost.Host 全部函数槽均非 nil。
+// TestWiringCompleteOnNewApp 断言 newApp 返回后控制器、全部 34 个域/桥接 Host（含插件槽位）、OverlayBuilders、turnhost.Host、控制器 Deps 与 state.App.Host 桥接槽均已装配。
 func TestWiringCompleteOnNewApp(t *testing.T) {
 	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
@@ -127,6 +165,10 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	assertAllFuncFieldsWired(t, "settings.appearance.Host", reflect.ValueOf(a.settings.appearance))
 	assertAllFuncFieldsWired(t, "settings.storage.Host", reflect.ValueOf(a.settings.storage))
 	assertAllFuncFieldsWired(t, "settings.dialog.Host", reflect.ValueOf(a.settings.dialog))
+	assertAllFuncFieldsWired(t, "panel.browser.Host", reflect.ValueOf(a.panels.browser))
+	assertAllFuncFieldsWired(t, "panel.webpreview.Host", reflect.ValueOf(a.panels.webpreview))
+	assertAllFuncFieldsWired(t, "panel.sidechat.Host", reflect.ValueOf(a.panels.sidechat))
+	assertAllFuncFieldsWired(t, "panel.subagents.Host", reflect.ValueOf(a.panels.subagents))
 	assertAllFuncFieldsWired(t, "panel.files.Host", reflect.ValueOf(a.panels.files))
 	assertAllFuncFieldsWired(t, "panel.preview.Host", reflect.ValueOf(a.panels.preview))
 	assertAllFuncFieldsWired(t, "panel.git.Host", reflect.ValueOf(a.panels.git))
@@ -138,6 +180,7 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	assertAllFuncFieldsWired(t, "sidebar.projects.Host", reflect.ValueOf(a.sidebar.projects))
 	assertAllFuncFieldsWired(t, "sidebar.rail.Host", reflect.ValueOf(a.sidebar.rail))
 	assertAllFuncFieldsWired(t, "desktop.annotate.Host", reflect.ValueOf(a.desktop.annotate))
+	assertAllFuncFieldsWired(t, "desktop.onboarding.Host", reflect.ValueOf(a.desktop.onboarding))
 	assertAllFuncFieldsWired(t, "desktop.updater.Host", reflect.ValueOf(a.desktop.updater))
 	assertAllFuncFieldsWired(t, "desktop.bridge.Host", reflect.ValueOf(a.desktop.bridge))
 	assertAllFuncFieldsWired(t, "desktop.overlays.Host", reflect.ValueOf(a.desktop.overlays))
@@ -155,6 +198,9 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	assertAllFuncFieldsWired(t, "sessionctl.Deps", reflect.ValueOf(a.sessions.Deps))
 	assertAllFuncFieldsWired(t, "turnctl.Deps", reflect.ValueOf(a.turns.Deps))
 
+	if a.settings.providers.ExternalEngines != nil {
+		t.Fatal("静态 wireHosts() 在插件运行时绑定前不应预填 ExternalEngines 假占位")
+	}
 	if a.sessions.OnSessionLoaded != nil || a.turns.WakeCollabSession != nil || a.turns.EngineRunner != nil {
 		t.Fatalf("动态生命周期钩子不应在静态 wireHosts() 期间预填：onLoaded=%v wakeCollab=%v engine=%v",
 			a.sessions.OnSessionLoaded != nil, a.turns.WakeCollabSession != nil, a.turns.EngineRunner != nil)
@@ -165,6 +211,44 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 		t.Fatalf("newApp 必须装配全部剪贴板宿主桥接：readImg=%v readFiles=%v writeText=%v writeImg=%v",
 			a.Host.ReadClipboardImage != nil, a.Host.ReadClipboardFiles != nil,
 			a.Host.WriteClipboardText != nil, a.Host.WriteClipboardImage != nil)
+	}
+	if a.Host.NotifyPopoutWindows == nil || a.Host.PushPanelWindowToast == nil ||
+		a.Host.IsPanelAddMenuOpen == nil || a.Host.ClosePanelAddMenu == nil ||
+		a.Host.IsPluginFooterPopoverOpen == nil || a.Host.ClosePluginFooterPopover == nil ||
+		a.Host.HasActiveTerminals == nil || a.Host.OnSessionChanged == nil {
+		t.Fatalf("newApp 必须装配全部 state.App.Host 窗口宿主桥接：notifyPopout=%v panelToast=%v isAddMenu=%v closeAddMenu=%v isFooterPop=%v closeFooterPop=%v activeTerm=%v onSessChanged=%v",
+			a.Host.NotifyPopoutWindows != nil, a.Host.PushPanelWindowToast != nil,
+			a.Host.IsPanelAddMenuOpen != nil, a.Host.ClosePanelAddMenu != nil,
+			a.Host.IsPluginFooterPopoverOpen != nil, a.Host.ClosePluginFooterPopover != nil,
+			a.Host.HasActiveTerminals != nil, a.Host.OnSessionChanged != nil)
+	}
+}
+
+// TestNewAppPreservesExternalEnginePrefBeforePluginBind 断言 newApp 在 pluginRT 未绑定前保留 ExternalEngines == nil，
+// 从而使冷启动期间 RebuildModels 将外部引擎模型视为 pending，不会误覆写用户持久化的外部引擎偏好。
+func TestNewAppPreservesExternalEnginePrefBeforePluginBind(t *testing.T) {
+	p := prefs.DefaultPreferences()
+	p.Model = "codex/gpt-5.4"
+	a := newApp(t.TempDir(), nil, p, nil)
+	t.Cleanup(a.close)
+
+	a.Providers = []llm.ProviderConfig{{
+		ID:      "openai",
+		Name:    "OpenAI",
+		API:     llm.APIOpenAIChat,
+		BaseURL: "https://api.openai.com/v1",
+		APIKey:  "sk-test",
+		HasKey:  true,
+		Enabled: true,
+		Models:  []llm.ProviderModel{{ModelID: "gpt-4o", Name: "GPT-4o", ContextWindow: 128000}},
+	}}
+
+	if a.settings.providers.ExternalEngines != nil {
+		t.Fatal("pluginRT 尚未绑定前 ExternalEngines 必须为 nil")
+	}
+	setproviders.RebuildModels(&a.App, &a.settings.providers)
+	if got := a.Prefs.Model(); got != "codex/gpt-5.4" {
+		t.Fatalf("pluginRT 绑定前 RebuildModels 不得覆写外部引擎模型偏好，got=%q want=%q", got, "codex/gpt-5.4")
 	}
 }
 
@@ -486,3 +570,41 @@ func (*stubWiredSyncer) sync() {}
 type stubWiredRefresher struct{}
 
 func (*stubWiredRefresher) refresh() {}
+
+// TestAssertAllHostFieldsWiredOptionalTagAndNamedSubHost 断言 wire:"optional" 放行合法 nil、拦截 typed nil，且递归校验具名子 Host 结构体字段。
+func TestAssertAllHostFieldsWiredOptionalTagAndNamedSubHost(t *testing.T) {
+	type sampleSyncer interface{ sync() }
+	type namedSubHost struct {
+		Required func()
+		Lazy     func() `wire:"optional"`
+	}
+	type optionalPtrTarget struct {
+		Required func()
+	}
+	type sampleHost struct {
+		OptFn      func()             `wire:"optional"`
+		OptIface   sampleSyncer       `wire:"optional"`
+		OptPtr     *optionalPtrTarget `wire:"optional"`
+		Sub        namedSubHost
+		PlainValue struct{ Count int }
+	}
+
+	// 1. 可选字段 nil 且具名子 Host 必填项齐全时放行（纯数据结构体不误报）。
+	checked, errs := collectUnwiredHostFields("sampleHost", reflect.ValueOf(sampleHost{
+		Sub: namedSubHost{Required: func() {}},
+	}), map[uintptr]bool{})
+	if checked != 4 || len(errs) != 0 {
+		t.Fatalf("期望放行合法 optional 字段与完整具名子 Host，实际 checked=%d errs=%v", checked, errs)
+	}
+
+	// 2. 具名子 Host 漏绑必填回调、可选接口持 typed nil、可选指针非空但内部漏绑均须报错。
+	var typedNil *stubWiredSyncer
+	_, errs = collectUnwiredHostFields("sampleHost", reflect.ValueOf(sampleHost{
+		OptIface: typedNil,
+		OptPtr:   &optionalPtrTarget{},
+		Sub:      namedSubHost{},
+	}), map[uintptr]bool{})
+	if len(errs) != 3 {
+		t.Fatalf("期望拦截 3 处错误（typed nil / 非空可选指针内部漏绑 / 具名子 Host 必填漏绑），实际 %d: %v", len(errs), errs)
+	}
+}

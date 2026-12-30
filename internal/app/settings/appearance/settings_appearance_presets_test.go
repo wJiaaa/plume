@@ -42,7 +42,6 @@ func newAppearanceTestApp(darkTarget *bool) (*state.App, *Host, *[]bool) {
 		ApplySkinStudioID:    func(*string) bool { return false },
 		ResolvedDarkTarget:   func() bool { return *darkTarget },
 		SetThemeSource:       func(src mygo.ThemeSource) { a.Prefs.SetTheme(string(src)) },
-		NotifyPopoutWindows:  func() {},
 		SetFontSmoothingPreference: func(on bool, _ string) {
 			a.Prefs.SetFontSmoothing(prefs.BoolPtr(on))
 			a.Host.SetFontSmoothing(on)

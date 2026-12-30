@@ -217,7 +217,7 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 	}
 	a2 := &state.App{SidebarOpen: true}
 	h2 := &Host{
-		Sessions:                &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions:                &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items2 }},
 		UnreadNotificationCount: func() int { return 0 },
 	}
@@ -271,7 +271,7 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 	}
 	a4 := &state.App{SidebarOpen: true}
 	h4 := &Host{
-		Sessions:                &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions:                &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items4 }},
 		UnreadNotificationCount: func() int { return 0 },
 		OpenPluginSettings:      func(id string) { openedPlugin = id },

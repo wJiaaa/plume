@@ -514,7 +514,7 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 			sent = true
 			return true
 		},
-	}, sUI.ID, sUI.ID+":seq:1:idx:2", "用蓝绿发布")
+	}, sUI.ID, sUI.ID+":seq:1:idx:2", "用蓝绿发布", nil)
 	if sent {
 		t.Fatal("插件代管状态下 SendChoiceCardMessageFor 必须拦截发送")
 	}

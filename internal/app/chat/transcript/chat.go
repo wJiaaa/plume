@@ -70,7 +70,7 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		if isPopout {
 			return a.app.HasPopoutModalOpen(cp.ID)
 		}
-		return a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()
+		return a.host.OverlayState != nil && a.host.OverlayState.HasModalBackdropOpen()
 	}
 	paneW := ui.NewSignal(a.paneInitialWidth(cp, 0))
 	paneH := ui.NewSignal(cp.PaneRect.H)

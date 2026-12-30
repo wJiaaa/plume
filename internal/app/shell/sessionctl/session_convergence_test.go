@@ -185,11 +185,12 @@ func TestSessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 		// 3. 无头正式删除去重 + 重复回调幂等。
 		deletedCalls := 0
 		ctrl.SidebarSess = &sidebarsess.Host{
-			OnSessionArchivedOrDeleted: func(_ string, deleted, _ bool) {
-				if deleted {
-					deletedCalls++
-				}
+			OnSessionArchivedOrDeleted: func(string, bool, bool) {
+				t.Fatal("CleanupDeletedSessions 不应经 SidebarSess.OnSessionArchivedOrDeleted 回调绕回")
 			},
+		}
+		ctrl.PublishSessionDeletedHook = func(string, string, string) {
+			deletedCalls++
 		}
 		a.CommitActiveSession("s-load")
 		ctrl.CleanupDeletedSessions([]string{"s-load", "s-load", " "}, nil)

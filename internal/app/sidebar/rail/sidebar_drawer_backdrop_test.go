@@ -24,7 +24,7 @@ func TestSidebarDrawerClickInsideDoesNotCloseAndBackdropCloses(t *testing.T) {
 		Prefs:       prefs.NewStore(prefs.Preferences{ReduceMotion: "on"}),
 	}
 	h := &Host{
-		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions:        &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
 	darkSig := ui.NewSignal(false)

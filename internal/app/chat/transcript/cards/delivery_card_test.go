@@ -23,6 +23,25 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type stubWorkspaceNav struct {
+	openFile func(string)
+	openPlan func(string, string, string, string, string)
+}
+
+func (s stubWorkspaceNav) OpenFilePreview(p string) {
+	if s.openFile != nil {
+		s.openFile(p)
+	}
+}
+
+func (s stubWorkspaceNav) OpenPlanPanel(sid, reqID, title, filePath, md string) {
+	if s.openPlan != nil {
+		s.openPlan(sid, reqID, title, filePath, md)
+	}
+}
+
+func (stubWorkspaceNav) OpenURL(string, string, bool) error { return nil }
+
 func saveDeliveryTestPNG(t *testing.T, dir, name string, tt *ui.Tester) {
 	t.Helper()
 	if dir == "" {
@@ -104,7 +123,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	var previewOpenedPath string
 	host := &Host{
 		OpenReviewPanel:     func(string, string, string, string, string, filechanges.Summary) {},
-		OpenFilePreview:     func(p string) { previewOpenedPath = p },
+		WorkspaceNav:        stubWorkspaceNav{openFile: func(p string) { previewOpenedPath = p }},
 		RequestDeliveryUndo: func(string, string, string, string, []string) {},
 	}
 	darkSig := ui.NewSignal(false)

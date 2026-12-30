@@ -47,7 +47,7 @@ plume (main.go + automation_e2e.go)
         │         (封闭 3 叶子零互引、零互斥锁宿主叶子，容器目录无 Go 文件；9 条同域 DAG 边单向指向 pluginui/turnctl/collab/turnhost{,/sessionops}，pluginops/collab 零 GUI 仅直连 turnctl/collab，严禁反向引用根包或 hosts/*)
         ├──→ internal/app/shell/{pluginui/{.,nativeslots,tsxhost/{.,basic,embedded,form,interaction,media}},screenhost,sessionctl,turnctl/{.,collab/*},turnhost/{.,marketops,sessionops}}
         ├──→ internal/app/{panel,settings,desktop,sidebar,chat}/*
-        │         (五大垂直业务域彼此零横向 import；跨域回调由 shell/wire*.go 装配到各域 Host；internal/app 共精确 7 应用域，0 内置原生视图域)
+        │         (五大垂直业务域彼此零横向 import；跨域协作经 shell/wire*.go 装配的显式 Host / 窄动作接口与共享 *state.App 窗口宿主原语；internal/app 共精确 7 应用域，0 内置原生视图域)
         ├──→ internal/app/state/{.,anim,environment,extensions/{.,plugins},interaction/{diagnostics,navigation,overlay,transcript,update,welcome},kit/{.,browserdata,modelpicker,pane,webpage},prefs,workflow/{.,collabdata}}
         ├──→ internal/plugin/{engine,runtime} ──→ internal/plugin/{host/*,launcher} ──→ P/{pluginapi,uischema}
         │         └──→ internal/ui/engines/pluginsurface ──→ L2 atoms/molecules/tokens, P/uischema
@@ -102,9 +102,14 @@ internal/app/state/                  [18 封闭核心文件] App / Runtime / Ses
 
 ### 跨域动作契约与主壳单点装配
 
-- **主线程会话动作契约（`internal/app/state/workflow.SessionActions`）**：封装 5 项主线程会话动作（`OpenSession`、`ShowSession`、`SessionTitleByID`、`ReloadSessions`、`DiscardDraft`），由 `*sessionctl.Controller` 唯一生产实现，严禁新增生产 `Nop*` 空实现，并由并发 AST Rule 4 禁止在后台协程调用。仅同时消费 `≥ 2` 项会话动作的 **6 个**多动作 Host 持有 `SessionActions` 字段（`sidebar/projects.Host`、`desktop/windows.SessionPopoutHost`、`chat/composer.SessionSyncHost`、`desktop/stage.Host`、`panel/frame.Host`、`chat/tools.Host`）；单动作消费者继续保留最小显式回调，不做宽接口强塞。
-- **主壳单点编排方法（`internal/app/shell/app_actions.go`）**：直接在私有 `*app` 上定义共享编排方法（`notifyPopoutWindows`、`hasModalBackdropOpen`、`openFilePreview`、`openFilePreviewAtLine`、`openChatFilePreviewAtLine`、`openPlanPanel`），以方法值取代 `wire*.go` 中的重复匿名闭包，不新增多余包装结构体与缓存字段；保持普通行号预览（`openFilePreviewAtLine`）与聊天来源跟随项目预览（`openChatFilePreviewAtLine`，先调 `followRailPanelToFile`）的显式行为分离；`panel/frame` 彻底移除 `OpenFilePreview` / `OpenPlanPanel` 双轨回退，统一走显式装配回调。
-- **控制器四分边界与 `Deps` 单点静态装配（`sessionctl.Deps` / `turnctl.Deps`）**：`sessionctl.Controller` 与 `turnctl.Controller` 严格区分四类字段——① 构造期依赖保留在顶层（`App`、`Worktree`、`Sessions`、`ApprovalTimeout`），严禁纳入 `Deps` 防止误覆写；② 静态跨域回调与 Host 指针收敛到匿名嵌入的 `Deps` 结构体，在 `wireHosts()` 末尾等全部域 Host 与控制器就绪后单点一次性赋值（不重建 `Controller` 实例，不增空壳 `Bind` 包装）；③ 运行期内部状态保留原位；④ 动态生命周期钩子（`OnSessionLoaded`、`WakeCollabSession`、`EngineRunner`）保留在顶层并按生命周期对称挂卸。静态依赖装配完整性由 `internal/app/shell/wire_test.go` 的反射校验（`assertAllFuncFieldsWired` 与指针非空断言）守护。
+五大垂直业务域在编译期零横向导入，跨域协作由两条显式通道承担：**① 各包显式 `Host` / 窄动作接口（由 `shell/wire*.go` 单点装配）；② 共享 `*state.App` 及 `HostBridgeState` OS/窗口宿主原语（含剪贴板、窗口焦点、主题源、面板菜单与 `NotifyPopoutWindows`）**。
+
+- **主线程窄动作与浮层状态契约（`internal/app/state/workflow`）**：仅当单个 Host 实际消费 `≥ 2` 项动作时收敛为接口，单动作消费者继续保留最小显式回调，严禁新增生产 `Nop*` 空实现，三者均由并发 AST Rule 4（`kindUIActionIface`）禁止在后台协程调用：
+  - `SessionActions`（`OpenSession`、`ShowSession`、`SessionTitleByID`、`ReloadSessions`、`DiscardDraft`）：由 `*sessionctl.Controller` 唯一生产实现，注入 **5 个**多动作 Host（`sidebar/projects.Host`、`desktop/windows.SessionPopoutHost`、`chat/composer.SessionSyncHost`、`desktop/stage.Host`、`chat/tools.Host`）。
+  - `WorkspaceNavigator`（`OpenFilePreview`、`OpenPlanPanel`、`OpenURL`）：由 `shell/app_actions.go` 极薄实现，注入 **4 个**多动作 Host（`panel/frame.Host`、`chat/tools.Host`、`chat/transcript/cards.Host`、`desktop/overlays.OverlayCoreHost`）；存在语义分叉的 `OpenFilePreviewAtLine`（终端直开 vs 聊天切项目打开）显式排除在外。
+  - `OverlayStateReader`（`HasModalBackdropOpen` 非追踪瞬时读、`WatchModalBackdropOpen` 响应式订阅、`WatchAnyOverlayOpen` 响应式订阅）：由 `shell/app_actions.go` 极薄实现，注入 **3 个**多动作 Host（`panel/preview.Host`、`chat/tools.Host`、`chat/transcript.Host`），并以方法前缀硬性区分响应性；单动作消费者按真实响应性命名（`sidebar/rail.Host.WatchModalBackdropOpen`、`sidebar/sessions.Host.WatchAnyOverlayOpen`、`panel/frame.Host.HasModalBackdropOpen`）。
+- **主壳单点编排方法（`internal/app/shell/app_actions.go`）**：直接在私有 `*app` 上定义共享编排方法（`notifyPopoutWindows`、`hasModalBackdropOpen`、`watchModalBackdropOpen`、`openFilePreview`、`openFilePreviewAtLine`、`openChatFilePreviewAtLine`、`openPlanPanel`、`openSplitSession`、`onSessionPermissionApplied`、`isProtectedPendingRequest`、`setDefaultPermission`、`workspaceNav`、`overlayState`），以方法值取代 `wire*.go` 中的重复匿名闭包；保持普通行号预览（`openFilePreviewAtLine`）与聊天来源跟随项目预览（`openChatFilePreviewAtLine`，先调 `followRailPanelToFile`）的显式行为分离；`panel/frame` 彻底移除 `OpenFilePreview` / `OpenPlanPanel` 双轨回退，浏览器/网页预览面板由 `shell/hosts/web` 单一最终装配者构造。
+- **控制器四分边界与 `Deps` 单点静态装配（`sessionctl.Deps` / `turnctl.Deps`）**：`sessionctl.Controller` 与 `turnctl.Controller` 严格区分四类字段——① 构造期依赖保留在顶层（`App`、`Worktree`、`Sessions`、`ApprovalTimeout`），严禁纳入 `Deps` 防止误覆写；② 静态跨域回调与 Host 指针收敛到匿名嵌入的 `Deps` 结构体，在 `wireHosts()` 末尾等全部域 Host 与控制器就绪后单点一次性赋值（不重建 `Controller` 实例，不增空壳 `Bind` 包装）；③ 运行期内部状态保留原位；④ 动态生命周期钩子（`OnSessionLoaded`、`WakeCollabSession`、`EngineRunner`）保留在顶层并按生命周期对称挂卸。静态依赖装配完整性由 `internal/app/shell/wire_test.go` 的反射校验（`assertAllFuncFieldsWired`，支持 `wire:"optional"` 显式标记、拦截 typed nil 并递归覆盖具名子 Host 结构体）与指针非空断言守护。
 
 ## 新增功能快速入口（Add New Feature Quick Entry）
 

@@ -26,7 +26,6 @@ type Host struct {
 	PromoteChatWorkspace  func(sessionID, chatDir string)
 	RefreshGitStatusFor   func(cwd string, force bool)
 	EnsureFilesTab        func() (statewf.PanelTabRef, bool)
-	NotifyPopoutWindows   func()
 	OnPersistNeeded       func(tabID int)
 
 	tabs                map[int]*TabState

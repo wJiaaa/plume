@@ -21,7 +21,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// WirePanelHosts 绑定浏览器面板、网页预览面板与帧面板跳转回调，保留已有持久化回调。
+// WirePanelHosts 作为浏览器与网页预览叶子 Host 的单一装配者一次性写入全部回调（含面板框架持久化回调）与帧面板跳转入口。
 func (b *Bridge) WirePanelHosts(
 	browserHost *panelbrowser.Host,
 	previewHost *panelwebpreview.Host,
@@ -29,16 +29,12 @@ func (b *Bridge) WirePanelHosts(
 ) {
 	b.browserHostRef = browserHost
 	b.previewHostRef = previewHost
-	persistBrowser := browserHost.OnPersistNeeded
-	*browserHost = b.BuildBrowserPanelHost()
-	if persistBrowser != nil {
-		browserHost.OnPersistNeeded = persistBrowser
+	var onPersist func(int)
+	if fc := b.frameCtrl(); fc != nil {
+		onPersist = fc.PersistTabFunc()
 	}
-	persistPreview := previewHost.OnPersistNeeded
-	*previewHost = b.BuildWebPreviewPanelHost()
-	if persistPreview != nil {
-		previewHost.OnPersistNeeded = persistPreview
-	}
+	*browserHost = b.BuildBrowserPanelHost(onPersist)
+	*previewHost = b.BuildWebPreviewPanelHost(onPersist)
 	frameHost.OpenBrowserOmnibox = func(sid, cwd, raw string) {
 		if b.panelCtrl == nil || !b.panelCtrl.BrowserEnabled() {
 			return
@@ -87,11 +83,12 @@ func (b *Bridge) resolveBrowserTabSessionID(tabID int) string {
 }
 
 // BuildBrowserPanelHost 构造原生内置浏览器右侧面板宿主。
-func (b *Bridge) BuildBrowserPanelHost() panelbrowser.Host {
+func (b *Bridge) BuildBrowserPanelHost(onPersist func(tabID int)) panelbrowser.Host {
 	ctrl := b.panelCtrl
 	h := panelbrowser.Host{
 		InlineHeaderTabs: true,
 		WatchLocal:       ctrl.WatchLocal,
+		OnPersistNeeded:  onPersist,
 		Snapshot: func(tabID int, sessionID string) panelbrowser.PanelSnapshot {
 			return b.sampleBrowserPanelViewSnapshot(tabID, sessionID)
 		},
@@ -323,10 +320,11 @@ func (b *Bridge) resolveBrowserPanelApproval(sessionID, approvalID string, appro
 }
 
 // BuildWebPreviewPanelHost 构造原生交互网页预览右侧面板宿主。
-func (b *Bridge) BuildWebPreviewPanelHost() panelwebpreview.Host {
+func (b *Bridge) BuildWebPreviewPanelHost(onPersist func(tabID int)) panelwebpreview.Host {
 	ctrl := b.panelCtrl
 	surface := string(statewf.PanelWebPreview)
 	return panelwebpreview.Host{
+		OnPersistNeeded: onPersist,
 		ListSnapshots: func(sessionID string) []panelwebpreview.Snapshot {
 			raw := ctrl.PreviewList(sessionID)
 			out := make([]panelwebpreview.Snapshot, 0, len(raw))

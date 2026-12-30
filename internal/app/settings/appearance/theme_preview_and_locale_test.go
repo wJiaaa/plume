@@ -313,7 +313,7 @@ func TestContrastPreviewBumpsOnlyContrastPreviewRev(t *testing.T) {
 	m := locales.In("zh-Hans")
 
 	popoutNotifies := 0
-	host.NotifyPopoutWindows = func() { popoutNotifies++ }
+	a.Host.NotifyPopoutWindows = func() { popoutNotifies++ }
 
 	resolverRuns := 0
 	unrelatedHits := 0

@@ -121,11 +121,11 @@ func (t *Controller) setActiveTurnID(sessionID, turnID string) {
 }
 
 func (t *Controller) refreshPopoutAndTray() {
-	if t.NotifyPopoutWindows != nil {
-		t.NotifyPopoutWindows()
-	} else {
-		deskwin.NotifyPopoutWindows(t.App)
+	if t != nil && t.App != nil && t.App.Host.NotifyPopoutWindows != nil {
+		t.App.NotifyPopoutWindows()
+		return
 	}
+	deskwin.NotifyPopoutWindows(t.App)
 }
 
 // FinishReply 完成单轮回复主线程收尾，按优先级驱动模型重发、立即插发、顺序出队、空闲压缩与完成通知。
@@ -426,11 +426,7 @@ func (t *Controller) StopSession(sessionID string) {
 	sig.BumpMessages()
 	sig.BumpQueue()
 	a.SyncAnyRunning()
-	if t.NotifyPopoutWindows != nil {
-		t.NotifyPopoutWindows()
-	} else {
-		deskwin.NotifyPopoutWindows(a)
-	}
+	t.refreshPopoutAndTray()
 	if a.RT != nil && a.RT.HasDispatch() {
 		a.RT.Dispatch(func() {})
 	}

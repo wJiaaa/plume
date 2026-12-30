@@ -301,9 +301,7 @@ func (a *view) buildThinkingEffortRow() {
 		if a.app != nil {
 			a.app.SyncSessionModelAndEffortOnSwitch()
 		}
-		if a.host.NotifyPopoutWindows != nil {
-			a.host.NotifyPopoutWindows()
-		}
+		a.app.NotifyPopoutWindows()
 	}
 	table.SettingRow(icons.Zap, locales.SettingsThinkingEffortTitle, locales.SettingsThinkingEffortDetail, func() {
 		form.SelectMenu(form.SelectMenuSpec{
@@ -418,9 +416,7 @@ func (a *view) buildPreferredEditorRow() {
 			applyEditor := func(val string) {
 				a.app.Prefs.SetPreferredEditor(val)
 				a.app.SavePreferences()
-				if a.host.NotifyPopoutWindows != nil {
-					a.host.NotifyPopoutWindows()
-				}
+				a.app.NotifyPopoutWindows()
 			}
 			form.SelectMenu(form.SelectMenuSpec{
 				Select: form.SelectSpec{

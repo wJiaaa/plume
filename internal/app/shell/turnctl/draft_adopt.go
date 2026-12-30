@@ -10,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent"
@@ -92,11 +91,7 @@ func (t *Controller) adoptDraftForTurn(
 	ranOnUI := rt.CallUI(adoptCtx, func() {
 		adopted = t.adoptDraft(snap.view, summary, snap.planModeSnap)
 		if adopted {
-			if t.NotifyPopoutWindows != nil {
-				t.NotifyPopoutWindows()
-			} else {
-				deskwin.NotifyPopoutWindows(t.App)
-			}
+			t.refreshPopoutAndTray()
 		}
 	})
 	adoptErr := adoptCtx.Err()

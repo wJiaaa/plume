@@ -34,7 +34,7 @@ func TestSidebarNoRebuildOnTimeTickOrUpdatedAt(t *testing.T) {
 	}
 	var h *Host
 	projHost := &sidebarproj.Host{
-		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 	}
 	h = &Host{
 		Projects: projHost,
@@ -120,7 +120,7 @@ func TestSidebarNoRebuildOnTitleUpdateAndPlaysReveal(t *testing.T) {
 	}
 	var h *Host
 	projHost := &sidebarproj.Host{
-		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 	}
 	h = &Host{
 		Projects: projHost,
@@ -205,7 +205,7 @@ func TestSidebarLargeListTimeTickAndSingleUpdateAvoidRedundantTreeEval(t *testin
 
 	// 1. 验证 buildLiveSessionTree 对 nodesFn 单次求值且 30s TimeTickSig 零触发 nodesFn 重算。
 	aTree := &state.App{SidebarOpen: true, Sessions: append([]session.Summary(nil), sessions...)}
-	hTree := &Host{Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}}
+	hTree := &Host{Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }}}
 	var nodesFnCalls atomic.Int64
 	treeTester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
@@ -262,7 +262,7 @@ func TestSidebarLargeListTimeTickAndSingleUpdateAvoidRedundantTreeEval(t *testin
 	// 2. 验证完整侧栏在 200 会话下跨分钟边界推进 30s 定时器时零尾标节点重建且文案刷新正确。
 	aFull := &state.App{SidebarOpen: true, Sessions: append([]session.Summary(nil), sessions...)}
 	projHost := &sidebarproj.Host{
-		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		Sessions: &sidebarsess.Host{WatchAnyOverlayOpen: func() bool { return false }},
 	}
 	fullTester := newPermanentSidebarTester(t, aFull, &Host{Projects: projHost, Sessions: projHost.Sessions}, true, 260)
 	if !fullTester.HasText("刚刚") {

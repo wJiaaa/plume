@@ -20,7 +20,6 @@ type Host struct {
 	HasSettingsModalOverlay      func() bool
 	IsFoxIntroActive             func() bool
 	IsOpenAtLogin                func() bool
-	NotifyPopoutWindows          func()
 	OnMainWindowFocused          func()
 	OpenAboutAndCheckUpdates     func()
 	OpenLooseNewChat             func()

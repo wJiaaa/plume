@@ -23,9 +23,7 @@ func (a *view) deactivateReadingSettings() {
 func (a *view) readingHost() readingview.Host {
 	notify := func() {
 		a.app.SavePreferences()
-		if a.host != nil && a.host.NotifyPopoutWindows != nil {
-			a.host.NotifyPopoutWindows()
-		}
+		a.app.NotifyPopoutWindows()
 	}
 	return readingview.Host{
 		ReadPref: func() prefs.MarkdownStylePref {

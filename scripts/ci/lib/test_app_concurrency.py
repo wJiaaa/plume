@@ -326,6 +326,24 @@ type SessionActions interface {
     )
     write_file(
         root,
+        "internal/app/state/workflow/workspace_actions.go",
+        """package workflow
+
+type WorkspaceNavigator interface {
+	OpenFilePreview(filePath string)
+	OpenPlanPanel(sessionID, reqID, title, filePath, md string)
+	OpenURL(rawURL, sessionID string, forceExternal bool) error
+}
+
+type OverlayStateReader interface {
+	HasModalBackdropOpen() bool
+	WatchModalBackdropOpen() bool
+	WatchAnyOverlayOpen() bool
+}
+""",
+    )
+    write_file(
+        root,
         "internal/app/state/agent_runtime.go",
         """package state
 
@@ -1203,6 +1221,68 @@ func goodUnrelatedFieldsAndNonWorkflowIface(
 	reassigned = safeNoop
 	go reassigned()
 	rt.Spawn(reassigned)
+}
+""",
+            },
+        ),
+        (
+            "POS-R4-workspace-nav-and-overlay-reader-dispatch-and-unrelated",
+            "internal/app/state/app.go",
+            {
+                "internal/app/panel/preview/good_nav_overlay.go": """package preview
+import (
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+)
+
+type SubHost struct {
+	WorkspaceNav statewf.WorkspaceNavigator
+	OverlayState statewf.OverlayStateReader
+	SafeTag      string
+}
+
+type Host struct {
+	SubHost
+	UnrelatedFn func()
+}
+
+func goodNavOverlayMainThread(h *Host) {
+	h.WorkspaceNav.OpenFilePreview("README.md")
+	h.WorkspaceNav.OpenPlanPanel("s1", "r1", "Plan", "", "# md")
+	_ = h.WorkspaceNav.OpenURL("https://example.com", "s1", false)
+	_ = h.OverlayState.HasModalBackdropOpen()
+	_ = h.OverlayState.WatchModalBackdropOpen()
+	_ = h.OverlayState.WatchAnyOverlayOpen()
+}
+
+func goodNavOverlayDispatchedAndUnrelated(
+	rt *state.Runtime,
+	nativeWin *mygo.Window,
+	uiCtx *ui.Context,
+	h *Host,
+) {
+	rt.Spawn(func() {
+		_ = h.SafeTag
+		h.UnrelatedFn()
+		rt.Dispatch(func() {
+			h.WorkspaceNav.OpenFilePreview("README.md")
+			_ = h.OverlayState.HasModalBackdropOpen()
+		})
+		nativeWin.Update(func() {
+			_ = h.OverlayState.WatchModalBackdropOpen()
+		})
+		uiCtx.Post(func() {
+			_ = h.OverlayState.WatchAnyOverlayOpen()
+		})
+	})
+	time.AfterFunc(time.Second, func() {
+		fn := h.WorkspaceNav.OpenFilePreview
+		rt.Dispatch(func() { fn("README.md") })
+	})
 }
 """,
             },
@@ -2957,6 +3037,78 @@ func bad(h *Host) {
 """,
             "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ShowSession()",
             "internal/app/desktop/stage/bad_sa_github_import.go:8:",
+            False,
+        ),
+        (
+            "R4ae2-goroutine-workspace-nav-closure",
+            "internal/app/chat/tools/bad_wn_go_closure.go",
+            """package tools
+import statewf "plume/internal/app/state/workflow"
+type Host struct {
+	WorkspaceNav statewf.WorkspaceNavigator
+}
+func bad(h *Host) {
+	go func() {
+		h.WorkspaceNav.OpenFilePreview("README.md")
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .OpenFilePreview()",
+            "internal/app/chat/tools/bad_wn_go_closure.go:8:",
+            False,
+        ),
+        (
+            "R4ae3-direct-go-workspace-nav-plan",
+            "internal/app/desktop/overlays/bad_wn_direct_go.go",
+            """package overlays
+import statewf "plume/internal/app/state/workflow"
+type OverlayCoreHost struct {
+	WorkspaceNav statewf.WorkspaceNavigator
+}
+type Host struct {
+	OverlayCoreHost
+}
+func bad(h *Host) {
+	go h.WorkspaceNav.OpenPlanPanel("s1", "r1", "Plan", "", "# md")
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .OpenPlanPanel()",
+            "internal/app/desktop/overlays/bad_wn_direct_go.go:10:",
+            False,
+        ),
+        (
+            "R4ae4-goroutine-overlay-state-reader-closure",
+            "internal/app/panel/preview/bad_osr_go_closure.go",
+            """package preview
+import statewf "plume/internal/app/state/workflow"
+type Host struct {
+	OverlayState statewf.OverlayStateReader
+}
+func bad(h *Host) {
+	go func() {
+		_ = h.OverlayState.HasModalBackdropOpen()
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .HasModalBackdropOpen()",
+            "internal/app/panel/preview/bad_osr_go_closure.go:8:",
+            False,
+        ),
+        (
+            "R4ae5-method-value-overlay-state-reader-go",
+            "internal/app/chat/transcript/bad_osr_method_value.go",
+            """package transcript
+import statewf "plume/internal/app/state/workflow"
+type Host struct {
+	OverlayState statewf.OverlayStateReader
+}
+func bad(h *Host) {
+	fn := h.OverlayState.WatchAnyOverlayOpen
+	go fn()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .WatchAnyOverlayOpen()",
+            "internal/app/chat/transcript/bad_osr_method_value.go:8:",
             False,
         ),
         (

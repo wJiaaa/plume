@@ -206,9 +206,8 @@ func TestPlanLeafDisposeDropsInFlightAsyncReadViaLoadGen(t *testing.T) {
 	a.RT.BindDispatch(func(fn func()) { dispatchCh <- fn })
 
 	popoutNotified := 0
-	h := &Host{
-		NotifyPopoutWindows: func() { popoutNotified++ },
-	}
+	a.Host.NotifyPopoutWindows = func() { popoutNotified++ }
+	h := &Host{}
 	leaf := NewLeaf(a, h)
 	ref := statewf.PanelTabRef{
 		ID:    15,
@@ -266,14 +265,14 @@ func TestPlanOwnerMetadataResolveAndOpenPlanPanel(t *testing.T) {
 	closeMenuCalls := 0
 	a.Host.ClosePanelAddMenu = func() { closeMenuCalls++ }
 	popoutCalls := 0
+	a.Host.NotifyPopoutWindows = func() { popoutCalls++ }
 	var persistedIDs []int
 	var ensureRef statewf.PanelTabRef
 	var ensurePopped bool
 
 	h := &Host{
-		ActivePlanTabID:     func() int { return activeID },
-		NotifyPopoutWindows: func() { popoutCalls++ },
-		OnPersistNeeded:     func(tabID int) { persistedIDs = append(persistedIDs, tabID) },
+		ActivePlanTabID: func() int { return activeID },
+		OnPersistNeeded: func(tabID int) { persistedIDs = append(persistedIDs, tabID) },
 		EnsurePlanTab: func(sessionID string) (statewf.PanelTabRef, bool) {
 			if ensureRef.ID > 0 {
 				return ensureRef, ensurePopped

@@ -81,7 +81,7 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 		SessionCardDecoration: cards.DecorationFor,
 		Sessions: &sidebarsess.Host{
 			HasPendingApprovalForSession: func(sid string) bool { return sid == "s-wait" },
-			HasAnyOverlayOpen:            func() bool { return false },
+			WatchAnyOverlayOpen:          func() bool { return false },
 		},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
 	}

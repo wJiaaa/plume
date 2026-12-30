@@ -4,6 +4,7 @@ package shell
 
 import (
 	"os"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -16,13 +17,56 @@ import (
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnhost"
+	sidebarproj "plume/internal/app/sidebar/projects"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
 	"plume/internal/core/commands"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 )
 
-var _ statewf.SessionActions = (*sessionctl.Controller)(nil)
+type workspaceNavigator struct{ a *app }
+
+func (w workspaceNavigator) OpenFilePreview(filePath string) {
+	w.a.openFilePreview(filePath)
+}
+
+func (w workspaceNavigator) OpenPlanPanel(sessionID, reqID, title, filePath, md string) {
+	w.a.openPlanPanel(sessionID, reqID, title, filePath, md)
+}
+
+func (w workspaceNavigator) OpenURL(rawURL, sessionID string, forceExternal bool) error {
+	return w.a.actions.OpenURL(rawURL, sessionID, forceExternal)
+}
+
+type overlayStateReader struct{ a *app }
+
+func (r overlayStateReader) HasModalBackdropOpen() bool {
+	return r.a.hasModalBackdropOpen()
+}
+
+func (r overlayStateReader) WatchModalBackdropOpen() bool {
+	return r.a.watchModalBackdropOpen()
+}
+
+func (r overlayStateReader) WatchAnyOverlayOpen() bool {
+	return r.a.watchAnyOverlayOpen()
+}
+
+var (
+	_ statewf.SessionActions     = (*sessionctl.Controller)(nil)
+	_ statewf.WorkspaceNavigator = workspaceNavigator{}
+	_ statewf.OverlayStateReader = overlayStateReader{}
+)
+
+func (a *app) workspaceNav() statewf.WorkspaceNavigator {
+	return workspaceNavigator{a: a}
+}
+
+func (a *app) overlayState() statewf.OverlayStateReader {
+	return overlayStateReader{a: a}
+}
 
 func (a *app) notifyPopoutWindows() {
 	deskwin.NotifyPopoutWindowsWithHost(&a.App, &a.desktop.windows)
@@ -67,6 +111,53 @@ func (a *app) openChatVideoPreviewAt(path string, startPos time.Duration, autopl
 
 func (a *app) openPlanPanel(sid, reqID, title, filePath, md string) {
 	turnhost.OpenPlanPanel(&a.App, a.panelCtrl, &a.panels.plan, sid, reqID, title, filePath, md)
+}
+
+func (a *app) openSplitSession(sid string) bool {
+	if a.stage != nil && a.stage.OpenSplit(sid) {
+		a.sessionCards.RecordViewed(sid)
+		return true
+	}
+	return false
+}
+
+func (a *app) onSessionPermissionApplied(targetSID string) {
+	if targetSID == "" {
+		return
+	}
+	a.turns.ApplySessionPermissionChange(targetSID)
+	a.nativeCollab.RejudgeSessionOnUI(targetSID)
+}
+
+func (a *app) isProtectedPendingRequest(requestID string) bool {
+	if a == nil || a.steward == nil || strings.TrimSpace(requestID) == "" {
+		return false
+	}
+	for _, pa := range a.AgentRuntime.Approvals {
+		if pa != nil && pa.Req.ID == requestID {
+			if pa.Kind == statewf.RequestKindOffer {
+				return false
+			}
+			if pa.Kind == statewf.RequestKindElicitation {
+				return true
+			}
+			return a.steward.IsProtectedPluginApproval(pa)
+		}
+	}
+	return false
+}
+
+func (a *app) setDefaultPermission(mode agent.PermissionMode) {
+	s := &a.App
+	norm := approval.NormalizeMode(mode)
+	s.Prefs.SetPermissionMode(string(norm))
+	s.SavePreferences()
+	if cwd := s.CurrentSessionCWD(); cwd != "" {
+		sidebarproj.RefreshProjectConfigFor(s, &a.sidebar.projects, cwd)
+	}
+	a.turns.ApplyDefaultPermissionChange()
+	a.nativeCollab.RejudgeAllAwaitingOnUI()
+	s.Workspace.BumpWorkspace()
 }
 
 // replayFoxIntro 响应设置页原有的「重看引导」按钮：关闭设置与浮层并重播原生 3D 开场，不再弹出旧玻璃开始页。

@@ -24,7 +24,7 @@ func TestHoverCardSameNodeFadeOutAndPreScrolledMountNoDismiss(t *testing.T) {
 		},
 		SessionList: NewSessionListState(),
 	}
-	h := &Host{HasAnyOverlayOpen: func() bool { return false }}
+	h := &Host{WatchAnyOverlayOpen: func() bool { return false }}
 	// 挂载前侧栏已发生滚动：首次挂载同步 LastScrollY 不得误判滚动位移而关闭悬停卡。
 	h.ScrollState().Main().ScrollTo(0, 180)
 	a.SessionList.HoverCard.ShownKind = statenav.HoverCardSession

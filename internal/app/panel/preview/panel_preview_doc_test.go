@@ -213,7 +213,7 @@ func TestLoadDiskDocumentPreviewZeroRaceWithCurrentID(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-doc-owner", CWD: dir}},
 	}
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
-	h := &Host{NotifyPopoutWindows: func() {}}
+	h := &Host{}
 
 	st := &TabState{
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-doc-owner"},

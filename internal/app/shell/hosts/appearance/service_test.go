@@ -83,9 +83,8 @@ func TestActiveSkinOverrideCacheAndReconcile(t *testing.T) {
 		appliedSource = src
 	}
 	popoutNotified := 0
-	h := &Host{
-		NotifyPopoutWindows: func() { popoutNotified++ },
-	}
+	a.Host.NotifyPopoutWindows = func() { popoutNotified++ }
+	h := &Host{}
 	Init(a, h)
 
 	view, err := a.Appearance.Service.SetRuntimeOverride("com.plumeai.skin-studio", sampleValidSkin("studio-dark", "dark"))
@@ -241,10 +240,8 @@ func TestSetThemeSourceAndSwitchSystemThemeNoCycle(t *testing.T) {
 		applied = append(applied, src)
 	}
 	popoutCalls := 0
-	var h *Host
-	h = &Host{
-		NotifyPopoutWindows: func() { popoutCalls++ },
-	}
+	a.Host.NotifyPopoutWindows = func() { popoutCalls++ }
+	h := &Host{}
 	Init(a, h)
 
 	var themeHits int

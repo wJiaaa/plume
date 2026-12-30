@@ -279,7 +279,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 				}
 				ui.Column().Style(s.Width(s.Fill), s.Padding(8, 8, 8, 12), s.Gap(6)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-						canOpen := strings.TrimSpace(current.SourcePath) != "" && a.host.OpenFilePreview != nil
+						canOpen := strings.TrimSpace(current.SourcePath) != "" && a.host.WorkspaceNav != nil
 						if canOpen {
 							openPath := current.SourcePath
 							primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -294,7 +294,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 								ExtraStyle: []s.Attr{s.Shrink(1), s.MinWidth(0)},
 								OnClick: func() {
 									closePreview()
-									a.host.OpenFilePreview(openPath)
+									a.host.WorkspaceNav.OpenFilePreview(openPath)
 								},
 								Children: func(_ primitive.InteractiveState) {
 									ui.Icon(fileLook.Icon).Style(
