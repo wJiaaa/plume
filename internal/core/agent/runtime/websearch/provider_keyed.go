@@ -22,14 +22,15 @@ const maxSearchResponseBytes = 4 * 1024 * 1024
 var braveHighlightRe = regexp.MustCompile(`(?i)</?(?:strong|b|em)>`)
 
 type keyedSpec struct {
-	id        string
-	name      string
-	endpoint  string
-	method    string
-	auth      func(key string) map[string]string
-	buildGET  func(req SearchRequest) url.Values
-	buildPOST func(req SearchRequest) any
-	parse     func(body []byte) (SearchResult, error)
+	id              string
+	name            string
+	endpoint        string
+	method          string
+	resolveEndpoint func(base string, req SearchRequest) string
+	auth            func(key string) map[string]string
+	buildGET        func(req SearchRequest) url.Values
+	buildPOST       func(req SearchRequest) any
+	parse           func(body []byte) (SearchResult, error)
 }
 
 var keyedSpecs = map[string]keyedSpec{
@@ -42,11 +43,15 @@ var keyedSpecs = map[string]keyedSpec{
 			return map[string]string{"Authorization": "Bearer " + key}
 		},
 		buildPOST: func(req SearchRequest) any {
-			return map[string]any{
+			body := map[string]any{
 				"query":          req.Query,
 				"max_results":    effectiveMaxResults(req.MaxResults),
 				"include_answer": true,
 			}
+			if NormalizeSearchTopic(req.Topic) == TopicNews {
+				body["topic"] = TopicNews
+			}
+			return body
 		},
 		parse: parseTavilyResponse,
 	},
@@ -59,7 +64,7 @@ var keyedSpecs = map[string]keyedSpec{
 			return map[string]string{"x-api-key": key}
 		},
 		buildPOST: func(req SearchRequest) any {
-			return map[string]any{
+			body := map[string]any{
 				"query":      req.Query,
 				"numResults": effectiveMaxResults(req.MaxResults),
 				"type":       "auto",
@@ -67,6 +72,10 @@ var keyedSpecs = map[string]keyedSpec{
 					"highlights": map[string]any{"numSentences": 1},
 				},
 			}
+			if NormalizeSearchTopic(req.Topic) == TopicNews {
+				body["category"] = TopicNews
+			}
+			return body
 		},
 		parse: parseExaResponse,
 	},
@@ -75,6 +84,12 @@ var keyedSpecs = map[string]keyedSpec{
 		name:     "Brave Search",
 		endpoint: "https://api.search.brave.com/res/v1/web/search",
 		method:   http.MethodGet,
+		resolveEndpoint: func(base string, req SearchRequest) string {
+			if NormalizeSearchTopic(req.Topic) == TopicNews && strings.HasSuffix(base, "/res/v1/web/search") {
+				return strings.TrimSuffix(base, "/res/v1/web/search") + "/res/v1/news/search"
+			}
+			return base
+		},
 		auth: func(key string) map[string]string {
 			return map[string]string{
 				"X-Subscription-Token": key,
@@ -97,6 +112,7 @@ var keyedSpecs = map[string]keyedSpec{
 		auth: func(key string) map[string]string {
 			return map[string]string{"Authorization": "Bearer " + key}
 		},
+		// DeepSeek /v1/tools/search 暂无独立 news topic 字段，按通用查询直发避免上游 400 拒收。
 		buildPOST: func(req SearchRequest) any {
 			return map[string]any{
 				"query": req.Query,
@@ -195,7 +211,7 @@ func (p *keyedProvider) Search(ctx context.Context, req SearchRequest) (SearchRe
 	if err != nil {
 		return SearchResult{}, classifySearchDoError(p.spec.name, key, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { _ = resp.Body.Close() }() // 释放搜索 HTTP 响应体
 
 	if err := classifySearchHTTPStatus(p.spec.name, resp.StatusCode); err != nil {
 		return SearchResult{}, err
@@ -244,8 +260,12 @@ func classifySearchHTTPStatus(name string, status int) error {
 }
 
 func (p *keyedProvider) buildRequest(ctx context.Context, req SearchRequest, key string) (*http.Request, error) {
+	endpoint := p.endpoint
+	if p.spec.resolveEndpoint != nil {
+		endpoint = p.spec.resolveEndpoint(endpoint, req)
+	}
 	if p.spec.method == http.MethodGet {
-		u, err := url.Parse(p.endpoint)
+		u, err := url.Parse(endpoint)
 		if err != nil {
 			return nil, err
 		}
@@ -270,7 +290,7 @@ func (p *keyedProvider) buildRequest(ctx context.Context, req SearchRequest, key
 	if err != nil {
 		return nil, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(raw))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
@@ -324,6 +344,8 @@ func parseExaResponse(body []byte) (SearchResult, error) {
 			URL           string   `json:"url"`
 			Title         string   `json:"title"`
 			Highlights    []string `json:"highlights"`
+			Summary       string   `json:"summary"`
+			Text          string   `json:"text"`
 			PublishedDate string   `json:"publishedDate"`
 		} `json:"results"`
 	}
@@ -342,26 +364,48 @@ func parseExaResponse(body []byte) (SearchResult, error) {
 				break
 			}
 		}
-		if snippet != "" {
-			sources = append(sources, SearchSource{URL: item.URL, Title: item.Title, Snippet: snippet, PublishedAt: item.PublishedDate})
+		if snippet == "" {
+			snippet = strings.TrimSpace(item.Summary)
 		}
+		if snippet == "" {
+			snippet = clipExaSnippet(item.Text, 600)
+		}
+		sources = append(sources, SearchSource{URL: item.URL, Title: item.Title, Snippet: snippet, PublishedAt: item.PublishedDate})
 	}
 	return SearchResult{Sources: sources}, nil
 }
 
+func clipExaSnippet(raw string, maxRunes int) string {
+	trimmed := strings.TrimSpace(raw)
+	if maxRunes <= 0 || len(trimmed) <= maxRunes {
+		return trimmed
+	}
+	r := []rune(trimmed)
+	if len(r) <= maxRunes {
+		return trimmed
+	}
+	return strings.TrimSpace(string(r[:maxRunes])) + "…"
+}
+
 func parseBraveResponse(body []byte) (SearchResult, error) {
+	type braveItem struct {
+		URL, Title, Description, Age string
+	}
 	var data struct {
 		Web struct {
-			Results []struct {
-				URL, Title, Description, Age string
-			} `json:"results"`
+			Results []braveItem `json:"results"`
 		} `json:"web"`
+		Results []braveItem `json:"results"`
 	}
 	if err := json.Unmarshal(body, &data); err != nil {
 		return SearchResult{}, err
 	}
-	sources := make([]SearchSource, 0, len(data.Web.Results))
-	for _, item := range data.Web.Results {
+	items := data.Web.Results
+	if len(items) == 0 {
+		items = data.Results
+	}
+	sources := make([]SearchSource, 0, len(items))
+	for _, item := range items {
 		if strings.TrimSpace(item.URL) != "" {
 			sources = append(sources, SearchSource{
 				URL:         item.URL,

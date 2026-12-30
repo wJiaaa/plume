@@ -310,9 +310,9 @@ func TestAllSixProvidersAndSearchEngine(t *testing.T) {
 		t.Fatalf("unexpected brave output: (%+v, %v)", out, err)
 	}
 
-	// Exa：丢弃无有效 highlight 条目。
+	// Exa：保留含合法 URL 的条目（无有效 highlight 时保留条目而不静默丢弃）。
 	out, err = runWith(ProviderExa, allKeys)
-	if err != nil || len(out.Result.Sources) != 1 || out.Result.Sources[0].URL != "https://exa.example/ok" {
+	if err != nil || len(out.Result.Sources) != 2 || out.Result.Sources[0].URL != "https://exa.example/no-hl" || out.Result.Sources[1].URL != "https://exa.example/ok" {
 		t.Fatalf("unexpected exa output: (%+v, %v)", out, err)
 	}
 
@@ -401,5 +401,76 @@ func TestSearchTimeoutAndRedactionAndConcurrency(t *testing.T) {
 	close(errs)
 	for serr := range errs {
 		t.Fatalf("concurrent search failed: %v", serr)
+	}
+}
+
+func TestKeyedProvidersNewsTopicAndExaFallback(t *testing.T) {
+	var tavilyBody, exaBody map[string]any
+	var bravePath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tavily":
+			_ = json.NewDecoder(r.Body).Decode(&tavilyBody)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]string{{"url": "https://news.example/t", "title": "T", "content": "c"}},
+			})
+		case "/exa":
+			_ = json.NewDecoder(r.Body).Decode(&exaBody)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]any{
+					{"url": "https://news.example/e1", "title": "E1", "summary": "sum fallback"},
+					{"url": "https://news.example/e2", "title": "E2"},
+					{"url": "https://news.example/e3", "title": "E3", "text": strings.Repeat("长文", 400)},
+				},
+			})
+		case "/res/v1/news/search":
+			bravePath = r.URL.Path
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]string{{"url": "https://news.example/b", "title": "Brave News", "description": "desc", "age": "1h"}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	keys := SearchKeys{KeyTavily: "kt", KeyExa: "ke", KeyBrave: "kb"}
+	overrides := map[string]string{
+		ProviderTavily: srv.URL + "/tavily",
+		ProviderExa:    srv.URL + "/exa",
+		ProviderBrave:  srv.URL + "/res/v1/web/search",
+	}
+	for _, id := range []string{ProviderTavily, ProviderExa, ProviderBrave} {
+		eng := NewSearchEngine(SearchEngineConfig{
+			ReadSettings: func() (SearchSettings, error) {
+				return SearchSettings{Provider: id, Keys: keys}, nil
+			},
+			Client:            srv.Client(),
+			EndpointOverrides: overrides,
+		})
+		out, err := eng.SearchWithRequest(context.Background(), SearchRequest{Query: "ai news", Topic: TopicNews})
+		if err != nil {
+			t.Fatalf("%s news search failed: %v", id, err)
+		}
+		if len(out.Result.Sources) == 0 {
+			t.Fatalf("%s returned empty sources", id)
+		}
+		if id == ProviderExa {
+			if len(out.Result.Sources) != 3 || out.Result.Sources[0].Snippet != "sum fallback" {
+				t.Fatalf("exa fallback mismatch: %+v", out.Result.Sources)
+			}
+			if len([]rune(out.Result.Sources[2].Snippet)) > 602 {
+				t.Fatalf("exa text fallback must be clipped, got len=%d", len([]rune(out.Result.Sources[2].Snippet)))
+			}
+		}
+	}
+	if tavilyBody["topic"] != TopicNews {
+		t.Fatalf("tavily did not send topic=news: %+v", tavilyBody)
+	}
+	if exaBody["category"] != TopicNews {
+		t.Fatalf("exa did not send category=news: %+v", exaBody)
+	}
+	if bravePath != "/res/v1/news/search" {
+		t.Fatalf("brave did not switch to news endpoint, got %q", bravePath)
 	}
 }
