@@ -424,3 +424,46 @@ func fingerprintBytes(raw []byte) string {
 func stripUTF8BOM(raw []byte) string {
 	return string(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
 }
+
+// appendProjectInstructionSegments 将授权项目共用规范与用户个人项目规范依次追加至 S2 层（隔离会话自动抑制）。
+func appendProjectInstructionSegments(segs []Segment, in CompileInput) []Segment {
+	if in.IsolatedContext {
+		return segs
+	}
+	for idx, pi := range in.ProjectInstructions {
+		raw := strings.TrimSpace(pi.Content)
+		if raw == "" {
+			continue
+		}
+		segs = append(segs, Segment{
+			ID:       fmt.Sprintf("projectInstructions:%d", idx),
+			Layer:    LayerWorkspaceProject,
+			Category: "conventions",
+			Source:   SourceRef{ID: "project:" + pi.Path, Revision: in.Version.Epoch},
+			Prov:     Provenance{Origin: "project_authorized", TrustLevel: "authorized_instruction", FilePath: pi.Path},
+			RawText:  raw,
+			Files:    []SectionFile{{Path: pi.Path, Chars: len([]rune(raw))}},
+			Priority: 2,
+		})
+	}
+	if in.PersonalProjectInstruction != nil {
+		if raw := strings.TrimSpace(in.PersonalProjectInstruction.Content); raw != "" {
+			path := strings.TrimSpace(in.PersonalProjectInstruction.Path)
+			var files []SectionFile
+			if path != "" {
+				files = []SectionFile{{Path: path, Chars: len([]rune(raw))}}
+			}
+			segs = append(segs, Segment{
+				ID:       "personalProjectInstructions",
+				Layer:    LayerWorkspaceProject,
+				Category: "conventions",
+				Source:   SourceRef{ID: "project_personal:" + path, Revision: in.Version.Epoch},
+				Prov:     Provenance{Origin: "user", TrustLevel: "authorized_instruction", FilePath: path},
+				RawText:  raw,
+				Files:    files,
+				Priority: 2,
+			})
+		}
+	}
+	return segs
+}

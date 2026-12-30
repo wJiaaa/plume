@@ -296,6 +296,9 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	effPerm = execState.Scope.Permission
 	fcMgr := e.resolveFileChanges(k)
 	dataDir := cmp.Or(strings.TrimSpace(req.Scope.DataDir), strings.TrimSpace(e.cfg.Deps.DataDir))
+	if strings.TrimSpace(execState.Scope.DataDir) == "" {
+		execState.Scope.DataDir = dataDir
+	}
 	fileObs, obsErr := BeginFileObservation(ctx, fcMgr, req, effReadOnly, dataDir)
 	if obsErr != nil {
 		return result, false, false, obsErr

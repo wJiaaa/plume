@@ -130,34 +130,35 @@ type EventInput struct {
 
 // CompileInput 汇总 ContextCompiler 执行确定性编译所需的全部宿主权威输入（不含权限档位与模型名称）。
 type CompileInput struct {
-	SessionID           string
-	TurnID              string
-	StepIndex           int
-	Version             ContextVersion
-	CWD                 string
-	ChatWorkspace       bool
-	ProjectRoots        []string
-	Platform            string
-	Shell               *ShellInfo
-	IsGitRepo           bool
-	IsolatedWorktree    bool
-	IsolatedContext     bool
-	ScratchDir          string
-	Persona             Persona
-	PersonaPresetID     string
-	Tone                Tone
-	CustomInstructions  string
-	Role                *RoleSectionInput
-	ProjectInstructions []ProjectInstruction
-	ResourceSchemes     []ResourceSchemeInfo
-	ExtraSegments       []ExtraSegmentInput
-	Events              []EventInput
-	History             []llm.Message
-	Now                 time.Time
-	DirectTools         []llm.ToolDefinition
-	ToolMetas           []ToolMeta
-	EligibleTools       map[string]ToolRef
-	PrefixBudgetBytes   int
+	SessionID                  string
+	TurnID                     string
+	StepIndex                  int
+	Version                    ContextVersion
+	CWD                        string
+	ChatWorkspace              bool
+	ProjectRoots               []string
+	Platform                   string
+	Shell                      *ShellInfo
+	IsGitRepo                  bool
+	IsolatedWorktree           bool
+	IsolatedContext            bool
+	ScratchDir                 string
+	Persona                    Persona
+	PersonaPresetID            string
+	Tone                       Tone
+	CustomInstructions         string
+	Role                       *RoleSectionInput
+	ProjectInstructions        []ProjectInstruction
+	PersonalProjectInstruction *ProjectInstruction
+	ResourceSchemes            []ResourceSchemeInfo
+	ExtraSegments              []ExtraSegmentInput
+	Events                     []EventInput
+	History                    []llm.Message
+	Now                        time.Time
+	DirectTools                []llm.ToolDefinition
+	ToolMetas                  []ToolMeta
+	EligibleTools              map[string]ToolRef
+	PrefixBudgetBytes          int
 }
 
 // ContextCompiler 执行版本化分层上下文的确定性纯函数编译，无内部可变状态。
@@ -536,24 +537,7 @@ func buildWorkspaceProjectSegments(in CompileInput) []Segment {
 			Priority: 2,
 		})
 	}
-	if !in.IsolatedContext && len(in.ProjectInstructions) > 0 {
-		for idx, pi := range in.ProjectInstructions {
-			raw := strings.TrimSpace(pi.Content)
-			if raw == "" {
-				continue
-			}
-			segs = append(segs, Segment{
-				ID:       fmt.Sprintf("projectInstructions:%d", idx),
-				Layer:    LayerWorkspaceProject,
-				Category: "conventions",
-				Source:   SourceRef{ID: "project:" + pi.Path, Revision: in.Version.Epoch},
-				Prov:     Provenance{Origin: "project_authorized", TrustLevel: "authorized_instruction", FilePath: pi.Path},
-				RawText:  raw,
-				Files:    []SectionFile{{Path: pi.Path, Chars: len([]rune(raw))}},
-				Priority: 2,
-			})
-		}
-	}
+	segs = appendProjectInstructionSegments(segs, in)
 
 	return segs
 }

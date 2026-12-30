@@ -117,24 +117,33 @@ func CompileExternalContextPlan(
 		}
 	}
 
+	var personalInst *prompt.ProjectInstruction
+	dataDir := cmp.Or(strings.TrimSpace(state.Scope.DataDir), strings.TrimSpace(req.Scope.DataDir))
+	if !state.Scope.IsolatedContext && dataDir != "" {
+		if pi, ok := prompt.LoadPersonalProjectInstruction(dataDir, state.Scope.CWD); ok {
+			personalInst = &pi
+		}
+	}
+
 	compiler := prompt.NewContextCompiler()
 	compileIn := prompt.CompileInput{
-		SessionID:          state.SessionID,
-		TurnID:             state.TurnID,
-		StepIndex:          state.StepIndex,
-		Version:            state.Version,
-		CWD:                state.Scope.CWD,
-		ChatWorkspace:      state.Scope.ChatWorkspace,
-		ProjectRoots:       slices.Clone(state.Scope.ExtraRoots),
-		IsolatedWorktree:   state.Scope.IsolatedWorktree,
-		IsolatedContext:    state.Scope.IsolatedContext,
-		ScratchDir:         state.Scope.ScratchDir,
-		Persona:            state.Persona.Persona,
-		PersonaPresetID:    state.Persona.PresetID,
-		Tone:               state.Persona.Tone,
-		CustomInstructions: state.Persona.CustomInstructions,
-		Role:               roleInput,
-		ExtraSegments:      extraSegs,
+		SessionID:                  state.SessionID,
+		TurnID:                     state.TurnID,
+		StepIndex:                  state.StepIndex,
+		Version:                    state.Version,
+		CWD:                        state.Scope.CWD,
+		ChatWorkspace:              state.Scope.ChatWorkspace,
+		ProjectRoots:               slices.Clone(state.Scope.ExtraRoots),
+		IsolatedWorktree:           state.Scope.IsolatedWorktree,
+		IsolatedContext:            state.Scope.IsolatedContext,
+		ScratchDir:                 state.Scope.ScratchDir,
+		Persona:                    state.Persona.Persona,
+		PersonaPresetID:            state.Persona.PresetID,
+		Tone:                       state.Persona.Tone,
+		CustomInstructions:         state.Persona.CustomInstructions,
+		Role:                       roleInput,
+		PersonalProjectInstruction: personalInst,
+		ExtraSegments:              extraSegs,
 	}
 
 	baseEditable := compiler.BuildEditableSegments(compileIn)
@@ -355,6 +364,16 @@ func projectExternalCorePrompt(state agent.ExecutionState, plan prompt.ContextPl
 		})); userPrompt != "" {
 			parts = append(parts, userPrompt)
 		}
+		if personaPolicy != "replace" && !state.Scope.IsolatedContext {
+			for _, seg := range plan.PrefixSegments {
+				if seg.ID == "personalProjectInstructions" {
+					if text := strings.TrimSpace(seg.RenderedText); text != "" {
+						parts = append(parts, text)
+					}
+					break
+				}
+			}
+		}
 	}
 
 	for _, seg := range plan.PrefixSegments {
@@ -416,7 +435,8 @@ func isBuiltinCompilerSegment(seg prompt.Segment) bool {
 		strings.HasPrefix(src, "tone:") ||
 		src == "user:instructions" ||
 		strings.HasPrefix(src, "workspace:") ||
-		strings.HasPrefix(src, "project:")
+		strings.HasPrefix(src, "project:") ||
+		strings.HasPrefix(src, "project_personal:")
 }
 
 func hookSectionOrigin(sec prompt.Section, h agent.Hook) string {
