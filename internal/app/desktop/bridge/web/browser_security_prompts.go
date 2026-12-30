@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo"
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 )
 
 // CertErrorPrompt、AuthPrompt 与 PermissionPrompt 复用 browserdata 权威纯值提示模型。

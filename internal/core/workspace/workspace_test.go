@@ -432,3 +432,62 @@ func TestCheckWriteSelfConfigBeforeScratchAndProjectMCPConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestGitPointerNestedLastIndexSymlinkAndChatGPTAuth(t *testing.T) {
+	ws := t.TempDir()
+	// 1. 链表工作树根目录的 .git 指针文件必须强制人审。
+	gitPointer := filepath.Join(ws, ".git")
+	if err := os.WriteFile(gitPointer, []byte("gitdir: ../real.git/worktrees/w1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !IsPersistenceOrCredWritePath(gitPointer) {
+		t.Fatalf("链表工作树 .git 指针文件必须命中持久化保护：%q", gitPointer)
+	}
+	if dec := CheckWrite(Scope{CWD: ws}, gitPointer); dec.Verdict != VerdictAsk || !dec.MustAskHuman || dec.AllowAlways {
+		t.Fatalf("写入 .git 指针文件必须人审且不可永久放行，got=%+v", dec)
+	}
+
+	// 2. 嵌套目录里出现多段 /.git/ 时必须取最后一段（LastIndex）准确识别内层受保护文件。
+	nested := []string{
+		filepath.Join(ws, ".git", "tmp", "sub", ".git", "config"),
+		filepath.Join(ws, ".git", "tmp", "sub", ".git", "hooks", "pre-commit"),
+	}
+	for _, p := range nested {
+		if !IsPersistenceOrCredWritePath(p) {
+			t.Errorf("嵌套 .git 管理路径 %q 必须命中持久化保护", p)
+		}
+	}
+
+	// 3. 工作区内 .git 软链指向普通目录时，在 Canonical 剥离 /.git/ 之前仍须拦截。
+	if runtime.GOOS != "windows" {
+		ws2 := t.TempDir()
+		plainDir := filepath.Join(ws2, "plain")
+		if err := os.MkdirAll(plainDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(plainDir, filepath.Join(ws2, ".git")); err != nil {
+			t.Skipf("无法创建符号链接：%v", err)
+		}
+		targetViaLink := filepath.Join(ws2, ".git", "config")
+		if !IsPersistenceOrCredWritePath(targetViaLink) {
+			t.Fatalf("工作区内 .git 软链指向普通目录时仍须拦截：%q", targetViaLink)
+		}
+	}
+
+	// 4. 统一宿主敏感清单必须包含 chatgpt_auth.json。
+	foundChatGPT := false
+	for _, f := range HostProtectedPaths().HomeCredFiles {
+		if f == "chatgpt_auth.json" {
+			foundChatGPT = true
+			break
+		}
+	}
+	if !foundChatGPT {
+		t.Fatal("HostProtectedPaths().HomeCredFiles 缺少 chatgpt_auth.json")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if !IsPersistenceOrCredWritePath(filepath.Join(home, "chatgpt_auth.json")) {
+			t.Fatal("~/chatgpt_auth.json 必须命中持久化/凭据写入保护")
+		}
+	}
+}

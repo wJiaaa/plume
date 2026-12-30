@@ -5,7 +5,7 @@ package browser
 import (
 	"strings"
 
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )

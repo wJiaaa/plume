@@ -26,7 +26,7 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | `internal/core/` | L1 领域 | 46 | 零 GUI 核心业务领域层：`llm/*`、`providers/`、`workspace/{.,approval,filechanges,gitutil/{.,worktree},project/{.,scripts},resources,sandbox,scratch}`（含工作区脏路径追踪器 `WorkspaceDirtyTracker` 及覆盖工作区/ScratchDirs/插件数据目录的全路径 `.plume/config.json` 与 `.plume/skills/` 硬审批围栏）、`session/`（Schema **v9** 关系投影，含 `media_assets`、`media_lineage` 与 `trace_events` + RO 无锁并发读）、`agent/*`（内聚原生界面 `ui_help`、`NativeUIDiagnostics`、受保护目录守卫与每步 `allowTools` 前置硬拦）、`commands/*`、`appearance/*` |
 | `internal/plugin/` | L1/L3 插件 | 24 | 外部原生插件微内核（`internal/plugin/builtin/` 已整体物理退役，0 内置契约插件）：`engine/`（零 GUI 无头外部执行引擎编排）、`host/*`（纯标准库 + 契约包，含握手隔离 `<DataDir>/plugin-data/<pluginID>` 下发）、`launcher/`（不可变 staging 启动、环境净化与进程树回收）、`runtime/*`（全仓唯一插件目录/启停/设置 KV/通用闹钟与通知中心/类型化生命周期事实源，含 `serviceLifecycleWG` 确定性关停排空、仅测试夹具可用的 `test_inproc.go`（CI 强制零生产调用）、Tier A 零 GUI 规则包 `rules`、`capimpl` 公共能力底座、`capext/{.,appearancehost,media,subsessions,webhost}` 无环能力叶子——补齐 `projects.list`/`models.list`（含独立脱敏图像模型目录 `imageModels`/`defaultImageModel`）/`permissions.read` 与瘦身 `web.browser`(5)/`web.preview`(8)）、`harness/`、`cli/{.,plume-plugin}` |
 | `internal/ui/` | L2 UI | 41 | 四级原子设计原生 UI 体系（零 `*app`、零业务依赖）：`tokens/*` → `atoms/*` → `molecules/*` → `engines/*`（含 `nativeui/{.,figure,followup,quiz}` 与 `pluginsurface`，聚焦 15 类声明式原生轻槽位、13 种轻量节点与 `<PlumeListRow>` 纯值类型 `ListRow*`，零 `pluginapi` 依赖、零 `NativeHost`、零 `View`/`ViewCache` 与零硬编码语种；零 IPC 规则独立归口 `internal/plugin/runtime/rules`） |
-| `internal/app/state/` | L3 状态内核 | 19 | 应用状态与跨生命周期协调内核：根包 `state` 收敛为 **18 个封闭核心文件**（`ALLOWED_STATE_ROOT_FILES`，主线程 `App` 零锁 + `Runtime` 并发隔离，`App` → `WindowScope` → 持久 `PaneScope`/`ChatPane` 三级非重叠生命周期与细粒度信号，零跨包转导出别名）；顶层精确 **7/7** 子目录：`anim`、`environment`、`extensions/{.,browserdata,collabdata,plugins}`（含插件域信号与纯值 DTO）、`interaction/{diagnostics,navigation,overlay,transcript,update,welcome}`（0 平铺 `.go` 纯容器，承接 6 类跨业务域交互状态模型）、`kit/{.,modelpicker,pane,webpage}`、`prefs`、`workflow`（含 `PanelTabKind` 与面板域信号）；单域私有 UI 状态归属各垂直业务域 `Host` |
+| `internal/app/state/` | L3 状态内核 | 19 | 应用状态与跨生命周期协调内核：根包 `state` 收敛为 **18 个封闭核心文件**（`ALLOWED_STATE_ROOT_FILES`，主线程 `App` 零锁 + `Runtime` 并发隔离，`App` → `WindowScope` → 持久 `PaneScope`/`ChatPane` 三级非重叠生命周期与细粒度信号，零跨包转导出别名）；顶层精确 **7/7** 子目录：`anim`、`environment`、`extensions/{.,plugins}`（扩展中心交互态、插件域信号与纯值 DTO）、`interaction/{diagnostics,navigation,overlay,transcript,update,welcome}`（0 平铺 `.go` 纯容器，承接 6 类跨业务域交互状态模型）、`kit/{.,browserdata,modelpicker,pane,webpage}`、`prefs`、`workflow/{.,collabdata}`（含 `PanelTabKind`、面板域信号与协作纯值投影）；单域私有 UI 状态归属各垂直业务域 `Host` |
 | `internal/app/panel/` | L3 右侧面板 | 12 | `frame.Controller`（主线程零锁，纳入并发 AST 守护）唯一掌管面板布局、页签生命周期、拖拽松手单点落盘与契约面板 `MountSeq` 重挂；零互引原生标签叶子面板包按 `TabRef.ID` 自治持有活资源并统一实现 `LeafPanel`（`Restore`/`Snapshot`/`SetVisible`/`Dispose`），由 `frame/{.,diagnostics,startpane}` 单向组合 |
 | `internal/app/settings/` | L3 设置中心 | 21 | `providers`、`appearance`、`storage`、`commands` → `catalog` → `models` → `dialog/*`（`collab` 合并原 `sessioncards`/`sessions`/`spawnsession`/`sidechat`，`usage` 与 `worktree` 等原生内置模块直连本体，经 `actions.NativeBuiltinSpec` 接入「设置 › 插件 › 内置」统一开关；保留「设置 › 默认模型 › 图像模型」配置底座供外置生图插件消费） |
 | `internal/app/desktop/` | L3 桌面宿主 | 19 | `annotate`、`bridge/{.,web/{.,chromesync,page,panelctrl,preview/{.,pagekit},search,storage,tools}}`（`web` 根包维持 ≤ 20 文件与 7/7 扇出，`web.Service` 唯一掌管租约/`MountSeq`/晋升、预览与后台搜索权威；`page` 承接纯 URL/Origin/导航策略，`preview/pagekit` 承接网页预览展平/测量/主题辅助，`storage` 承接 `browser.json`/`tabs.json` 持久化，`search` 承接 2 槽后台搜索与动态页渲染池，`chromesync`/`page`/`preview`/`preview/pagekit`/`search`/`storage` 均零反向依赖）、`media`、`onboarding/{.,foxintro}`、`overlays/{.,environment}`、`stage`（内建双会话分屏舞台）、`updater`、`windows`（独立会话副窗与纯身份化 `PanelPopoutWindow`） |
@@ -48,7 +48,7 @@ plume (main.go + automation_e2e.go)
         ├──→ internal/app/shell/{pluginui/{.,nativeslots,tsxhost/{.,basic,embedded,form,interaction,media}},screenhost,sessionctl,turnctl/{.,collab/*},turnhost/{.,marketops,sessionops}}
         ├──→ internal/app/{panel,settings,desktop,sidebar,chat}/*
         │         (五大垂直业务域彼此零横向 import；跨域回调由 shell/wire*.go 装配到各域 Host；internal/app 共精确 7 应用域，0 内置原生视图域)
-        ├──→ internal/app/state/{.,anim,environment,extensions/{.,browserdata,collabdata,plugins},interaction/{diagnostics,navigation,overlay,transcript,update,welcome},kit/{.,modelpicker,pane,webpage},prefs,workflow}
+        ├──→ internal/app/state/{.,anim,environment,extensions/{.,plugins},interaction/{diagnostics,navigation,overlay,transcript,update,welcome},kit/{.,browserdata,modelpicker,pane,webpage},prefs,workflow/{.,collabdata}}
         ├──→ internal/plugin/{engine,runtime} ──→ internal/plugin/{host/*,launcher} ──→ P/{pluginapi,uischema}
         │         └──→ internal/ui/engines/pluginsurface ──→ L2 atoms/molecules/tokens, P/uischema
         ├──→ L2 UI 四级原子体系 (41 包，零 *app、零业务依赖，严格 tokens < atoms < molecules < engines)：
@@ -80,8 +80,6 @@ internal/app/state/                  [18 封闭核心文件] App / Runtime / Ses
 ├── anim/                            共享 GPU 动效原语、文字交换与播尾节拍
 ├── environment/                     会话环境卡片投影与共享卡片/浮层组件
 ├── extensions/                      扩展中心交互态与插件域信号
-│   ├── browserdata/                 内置浏览器共享数据、起始页与快照
-│   ├── collabdata/                  协作任务、子会话与面板纯值投影
 │   └── plugins/                     插件目录与槽位纯值 DTO
 ├── interaction/                     [纯容器，0 平铺 .go] 跨 ≥2 业务域共享交互状态模型（零 *App/*WindowScope 依赖）
 │   ├── diagnostics/                 多域任务面板、初始化等待条与上下文清单诊断投影
@@ -91,11 +89,13 @@ internal/app/state/                  [18 封闭核心文件] App / Runtime / Ses
 │   ├── update/                      跨桌面更新器与设置关于页共享的 OTA 更新状态与格式化
 │   └── welcome/                     跨对话/侧栏/开场的欢迎页与 3D 狐狸开场交接状态
 ├── kit/                             无业务所有权的纯工具、修订号原语与独立微控件
+│   ├── browserdata/                 内置浏览器共享数据、起始页与快照
 │   ├── modelpicker/                 共享模型选择弹层组件
 │   ├── pane/                        聊天窗格、输入框草稿/补全、媒体缓存与分屏状态机
 │   └── webpage/                     对话内网页卡片与预览共用数据模型与交互原语
 ├── prefs/                           持久化偏好模型、历史归一化与响应式 prefs.Store
 └── workflow/                        审批、计划、待办、交付与面板/会话动作契约（含 PanelTabKind 与面板域信号）
+    └── collabdata/                  协作任务、子会话与面板纯值投影
 ```
 
 - **唯一状态落位与防再膨胀门禁**：新增状态统一按 [spec/tech/app-concurrency.md](spec/tech/app-concurrency.md) 中的「唯一状态落位决策树」与「五条状态所有权铁律」归位（单域私有 UI 状态留在对应垂直业务域 `Host`/`Controller`，严禁塞回 `state`）；机械门禁由全仓统一 `MAX_PKG_PROD_FILES = 20`（零单包文件数特批）、`ALLOWED_STATE_ROOT_FILES`（18 文件封闭清单）、`interaction/` 纯容器禁平铺、`RETIRED_FORBIDDEN_DIRS`（永久拦截 `state/diagnostics` 与 `state/{common,shared,misc}`）、`state/**` 生产代码零跨包转导出别名、`state.App` 顶层字段封闭清单 `allowedStateAppFields` 以及 `Rule 4` 真实包路径可变 UI 状态并发追踪共同守卫（详规则见 [spec/tech/architecture-layout.md](spec/tech/architecture-layout.md) 与 [spec/tech/app-concurrency.md](spec/tech/app-concurrency.md)）。

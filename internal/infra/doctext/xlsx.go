@@ -19,9 +19,11 @@ type xlsxSheetRef struct {
 
 type xlsxCSVParser struct {
 	shared   []string
+	styles   *ExcelStyleBook
 	sc       sheetCollector
 	curCells []sparseCell
 	cellType string
+	styleIdx int
 	cellVal  strings.Builder
 	inRow    bool
 	inCell   bool
@@ -38,7 +40,8 @@ func extractXLSX(raw []byte) (*Result, error) {
 	}
 	budget := newZipBudget()
 	shared := parseXLSXSharedStrings(byName["xl/sharedStrings.xml"], budget)
-	sheets := parseXLSXWorkbookSheets(byName, budget)
+	sheets, date1904 := parseXLSXWorkbookMeta(byName, budget)
+	styles := parseXLSXStyleBook(byName["xl/styles.xml"], date1904, budget)
 	var sections []string
 	totalChars := 0
 	for _, sh := range sheets {
@@ -53,7 +56,7 @@ func extractXLSX(raw []byte) (*Result, error) {
 		if err != nil {
 			continue
 		}
-		if csvBody := parseXLSXSheetCSV(data, shared); csvBody != "" {
+		if csvBody := parseXLSXSheetCSV(data, shared, styles); csvBody != "" {
 			sec := fmt.Sprintf("## %s\n%s", sh.name, csvBody)
 			sections = append(sections, sec)
 			totalChars += len([]rune(sec))
@@ -103,9 +106,28 @@ func parseXLSXSharedStrings(f *zip.File, budget *zipBudget) []string {
 	return out
 }
 
-func parseXLSXWorkbookSheets(byName map[string]*zip.File, budget *zipBudget) []xlsxSheetRef {
+func parseXLSXWorkbookMeta(byName map[string]*zip.File, budget *zipBudget) ([]xlsxSheetRef, bool) {
 	relTargets := parseXLSXRelTargets(byName["xl/_rels/workbook.xml.rels"], budget)
-	return parseXLSXSheetEntries(byName["xl/workbook.xml"], budget, relTargets)
+	wf := byName["xl/workbook.xml"]
+	if wf == nil {
+		return nil, false
+	}
+	data, err := budget.readEntry(wf, 4*1024*1024)
+	if err != nil {
+		return nil, false
+	}
+	return parseXLSXSheetEntriesFromData(data, relTargets), DetectWorkbookDate1904(data)
+}
+
+func parseXLSXStyleBook(sf *zip.File, date1904 bool, budget *zipBudget) *ExcelStyleBook {
+	if sf == nil {
+		return ParseExcelStyleBook(nil, date1904)
+	}
+	data, err := budget.readEntry(sf, 8*1024*1024)
+	if err != nil {
+		return ParseExcelStyleBook(nil, date1904)
+	}
+	return ParseExcelStyleBook(data, date1904)
 }
 
 func parseXLSXRelTargets(rf *zip.File, budget *zipBudget) map[string]string {
@@ -142,14 +164,7 @@ func cleanXLSXRelTarget(target string) string {
 	return strings.TrimPrefix(path.Clean(path.Join("xl", strings.TrimPrefix(target, "/"))), "/")
 }
 
-func parseXLSXSheetEntries(wf *zip.File, budget *zipBudget, relTargets map[string]string) []xlsxSheetRef {
-	if wf == nil {
-		return nil
-	}
-	data, err := budget.readEntry(wf, 4*1024*1024)
-	if err != nil {
-		return nil
-	}
+func parseXLSXSheetEntriesFromData(data []byte, relTargets map[string]string) []xlsxSheetRef {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	var sheets []xlsxSheetRef
 	idx := 0
@@ -189,9 +204,9 @@ func findXMLAttrPair(attrs []xml.Attr, keyA, keyB string) (string, string) {
 	return valA, valB
 }
 
-func parseXLSXSheetCSV(data []byte, shared []string) string {
+func parseXLSXSheetCSV(data []byte, shared []string, styles *ExcelStyleBook) string {
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	p := &xlsxCSVParser{shared: shared}
+	p := &xlsxCSVParser{shared: shared, styles: styles, styleIdx: -1}
 	for !p.sc.stopped {
 		tok, err := dec.Token()
 		if err != nil {
@@ -257,12 +272,17 @@ func (p *xlsxCSVParser) startCell(attrs []xml.Attr) {
 	}
 	p.inCell = true
 	p.cellType = ""
+	p.styleIdx = -1
 	p.cellVal.Reset()
 	refCol := p.colIdx
 	for _, a := range attrs {
 		switch a.Name.Local {
 		case "t":
 			p.cellType = a.Value
+		case "s":
+			if idx, err := strconv.Atoi(strings.TrimSpace(a.Value)); err == nil && idx >= 0 {
+				p.styleIdx = idx
+			}
 		case "r":
 			if c := parseExcelColIndex(a.Value); c >= 0 {
 				refCol = c
@@ -278,7 +298,7 @@ func (p *xlsxCSVParser) endCell() {
 		return
 	}
 	p.inCell = false
-	val := decodeXLSXCSVCell(p.cellType, p.cellVal.String(), p.shared)
+	val := decodeXLSXCSVCell(p.cellType, p.styleIdx, p.cellVal.String(), p.shared, p.styles)
 	if val != "" && len(p.curCells) < 2048 {
 		p.curCells = append(p.curCells, sparseCell{col: p.curCol, val: val})
 	}
@@ -292,7 +312,7 @@ func (p *xlsxCSVParser) endRow() bool {
 	return p.sc.AddRow(p.curCells)
 }
 
-func decodeXLSXCSVCell(cellType, val string, shared []string) string {
+func decodeXLSXCSVCell(cellType string, styleIdx int, val string, shared []string, styles *ExcelStyleBook) string {
 	switch cellType {
 	case "s":
 		if idx, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && idx >= 0 && idx < len(shared) {
@@ -304,7 +324,13 @@ func decodeXLSXCSVCell(cellType, val string, shared []string) string {
 			return "TRUE"
 		}
 		return "FALSE"
+	case "str", "inlineStr", "e":
+		return val
 	default:
+		if styles != nil && styleIdx >= 0 {
+			formatted, _ := styles.FormatNumber(styleIdx, val)
+			return formatted
+		}
 		return val
 	}
 }

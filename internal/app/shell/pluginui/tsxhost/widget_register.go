@@ -72,16 +72,16 @@ func newWidgetHookCtx(host *Host, rec *surfaceRecord) widgetHookCtx {
 		enterModal:   func() { rec.enterModal(host) },
 		leaveModal:   func() { rec.leaveModal(host) },
 		resolveImage: func(pid, ref string, maxSide int) (*ui.Bitmap, bool) {
-			return resolveWidgetImageRef(host, ctrl, pid, ref, maxSide)
+			return resolveWidgetImageRef(host, ctrl, surfaceOrHostLifeCtx(rec, host), pid, ref, maxSide)
 		},
 		imageReadyRev: func() uint64 { return combinedImageReadyRev(host, ctrl) },
-		copyText:      func(text string) { copyWidgetTextAsync(host, pluginID, text) },
+		copyText:      func(text string) { copyWidgetTextAsync(host, surfaceOrHostLifeCtx(rec, host), pluginID, text) },
 	}
 }
 
-func resolveWidgetImageRef(host *Host, ctrl *Controller, pid, ref string, maxSide int) (*ui.Bitmap, bool) {
+func resolveWidgetImageRef(host *Host, ctrl *Controller, lifeCtx context.Context, pid, ref string, maxSide int) (*ui.Bitmap, bool) {
 	if isAssetImageRef(ref) && ctrl != nil {
-		if bmp, ready := ctrl.assetImages.resolve(host, pid, ref, maxSide); ready && bmp != nil {
+		if bmp, ready := ctrl.assetImages.resolve(host, lifeCtx, pid, ref, maxSide); ready && bmp != nil {
 			return bmp, true
 		}
 		if ctrl.assetImages.isDeclaredForPlugin(host, pid, ref) {
@@ -105,16 +105,42 @@ func combinedImageReadyRev(host *Host, ctrl *Controller) uint64 {
 	return rev
 }
 
-func copyWidgetTextAsync(host *Host, pluginID, text string) {
+func copyWidgetTextAsync(host *Host, parentCtx context.Context, pluginID, text string) {
 	if host == nil || host.Interaction.CopyText == nil || len(text) > MaxClipboardCopyBytes {
 		return
 	}
+	if parentCtx == nil {
+		parentCtx = hostBaseCtx(host)
+	}
 	copyFn := host.Interaction.CopyText
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(parentCtx, 2*time.Second)
 		defer cancel()
 		_ = copyFn(ctx, pluginID, text) // 复制按钮直接反馈成功态，偶发剪贴板竞争不阻断 UI 线程
 	}()
+}
+
+func resolveBaseCtx(fn func() context.Context) context.Context {
+	if fn != nil {
+		if ctx := fn(); ctx != nil {
+			return ctx
+		}
+	}
+	return context.Background()
+}
+
+func hostBaseCtx(host *Host) context.Context {
+	if host == nil {
+		return context.Background()
+	}
+	return resolveBaseCtx(host.Lifecycle.BaseCtx)
+}
+
+func surfaceOrHostLifeCtx(rec *surfaceRecord, host *Host) context.Context {
+	if rec != nil && rec.lifeCtx != nil {
+		return rec.lifeCtx
+	}
+	return hostBaseCtx(host)
 }
 
 func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {

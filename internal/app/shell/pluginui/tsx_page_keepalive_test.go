@@ -476,7 +476,7 @@ export default function Header() {
 		CatalogFn: func() []ExternalSlotEntry { return catalog },
 	})
 	defer adapter.CloseTSXHost()
-	// 切回验证段必须关掉空闲回收：机器慢时轮询会超过短 TTL，页面被正常回收后状态归零会误报。
+	// 先关闭空闲回收，避免验证切离/切回保活期间因高负载超过短 TTL 被提前淘汰重挂载。
 	adapter.SetTSXPageKeepAliveLimits(2, 0)
 
 	activePage := ui.NewSignal(pageID)
@@ -524,10 +524,30 @@ export default function Header() {
 	}
 	waitForTestText(t, tt, "hdr-state:1:vis:true")
 
+	// 先等首次可见上报送达：各次 rpc 互不排队，紧接着切离时两次上报可能乱序。
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		mu.Lock()
+		gotTrue := len(hdrVisHistory) > 0 && hdrVisHistory[len(hdrVisHistory)-1]
+		mu.Unlock()
+		if gotTrue {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	reportedVisible := len(hdrVisHistory) > 0 && hdrVisHistory[len(hdrVisHistory)-1]
+	visHistorySnap := append([]bool(nil), hdrVisHistory...)
+	mu.Unlock()
+	if !reportedVisible {
+		t.Fatalf("expected page_header surfaceVisible=true reported after mount, history=%v", visHistorySnap)
+	}
+
 	// 切离后页头 surfaceVisible 转 false 且不立即卸载。
 	activePage.Set("")
 	tt.Frame()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
 		mu.Lock()
@@ -538,12 +558,24 @@ export default function Header() {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	mu.Lock()
+	lastHiddenVis := len(hdrVisHistory) > 0 && !hdrVisHistory[len(hdrVisHistory)-1]
+	visHistorySnap = append([]bool(nil), hdrVisHistory...)
+	pUnHide, hUnHide := unmounted[pageID], unmounted[hdrSurfID]
+	mu.Unlock()
+	if !lastHiddenVis {
+		t.Fatalf("expected page_header surfaceVisible=false reported on page hide, history=%v", visHistorySnap)
+	}
+	if pUnHide != 0 || hUnHide != 0 {
+		t.Fatalf("expected kept-alive page and header not unmounted while hidden, got page=%d header=%d", pUnHide, hUnHide)
+	}
 	if tt.HasText("hdr-state:1:vis:false") || tt.HasText("hdr-state:1:vis:true") {
 		t.Fatal("hidden page_header must not remain visible after leaving page")
 	}
 
 	// 切回后无重挂载且保留页头状态。
 	activePage.Set(pageID)
+	tt.Frame()
 	waitForTestText(t, tt, "hdr-state:1:vis:true")
 	mu.Lock()
 	hdrMounts := mounted[hdrSurfID]
@@ -552,7 +584,7 @@ export default function Header() {
 		t.Fatalf("expected page_header mounted once across hide/show, got %d", hdrMounts)
 	}
 
-	// 切离后等待空闲超时（80ms）：page 与 page_header 必须同步淘汰并发送 UnmountUI。
+	// 保活切回验证完成后再启用短空闲超时（80ms）：切离后 page 与 page_header 必须同步淘汰并发送 UnmountUI。
 	adapter.SetTSXPageKeepAliveLimits(2, 80*time.Millisecond)
 	activePage.Set("")
 	tt.Frame()

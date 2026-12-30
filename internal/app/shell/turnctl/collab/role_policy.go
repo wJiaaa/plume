@@ -317,7 +317,9 @@ func sessionContextFromStore(store *session.Store, sessionID string) rolepolicy.
 	if store == nil || sid == "" {
 		return sc
 	}
-	sum, err := store.Get(context.Background(), sid)
+	ctx, cancel := context.WithTimeout(context.Background(), rolePolicyPruneLookup)
+	defer cancel()
+	sum, err := store.Get(ctx, sid)
 	if err != nil {
 		return sc
 	}

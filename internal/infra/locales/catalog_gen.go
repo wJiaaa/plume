@@ -27375,6 +27375,90 @@ func (msgs Messages) DocPrevSlideCount(count int) string {
 	return Catalog.Format(msgs.locale, "docPrevSlideCount", map[string]any{"count": count})
 }
 
+// DocPrevSearchPlaceholder says "搜索单元格…"
+// in the language the app shows.
+func DocPrevSearchPlaceholder() string {
+	return Catalog.Say("docPrevSearchPlaceholder", nil)
+}
+
+// DocPrevSearchPlaceholder says "搜索单元格…"
+// in the language of msgs.
+func (msgs Messages) DocPrevSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "docPrevSearchPlaceholder", nil)
+}
+
+// DocPrevSearchNoMatch says "无匹配"
+// in the language the app shows.
+func DocPrevSearchNoMatch() string {
+	return Catalog.Say("docPrevSearchNoMatch", nil)
+}
+
+// DocPrevSearchNoMatch says "无匹配"
+// in the language of msgs.
+func (msgs Messages) DocPrevSearchNoMatch() string {
+	return Catalog.Format(msgs.locale, "docPrevSearchNoMatch", nil)
+}
+
+// DocPrevSearchPrev says "上一个匹配"
+// in the language the app shows.
+func DocPrevSearchPrev() string {
+	return Catalog.Say("docPrevSearchPrev", nil)
+}
+
+// DocPrevSearchPrev says "上一个匹配"
+// in the language of msgs.
+func (msgs Messages) DocPrevSearchPrev() string {
+	return Catalog.Format(msgs.locale, "docPrevSearchPrev", nil)
+}
+
+// DocPrevSearchNext says "下一个匹配"
+// in the language the app shows.
+func DocPrevSearchNext() string {
+	return Catalog.Say("docPrevSearchNext", nil)
+}
+
+// DocPrevSearchNext says "下一个匹配"
+// in the language of msgs.
+func (msgs Messages) DocPrevSearchNext() string {
+	return Catalog.Format(msgs.locale, "docPrevSearchNext", nil)
+}
+
+// DocPrevSearchClear says "清除搜索"
+// in the language the app shows.
+func DocPrevSearchClear() string {
+	return Catalog.Say("docPrevSearchClear", nil)
+}
+
+// DocPrevSearchClear says "清除搜索"
+// in the language of msgs.
+func (msgs Messages) DocPrevSearchClear() string {
+	return Catalog.Format(msgs.locale, "docPrevSearchClear", nil)
+}
+
+// DocPrevCopyCell says "复制"
+// in the language the app shows.
+func DocPrevCopyCell() string {
+	return Catalog.Say("docPrevCopyCell", nil)
+}
+
+// DocPrevCopyCell says "复制"
+// in the language of msgs.
+func (msgs Messages) DocPrevCopyCell() string {
+	return Catalog.Format(msgs.locale, "docPrevCopyCell", nil)
+}
+
+// DocPrevCopiedCell says "已复制"
+// in the language the app shows.
+func DocPrevCopiedCell() string {
+	return Catalog.Say("docPrevCopiedCell", nil)
+}
+
+// DocPrevCopiedCell says "已复制"
+// in the language of msgs.
+func (msgs Messages) DocPrevCopiedCell() string {
+	return Catalog.Format(msgs.locale, "docPrevCopiedCell", nil)
+}
+
 // BackdropCardTitle says "首页背景与质感"
 // in the language the app shows.
 func BackdropCardTitle() string {

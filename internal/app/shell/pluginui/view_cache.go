@@ -35,6 +35,7 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 	}
 	mgr := a.cfg.Manager
 	deps := tsxhost.AdapterDeps{
+		BaseCtx:        a.cfg.BaseCtx,
 		CloseModal:     a.CloseNativeModal,
 		Locale:         locales.ActiveLocale,
 		UnavailableErr: htmlhost.ErrManagerClosed,

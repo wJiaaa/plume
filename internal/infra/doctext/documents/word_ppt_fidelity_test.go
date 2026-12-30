@@ -1,10 +1,17 @@
 package documents
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"strings"
 	"testing"
+
+	"plume/internal/infra/doctext/documents/ooxml"
+	"plume/internal/infra/doctext/documents/ppt"
 )
 
 func TestWordFidelityPaginationStylesAndMergedTable(t *testing.T) {
@@ -306,16 +313,173 @@ func TestPPTLongDeckLazyRenderingAndBudget(t *testing.T) {
 		t.Fatalf("前 3 页应首屏即时渲染（不带 slide-lazy）")
 	}
 	lazyCount := strings.Count(h, `class="slide-wrap slide-lazy"`)
-	if lazyCount != slideTotal-pptEagerSlides {
-		t.Fatalf("期望 %d 页启用按视口懒渲染，实际=%d", slideTotal-pptEagerSlides, lazyCount)
+	if lazyCount != slideTotal-ppt.EagerSlides {
+		t.Fatalf("期望 %d 页启用按视口懒渲染，实际=%d", slideTotal-ppt.EagerSlides, lazyCount)
 	}
 	if !strings.Contains(h, `contain-intrinsic-size:auto 820px`) {
 		t.Fatalf("懒渲染幻灯片必须携带 contain-intrinsic-size 防滚动条跳动")
 	}
-	if lazyImgs := strings.Count(h, `loading="lazy" decoding="async"`); lazyImgs != slideTotal-pptEagerSlides {
-		t.Fatalf("期望 %d 张非首屏图片启用 loading=lazy，实际=%d", slideTotal-pptEagerSlides, lazyImgs)
+	if lazyImgs := strings.Count(h, `loading="lazy" decoding="async"`); lazyImgs != slideTotal-ppt.EagerSlides {
+		t.Fatalf("期望 %d 张非首屏图片启用 loading=lazy，实际=%d", slideTotal-ppt.EagerSlides, lazyImgs)
 	}
 	if !strings.Contains(h, "第 65 页标题") {
 		t.Fatalf("末页内容缺失")
+	}
+}
+
+func buildLargeOpaquePNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	var seed uint32 = 0x9E3779B9
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			seed ^= seed << 13
+			seed ^= seed >> 17
+			seed ^= seed << 5
+			img.SetRGBA(x, y, color.RGBA{
+				R: uint8(seed),
+				G: uint8(seed >> 8),
+				B: uint8(seed >> 16),
+				A: 255,
+			})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestWordAndPPTImageCompressionAndOmittedPlaceholder(t *testing.T) {
+	largePNG := buildLargeOpaquePNG(t, 1800, 1200)
+	if len(largePNG) <= ooxml.InlineImgCompressThreshold {
+		t.Fatalf("测试样本 PNG 应大于压缩阈值，got=%d", len(largePNG))
+	}
+
+	docxRaw := buildTestZip(t, map[string][]byte{
+		"word/_rels/document.xml.rels": []byte(`<?xml version="1.0"?><Relationships>
+			<Relationship Id="rBig" Target="media/photo.png"/>
+			<Relationship Id="rEmf" Target="media/vector.emf"/>
+		</Relationships>`),
+		"word/media/photo.png":  largePNG,
+		"word/media/vector.emf": []byte("emf-binary"),
+		"word/document.xml": []byte(`<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><w:body>
+			<w:p><w:r><a:blip r:embed="rBig"/></w:r></w:p>
+			<w:p><w:r><a:blip r:embed="rEmf"/></w:r></w:p>
+		</w:body></w:document>`),
+	})
+
+	prev, err := ParseBytes(context.Background(), "images.docx", docxRaw)
+	if err != nil {
+		t.Fatalf("ParseBytes images.docx failed: %v", err)
+	}
+	if !strings.Contains(prev.HTML, "data:image/jpeg;base64,") {
+		t.Fatalf("不透明大 PNG 应自动降采样并压缩为 JPEG data URI，len(raw)=%d", len(largePNG))
+	}
+	if len(prev.HTML) >= len(largePNG) {
+		t.Fatalf("压缩后的整份 HTML (%d) 应明显小于未压缩大图 (%d)", len(prev.HTML), len(largePNG))
+	}
+	if !strings.Contains(prev.HTML, "doc-img-omitted") || !strings.Contains(prev.HTML, "EMF") {
+		t.Fatalf("不支持的 EMF 图片应显示显式占位提示，html=%s", prev.HTML)
+	}
+}
+
+func TestPPTVectorShapesArrowsSmartArtAndCharts(t *testing.T) {
+	pptxRaw := buildTestZip(t, map[string][]byte{
+		"ppt/presentation.xml": []byte(`<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+			<p:sldSz cx="12192000" cy="6858000"/>
+			<p:sldIdLst><p:sldId id="256" r:id="rS1"/></p:sldIdLst>
+		</p:presentation>`),
+		"ppt/_rels/presentation.xml.rels": []byte(`<?xml version="1.0"?><Relationships><Relationship Id="rS1" Target="slides/slide1.xml"/></Relationships>`),
+		"ppt/slides/_rels/slide1.xml.rels": []byte(`<?xml version="1.0"?><Relationships>
+			<Relationship Id="rChart1" Target="../charts/chart1.xml"/>
+			<Relationship Id="rData1" Target="../diagrams/data1.xml"/>
+			<Relationship Id="rDraw1" Target="../diagrams/drawing1.xml"/>
+			<Relationship Id="rData2" Target="../diagrams/data2.xml"/>
+		</Relationships>`),
+		"ppt/charts/chart1.xml": []byte(`<?xml version="1.0"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+			<c:chart>
+				<c:title><c:tx><c:rich><a:p><a:r><a:t>季度营收对比</a:t></a:r></a:p></c:rich></c:tx></c:title>
+				<c:plotArea><c:barChart>
+					<c:ser>
+						<c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>2025</c:v></c:pt></c:strCache></c:strRef></c:tx>
+						<c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:strCache></c:strRef></c:cat>
+						<c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>120</c:v></c:pt><c:pt idx="1"><c:v>180</c:v></c:pt></c:numCache></c:numRef></c:val>
+					</c:ser>
+				</c:barChart></c:plotArea>
+			</c:chart>
+		</c:chartSpace>`),
+		"ppt/diagrams/drawing1.xml": []byte(`<?xml version="1.0"?><dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+			<dsp:spTree>
+				<dsp:sp>
+					<dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="500"/></a:xfrm><a:prstGeom prst="hexagon"/><a:solidFill><a:srgbClr val="2563EB"/></a:solidFill></dsp:spPr>
+					<dsp:txBody><a:p><a:r><a:t>预排版SmartArt节点</a:t></a:r></a:p></dsp:txBody>
+				</dsp:sp>
+			</dsp:spTree>
+		</dsp:drawing>`),
+		"ppt/diagrams/data2.xml": []byte(`<?xml version="1.0"?><dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+			<dgm:ptLst>
+				<dgm:pt modelId="1" type="node"><dgm:t><a:p><a:r><a:t>需求评审</a:t></a:r></a:p></dgm:t></dgm:pt>
+				<dgm:pt modelId="2" type="node"><dgm:t><a:p><a:r><a:t>灰度发布</a:t></a:r></a:p></dgm:t></dgm:pt>
+			</dgm:ptLst>
+		</dgm:dataModel>`),
+		"ppt/slides/slide1.xml": []byte(`<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree>
+			<p:sp>
+				<p:spPr>
+					<a:xfrm><a:off x="600000" y="600000"/><a:ext cx="2400000" cy="900000"/></a:xfrm>
+					<a:prstGeom prst="rightArrow"/>
+					<a:solidFill><a:srgbClr val="10B981"/></a:solidFill>
+				</p:spPr>
+				<p:txBody><a:p><a:r><a:t>推进箭头</a:t></a:r></a:p></p:txBody>
+			</p:sp>
+			<p:cxnSp>
+				<p:spPr>
+					<a:xfrm><a:off x="3200000" y="600000"/><a:ext cx="1800000" cy="900000"/></a:xfrm>
+					<a:ln w="25400"><a:solidFill><a:srgbClr val="F59E0B"/></a:solidFill><a:tailEnd type="triangle"/></a:ln>
+				</p:spPr>
+			</p:cxnSp>
+			<p:graphicFrame>
+				<p:xfrm><a:off x="600000" y="1800000"/><a:ext cx="5000000" cy="3000000"/></p:xfrm>
+				<a:graphic><a:graphicData><c:chart r:id="rChart1"/></a:graphicData></a:graphic>
+			</p:graphicFrame>
+			<p:graphicFrame>
+				<p:xfrm><a:off x="6000000" y="1800000"/><a:ext cx="5000000" cy="1800000"/></p:xfrm>
+				<a:graphic><a:graphicData><dgm:relIds r:dm="rData1"/></a:graphicData></a:graphic>
+			</p:graphicFrame>
+			<p:graphicFrame>
+				<p:xfrm><a:off x="6000000" y="4000000"/><a:ext cx="5000000" cy="1800000"/></p:xfrm>
+				<a:graphic><a:graphicData><dgm:relIds r:dm="rData2"/></a:graphicData></a:graphic>
+			</p:graphicFrame>
+		</p:spTree></p:cSld></p:sld>`),
+	})
+
+	prev, err := ParseBytes(context.Background(), "rich-visuals.pptx", pptxRaw)
+	if err != nil {
+		t.Fatalf("ParseBytes rich-visuals.pptx failed: %v", err)
+	}
+	h := prev.HTML
+	for _, want := range []string{
+		StrictHTMLCSP,
+		`class="slide-geom-svg"`,
+		`推进箭头`,
+		`class="slide-el slide-line-svg"`,
+		`<polygon points=`,
+		`季度营收对比`,
+		`class="slide-chart-svg"`,
+		`fill="#`,
+		`Q1`,
+		`Q2`,
+		`预排版SmartArt节点`,
+		`class="slide-el slide-smartart"`,
+		`需求评审`,
+		`灰度发布`,
+	} {
+		if !strings.Contains(h, want) {
+			t.Fatalf("pptx rich visual html missing %q\nhtml=%s", want, h)
+		}
+	}
+	if strings.Contains(h, "<script") {
+		t.Fatal("静态 SVG 输出绝不能包含 <script>")
 	}
 }

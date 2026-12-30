@@ -61,7 +61,7 @@ func TestAnswerSlidesLaterQuestionsDown(t *testing.T) {
 	if chartImagesDiffer(first, again.Image()) {
 		t.Fatal("恢复已作答的测验，第一帧就应在最终位置")
 	}
-	if !again.HasText("一加一得二。") || !again.HasText("已答 1 / 2 题") {
+	if !again.HasText("一加一得二。") || !again.HasText("1 of 2 answered") {
 		t.Fatalf("恢复后应保留解析与进度，texts=%q", again.Texts())
 	}
 }

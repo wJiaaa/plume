@@ -19,7 +19,7 @@ import (
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	webstorage "plume/internal/app/desktop/bridge/web/storage"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 	"plume/internal/infra/locales"
 )
 

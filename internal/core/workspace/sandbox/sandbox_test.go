@@ -147,3 +147,67 @@ func TestSeatbeltWorkspaceWriteDeniesShellProfilesAndGitConfigDir(t *testing.T) 
 		t.Errorf("Seatbelt workspace-write 后置 deny 缺少 %s", wantGitDir)
 	}
 }
+
+func TestSeatbeltGitHardeningAndLinkedWorktreeEnforcement(t *testing.T) {
+	ws := t.TempDir()
+	wsCanon := workspace.Canonical(ws)
+	prof := SeatbeltProfile(Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: ws})
+	for _, want := range []string{
+		sbplString(filepath.Join(wsCanon, ".git", "commondir")),
+		sbplString(filepath.Join(wsCanon, ".git", "objects", "info", "alternates")),
+		sbplString(filepath.Join(wsCanon, ".git", "objects", "info", "http-alternates")),
+		`(modules|worktrees)/.+/(config|config\.worktree|commondir|hooks(/.*)?|objects/info/(alternates|http-alternates))`,
+	} {
+		if !strings.Contains(prof, want) {
+			t.Errorf("SeatbeltProfile 缺少 .git 纵深防御规则 %q：\n%s", want, prof)
+		}
+	}
+
+	// 链表工作树根目录的 .git 为普通文件时，必须追加 (literal "<ws>/.git") 写拦截。
+	wsLinked := t.TempDir()
+	gitPtr := filepath.Join(wsLinked, ".git")
+	if err := os.WriteFile(gitPtr, []byte("gitdir: /tmp/main/.git/worktrees/w1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profLinked := SeatbeltProfile(Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: wsLinked})
+	wantPtrRule := "(literal " + sbplString(filepath.Join(workspace.Canonical(wsLinked), ".git")) + ")"
+	if !strings.Contains(profLinked, wantPtrRule) {
+		t.Errorf("链表工作树 .git 指针文件缺少 literal 拦截规则 %q：\n%s", wantPtrRule, profLinked)
+	}
+
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	if _, ok := ProbeSeatbelt(); !ok {
+		t.Skip("当前沙箱环境中不可嵌套 sandbox-exec")
+	}
+
+	// 真实 macOS Seatbelt 内核执行验证：worktree config / commondir 写入被阻断，worktree index 仍可写。
+	wtDir := filepath.Join(ws, ".git", "worktrees", "wt1")
+	if err := os.MkdirAll(wtDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, blockedCmd := range []string{
+		"echo evil > .git/commondir",
+		"echo evil > .git/worktrees/wt1/config",
+	} {
+		prep, err := PrepareCommand(context.Background(), Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: ws}, blockedCmd, ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, runErr := prep.Cmd.CombinedOutput()
+		prep.Cleanup()
+		if runErr == nil {
+			t.Fatalf("Seatbelt 应阻止 %q，但执行成功：%s", blockedCmd, out)
+		}
+	}
+	prepIndex, err := PrepareCommand(context.Background(), Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: ws}, "echo ok > .git/worktrees/wt1/index", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, runErr := prepIndex.Cmd.CombinedOutput()
+	prepIndex.Cleanup()
+	if runErr != nil {
+		t.Fatalf("Seatbelt 不应误杀普通 git worktree index 写入：%v %s", runErr, out)
+	}
+}

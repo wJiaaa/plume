@@ -16,10 +16,10 @@ import (
 	"plume/internal/app/chat/tools/subagentcards"
 	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
 	"plume/internal/app/state"
-	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent/delivery"
 )
 

@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"plume/internal/app/state/extensions/collabdata"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/infra/locales"
 )
 

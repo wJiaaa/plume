@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"plume/internal/app/shell/turnctl/collab"
-	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )

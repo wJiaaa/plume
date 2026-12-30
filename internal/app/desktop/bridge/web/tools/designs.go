@@ -10,7 +10,7 @@ import (
 	"html"
 	"strings"
 
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 	"plume/internal/infra/locales"
 )
 

@@ -24,7 +24,7 @@ import (
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webprev "plume/internal/app/desktop/bridge/web/preview"
 	websearchrunner "plume/internal/app/desktop/bridge/web/search"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 )
 
 const maxBridgeRequestBytes = 32 * 1024

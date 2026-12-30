@@ -130,6 +130,52 @@ func TestParseXLSXLimitsAndNumeric(t *testing.T) {
 	}
 }
 
+func TestParseXLSXStylesDateCurrencyAndMergeCells(t *testing.T) {
+	raw := buildTestZip(t, map[string][]byte{
+		"xl/workbook.xml":            []byte(`<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="季度汇总" sheetId="1" r:id="rId1"/></sheets></workbook>`),
+		"xl/_rels/workbook.xml.rels": []byte(`<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`),
+		"xl/sharedStrings.xml":       []byte(`<?xml version="1.0"?><sst><si><t>2025 Q1 经营报表</t></si><si><t>日期</t></si><si><t>营收</t></si><si><t>同比</t></si></sst>`),
+		"xl/styles.xml": []byte(`<?xml version="1.0"?><styleSheet>
+			<numFmts count="2">
+				<numFmt numFmtId="164" formatCode="[$¥-804]#,##0.00"/>
+				<numFmt numFmtId="165" formatCode="0.0%"/>
+			</numFmts>
+			<cellXfs count="4">
+				<xf numFmtId="0"/>
+				<xf numFmtId="14"/>
+				<xf numFmtId="164"/>
+				<xf numFmtId="165"/>
+			</cellXfs>
+		</styleSheet>`),
+		"xl/worksheets/sheet1.xml": []byte(`<?xml version="1.0"?><worksheet>
+			<sheetData>
+				<row r="1"><c r="A1" t="s"><v>0</v></c></row>
+				<row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2" t="s"><v>2</v></c><c r="C2" t="s"><v>3</v></c></row>
+				<row r="3"><c r="A3" s="1"><v>45678</v></c><c r="B3" s="2"><v>88500.5</v></c><c r="C3" s="3"><v>0.185</v></c></row>
+			</sheetData>
+			<mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells>
+		</worksheet>`),
+	})
+
+	prev, err := ParseBytes(context.Background(), "report.xlsx", raw)
+	if err != nil {
+		t.Fatalf("ParseBytes report.xlsx failed: %v", err)
+	}
+	tbl := prev.Tables[0]
+	if tbl.Rows[0][0].MergeCols != 3 || tbl.Rows[0][0].MergeRange != "A1:C1" || !tbl.Rows[0][1].MergeCovered || !tbl.Rows[0][2].MergeCovered {
+		t.Fatalf("A1:C1 合并单元格解析异常：row0=%+v", tbl.Rows[0])
+	}
+	if tbl.Rows[2][0].Text != "2025-01-21" || tbl.Rows[2][0].Numeric {
+		t.Fatalf("A3 日期格式化异常：%+v", tbl.Rows[2][0])
+	}
+	if tbl.Rows[2][1].Text != "¥88,500.50" || !tbl.Rows[2][1].Numeric {
+		t.Fatalf("B3 货币格式化异常：%+v", tbl.Rows[2][1])
+	}
+	if tbl.Rows[2][2].Text != "18.5%" || !tbl.Rows[2][2].Numeric {
+		t.Fatalf("C3 百分比格式化异常：%+v", tbl.Rows[2][2])
+	}
+}
+
 func TestParseXLSBAndODS(t *testing.T) {
 	// 1. 最小 XLSB（BIFF12）
 	writeVarInt := func(buf *bytes.Buffer, v uint32) {
@@ -218,6 +264,19 @@ func TestParseXLSBAndODS(t *testing.T) {
 
 func buildMinimalBIFF8XLS(t *testing.T, encrypted bool) []byte {
 	t.Helper()
+	const (
+		recBOF        uint16 = 0x0809
+		recEOF        uint16 = 0x000A
+		recFilePass   uint16 = 0x002F
+		recBoundSheet uint16 = 0x0085
+		recSST        uint16 = 0x00FC
+		recLabelSST   uint16 = 0x00FD
+		recNumber     uint16 = 0x0203
+		recRK         uint16 = 0x027E
+		endOfChain    uint32 = 0xFFFFFFFE
+		freeSect      uint32 = 0xFFFFFFFF
+	)
+	cfbfMagic := []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
 	rec := func(id uint16, payload []byte) []byte {
 		out := make([]byte, 4+len(payload))
 		binary.LittleEndian.PutUint16(out[0:2], id)
@@ -230,9 +289,9 @@ func buildMinimalBIFF8XLS(t *testing.T, encrypted bool) []byte {
 	bofGlobal := make([]byte, 16)
 	binary.LittleEndian.PutUint16(bofGlobal[0:2], 0x0600) // BIFF8
 	binary.LittleEndian.PutUint16(bofGlobal[2:4], 0x0005) // Workbook globals
-	wb.Write(rec(biffRecBOF, bofGlobal))
+	wb.Write(rec(recBOF, bofGlobal))
 	if encrypted {
-		wb.Write(rec(biffRecFilePass, []byte{0, 0, 0, 0}))
+		wb.Write(rec(recFilePass, []byte{0, 0, 0, 0}))
 	}
 
 	// SST: 1 条字符串 "LegacyXLS"
@@ -242,7 +301,7 @@ func buildMinimalBIFF8XLS(t *testing.T, encrypted bool) []byte {
 	_ = binary.Write(&sst, binary.LittleEndian, uint16(len("LegacyXLS")))
 	sst.WriteByte(0x00)
 	sst.WriteString("LegacyXLS")
-	sstRec := rec(biffRecSST, sst.Bytes())
+	sstRec := rec(recSST, sst.Bytes())
 
 	// 占位 BoundSheet（稍后回填 sheetOffset）
 	bsPayload := make([]byte, 8+len("Data"))
@@ -251,9 +310,9 @@ func buildMinimalBIFF8XLS(t *testing.T, encrypted bool) []byte {
 	bsPayload[7] = 0x00
 	copy(bsPayload[8:], "Data")
 	bsPos := wb.Len() + 4
-	wb.Write(rec(biffRecBoundSheet, bsPayload))
+	wb.Write(rec(recBoundSheet, bsPayload))
 	wb.Write(sstRec)
-	wb.Write(rec(biffRecEOF, nil))
+	wb.Write(rec(recEOF, nil))
 
 	sheetOffset := uint32(wb.Len())
 	wbBytes := wb.Bytes()
@@ -263,26 +322,26 @@ func buildMinimalBIFF8XLS(t *testing.T, encrypted bool) []byte {
 	bofSheet := make([]byte, 16)
 	binary.LittleEndian.PutUint16(bofSheet[0:2], 0x0600)
 	binary.LittleEndian.PutUint16(bofSheet[2:4], 0x0010)
-	sheet.Write(rec(biffRecBOF, bofSheet))
+	sheet.Write(rec(recBOF, bofSheet))
 
 	lbl := make([]byte, 10)
 	binary.LittleEndian.PutUint16(lbl[0:2], 0)
 	binary.LittleEndian.PutUint16(lbl[2:4], 0)
 	binary.LittleEndian.PutUint32(lbl[6:10], 0)
-	sheet.Write(rec(biffRecLabelSST, lbl))
+	sheet.Write(rec(recLabelSST, lbl))
 
 	num := make([]byte, 14)
 	binary.LittleEndian.PutUint16(num[0:2], 0)
 	binary.LittleEndian.PutUint16(num[2:4], 1)
 	binary.LittleEndian.PutUint64(num[6:14], math.Float64bits(314.15))
-	sheet.Write(rec(biffRecNumber, num))
+	sheet.Write(rec(recNumber, num))
 
 	rkRec := make([]byte, 10)
 	binary.LittleEndian.PutUint16(rkRec[0:2], 0)
 	binary.LittleEndian.PutUint16(rkRec[2:4], 2)
 	binary.LittleEndian.PutUint32(rkRec[6:10], (uint32(78)<<2)|0x02)
-	sheet.Write(rec(biffRecRK, rkRec))
-	sheet.Write(rec(biffRecEOF, nil))
+	sheet.Write(rec(recRK, rkRec))
+	sheet.Write(rec(recEOF, nil))
 
 	stream := append(wbBytes, sheet.Bytes()...)
 
@@ -304,24 +363,24 @@ func buildMinimalBIFF8XLS(t *testing.T, encrypted bool) []byte {
 	binary.LittleEndian.PutUint32(out[44:48], 1) // 1 FAT sector
 	binary.LittleEndian.PutUint32(out[48:52], 1) // First Dir sector = 1
 	binary.LittleEndian.PutUint32(out[56:60], 4096)
-	binary.LittleEndian.PutUint32(out[60:64], cfbfEndOfChain)
-	binary.LittleEndian.PutUint32(out[68:72], cfbfEndOfChain)
+	binary.LittleEndian.PutUint32(out[60:64], endOfChain)
+	binary.LittleEndian.PutUint32(out[68:72], endOfChain)
 	for i := 0; i < 109; i++ {
-		binary.LittleEndian.PutUint32(out[76+i*4:80+i*4], cfbfFreeSect)
+		binary.LittleEndian.PutUint32(out[76+i*4:80+i*4], freeSect)
 	}
 	binary.LittleEndian.PutUint32(out[76:80], 0) // FAT at sector 0
 
 	// Sector 0: FAT
 	fatOff := 512
 	for i := 0; i < 128; i++ {
-		binary.LittleEndian.PutUint32(out[fatOff+i*4:fatOff+i*4+4], cfbfFreeSect)
+		binary.LittleEndian.PutUint32(out[fatOff+i*4:fatOff+i*4+4], freeSect)
 	}
 	binary.LittleEndian.PutUint32(out[fatOff+0:fatOff+4], 0xFFFFFFFD) // FATSECT
-	binary.LittleEndian.PutUint32(out[fatOff+4:fatOff+8], cfbfEndOfChain)
+	binary.LittleEndian.PutUint32(out[fatOff+4:fatOff+8], endOfChain)
 	for i := 0; i < streamSects; i++ {
 		next := uint32(2 + i + 1)
 		if i == streamSects-1 {
-			next = cfbfEndOfChain
+			next = endOfChain
 		}
 		binary.LittleEndian.PutUint32(out[fatOff+(2+i)*4:fatOff+(2+i)*4+4], next)
 	}
@@ -336,7 +395,7 @@ func buildMinimalBIFF8XLS(t *testing.T, encrypted bool) []byte {
 	}
 	writeDirName(out[dirOff:dirOff+128], "Root Entry")
 	out[dirOff+66] = 5
-	binary.LittleEndian.PutUint32(out[dirOff+116:dirOff+120], cfbfEndOfChain)
+	binary.LittleEndian.PutUint32(out[dirOff+116:dirOff+120], endOfChain)
 
 	wbDir := out[dirOff+128 : dirOff+256]
 	writeDirName(wbDir, "Workbook")

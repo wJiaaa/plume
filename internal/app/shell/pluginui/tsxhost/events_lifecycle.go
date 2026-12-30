@@ -498,8 +498,9 @@ func (b *pluginHostBridge) unmountOrphanAsync(id *mountedIdentity) {
 		Reason:    "closed_during_mount",
 		MountSeq:  id.mountSeq,
 	}
+	parentCtx := hostBaseCtx(b.host)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
 		defer cancel()
 		_ = unmountFn(ctx, pluginID, id.instanceGen, body) // 挂载竞态收尾清理失败可安全忽略
 	}()

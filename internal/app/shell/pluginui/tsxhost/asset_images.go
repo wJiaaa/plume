@@ -99,10 +99,14 @@ func (s *pluginAssetImageStore) pluginEpoch(pluginID string) *atomic.Uint64 {
 
 func (s *pluginAssetImageStore) resolve(
 	host *Host,
+	lifeCtx context.Context,
 	pluginID, rawRef string,
 	maxSide int,
 ) (*ui.Bitmap, bool) {
 	if s == nil || host == nil || host.Lifecycle.StagedUIAssets == nil {
+		return nil, false
+	}
+	if lifeCtx != nil && lifeCtx.Err() != nil {
 		return nil, false
 	}
 	pid := strings.TrimSpace(pluginID)
@@ -142,8 +146,11 @@ func (s *pluginAssetImageStore) resolve(
 	if uiCtx != nil {
 		go func() {
 			defer s.inflight.Delete(key)
+			if lifeCtx != nil && lifeCtx.Err() != nil {
+				return
+			}
 			bmp := loadAndDecodeStagedImage(stagedDir, relUI, normSide)
-			if epochPtr.Load() != startEpoch {
+			if epochPtr.Load() != startEpoch || (lifeCtx != nil && lifeCtx.Err() != nil) {
 				return
 			}
 			s.entries.Store(key, &assetImageEntry{ready: true, bmp: bmp})

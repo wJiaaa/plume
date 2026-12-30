@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -69,7 +70,7 @@ func ExecuteAction(
 		nextValues = map[string]any{}
 	}
 	evalScope := buildActionScope(dataScope, st.defaults, nextValues, calcScope, localScope)
-	budget := newChoiceBudget(st.choices)
+	budget := newChoiceBudget(st.choices, MaxEvalSteps)
 	changed := false
 
 	for _, stmt := range stmts {
@@ -88,11 +89,11 @@ func ExecuteAction(
 		if err := validateActionTarget(target, st.defaults, nextValues, calcScope); err != nil {
 			return false, err
 		}
-		val, err := evalExprWithBudget(rhs, evalScope, budget, 0)
+		val, err := dsl.EvalExprWithBudget(rhs, evalScope, budget, 0)
 		if err != nil {
 			return false, fmt.Errorf("action_eval on %q: %w", target, err)
 		}
-		if err := checkValueSize(val, budget); err != nil {
+		if err := dsl.CheckValueSize(val, budget); err != nil {
 			return false, fmt.Errorf("action_eval on %q: %w", target, err)
 		}
 		prev, existed := nextValues[target]
@@ -268,7 +269,7 @@ func validateActionTarget(target string, defaults, values, calcScope map[string]
 	if target == "true" || target == "false" || target == "null" || target == "nil" {
 		return fmt.Errorf("action_syntax: reserved identifier %q", target)
 	}
-	if isForbiddenPropName(target) {
+	if dsl.IsForbiddenPropName(target) {
 		return fmt.Errorf("unsafe_prop: variable %q is forbidden", target)
 	}
 	if _, ok := defaults[target]; ok {

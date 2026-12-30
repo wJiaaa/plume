@@ -25,16 +25,20 @@ type WeatherLabels struct {
 	NoHours string
 }
 
-// WithDefaults 用中文缺省文案补齐空白项。
+// WithDefaults 用中性英文缺省文案补齐空白项，供脱离宿主语言包的渲染使用。
 func (l WeatherLabels) WithDefaults() WeatherLabels {
-	for i, def := range []string{"", "晴", "多云", "阴", "小雨", "雨", "大雨", "雷雨", "雪", "雾", "大风"} {
+	for i, def := range []string{"", "Clear", "Partly cloudy", "Cloudy", "Light rain", "Rain", "Heavy rain", "Thunderstorm", "Snow", "Fog", "Windy"} {
 		if l.Skies[i] == "" {
 			l.Skies[i] = def
 		}
 	}
 	return WeatherLabels{
-		Skies: l.Skies, Feels: cmp.Or(l.Feels, "体感 {n}"), Low: cmp.Or(l.Low, "最低 {n}"), Humid: cmp.Or(l.Humid, "湿度 {n}"),
-		Hours: cmp.Or(l.Hours, "逐时气温"), NoHours: cmp.Or(l.NoHours, "没有这一天的逐时预报"),
+		Skies:   l.Skies,
+		Feels:   cmp.Or(l.Feels, "Feels like {n}"),
+		Low:     cmp.Or(l.Low, "Low {n}"),
+		Humid:   cmp.Or(l.Humid, "Humidity {n}"),
+		Hours:   cmp.Or(l.Hours, "Hourly temperature"),
+		NoHours: cmp.Or(l.NoHours, "No hourly forecast for this day"),
 	}
 }
 

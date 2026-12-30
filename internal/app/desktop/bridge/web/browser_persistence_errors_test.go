@@ -17,7 +17,7 @@ import (
 	"plume/internal/app/desktop/bridge/web/chromesync"
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webstorage "plume/internal/app/desktop/bridge/web/storage"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 )
 
 type failingCompLoadHandle struct {

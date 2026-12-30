@@ -1,4 +1,4 @@
-// panel_preview_image.go 负责图片头探测、防解压炸弹校验、跨平台降采样、SVG 矢量/预光栅化、macOS sips 通道与按需像素位图解码。
+// panel_preview_image.go 负责图片头探测、防解压炸弹校验、跨平台降采样、SVG 矢量/预光栅化、macOS sips 通道（含 AVIF/ICO/HEIC/TIFF）与按需像素位图解码。
 package preview
 
 import (
@@ -99,6 +99,15 @@ func loadImagePreview(ctx context.Context, filePath string, size int64) imagePre
 	return loadImagePreviewWith(ctx, filePath, size, runtime.GOOS == "darwin", rasterizeScaledImageSIPS)
 }
 
+func isNativeOnlyPreviewImageExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".avif", ".ico", ".heic", ".heif", ".tif", ".tiff":
+		return true
+	default:
+		return false
+	}
+}
+
 func loadImagePreviewWith(
 	ctx context.Context,
 	filePath string,
@@ -123,8 +132,8 @@ func loadImagePreviewWith(
 		return imagePreviewResult{FallbackReason: FallbackImageTooLarge}
 	}
 
-	// AVIF / ICO 无纯 Go 解码器，跳过 Go 通道直接走平台 sips 转 PNG 解码。
-	needsNative := ext == ".avif" || ext == ".ico"
+	// AVIF / ICO / HEIC / HEIF / TIFF 无纯 Go 解码器，跳过 Go 通道直接走平台 sips 转 PNG 解码。
+	needsNative := isNativeOnlyPreviewImageExt(ext)
 	origW, origH, format, hasDim := 0, 0, "", false
 	if !needsNative {
 		origW, origH, format, hasDim = probeImageHeader(filePath)
@@ -292,7 +301,7 @@ func (a *view) maybeStartPixelatedDecode(st *TabState) {
 			return
 		}
 		var bmp *ui.Bitmap
-		if ext == ".avif" || ext == ".ico" {
+		if isNativeOnlyPreviewImageExt(ext) {
 			if runtime.GOOS == "darwin" {
 				bmp = rasterizeScaledImageSIPS(parentCtx, filePath, previewImageMaxSide)
 			}

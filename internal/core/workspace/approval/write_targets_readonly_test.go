@@ -171,3 +171,25 @@ func TestStrictReadOnlyOptionWhitelistBlocksGNUAbbreviations(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalWriteTargetsUnifiedHostProtectedPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ws := filepath.Join(home, "proj")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scope := workspace.Scope{CWD: ws, DataDir: filepath.Join(home, ".plume-mygo")}
+
+	for _, cmd := range []string{
+		`echo x > ~/.config/git/config`,
+		`echo x > ~/.docker/config.json`,
+		`echo x > ~/chatgpt_auth.json`,
+		`echo x > ~/.zshrc`,
+	} {
+		r := AssessCommand(cmd, scope, PermissionAuto)
+		if !r.Risky {
+			t.Errorf("统一宿主保护清单目标写入在 PermissionAuto 下必须拦截：%s", cmd)
+		}
+	}
+}

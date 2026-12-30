@@ -16,7 +16,7 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )

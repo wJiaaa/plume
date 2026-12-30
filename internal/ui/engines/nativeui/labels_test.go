@@ -8,6 +8,9 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/engines/nativeui/figure"
+	"plume/internal/ui/engines/nativeui/quiz"
 )
 
 func TestLabelsWithDefaultsNeutralEnglish(t *testing.T) {
@@ -46,6 +49,59 @@ func TestLabelsWithDefaultsNeutralEnglish(t *testing.T) {
 	}
 	if gotAria := chartAriaLabel("", "", "统计图表"); gotAria != "统计图表" {
 		t.Fatalf("chartAriaLabel custom fallback = %q, want %q", gotAria, "统计图表")
+	}
+
+	// 校验子包 quiz / figure 全部默认兜底均为非空中性英文，杜绝硬编码中文回流。
+	ql := (quiz.Labels{}).WithDefaults()
+	dl := (quiz.DeckLabels{}).WithDefaults()
+	diagL := (figure.DiagramLabels{}).WithDefaults()
+	wl := (figure.WeatherLabels{}).WithDefaults()
+	subChecks := map[string]string{
+		"quiz.True":       ql.True,
+		"quiz.False":      ql.False,
+		"quiz.Multiple":   ql.Multiple,
+		"quiz.Confirm":    ql.Confirm,
+		"quiz.Correct":    ql.Correct,
+		"quiz.Wrong":      ql.Wrong,
+		"quiz.Partial":    ql.Partial,
+		"quiz.Unscored":   ql.Unscored,
+		"quiz.Progress":   ql.Progress,
+		"quiz.Submit":     ql.Submit,
+		"quiz.Score":      ql.Score,
+		"quiz.Points":     ql.Points,
+		"quiz.Summary":    ql.Summary,
+		"quiz.Retry":      ql.Retry,
+		"quiz.Joiner":     ql.Joiner,
+		"deck.Hint":       dl.Hint,
+		"deck.Known":      dl.Known,
+		"deck.Unknown":    dl.Unknown,
+		"deck.Position":   dl.Position,
+		"deck.Summary":    dl.Summary,
+		"deck.Practice":   dl.Practice,
+		"deck.Restart":    dl.Restart,
+		"deck.Remaining":  dl.Remaining,
+		"diagram.Hint":    diagL.Hint,
+		"diagram.Back":    diagL.Back,
+		"diagram.Next":    diagL.Next,
+		"diagram.Restart": diagL.Restart,
+		"weather.Feels":   wl.Feels,
+		"weather.Low":     wl.Low,
+		"weather.Humid":   wl.Humid,
+		"weather.Hours":   wl.Hours,
+		"weather.NoHours": wl.NoHours,
+	}
+	for i := 1; i < len(wl.Skies); i++ {
+		subChecks[fmt.Sprintf("weather.Skies[%d]", i)] = wl.Skies[i]
+	}
+	for name, val := range subChecks {
+		if strings.TrimSpace(val) == "" {
+			t.Fatalf("%s default should not be empty", name)
+		}
+		for _, r := range val {
+			if r >= 0x3000 && r <= 0x9FFF || r >= 0xFF00 && r <= 0xFFEF {
+				t.Fatalf("%s contains CJK/fullwidth rune %q in %q", name, r, val)
+			}
+		}
 	}
 }
 

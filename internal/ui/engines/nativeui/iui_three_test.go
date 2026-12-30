@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -383,10 +384,10 @@ func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
 	if len(spans) != 2 || spans[0].Text != "12/20 " || spans[1].Text != "17,908 元" {
 		t.Fatalf("unexpected readout spans: %+v", spans)
 	}
-	if unitNeedsSpace("%") || unitNeedsSpace("°") || unitNeedsSpace(":00") || unitNeedsSpace("M") ||
-		!unitNeedsSpace("g") || !unitNeedsSpace("ml") || !unitNeedsSpace("GB") ||
-		!unitNeedsSpace("人") || !unitNeedsSpace("元") || !unitNeedsSpace("t/s") ||
-		!unitNeedsSpace("/ 15") || !unitNeedsSpace("/15") {
+	if dsl.UnitNeedsSpace("%") || dsl.UnitNeedsSpace("°") || dsl.UnitNeedsSpace(":00") || dsl.UnitNeedsSpace("M") ||
+		!dsl.UnitNeedsSpace("g") || !dsl.UnitNeedsSpace("ml") || !dsl.UnitNeedsSpace("GB") ||
+		!dsl.UnitNeedsSpace("人") || !dsl.UnitNeedsSpace("元") || !dsl.UnitNeedsSpace("t/s") ||
+		!dsl.UnitNeedsSpace("/ 15") || !dsl.UnitNeedsSpace("/15") {
 		t.Fatal("unitNeedsSpace rules violated")
 	}
 	if formatUnitValue("0", "/ 15") != "0 / 15" || formatUnitValue("500", "g") != "500 g" ||

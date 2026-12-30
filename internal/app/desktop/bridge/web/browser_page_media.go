@@ -16,7 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 	"plume/internal/infra/platform"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"

@@ -14,7 +14,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/kit/browserdata"
 )
 
 const (

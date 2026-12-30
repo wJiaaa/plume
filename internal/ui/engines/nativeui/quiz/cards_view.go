@@ -28,20 +28,20 @@ type DeckLabels struct {
 	Remaining string
 }
 
-// WithDefaults 用中文缺省文案补齐空白项。
+// WithDefaults 用中性英文缺省文案补齐空白项，供脱离宿主语言包的渲染使用。
 func (l DeckLabels) WithDefaults() DeckLabels {
 	for _, it := range []struct {
 		dst *string
 		def string
 	}{
-		{&l.Hint, "点一下看释义"},
-		{&l.Known, "认识"},
-		{&l.Unknown, "不认识"},
+		{&l.Hint, "Tap to see the meaning"},
+		{&l.Known, "I know it"},
+		{&l.Unknown, "Don't know"},
 		{&l.Position, "{n} / {count}"},
-		{&l.Summary, "记住 {n} 个，共 {count} 个"},
-		{&l.Practice, "再练不认识的 {n} 个"},
-		{&l.Restart, "从头再来"},
-		{&l.Remaining, "还不熟的"},
+		{&l.Summary, "{n} of {count} remembered"},
+		{&l.Practice, "Practice the {n} you missed"},
+		{&l.Restart, "Start over"},
+		{&l.Remaining, "Still learning"},
 	} {
 		if *it.dst == "" {
 			*it.dst = it.def

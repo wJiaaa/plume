@@ -34,9 +34,9 @@
 │     ├─ 用户持久化偏好 / 恢复数据         ──► state/prefs/
 │     ├─ 聊天窗格 / 输入框 / 分屏状态机    ──► state/kit/pane/
 │     ├─ 环境卡片与工作区投影              ──► state/environment/
-│     ├─ 插件目录 / 浏览器 / 协作纯值 DTO  ──► state/extensions/{.,plugins,browserdata,collabdata}/
-│     ├─ 审批 / 计划 / 交付 / 面板契约     ──► state/workflow/
-│     ├─ 通用无业务辅助 / 修订号 / 微控件  ──► state/kit/ 或 state/kit/<widget>/
+│     ├─ 扩展中心与插件目录纯值 DTO        ──► state/extensions/{.,plugins}/
+│     ├─ 审批 / 计划 / 交付 / 协作纯值投影 ──► state/workflow/{.,collabdata}/
+│     ├─ 通用工具 / 修订号 / 浏览器与网页原语 ──► state/kit/{.,browserdata,modelpicker,pane,webpage}/
 │     ├─ 纯 GPU 动效原语                   ──► state/anim/
 │     └─ 跨业务域交互状态模型              ──► state/interaction/{transcript,overlay,navigation,diagnostics,update,welcome}/
 ├─ 6. 必须由 App / Runtime / SessionView / WindowScope 同时协调多个生命周期？
@@ -49,7 +49,7 @@
 1. **状态跟随所有者，信号跟随状态，资源跟随生命周期**：单域私有 UI 状态及其响应式信号留在所属垂直业务域的 `Host`/`Controller`/私有 `State`，不寄存于 `internal/app/state`。
 2. **同域多子包共享与主壳接线不构成跨域共享**：同一业务域内多个子包共用状态、`internal/app/shell` 仅承担装配接线，或其他域仅查询 `Has*Modal` 等只读模态谓词，均不是迁入 `state` 的理由。
 3. **定义包直出类型，零透明转导出别名**：所有共享类型、常量与构造函数由真实定义包直接对外暴露，严禁在 `internal/app/state` 根包或子包建立跨包转导出别名壳。
-4. **`kit` 严禁退化为杂物抽屉**：`internal/app/state/kit` 仅收容无业务所有权的纯工具、修订号原语与既有独立微控件（`modelpicker`/`pane`/`tweakbar`），不得堆放归属不清的业务状态。
+4. **`kit` 严禁退化为杂物抽屉**：`internal/app/state/kit` 仅收容无业务所有权的纯工具、修订号原语与跨多域复用的底层数据/微控件（`browserdata`/`modelpicker`/`pane`/`webpage`），不得堆放归属不清的业务状态。
 5. **根包生产文件与 `App` 顶层字段双封闭**：`internal/app/state` 根包受 `ALLOWED_STATE_ROOT_FILES`（18 文件）封闭清单与全仓统一 `≤ 20` 上限约束，`state.App` 顶层具名字段受 `allowedStateAppFields` 封闭清单硬守卫，删除自由、新增须经架构评审。
 
 ### 3. 主线程零锁与后台协程隔离（Go AST 硬规则）

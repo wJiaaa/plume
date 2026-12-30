@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"

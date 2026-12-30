@@ -14,7 +14,7 @@
 
 - **B1 零双轨结构体**：禁止 `pkg/**`、`internal/**` 任意 `struct` 存在同名双轨字段对 `X` + `XFunc`/`XFn`/`XReader` 或 `X` + `XFor`（全仓零白名单）。持久化数据在读入边界单次归一化，内存全程保持单轨。
 - **B2 零裸持久化写盘**：禁止 `internal/{infra,core,plugin,app}/**` 裸调 `os.WriteFile(` 或 `os.Rename(`；所有配置、缓存与 JSON 持久化统一经 `internal/infra/storage/{atomicfile,jsonstore}` 原子落盘（精确白名单仅限 `atomicfile` 自身、用户工作区文件操作与 `documents/sqlite.go` 预览沙箱拷贝）。
-- **B3 SQLite 唯一引擎底座**：禁止 `internal/**` 散调 `sqlite.Open(` 或散写 `PRAGMA` SQL，统一收归 L0 `internal/infra/storage/sqlitedb`（精确白名单仅限 `infra/storage/sqlitedb/**`、`plugin/builtin/documents/sqlite.go`、`plugin/builtin/web/browser/chrome_sync_darwin.go`；会话存储复用 `sqlitedb`，保持 Schema v9 关系投影——含 `media_assets`、`media_lineage` 与 `trace_events`——与只读无锁并发读边界）。
+- **B3 SQLite 唯一引擎底座**：禁止 `internal/**` 散调 `sqlite.Open(` 或散写 `PRAGMA` SQL，统一收归 L0 `internal/infra/storage/sqlitedb`（精确白名单仅限 `infra/storage/sqlitedb/**`、`infra/doctext/documents/sqlite.go`；会话存储复用 `sqlitedb`，保持 Schema v9 关系投影——含 `media_assets`、`media_lineage` 与 `trace_events`——与只读无锁并发读边界）。
 - **B4 零旧世代兼容符号与文件**：严禁回添 `IsLegacyPrimaryPane`、`MapLegacy`、`PlanReport`、`SynthesizePlanReport`、`DomainAll` 及 `*_legacy*.go` / `legacy_import*` 文件。
 - **B8 禁止静默丢弃存储写错误**：禁止 `internal/{infra,core,plugin,app}/**` 对持久化写入调用（`atomicfile`、`prefs.WriteRaw`、`sqlitedb`、`vault.PutSecrets`、`session.Store`、`worktree.Store` 与 `agent.Kernel.RecordSpend`）使用 `_ =` 丢弃错误、裸调用忽略返回值或 `if err != nil { _ = err }` 空消费（全仓零白名单）；非阻断型后台写失败至少须经 `log.Printf` 记录诊断日志（`applog` 自身轮转失败回退 `os.Stderr` 防递归锁）。
 

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/engines/nativeui/dsl"
 )
 
 func TestIUILongAttrNameRejectedWithinBudget(t *testing.T) {
@@ -49,9 +51,9 @@ func TestIUILongAttrNameRejectedWithinBudget(t *testing.T) {
 }
 
 func TestIUIStaticTextAfterBudgetExhausted(t *testing.T) {
-	b := newEvalBudget(1)
-	b.steps = 2 // 模拟步数已耗尽
-	got, err := interpolateWithBudget("普通静态说明", nil, b, false)
+	b := dsl.NewEvalBudget(1)
+	_ = b.Spend(2) // 模拟步数已耗尽
+	got, err := dsl.InterpolateWithBudget("普通静态说明", nil, b, false)
 	if err != nil {
 		t.Fatalf("static text without '{' must ignore budget error, got err=%v", err)
 	}
@@ -60,18 +62,18 @@ func TestIUIStaticTextAfterBudgetExhausted(t *testing.T) {
 	}
 
 	// 仍须照常扣费：给定初始步数预算足够时扣费递增。
-	b2 := newEvalBudget(100)
-	if _, err := interpolateWithBudget(strings.Repeat("a", 96), nil, b2, false); err != nil {
+	b2 := dsl.NewEvalBudget(100)
+	if _, err := dsl.InterpolateWithBudget(strings.Repeat("a", 96), nil, b2, false); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if b2.steps != 3 {
-		t.Fatalf("expected static text to still spend 3 steps for 96 bytes, got %d", b2.steps)
+	if b2.Steps() != 3 {
+		t.Fatalf("expected static text to still spend 3 steps for 96 bytes, got %d", b2.Steps())
 	}
 
 	// 含 '{' 的表达式文本在步数耗尽时仍须返回错误。
-	b3 := newEvalBudget(1)
-	b3.steps = 2
-	if _, err := interpolateWithBudget("值={1+2}", nil, b3, false); err == nil {
+	b3 := dsl.NewEvalBudget(1)
+	_ = b3.Spend(2)
+	if _, err := dsl.InterpolateWithBudget("值={1+2}", nil, b3, false); err == nil {
 		t.Fatal("dynamic text with '{' must still report budget exhaustion")
 	}
 }

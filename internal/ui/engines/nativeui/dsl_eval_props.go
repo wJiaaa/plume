@@ -1,19 +1,52 @@
-// dsl_eval_props.go 实现组件数据门限校验、属性值求值与模板 {expr} 平衡插值。
+// dsl_eval_props.go 实现原生界面块的解析入口装配、组件门限校验、选项收集、清单整理与数值卡格式化。
 package nativeui
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/quiz"
 	"plume/internal/ui/tokens/theme"
 )
+
+// Parse 解析 ```ui 源码为严格模式 AST（透传至 nativeui/dsl）。
+func Parse(src string) (*Block, error) {
+	return dsl.Parse(src)
+}
+
+// ParseLenient 以宽容模式解析 ```ui 源码，并完成单选选项收集、滑块非零纠偏与清单/闲置控件语义诊断。
+func ParseLenient(src string, open bool) (*Block, []Diagnostic, error) {
+	blk, diags, err := dsl.ParseLenient(src, open)
+	if err != nil {
+		return nil, diags, err
+	}
+	blk.Choices = collectChoiceOptions(blk.Roots)
+	if blk.FromJSON {
+		return blk, diags, nil
+	}
+	liftFlatSliders(blk.Roots)
+	checks := tidyChecklist(blk.Roots)
+	if !open {
+		diags = append(diags, checks...)
+		diags = append(diags, idleControlDiagnostics(blk.Roots)...)
+	}
+	return blk, diags, nil
+}
+
+// EvalExpr 仅支持白名单安全表达式求值（透传至 nativeui/dsl）。
+func EvalExpr(expr string, scope map[string]any) (any, error) {
+	return dsl.EvalExpr(expr, scope)
+}
+
+// Interpolate 将字符串中的 {expr} 占位符替换为白名单安全求值结果（透传至 nativeui/dsl）。
+func Interpolate(tpl string, scope map[string]any) string {
+	return dsl.Interpolate(tpl, scope)
+}
 
 // literalText 判断组件文字是否按原文保留：题目与公式里的花括号属于内容本身，不做插值。
 func literalText(typ, key string) bool {
@@ -39,7 +72,7 @@ func collectChoiceOptions(roots []*Node) map[string][]string {
 		for _, n := range nodes {
 			if n.Type == CompChoice || n.Type == CompSelect {
 				name, _ := n.Props["name"].Raw.(string)
-				opts, err := evalPropValueWithBudget(n.Props["options"], nil, newEvalBudget(MaxEvalSteps/20), false)
+				opts, err := dsl.EvalPropValueWithBudget(n.Props["options"], nil, dsl.NewEvalBudget(MaxEvalSteps/20), false)
 				items := extractOptions(opts)
 				if name != "" && err == nil && len(items) > 0 && len(items) <= MaxEachItems {
 					values := make([]string, len(items))
@@ -88,23 +121,11 @@ func contentDiagnostics(roots []*ResolvedNode, declared map[string]any) []Diagno
 	return out
 }
 
-func newChoiceBudget(choices map[string][]string) *evalBudget {
-	b := newEvalBudget(MaxEvalSteps)
-	b.choices = choices
+func newChoiceBudget(choices map[string][]string, limit int) *dsl.EvalBudget {
+	b := dsl.NewEvalBudget(limit)
+	b.Choices = choices
+	b.ResolveChoice = quiz.ResolveAnswer
 	return b
-}
-
-// choiceAnswer 在 ident 是单选控件名、answer 为选项字母时返回对应选项原文，其余情况原样返回。
-func (b *evalBudget) choiceAnswer(ident string, answer any) any {
-	text, ok := answer.(string)
-	if !ok || b == nil || len(b.choices) == 0 {
-		return answer
-	}
-	options := b.choices[strings.TrimSpace(ident)]
-	if idx, found := quiz.ResolveAnswer(options, text); found {
-		return options[idx]
-	}
-	return answer
 }
 
 func validateComponentLimits(n *ResolvedNode) error {
@@ -150,99 +171,10 @@ func propRawString(pv PropValue) string {
 	return formatAny(pv.Raw)
 }
 
-func evalPropValueWithBudget(pv PropValue, scope map[string]any, budget *evalBudget, truncOpen bool) (any, error) {
-	if !pv.IsEx {
-		if s, ok := pv.Raw.(string); ok {
-			t := strings.TrimSpace(s)
-			if strings.HasPrefix(t, "[") || strings.HasPrefix(t, "{") {
-				if err := budget.spend(len(t)/8 + 1); err != nil {
-					return nil, err
-				}
-				var decoded any
-				if json.Unmarshal([]byte(t), &decoded) == nil {
-					return decoded, nil
-				}
-			}
-			return interpolateWithBudget(s, scope, budget, truncOpen)
-		}
-		return pv.Raw, nil
-	}
-	return evalExprWithBudget(pv.Expr, scope, budget, 0)
-}
-
-// Interpolate 将字符串中的 {expr} 占位符替换为白名单安全求值结果。
-func Interpolate(tpl string, scope map[string]any) string {
-	res, err := interpolateWithBudget(tpl, scope, newEvalBudget(MaxEvalSteps), false)
-	if err != nil {
-		return tpl
-	}
-	return res
-}
-
-func interpolateWithBudget(tpl string, scope map[string]any, budget *evalBudget, truncOpen bool) (string, error) {
-	err := budget.spendBytes(len(tpl))
-	if !strings.Contains(tpl, "{") {
-		return tpl, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	var out strings.Builder
-	out.Grow(len(tpl))
-	for i := 0; i < len(tpl); {
-		if tpl[i] != '{' {
-			out.WriteByte(tpl[i])
-			i++
-			continue
-		}
-		// 使用 scanBalanced 跳过字符串内引号及嵌套花括号；流式未闭合时截断余串避免露出半截公式。
-		inner, next, err := scanBalanced(tpl, i, '{', '}')
-		if err != nil {
-			if !truncOpen {
-				out.WriteString(tpl[i:])
-			}
-			break
-		}
-		expr := strings.TrimSpace(inner)
-		if expr == "" {
-			out.WriteString("{}")
-			i = next
-			continue
-		}
-		val, err := evalExprWithBudget(expr, scope, budget, 0)
-		if err != nil {
-			return "", err
-		}
-		if val != nil {
-			s, err := formatAnyWithBudget(tidyNumber(val), budget)
-			if err != nil {
-				return "", err
-			}
-			if out.Len()+len(s) > maxExprStringBytes {
-				return "", fmt.Errorf("expr_string_limit: interpolated text exceeds %d bytes", maxExprStringBytes)
-			}
-			out.WriteString(s)
-		}
-		i = next
-	}
-	return out.String(), nil
-}
-
 const (
 	maxResolvePasses = 4 // 首遍收集默认值，其余让写在前面的组件读到写在后面的派生值与图表
 	statUnitRunes    = 8 // 数值后的单位超过这个长度时按说明文字处理
 )
-
-// noteMissing 记下表达式中没有定义的变量名。
-func (b *evalBudget) noteMissing(name string) {
-	if b == nil {
-		return
-	}
-	if b.missing == nil {
-		b.missing = map[string]bool{}
-	}
-	b.missing[name] = true
-}
 
 func (ec *evalContext) define(name string, val any) {
 	if ec.defined != nil {
@@ -254,7 +186,7 @@ func (ec *evalContext) define(name string, val any) {
 func (ec *evalContext) forwardValues(known map[string]any) map[string]any {
 	out := map[string]any{}
 	for name, val := range ec.defined {
-		if _, seen := known[name]; seen || ec.budget.missing[name] {
+		if _, seen := known[name]; seen || ec.budget.Missing[name] {
 			out[name] = val
 		}
 	}
@@ -272,7 +204,7 @@ func (ec *evalContext) noteTimed(name string, pv PropValue, scope map[string]any
 	if v, ok := scope[figureTimeVar]; ok && (len(ec.timed) == 0 || v != 0.0) {
 		return
 	}
-	timed := hasWord(pv.Expr, figureTimeVar) || slices.ContainsFunc(ec.timed, func(c timedCalc) bool { return hasWord(pv.Expr, c.name) })
+	timed := dsl.HasWord(pv.Expr, figureTimeVar) || slices.ContainsFunc(ec.timed, func(c timedCalc) bool { return dsl.HasWord(pv.Expr, c.name) })
 	if !timed {
 		return
 	}
@@ -283,7 +215,7 @@ func (ec *evalContext) noteTimed(name string, pv PropValue, scope map[string]any
 // retime 把随时间变化的派生值换成时刻 t 的结果。
 func (ec *evalContext) retime(calcs []timedCalc, frame map[string]any) {
 	for _, c := range calcs {
-		if v, err := evalPropValueWithBudget(c.expr, frame, ec.budget, false); err == nil {
+		if v, err := dsl.EvalPropValueWithBudget(c.expr, frame, ec.budget, false); err == nil {
 			frame[c.name] = v
 		}
 	}
@@ -325,7 +257,7 @@ func idleControlDiagnostics(roots []*Node) []Diagnostic {
 	var out []Diagnostic
 	for _, c := range controls {
 		used := false
-		walkNodes(roots, func(n *Node) { used = used || n != c.node && n.mentions(c.name) })
+		walkNodes(roots, func(n *Node) { used = used || n != c.node && n.Mentions(c.name) })
 		if !used {
 			out = append(out, Diagnostic{Code: "control_idle", Message: fmt.Sprintf(
 				"control_idle: <%s name=%q> changes nothing; use %s in an expression, or remove the control", c.node.Type, c.name, c.name)})
@@ -339,26 +271,6 @@ func walkNodes(nodes []*Node, visit func(*Node)) {
 		visit(n)
 		walkNodes(n.Children, visit)
 	}
-}
-
-func (n *Node) setProp(key string, value PropValue) {
-	if _, ok := n.Props[key]; !ok && len(n.PropOrder) > 0 {
-		n.PropOrder = append(n.PropOrder, key)
-	}
-	n.Props[key] = value
-}
-
-// mentions 报告节点的文字或属性是否用到变量 name。
-func (n *Node) mentions(name string) bool {
-	if hasWord(n.Text, name) {
-		return true
-	}
-	for _, pv := range n.Props {
-		if hasWord(pv.Expr, name) || rawHasWord(pv.Raw, name) {
-			return true
-		}
-	}
-	return false
 }
 
 // tidyChecklist 收拾清单与日程：文字写在 name 里的当作标签，同名又没写 value 的各自独立，
@@ -382,7 +294,7 @@ func tidyChecklist(roots []*Node) []Diagnostic {
 	for _, n := range checks {
 		name, _ := n.Props["name"].Raw.(string)
 		if _, hasValue := n.Props["value"]; !hasValue && name != "" && same[name] > 1 && n.Props["label"].Raw != nil {
-			n.setProp("value", n.Props["label"])
+			n.SetProp("value", n.Props["label"])
 		}
 	}
 	if len(checks) < 2 {
@@ -396,9 +308,9 @@ func tidyChecklist(roots []*Node) []Diagnostic {
 		if given && text == "" {
 			text = formatAny(value.Raw)
 		}
-		moves := slices.ContainsFunc(live, func(name string) bool { return hasWord(text, name) })
+		moves := slices.ContainsFunc(live, func(name string) bool { return dsl.HasWord(text, name) })
 		if !isRange && !moves && (text == "" || text == "0" || strings.ContainsFunc(text, unicode.IsLetter)) {
-			n.setProp("checks", PropValue{Raw: true})
+			n.SetProp("checks", PropValue{Raw: true})
 		}
 	}
 	return out
@@ -414,7 +326,7 @@ func labelCheck(n *Node) []Diagnostic {
 	if name == "" || isSimpleActionIdent(name) && isASCIIAlpha(name[0]) {
 		return []Diagnostic{{Code: "check_label", Message: fmt.Sprintf("check_label: <Check name=%q> has no text; write label=\"...\"", name)}}
 	}
-	n.setProp("label", PropValue{Raw: name})
+	n.SetProp("label", PropValue{Raw: name})
 	return nil
 }
 
@@ -430,7 +342,7 @@ func liveNames(roots []*Node) []string {
 		before := len(live)
 		walkNodes(roots, func(n *Node) {
 			for key, pv := range n.Props {
-				if n.Type == CompCalc && !slices.Contains(live, key) && slices.ContainsFunc(live, func(name string) bool { return hasWord(pv.Expr, name) }) {
+				if n.Type == CompCalc && !slices.Contains(live, key) && slices.ContainsFunc(live, func(name string) bool { return dsl.HasWord(pv.Expr, name) }) {
 					live = append(live, key)
 				}
 			}
@@ -500,40 +412,6 @@ func countChecks(roots []*ResolvedNode, values map[string]any) {
 	}
 }
 
-func rawHasWord(raw any, word string) bool {
-	switch v := raw.(type) {
-	case string:
-		return hasWord(v, word)
-	case []any:
-		return slices.ContainsFunc(v, func(it any) bool { return rawHasWord(it, word) })
-	case map[string]any:
-		for _, it := range v {
-			if rawHasWord(it, word) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// hasWord 报告 text 中是否出现完整的标识符 word。
-func hasWord(text, word string) bool {
-	part := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
-	for at := 0; ; {
-		i := strings.Index(text[at:], word)
-		if i < 0 {
-			return false
-		}
-		start, end := at+i, at+i+len(word)
-		before, _ := utf8.DecodeLastRuneInString(text[:start])
-		after, _ := utf8.DecodeRuneInString(text[end:])
-		if (start == 0 || !part(before)) && (end == len(text) || !part(after)) {
-			return true
-		}
-		at = end
-	}
-}
-
 // groupStats 把连续的数值卡并成一行，避免一个个竖着排开；已在 Row 或 Grid 中的保持原样。
 func groupStats(nodes []*ResolvedNode) []*ResolvedNode {
 	out := make([]*ResolvedNode, 0, len(nodes))
@@ -568,29 +446,6 @@ func sliderStart(props map[string]any, minV, maxV, step float64) float64 {
 	}
 	// 作者写明的初始值不按步长取整，否则和正文里的数对不上。
 	return clampStep(propFloat(props, clampStep(start, minV, maxV, step), "default", "value"), minV, maxV, 0)
-}
-
-// tidyNumber 收敛计算得到的冗长小数：不小于 1 的保留四位小数，更小的保留四位有效数字。
-func tidyNumber(v any) any {
-	f, ok := v.(float64)
-	if !ok {
-		return v
-	}
-	return roundTo(f, 4)
-}
-
-func roundTo(f float64, digits int) float64 {
-	if f == math.Trunc(f) || math.IsNaN(f) || math.IsInf(f, 0) {
-		return f
-	}
-	if abs := math.Abs(f); abs < 1 {
-		digits -= int(math.Floor(math.Log10(abs))) + 1
-	}
-	if digits > 12 {
-		return f
-	}
-	pow := math.Pow(10, float64(digits))
-	return math.Round(f*pow) / pow
 }
 
 // statText 是一张数值卡最终显示的文字；trend 为 1 上升、-1 下降、0 无方向。
