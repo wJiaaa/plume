@@ -363,6 +363,7 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 	baseEditable := compiler.BuildEditableSegments(compileIn)
 	observedEvents := collectObservedModelEvents(modelCtx, baseHistory, hooks)
 	patchState := h.applyStepModelContextPatches(modelCtx, req, execState, effPerm, baseEditable, baseHistory, compileTools, now, hooks)
+	compileTools = patchState.ApplyToolSchemaOverrides(compileTools)
 
 	stepAllowed, hasStepLimit := patchState.AllowedTools()
 	stepAllowed, hasStepLimit = agent.ApplyRoleToolCeiling(execState.Role, extractToolNames(compileTools), stepAllowed, hasStepLimit)
@@ -494,6 +495,7 @@ func (h *DefaultHarness) prepareSimpleStepContext(
 	}
 	observed := collectObservedModelEvents(ctx, msgs, hooks)
 	patchState := h.applyStepModelContextPatches(ctx, req, execState, perm, baseEditable, msgs, baseTools, now, hooks)
+	baseTools = patchState.ApplyToolSchemaOverrides(baseTools)
 	stepAllowed, hasStepLimit := patchState.AllowedTools()
 	stepAllowed, hasStepLimit = agent.ApplyRoleToolCeiling(execState.Role, extractToolNames(baseTools), stepAllowed, hasStepLimit)
 	effTools, effMetas := filterStepTools(baseTools, toolMetas, stepAllowed, hasStepLimit)

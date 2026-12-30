@@ -205,6 +205,16 @@ var defaultReadOnlyToolNames = []string{
 	"ls",
 }
 
+// IsBuiltinSandboxShellTool 判定工具名是否为内置只读沙箱受控 Shell 工具（仅精确匹配内置 bash / bash_output，绝不剥离第三方或 MCP 前缀）。
+func IsBuiltinSandboxShellTool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "bash", "bash_output", "plume.tools/bash", "plume.tools/bash_output":
+		return true
+	default:
+		return false
+	}
+}
+
 // LocalToolName 规范化工具名并剥离 `<owner>/` 与 `mcp__<server>__` 命名空间前缀。
 func LocalToolName(name string) string {
 	low := strings.ToLower(strings.TrimSpace(name))
@@ -344,9 +354,7 @@ func isQualifiedToolName(lowerName string) bool {
 	return strings.Contains(lowerName, "/") || strings.HasPrefix(lowerName, "mcp__")
 }
 
-// StripWriteOrExecTools 从工具名称列表中剔除所有真写/执行高风险工具，
-// 保留纯只读工具、todo_write、非写交付工具（如 yield）及待执行期校验 ReadOnly 标志的自定义工具，去重且保序。
-func StripWriteOrExecTools(tools []string) []string {
+func stripReadOnlyDisallowedTools(tools []string) []string {
 	out := make([]string, 0, len(tools))
 	seen := make(map[string]struct{}, len(tools))
 	for _, raw := range tools {
@@ -358,7 +366,7 @@ func StripWriteOrExecTools(tools []string) []string {
 		if _, dup := seen[key]; dup {
 			continue
 		}
-		if IsWriteOrExecTool(trimmed, "") {
+		if IsWriteOrExecTool(trimmed, "") && !IsBuiltinSandboxShellTool(trimmed) {
 			continue
 		}
 		seen[key] = struct{}{}
@@ -368,8 +376,8 @@ func StripWriteOrExecTools(tools []string) []string {
 }
 
 // FilterStrictReadOnlyTools 按 fail-closed 静态安全白名单过滤工具名称列表：
-// 仅保留内置纯只读工具、todo_write 以及显式声明在 deliveryTools 中的非写/非执行交付工具，
-// 剔除一切真写/执行工具及未知工具名，去重且保序。
+// 仅保留内置纯只读工具、todo_write、显式声明在 deliveryTools 中的非写交付工具，以及显式列出的内置只读沙箱 Shell（bash/bash_output）；
+// 剔除一切真写工具、非内置 shell、第三方同名工具及未知工具名，去重且保序。
 func FilterStrictReadOnlyTools(tools, deliveryTools []string) []string {
 	out := make([]string, 0, len(tools))
 	seen := make(map[string]struct{}, len(tools))
@@ -380,6 +388,11 @@ func FilterStrictReadOnlyTools(tools, deliveryTools []string) []string {
 			continue
 		}
 		if _, dup := seen[key]; dup {
+			continue
+		}
+		if IsBuiltinSandboxShellTool(trimmed) {
+			seen[key] = struct{}{}
+			out = append(out, trimmed)
 			continue
 		}
 		if IsWriteOrExecTool(trimmed, "") {

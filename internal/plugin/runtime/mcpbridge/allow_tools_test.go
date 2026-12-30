@@ -221,3 +221,122 @@ func containsString(list []string, target string) bool {
 	}
 	return false
 }
+
+func TestBridgeReadOnlySubsessionYieldAndSchemaOverride(t *testing.T) {
+	reg := agent.NewRegistry()
+	yieldCalled := false
+	reg.RegisterTool(&allowStubTool{
+		name:     "yield",
+		readOnly: false,
+		exec: func(_ context.Context, _ *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
+			yieldCalled = true
+			return agent.ToolOutput{Content: "Structured yield accepted.", Terminate: "done"}
+		},
+	})
+	reg.RegisterTool(&allowStubTool{name: "custom_write", readOnly: false})
+	reg.RegisterTool(&allowStubTool{name: "read_doc", readOnly: true})
+
+	srv := NewServer(ServerConfig{Registry: reg})
+	defer func() { _ = srv.Close(context.Background()) }()
+
+	// 1. 只读子会话：tools/list 必须暴露 yield、带 readOnlyHint=true 并应用 StepToolSchemas 覆写，同时隐藏 custom_write；tools/call yield 放行。
+	childTC := &agent.ToolContext{
+		SessionID:         "s-child-ro",
+		TurnID:            "t-child-1",
+		IsTopLevel:        false,
+		EffectiveReadOnly: true,
+		StepToolSchemas: map[string]map[string]any{
+			"yield": {
+				"type":     "object",
+				"required": []string{"summary", "files"},
+			},
+		},
+	}
+	ep, hasTools, err := srv.BindTurn(TurnBinding{
+		SessionID:   "s-child-ro",
+		TurnID:      "t-child-1",
+		PluginID:    "vendor.engine",
+		InstanceGen: 1,
+		NativeTools: []string{},
+		IsTopLevel:  false,
+		ReadOnly:    true,
+		ToolCtx:     childTC,
+	})
+	if err != nil || !hasTools {
+		t.Fatalf("BindTurn read-only subsession failed: hasTools=%v err=%v", hasTools, err)
+	}
+	defer srv.UnbindTurn("s-child-ro", "t-child-1")
+
+	cli := newLoopbackHTTPClient()
+	_, body := postJSONRPC(t, cli, ep, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+	env := decodeRPCReply(t, body)
+	if env.Error != nil {
+		t.Fatalf("tools/list RPC error: %+v", env.Error)
+	}
+	var listRes mcpToolsListResult
+	if err := json.Unmarshal(env.Result, &listRes); err != nil {
+		t.Fatalf("unmarshal tools/list: %v", err)
+	}
+	var sawYield *mcpTool
+	for i := range listRes.Tools {
+		if listRes.Tools[i].Name == "custom_write" {
+			t.Fatal("read-only subsession must not expose custom_write")
+		}
+		if listRes.Tools[i].Name == "yield" {
+			sawYield = &listRes.Tools[i]
+		}
+	}
+	if sawYield == nil {
+		t.Fatalf("read-only subsession tools/list must include yield: %+v", listRes.Tools)
+	}
+	if sawYield.Annotations == nil || !sawYield.Annotations.ReadOnlyHint {
+		t.Fatalf("yield in subsession tools/list must carry readOnlyHint=true: %+v", sawYield.Annotations)
+	}
+	reqRaw, _ := json.Marshal(sawYield.InputSchema["required"])
+	if string(reqRaw) != `["summary","files"]` {
+		t.Fatalf("yield tools/list schema override mismatch: got %s", string(reqRaw))
+	}
+
+	_, callBody := postJSONRPC(t, cli, ep, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "yield", "arguments": map[string]any{"summary": "ok", "files": []any{}}},
+	})
+	callEnv := decodeRPCReply(t, callBody)
+	if callEnv.Error != nil {
+		t.Fatalf("tools/call yield RPC error: %+v", callEnv.Error)
+	}
+	var callRes mcpCallToolResult
+	if err := json.Unmarshal(callEnv.Result, &callRes); err != nil {
+		t.Fatalf("unmarshal tools/call: %v", err)
+	}
+	if callRes.IsError || !yieldCalled {
+		t.Fatalf("read-only subsession tools/call yield must succeed: isErr=%v called=%v res=%+v", callRes.IsError, yieldCalled, callRes)
+	}
+
+	// 2. 顶层计划模式会话：绝不暴露 yield。
+	topEP, hasTop, err := srv.BindTurn(TurnBinding{
+		SessionID:   "s-top-plan",
+		TurnID:      "t-top-1",
+		PluginID:    "vendor.engine",
+		InstanceGen: 1,
+		NativeTools: []string{},
+		IsTopLevel:  true,
+		ReadOnly:    true,
+		PlanMode:    true,
+	})
+	if err != nil || !hasTop {
+		t.Fatalf("BindTurn top plan failed: hasTop=%v err=%v", hasTop, err)
+	}
+	defer srv.UnbindTurn("s-top-plan", "t-top-1")
+	_, topBody := postJSONRPC(t, cli, topEP, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+	topEnv := decodeRPCReply(t, topBody)
+	var topList mcpToolsListResult
+	if err := json.Unmarshal(topEnv.Result, &topList); err != nil {
+		t.Fatalf("unmarshal top tools/list: %v", err)
+	}
+	for _, tl := range topList.Tools {
+		if tl.Name == "yield" {
+			t.Fatal("top-level plan session must never expose yield")
+		}
+	}
+}

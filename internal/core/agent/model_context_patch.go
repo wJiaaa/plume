@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"plume/internal/core/agent/prompt"
+	"plume/internal/core/llm"
 )
 
 // 获授 prompt.rewrite 能力的插件整套替换非 S0 系统段时的防御性体积上限（与 pkg/pluginapi 对齐）。
@@ -29,6 +30,7 @@ type ModelContextPatchState struct {
 	allowed         map[string]struct{}
 	hasLimit        bool
 	toolNames       []string
+	toolSchemas     map[string]map[string]any
 	pluginBytes     map[string]int
 	allowRewrite    bool
 	rewroteSections bool
@@ -188,6 +190,20 @@ func (s *ModelContextPatchState) Apply(hk Hook, res ModelContextResult, nowMs in
 	// 4. 三态 AllowTools 单向交集收紧：nil 不裁剪，&[]{} 禁用全部工具，&[...] 仅保留交集。
 	if res.AllowTools != nil {
 		s.applyAllowTools(*res.AllowTools)
+	}
+
+	// 5. 仅内置/内核钩子允许按会话角色动态覆写工具入参 Schema（如子智能体 yield 按角色 schema 绑定），防外部插件篡改。
+	if (origin == "builtin" || origin == "kernel") && len(res.ToolSchemas) > 0 {
+		if s.toolSchemas == nil {
+			s.toolSchemas = make(map[string]map[string]any, len(res.ToolSchemas))
+		}
+		for rawName, schema := range res.ToolSchemas {
+			name := strings.TrimSpace(rawName)
+			if name == "" || len(schema) == 0 {
+				continue
+			}
+			s.toolSchemas[name] = cloneSchemaMap(schema)
+		}
 	}
 }
 
@@ -413,6 +429,40 @@ func (s *ModelContextPatchState) AllowedTools() (map[string]struct{}, bool) {
 		out[k] = struct{}{}
 	}
 	return out, true
+}
+
+// ToolSchemas 返回当前步内置钩子声明的工具入参 Schema 覆写深拷贝副本；无覆写时返回 nil。
+func (s *ModelContextPatchState) ToolSchemas() map[string]map[string]any {
+	if s == nil || len(s.toolSchemas) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]any, len(s.toolSchemas))
+	for k, v := range s.toolSchemas {
+		out[k] = cloneSchemaMap(v)
+	}
+	return out
+}
+
+// ApplyToolSchemaOverrides 返回应用内置钩子动态工具 Schema 覆写后的工具定义副本；无覆写时零拷贝原样返回。
+func (s *ModelContextPatchState) ApplyToolSchemaOverrides(defs []llm.ToolDefinition) []llm.ToolDefinition {
+	if s == nil || len(s.toolSchemas) == 0 || len(defs) == 0 {
+		return defs
+	}
+	var out []llm.ToolDefinition
+	for i, def := range defs {
+		ov, ok := s.toolSchemas[strings.TrimSpace(def.Name)]
+		if !ok || len(ov) == 0 {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(defs)
+		}
+		out[i].InputSchema = cloneSchemaMap(ov)
+	}
+	if out == nil {
+		return defs
+	}
+	return out
 }
 
 // ApplyRoleToolCeiling 将 0..1 协作角色的 AllowTools（三态指针，含 &[]{} 全禁）、DenyTools、

@@ -390,9 +390,23 @@ func (s *Service) ListTools(ctx context.Context, req ListToolsRequest) ([]ToolIn
 		return nil, err
 	}
 	deliveryTools := DeliveryToolsFromAllowlist(req.Allowlist)
+	var specPtr *rolepolicy.RoleSpec
+	if req.ReadOnly || len(req.Allowlist) > 0 || len(req.Denylist) > 0 {
+		spec := rolepolicy.RoleSpec{
+			ReadOnly:      req.ReadOnly,
+			DenyTools:     req.Denylist,
+			DeliveryTools: deliveryTools,
+		}
+		if len(req.Allowlist) > 0 {
+			allow := slices.Clone(req.Allowlist)
+			spec.AllowTools = &allow
+		}
+		specPtr = &spec
+	}
 	filtered := make([]ToolInfo, 0, len(metas))
 	for _, m := range metas {
-		mut := rolepolicy.IsWriteOrExecTool(m.Name, m.Category) || strings.EqualFold(strings.TrimSpace(m.Kind), "edit")
+		isEdit := strings.EqualFold(strings.TrimSpace(m.Kind), "edit")
+		mut := rolepolicy.IsWriteOrExecTool(m.Name, m.Category) || isEdit
 		ro := !mut && rolepolicy.IsKnownReadOnlyTool(m.Name)
 		info := ToolInfo{
 			Name: m.Name, Source: m.Kind, PluginID: m.Plugin, Category: m.Category, ReadOnly: ro, Mutating: mut,
@@ -400,17 +414,15 @@ func (s *Service) ListTools(ctx context.Context, req ListToolsRequest) ([]ToolIn
 		if !req.IncludeMCP && isMCPToolInfo(info) {
 			continue
 		}
-		if req.ReadOnly && !rolepolicy.IsReadOnlyAllowedTool(rolepolicy.ToolDescriptor{
-			Name: info.Name, Category: info.Category, PluginID: info.PluginID,
-			ReadOnly: info.ReadOnly, Mutating: info.Mutating,
-		}, deliveryTools) {
-			continue
-		}
-		if len(req.Allowlist) > 0 && !rolepolicy.MatchesToolList(req.Allowlist, info.Name) {
-			continue
-		}
-		if len(req.Denylist) > 0 && rolepolicy.MatchesToolList(req.Denylist, info.Name) {
-			continue
+		if specPtr != nil {
+			pid := strings.ToLower(strings.TrimSpace(m.Plugin))
+			desc := rolepolicy.ToolDescriptor{
+				Name: info.Name, Category: info.Category, PluginID: info.PluginID,
+				Builtin: pid == "" || pid == "plume.tools", ReadOnly: info.ReadOnly, Mutating: isEdit,
+			}
+			if !rolepolicy.AllowsTool(specPtr, desc, rolepolicy.SessionContext{SessionID: sid}) {
+				continue
+			}
 		}
 		filtered = append(filtered, info)
 	}

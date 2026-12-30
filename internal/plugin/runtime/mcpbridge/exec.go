@@ -24,6 +24,7 @@ type activeTurn struct {
 	nativeTools        []string
 	allowedTools       map[string]struct{}
 	hasAllowedTools    bool
+	toolSchemas        map[string]map[string]any
 	toolGens           map[string]uint64
 	// toolCtx 是 BindTurn 时冻结的只读模板副本，发布后绝不原地改写其字段。
 	toolCtx     *agent.ToolContext
@@ -127,7 +128,7 @@ func executeDirectWithHooks(
 		call.Input = tc.UpdatedToolInput
 		tc.CurrentToolInput = tc.UpdatedToolInput
 	}
-	if updated && tc != nil && tc.ReadOnlyBatchScheduled && !isToolCallReadOnlyAllowed(tool, in) {
+	if updated && tc != nil && tc.ReadOnlyBatchScheduled && !isToolCallReadOnlyAllowed(name, tool, in, tc.IsTopLevel) {
 		return agent.ToolOutput{Content: fmt.Sprintf("tool %q cannot rewrite read-only batch call to mutating input", name), IsError: true, Status: "denied"}
 	}
 	if problems := guard.ArgumentProblems(in, tool.Definition().InputSchema); len(problems) > 0 {
@@ -136,10 +137,10 @@ func executeDirectWithHooks(
 			IsError: true, Status: "denied", SkipRepetition: true,
 		}
 	}
-	if tc.EffectiveReadOnly && !isToolCallReadOnlyAllowed(tool, in) && !planSubmitAllowed {
+	if tc.EffectiveReadOnly && !isToolCallReadOnlyAllowed(name, tool, in, tc.IsTopLevel) && !planSubmitAllowed {
 		return agent.ToolOutput{Content: fmt.Sprintf("tool %q is denied in read-only mode", name), IsError: true, Status: "denied"}
 	}
-	if updated && tc != nil && isToolCallReadOnlyAllowed(tool, argsRaw) && !isToolCallReadOnlyAllowed(tool, in) {
+	if updated && tc != nil && isToolCallReadOnlyAllowed(name, tool, argsRaw, tc.IsTopLevel) && !isToolCallReadOnlyAllowed(name, tool, in, tc.IsTopLevel) {
 		targetName, targetIn := agent.ResolveEscalationApprovalTarget(name, in)
 		dec, appErr := tc.Approve(ctx, agent.ApprovalRequest{
 			ToolName:     targetName,
@@ -165,14 +166,14 @@ func executeDirectWithHooks(
 	return agent.RunAfterToolHooks(ctx, tc, call, out, hooks)
 }
 
-func isToolCallReadOnlyAllowed(tool agent.Tool, argsRaw json.RawMessage) bool {
+func isToolCallReadOnlyAllowed(name string, tool agent.Tool, argsRaw json.RawMessage, isTopLevel bool) bool {
 	if tool == nil {
 		return false
 	}
-	if aware, ok := tool.(agent.InputAwareReadOnlyTool); ok {
-		return aware.ReadOnlyForInput(argsRaw)
+	if !isTopLevel && strings.EqualFold(strings.TrimSpace(name), "yield") {
+		return true
 	}
-	return tool.ReadOnly()
+	return agent.ToolReadOnlyForCall(tool, argsRaw)
 }
 
 func normalizeToolArguments(raw json.RawMessage) (json.RawMessage, bool) {

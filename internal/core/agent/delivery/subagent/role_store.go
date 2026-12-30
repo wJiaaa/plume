@@ -301,7 +301,7 @@ func buildUserRoleFromDraft(d RoleDraft) (RoleSpec, error) {
 	clean.ReadOnly = IsBuiltinReadOnlyRole(name) || clean.ReadOnly
 	clean.AllTools = clean.AllTools && !clean.ReadOnly
 	if clean.ReadOnly {
-		clean.Tools = SanitizeReadOnlyTools(clean.Tools)
+		clean.Tools = SanitizeReadOnlyTools(name, clean.Tools)
 	}
 	spec := RoleSpec{
 		RoleDraft:          clean,

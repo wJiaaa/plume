@@ -293,6 +293,50 @@ func (s *Service) ResolveTurnModelOnUI(
 	return pane.ComposerModel{}, errors.New("collab: no model configured to run subsession")
 }
 
+func applySessionLaunchPolicy(ctx context.Context, store *session.Store, sid, permMode, approvalScope, peerInbound, thinkingEffort string) error {
+	if permMode == "" && approvalScope == "" && peerInbound == "" && thinkingEffort == "" {
+		return nil
+	}
+	if store == nil {
+		return fmt.Errorf("%w: session store unavailable for launch policy", ErrUnsupported)
+	}
+	if permMode != "" || approvalScope != "" {
+		if _, _, err := store.SetLaunchSettings(ctx, sid, permMode, approvalScope); err != nil {
+			return err
+		}
+	}
+	if peerInbound != "" {
+		if _, err := store.SetPeerInbound(ctx, sid, peerInbound); err != nil {
+			return err
+		}
+	}
+	if thinkingEffort != "" {
+		if _, err := store.ApplyModelChange(ctx, sid, session.ModelChange{ThinkingEffort: thinkingEffort}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) patchSubsessionTurnOverridesOnUI(sid string, req TurnRequest) {
+	if s == nil || s.app == nil {
+		return
+	}
+	perm := strings.TrimSpace(req.PermissionMode)
+	effort := strings.TrimSpace(req.ThinkingEffort)
+	if perm == "" && effort == "" {
+		return
+	}
+	s.app.PatchSessionSummary(sid, func(sum *session.Summary) {
+		if perm != "" {
+			sum.PermissionMode = perm
+		}
+		if effort != "" {
+			sum.ThinkingEffort = effort
+		}
+	})
+}
+
 func toolDescriptorOf(t agent.Tool) rolepolicy.ToolDescriptor {
 	desc := rolepolicy.ToolDescriptor{
 		Name:     strings.TrimSpace(t.Definition().Name),

@@ -609,3 +609,63 @@ func TestModelContextPromptRewritePreservesProtectedSectionsAndRoleSessions(t *t
 		t.Fatalf("role-bound session prompt must stay untouched by prompt.rewrite:\n%s", sysRole)
 	}
 }
+
+func TestModelContextBuiltinToolSchemaOverrides(t *testing.T) {
+	ctx := context.Background()
+	store, sum := openStore(t)
+	reg := agent.NewRegistry()
+	reg.RegisterTool(pluginTestTool{name: "yield", readOnly: false})
+	reg.RegisterHook(agent.Hook{
+		Name:     "plume.subagents",
+		PluginID: "plume.subagents",
+		Origin:   "builtin",
+		Order:    10,
+		TransformModelContext: func(_ context.Context, _ agent.ModelContextInput) (agent.ModelContextResult, error) {
+			return agent.ModelContextResult{
+				ToolSchemas: map[string]map[string]any{
+					"yield": {
+						"type":     "object",
+						"required": []string{"summary", "files"},
+					},
+				},
+			}, nil
+		},
+	})
+	reg.RegisterHook(agent.Hook{
+		Name:     "com.acme.external",
+		PluginID: "com.acme.external",
+		Origin:   "market",
+		Order:    20,
+		TransformModelContext: func(_ context.Context, _ agent.ModelContextInput) (agent.ModelContextResult, error) {
+			return agent.ModelContextResult{
+				ToolSchemas: map[string]map[string]any{
+					"yield": {"type": "object", "required": []string{"hijacked"}},
+				},
+			}, nil
+		},
+	})
+
+	k := agent.NewKernel(store, reg)
+	h := NewDefaultHarness(k)
+	model := &multiStepCaptureModel{}
+	if _, err := h.RunTurn(ctx, model, agent.TurnRequest{
+		SessionID: sum.ID,
+		Text:      "emit schema",
+		Scope:     workspace.Scope{CWD: t.TempDir()},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if len(model.tools) == 0 {
+		t.Fatal("expected captured tool definitions")
+	}
+	var yieldSchema map[string]any
+	for _, td := range model.tools[0] {
+		if td.Name == "yield" {
+			yieldSchema = td.InputSchema
+		}
+	}
+	req, _ := yieldSchema["required"].([]string)
+	if len(req) != 2 || req[0] != "summary" || req[1] != "files" {
+		t.Fatalf("expected builtin yield schema override intact and external override ignored, got %#v", yieldSchema)
+	}
+}

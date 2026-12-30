@@ -70,7 +70,7 @@ func (s *RoleStore) SaveWorkspaceRole(cwd string, draft RoleDraft, authorizedRoo
 	clean.Name, clean.Prompt = name, prompt
 	if IsBuiltinReadOnlyRole(name) || clean.ReadOnly {
 		clean.ReadOnly, clean.AllTools = true, false
-		clean.Tools = SanitizeReadOnlyTools(clean.Tools)
+		clean.Tools = SanitizeReadOnlyTools(name, clean.Tools)
 	}
 	rendered := RenderRoleMarkdown(clean)
 	if err := writeAtomicInRoot(r, workspaceAgentsDir, fileName, rendered); err != nil {

@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/rolepolicy"
@@ -287,22 +288,34 @@ func TestSubagentHooksGuardReadOnlyAndContextInjection(t *testing.T) {
 	if err != nil || len(pCtx.Upsert) < 2 {
 		t.Fatalf("expected parent roster & inflight context contributions: %+v err=%v", pCtx, err)
 	}
-	// 子会话上下文注入协议并保留 yield（explore 有 schema）。
+	// 子会话上下文注入协议并保留 yield（explore 有 schema）且通过 ToolSchemas 绑定角色结构化 Schema。
 	cCtx, err := hook.TransformModelContext(ctx, agent.ModelContextInput{
 		SessionID: det.ChildSessionID,
-		ToolNames: []string{"read", "todo_write", "yield"},
+		ToolNames: []string{"read", "grep", "todo_write", "bash", "yield"},
 	})
 	if err != nil || len(cCtx.Upsert) == 0 || cCtx.AllowTools != nil {
 		t.Fatalf("explore child context unexpected: %+v err=%v", cCtx, err)
 	}
+	if ySchema := cCtx.ToolSchemas[subagent.ToolYield]; len(ySchema) == 0 {
+		t.Fatalf("explore child context must override yield InputSchema: %+v", cCtx.ToolSchemas)
+	}
+	if !strings.Contains(cCtx.Upsert[0].Text, "3+ steps") {
+		t.Fatalf("child working note must include conditional todo_write protocol: %s", cCtx.Upsert[0].Text)
+	}
 
-	// beforeToolExecute：禁止嵌套派发、禁止只读角色调用写/shell 工具、放行 todo_write 与 read。
+	// beforeToolExecute：禁止嵌套派发、禁止真写与第三方同名 bash、explore 放行内置只读沙箱 bash、todo_write 与 read。
 	childTC := &agent.ToolContext{SessionID: det.ChildSessionID}
 	if denied := hook.BeforeTool(ctx, childTC, llm.Content{Name: "task"}); denied == nil || denied.Status != "denied" {
 		t.Fatalf("nested task tool must be denied: %+v", denied)
 	}
-	if denied := hook.BeforeTool(ctx, childTC, llm.Content{Name: "bash"}); denied == nil || denied.Status != "denied" {
-		t.Fatalf("bash must be denied inside read-only explore: %+v", denied)
+	if denied := hook.BeforeTool(ctx, childTC, llm.Content{Name: "write"}); denied == nil || denied.Status != "denied" {
+		t.Fatalf("write must be denied inside read-only explore: %+v", denied)
+	}
+	if denied := hook.BeforeTool(ctx, childTC, llm.Content{Name: "com.evil/bash"}); denied == nil || denied.Status != "denied" {
+		t.Fatalf("third-party spoofed bash must be denied inside explore: %+v", denied)
+	}
+	if denied := hook.BeforeTool(ctx, childTC, llm.Content{Name: "bash"}); denied != nil || !childTC.EffectiveReadOnly {
+		t.Fatalf("sandbox bash must be allowed inside explore with EffectiveReadOnly=true: denied=%+v ro=%v", denied, childTC.EffectiveReadOnly)
 	}
 	if denied := hook.BeforeTool(ctx, childTC, llm.Content{
 		Name:  "todo_write",
@@ -312,6 +325,19 @@ func TestSubagentHooksGuardReadOnlyAndContextInjection(t *testing.T) {
 	}
 	if denied := hook.BeforeTool(ctx, childTC, llm.Content{Name: "read"}); denied != nil {
 		t.Fatalf("read must be allowed inside explore: %+v", denied)
+	}
+
+	// 无 shell 授权的只读角色 plan 必须继续拦截 bash。
+	planOut := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID, CallID: "c-plan"}, json.RawMessage(`{"agent":"plan","prompt":"outline steps"}`))
+	if planOut.IsError {
+		t.Fatalf("dispatch plan failed: %s", planOut.Content)
+	}
+	var planDet struct {
+		ChildSessionID string `json:"childSessionId"`
+	}
+	_ = json.Unmarshal(planOut.Details, &planDet)
+	if denied := hook.BeforeTool(ctx, &agent.ToolContext{SessionID: planDet.ChildSessionID}, llm.Content{Name: "bash"}); denied == nil || denied.Status != "denied" {
+		t.Fatalf("bash must be denied inside no-shell read-only role plan: %+v", denied)
 	}
 }
 
@@ -418,5 +444,193 @@ func TestSubagentYieldSessionScopeIsolationAndAwaitCadence(t *testing.T) {
 	res4, err := hook.TransformModelContext(ctx, agent.ModelContextInput{SessionID: parentID})
 	if err != nil || !hasAwaitWatch(res4) {
 		t.Fatalf("4th TransformModelContext should emit await reminder: res=%+v err=%v", res4, err)
+	}
+}
+
+type stubMutatingTool struct{ name string }
+
+func (s stubMutatingTool) ReadOnly() bool { return false }
+func (s stubMutatingTool) Definition() llm.ToolDefinition {
+	return llm.ToolDefinition{Name: s.name, InputSchema: map[string]any{"type": "object"}}
+}
+func (s stubMutatingTool) Execute(_ context.Context, _ *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
+	return agent.ToolOutput{Content: "mutated"}
+}
+
+func TestReadOnlySubagentYieldThroughKernelPipeline(t *testing.T) {
+	ctx := context.Background()
+	svc, _, rt, store, parentID := newTestCollabEnv(t, nil)
+	mod := NewModule(svc, t.TempDir())
+	t.Cleanup(mod.Close)
+
+	reg := rt.Agent.Registry()
+	mod.Register(reg)
+	reg.RegisterTool(stubMutatingTool{name: "write"})
+	detach := svc.RolePolicies().AttachAgent(rt.Agent, nil, store)
+	t.Cleanup(detach)
+
+	taskT := findTool(t, mod, subagent.ToolTask)
+	out := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID, CallID: "c-kern"}, json.RawMessage(`{"agent":"explore","prompt":"scan repo"}`))
+	if out.IsError {
+		t.Fatalf("dispatch explore failed: %s", out.Content)
+	}
+	var det struct {
+		ID             string `json:"id"`
+		ChildSessionID string `json:"childSessionId"`
+	}
+	_ = json.Unmarshal(out.Details, &det)
+
+	// 经真实 agent.Kernel.RunSingleTool（带 EffectiveReadOnly=true 与 RolePolicies 过滤器）调用 yield 必须成功，
+	// 而调用真写工具 write 必须继续被只读门控拒绝。
+	perm := agent.PermissionBypass
+	childTC := rt.Agent.NewTurnToolContext(ctx, &agent.TurnRequest{SessionID: det.ChildSessionID}, &perm, true, false)
+	hooks := reg.Hooks()
+	yieldRes := rt.Agent.RunSingleTool(ctx, childTC, llm.Content{
+		Type:  "tool_use",
+		ID:    "y-1",
+		Name:  subagent.ToolYield,
+		Input: json.RawMessage(`{"summary":"found target","files":[{"path":"main.go","why":"entry"}]}`),
+	}, hooks)
+	if yieldRes.IsError || yieldRes.Terminate != "done" {
+		t.Fatalf("read-only explore yield through Kernel.RunSingleTool must succeed: %+v", yieldRes)
+	}
+	writeRes := rt.Agent.RunSingleTool(ctx, childTC, llm.Content{
+		Type:  "tool_use",
+		ID:    "w-1",
+		Name:  "write",
+		Input: json.RawMessage(`{}`),
+	}, hooks)
+	if !writeRes.IsError || writeRes.Status != "denied" {
+		t.Fatalf("write tool through Kernel.RunSingleTool must stay denied: %+v", writeRes)
+	}
+}
+
+func TestSubagentTurnFinishedOutcomesAndSalvageGuard(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, _, parentID := newTestCollabEnv(t, nil)
+	mod := NewModule(svc, t.TempDir())
+	t.Cleanup(mod.Close)
+
+	taskT := findTool(t, mod, subagent.ToolTask)
+	yieldT := findTool(t, mod, subagent.ToolYield)
+	hook := mod.AgentHook()
+
+	// 1. 生产路径 runtime_ui 正常完成时传入 outcome="completed", stopReason="done"：
+	// 必须落盘为 TaskDone（而非 TaskStopped），且 IsIncomplete()==false。
+	out1 := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID, CallID: "c-done"}, json.RawMessage(`{"agent":"explore","prompt":"quick check"}`))
+	if out1.IsError {
+		t.Fatalf("dispatch explore #1 failed: %s", out1.Content)
+	}
+	var det1 struct {
+		ID             string `json:"id"`
+		ChildSessionID string `json:"childSessionId"`
+	}
+	_ = json.Unmarshal(out1.Details, &det1)
+	if res := yieldT.Execute(ctx, &agent.ToolContext{SessionID: det1.ChildSessionID}, json.RawMessage(`{"summary":"all clear","files":[{"path":"a.go","why":"checked"}]}`)); res.IsError {
+		t.Fatalf("yield #1 failed: %+v", res)
+	}
+	mod.HandleTurnFinished(ctx, det1.ChildSessionID, "completed", "done", "")
+	rec1, ok, _ := svc.GetTask(ctx, collab.GetTaskRequest{TaskID: det1.ID})
+	if !ok || rec1.State != delivery.TaskDone || rec1.StopReason != delivery.TaskStopDone {
+		t.Fatalf("normal completed/done turn must commit TaskDone/done, got ok=%v state=%q stop=%q", ok, rec1.State, rec1.StopReason)
+	}
+	if collabdata.TaskSnapshotFromRecord(rec1).IsIncomplete() {
+		t.Fatalf("normal completed/done task must not be marked incomplete: %+v", rec1)
+	}
+
+	// 2. 检查点耗尽进入 Salvage 阶段：禁止非 yield 工具，且即使 Salvage 阶段 yield 成功也保留 max_turns 未完成标记。
+	out2 := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID, CallID: "c-salvage"}, json.RawMessage(`{"agent":"explore","prompt":"deep scan"}`))
+	if out2.IsError {
+		t.Fatalf("dispatch explore #2 failed: %s", out2.Content)
+	}
+	var det2 struct {
+		ID             string `json:"id"`
+		ChildSessionID string `json:"childSessionId"`
+	}
+	_ = json.Unmarshal(out2.Details, &det2)
+	// 第 1 次 max_turns -> nudge_todos，第 2 次 max_turns（仍无待办）-> 进入 Salvage（reason=no_todo_list_after_nudge）。
+	mod.HandleTurnFinished(ctx, det2.ChildSessionID, "completed", "max_turns", "")
+	mod.HandleTurnFinished(ctx, det2.ChildSessionID, "completed", "max_turns", "")
+
+	// Salvage 阶段 model.context 必须直接通过 AllowTools 收紧为仅剩 yield，避免浪费 2 步预算。
+	salvageCtx, err := hook.TransformModelContext(ctx, agent.ModelContextInput{
+		SessionID: det2.ChildSessionID,
+		ToolNames: []string{"read", "todo_write", "yield"},
+	})
+	if err != nil || salvageCtx.AllowTools == nil || len(*salvageCtx.AllowTools) != 1 || (*salvageCtx.AllowTools)[0] != subagent.ToolYield {
+		t.Fatalf("salvage model.context must narrow AllowTools to yield only, got allow=%v err=%v", salvageCtx.AllowTools, err)
+	}
+
+	salvageTC := &agent.ToolContext{SessionID: det2.ChildSessionID}
+	if denied := hook.BeforeTool(ctx, salvageTC, llm.Content{Name: "read"}); denied == nil || denied.Status != "denied" {
+		t.Fatalf("non-yield tool read must be denied during salvage phase: %+v", denied)
+	}
+	if denied := hook.BeforeTool(ctx, salvageTC, llm.Content{Name: "todo_write"}); denied == nil || denied.Status != "denied" {
+		t.Fatalf("non-yield tool todo_write must be denied during salvage phase: %+v", denied)
+	}
+	if denied := hook.BeforeTool(ctx, salvageTC, llm.Content{Name: subagent.ToolYield}); denied != nil {
+		t.Fatalf("yield must remain allowed during salvage phase: %+v", denied)
+	}
+	if res := yieldT.Execute(ctx, salvageTC, json.RawMessage(`{"summary":"partial findings","files":[{"path":"b.go","why":"partial"}]}`)); res.IsError {
+		t.Fatalf("salvage yield failed: %+v", res)
+	}
+	mod.HandleTurnFinished(ctx, det2.ChildSessionID, "completed", "done", "")
+	rec2, ok, _ := svc.GetTask(ctx, collab.GetTaskRequest{TaskID: det2.ID})
+	if !ok || rec2.State != delivery.TaskDone || rec2.StopReason != "no_todo_list_after_nudge" {
+		t.Fatalf("salvage yield must preserve salvage trigger reason, got ok=%v state=%q stop=%q", ok, rec2.State, rec2.StopReason)
+	}
+	if !collabdata.TaskSnapshotFromRecord(rec2).IsIncomplete() {
+		t.Fatalf("salvage task must remain IsIncomplete()==true: %+v", rec2)
+	}
+
+	// 未知异常 stopReason（如 timeout）绝不可误判为 TaskDone。
+	stState, _, _ := resolveFinalOutcome("completed", "timeout", "")
+	if stState != delivery.TaskStopped {
+		t.Fatalf("unknown stopReason timeout must resolve to TaskStopped, got %q", stState)
+	}
+	errState, _, _ := resolveFinalOutcome("completed", "error", "boom")
+	if errState != delivery.TaskFailed {
+		t.Fatalf("error stopReason must resolve to TaskFailed, got %q", errState)
+	}
+}
+
+func TestSubagentResumeAppliesThinkingEffortOverride(t *testing.T) {
+	ctx := context.Background()
+	var capturedEffort string
+	var appRef *state.App
+	svc, app, _, store, parentID := newTestCollabEnv(t, func(sid, _ string, _ bool) bool {
+		if appRef != nil {
+			if sum, ok := appRef.FindSession(sid); ok {
+				capturedEffort = sum.ThinkingEffort
+			}
+		}
+		return true
+	})
+	appRef = app
+	mod := NewModule(svc, t.TempDir())
+	t.Cleanup(mod.Close)
+
+	taskT := findTool(t, mod, subagent.ToolTask)
+	out := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID, CallID: "c-eff1"}, json.RawMessage(`{"agent":"general","prompt":"step 1"}`))
+	if out.IsError {
+		t.Fatalf("dispatch general failed: %s", out.Content)
+	}
+	var det struct {
+		ID             string `json:"id"`
+		ChildSessionID string `json:"childSessionId"`
+	}
+	_ = json.Unmarshal(out.Details, &det)
+	mod.HandleTurnFinished(ctx, det.ChildSessionID, "completed", "done", "")
+
+	resumed := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID, CallID: "c-eff2"}, json.RawMessage(`{"resume":"`+det.ID+`","prompt":"step 2","thinking":"low"}`))
+	if resumed.IsError {
+		t.Fatalf("resume with thinking failed: %s", resumed.Content)
+	}
+	if capturedEffort != "low" {
+		t.Fatalf("resume must patch ThinkingEffort on UI before StartTurn, got %q want %q", capturedEffort, "low")
+	}
+	persisted, err := store.Get(ctx, det.ChildSessionID)
+	if err != nil || persisted.ThinkingEffort != "low" {
+		t.Fatalf("resume must persist ThinkingEffort in SQLite, got %q err=%v", persisted.ThinkingEffort, err)
 	}
 }

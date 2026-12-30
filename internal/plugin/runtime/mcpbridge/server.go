@@ -193,6 +193,10 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 			cb(sidCopy, tidCopy, callID, canonicalTool, input)
 		})
 	}
+	var toolSchemas map[string]map[string]any
+	if b.ToolCtx != nil && len(b.ToolCtx.StepToolSchemas) > 0 {
+		toolSchemas = maps.Clone(b.ToolCtx.StepToolSchemas)
+	}
 	nextActive := &activeTurn{
 		turnID:             turnID,
 		pluginID:           pluginID,
@@ -204,6 +208,7 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 		nativeTools:        nativeTools,
 		allowedTools:       allowedTools,
 		hasAllowedTools:    hasAllowedTools,
+		toolSchemas:        toolSchemas,
 		toolGens:           toolGens,
 		toolSession:        toolSess,
 		turnCtx:            turnCtx,

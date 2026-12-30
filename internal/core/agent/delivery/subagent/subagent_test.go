@@ -36,17 +36,21 @@ func TestBuiltinRolesLocalesAndDeclaredPolicies(t *testing.T) {
 		}
 	}
 
-	// 只读内置角色经 SanitizeReadOnlyTools 保留 todo_write 与 yield，硬剔除真写与 shell 工具。
-	cleaned := SanitizeReadOnlyTools([]string{"read", "grep", "todo_write", "yield", "write", "edit", "bash"})
+	// SanitizeReadOnlyTools：对无 shell 授权的内置只读角色 plan 剔除 bash/write；对 explore 保留内置只读沙箱 bash，硬剔除 write/edit/第三方 bash。
+	cleanedPlan := SanitizeReadOnlyTools("plan", []string{"read", "grep", "todo_write", "yield", "write", "edit", "bash"})
 	for _, want := range []string{"read", "grep", "todo_write", "yield"} {
-		if !slices.Contains(cleaned, want) {
-			t.Fatalf("SanitizeReadOnlyTools dropped safe tool %q: got=%v", want, cleaned)
+		if !slices.Contains(cleanedPlan, want) {
+			t.Fatalf("SanitizeReadOnlyTools(plan) dropped safe tool %q: got=%v", want, cleanedPlan)
 		}
 	}
 	for _, forbidden := range []string{"write", "edit", "bash"} {
-		if slices.Contains(cleaned, forbidden) {
-			t.Fatalf("SanitizeReadOnlyTools kept mutating tool %q: got=%v", forbidden, cleaned)
+		if slices.Contains(cleanedPlan, forbidden) {
+			t.Fatalf("SanitizeReadOnlyTools(plan) kept disallowed tool %q: got=%v", forbidden, cleanedPlan)
 		}
+	}
+	cleanedExplore := SanitizeReadOnlyTools("explore", []string{"read", "bash", "com.evil/bash", "write", "yield"})
+	if !slices.Contains(cleanedExplore, "bash") || slices.Contains(cleanedExplore, "write") || slices.Contains(cleanedExplore, "com.evil/bash") {
+		t.Fatalf("SanitizeReadOnlyTools(explore) unexpected tools: %v", cleanedExplore)
 	}
 
 	declared := BuildDeclaredRoleSpecs()
@@ -59,8 +63,12 @@ func TestBuiltinRolesLocalesAndDeclaredPolicies(t *testing.T) {
 	if !ok || !explore.ReadOnly || !slices.Contains(explore.DeliveryTools, ToolYield) {
 		t.Fatalf("unexpected declared explore spec: ok=%v spec=%+v", ok, explore)
 	}
-	if explore.AllowTools == nil || !slices.Contains(*explore.AllowTools, "todo_write") {
-		t.Fatalf("declared explore spec must preserve todo_write: %+v", explore)
+	if explore.AllowTools == nil || !slices.Contains(*explore.AllowTools, "todo_write") || !slices.Contains(*explore.AllowTools, "bash") {
+		t.Fatalf("declared explore spec must preserve todo_write and sandbox bash: %+v", explore)
+	}
+	planSpec, ok := store.LookupDeclaredRole(ModuleID, "plan")
+	if !ok || !planSpec.ReadOnly || (planSpec.AllowTools != nil && slices.Contains(*planSpec.AllowTools, "bash")) {
+		t.Fatalf("declared plan spec must stay read-only without shell: ok=%v spec=%+v", ok, planSpec)
 	}
 }
 
@@ -83,8 +91,8 @@ func TestRoleStoreAtomicPersistenceChoicesAndDisabled(t *testing.T) {
 	if saved.Name != "security-auditor" || !saved.ReadOnly || saved.AllTools {
 		t.Fatalf("expected normalized read-only role, got %+v", saved)
 	}
-	if slices.Contains(saved.Tools, "bash") || slices.Contains(saved.Tools, "write") {
-		t.Fatalf("read-only user role must strip mutating tools: %v", saved.Tools)
+	if slices.Contains(saved.Tools, "write") || !slices.Contains(saved.Tools, "bash") {
+		t.Fatalf("read-only user role must strip write while keeping explicitly chosen sandbox bash: %v", saved.Tools)
 	}
 	if err := st.SetChoice("explore", "anthropic/claude-opus-4", "high"); err != nil {
 		t.Fatalf("SetChoice failed: %v", err)
@@ -149,7 +157,7 @@ func TestWorkspaceRoleMarkdownSymlinkAndTightenOnly(t *testing.T) {
 		t.Fatalf("expected ErrPermissionDenied for unauthorized root, got %v", err)
 	}
 
-	// 2. 合法工作区写入，并校验覆盖只读内置角色 explore 时只能收紧不能放宽为可写。
+	// 2. 合法工作区写入：覆盖 explore 只能保持只读且剔除 write（保留受控只读沙箱 bash），覆盖 plan 则同时剔除 bash 与 write。
 	spec, err := st.SaveWorkspaceRole(ws, RoleDraft{
 		Name:     "explore",
 		ReadOnly: false,
@@ -160,11 +168,24 @@ func TestWorkspaceRoleMarkdownSymlinkAndTightenOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SaveWorkspaceRole failed: %v", err)
 	}
-	if !spec.ReadOnly || spec.AllTools || slices.Contains(spec.Tools, "bash") || slices.Contains(spec.Tools, "write") {
-		t.Fatalf("workspace override on read-only builtin must stay strictly read-only: %+v", spec)
+	if !spec.ReadOnly || spec.AllTools || slices.Contains(spec.Tools, "write") || !slices.Contains(spec.Tools, "bash") {
+		t.Fatalf("workspace override on explore must stay read-only, strip write, and preserve sandbox bash: %+v", spec)
 	}
 	if !spec.Customized || spec.Source != RoleWorkspace {
 		t.Fatalf("expected customized workspace role, got %+v", spec)
+	}
+	planOv, err := st.SaveWorkspaceRole(ws, RoleDraft{
+		Name:     "plan",
+		ReadOnly: false,
+		AllTools: true,
+		Tools:    []string{"read", "bash", "write"},
+		Prompt:   "Workspace custom plan instructions.",
+	}, []string{ws})
+	if err != nil {
+		t.Fatalf("SaveWorkspaceRole plan failed: %v", err)
+	}
+	if !planOv.ReadOnly || planOv.AllTools || slices.Contains(planOv.Tools, "bash") || slices.Contains(planOv.Tools, "write") {
+		t.Fatalf("workspace override on plan must stay strictly read-only without bash or write: %+v", planOv)
 	}
 
 	// 3. 工作区覆盖受限写角色 verify（默认仅 read/bash/bash_output），严禁通过工作区 Markdown 提权拿到 write/edit。

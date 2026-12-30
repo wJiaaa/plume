@@ -95,14 +95,15 @@ type ModelContextInput struct {
 	Messages        []llm.Message    `json:"messages,omitempty"`
 }
 
-// ModelContextResult 描述 model.context 钩子的上下文与工具白名单补丁：
+// ModelContextResult 描述 model.context 钩子的上下文、工具白名单与内置工具动态 Schema 补丁：
 // 普通插件经 Upsert/Remove 写入自有命名空间；获授 prompt.rewrite 能力的插件可通过三态 Sections 替换全部非 S0 系统段；
-// AllowTools 三态指针区分 nil（不收紧）、&[]{}（禁全部）与 &[...]（交集收紧）。
+// AllowTools 三态指针区分 nil（不收紧）、&[]{}（禁全部）与 &[...]（交集收紧）；ToolSchemas 仅供原生内置模块动态绑定角色 Schema。
 type ModelContextResult struct {
-	Upsert     []ContextContribution `json:"upsert,omitempty"`
-	Remove     []string              `json:"remove,omitempty"`
-	Sections   *[]prompt.Section     `json:"sections,omitempty"`
-	AllowTools *[]string             `json:"allowTools,omitempty"`
+	Upsert      []ContextContribution     `json:"upsert,omitempty"`
+	Remove      []string                  `json:"remove,omitempty"`
+	Sections    *[]prompt.Section         `json:"sections,omitempty"`
+	AllowTools  *[]string                 `json:"allowTools,omitempty"`
+	ToolSchemas map[string]map[string]any `json:"-"`
 }
 
 // StepEndAction 表示 step.end 钩子对单步收尾的控制指令。

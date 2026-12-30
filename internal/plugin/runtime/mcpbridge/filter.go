@@ -59,7 +59,7 @@ func BuildToolFilterWithOptions(opts ToolFilterOptions) agent.SessionToolFilter 
 				}
 			}
 		}
-		if opts.ReadOnly && !isToolListReadOnlyAllowed(t) && !isPlanModeSubmitAllowed(name, opts.IsTopLevel, opts.PlanMode && interactions.AllowSubmitPlan) {
+		if opts.ReadOnly && !isToolListReadOnlyAllowed(name, t, opts.IsTopLevel) && !isPlanModeSubmitAllowed(name, opts.IsTopLevel, opts.PlanMode && interactions.AllowSubmitPlan) {
 			return false
 		}
 		if opts.Base != nil && !opts.Base(sessionID, t) {
@@ -84,11 +84,14 @@ func isPlanModeSubmitAllowed(name string, isTopLevel, planMode bool) bool {
 	return isTopLevel && planMode && strings.EqualFold(strings.TrimSpace(name), "submit_plan")
 }
 
-func isToolListReadOnlyAllowed(t agent.Tool) bool {
+func isToolListReadOnlyAllowed(lowerName string, t agent.Tool, isTopLevel bool) bool {
 	if t == nil {
 		return false
 	}
 	if t.ReadOnly() {
+		return true
+	}
+	if !isTopLevel && lowerName == "yield" {
 		return true
 	}
 	// 如 tool_call 一类按入参判定只读性的工具允许在只读清单可见，具体调用时由 ReadOnlyForInput 严格拦截。

@@ -32,7 +32,7 @@ func (t *taskTool) Meta() prompt.ToolMeta {
 func (t *taskTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        subagent.ToolTask,
-		Description: "Dispatch or resume a subagent task in an isolated child session with role-specific tool boundaries and optional structured yield output.",
+		Description: taskToolDescription,
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -96,7 +96,7 @@ func (t *stopTool) Meta() prompt.ToolMeta {
 func (t *stopTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        subagent.ToolStop,
-		Description: "Stop a queued or running subagent task and release its parent concurrency slot.",
+		Description: stopToolDescription,
 		InputSchema: map[string]any{
 			"type":       "object",
 			"properties": map[string]any{"id": map[string]any{"type": "string", "description": "Task ID, child session ID, or task reference to stop."}},
@@ -202,7 +202,7 @@ func (m *Module) handleTaskDispatch(ctx context.Context, parentID, callID, cwd s
 		m.pumpParentQueue(ctx, parentID)
 		return errOutput("failed to launch subagent: " + err.Error())
 	}
-	msg := fmt.Sprintf("Dispatched subagent @%s (%s, session %s). Results will arrive automatically in <subagent_result>; inspect structured output via agent://%s.", role.Name, launched.ID, launched.ChildSessionID, launched.ID)
+	msg := fmt.Sprintf("Dispatched subagent @%s (%s, session %s). Inspect structured fields via agent://%s once reported.", role.Name, launched.ID, launched.ChildSessionID, launched.ID)
 	return buildTaskToolOutput(launched, msg)
 }
 
@@ -397,7 +397,7 @@ func (m *Module) buildLaunchToolBounds(ctx context.Context, parentID string, rol
 	}
 	base := role.Tools
 	if ro {
-		base = subagent.SanitizeReadOnlyTools(base)
+		base = subagent.SanitizeReadOnlyTools(role.Name, base)
 	}
 	allow := make([]string, 0, len(base)+2)
 	seen := map[string]bool{}
@@ -406,7 +406,7 @@ func (m *Module) buildLaunchToolBounds(ctx context.Context, parentID string, rol
 		if loc == "" || seen[loc] || denySet[loc] {
 			return
 		}
-		if ro && !rolepolicy.IsReadOnlyAllowedTool(rolepolicy.ToolDescriptor{Name: loc}, []string{subagent.ToolYield}) {
+		if ro && !rolepolicy.IsBuiltinSandboxShellTool(raw) && !rolepolicy.IsReadOnlyAllowedTool(rolepolicy.ToolDescriptor{Name: loc}, []string{subagent.ToolYield}) {
 			return
 		}
 		seen[loc] = true

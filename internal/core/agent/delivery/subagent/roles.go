@@ -204,6 +204,8 @@ var (
 	planRevSchema = json.RawMessage(`{"type":"object","required":["approved","summary","blockers"],"properties":{"approved":{"type":"boolean","description":"True exactly when blockers is empty."},"summary":{"type":"string","description":"Your verdict and why, in two or three sentences."},"blockers":{"type":"array","description":"One entry per problem that must be fixed before the plan is carried out. Empty when there is none.","items":{"type":"object","required":["problem","evidence","fix"],"properties":{"problem":{"type":"string","description":"What in the plan is wrong or missing, in one sentence."},"evidence":{"type":"string","description":"What shows it: path:line, a command and its output, a version."},"fix":{"type":"string","description":"The smallest change to the plan that resolves it."}}}},"notes":{"type":"array","items":{"type":"string"},"description":"Lesser points worth knowing while implementing."}}}`)
 )
 
+var readOnlyShellTools = []string{"read", "glob", "grep", "ls", "bash", "bash_output"}
+
 var builtinRolesTemplate = []RoleSpec{
 	{
 		RoleDraft: RoleDraft{
@@ -215,7 +217,7 @@ var builtinRolesTemplate = []RoleSpec{
 	{
 		RoleDraft: RoleDraft{
 			Name: "explore", Color: "emerald", Avatar: "ghost-green", Tag: "EXP", ReadOnly: true,
-			Tools: rolepolicy.DefaultReadOnlyTools(), OutputSchema: exploreSchema,
+			Tools: readOnlyShellTools, OutputSchema: exploreSchema,
 			Prompt: "You are a read-only exploration agent. Search broadly, read only what you need, and never modify files. Do not paste large file contents.",
 		},
 		Source: RoleBuiltin,
@@ -223,7 +225,7 @@ var builtinRolesTemplate = []RoleSpec{
 	{
 		RoleDraft: RoleDraft{
 			Name: "review", Color: "rose", Avatar: "pixel-pink", Tag: "REV", ReadOnly: true,
-			Tools: rolepolicy.DefaultReadOnlyTools(), OutputSchema: reviewSchema,
+			Tools: readOnlyShellTools, OutputSchema: reviewSchema,
 			Prompt: "You are a read-only code review agent. Inspect the changes you are pointed at and report concrete defects: correctness bugs, missing error handling, security issues. Never modify files or report style preferences.",
 		},
 		Source: RoleBuiltin,
@@ -247,7 +249,7 @@ var builtinRolesTemplate = []RoleSpec{
 	{
 		RoleDraft: RoleDraft{
 			Name: "plan-review", Color: "cyan", Avatar: "cube-indigo", Tag: "PRV", ReadOnly: true,
-			Tools: rolepolicy.DefaultReadOnlyTools(), OutputSchema: planRevSchema,
+			Tools: readOnlyShellTools, OutputSchema: planRevSchema,
 			Prompt: "You review an implementation plan before anyone carries it out. Judge it against the actual code: verify paths, APIs, callers, scope, ordering, and verification steps. Report concrete blockers with evidence and minimal fixes; put lesser points in notes. Never modify files.",
 		},
 		Source: RoleBuiltin,
@@ -321,12 +323,30 @@ func IsBuiltinRole(name string) bool {
 
 // IsBuiltinReadOnlyRole 报告角色名是否为 4 种强制只读内置角色之一。
 func IsBuiltinReadOnlyRole(name string) bool {
-	switch NormalizeRoleName(name) {
-	case "explore", "review", "plan", "plan-review":
-		return true
-	default:
+	base, ok := builtinRoleTemplate(name)
+	return ok && base.ReadOnly
+}
+
+// BuiltinRoleAllowsTool 报告指定内置角色的默认工具白名单是否包含候选工具（供只读角色单向收紧与编辑器芯片禁用判断）。
+func BuiltinRoleAllowsTool(roleName, toolName string) bool {
+	base, ok := builtinRoleTemplate(roleName)
+	if !ok {
 		return false
 	}
+	if base.AllTools {
+		return true
+	}
+	return rolepolicy.MatchesToolList(base.Tools, toolName)
+}
+
+func builtinRoleTemplate(name string) (RoleSpec, bool) {
+	norm := NormalizeRoleName(name)
+	for _, r := range builtinRolesTemplate {
+		if r.Name == norm {
+			return r, true
+		}
+	}
+	return RoleSpec{}, false
 }
 
 // IsReadOnlyRole 基于 L1 delivery/rolepolicy 工具安全分类判定角色是否必须强制只读执行。
@@ -349,9 +369,25 @@ func IsReadOnlyRole(role RoleSpec) bool {
 	return true
 }
 
-// SanitizeReadOnlyTools 经 L1 rolepolicy 严格过滤只读角色工具名单，保留 todo_write 与显式 yield，硬剔除真写工具。
-func SanitizeReadOnlyTools(tools []string) []string {
+// SanitizeReadOnlyTools 经 L1 rolepolicy 过滤只读角色工具名单：
+// 保留纯只读工具、todo_write、yield 及显式列出的内置只读沙箱 Shell（bash/bash_output），硬剔除真写与第三方 shell；
+// 若 roleName 命中内置只读角色（如 plan），则只读沙箱 Shell 仍受该内置角色默认工具白名单约束（绝不越权提权）。
+func SanitizeReadOnlyTools(roleName string, tools []string) []string {
 	out := rolepolicy.FilterStrictReadOnlyTools(tools, []string{ToolYield})
+	if base, ok := builtinRoleTemplate(roleName); ok && base.ReadOnly {
+		kept := make([]string, 0, len(out))
+		for _, t := range out {
+			if rolepolicy.IsBuiltinSandboxShellTool(t) && !rolepolicy.MatchesToolList(base.Tools, t) {
+				continue
+			}
+			kept = append(kept, t)
+		}
+		out = kept
+		if len(out) == 0 {
+			return slices.Clone(base.Tools)
+		}
+		return out
+	}
 	if len(out) == 0 {
 		return rolepolicy.DefaultReadOnlyTools()
 	}
@@ -480,7 +516,7 @@ func mergeRoleOverride(base, ov RoleSpec) RoleSpec {
 	if base.Name == "" {
 		if IsReadOnlyRole(ov) {
 			ov.ReadOnly, ov.AllTools = true, false
-			ov.Tools = SanitizeReadOnlyTools(ov.Tools)
+			ov.Tools = SanitizeReadOnlyTools(ov.Name, ov.Tools)
 		}
 		return ov
 	}
@@ -509,14 +545,14 @@ func mergeRoleOverride(base, ov RoleSpec) RoleSpec {
 	baseRO := IsReadOnlyRole(base)
 	if IsBuiltinReadOnlyRole(base.Name) || (ov.Source == RoleWorkspace && baseRO) {
 		m.ReadOnly, m.AllTools = true, false
-		m.Tools = SanitizeReadOnlyTools(m.Tools)
+		m.Tools = SanitizeReadOnlyTools(base.Name, m.Tools)
 	}
 	if ov.Source == RoleWorkspace {
 		tightenWorkspaceTools(&m, base, baseRO)
 	}
 	if IsReadOnlyRole(m) {
 		m.ReadOnly, m.AllTools = true, false
-		m.Tools = SanitizeReadOnlyTools(m.Tools)
+		m.Tools = SanitizeReadOnlyTools(m.Name, m.Tools)
 	}
 	return m
 }

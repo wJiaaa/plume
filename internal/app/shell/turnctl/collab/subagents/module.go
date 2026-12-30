@@ -39,6 +39,7 @@ type activeRun struct {
 	Role          subagent.RoleSpec
 	Epoch         uint64
 	Salvage       bool
+	SalvageReason string
 	YieldRetries  int
 	YieldAccepted bool
 	Guard         *subagent.CheckpointGuard

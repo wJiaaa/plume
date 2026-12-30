@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -305,7 +306,8 @@ func (st *settingsViewState) buildEditorToolsField(
 		}
 		addName(t)
 	}
-	lockedReadOnly := editing && ed.role != nil && subagent.IsBuiltinReadOnlyRole(ed.role.Name)
+	builtinRO := editing && ed.role != nil && subagent.IsBuiltinReadOnlyRole(ed.role.Name)
+	lockedReadOnly := builtinRO || ed.draft.ReadOnly
 
 	ui.Column().Key("subagents-ed-tools").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space6)).Children(func() {
 		ui.Text(locales.SubagentsSettingsAllowedTools).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
@@ -339,7 +341,15 @@ func (st *settingsViewState) buildEditorToolsField(
 						_ = ed.rev.Get()
 						return slices.Contains(ed.draft.Tools, name)
 					}
-					disabledFn := func() bool { return isRisky && lockedReadOnly }
+					disabledFn := func() bool {
+						if !isRisky || !lockedReadOnly {
+							return false
+						}
+						if builtinRO {
+							return !subagent.BuiltinRoleAllowsTool(ed.role.Name, name)
+						}
+						return !rolepolicy.IsBuiltinSandboxShellTool(name)
+					}
 					buildToolChip(r, name, checkedFn, disabledFn, isRisky, func() {
 						if disabledFn() {
 							return

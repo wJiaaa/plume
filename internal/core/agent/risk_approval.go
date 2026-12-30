@@ -134,13 +134,14 @@ func ToolReadOnlyForCall(tool Tool, input json.RawMessage) bool {
 	return tool.ReadOnly()
 }
 
-// IsAllowedInPlanReadOnly 计划只读模式下采用严格显式白名单：仅允许只读工具调用、bash（内嵌只读沙箱）与工作流编排工具，封杀一切写工具及第三方变更工具。
+// IsAllowedInPlanReadOnly 计划与策略只读模式下采用严格显式白名单：仅允许只读工具调用、bash（内嵌只读沙箱）、
+// 工作流编排工具及子智能体结构化交付工具 yield（由 plugin_owned 作用域与会话归属隔离），封杀一切写工具及第三方变更工具。
 func IsAllowedInPlanReadOnly(name string, tool Tool, input json.RawMessage) bool {
 	if ToolReadOnlyForCall(tool, input) {
 		return true
 	}
 	switch name {
-	case "bash", "bash_output", "todo_write", "ask_user", "submit_plan":
+	case "bash", "bash_output", "todo_write", "ask_user", "submit_plan", "yield":
 		return true
 	default:
 		return false

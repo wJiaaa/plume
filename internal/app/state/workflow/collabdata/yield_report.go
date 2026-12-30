@@ -10,8 +10,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"plume/internal/core/agent/delivery"
 )
 
 const (
@@ -408,10 +406,10 @@ func FormatSubagentResultBlock(task TaskSnapshot) string {
 	if desc := strings.TrimSpace(task.Description); desc != "" {
 		fmt.Fprintf(&b, "Description: %s\n", desc)
 	}
-	if stopReason != "" && (task.State == delivery.TaskFailed || task.State == delivery.TaskStopped) {
+	if stopReason != "" && task.IsIncomplete() {
 		fmt.Fprintf(&b, "StopReason: %s\n", stopReason)
 	}
-	if errText != "" && (task.State == delivery.TaskFailed || task.State == delivery.TaskStopped) {
+	if errText != "" && task.IsIncomplete() {
 		fmt.Fprintf(&b, "Error: %s\n", errText)
 	}
 	if len(task.YieldWarnings) > 0 {

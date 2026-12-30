@@ -176,6 +176,9 @@ func (s *Server) handleToolsList(w http.ResponseWriter, rc requestContext, req r
 	tools := make([]mcpTool, 0, len(defs))
 	for _, def := range defs {
 		schema := def.InputSchema
+		if ov := rc.active.toolSchemas[def.Name]; len(ov) > 0 {
+			schema = ov
+		}
 		if len(schema) == 0 {
 			schema = map[string]any{
 				"type":       "object",
@@ -197,9 +200,9 @@ func (s *Server) handleToolsList(w http.ResponseWriter, rc requestContext, req r
 }
 
 // isToolListReadOnlyHint 判断工具在 MCP tools/list 中是否应标注 readOnlyHint=true：
-// 仅对静态只读工具或顶层 Plan 模式下明确放行的 submit_plan 返回 true，避免普通写工具被误放行。
+// 仅对静态只读工具、顶层 Plan 模式下明确放行的 submit_plan 以及子会话中的 yield 返回 true，避免普通写工具被误放行。
 func isToolListReadOnlyHint(reg *agent.Registry, toolName string, active *activeTurn) bool {
-	if active != nil && isPlanModeSubmitAllowed(toolName, active.isTopLevel, active.planMode) {
+	if active != nil && (isPlanModeSubmitAllowed(toolName, active.isTopLevel, active.planMode) || (!active.isTopLevel && strings.EqualFold(strings.TrimSpace(toolName), "yield"))) {
 		return true
 	}
 	if reg == nil {
@@ -265,7 +268,7 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 	}
 
 	planSubmitAllowed := isPlanModeSubmitAllowed(canonicalName, rc.active.isTopLevel, rc.active.planMode)
-	if effectiveReadOnly && !isToolCallReadOnlyAllowed(tool, argsRaw) && !planSubmitAllowed {
+	if effectiveReadOnly && !isToolCallReadOnlyAllowed(canonicalName, tool, argsRaw, rc.active.isTopLevel) && !planSubmitAllowed {
 		writeRPCResult(w, rc.routeID, req.ID, mcpCallToolResult{
 			Content: []any{mcpTextContent{
 				Type: "text",

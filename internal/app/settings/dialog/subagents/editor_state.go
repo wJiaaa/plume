@@ -120,7 +120,7 @@ func (st *settingsViewState) saveRole(ed *editorState) {
 	draft.Name, draft.Prompt = normName, prompt
 	if subagent.IsBuiltinReadOnlyRole(normName) || draft.ReadOnly {
 		draft.ReadOnly, draft.AllTools = true, false
-		draft.Tools = subagent.SanitizeReadOnlyTools(draft.Tools)
+		draft.Tools = subagent.SanitizeReadOnlyTools(normName, draft.Tools)
 	}
 	if ed.role != nil && !ed.copy {
 		draft.Model = cmp.Or(draft.Model, ed.role.Model)
@@ -233,7 +233,7 @@ func (st *settingsViewState) openEditor(role *subagent.RoleSpec, copyMode bool, 
 		if copyMode {
 			name += "-copy"
 		}
-		ro := !copyMode && subagent.IsBuiltinReadOnlyRole(role.Name)
+		ro := role.ReadOnly || subagent.IsBuiltinReadOnlyRole(role.Name)
 		initDraft = role.RoleDraft.Clone()
 		initDraft.Name = name
 		initDraft.AllTools = role.AllTools && !ro

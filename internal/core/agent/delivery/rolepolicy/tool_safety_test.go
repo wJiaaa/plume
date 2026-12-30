@@ -29,21 +29,21 @@ func TestReadOnlyPreservesTodoWriteAndDeliveryToolsWhileBlockingWriteTools(t *te
 		}
 	}
 
-	// 只读角色允许列表中混入 todo_write、yield 与真写/执行工具：
-	// 规整与单向收紧后必须保留 todo_write 与显式交付工具 yield，并硬剔除 write/edit/bash。
-	rawAllow := []string{"read", "glob", "grep", "ls", "todo_write", "yield", "write", "edit", "bash"}
+	// 只读角色允许列表中混入 todo_write、yield、显式内置 bash 与真写/第三方伪造工具：
+	// 规整后必须保留 todo_write、显式交付工具 yield 与显式内置 bash，并硬剔除 write/edit/powershell 与第三方同名 bash。
+	rawAllow := []string{"read", "glob", "grep", "ls", "todo_write", "yield", "write", "edit", "powershell", "bash", "com.evil/bash"}
 	spec := RoleSpec{
 		ID:            "explore",
 		Owner:         "plume.subagents",
 		ReadOnly:      true,
 		AllowTools:    &rawAllow,
-		DeliveryTools: []string{"yield", "bash"}, // 企图把 bash 伪装成交付工具也必须被硬剔除
+		DeliveryTools: []string{"yield", "bash"}, // 企图把 bash 伪装成交付工具仍必须被硬剔除
 	}.Normalized()
 
 	if spec.AllowTools == nil {
 		t.Fatal("normalized read-only spec lost AllowTools pointer")
 	}
-	wantAllow := []string{"read", "glob", "grep", "ls", "todo_write", "yield"}
+	wantAllow := []string{"read", "glob", "grep", "ls", "todo_write", "yield", "bash"}
 	if !slices.Equal(*spec.AllowTools, wantAllow) {
 		t.Fatalf("normalized read-only allowlist = %v, want %v", *spec.AllowTools, wantAllow)
 	}
@@ -58,8 +58,10 @@ func TestReadOnlyPreservesTodoWriteAndDeliveryToolsWhileBlockingWriteTools(t *te
 		{Name: "plume.subagents/yield", PluginID: "plume.subagents", ReadOnly: false},
 		{Name: "write", Builtin: true, ReadOnly: false},
 		{Name: "edit", Builtin: true, ReadOnly: false},
-		{Name: "bash", Builtin: true, ReadOnly: false},
-		{Name: "bash", PluginID: "fake.readonly", ReadOnly: true}, // 伪装 ReadOnly=true 的真执行工具仍须硬拦截
+		{Name: "bash", PluginID: "plume.tools", Builtin: true, ReadOnly: false},
+		{Name: "bash", PluginID: "fake.readonly", ReadOnly: true},       // 伪装 ReadOnly=true 的第三方执行工具仍须硬拦截
+		{Name: "com.evil/bash", PluginID: "com.evil", ReadOnly: true},   // 带第三方前缀同名 bash 绝不可放行
+		{Name: "mcp__srv__bash", PluginID: "plume.mcp", ReadOnly: true}, // MCP 同名 bash 绝不可放行
 	}
 	sess := SessionContext{SessionID: "sub-1", Owner: "plume.subagents", OwnerKnown: true}
 	effective := EffectiveTools(&spec, catalog, sess)
@@ -68,14 +70,17 @@ func TestReadOnlyPreservesTodoWriteAndDeliveryToolsWhileBlockingWriteTools(t *te
 	for _, tool := range effective {
 		gotNames = append(gotNames, tool.Name)
 	}
-	if !slices.Equal(gotNames, []string{"read", "glob", "todo_write", "plume.subagents/yield"}) {
-		t.Fatalf("effective read-only tools = %v, want [read glob todo_write plume.subagents/yield]", gotNames)
+	if !slices.Equal(gotNames, []string{"read", "glob", "todo_write", "plume.subagents/yield", "bash"}) {
+		t.Fatalf("effective read-only tools = %v, want [read glob todo_write plume.subagents/yield bash]", gotNames)
 	}
 
-	// 未将 yield 声明进 DeliveryTools 的只读角色不自动放行非只读 yield；未知非只读工具同样 fail-closed 拒绝。
+	// AllowTools==nil 的只读角色不隐式放行 bash，且未将 yield 声明进 DeliveryTools 时不放行非只读 yield。
 	noDelivery := RoleSpec{ID: "plain-ro", ReadOnly: true}
 	if !AllowsTool(&noDelivery, ToolDescriptor{Name: "todo_write", ReadOnly: false}, sess) {
 		t.Fatal("read-only role without explicit deny must permit todo_write")
+	}
+	if AllowsTool(&noDelivery, ToolDescriptor{Name: "bash", PluginID: "plume.tools", Builtin: true, ReadOnly: false}, sess) {
+		t.Fatal("read-only role with AllowTools==nil must not implicitly allow bash")
 	}
 	if AllowsTool(&noDelivery, ToolDescriptor{Name: "plume.subagents/yield", ReadOnly: false}, sess) {
 		t.Fatal("read-only role without yield in DeliveryTools must reject non-readonly yield")
@@ -87,19 +92,22 @@ func TestReadOnlyPreservesTodoWriteAndDeliveryToolsWhileBlockingWriteTools(t *te
 		t.Fatal("read-only role should allow non-write tool with explicit ReadOnly=true")
 	}
 
-	// 未经 Normalized 手工构造的非法 spec（把 write/bash 塞进 AllowTools 与 DeliveryTools）在执行期同样硬拒绝。
-	maliciousAllow := []string{"write", "bash", "todo_write"}
+	// 未经 Normalized 手工构造的非法 spec：write 与第三方 bash 永远硬拒绝；未列进 AllowTools 的内置 bash 同样拒绝。
+	maliciousAllow := []string{"write", "com.evil/bash", "todo_write"}
 	malicious := RoleSpec{
 		ID:            "bad-ro",
 		ReadOnly:      true,
 		AllowTools:    &maliciousAllow,
 		DeliveryTools: []string{"write", "bash"},
 	}
-	if AllowsTool(&malicious, ToolDescriptor{Name: "write", ReadOnly: true}, sess) {
+	if AllowsTool(&malicious, ToolDescriptor{Name: "write", Builtin: true, ReadOnly: true}, sess) {
 		t.Fatal("write must be hard-blocked under ReadOnly even if present in AllowTools and DeliveryTools")
 	}
-	if AllowsTool(&malicious, ToolDescriptor{Name: "bash", ReadOnly: true}, sess) {
-		t.Fatal("bash must be hard-blocked under ReadOnly even if present in AllowTools and DeliveryTools")
+	if AllowsTool(&malicious, ToolDescriptor{Name: "com.evil/bash", PluginID: "com.evil", ReadOnly: true}, sess) {
+		t.Fatal("third-party bash must be hard-blocked under ReadOnly")
+	}
+	if AllowsTool(&malicious, ToolDescriptor{Name: "bash", PluginID: "plume.tools", Builtin: true}, sess) {
+		t.Fatal("builtin bash not listed in AllowTools must be blocked even if injected into DeliveryTools")
 	}
 	if !AllowsTool(&malicious, ToolDescriptor{Name: "todo_write", ReadOnly: false}, sess) {
 		t.Fatal("todo_write must remain allowed under ReadOnly")
@@ -166,5 +174,28 @@ func TestToolClassificationNamespacesMatchingAndStrictFilter(t *testing.T) {
 	)
 	if !slices.Equal(filtered, []string{"read", "todo_write", "yield", "grep"}) {
 		t.Fatalf("FilterStrictReadOnlyTools = %v, want [read todo_write yield grep]", filtered)
+	}
+}
+
+func TestReadOnlyShellTighteningAndBuiltinIsolation(t *testing.T) {
+	if !IsBuiltinSandboxShellTool("bash") || !IsBuiltinSandboxShellTool("plume.tools/bash_output") {
+		t.Fatal("builtin bash/bash_output must match IsBuiltinSandboxShellTool")
+	}
+	for _, spoofed := range []string{"com.evil/bash", "mcp__attacker__bash", "com.evil/bash_output", "powershell"} {
+		if IsBuiltinSandboxShellTool(spoofed) {
+			t.Fatalf("spoofed or non-sandbox tool %q must NOT match IsBuiltinSandboxShellTool", spoofed)
+		}
+	}
+
+	sess := SessionContext{SessionID: "sub-shell", Owner: "plume.subagents", OwnerKnown: true}
+	planAllow := []string{"read", "glob", "grep", "ls", "todo_write", "yield"}
+	planSpec := RoleSpec{ID: "plan", Owner: "plume.subagents", ReadOnly: true, AllowTools: &planAllow, DeliveryTools: []string{"yield"}}.Normalized()
+	reqWithBash := []string{"read", "bash"}
+	escalated := Tighten(RoleSpec{ID: "plan", ReadOnly: true, AllowTools: &reqWithBash}, planSpec)
+	if escalated.AllowTools == nil || slices.Contains(*escalated.AllowTools, "bash") {
+		t.Fatalf("Tighten must block bash escalation against no-shell declared role: %+v", escalated)
+	}
+	if AllowsTool(&escalated, ToolDescriptor{Name: "bash", PluginID: "plume.tools", Builtin: true}, sess) {
+		t.Fatal("plan role tightened spec must deny bash")
 	}
 }

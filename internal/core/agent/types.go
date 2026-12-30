@@ -259,6 +259,7 @@ type ToolContext struct {
 	UpdatedToolInput       json.RawMessage                  // PreToolUse 钩子改写后的工具入参（可选）
 	StepAllowedTools       map[string]struct{}              // 本步 model.context 单向收紧后的工具白名单（仅 HasStepToolLimit=true 时生效）
 	HasStepToolLimit       bool                             // 区分“本步未裁剪”与“本步显式裁剪（含空集禁止全部工具）”
+	StepToolSchemas        map[string]map[string]any        // 本步内置 model.context 钩子声明的工具入参 Schema 覆写（供外部引擎 MCP 桥对齐内置循环）
 	StepToolGens           map[string]uint64                // 本步编译时快照的插件工具实例代际，用于拒绝在途过期插件调用
 	DeferredTools          map[string]DeferredToolCandidate // 本步已按会话策略过滤后的统一延迟工具池（插件+MCP）
 	approver               Approver

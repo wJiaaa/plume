@@ -96,7 +96,7 @@ func (s RoleSpec) Normalized() RoleSpec {
 	if s.AllowTools != nil {
 		allow := dedupeStrings(*s.AllowTools)
 		if out.ReadOnly {
-			allow = StripWriteOrExecTools(allow)
+			allow = stripReadOnlyDisallowedTools(allow)
 		}
 		if allow == nil {
 			allow = []string{}
@@ -288,8 +288,15 @@ func AllowsTool(spec *RoleSpec, tool ToolDescriptor, sess SessionContext) bool {
 	if spec.AllowTools != nil && !MatchesToolList(*spec.AllowTools, tool.Name) {
 		return false
 	}
-	if spec.ReadOnly && !IsReadOnlyAllowedTool(tool, spec.DeliveryTools) {
-		return false
+	if spec.ReadOnly {
+		// 因为只读角色下的内置 bash/bash_output 由执行期 EffectiveReadOnly 强制只读命令校验与沙箱约束，
+		// 所以仅在 AllowTools 显式授权且确属内置工具时放行，AllowTools==nil 或第三方同名工具一律拒绝。
+		if spec.AllowTools != nil && !tool.Mutating && isBuiltinTool(tool) && IsBuiltinSandboxShellTool(tool.Name) {
+			return true
+		}
+		if !IsReadOnlyAllowedTool(tool, spec.DeliveryTools) {
+			return false
+		}
 	}
 	return true
 }

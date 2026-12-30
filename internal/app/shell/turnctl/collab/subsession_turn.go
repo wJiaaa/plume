@@ -150,7 +150,7 @@ func (s *Service) validateAndApplyStartPolicy(ctx context.Context, req StartRequ
 		return "", "", "", err
 	}
 	permMode = normalizeLaunchPermission(req.PermissionMode)
-	if err := applySessionLaunchPolicy(ctx, s.store(), sid, permMode, strings.TrimSpace(req.ApprovalScope), inbound); err != nil {
+	if err := applySessionLaunchPolicy(ctx, s.store(), sid, permMode, strings.TrimSpace(req.ApprovalScope), inbound, strings.TrimSpace(req.ThinkingEffort)); err != nil {
 		return "", "", "", err
 	}
 	return sid, prompt, permMode, nil
@@ -235,26 +235,6 @@ func (s *Service) ensureSessionStartAllowed(ctx context.Context, sid string) err
 	}
 	if sum.Restricted && (s.roles == nil || !s.roles.Has(sid)) {
 		return fmt.Errorf("%w: restricted session role policy is missing or expired; create a new session", ErrPermissionDenied)
-	}
-	return nil
-}
-
-func applySessionLaunchPolicy(ctx context.Context, store *session.Store, sid, permMode, approvalScope, peerInbound string) error {
-	if permMode == "" && approvalScope == "" && peerInbound == "" {
-		return nil
-	}
-	if store == nil {
-		return fmt.Errorf("%w: session store unavailable for launch policy", ErrUnsupported)
-	}
-	if permMode != "" || approvalScope != "" {
-		if _, _, err := store.SetLaunchSettings(ctx, sid, permMode, approvalScope); err != nil {
-			return err
-		}
-	}
-	if peerInbound != "" {
-		if _, err := store.SetPeerInbound(ctx, sid, peerInbound); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -481,9 +461,7 @@ func (s *Service) launchSubsessionTurnOnUI(sid string, req TurnRequest, meta sub
 	if viewErr != nil {
 		return "", viewErr
 	}
-	if perm := req.PermissionMode; perm != "" {
-		s.app.PatchSessionSummary(sid, func(sum *session.Summary) { sum.PermissionMode = perm })
-	}
+	s.patchSubsessionTurnOverridesOnUI(sid, req)
 	isContinue := req.IsContinue && strings.TrimSpace(req.Prompt) == ""
 	if !s.deps.StartTurn(view, req.Prompt, req.DisplayText, nil, isContinue, mdl, meta.launchCause) {
 		if created {

@@ -386,6 +386,9 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		tc.HasStepToolLimit = true
 		tc.StepAllowedTools = allowedTools
 	}
+	if len(compiled.ToolSchemas) > 0 {
+		tc.StepToolSchemas = compiled.ToolSchemas
+	}
 
 	var instGen uint64
 	if gp, ok := runner.(InstanceGenProvider); ok && gp != nil {

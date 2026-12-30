@@ -23,6 +23,7 @@ type ExternalCompiledContext struct {
 	TurnContext       string
 	AllowedTools      map[string]struct{}
 	HasToolLimit      bool
+	ToolSchemas       map[string]map[string]any
 	PromptedMemoryIDs []string
 }
 
@@ -161,6 +162,7 @@ func CompileExternalContextPlan(
 		TurnContext:       turnContext,
 		AllowedTools:      allowedTools,
 		HasToolLimit:      hasToolLimit,
+		ToolSchemas:       patchState.ToolSchemas(),
 		PromptedMemoryIDs: promptedMemIDs,
 	}
 }

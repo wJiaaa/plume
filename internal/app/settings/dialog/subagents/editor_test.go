@@ -69,7 +69,7 @@ func TestSubagentEditorCreateValidationAndReadOnlyLock(t *testing.T) {
 		t.Fatalf("新建角色未落盘到 RoleStore：found=%v role=%+v", found, saved)
 	}
 
-	// 2. 编辑内置只读角色 explore：禁止切回「全部工具」，且写/shell 工具芯片锁定禁用。
+	// 2. 编辑内置只读角色 explore：禁止切回「全部工具」，真写工具 write 锁定禁用，只读沙箱 bash 默认开启。
 	if err := tt.Click(mZH.SubagentsSettingsEditNamed("explore")); err != nil {
 		t.Fatalf("打开 explore 编辑框失败：%v", err)
 	}
@@ -81,13 +81,16 @@ func TestSubagentEditorCreateValidationAndReadOnlyLock(t *testing.T) {
 	if st.active.editor.draft.AllTools || st.active.editor.toolsSegSig.Peek() != 1 {
 		t.Fatal("内置只读角色 explore 严禁切回全部工具")
 	}
-	_ = tt.Click("bash")
+	_ = tt.Click("write")
 	tt.Frame()
-	if slices.Contains(st.active.editor.draft.Tools, "bash") {
-		t.Fatal("内置只读角色 explore 严禁勾选危险工具 bash")
+	if slices.Contains(st.active.editor.draft.Tools, "write") {
+		t.Fatal("内置只读角色 explore 严禁勾选真写工具 write")
+	}
+	if !slices.Contains(st.active.editor.draft.Tools, "bash") {
+		t.Fatal("内置只读角色 explore 应默认包含只读沙箱工具 bash")
 	}
 
-	// 3. 改动描述后点击取消触发未保存离开确认；ResetOverlays 可统一收起全部子弹窗。
+	// 3. 改动描述后点击取消触发未保存离开确认；ResetOverlays 后打开纯只读角色 plan 验证禁止勾选 bash。
 	st.active.editor.draft.Description = "Updated explore desc"
 	if err := tt.Click(mZH.CommonCancel()); err != nil {
 		t.Fatalf("点击取消失败：%v", err)
@@ -101,5 +104,41 @@ func TestSubagentEditorCreateValidationAndReadOnlyLock(t *testing.T) {
 	if st.HasChildOverlay() {
 		t.Fatal("ResetOverlays 后 HasChildOverlay 应返回 false")
 	}
+	if err := tt.Click(mZH.SubagentsSettingsEditNamed("plan")); err != nil {
+		t.Fatalf("打开 plan 编辑框失败：%v", err)
+	}
+	tt.Frame()
+	_ = tt.Click("bash")
+	tt.Frame()
+	if slices.Contains(st.active.editor.draft.Tools, "bash") {
+		t.Fatal("无 shell 授权的只读角色 plan 严禁勾选工具 bash")
+	}
+	st.ResetOverlays()
+	tt.Frame()
+
+	// 4. 复制内置只读角色 explore 时必须继承 ReadOnly=true 且 UI 同步锁定只读边界，防止切回全部工具或勾选 write。
+	expRole, ok := store.ResolveRole("", "explore")
+	if !ok {
+		t.Fatal("missing builtin explore role")
+	}
+	st.active.openEditor(&expRole, true, nil)
+	tt.Frame()
+	if !st.active.editor.draft.ReadOnly || st.active.editor.draft.AllTools {
+		t.Fatalf("复制只读内置角色 explore 必须继承 ReadOnly=true 且禁止 AllTools: %+v", st.active.editor.draft)
+	}
+	if err := tt.Click(mZH.SubagentsSettingsAllToolsOpt()); err != nil {
+		t.Fatalf("复制态点击全部工具分段失败：%v", err)
+	}
+	tt.Frame()
+	if st.active.editor.draft.AllTools || st.active.editor.toolsSegSig.Peek() != 1 {
+		t.Fatal("复制出的只读角色 UI 必须锁定禁止切回全部工具")
+	}
+	_ = tt.Click("write")
+	tt.Frame()
+	if slices.Contains(st.active.editor.draft.Tools, "write") {
+		t.Fatal("复制出的只读角色 UI 必须锁定禁止勾选真写工具 write")
+	}
+	st.ResetOverlays()
+	tt.Frame()
 	assertSettingsCleanReactive(t, tt)
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/workflow/collabdata"
-	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/edgefade"
@@ -116,7 +115,7 @@ func buildReportSection(r ui.Reader[theme.Palette], key string, detail collabdat
 		return
 	}
 
-	partial := detail.State == delivery.TaskFailed || detail.State == delivery.TaskStopped
+	partial := detail.IsIncomplete()
 	hdrIcon, hdrCol := icons.CornerLeftUp, palFaint(r)
 	if partial {
 		hdrIcon, hdrCol = icons.TriangleAlert, palDanger(r)

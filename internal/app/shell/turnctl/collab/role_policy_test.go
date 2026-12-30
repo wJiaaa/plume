@@ -108,11 +108,17 @@ func TestRolePolicyMatchDenyPriorityReadOnlyAndYield(t *testing.T) {
 	if filter(sid, grepTool) {
 		t.Fatal("denylist must take precedence over allowlist for grep")
 	}
-	if filter(sid, writeTool) || filter(sid, bashTool) {
-		t.Fatal("write/bash must always be denied in read-only role")
+	if filter(sid, writeTool) {
+		t.Fatal("write must always be denied in read-only role")
+	}
+	if !filter(sid, bashTool) {
+		t.Fatal("builtin bash explicitly listed in read-only AllowTools should pass filter under sandbox enforcement")
+	}
+	if filter(sid, stubRoleTool{name: "com.evil/bash", pluginID: "com.evil", readOnly: true}) {
+		t.Fatal("third-party bash must be denied in read-only role")
 	}
 
-	// 不在 DeliveryTools 中显式声明 yield 的普通只读会话绝不得放行 yield。
+	// 不在 DeliveryTools 中显式声明 yield、且 AllowTools==nil 的普通只读会话绝不得放行 yield 或 bash。
 	otherRO := "sess-ro-no-yield"
 	if err := roles.Apply(otherRO, rolepolicy.RoleSpec{
 		ID:       "readonly-plain",
@@ -120,8 +126,8 @@ func TestRolePolicyMatchDenyPriorityReadOnlyAndYield(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Apply plain ro failed: %v", err)
 	}
-	if filter(otherRO, yieldTool) {
-		t.Fatal("yield must NOT be allowed globally without explicit DeliveryTools declaration")
+	if filter(otherRO, yieldTool) || filter(otherRO, bashTool) {
+		t.Fatal("yield and bash must NOT be allowed globally without explicit declaration")
 	}
 }
 

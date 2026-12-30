@@ -133,7 +133,7 @@ var defaultTools = []ToolOption{
 	{Name: "write", Kind: "create"},
 	{Name: "edit", Kind: "modify"},
 	{Name: "bash", Kind: "command"},
-	{Name: "bash_output", Kind: "job", ReadOnly: true},
+	{Name: "bash_output", Kind: "job"},
 }
 
 func isRiskyTool(t ToolOption) bool {

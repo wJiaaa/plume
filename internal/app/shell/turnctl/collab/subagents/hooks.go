@@ -106,6 +106,10 @@ func (m *Module) HandleTurnFinished(ctx context.Context, childSID, outcome, stop
 		}
 	}
 	state, finalStop, finalErr := resolveFinalOutcome(outcome, stopReason, errText)
+	if run != nil && run.Salvage && state == delivery.TaskDone && (finalStop == "" || finalStop == delivery.TaskStopDone) && run.SalvageReason != "todos_completed_not_stopped" {
+		// 因为本轮因未完结触发 Salvage 讨交接（非全部待办已完成仅待 yield），所以保留原始触发原因以维持 IsIncomplete 语义。
+		finalStop = cmp.Or(run.SalvageReason, "max_turns")
+	}
 	epochOK := run == nil || m.epochMatches(rec.ParentSessionID, run.Epoch)
 	if !epochOK && state == delivery.TaskDone {
 		state, finalStop = delivery.TaskStopped, "parent_epoch_advanced"
@@ -142,7 +146,10 @@ func (m *Module) tryHandleCheckpoint(ctx context.Context, childSID, outcome, sto
 		return false, cmp.Or(dec.Reason, "salvage_exhausted")
 	}
 	if dec.Action == subagent.CheckpointSalvage {
-		m.withSched(func(_ *schedState) { run.Salvage = true })
+		m.withSched(func(_ *schedState) {
+			run.Salvage = true
+			run.SalvageReason = cmp.Or(dec.Reason, "max_turns")
+		})
 	}
 	if _, err := m.svc.Start(ctx, collab.StartRequest{
 		CallerOwner: subagent.ModuleID, SessionID: childSID, Prompt: dec.Prompt,
@@ -231,6 +238,9 @@ func (m *Module) beforeToolExecute(ctx context.Context, tc *agent.ToolContext, c
 	if rolepolicy.IsNestedDelegationTool(name) {
 		return deniedOutput(fmt.Sprintf("nested subagent dispatch tool %q is forbidden inside @%s", call.Name, role.Name))
 	}
+	if salvage && name != subagent.ToolYield {
+		return deniedOutput(fmt.Sprintf("checkpoint salvage phase active: tool %q is disabled; call %q now with your current progress", call.Name, subagent.ToolYield))
+	}
 	if rolepolicy.IsScratchpadTool(name) {
 		if prog, ok := subagent.ParseTodoWriteInput(call.Input); ok {
 			m.withSched(func(st *schedState) {
@@ -254,8 +264,22 @@ func (m *Module) beforeToolExecute(ctx context.Context, tc *agent.ToolContext, c
 		return deniedOutput(fmt.Sprintf("tool %q is disallowed for subagent role @%s", call.Name, role.Name))
 	}
 	if subagent.IsReadOnlyRole(role) {
-		if !rolepolicy.IsReadOnlyAllowedTool(rolepolicy.ToolDescriptor{Name: call.Name}, nil) {
-			return deniedOutput(fmt.Sprintf("read-only subagent role @%s forbids mutating or shell tool %q", role.Name, call.Name))
+		spec := rolepolicy.RoleSpec{
+			ReadOnly:      true,
+			DenyTools:     role.DisallowedTools,
+			DeliveryTools: []string{subagent.ToolYield},
+		}
+		if len(role.Tools) > 0 {
+			allow := slices.Clone(role.Tools)
+			spec.AllowTools = &allow
+		}
+		lowRaw := strings.ToLower(strings.TrimSpace(call.Name))
+		isBuiltin := (!strings.Contains(lowRaw, "/") && !strings.HasPrefix(lowRaw, "mcp__")) || strings.HasPrefix(lowRaw, "plume.tools/")
+		desc := rolepolicy.ToolDescriptor{Name: call.Name, Builtin: isBuiltin}
+		if !rolepolicy.AllowsTool(&spec, desc, rolepolicy.SessionContext{
+			SessionID: tc.SessionID, Owner: subagent.ModuleID, OwnerKnown: true,
+		}) {
+			return deniedOutput(fmt.Sprintf("read-only subagent role @%s forbids tool %q", role.Name, call.Name))
 		}
 		tc.EffectiveReadOnly = true
 		return nil
@@ -394,29 +418,14 @@ func (m *Module) observeParentAwait(parentID string, activeCount int, summary st
 func buildParentContextResult(roles []subagent.RoleSpec, activeCount int, summary, reminder string) agent.ModelContextResult {
 	var res agent.ModelContextResult
 	if len(roles) > 0 {
-		var b strings.Builder
-		b.WriteString("Available Subagent Roles (dispatch via `task`, cancel via `stop_subagent`, inspect outputs via `agent://<id>[/<field.path>]`, inspect models via `agent://models`; dispatched tasks deliver `<subagent_result>` automatically):\n")
-		for _, r := range roles {
-			fmt.Fprintf(&b, "- `@%s`", r.Name)
-			if subagent.IsReadOnlyRole(r) {
-				b.WriteString(" [read-only]")
-			}
-			if r.HasOutputSchema() {
-				b.WriteString(" [structured yield]")
-			}
-			if desc := strings.TrimSpace(r.Description); desc != "" {
-				b.WriteString(": " + desc)
-			}
-			b.WriteByte('\n')
-		}
 		res.Upsert = append(res.Upsert, agent.ContextContribution{
-			Key: secRoster, Lifetime: agent.ContextLifetimeEpoch, Text: collab.ClipContextUTF8(b.String(), agent.MaxPluginContextContributionBytes),
+			Key: secRoster, Lifetime: agent.ContextLifetimeEpoch, Text: collab.ClipContextUTF8(buildParentRosterText(roles), agent.MaxPluginContextContributionBytes),
 		})
 	}
 	if activeCount > 0 {
 		res.Upsert = append(res.Upsert, agent.ContextContribution{
 			Key: secInflight, Lifetime: agent.ContextLifetimeStep,
-			Text: fmt.Sprintf("In-flight subagents (%d active: %s): results will arrive automatically in `<subagent_result>`. Do not fabricate findings while they are still running.", activeCount, summary),
+			Text: fmt.Sprintf("In-flight subagents (%d active: %s): results will arrive automatically in `<subagent_result>`. Do not fabricate findings or write a final conclusion while they are still running.", activeCount, summary),
 		})
 		if strings.TrimSpace(reminder) != "" {
 			res.Upsert = append(res.Upsert, agent.ContextContribution{Key: secAwaitWatch, Lifetime: agent.ContextLifetimeStep, Text: reminder})
@@ -430,21 +439,31 @@ func buildParentContextResult(roles []subagent.RoleSpec, activeCount int, summar
 }
 
 func buildChildContextResult(role subagent.RoleSpec, salvage bool, toolNames []string) agent.ModelContextResult {
-	var work strings.Builder
-	fmt.Fprintf(&work, "Subagent Working Protocol (@%s):\n- Checkpoint segment limit: %d steps (hard cap %d). Maintain a concise `todo_write` checklist.\n- Batch independent read-only searches and file reads in parallel.\n- Do not attempt to spawn nested subagents.\n",
-		role.Name, subagent.ClampTurnSteps(role.CheckpointTurns), subagent.HardCheckpointTurnsCap)
-	if subagent.IsReadOnlyRole(role) {
-		work.WriteString("- Strict read-only mode is enforced: never attempt file writes, edits, deletions, or shell commands.\n")
-	}
-	if role.HasOutputSchema() {
-		fmt.Fprintf(&work, "- Finish by calling `yield` with JSON matching this schema (mode=%s):\n```json\n%s\n```", role.EffectiveYieldMode(), strings.TrimSpace(string(role.OutputSchema)))
-	}
 	res := agent.ModelContextResult{
 		Upsert: []agent.ContextContribution{{
-			Key: secWorkingNote, Lifetime: agent.ContextLifetimeEpoch, Text: collab.ClipContextUTF8(work.String(), agent.MaxPluginContextContributionBytes),
+			Key: secWorkingNote, Lifetime: agent.ContextLifetimeEpoch, Text: collab.ClipContextUTF8(buildChildWorkingNote(role), agent.MaxPluginContextContributionBytes),
 		}},
+		ToolSchemas: buildChildYieldSchemaOverride(role, salvage),
 	}
-	if !role.HasOutputSchema() && !salvage && len(toolNames) > 0 {
+	if salvage {
+		onlyYield := make([]string, 0, 1)
+		for _, n := range toolNames {
+			if rolepolicy.LocalToolName(n) == subagent.ToolYield {
+				onlyYield = append(onlyYield, n)
+			}
+		}
+		if len(onlyYield) == 0 {
+			onlyYield = []string{subagent.ToolYield}
+		}
+		res.AllowTools = &onlyYield
+		res.Upsert = append(res.Upsert, agent.ContextContribution{
+			Key: secSalvage, Lifetime: agent.ContextLifetimeStep,
+			Text: fmt.Sprintf("Checkpoint salvage phase active (%d final steps remaining). Only `yield` is available — call `yield` immediately matching its parameter schema with your current progress.", subagent.SalvageSteps),
+		})
+		return res
+	}
+	res.Remove = append(res.Remove, secSalvage)
+	if !role.HasOutputSchema() && len(toolNames) > 0 {
 		filtered := make([]string, 0, len(toolNames))
 		removed := false
 		for _, n := range toolNames {
@@ -458,32 +477,28 @@ func buildChildContextResult(role subagent.RoleSpec, salvage bool, toolNames []s
 			res.AllowTools = &filtered
 		}
 	}
-	if salvage {
-		schema := subagent.HandoffSchemaJSON
-		if role.HasOutputSchema() {
-			schema = role.OutputSchema
-		}
-		res.Upsert = append(res.Upsert, agent.ContextContribution{
-			Key: secSalvage, Lifetime: agent.ContextLifetimeStep,
-			Text: fmt.Sprintf("Checkpoint salvage phase active (%d final steps remaining). Stop new work immediately and call `yield` matching:\n```json\n%s\n```", subagent.SalvageSteps, strings.TrimSpace(string(schema))),
-		})
-	} else {
-		res.Remove = append(res.Remove, secSalvage)
-	}
 	return res
 }
 
 func resolveFinalOutcome(outcome, stopReason, errText string) (delivery.TaskState, string, string) {
+	reason := strings.TrimSpace(stopReason)
+	errMsg := strings.TrimSpace(errText)
 	switch strings.ToLower(strings.TrimSpace(outcome)) {
 	case "cancelled", "canceled":
-		return delivery.TaskStopped, cmp.Or(strings.TrimSpace(stopReason), "cancelled"), strings.TrimSpace(errText)
+		return delivery.TaskStopped, cmp.Or(reason, "cancelled"), errMsg
 	case "failed", "error":
-		return delivery.TaskFailed, strings.TrimSpace(stopReason), cmp.Or(strings.TrimSpace(errText), "subagent turn failed")
+		return delivery.TaskFailed, reason, cmp.Or(errMsg, "subagent turn failed")
 	default:
-		if strings.TrimSpace(stopReason) != "" {
-			return delivery.TaskStopped, strings.TrimSpace(stopReason), strings.TrimSpace(errText)
+		switch strings.ToLower(reason) {
+		case "", delivery.TaskStopDone, "completed":
+			return delivery.TaskDone, delivery.TaskStopDone, ""
+		case "error", "failed":
+			return delivery.TaskFailed, reason, cmp.Or(errMsg, "subagent turn failed")
+		case "max_turns", "max_steps", "stalled", "salvage_exhausted", "max_continuations", "no_todo_list_after_nudge", "stalled_limit":
+			return delivery.TaskDone, reason, errMsg
+		default:
+			return delivery.TaskStopped, reason, errMsg
 		}
-		return delivery.TaskDone, delivery.TaskStopDone, ""
 	}
 }
 
