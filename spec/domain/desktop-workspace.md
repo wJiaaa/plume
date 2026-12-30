@@ -32,7 +32,7 @@
   - 下载来源统一由 `ota/mirror.go` 的 `downloadSources` 决定：官方发布文件先走镜像站（按地区跳转到对象存储桶或 GitHub），失败再直连 GitHub；清单里仍签 GitHub 原地址，换来源不放宽任何验签与摘要校验。
   - 本地基线指纹不匹配或 `.patch` 下载/合成校验失败时，必须自动零感回退至全量包流式续传。
   - 安装替换期须备份同卷 `.prev` / `.old` 原子切换，严禁原位半写覆盖；任一步骤失败保持原运行目录完整可启动。
-- **发版定型顺序红线**：`.github/workflows/release.yml` 采用轻量 `plan`（`ubuntu-latest`）与 `verify` / 6 端打包并行、`publish` 汇总门禁结构；macOS 双架构均在 `macos-latest`（Apple Silicon）构建且仅分发 `.dmg`（不再产出冗余 `darwin-*.zip`）。必须严格按「编译主程序 + `plume-plugin` → 组装完整 Bundle → 执行 `slim_macos_app.sh` 瘦身 → 最终代码签名 → 冻结最终分发包」定型后，**最后一步**才生成 OTA 清单与多版本滚动差分补丁（DMG 打包与 OTA 生成可基于只读定型包并行执行），严禁在生成清单后二次修改包体破坏哈希与签名。
+- **发版定型顺序红线**：`.github/workflows/release.yml` 采用轻量 `plan`（`ubuntu-latest`）+ 单台 `macos-15`（串联全量门禁与 macOS 双架构打包，避开并发抢机）与 Windows/Linux 打包并行、`publish` 汇总门禁结构；macOS 双架构均在 `macos-15`（Apple Silicon）构建且仅分发 `.dmg`（不再产出冗余 `darwin-*.zip`）。必须严格按「编译主程序 + `plume-plugin` → 组装完整 Bundle → 执行 `slim_macos_app.sh` 瘦身 → 最终代码签名 → 冻结最终分发包」定型后，**最后一步**才生成 OTA 清单与多版本滚动差分补丁（DMG 打包与 OTA 生成可基于只读定型包并行执行），严禁在生成清单后二次修改包体破坏哈希与签名。
 
 ## 检查点
 

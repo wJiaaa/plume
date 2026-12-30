@@ -58,10 +58,11 @@ jobs:
       release_tag: ${{ steps.plan.outputs.release_tag }}
       ota_channel: ${{ steps.plan.outputs.ota_channel }}
       release_notes: ${{ steps.plan.outputs.release_notes }}
+      run_verify: ${{ steps.plan.outputs.run_verify }}
       run_macos: ${{ steps.plan.outputs.run_macos }}
       run_windows: ${{ steps.plan.outputs.run_windows }}
       run_linux: ${{ steps.plan.outputs.run_linux }}
-      macos_matrix: ${{ steps.plan.outputs.macos_matrix }}
+      macos_arches: ${{ steps.plan.outputs.macos_arches }}
       windows_matrix: ${{ steps.plan.outputs.windows_matrix }}
       linux_matrix: ${{ steps.plan.outputs.linux_matrix }}
     steps:
@@ -77,6 +78,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PLATFORMS: ${{ inputs.platforms }}
+          INPUT_SKIP_VERIFY: ${{ inputs.skip_verify }}
           INPUT_STABLE_RELEASE: ${{ inputs.stable_release }}
           GITHUB_SHA_SHORT: ${{ github.sha }}
         run: |
@@ -87,6 +89,7 @@ jobs:
           ref_name = os.environ.get("REF_NAME", "")
           raw_ver = os.environ.get("INPUT_VERSION", "").strip()
           platforms = os.environ.get("INPUT_PLATFORMS", "all").strip() or "all"
+          skip_verify = os.environ.get("INPUT_SKIP_VERIFY", "").strip().lower() == "true"
 
           with open("mygo.json", "r", encoding="utf-8") as f:
               cfg_ver = str(json.load(f)["version"]).strip()
@@ -106,11 +109,9 @@ jobs:
           stable_dispatch = os.environ.get("INPUT_STABLE_RELEASE", "").strip().lower() == "true"
           is_prerelease = ((event == "workflow_dispatch") and not stable_dispatch) or ("-" in app_ver)
           ota_channel = "beta" if is_prerelease else "stable"
+          run_verify = not (event == "workflow_dispatch" and skip_verify)
 
-          macos_all = [
-              {"arch": "arm64", "runner": "macos-latest", "lipo_arch": "arm64"},
-              {"arch": "amd64", "runner": "macos-latest", "lipo_arch": "x86_64"},
-          ]
+          macos_all = ["arm64", "amd64"]
           windows_all = [
               {"arch": "amd64", "pe_machine": "0x8664"},
               {"arch": "arm64", "pe_machine": "0xAA64"},
@@ -140,10 +141,11 @@ jobs:
           print(f"app_ver={app_ver}")
           print(f"release_tag={release_tag}")
           print(f"ota_channel={ota_channel}")
+          print(f"run_verify={'true' if run_verify else 'false'}")
           print(f"run_macos={'true' if macos else 'false'}")
           print(f"run_windows={'true' if windows else 'false'}")
           print(f"run_linux={'true' if linux else 'false'}")
-          print(f"macos_matrix={json.dumps(macos, separators=(',', ':'))}")
+          print(f"macos_arches={' '.join(macos)}")
           print(f"windows_matrix={json.dumps(windows, separators=(',', ':'))}")
           print(f"linux_matrix={json.dumps(linux, separators=(',', ':'))}")
 
@@ -210,38 +212,19 @@ jobs:
             exit 1
           fi
 
-  verify:
-    name: Full CI Verification Gate
-    needs: plan
-    if: github.event_name != 'workflow_dispatch' || !inputs.skip_verify
-    runs-on: macos-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Setup Go (full gate)
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Run full CI check
-        run: |
-          git config --global user.name "Plume CI"
-          git config --global user.email "ci@plume.local"
-          bash scripts/ci/check.sh
-
+  # 因为 GitHub 公开库 macOS 免费池并发排队严重（且无头 UI 字体/沙箱门禁依赖 macOS 环境），
+  # 所以将全量门禁与 macOS 双架构打包收口到单台 macos-15（避开 macos-latest 默认热池，macos-15 官方支持至 2027-08 弃用），
+  # 把每次发版的 macOS 运行机需求从 3 台压至 1 台并复用热缓存。
   release-macos:
-    name: macOS ${{ matrix.arch }} (ULMO DMG, Slimmed & Delta OTA)
+    name: macOS Verify & Build (ULMO DMG, Slimmed & Delta OTA)
     needs: plan
-    if: needs.plan.outputs.run_macos == 'true'
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.macos_matrix) }}
+    if: needs.plan.outputs.run_verify == 'true' || needs.plan.outputs.run_macos == 'true'
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ needs.plan.outputs.run_verify == 'true' && 0 || 1 }}
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
@@ -253,25 +236,25 @@ jobs:
             ~/.cache/plume-build-downloads
             ~/Library/Caches/mygo
             ~/.cache/plume-mygo-patched
-          key: plume-build-darwin-${{ matrix.arch }}-${{ hashFiles('go.sum', 'scripts/build/bundle_tools.py', 'scripts/build/mygo-*.patch', 'scripts/build/mygo_locale.py') }}
+          key: plume-build-darwin-${{ hashFiles('go.sum', 'scripts/build/bundle_tools.py', 'scripts/build/mygo-*.patch', 'scripts/build/mygo_locale.py') }}
           restore-keys: |
-            plume-build-darwin-${{ matrix.arch }}-
+            plume-build-darwin-
 
-      - name: Build and verify plume-plugin CLI (trimmed & exact lipo arch)
+      - name: Run full CI check
+        if: needs.plan.outputs.run_verify == 'true'
         run: |
-          mkdir -p dist-release
-          python3 scripts/build/optimize_assets.py
-          CGO_ENABLED=0 GOOS=darwin GOARCH=${{ matrix.arch }} \
-            go build -trimpath -ldflags="-s -w" -o "dist-release/plume-plugin-darwin-${{ matrix.arch }}" ./internal/plugin/cli/plume-plugin
-          CLI_ARCH="$(lipo -archs "dist-release/plume-plugin-darwin-${{ matrix.arch }}")"
-          test "$CLI_ARCH" = "${{ matrix.lipo_arch }}"
+          git config --global user.name "Plume CI"
+          git config --global user.email "ci@plume.local"
+          bash scripts/ci/check.sh
 
-      - name: Finalize macOS app (bundle pruned tools -> slim -> codesign -> parallel ULMO DMG & Delta OTA)
+      - name: Build and finalize macOS apps (arm64/amd64 -> slim -> codesign -> parallel ULMO DMG & Delta OTA)
+        if: needs.plan.outputs.run_macos == 'true'
         env:
           APP_VER: ${{ needs.plan.outputs.app_ver }}
           RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
           OTA_CHANNEL: ${{ needs.plan.outputs.ota_channel }}
           RELEASE_NOTES: ${{ needs.plan.outputs.release_notes }}
+          MACOS_ARCHES: ${{ needs.plan.outputs.macos_arches }}
           PLUME_UPDATER_PRIVATE_KEY: ${{ secrets.PLUME_UPDATER_PRIVATE_KEY || secrets.MYGO_UPDATER_PRIVATE_KEY }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -282,14 +265,31 @@ jobs:
         run: |
           set -euo pipefail
           TARGET_OS="darwin"
-          TARGET_ARCH="${{ matrix.arch }}"
-          FEED_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/update-${TARGET_OS}-${TARGET_ARCH}.json"
           BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
 
-          # 1. 预编译 1 次 otagen 复用（避免后续 pubkey/release/verify 重复 go run），再解析发版 OTA 公钥并注入构建期 ldflags。
+          ACTIVE_DMG_MNT=""
+          ACTIVE_DMG_STAGE=""
+          ACTIVE_NOTES_FILE=""
+          OTAGEN_BIN=""
+          cleanup_all() {
+            if [ -n "${ACTIVE_DMG_MNT:-}" ]; then
+              hdiutil detach -force "$ACTIVE_DMG_MNT" >/dev/null 2>&1 || true
+              rm -rf "$ACTIVE_DMG_MNT"
+            fi
+            [ -n "${ACTIVE_DMG_STAGE:-}" ] && rm -rf "$ACTIVE_DMG_STAGE"
+            [ -n "${ACTIVE_NOTES_FILE:-}" ] && rm -f "$ACTIVE_NOTES_FILE"
+            [ -n "${OTAGEN_BIN:-}" ] && rm -f "$OTAGEN_BIN"
+          }
+          trap cleanup_all EXIT
+
+          # 1. 公共准备工作只执行 1 次：优化图标资源、预编译 otagen、解析公钥并写入 mygo.json、校验插件信任公钥。
+          mkdir -p dist-release
+          python3 scripts/build/optimize_assets.py
+
           OTAGEN_BIN="$(mktemp /tmp/plume-otagen.XXXXXX)"
           CGO_ENABLED=0 go build -o "$OTAGEN_BIN" ./internal/infra/platform/ota/otagen
           export PLUME_OTAGEN_BIN="$OTAGEN_BIN"
+
           OTA_PUBKEY=""
           if [ -n "${PLUME_UPDATER_PRIVATE_KEY:-}" ]; then
             OTA_PUBKEY="$(bash scripts/release/gen_ota_artifacts.sh pubkey)"
@@ -308,7 +308,7 @@ jobs:
             OTA_PUBKEY="$(python3 -c 'import json; print(json.load(open("mygo.json")).get("updates", {}).get("publicKey", ""))')"
           fi
 
-          LDFLAGS_PARTS=()
+          COMPACT_KEYS=""
           if [ -n "${PLUME_RELEASE_PLUGIN_KEYS_JSON:-}" ]; then
             COMPACT_KEYS="$(printf '%s' "$PLUME_RELEASE_PLUGIN_KEYS_JSON" | tr -d '\r\n')"
             case "$COMPACT_KEYS" in
@@ -317,119 +317,155 @@ jobs:
                 exit 1
                 ;;
             esac
-            LDFLAGS_PARTS+=("-X 'plume/internal/plugin/host/trust.releaseKeysJSON=${COMPACT_KEYS}'")
-          fi
-          if [ -n "$OTA_PUBKEY" ]; then
-            LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedPublicKey=${OTA_PUBKEY}'")
-            LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedFeedURL=${FEED_URL}'")
-            LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedChannel=${OTA_CHANNEL:-stable}'")
-          fi
-          if [ "${#LDFLAGS_PARTS[@]}" -gt 0 ]; then
-            export MYGO_LDFLAGS="${LDFLAGS_PARTS[*]}"
           fi
 
-          # 2. 先编译主应用（显式清空 MYGO_UPDATER_PRIVATE_KEY，确保不会对未定型 .app 产出错误清单）。
-          env -u MYGO_UPDATER_PRIVATE_KEY GOARCH="${TARGET_ARCH}" \
-            python3 scripts/build/mygo_locale.py go tool mygo build -version "${APP_VER}" -platform "darwin/${TARGET_ARCH}" -skip-dmg
-          OUT_DIR="build/darwin-${TARGET_ARCH}"
-          APP_DIR="${OUT_DIR}/Plume.app"
-          APP_ARCH="$(lipo -archs "${APP_DIR}/Contents/MacOS/Plume")"
-          test "$APP_ARCH" = "${{ matrix.lipo_arch }}"
+          for TARGET_ARCH in ${MACOS_ARCHES}; do
+            case "$TARGET_ARCH" in
+              arm64) LIPO_ARCH="arm64" ;;
+              amd64) LIPO_ARCH="x86_64" ;;
+              *)
+                echo "FAIL: unsupported macOS arch: ${TARGET_ARCH}" >&2
+                exit 1
+                ;;
+            esac
 
-          # 3. 注入随包工具链（rg + plume-plugin）与 ripgrep 许可证，并强制校验目标架构。
-          python3 scripts/build/bundle_tools.py stage \
-            --platform "darwin/${TARGET_ARCH}" \
-            --out "${APP_DIR}/Contents/MacOS" \
-            --cli "dist-release/plume-plugin-darwin-${TARGET_ARCH}" \
-            --cache "$HOME/.cache/plume-build-downloads"
+            echo "::group::macOS ${TARGET_ARCH} (CLI, Build, Slim, Sign, ULMO DMG & Delta OTA)"
 
-          # 4. 执行无损瘦身（dylib strip -x、图标去重压缩）与由内向外最终 codesign + strict 验签。
-          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
-            PLUME_CODESIGN_IDENTITY="$APPLE_SIGNING_IDENTITY" PLUME_CODESIGN_RUNTIME=1 \
-              bash scripts/build/slim_macos_app.sh "$APP_DIR"
-          else
-            PLUME_CODESIGN_IDENTITY="-" PLUME_CODESIGN_RUNTIME=0 \
-              bash scripts/build/slim_macos_app.sh "$APP_DIR"
-          fi
-          codesign --verify --deep --strict "$APP_DIR"
+            # 2. 编译并校验目标架构 plume-plugin CLI。
+            CGO_ENABLED=0 GOOS=darwin GOARCH="${TARGET_ARCH}" \
+              go build -trimpath -ldflags="-s -w" -o "dist-release/plume-plugin-darwin-${TARGET_ARCH}" ./internal/plugin/cli/plume-plugin
+            CLI_ARCH="$(lipo -archs "dist-release/plume-plugin-darwin-${TARGET_ARCH}")"
+            test "$CLI_ARCH" = "$LIPO_ARCH"
 
-          # 5. 基于彻底定型并完成签名的 Plume.app，并行打包 ULMO DMG 与生成 OTA 差分/签名清单（两者严格只读 $APP_DIR；不再产出冗余 darwin-*.zip）。
-          DMG_OUT="${OUT_DIR}/plume-${APP_VER}-${TARGET_ARCH}.dmg"
-          DMG_STAGE="$(mktemp -d /tmp/plume-dmg-stage.XXXXXX)"
-          DMG_MNT="$(mktemp -d /tmp/plume-dmg-mnt.XXXXXX)"
-          NOTES_FILE="$(mktemp /tmp/plume-release-notes.XXXXXX)"
-          cleanup_dmg() {
-            hdiutil detach -force "$DMG_MNT" >/dev/null 2>&1 || true
-            rm -rf "$DMG_STAGE" "$DMG_MNT" "$NOTES_FILE" "${OTAGEN_BIN:-}"
-          }
-          trap cleanup_dmg EXIT
-
-          (
-            set -euo pipefail
-            ditto --noclone "$APP_DIR" "${DMG_STAGE}/Plume.app"
-            ln -s /Applications "${DMG_STAGE}/Applications"
-            # GitHub macOS Runner 上 Spotlight 索引临时卷偶发导致 hdiutil create 报 Resource busy，最多重试 3 次。
-            dmg_ok=0
-            for attempt in 1 2 3; do
-              rm -f "$DMG_OUT"
-              if hdiutil create -volname "Plume" -srcfolder "$DMG_STAGE" -ov -format ULMO "$DMG_OUT"; then
-                dmg_ok=1
-                break
-              fi
-              echo "WARN: hdiutil create attempt ${attempt} failed, retrying in 5s..." >&2
-              sleep 5
-            done
-            test "$dmg_ok" -eq 1
-            if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
-              codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$DMG_OUT"
-              if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
-                xcrun notarytool submit "$DMG_OUT" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
-                xcrun stapler staple "$DMG_OUT"
-              fi
+            # 3. 按当前架构独立生成 embeddedFeedURL 与 ldflags，避免双架构循环串用地址。
+            FEED_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/update-${TARGET_OS}-${TARGET_ARCH}.json"
+            LDFLAGS_PARTS=()
+            if [ -n "$COMPACT_KEYS" ]; then
+              LDFLAGS_PARTS+=("-X 'plume/internal/plugin/host/trust.releaseKeysJSON=${COMPACT_KEYS}'")
             fi
-            hdiutil attach -readonly -nobrowse -mountpoint "$DMG_MNT" "$DMG_OUT"
-            codesign --verify --deep --strict "${DMG_MNT}/Plume.app"
-            python3 scripts/build/bundle_tools.py verify --platform "darwin/${TARGET_ARCH}" \
-              --out "${DMG_MNT}/Plume.app/Contents/MacOS"
-            hdiutil detach "$DMG_MNT"
-            cp "$DMG_OUT" dist-release/
-          ) &
-          dmg_pid=$!
-
-          (
-            set -euo pipefail
-            if [ -n "${PLUME_UPDATER_PRIVATE_KEY:-}" ]; then
-              printf '%s\n' "${RELEASE_NOTES:-}" > "$NOTES_FILE"
-              bash scripts/release/gen_ota_artifacts.sh release \
-                -version "$APP_VER" \
-                -os "$TARGET_OS" \
-                -arch "$TARGET_ARCH" \
-                -channel "${OTA_CHANNEL:-stable}" \
-                -notes-file "$NOTES_FILE" \
-                -src "$APP_DIR" \
-                -out-dir dist-release \
-                -base-url "$BASE_URL" \
-                -github-repo "$GITHUB_REPOSITORY" \
-                -prev-count 3 \
-                -include-prerelease
-              bash scripts/release/gen_ota_artifacts.sh verify \
-                -manifest "dist-release/update-${TARGET_OS}-${TARGET_ARCH}.json" \
-                -pub "$OTA_PUBKEY"
+            if [ -n "$OTA_PUBKEY" ]; then
+              LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedPublicKey=${OTA_PUBKEY}'")
+              LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedFeedURL=${FEED_URL}'")
+              LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedChannel=${OTA_CHANNEL:-stable}'")
+            fi
+            if [ "${#LDFLAGS_PARTS[@]}" -gt 0 ]; then
+              export MYGO_LDFLAGS="${LDFLAGS_PARTS[*]}"
             else
-              echo "WARN: PLUME_UPDATER_PRIVATE_KEY 未配置，仅生成未签名确定性全量包 .tar.zst" >&2
-              bash scripts/release/gen_ota_artifacts.sh package \
-                -src "$APP_DIR" \
-                -out "dist-release/plume-${APP_VER}-${TARGET_OS}-${TARGET_ARCH}.tar.zst"
+              unset MYGO_LDFLAGS || true
             fi
-          ) &
-          ota_pid=$!
 
-          wait "$dmg_pid"
-          wait "$ota_pid"
+            # 4. 编译主应用（显式清空 MYGO_UPDATER_PRIVATE_KEY，确保不会对未定型 .app 产出错误清单）。
+            env -u MYGO_UPDATER_PRIVATE_KEY GOARCH="${TARGET_ARCH}" \
+              python3 scripts/build/mygo_locale.py go tool mygo build -version "${APP_VER}" -platform "darwin/${TARGET_ARCH}" -skip-dmg
+            OUT_DIR="build/darwin-${TARGET_ARCH}"
+            APP_DIR="${OUT_DIR}/Plume.app"
+            APP_ARCH="$(lipo -archs "${APP_DIR}/Contents/MacOS/Plume")"
+            test "$APP_ARCH" = "$LIPO_ARCH"
+
+            # 5. 注入随包工具链（rg + plume-plugin）与 ripgrep 许可证，并强制校验目标架构。
+            python3 scripts/build/bundle_tools.py stage \
+              --platform "darwin/${TARGET_ARCH}" \
+              --out "${APP_DIR}/Contents/MacOS" \
+              --cli "dist-release/plume-plugin-darwin-${TARGET_ARCH}" \
+              --cache "$HOME/.cache/plume-build-downloads"
+
+            # 6. 执行无损瘦身（dylib strip -x、图标去重压缩）与由内向外最终 codesign + strict 验签。
+            if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+              PLUME_CODESIGN_IDENTITY="$APPLE_SIGNING_IDENTITY" PLUME_CODESIGN_RUNTIME=1 \
+                bash scripts/build/slim_macos_app.sh "$APP_DIR"
+            else
+              PLUME_CODESIGN_IDENTITY="-" PLUME_CODESIGN_RUNTIME=0 \
+                bash scripts/build/slim_macos_app.sh "$APP_DIR"
+            fi
+            codesign --verify --deep --strict "$APP_DIR"
+
+            # 7. 基于彻底定型并完成签名的 Plume.app，并行打包 ULMO DMG 与生成 OTA 差分/签名清单（两者严格只读 $APP_DIR；不再产出冗余 darwin-*.zip）。
+            DMG_OUT="${OUT_DIR}/plume-${APP_VER}-${TARGET_ARCH}.dmg"
+            ACTIVE_DMG_STAGE="$(mktemp -d /tmp/plume-dmg-stage.XXXXXX)"
+            ACTIVE_DMG_MNT="$(mktemp -d /tmp/plume-dmg-mnt.XXXXXX)"
+            ACTIVE_NOTES_FILE="$(mktemp /tmp/plume-release-notes.XXXXXX)"
+
+            (
+              set -euo pipefail
+              ditto --noclone "$APP_DIR" "${ACTIVE_DMG_STAGE}/Plume.app"
+              ln -s /Applications "${ACTIVE_DMG_STAGE}/Applications"
+              # GitHub macOS Runner 上 Spotlight 索引临时卷偶发导致 hdiutil create 报 Resource busy，最多重试 3 次。
+              dmg_ok=0
+              for attempt in 1 2 3; do
+                rm -f "$DMG_OUT"
+                if hdiutil create -volname "Plume" -srcfolder "$ACTIVE_DMG_STAGE" -ov -format ULMO "$DMG_OUT"; then
+                  dmg_ok=1
+                  break
+                fi
+                echo "WARN: hdiutil create attempt ${attempt} failed, retrying in 5s..." >&2
+                sleep 5
+              done
+              test "$dmg_ok" -eq 1
+              if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+                codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$DMG_OUT"
+                if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+                  xcrun notarytool submit "$DMG_OUT" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+                  xcrun stapler staple "$DMG_OUT"
+                fi
+              fi
+              hdiutil attach -readonly -nobrowse -mountpoint "$ACTIVE_DMG_MNT" "$DMG_OUT"
+              codesign --verify --deep --strict "${ACTIVE_DMG_MNT}/Plume.app"
+              python3 scripts/build/bundle_tools.py verify --platform "darwin/${TARGET_ARCH}" \
+                --out "${ACTIVE_DMG_MNT}/Plume.app/Contents/MacOS"
+              hdiutil detach "$ACTIVE_DMG_MNT"
+              cp "$DMG_OUT" dist-release/
+            ) &
+            dmg_pid=$!
+
+            (
+              set -euo pipefail
+              if [ -n "${PLUME_UPDATER_PRIVATE_KEY:-}" ]; then
+                printf '%s\n' "${RELEASE_NOTES:-}" > "$ACTIVE_NOTES_FILE"
+                bash scripts/release/gen_ota_artifacts.sh release \
+                  -version "$APP_VER" \
+                  -os "$TARGET_OS" \
+                  -arch "$TARGET_ARCH" \
+                  -channel "${OTA_CHANNEL:-stable}" \
+                  -notes-file "$ACTIVE_NOTES_FILE" \
+                  -src "$APP_DIR" \
+                  -out-dir dist-release \
+                  -base-url "$BASE_URL" \
+                  -github-repo "$GITHUB_REPOSITORY" \
+                  -prev-count 3 \
+                  -include-prerelease
+                bash scripts/release/gen_ota_artifacts.sh verify \
+                  -manifest "dist-release/update-${TARGET_OS}-${TARGET_ARCH}.json" \
+                  -pub "$OTA_PUBKEY"
+              else
+                echo "WARN: PLUME_UPDATER_PRIVATE_KEY 未配置，仅生成未签名确定性全量包 .tar.zst" >&2
+                bash scripts/release/gen_ota_artifacts.sh package \
+                  -src "$APP_DIR" \
+                  -out "dist-release/plume-${APP_VER}-${TARGET_OS}-${TARGET_ARCH}.tar.zst"
+              fi
+            ) &
+            ota_pid=$!
+
+            dmg_rc=0
+            ota_rc=0
+            wait "$dmg_pid" || dmg_rc=$?
+            wait "$ota_pid" || ota_rc=$?
+            if [ "$dmg_rc" -ne 0 ] || [ "$ota_rc" -ne 0 ]; then
+              echo "FAIL: macOS ${TARGET_ARCH} finalize failed (dmg_rc=${dmg_rc}, ota_rc=${ota_rc})" >&2
+              exit 1
+            fi
+
+            rm -rf "$ACTIVE_DMG_STAGE" "$ACTIVE_DMG_MNT" "$ACTIVE_NOTES_FILE" "$OUT_DIR"
+            ACTIVE_DMG_STAGE=""
+            ACTIVE_DMG_MNT=""
+            ACTIVE_NOTES_FILE=""
+            echo "::endgroup::"
+          done
+
       - name: Upload macOS build artifacts
+        if: needs.plan.outputs.run_macos == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: release-darwin-${{ matrix.arch }}
+          name: release-darwin
           path: dist-release/*
 
   release-windows:
@@ -817,14 +853,13 @@ jobs:
 
   publish:
     name: Size Summary, SHA256SUMS & Publish Release
-    needs: [plan, verify, release-macos, release-windows, release-linux]
+    needs: [plan, release-macos, release-windows, release-linux]
     # 因为没排到运行机的任务结果是 abandoned（官方文档未列出），逐个排除失败值会漏，所以计划要跑的任务只认 success；
-    # skipped 只在计划明确不跑时放行：手动触发勾选了 skip_verify，或 plan 没选中该平台。
+    # release-macos 同时承接全量门禁与 macOS 双架构打包，仅当手动触发勾选 skip_verify 且未选中 macOS 时允许 skipped。
     if: >-
       always()
       && needs.plan.result == 'success'
-      && (needs.verify.result == 'success' || (needs.verify.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.skip_verify))
-      && (needs.release-macos.result == 'success' || (needs.release-macos.result == 'skipped' && needs.plan.outputs.run_macos == 'false'))
+      && (needs.release-macos.result == 'success' || (needs.release-macos.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.skip_verify && needs.plan.outputs.run_macos == 'false'))
       && (needs.release-windows.result == 'success' || (needs.release-windows.result == 'skipped' && needs.plan.outputs.run_windows == 'false'))
       && (needs.release-linux.result == 'success' || (needs.release-linux.result == 'skipped' && needs.plan.outputs.run_linux == 'false'))
       && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')

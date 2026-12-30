@@ -3,7 +3,7 @@
 # 仅对本次改动涉及的 pkg/ 与 internal/ 子包（或显式传入的包路径）并发执行 go test -race，
 # 避免每次小改动都重跑全仓 135 个包的竞态编译与测试。
 # 环境变量：
-#   PLUME_FAST_BASE          比较基线（默认 origin/mygo）
+#   PLUME_FAST_BASE          比较基线（默认自动探测 origin/dev -> origin/main -> origin/HEAD）
 #   PLUME_NO_CACHE=1         禁用 Go 测试缓存（追加 -count=1）
 #   PLUME_NO_LOCK=1          跳过本机跨会话排队槽
 #   PLUME_RACE_INCLUDE_SHELL=1  若改动含 internal/app/shell，是否纳入 -race（默认跳过重 UI 壳包；纳入时自动走多进程分片）
@@ -23,7 +23,15 @@ if [ -z "${CI:-}" ] && [ "${PLUME_NO_LOCK:-0}" != "1" ] && [ "${PLUME_SLOT_HELD:
 fi
 
 export GOWORK=off
-BASE_REF="${PLUME_FAST_BASE:-origin/mygo}"
+if [ -n "${PLUME_FAST_BASE:-}" ]; then
+	BASE_REF="$PLUME_FAST_BASE"
+elif git rev-parse --verify --quiet "origin/dev" >/dev/null 2>&1; then
+	BASE_REF="origin/dev"
+elif git rev-parse --verify --quiet "origin/main" >/dev/null 2>&1; then
+	BASE_REF="origin/main"
+else
+	BASE_REF="origin/HEAD"
+fi
 
 detect_cpus() {
 	if command -v sysctl >/dev/null 2>&1; then
