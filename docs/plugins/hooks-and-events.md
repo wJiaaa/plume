@@ -104,7 +104,7 @@ flowchart LR
 | `prompt.submit` | 完整支持（含权限重算与续轮守卫） | 完整支持（含权限重算与续轮守卫） |
 | `model.context` 贡献与消息视图 | 每步经 `ContextCompiler` 隔离编译 `epoch`（S3）与 `turn`/`step`（H2）；仅对非隔离会话且持有对应 `sessions.read` 作用域的插件提供只读 `messages` 副本 | 经统一 `CompileExternalContextPlan` 投影至宿主附加系统段，不向插件透传引擎原生消息历史 |
 | `model.context` `allowTools` | **每步**硬生效：同时裁剪发给模型的工具表并在 `Kernel.RunSingleTool`（`BeforeTool` 之前）硬拦执行 | **回合级宿主 MCP 生效**：先执行 `CompileExternalContextPlan` 再 `BindTurnMCP`，同步约束宿主 MCP `tools/list`、`tools/call`、`executeDirectWithHooks` 与提示词；**不承诺拦截外置引擎自身原生工具** |
-| 外置引擎顶层 Plan 同回合解锁 | 不涉及（默认 Harness 每步重算） | 非永久 `SessionReadOnly` 会话在 `planMode` 下按解锁后候选工具集与 `allowTools` 求交；解锁前只读仍由 `mcpbridge` 动态 `effectiveReadOnly()` 拦截；同回合批准 `submit_plan` 后，仅解锁 `allowTools` 允许的写工具，未列入 `allowTools` 的写工具仍保持硬拦截 |
+| 外置引擎顶层 Plan 同回合解锁 | 不涉及（默认 Harness 每步重算） | 非永久策略/隔离只读会话在 `planMode` 下按解锁后候选工具集与 `allowTools` 求交；解锁前只读仍由 `mcpbridge` 动态 `effectiveReadOnly()` 拦截；同回合批准 `submit_plan` 后，仅解锁 `allowTools` 允许的写工具，未列入 `allowTools` 的写工具仍保持硬拦截 |
 | `tool.execute` | 全部工具 | 仅宿主 MCP 桥接工具可控；外置引擎原生工具仅事后上报 |
 | `step.end` / `context.compact` | 完整支持 | 外置引擎拥有独立回合循环与独立压缩协议 |
 

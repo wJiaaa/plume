@@ -229,11 +229,11 @@ func isPermissionExtensionRequest(in pluginapi.ApproveRequest) bool {
 	return false
 }
 
-func evaluateStructuredApproval(scope workspace.Scope, tc *agent.ToolContext, caller capgate.CallerIdentity, in pluginapi.ApproveRequest) (approvalEval, error) {
+func evaluateStructuredApproval(scope workspace.Scope, tc *agent.ToolContext, caller capgate.CallerIdentity, isAskLayer bool, in pluginapi.ApproveRequest) (approvalEval, error) {
 	perm := approval.NormalizeMode(approval.PermissionMode(tc.Permission))
 	switch in.Op {
 	case pluginapi.ApproveOpConfirm:
-		return evaluateConfirmApproval(scope, perm, caller, in)
+		return evaluateConfirmApproval(scope, perm, tc.EffectiveReadOnly, isAskLayer, caller, in)
 	case pluginapi.ApproveOpRead:
 		return evaluateReadApproval(scope, perm, in), nil
 	case pluginapi.ApproveOpWrite:
@@ -247,9 +247,15 @@ func evaluateStructuredApproval(scope workspace.Scope, tc *agent.ToolContext, ca
 	}
 }
 
-func evaluateConfirmApproval(scope workspace.Scope, perm approval.PermissionMode, caller capgate.CallerIdentity, in pluginapi.ApproveRequest) (approvalEval, error) {
+func evaluateConfirmApproval(
+	scope workspace.Scope, perm approval.PermissionMode, readOnly, isAskLayer bool, caller capgate.CallerIdentity, in pluginapi.ApproveRequest,
+) (approvalEval, error) {
 	if firstNonEmpty(in.Title, in.Action, in.Description) == "" {
 		return approvalEval{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "approval.request requires title or description")
+	}
+	// 只读模式下未经宿主只读 MCP 桥核验的外部未归类 confirm 请求一律 fail-closed 拒绝（ask_layer 钩子人工复审除外）。
+	if readOnly && !isAskLayer {
+		return approvalEval{denied: true, denyReason: approval.EvaluateWrite(scope, "", perm, true).DenyMessage}, nil
 	}
 	out := approvalEval{
 		needAsk:      true,

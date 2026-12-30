@@ -130,7 +130,7 @@ func (t *Controller) liveInputsForSession(sessionID string, prev approval.Permis
 		cwd,
 		projectCap,
 		prev.Attendance,
-		prev.PlanReadOnly && turnhost.IsSessionPlanMode(a, sessionID),
+		prev.PlanReadOnly && turnhost.IsSessionEffectivePlanMode(a, sessionID),
 		prev.TurnOnly,
 	)
 }

@@ -639,3 +639,43 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 		}
 	})
 }
+
+func TestIsSessionEffectivePlanModeInheritsOnlyForTrueChildren(t *testing.T) {
+	a := &state.App{
+		Sessions: []session.Summary{
+			{ID: "top-plan"},
+			{ID: "top-normal"},
+			{ID: "side-child", ParentSessionID: "top-plan", Owner: "plume.side-chat"},
+			{ID: "grand-child", ParentSessionID: "side-child", Owner: "plume.subagents"},
+			{ID: "spawned-top", SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: "top-plan"}},
+			{ID: "forked-top", ForkedFrom: "top-plan"},
+			{ID: "cycle-a", ParentSessionID: "cycle-b", Owner: "plume.side-chat"},
+			{ID: "cycle-b", ParentSessionID: "cycle-a", Owner: "plume.side-chat"},
+		},
+	}
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.PlanDraftMode = true
+	a.AgentRuntime.Workflow.PlanModeBySess["top-plan"] = true
+
+	if !IsSessionEffectivePlanMode(a, "") {
+		t.Fatal("draft session must reflect PlanDraftMode")
+	}
+	if !IsSessionEffectivePlanMode(a, "top-plan") {
+		t.Fatal("top-level session with PlanMode on must return true")
+	}
+	if IsSessionEffectivePlanMode(a, "top-normal") {
+		t.Fatal("top-level session without PlanMode must return false")
+	}
+	if !IsSessionEffectivePlanMode(a, "side-child") || !IsSessionEffectivePlanMode(a, "grand-child") {
+		t.Fatal("true child and grandchild sessions must inherit ancestor PlanMode")
+	}
+	if IsSessionPlanMode(a, "side-child") {
+		t.Fatal("IsSessionPlanMode must still report only the session's own PlanMode flag")
+	}
+	if IsSessionEffectivePlanMode(a, "spawned-top") || IsSessionEffectivePlanMode(a, "forked-top") {
+		t.Fatal("top-level spawned and forked sessions must NOT inherit source PlanMode")
+	}
+	if IsSessionEffectivePlanMode(a, "cycle-a") {
+		t.Fatal("cyclic parent chain must terminate safely and return false")
+	}
+}

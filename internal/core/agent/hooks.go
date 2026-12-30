@@ -145,7 +145,6 @@ type Hook struct {
 	Order                 int
 	PromptHook            SessionPromptHook
 	SessionMaxSteps       func(sessionID string) int
-	SessionReadOnly       func(sessionID string) bool
 	BeforePromptSubmit    func(ctx context.Context, in PromptSubmitInput) (PromptSubmitResult, error)
 	TransformModelContext func(ctx context.Context, in ModelContextInput) (ModelContextResult, error)
 	BeforeToolApprove     func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error)

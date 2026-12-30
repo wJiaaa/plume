@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state/extensions/collabdata"
@@ -19,7 +18,9 @@ import (
 	"plume/internal/core/session"
 )
 
-// Hook 返回挂载到 agent.Registry 的侧边聊天原生钩子（model.context / tool.execute / step.end / SessionReadOnly）。
+// Hook 返回挂载到 agent.Registry 的侧边聊天原生钩子（model.context / tool.execute / step.end）。
+// 父会话 Plan Mode 同步属于计划继承只读（InheritedReadOnly），由 ContextResolver 经 Kernel 实时计划态与
+// workflow.EffectiveReadOnlyWithLookup 统一归类，不会误升为策略只读 PolicyReadOnly。
 func (m *Module) Hook() agent.Hook {
 	return agent.Hook{
 		Name:                  hookName,
@@ -27,21 +28,10 @@ func (m *Module) Hook() agent.Hook {
 		Origin:                "builtin",
 		CanReadHistory:        true,
 		Order:                 hookOrder,
-		SessionReadOnly:       m.isSideSessionReadOnly,
 		TransformModelContext: m.transformModelContext,
 		BeforeTool:            m.beforeToolExecute,
 		AfterStepEnd:          m.afterStepEnd,
 	}
-}
-
-func (m *Module) isSideSessionReadOnly(sessionID string) bool {
-	if m == nil || m.store() == nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	sum, err := m.store().Get(ctx, strings.TrimSpace(sessionID))
-	return err == nil && isSideChatSummary(sum) && m.isParentPlanReadOnly(ctx, sum.ParentID())
 }
 
 func (m *Module) transformModelContext(ctx context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
@@ -235,24 +225,13 @@ func (m *Module) isParentPlanReadOnly(ctx context.Context, parentID string) bool
 	if m.cfg.IsParentPlanMode != nil && m.cfg.IsParentPlanMode(ctx, pid) {
 		return true
 	}
-	if m.cfg.App != nil {
-		rt := m.cfg.Runtime
-		if rt == nil {
-			rt = m.cfg.App.RT
-		}
-		if rt != nil && rt.HasDispatch() {
-			done := make(chan bool, 1)
-			rt.Dispatch(func() {
-				done <- m.cfg.App.AgentRuntime.Workflow.PlanModeBySess[pid]
-			})
-			select {
-			case livePlan := <-done:
-				if livePlan {
-					return true
-				}
-			case <-ctx.Done():
-			}
-		}
+	rt := m.cfg.Runtime
+	if rt == nil && m.cfg.App != nil {
+		rt = m.cfg.App.RT
+	}
+	// 直接查询微内核的统一实时计划只读源（内存快照 + SQLite 兜底），避免后台跨线程 Dispatch 回主线程。
+	if rt != nil && rt.Agent != nil {
+		return rt.Agent.IsEffectivePlanReadOnly(ctx, pid)
 	}
 	if st := m.store(); st != nil {
 		if ctxRec, err := st.Context(ctx, pid); err == nil && ctxRec.PlanMode {

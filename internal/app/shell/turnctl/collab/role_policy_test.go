@@ -239,8 +239,8 @@ func TestRolePolicyDeclaredRolesAndUnscopedCallerDefaultTightening(t *testing.T)
 	if filter(sEmpty.ID, readTool) || filter(sEmpty.ID, writeTool) {
 		t.Fatal("empty AllowTools declared role must deny all tools")
 	}
-	if !roles.AgentHook(store).SessionReadOnly(sEmpty.ID) {
-		t.Fatal("read-only declared role must report SessionReadOnly=true")
+	if !roles.IsSessionPolicyReadOnly(store, sEmpty.ID) {
+		t.Fatal("read-only declared role must report IsSessionPolicyReadOnly=true")
 	}
 
 	if !filter(sNamed.ID, readTool) || filter(sNamed.ID, grepTool) || filter(sNamed.ID, writeTool) || filter(sNamed.ID, bashTool) {
@@ -254,8 +254,8 @@ func TestRolePolicyDeclaredRolesAndUnscopedCallerDefaultTightening(t *testing.T)
 	if !filter(sDefault.ID, readTool) || !filter(sDefault.ID, lsTool) || filter(sDefault.ID, writeTool) || filter(sDefault.ID, bashTool) {
 		t.Fatal("unscoped caller default declared role must tighten top-level spawned session tools")
 	}
-	if !roles.AgentHook(store).SessionReadOnly(sDefault.ID) {
-		t.Fatal("unscoped caller default declared role must enforce SessionReadOnly=true")
+	if !roles.IsSessionPolicyReadOnly(store, sDefault.ID) {
+		t.Fatal("unscoped caller default declared role must enforce IsSessionPolicyReadOnly=true")
 	}
 }
 
@@ -322,8 +322,17 @@ func TestRolePolicyDiskPersistenceCorruptAndUnreadableFailClosed(t *testing.T) {
 	if filter(restricted.ID, readTool) {
 		t.Fatal("corrupt store must fail-closed for restricted session")
 	}
-	if !hc.AgentHook(store).SessionReadOnly(restricted.ID) {
-		t.Fatal("corrupt store must report SessionReadOnly=true for restricted session")
+	if !hc.IsSessionPolicyReadOnly(store, restricted.ID) {
+		t.Fatal("corrupt store must report IsSessionPolicyReadOnly=true for restricted session")
+	}
+	ag := agent.NewKernel(store, agent.NewRegistry())
+	detach := hc.AttachAgent(ag, nil, store)
+	if ag.PolicyReadOnlyResolver() == nil || !ag.PolicyReadOnlyResolver()(restricted.ID) || ag.PolicyReadOnlyResolver()(normalTop.ID) {
+		t.Fatal("AttachAgent must wire PolicyReadOnlyResolver for restricted fail-closed while preserving normal top-level")
+	}
+	detach()
+	if ag.PolicyReadOnlyResolver() != nil {
+		t.Fatal("detach must restore previous PolicyReadOnlyResolver")
 	}
 	if !filter(normalTop.ID, readTool) {
 		t.Fatal("corrupt store must NOT break normal unowned top-level sessions")

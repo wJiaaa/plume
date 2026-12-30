@@ -387,7 +387,10 @@ func resolveContextResolver(turnAgent *agent.Kernel, store *session.Store) *agen
 		if store == nil || turnAgent.Store() == store {
 			return turnAgent.ContextResolver()
 		}
-		return agent.NewContextResolver(store, turnAgent.PresetStore(), turnAgent.EnabledHooks)
+		return agent.NewContextResolver(store, turnAgent.PresetStore(), turnAgent.EnabledHooks).
+			WithRoleLookup(turnAgent.RoleResolver()).
+			WithPolicyReadOnlyLookup(turnAgent.PolicyReadOnlyResolver()).
+			WithPlanModeLookup(turnAgent.LivePlanMode)
 	}
 	return agent.NewContextResolver(store, nil, nil)
 }
