@@ -1,4 +1,4 @@
-// section_git_menus.go 渲染环境卡片 Git 分支搜索切换菜单、Git 快捷操作下拉菜单与默认分支推送二次确认弹窗。
+// section_git_menus.go 渲染环境卡片 Git 分支搜索切换菜单、Git 快捷操作下拉菜单与操作二次确认弹窗。
 package environment
 
 import (
@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	gitMenuIconSize    float32 = 14
-	branchMenuIconSize float32 = 13
-	branchSkeletonRows         = 5
-	defaultBranchDlgW  float32 = 420
+	gitMenuIconSize      float32 = 14
+	branchMenuIconSize   float32 = 13
+	branchSkeletonRows           = 5
+	gitActionConfirmDlgW float32 = 420
 )
 
 func buildBranchPopover(m locales.Messages, st *State, host Host) {
@@ -332,45 +332,43 @@ func renderGitMenuNotice(notice string) {
 	})
 }
 
-func buildDefaultBranchConfirmDialog(m locales.Messages, st *State, host Host) {
-	confirm := st.GitWork.ConfirmDefault
+func buildGitActionConfirmDialog(m locales.Messages, st *State, host Host) {
+	confirm := st.GitWork.ConfirmAction
 	if confirm == nil {
 		return
 	}
 	cwd := strings.TrimSpace(host.CWD)
-	title := m.EnvGitDefaultBranchTitle()
-	detail := m.EnvGitDefaultBranchPushBody(confirm.Branch)
-	if confirm.IncludesCommit {
-		detail = m.EnvGitDefaultBranchCommitPushBody(confirm.Branch)
-	}
+	dialogCopy := ResolveGitActionConfirmCopy(*confirm, m)
 	onCancel := func() {
-		st.GitWork.ConfirmDefault = nil
+		st.GitWork.ConfirmAction = nil
 		st.Touch()
 	}
 	onConfirm := func() {
 		pending := confirm.Action
-		st.GitWork.ConfirmDefault = nil
+		st.GitWork.ConfirmAction = nil
 		st.Touch()
 		if host.OnGitAction != nil {
 			host.OnGitAction(cwd, pending, "")
 		}
 	}
 
-	overlay.ModalDialog(overlay.ModalDialogSpec{
-		DialogKey: "env-git-default-confirm",
-		Label:     func() string { return title },
-		Width:     defaultBranchDlgW,
-		OnClose:   onCancel,
-		Body: func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space8)).Children(func() {
-				ui.Text(title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
-				ui.Text(detail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
-			})
-			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-				ui.Spacer()
-				overlay.DialogActionButton("env-git-default-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, onCancel)
-				overlay.DialogActionButton("env-git-default-ok", m.EnvGitDefaultBranchConfirm, overlay.DialogTonePrimary, false, onConfirm)
-			})
-		},
-	})
+	spec := overlay.ConfirmDialogSpec{
+		DialogKey:    "env-git-action-confirm",
+		Width:        gitActionConfirmDlgW,
+		Title:        func() string { return dialogCopy.Title },
+		Detail:       func() string { return dialogCopy.Detail },
+		CancelKey:    "env-git-confirm-cancel",
+		CancelLabel:  m.CommonCancel,
+		ConfirmKey:   "env-git-confirm-ok",
+		ConfirmLabel: func() string { return dialogCopy.ConfirmLabel },
+		ConfirmTone:  overlay.DialogTonePrimary,
+		OnCancel:     onCancel,
+		OnConfirm:    onConfirm,
+	}
+	if dialogCopy.IsDefaultBranchWarning {
+		spec.Icon = icons.TriangleAlert
+		spec.IconSize = 18
+		spec.IconColor = func(cur theme.Palette) s.Color { return cur.Warning }
+	}
+	overlay.ConfirmDialog(spec)
 }

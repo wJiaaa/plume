@@ -4657,6 +4657,57 @@
     }
   },
   "envGitDefaultBranchConfirm": "确认推送",
+  "envGitConfirmCommitPushTitle": "提交并推送更改？",
+  "envGitConfirmCommitPushBody": "将在分支「{branch}」上暂存全部更改、自动生成提交说明并推送到远端，确认继续吗？",
+  "@envGitConfirmCommitPushBody": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitConfirmCommitPushOk": "确认提交并推送",
+  "envGitConfirmCommitTitle": "提交本地更改？",
+  "envGitConfirmCommitBody": "将在分支「{branch}」上暂存全部更改并自动生成提交说明后提交，确认继续吗？",
+  "@envGitConfirmCommitBody": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitConfirmCommitDetachedBody": "当前处于游离 HEAD，将暂存全部更改并自动生成提交说明后提交，确认继续吗？",
+  "envGitConfirmCommitOk": "确认提交",
+  "envGitConfirmPushTitle": "推送本地提交？",
+  "envGitConfirmPushBody": "将把分支「{branch}」的本地提交推送到远端，确认继续吗？",
+  "@envGitConfirmPushBody": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitConfirmPushOk": "确认推送",
+  "envGitConfirmPublishTitle": "发布当前分支？",
+  "envGitConfirmPublishBody": "将把分支「{branch}」推送并发布到远端，确认继续吗？",
+  "@envGitConfirmPublishBody": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitConfirmPublishOk": "确认发布",
+  "envGitConfirmPullTitle": "拉取远端更新？",
+  "envGitConfirmPullBody": "将从远端拉取更新并同步到分支「{branch}」，确认继续吗？",
+  "@envGitConfirmPullBody": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "envGitConfirmPullOk": "确认拉取",
   "commonSaved": "已保存",
   "settingsNavPersonalization": "个性化",
   "personalizationInstructionsTitle": "自定义指令",

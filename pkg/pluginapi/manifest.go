@@ -3,6 +3,9 @@ package pluginapi
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
@@ -524,4 +527,107 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		return Manifest{}, NewError(CodeInvalidManifest, err.Error())
 	}
 	return m, nil
+}
+
+// PromptSection 改写上限常量，约束获授 prompt.rewrite 能力的插件在 model.context 中读写非 S0 系统段的体积边界。
+const (
+	MaxPromptRewriteSections     = 64
+	MaxPromptRewriteSectionBytes = 32 * 1024
+	MaxPromptRewriteTotalBytes   = 64 * 1024
+)
+
+// PromptSection 表示 model.context 中可由获授 prompt.rewrite 能力的插件读取与替换的单段系统提示词（不含不可变 S0 底线）。
+type PromptSection struct {
+	ID       string `json:"id"`
+	Category string `json:"category,omitempty"`
+	Text     string `json:"text"`
+}
+
+func validatePromptSections(sections []PromptSection, code Code) error {
+	if len(sections) > MaxPromptRewriteSections {
+		return NewError(code, fmt.Sprintf("model.context sections exceeds %d items", MaxPromptRewriteSections))
+	}
+	totalBytes := 0
+	for _, sec := range sections {
+		id := strings.TrimSpace(sec.ID)
+		if id == "" || len(id) > 128 || strings.ContainsAny(id, "\r\n\x00") {
+			return NewError(code, fmt.Sprintf("invalid model.context section id %q", sec.ID))
+		}
+		if isProtectedPromptSectionID(id) {
+			return NewError(code, fmt.Sprintf("model.context section id %q is reserved for host protected sections", id))
+		}
+		if len(sec.Category) > 64 || strings.ContainsAny(sec.Category, "\r\n\x00") {
+			return NewError(code, fmt.Sprintf("invalid model.context section category %q", sec.Category))
+		}
+		if !utf8.ValidString(sec.Text) || len(sec.Text) > MaxPromptRewriteSectionBytes {
+			return NewError(code, fmt.Sprintf("model.context section %q text must be valid UTF-8 within 32 KiB", id))
+		}
+		totalBytes += len(sec.Text)
+		if totalBytes > MaxPromptRewriteTotalBytes {
+			return NewError(code, "model.context sections total text exceeds 64 KiB")
+		}
+	}
+	return nil
+}
+
+func isProtectedPromptSectionID(rawID string) bool {
+	id := strings.ToLower(strings.TrimSpace(rawID))
+	switch id {
+	case "charter", "userinstructions", "planmode", "choices", "resources", "deferred_tools", "memory", "skills":
+		return true
+	}
+	for _, prefix := range []string{"role:", "projectinstructions:", "memory:", "hook:", "plugin/", "external:"} {
+		if strings.HasPrefix(id, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func decodePromptSectionNode(n *strictjson.Node) (PromptSection, error) {
+	if err := n.CheckObjectFields([]string{"id", "text"}, []string{"category"}); err != nil {
+		return PromptSection{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	sec := PromptSection{
+		ID:       r.ReqStr("id"),
+		Category: r.OptStr("category"),
+		Text:     r.ReqStr("text"),
+	}
+	return sec, r.Err
+}
+
+func decodeContextSectionViewNode(n *strictjson.Node) (ContextSectionView, error) {
+	if err := n.CheckObjectFields([]string{"key", "bytes"}, []string{"lifetime"}); err != nil {
+		return ContextSectionView{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	sec := ContextSectionView{Key: r.ReqStr("key"), Lifetime: r.OptStr("lifetime")}
+	if r.Err != nil {
+		return ContextSectionView{}, r.Err
+	}
+	sz, err := n.Get("bytes").AsInt64()
+	if err != nil || sz < 0 {
+		return ContextSectionView{}, fmt.Errorf("bytes must be non-negative integer")
+	}
+	sec.Bytes = int(sz)
+	return sec, nil
+}
+
+func decodeModelContextMessageNode(n *strictjson.Node) (ModelContextMessageView, error) {
+	if err := n.CheckObjectFields([]string{"role", "text"}, nil); err != nil {
+		return ModelContextMessageView{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	msg := ModelContextMessageView{Role: r.ReqStr("role"), Text: r.ReqStr("text")}
+	return msg, r.Err
+}
+
+func decodeContextContributionNode(n *strictjson.Node) (ContextContribution, error) {
+	if err := n.CheckObjectFields([]string{"key", "lifetime", "text"}, nil); err != nil {
+		return ContextContribution{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	c := ContextContribution{Key: r.ReqStr("key"), Lifetime: r.ReqStr("lifetime"), Text: r.ReqStr("text")}
+	return c, r.Err
 }

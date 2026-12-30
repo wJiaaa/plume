@@ -419,9 +419,9 @@ type ModelContextMessageView struct {
 	Text string `json:"text"`
 }
 
-// ModelContextView 是 v2.13 model.context 同步拦截请求的最小必要只读视图载荷。
+// ModelContextView 是 model.context 同步拦截请求的受控只读视图载荷。
 // 宿主默认仅下发会话与作用域摘要、当前可见工具名与该插件自有已生效段落摘要；
-// 仅当插件显式获授 sessions.read 且会话未开启 IsolatedContext 时才按需填充 Messages。
+// 仅当插件显式获授 sessions.read 且会话非隔离时填充 Messages，仅当获授 prompt.rewrite 时填充非 S0 的 Sections。
 type ModelContextView struct {
 	SessionID      string                    `json:"sessionId,omitempty"`
 	TurnID         string                    `json:"turnId,omitempty"`
@@ -429,6 +429,7 @@ type ModelContextView struct {
 	ReadOnly       bool                      `json:"readOnly,omitempty"`
 	ToolNames      []string                  `json:"toolNames,omitempty"`
 	OwnSections    []ContextSectionView      `json:"ownSections,omitempty"`
+	Sections       []PromptSection           `json:"sections,omitempty"`
 	Messages       []ModelContextMessageView `json:"messages,omitempty"`
 	InputTruncated bool                      `json:"inputTruncated,omitempty"`
 }
@@ -441,11 +442,13 @@ type ContextContribution struct {
 	Text     string `json:"text"`
 }
 
-// ModelContextPatch 是 v2.13 model.context 同步拦截响应的命名空间隔离补丁载荷。
-// 仅允许操作插件自有命名空间键（Upsert/Remove）与单向收紧 AllowTools，禁止全量覆写宿主上下文或跨插件删除。
+// ModelContextPatch 是 model.context 同步拦截响应的补丁载荷：
+// 普通插件操作自有命名空间（Upsert/Remove）与单向收紧 AllowTools；
+// 获授 prompt.rewrite 能力的插件可通过三态 Sections 指针按段修改或整套替换非 S0 系统段。
 type ModelContextPatch struct {
 	Upsert     []ContextContribution `json:"upsert,omitempty"`
 	Remove     []string              `json:"remove,omitempty"`
+	Sections   *[]PromptSection      `json:"sections,omitempty"`
 	AllowTools *[]string             `json:"allowTools,omitempty"`
 }
 
@@ -491,6 +494,11 @@ func (p ModelContextPatch) Validate() error {
 		}
 		seenRemove[key] = struct{}{}
 	}
+	if p.Sections != nil {
+		if err := validatePromptSections(*p.Sections, CodeInvalidResult); err != nil {
+			return err
+		}
+	}
 	if p.AllowTools != nil {
 		seenTools := make(map[string]struct{}, len(*p.AllowTools))
 		if len(*p.AllowTools) > MaxModelContextAllowTools {
@@ -525,6 +533,11 @@ func (v ModelContextView) Validate() error {
 			return NewError(CodeInvalidArgument, "invalid model.context ownSections entry")
 		}
 	}
+	if len(v.Sections) > 0 {
+		if err := validatePromptSections(v.Sections, CodeInvalidArgument); err != nil {
+			return err
+		}
+	}
 	for _, m := range v.Messages {
 		if !manifestcheck.IsValidDisplayText(m.Role, 1, 32) || !utf8.ValidString(m.Text) {
 			return NewError(CodeInvalidArgument, "invalid model.context messages entry")
@@ -533,9 +546,9 @@ func (v ModelContextView) Validate() error {
 	return nil
 }
 
-// DecodeModelContextView 严格解码 v2.13 model.context 拦截请求载荷，拒绝一切废弃全量上下文（如 sections/system）字段。
+// DecodeModelContextView 严格解码 model.context 拦截请求载荷，仅放行规范白名单字段。
 func DecodeModelContextView(raw json.RawMessage) (ModelContextView, error) {
-	opt := []string{"sessionId", "turnId", "scope", "readOnly", "toolNames", "ownSections", "messages", "inputTruncated"}
+	opt := []string{"sessionId", "turnId", "scope", "readOnly", "toolNames", "ownSections", "sections", "messages", "inputTruncated"}
 	root, err := parseWireObject(raw, CodeInvalidArgument, "model.context view", nil, opt)
 	if err != nil {
 		return ModelContextView{}, err
@@ -555,6 +568,9 @@ func DecodeModelContextView(raw json.RawMessage) (ModelContextView, error) {
 	if out.OwnSections, err = strictjson.DecodeArrayField(root, "ownSections", decodeContextSectionViewNode); err != nil {
 		return ModelContextView{}, NewError(CodeInvalidArgument, "model.context view: "+err.Error())
 	}
+	if out.Sections, err = strictjson.DecodeArrayField(root, "sections", decodePromptSectionNode); err != nil {
+		return ModelContextView{}, NewError(CodeInvalidArgument, "model.context view: "+err.Error())
+	}
 	if out.Messages, err = strictjson.DecodeArrayField(root, "messages", decodeModelContextMessageNode); err != nil {
 		return ModelContextView{}, NewError(CodeInvalidArgument, "model.context view: "+err.Error())
 	}
@@ -564,36 +580,9 @@ func DecodeModelContextView(raw json.RawMessage) (ModelContextView, error) {
 	return out, nil
 }
 
-func decodeContextSectionViewNode(n *strictjson.Node) (ContextSectionView, error) {
-	if err := n.CheckObjectFields([]string{"key", "bytes"}, []string{"lifetime"}); err != nil {
-		return ContextSectionView{}, err
-	}
-	r := strictjson.FieldReader{Node: n}
-	sec := ContextSectionView{Key: r.ReqStr("key"), Lifetime: r.OptStr("lifetime")}
-	if r.Err != nil {
-		return ContextSectionView{}, r.Err
-	}
-	sz, err := n.Get("bytes").AsInt64()
-	if err != nil || sz < 0 {
-		return ContextSectionView{}, fmt.Errorf("bytes must be non-negative integer")
-	}
-	sec.Bytes = int(sz)
-	return sec, nil
-}
-
-func decodeModelContextMessageNode(n *strictjson.Node) (ModelContextMessageView, error) {
-	if err := n.CheckObjectFields([]string{"role", "text"}, nil); err != nil {
-		return ModelContextMessageView{}, err
-	}
-	r := strictjson.FieldReader{Node: n}
-	msg := ModelContextMessageView{Role: r.ReqStr("role"), Text: r.ReqStr("text")}
-	return msg, r.Err
-}
-
-// DecodeModelContextPatch 严格解码 v2.13 model.context 拦截补丁，物理拒绝 sections/messages/removeCategories 等旧字段，
-// 并无损保留 allowTools=[] 空集三态语义与单条 8 KiB 硬上限。
+// DecodeModelContextPatch 严格解码 model.context 拦截补丁，无损保留 sections 与 allowTools 空集三态语义。
 func DecodeModelContextPatch(raw json.RawMessage) (ModelContextPatch, error) {
-	opt := []string{"upsert", "remove", "allowTools"}
+	opt := []string{"upsert", "remove", "sections", "allowTools"}
 	root, err := parseWireObject(raw, CodeInvalidResult, "model.context patch", nil, opt)
 	if err != nil {
 		return ModelContextPatch{}, err
@@ -606,6 +595,16 @@ func DecodeModelContextPatch(raw json.RawMessage) (ModelContextPatch, error) {
 	if out.Upsert, err = strictjson.DecodeArrayField(root, "upsert", decodeContextContributionNode); err != nil {
 		return ModelContextPatch{}, NewError(CodeInvalidResult, "model.context patch: "+err.Error())
 	}
+	if root.Get("sections") != nil {
+		secs, err := strictjson.DecodeArrayField(root, "sections", decodePromptSectionNode)
+		if err != nil {
+			return ModelContextPatch{}, NewError(CodeInvalidResult, "model.context patch sections: "+err.Error())
+		}
+		if secs == nil {
+			secs = []PromptSection{}
+		}
+		out.Sections = &secs
+	}
 	if an := root.Get("allowTools"); an != nil {
 		allow, err := an.AsStringSlice()
 		if err != nil {
@@ -617,13 +616,4 @@ func DecodeModelContextPatch(raw json.RawMessage) (ModelContextPatch, error) {
 		return ModelContextPatch{}, err
 	}
 	return out, nil
-}
-
-func decodeContextContributionNode(n *strictjson.Node) (ContextContribution, error) {
-	if err := n.CheckObjectFields([]string{"key", "lifetime", "text"}, nil); err != nil {
-		return ContextContribution{}, err
-	}
-	r := strictjson.FieldReader{Node: n}
-	c := ContextContribution{Key: r.ReqStr("key"), Lifetime: r.ReqStr("lifetime"), Text: r.ReqStr("text")}
-	return c, r.Err
 }

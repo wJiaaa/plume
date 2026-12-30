@@ -21,13 +21,10 @@ import (
 	"plume/internal/core/session"
 )
 
-// RolePolicyHookName 是角色策略只读态 Hook 在 agent.Registry 中的唯一命名与命名空间标识。
-const RolePolicyHookName = "plume.collab.role-policy"
-
 const rolePolicyPruneLookup = 2 * time.Second
 
 // RolePolicyHost 匿名内嵌 L1 *rolepolicy.Store 直接暴露策略读写与声明目录，
-// 仅叠加 L3 所需的按会话库恢复/修剪、Agent RoleBinding/Hook/ToolFilter 装配与无锁内存重载标记。
+// 仅叠加 L3 所需的按会话库恢复/修剪、Agent RoleBinding/策略只读解析/ToolFilter 装配与无锁内存重载标记。
 type RolePolicyHost struct {
 	*rolepolicy.Store
 	clearedMemory atomic.Bool
@@ -149,22 +146,16 @@ func (h *RolePolicyHost) WrapToolFilter(base agent.SessionToolFilter, store *ses
 	}
 }
 
-// AgentHook 返回基于 L1 rolepolicy.Store.IsSessionReadOnly 的只读会话判定 Hook。
-func (h *RolePolicyHost) AgentHook(store *session.Store) agent.Hook {
-	return agent.Hook{
-		Name:  RolePolicyHookName,
-		Order: 15,
-		SessionReadOnly: func(sessionID string) bool {
-			var st *rolepolicy.Store
-			if h != nil {
-				st = h.Store
-			}
-			return st.IsSessionReadOnly(sessionID, sessionContextFromStore(store, sessionID))
-		},
+// IsSessionPolicyReadOnly 基于 L1 rolepolicy.Store 判定会话是否处于策略只读态（含受限与损坏失忆 fail-closed）。
+func (h *RolePolicyHost) IsSessionPolicyReadOnly(store *session.Store, sessionID string) bool {
+	var st *rolepolicy.Store
+	if h != nil {
+		st = h.Store
 	}
+	return st.IsSessionReadOnly(sessionID, sessionContextFromStore(store, sessionID))
 }
 
-// AttachAgent 向 Agent 内核挂载角色策略工具过滤器、只读 Hook 与 RoleResolver，返回幂等解绑闭包。
+// AttachAgent 向 Agent 内核挂载角色策略工具过滤器、RoleResolver 与 PolicyReadOnlyResolver，返回幂等解绑闭包。
 func (h *RolePolicyHost) AttachAgent(ag *agent.Kernel, baseToolFilter agent.SessionToolFilter, store *session.Store) func() {
 	if h == nil || ag == nil {
 		return func() {}
@@ -177,19 +168,14 @@ func (h *RolePolicyHost) AttachAgent(ag *agent.Kernel, baseToolFilter agent.Sess
 	ag.SetSessionToolFilter(h.WrapToolFilter(base, store))
 	prevResolver := ag.RoleResolver()
 	ag.SetRoleResolver(h.RoleBindingForSession)
-	hookRegistered := false
-	if reg := ag.Registry(); reg != nil {
-		reg.RegisterPluginHook(RolePolicyHookName, h.AgentHook(store))
-		hookRegistered = true
-	}
+	prevPolicyRO := ag.PolicyReadOnlyResolver()
+	ag.SetPolicyReadOnlyResolver(func(sessionID string) bool {
+		return h.IsSessionPolicyReadOnly(store, sessionID)
+	})
 	return func() {
 		ag.SetSessionToolFilter(prevFilter)
 		ag.SetRoleResolver(prevResolver)
-		if hookRegistered {
-			if reg := ag.Registry(); reg != nil {
-				reg.RemovePluginHook(RolePolicyHookName, RolePolicyHookName)
-			}
-		}
+		ag.SetPolicyReadOnlyResolver(prevPolicyRO)
 	}
 }
 

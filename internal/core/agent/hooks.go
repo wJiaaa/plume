@@ -77,9 +77,9 @@ type PromptSubmitResult struct {
 	OverrideCWD   string
 }
 
-// ModelContextInput 承载单次模型请求前提供给 model.context 钩子的最小必要只读视图：
-// 仅暴露该钩子自身命名空间下的 OwnSections 与当前可见 ToolNames；
-// 仅当钩子具备目标会话的读取资格（AllowsHistoryForSession）且会话非隔离态（!IsolatedContext）时才填充只读 Messages 副本。
+// ModelContextInput 承载单次模型请求前提供给 model.context 钩子的受控只读视图：
+// 默认仅暴露该钩子自身命名空间下的 OwnSections 与当前可见 ToolNames；
+// 仅当钩子具备目标会话的历史读取权且非隔离态时填充只读 Messages 副本，仅当具备 prompt.rewrite 能力时填充非 S0 的 Sections。
 type ModelContextInput struct {
 	SessionID       string           `json:"sessionId,omitempty"`
 	SessionOwner    string           `json:"-"`
@@ -91,14 +91,17 @@ type ModelContextInput struct {
 	IsolatedContext bool             `json:"isolatedContext,omitempty"`
 	ToolNames       []string         `json:"toolNames,omitempty"`
 	OwnSections     []prompt.Section `json:"ownSections,omitempty"`
+	Sections        []prompt.Section `json:"sections,omitempty"`
 	Messages        []llm.Message    `json:"messages,omitempty"`
 }
 
-// ModelContextResult 描述 model.context 钩子对自身命名空间上下文与单步工具白名单的增量补丁：
-// 彻底移除全量替换 Sections/Messages 能力；AllowTools 三态指针区分 nil（不收紧）、&[]{}（禁全部）与 &[...]（交集收紧）。
+// ModelContextResult 描述 model.context 钩子的上下文与工具白名单补丁：
+// 普通插件经 Upsert/Remove 写入自有命名空间；获授 prompt.rewrite 能力的插件可通过三态 Sections 替换全部非 S0 系统段；
+// AllowTools 三态指针区分 nil（不收紧）、&[]{}（禁全部）与 &[...]（交集收紧）。
 type ModelContextResult struct {
 	Upsert     []ContextContribution `json:"upsert,omitempty"`
 	Remove     []string              `json:"remove,omitempty"`
+	Sections   *[]prompt.Section     `json:"sections,omitempty"`
 	AllowTools *[]string             `json:"allowTools,omitempty"`
 }
 
@@ -142,10 +145,10 @@ type Hook struct {
 	Origin                string // "kernel" | "builtin" | "market" | "community" | "local"
 	CanReadHistory        bool   // 仅拥有 sessions.read 能力的钩子置 true；隔离会话仍不传历史
 	HistoryReadScope      string // ""/"all" 表示全局读，"owned" 表示仅允许读取 Owner == PluginID 的归属会话历史
+	CanRewritePrompt      bool   // 仅拥有 prompt.rewrite 能力的钩子置 true；允许读写全部非 S0 系统提示词段
 	Order                 int
 	PromptHook            SessionPromptHook
 	SessionMaxSteps       func(sessionID string) int
-	SessionReadOnly       func(sessionID string) bool
 	BeforePromptSubmit    func(ctx context.Context, in PromptSubmitInput) (PromptSubmitResult, error)
 	TransformModelContext func(ctx context.Context, in ModelContextInput) (ModelContextResult, error)
 	BeforeToolApprove     func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error)

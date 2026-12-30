@@ -135,7 +135,7 @@ func (r *Router) handleApprovalRequest(ctx context.Context, req capgate.Request)
 	if strings.TrimSpace(scope.DataDir) == "" && r.dataDir != "" {
 		scope.DataDir = r.dataDir
 	}
-	eval, err := evaluateStructuredApproval(scope, tcCopy, req.Caller, in)
+	eval, err := evaluateStructuredApproval(scope, tcCopy, req.Caller, req.Capability == pluginapi.CapApprovalAskLayer, in)
 	if err != nil {
 		return nil, err
 	}

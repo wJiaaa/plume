@@ -267,15 +267,40 @@ func stripMemoryExtraSegments(segs []prompt.ExtraSegmentInput) []prompt.ExtraSeg
 	return out
 }
 
-func collectPromptedMemoryIDs(segs []prompt.ExtraSegmentInput, trimmedIDs []string) []string {
+func isMemorySegment(seg prompt.Segment) bool {
+	id := strings.TrimSpace(seg.ID)
+	return strings.EqualFold(strings.TrimSpace(seg.Prov.Origin), "memory") ||
+		strings.EqualFold(strings.TrimSpace(seg.Category), "memory") ||
+		id == "memory" || strings.HasPrefix(id, "memory:")
+}
+
+func stripMemorySegments(segs []prompt.Segment) []prompt.Segment {
+	if len(segs) == 0 {
+		return segs
+	}
+	out := segs[:0]
+	for _, seg := range segs {
+		if isMemorySegment(seg) {
+			continue
+		}
+		out = append(out, seg)
+	}
+	return out
+}
+
+func collectPromptedMemoryIDs(segs []prompt.ExtraSegmentInput, prefixSegs []prompt.Segment, trimmedIDs []string) []string {
 	trimmed := make(map[string]bool, len(trimmedIDs))
 	for _, id := range trimmedIDs {
 		trimmed[id] = true
 	}
+	kept := make(map[string]bool, len(prefixSegs))
+	for _, seg := range prefixSegs {
+		kept[seg.ID] = true
+	}
 	seen := make(map[string]bool)
 	var out []string
 	for _, seg := range segs {
-		if trimmed[seg.ID] || len(seg.MemoryEntryIDs) == 0 {
+		if trimmed[seg.ID] || !kept[seg.ID] || len(seg.MemoryEntryIDs) == 0 {
 			continue
 		}
 		for _, id := range seg.MemoryEntryIDs {

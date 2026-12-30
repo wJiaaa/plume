@@ -621,7 +621,7 @@ func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 	}
 }
 
-func TestPluginEngineHookSessionReadOnlyAndMediaResolution(t *testing.T) {
+func TestPluginEnginePolicyReadOnlyAndMediaResolution(t *testing.T) {
 	runner := newMockEngineRunner()
 	var (
 		gotReq        pluginapi.EngineTurnRequest
@@ -640,11 +640,10 @@ func TestPluginEngineHookSessionReadOnlyAndMediaResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 注册模拟只读子智能体角色的 SessionReadOnly 钩子，确认即便 req.Prompt.ReadOnly=false 也会收紧为只读。
-	a.RT.Agent.Registry().RegisterHook(agent.Hook{
-		Name:            "test.subagent.ro",
-		SessionReadOnly: func(sid string) bool { return sid == sum.ID },
-	})
+	// 挂载模拟只读策略角色的 PolicyReadOnlyResolver，确认即便 req.Prompt.ReadOnly=false 且带 ACP 原生工具也会放行并收紧为只读。
+	engModel.EngineCaps.ApprovalGranularity = pluginapi.EngineApprovalStep
+	engModel.NativeTools = []string{"fs", "shell", "search", "monitor", "subagents", "web", "interaction", "schedule"}
+	a.RT.Agent.SetPolicyReadOnlyResolver(func(sid string) bool { return sid == sum.ID })
 
 	mediaDir := llm.MediaRoot(a.DataDir)
 	blobsDir := llm.MediaBlobsDir(mediaDir)
@@ -664,7 +663,7 @@ func TestPluginEngineHookSessionReadOnlyAndMediaResolution(t *testing.T) {
 		t.Fatalf("runPluginEngineTurn failed: %v", err)
 	}
 	if !gotReq.ReadOnly || !boundReadOnly {
-		t.Fatalf("Hook.SessionReadOnly 未强制收紧只读态: req.ReadOnly=%v boundReadOnly=%v", gotReq.ReadOnly, boundReadOnly)
+		t.Fatalf("PolicyReadOnlyResolver 未强制收紧只读态: req.ReadOnly=%v boundReadOnly=%v", gotReq.ReadOnly, boundReadOnly)
 	}
 	if len(gotReq.Attachments) != 3 {
 		t.Fatalf("附件数量不符: %+v", gotReq.Attachments)
@@ -677,6 +676,89 @@ func TestPluginEngineHookSessionReadOnlyAndMediaResolution(t *testing.T) {
 	}
 	if gotReq.Attachments[2].URI != "/workspace/README.md" || gotReq.Attachments[2].MediaURI != "" {
 		t.Fatalf("普通工作区文件附件不应带受管 MediaURI: %+v", gotReq.Attachments[2])
+	}
+}
+
+func TestPluginEngineSideChatInheritsParentPlanModeWithoutAdmissionDenial(t *testing.T) {
+	runner := newMockEngineRunner()
+	var (
+		gotReq   pluginapi.EngineTurnRequest
+		boundTC  *agent.ToolContext
+		runCount int
+	)
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		runCount++
+		gotReq = req
+		boundTC = runner.boundContext(req.TurnID)
+		return pluginapi.EngineTurnResult{StopReason: "done", Text: "sidechat-ok"}, nil
+	}
+
+	tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)
+	engModel.EngineCaps.ApprovalGranularity = pluginapi.EngineApprovalStep
+	engModel.NativeTools = []string{"fs", "shell", "search", "monitor", "subagents", "web", "interaction", "schedule"}
+
+	ctx := context.Background()
+	parent, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	side, err := st.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: parent.ID,
+		Owner:    "plume.side-chat",
+		Title:    "侧聊",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Sessions = append(a.Sessions, parent, side)
+
+	// 1. 仅通过 Kernel.SetLivePlanMode 开启父会话 Plan Mode（模拟 UI 刚切档、异步落库前发侧聊）：
+	// 即使不显式透传 req.Prompt.ReadOnly，ContextResolver 也须立即识别为 InheritedReadOnly 且放行 ACP。
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.PlanModeBySess[parent.ID] = true
+	a.RT.Agent.SetLivePlanMode(parent.ID, true)
+	if !turnhost.IsSessionEffectivePlanMode(a, side.ID) {
+		t.Fatal("侧聊子会话应实时继承父会话内存 Plan Mode")
+	}
+	_, err = tc.runPluginEngineTurn(ctx, st, a.RT.Agent, agent.TurnRequest{
+		SessionID: side.ID,
+		Text:      "父会话刚开计划模式时发侧聊",
+	}, engModel, agent.TurnCallbacks{})
+	if err != nil {
+		t.Fatalf("父会话内存 Plan Mode 下侧聊使用 ACP 不应被拒跑: %v", err)
+	}
+	if runCount != 1 || !gotReq.ReadOnly || boundTC == nil || !boundTC.EffectiveReadOnly || !boundTC.ScopeState.InheritedReadOnly || boundTC.ScopeState.PolicyReadOnly {
+		t.Fatalf("侧聊应以 InheritedReadOnly 只读放行 ACP: count=%d req.ReadOnly=%v tc=%+v", runCount, gotReq.ReadOnly, boundTC)
+	}
+
+	// 2. 父会话 Plan Mode 持久化落库后，侧聊同样经 InheritedReadOnly 放行且传 ReadOnly=true；
+	// 随后立即经 SetLivePlanMode(parent.ID, false) 关闭（模拟关闭计划后异步落库前）：侧聊应立即恢复可写。
+	if err := st.UpdateContext(ctx, parent.ID, func(cur *session.ContextRecord) {
+		cur.PlanMode = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = tc.runPluginEngineTurn(ctx, st, a.RT.Agent, agent.TurnRequest{
+		SessionID: side.ID,
+		Text:      "父会话持久化计划模式下发侧聊",
+	}, engModel, agent.TurnCallbacks{})
+	if err != nil {
+		t.Fatalf("父会话持久化 Plan Mode 下侧聊使用 ACP 不应被拒跑: %v", err)
+	}
+	if runCount != 2 || !gotReq.ReadOnly || boundTC == nil || !boundTC.EffectiveReadOnly || !boundTC.ScopeState.InheritedReadOnly || boundTC.ScopeState.PolicyReadOnly {
+		t.Fatalf("持久化 Plan Mode 继承后侧聊状态异常: count=%d req.ReadOnly=%v tc=%+v", runCount, gotReq.ReadOnly, boundTC)
+	}
+
+	a.RT.Agent.SetLivePlanMode(parent.ID, false)
+	_, err = tc.runPluginEngineTurn(ctx, st, a.RT.Agent, agent.TurnRequest{
+		SessionID: side.ID,
+		Text:      "父会话刚关闭计划模式后发侧聊",
+	}, engModel, agent.TurnCallbacks{})
+	if err != nil {
+		t.Fatalf("父会话退出 Plan Mode 后侧聊应正常执行: %v", err)
+	}
+	if runCount != 3 || gotReq.ReadOnly || boundTC == nil || boundTC.EffectiveReadOnly {
+		t.Fatalf("父会话实时关闭 Plan Mode 后侧聊不应被旧 DB 锁死只读: count=%d req.ReadOnly=%v tc=%+v", runCount, gotReq.ReadOnly, boundTC)
 	}
 }
 

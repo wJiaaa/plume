@@ -400,10 +400,6 @@ func TestExternalEnginePlanUnlockAndAllowToolsInteraction(t *testing.T) {
 			},
 		})
 		reg.RegisterTool(&engineAllowStubTool{name: "allowed_write", readOnly: false})
-		reg.RegisterPluginHook("vendor.readonly-session", agent.Hook{
-			Name:            "perm-ro",
-			SessionReadOnly: func(string) bool { return true },
-		})
 
 		var sawTurnID string
 		var sawToolNames []string
@@ -418,6 +414,7 @@ func TestExternalEnginePlanUnlockAndAllowToolsInteraction(t *testing.T) {
 		})
 
 		k := agent.NewKernel(nil, reg)
+		k.SetPolicyReadOnlyResolver(func(string) bool { return true })
 		mcpSrv := mcpbridge.NewServer(mcpbridge.ServerConfig{Registry: reg})
 		defer func() { _ = mcpSrv.Close(context.Background()) }()
 

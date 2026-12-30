@@ -179,7 +179,7 @@ func TestStateCopyStateFromPreservesSignals(t *testing.T) {
 	src.SetRightPlanDocked(true)
 	src.SetComposerPlanAlive(true)
 	src.SetRightPlanAlive(true)
-	src.GitWork.ConfirmDefault = &PendingDefaultBranchConfirm{Action: GitActionPush, Branch: "main"}
+	src.GitWork.ConfirmAction = &PendingGitActionConfirm{Action: GitActionPush, Branch: "main", IsDefaultBranch: true}
 
 	dst.CopyStateFrom(&src)
 	tt.Frame()
@@ -197,11 +197,11 @@ func TestStateCopyStateFromPreservesSignals(t *testing.T) {
 	}
 
 	// 修改 src 不得穿透影响 dst。
-	src.GitWork.ConfirmDefault.Branch = "mutated"
+	src.GitWork.ConfirmAction.Branch = "mutated"
 	src.SetBranchQuery("other")
 	tt.Frame()
-	if dst.GitWork.ConfirmDefault == nil || dst.GitWork.ConfirmDefault.Branch != "main" || gotQuery != "feat/env" {
-		t.Fatalf("CopyStateFrom 后修改 src 不得影响 dst：confirm=%+v query=%q", dst.GitWork.ConfirmDefault, gotQuery)
+	if dst.GitWork.ConfirmAction == nil || dst.GitWork.ConfirmAction.Branch != "main" || gotQuery != "feat/env" {
+		t.Fatalf("CopyStateFrom 后修改 src 不得影响 dst：confirm=%+v query=%q", dst.GitWork.ConfirmAction, gotQuery)
 	}
 }
 

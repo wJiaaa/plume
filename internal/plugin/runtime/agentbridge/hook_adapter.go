@@ -279,6 +279,7 @@ func (a *HookAdapter) buildHook(pid, name string, decl pluginapi.InterceptorDecl
 		Origin:           access.origin,
 		CanReadHistory:   access.canReadHistory,
 		HistoryReadScope: access.historyScope,
+		CanRewritePrompt: access.canRewritePrompt,
 		Order:            decl.Order,
 	}
 	timeout := resolveDeclTimeout(decl)

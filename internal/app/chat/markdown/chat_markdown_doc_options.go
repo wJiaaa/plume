@@ -20,7 +20,6 @@ import (
 func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.Palette, docDir, docText string) {
 	c := ui.Current()
 	pal := theme.Reader()
-	opts.StripEmoji = false
 	opts.HardBreaks = true
 	opts.FileChoiceMenu = nil
 	opts.FileActionBar = nil

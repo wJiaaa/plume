@@ -214,14 +214,55 @@ func RenderEventMessage(ev EventInput, fallbackNow time.Time) llm.Message {
 	}
 }
 
+// CharterSegment 构造不可被插件删改的 S0 极薄安全宪章段（跨会话全局恒定；不含排版风格、工程指引、权限档位、模型名与日期）。
+func CharterSegment() Segment {
+	return Segment{
+		ID:       "charter",
+		Layer:    LayerCharter,
+		Category: "system",
+		Source:   SourceRef{ID: "kernel:charter", Revision: 1},
+		Prov:     Provenance{Origin: "kernel", TrustLevel: "system"},
+		RawText:  buildKernelCharterText(),
+		Priority: 0,
+	}
+}
+
+// BuildEditableSegments 构造全部位于 S0 之下、可由获授 prompt.rewrite 能力的插件读取与改写的默认系统段（S1–S3）。
+func (c *ContextCompiler) BuildEditableSegments(in CompileInput) []Segment {
+	return buildEditablePrefixSegments(in)
+}
+
 // Compile 按 S0–S3 与 H1–H2 分层顺序执行确定性编译、编码前 P0–P5 预算裁剪、安全边界编码与双断点投影。
 func (c *ContextCompiler) Compile(in CompileInput) ContextPlan {
+	return c.Finalize(in, c.BuildEditableSegments(in))
+}
+
+// Finalize 将不可变 S0 宪章段与最终非 S0 系统段列表统一执行编码前预算裁剪、安全编码、双断点投影与 H1/H2 事件组装。
+// 无论 editableSegs 如何改写，S0 宪章始终锁定在首位，且任何尝试伪造 LayerCharter 或 charter ID 的输入段均被降级为 S1 普通段。
+func (c *ContextCompiler) Finalize(in CompileInput, editableSegs []Segment) ContextPlan {
 	now := in.Now
 	if now.IsZero() {
 		now = time.Now()
 	}
 
-	rawSegs := buildOrderedPrefixSegments(in)
+	rawSegs := make([]Segment, 0, len(editableSegs)+1)
+	rawSegs = append(rawSegs, CharterSegment())
+	for _, seg := range editableSegs {
+		if strings.TrimSpace(seg.RawText) == "" {
+			continue
+		}
+		if seg.Layer == "" || seg.Layer == LayerCharter {
+			seg.Layer = LayerPersonaRole
+		}
+		if strings.EqualFold(strings.TrimSpace(seg.ID), "charter") {
+			seg.ID = "plugin:charter"
+		}
+		if seg.Priority <= 0 {
+			seg.Priority = 2
+		}
+		rawSegs = append(rawSegs, seg)
+	}
+	rawSegs = sortPrefixSegmentsByLayer(rawSegs)
 	trimmedSegs, trimmedIDs := applyPreEncodeBudget(rawSegs, in.PrefixBudgetBytes)
 	renderedSegs := make([]Segment, 0, len(trimmedSegs))
 	for _, seg := range trimmedSegs {
@@ -295,21 +336,17 @@ func (c *ContextCompiler) Compile(in CompileInput) ContextPlan {
 	}
 }
 
-func buildOrderedPrefixSegments(in CompileInput) []Segment {
+func buildEditablePrefixSegments(in CompileInput) []Segment {
+	segs := buildPersonaRoleSegments(in)
+	segs = append(segs, buildWorkspaceProjectSegments(in)...)
+	segs = append(segs, buildKnowledgeExtraSegments(in)...)
+	return sortPrefixSegmentsByLayer(segs)
+}
+
+func buildPersonaRoleSegments(in CompileInput) []Segment {
 	var segs []Segment
 
-	// S0: Kernel Charter（跨会话全局恒定；不含权限档位、模型名与日期）。
-	segs = append(segs, Segment{
-		ID:       "charter",
-		Layer:    LayerCharter,
-		Category: "system",
-		Source:   SourceRef{ID: "kernel:charter", Revision: 1},
-		Prov:     Provenance{Origin: "kernel", TrustLevel: "system"},
-		RawText:  buildKernelCharterText(),
-		Priority: 0,
-	})
-
-	// S1: Persona & Role（人格身份/准则/语气/个人全局指令 + 0..1 唯一协作角色；按 Role.PersonaPolicy 控制人格组合）。
+	// S1: Persona & Role（人格身份/准则/操作纪律/语气/排版风格/个人全局指令 + 0..1 唯一协作角色）。
 	personaPolicy := "inherit"
 	if in.Role != nil {
 		switch strings.ToLower(strings.TrimSpace(in.Role.PersonaPolicy)) {
@@ -349,6 +386,17 @@ func buildOrderedPrefixSegments(in CompileInput) []Segment {
 			})
 		}
 	}
+	if ops := bulletLines(fixedGuidelineLines()); strings.TrimSpace(ops) != "" {
+		segs = append(segs, Segment{
+			ID:       "operationalRules",
+			Layer:    LayerPersonaRole,
+			Category: "guidelines",
+			Source:   SourceRef{ID: "default:operational_rules", Revision: 1},
+			Prov:     Provenance{Origin: "kernel", TrustLevel: "system"},
+			RawText:  "Core Operational Rules:\n" + ops,
+			Priority: 2,
+		})
+	}
 	if personaPolicy != "none" {
 		tone := in.Tone
 		if tone == "" {
@@ -358,13 +406,24 @@ func buildOrderedPrefixSegments(in CompileInput) []Segment {
 			segs = append(segs, Segment{
 				ID:       "tone",
 				Layer:    LayerPersonaRole,
-				Category: "system",
+				Category: "style",
 				Source:   SourceRef{ID: "tone:" + string(tone), Revision: 1},
 				Prov:     Provenance{Origin: "kernel", TrustLevel: "system"},
 				RawText:  rule,
 				Priority: 2,
 			})
 		}
+	}
+	if md := strings.TrimSpace(rawMarkdown); md != "" {
+		segs = append(segs, Segment{
+			ID:       "markdown",
+			Layer:    LayerPersonaRole,
+			Category: "style",
+			Source:   SourceRef{ID: "default:markdown", Revision: 1},
+			Prov:     Provenance{Origin: "kernel", TrustLevel: "system"},
+			RawText:  md,
+			Priority: 3,
+		})
 	}
 	if personaPolicy == "inherit" && !in.IsolatedContext {
 		if globalInst := strings.TrimSpace(in.CustomInstructions); globalInst != "" {
@@ -403,7 +462,13 @@ func buildOrderedPrefixSegments(in CompileInput) []Segment {
 		})
 	}
 
-	// S2: Workspace & Project（平台/Shell/Git/Worktree 拓扑、授权项目指令与可用资源协议）。
+	return segs
+}
+
+func buildWorkspaceProjectSegments(in CompileInput) []Segment {
+	var segs []Segment
+
+	// S2: Workspace & Project（平台/Shell 基本环境、隔离实验指引、Git 未提交改动保护、工作区拓扑、授权项目指令与资源协议）。
 	sysIn := SystemPromptInput{
 		CWD:                 in.CWD,
 		ChatWorkspace:       in.ChatWorkspace,
@@ -420,17 +485,41 @@ func buildOrderedPrefixSegments(in CompileInput) []Segment {
 	segs = append(segs, Segment{
 		ID:       "environment",
 		Layer:    LayerWorkspaceProject,
-		Category: "system",
+		Category: "environment",
 		Source:   SourceRef{ID: "workspace:environment", Revision: 1},
 		Prov:     Provenance{Origin: "kernel", TrustLevel: "system"},
-		RawText:  buildEnvironmentSectionText(sysIn) + "\n- " + isolationGuideline(sysIn),
+		RawText:  buildEnvironmentSectionText(sysIn),
 		Priority: 1,
 	})
+	if iso := strings.TrimSpace(isolationGuideline(sysIn)); iso != "" {
+		segs = append(segs, Segment{
+			ID:       "isolation",
+			Layer:    LayerWorkspaceProject,
+			Category: "engineering",
+			Source:   SourceRef{ID: "workspace:isolation", Revision: 1},
+			Prov:     Provenance{Origin: "kernel", TrustLevel: "system"},
+			RawText:  iso,
+			Priority: 3,
+		})
+	}
+	if in.IsGitRepo {
+		if gs := gitSafetyText(); gs != "" {
+			segs = append(segs, Segment{
+				ID:       "gitSafety",
+				Layer:    LayerWorkspaceProject,
+				Category: "engineering",
+				Source:   SourceRef{ID: "workspace:git_safety", Revision: 1},
+				Prov:     Provenance{Origin: "kernel", TrustLevel: "system"},
+				RawText:  gs,
+				Priority: 2,
+			})
+		}
+	}
 	cwd := filepath.ToSlash(strings.TrimSpace(in.CWD))
 	segs = append(segs, Segment{
 		ID:       "workspace",
 		Layer:    LayerWorkspaceProject,
-		Category: "system",
+		Category: "workspace",
 		Source:   SourceRef{ID: "workspace:topology", Revision: 1},
 		Prov:     Provenance{Origin: "kernel", TrustLevel: "system"},
 		RawText:  buildWorkspaceSectionText(sysIn, cwd),
@@ -465,6 +554,12 @@ func buildOrderedPrefixSegments(in CompileInput) []Segment {
 			})
 		}
 	}
+
+	return segs
+}
+
+func buildKnowledgeExtraSegments(in CompileInput) []Segment {
+	var segs []Segment
 
 	// S3: Knowledge & Capability Index（记忆索引、技能目录、延迟工具目录与插件贡献等）。
 	for i, ex := range in.ExtraSegments {
@@ -526,7 +621,7 @@ func buildOrderedPrefixSegments(in CompileInput) []Segment {
 		})
 	}
 
-	return sortPrefixSegmentsByLayer(segs)
+	return segs
 }
 
 func sortPrefixSegmentsByLayer(segs []Segment) []Segment {

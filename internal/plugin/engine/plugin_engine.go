@@ -283,8 +283,8 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	if resolveErr != nil {
 		return fail(resolveErr)
 	}
-	// 诚实准入检查：强只读（PolicyReadOnly/IsolationReadOnly）或强隔离（IsolatedContext）任务若遇到携带不受控原生工具
-	// 的外部 CLI 引擎，在写库与起轮前立即 fail-closed 拒跑，绝不靠提示词假装安全。
+	// 强隔离准入检查：IsolatedContext 或 IsolationReadOnly 任务若遇到携带不受控原生工具的外部 CLI 引擎，
+	// 在写库与起轮前立即 fail-closed 拒跑，绝不靠提示词假装隔离安全。
 	if admitErr := CheckExternalEngineAdmission(execState, e.cfg.Capabilities, e.cfg.NativeTools); admitErr != nil {
 		return fail(admitErr)
 	}

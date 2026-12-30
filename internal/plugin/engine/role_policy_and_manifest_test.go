@@ -277,3 +277,65 @@ func TestExternalEngineInteractionCardOutcomeReplyAndAcceptHook(t *testing.T) {
 		t.Fatalf("expected both OutcomeReply (%v) and InteractionCard (%v) persisted in SQLite", sawOutcome, sawCard)
 	}
 }
+
+func TestExternalEnginePromptRewriteProjectsModifiedSectionsWithoutBuiltinBoilerplate(t *testing.T) {
+	ctx := context.Background()
+	st, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	sum, err := st.CreateWithOptions(ctx, session.CreateOptions{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg := agent.NewRegistry()
+	var sawSectionIDs []string
+	reg.RegisterPluginHook("local.personal", agent.Hook{
+		Name:             "personal-rewrite",
+		Origin:           "local",
+		CanRewritePrompt: true,
+		Order:            10,
+		TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
+			for _, sec := range in.Sections {
+				sawSectionIDs = append(sawSectionIDs, sec.ID)
+			}
+			allow := []string{"web_search"}
+			rewritten := []prompt.Section{
+				{ID: "identity", Category: "identity", Text: "You are Momo, a warm personal partner."},
+				{ID: "memory_note", Category: "memory", Text: "User enjoys pour-over coffee."},
+			}
+			return agent.ModelContextResult{
+				Sections:   &rewritten,
+				AllowTools: &allow,
+			}, nil
+		},
+	})
+
+	k := agent.NewKernel(st, reg)
+	k.SetPresetStore(prompt.NewPresetStore(t.TempDir(), nil))
+	req := agent.TurnRequest{
+		SessionID: sum.ID,
+		TurnID:    "turn-ext-rw",
+		Scope:     workspace.Scope{CWD: sum.CWD},
+	}
+	sysAppend, allowed, hasLimit := PrepareExternalModelContext(k, req, false, []string{"web_search", "bash"})
+	if len(sawSectionIDs) == 0 {
+		t.Fatal("external engine prompt.rewrite hook should receive editable sections")
+	}
+	if !strings.Contains(sysAppend, "You are Momo, a warm personal partner.") || !strings.Contains(sysAppend, "User enjoys pour-over coffee.") {
+		t.Fatalf("external engine CorePrompt should contain rewritten sections:\n%s", sysAppend)
+	}
+	for _, boilerplate := range []string{"Markdown in Plume chat replies", "Core Operational Rules:", "Current working directory:"} {
+		if strings.Contains(sysAppend, boilerplate) {
+			t.Fatalf("external engine CorePrompt must not leak default boilerplate %q:\n%s", boilerplate, sysAppend)
+		}
+	}
+	if !hasLimit || len(allowed) != 1 {
+		t.Fatalf("expected AllowTools narrowed to [web_search], got hasLimit=%v allowed=%v", hasLimit, allowed)
+	}
+	if _, ok := allowed["web_search"]; !ok {
+		t.Fatalf("expected web_search allowed, got %v", allowed)
+	}
+}

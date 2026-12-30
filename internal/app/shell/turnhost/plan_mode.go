@@ -55,6 +55,37 @@ func IsSessionPlanMode(a *state.App, sessionID string) bool {
 	return a.AgentRuntime.Workflow.PlanModeBySess[sessionID]
 }
 
+// IsSessionEffectivePlanMode 在主线程判断会话是否受自身或祖先计划模式只读约束：
+// 顶层/草稿/派生/分叉会话仅看自身计划开关，真子会话（IsChild）沿 ParentID 继承祖先内存计划态（防环，最多 16 层），
+// 以覆盖父会话刚切换计划模式、异步落盘尚未完成前子会话立即发轮的时间窗。
+func IsSessionEffectivePlanMode(a *state.App, sessionID string) bool {
+	if a == nil {
+		return false
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return IsSessionPlanMode(a, "")
+	}
+	visited := map[string]bool{sid: true}
+	cur := sid
+	for depth := 0; depth < 16; depth++ {
+		if IsSessionPlanMode(a, cur) {
+			return true
+		}
+		sum, ok := a.FindSession(cur)
+		if !ok || !sum.IsChild() {
+			return false
+		}
+		parent := strings.TrimSpace(sum.ParentID())
+		if parent == "" || visited[parent] {
+			return false
+		}
+		visited[parent] = true
+		cur = parent
+	}
+	return false
+}
+
 // SetSessionPlanMode 设置并持久化指定会话（或未建会话草稿）的计划模式开关；子会话静默忽略。
 func SetSessionPlanMode(a *state.App, sessionID string, on bool) {
 	if a == nil {
@@ -75,6 +106,9 @@ func SetSessionPlanMode(a *state.App, sessionID string, on bool) {
 		return
 	}
 	a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = on
+	if a.RT != nil && a.RT.Agent != nil {
+		a.RT.Agent.SetLivePlanMode(sessionID, on)
+	}
 	a.AgentRuntime.Workflow.PlanModeRev[sessionID]++
 	a.AgentRuntime.Workflow.BumpPlanModeRev()
 	a.ViewSignal(sessionID, a.Views[sessionID]).BumpMeta()

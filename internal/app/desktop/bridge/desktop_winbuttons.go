@@ -82,7 +82,7 @@ func (a *view) watchMainModalState() MainModalState {
 		a.app.WatchGroupDialog() ||
 		a.watchPluginModalOpen() ||
 		a.watchMainGitDialog() ||
-		mainWin.WatchEnvCardDefaultConfirm() ||
+		mainWin.WatchEnvCardGitConfirm() ||
 		mainWin.Confirms.WatchBypass() != nil ||
 		mainWin.Confirms.WatchRevert() != nil ||
 		a.app.RetryConfirmationInWindow(mainWin.Confirms.WatchRetry(), "") ||

@@ -129,27 +129,49 @@ func TestModelContextViewAndPatchStrictBoundaries(t *testing.T) {
 		t.Fatalf("unexpected decoded view: %+v", gotView)
 	}
 
-	// 旧版全量 sections / system 字段必须在协议层直接被拒绝。
+	// 合法 ModelContextView 支持携带非 S0 的 Sections（由宿主按 prompt.rewrite 能力门控下发）。
+	viewWithSecsRaw, err := json.Marshal(ModelContextView{
+		SessionID: "sess-1",
+		Sections: []PromptSection{
+			{ID: "identity", Category: "identity", Text: "You are Plume."},
+			{ID: "markdown", Category: "style", Text: "Markdown rules."},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal ModelContextView with sections: %v", err)
+	}
+	gotViewWithSecs, err := DecodeModelContextView(viewWithSecsRaw)
+	if err != nil || len(gotViewWithSecs.Sections) != 2 || gotViewWithSecs.Sections[0].ID != "identity" {
+		t.Fatalf("DecodeModelContextView with sections failed: %+v err=%v", gotViewWithSecs, err)
+	}
+
+	// 旧版 systemPrompt 字段与受保护保留段 ID（如 charter/planMode/role:*）必须在协议层直接被拒绝。
 	for _, legacy := range []string{
-		`{"sessionId":"s1","sections":[{"id":"identity","text":"secret"}]}`,
 		`{"sessionId":"s1","systemPrompt":"secret"}`,
+		`{"sessionId":"s1","sections":[{"id":"charter","text":"hijack s0"}]}`,
+		`{"sessionId":"s1","sections":[{"id":"CHARTER","text":"hijack s0"}]}`,
+		`{"sessionId":"s1","sections":[{"id":"planMode","text":"hijack plan"}]}`,
+		`{"sessionId":"s1","sections":[{"id":"role:reviewer","text":"hijack role"}]}`,
+		`{"sessionId":"s1","sections":[{"id":"projectInstructions:0","text":"hijack agents"}]}`,
 	} {
 		if _, err := DecodeModelContextView(json.RawMessage(legacy)); err == nil {
-			t.Fatalf("legacy view payload must be rejected: %s", legacy)
+			t.Fatalf("invalid view payload must be rejected: %s", legacy)
 		}
 		if _, err := DecodeHookInterceptRequest(json.RawMessage(`{"hook":"model.context","phase":"before","sessionId":"s1","payload":` + legacy + `}`)); err == nil {
-			t.Fatalf("DecodeHookInterceptRequest must reject legacy model.context payload: %s", legacy)
+			t.Fatalf("DecodeHookInterceptRequest must reject invalid model.context payload: %s", legacy)
 		}
 	}
 
-	// 合法 ModelContextPatch 必须保留空集 allowTools=[] 三态语义。
+	// 合法 ModelContextPatch 必须保留空集 sections=[] 与 allowTools=[] 三态语义。
 	emptyAllow := []string{}
+	emptySections := []PromptSection{}
 	patchRaw, err := json.Marshal(ModelContextPatch{
 		Upsert: []ContextContribution{
 			{Key: "origin", Lifetime: ContextLifetimeEpoch, Text: "Derived from parent."},
 			{Key: "main-chat-delta", Lifetime: ContextLifetimeTurn, Text: "Parent updated README."},
 		},
 		Remove:     []string{"stale_key"},
+		Sections:   &emptySections,
 		AllowTools: &emptyAllow,
 	})
 	if err != nil {
@@ -162,13 +184,23 @@ func TestModelContextViewAndPatchStrictBoundaries(t *testing.T) {
 	if gotPatch.AllowTools == nil || len(*gotPatch.AllowTools) != 0 {
 		t.Fatalf("empty patch AllowTools degenerated: %#v", gotPatch.AllowTools)
 	}
+	if gotPatch.Sections == nil || len(*gotPatch.Sections) != 0 {
+		t.Fatalf("empty patch Sections degenerated: %#v", gotPatch.Sections)
+	}
 	if FormatPluginContextKey("com.example.demo", "origin") != "plugin/com.example.demo/origin" {
 		t.Fatalf("unexpected formatted context key: %q", FormatPluginContextKey("com.example.demo", "origin"))
 	}
 
-	// 废弃的全量覆写/跨插件删除字段、超 8 KiB 贡献、非法 lifetime 或越界路径键均须拒绝。
+	// 废弃的覆写/跨插件删除字段、冒充受保护保留段、超上限段或越界路径键均须拒绝。
 	badPatches := []string{
-		`{"sections":[{"id":"identity","text":"hijack"}]}`,
+		`{"sections":[{"id":"charter","text":"hijack"}]}`,
+		`{"sections":[{"id":"planMode","text":"hijack"}]}`,
+		`{"sections":[{"id":"choices","text":"hijack"}]}`,
+		`{"sections":[{"id":"userInstructions","text":"hijack"}]}`,
+		`{"sections":[{"id":"role:partner","text":"hijack"}]}`,
+		`{"sections":[{"id":"plugin/other/note","text":"hijack"}]}`,
+		`{"sections":[{"id":"","text":"empty id"}]}`,
+		`{"sections":[{"id":"huge","text":"` + strings.Repeat("a", MaxPromptRewriteSectionBytes+1) + `"}]}`,
 		`{"messages":[{"role":"user","content":"hijack"}]}`,
 		`{"addSections":[{"id":"s","text":"old"}]}`,
 		`{"removeSections":["identity"]}`,

@@ -136,6 +136,80 @@ func TestApprovalRequestAlwaysAndReasonPrecedence(t *testing.T) {
 	})
 }
 
+func TestApprovalRequestReadOnlyDeniesWriteBashAndUnclassifiedConfirm(t *testing.T) {
+	ws := t.TempDir()
+	dataDir := t.TempDir()
+	scope := workspace.Scope{CWD: ws, DataDir: dataDir}
+	r := New(Config{DataDir: dataDir})
+	caller := capgate.CallerIdentity{PluginID: "com.plumeai.antigravity", InstanceGen: 1}
+
+	var askCalls int
+	approver := func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+		askCalls++
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
+	}
+
+	runWithAgentToolContextOpts(t, scope, agent.PermissionAuto, true, approver, nil, nil, nil, func(ctx context.Context, tc *agent.ToolContext) {
+		r.BindCall(tc.CallID, caller.PluginID, "antigravity", 1, tc)
+		defer r.UnbindCall(tc.CallID)
+
+		invoke := func(capName pluginapi.Capability, req pluginapi.ApproveRequest) pluginapi.ApproveResult {
+			t.Helper()
+			raw, err := r.Invoke(ctx, capgate.Request{
+				Caller: caller, Capability: capName, Action: "request", CallID: tc.CallID,
+				Payload: mustRaw(t, req),
+			})
+			if err != nil {
+				t.Fatalf("invoke %s(%s) failed: %v", capName, req.Op, err)
+			}
+			var res pluginapi.ApproveResult
+			if err := json.Unmarshal(raw, &res); err != nil {
+				t.Fatalf("unmarshal ApproveResult: %v", err)
+			}
+			return res
+		}
+
+		// 1. 只读态下，写文件、非只读命令与未归类外部 confirm（即便 PermissionAuto）一律返回 policy_deny，不弹窗也不自动放行。
+		for _, tcCase := range []struct {
+			name string
+			req  pluginapi.ApproveRequest
+		}{
+			{"write", pluginapi.ApproveRequest{Op: pluginapi.ApproveOpWrite, Paths: []string{ws + "/a.go"}, Title: "Edit file"}},
+			{"mutating_bash", pluginapi.ApproveRequest{Op: pluginapi.ApproveOpBash, Command: "rm -rf tmp", Title: "Run shell"}},
+			{"empty_bash", pluginapi.ApproveRequest{Op: pluginapi.ApproveOpBash, Title: "Run empty shell"}},
+			{"unclassified_confirm", pluginapi.ApproveRequest{Op: pluginapi.ApproveOpConfirm, Title: "External native action", Description: "Unclassified ACP tool"}},
+		} {
+			res := invoke(pluginapi.CapApprovalRequest, tcCase.req)
+			if res.Decision != pluginapi.ApproveDecisionPolicyDeny || res.IsApproved() {
+				t.Fatalf("%s under EffectiveReadOnly must return policy_deny, got %+v", tcCase.name, res)
+			}
+		}
+		if askCalls != 0 {
+			t.Fatalf("policy_deny cases must never prompt human approver, got %d calls", askCalls)
+		}
+
+		// 2. 只读文件读取与只读 shell 命令正常放行。
+		readComplete := true
+		if res := invoke(pluginapi.CapApprovalRequest, pluginapi.ApproveRequest{
+			Op: pluginapi.ApproveOpRead, Paths: []string{ws + "/README.md"}, PathsComplete: &readComplete, Title: "Read file",
+		}); !res.IsApproved() {
+			t.Fatalf("workspace read under EffectiveReadOnly should be allowed, got %+v", res)
+		}
+		if res := invoke(pluginapi.CapApprovalRequest, pluginapi.ApproveRequest{
+			Op: pluginapi.ApproveOpBash, Command: "git status", Title: "Git status",
+		}); !res.IsApproved() {
+			t.Fatalf("read-only shell under EffectiveReadOnly should be allowed, got %+v", res)
+		}
+
+		// 3. 插件钩子通过 CapApprovalAskLayer 发起的人工复审不受外部 confirm 拒绝影响，仍触达审批器。
+		if res := invoke(pluginapi.CapApprovalAskLayer, pluginapi.ApproveRequest{
+			Op: pluginapi.ApproveOpConfirm, ForceHuman: true, Title: "Hook confirm",
+		}); !res.IsApproved() || askCalls != 1 {
+			t.Fatalf("CapApprovalAskLayer should still prompt human under read-only, got res=%+v calls=%d", res, askCalls)
+		}
+	})
+}
+
 func TestHumanRequestFreeTextMultiSelectCustomInputAndSkipped(t *testing.T) {
 	ctx := context.Background()
 	r := New(Config{DataDir: t.TempDir()})

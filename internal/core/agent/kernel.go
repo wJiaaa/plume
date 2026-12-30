@@ -29,25 +29,27 @@ type Kernel struct {
 	store    *session.Store
 	registry *Registry
 	// alwaysStore 为本机持久化的「永久允许」存储；为空时写永久授权显式报错，绝不回退会话内存。
-	alwaysStore      *AlwaysAllowStore
-	presets          *prompt.PresetStore
-	scratchMgr       *scratch.Manager
-	resources        *resources.Router
-	fileChanges      *filechanges.Manager
-	deliveryBus      *delivery.Bus
-	collabHub        *delivery.CollabHub
-	toolFilter       SessionToolFilter
-	rt               runtimeHandles
-	alwaysMu         sync.Mutex
-	onGrantCommitted GrantCommitFunc
-	onGrantSaveError func(error)
-	repWatch         map[string]*guard.RepetitionWatch
-	spendTrack       *compaction.SpendPrefixTracker
-	requestGate      *SerialRequestGate
-	roleResolver     func(sessionID string) *RoleBinding
-	manifests        map[string]ContextManifestSnapshot
-	acceptedPrefixes map[string]AcceptedPrefixSnapshot
-	nativeActions    *workflow.NativeActionRegistry
+	alwaysStore            *AlwaysAllowStore
+	presets                *prompt.PresetStore
+	scratchMgr             *scratch.Manager
+	resources              *resources.Router
+	fileChanges            *filechanges.Manager
+	deliveryBus            *delivery.Bus
+	collabHub              *delivery.CollabHub
+	toolFilter             SessionToolFilter
+	rt                     runtimeHandles
+	alwaysMu               sync.Mutex
+	onGrantCommitted       GrantCommitFunc
+	onGrantSaveError       func(error)
+	repWatch               map[string]*guard.RepetitionWatch
+	spendTrack             *compaction.SpendPrefixTracker
+	requestGate            *SerialRequestGate
+	roleResolver           func(sessionID string) *RoleBinding
+	policyReadOnlyResolver func(sessionID string) bool
+	livePlanMode           map[string]bool
+	manifests              map[string]ContextManifestSnapshot
+	acceptedPrefixes       map[string]AcceptedPrefixSnapshot
+	nativeActions          *workflow.NativeActionRegistry
 }
 
 // NewKernel 构造代理微内核实例并挂载会话库与工具/钩子注册表（两者均可为 nil，供轻量无盘单测使用）。
@@ -58,6 +60,7 @@ func NewKernel(store *session.Store, registry *Registry) *Kernel {
 		deliveryBus:      delivery.NewBus(),
 		repWatch:         map[string]*guard.RepetitionWatch{},
 		requestGate:      NewSerialRequestGate(store),
+		livePlanMode:     map[string]bool{},
 		manifests:        map[string]ContextManifestSnapshot{},
 		acceptedPrefixes: map[string]AcceptedPrefixSnapshot{},
 		nativeActions:    workflow.NewNativeActionRegistry(),
@@ -350,6 +353,7 @@ func (k *Kernel) ForgetSession(sessionID string) {
 	}
 	k.alwaysMu.Lock()
 	delete(k.repWatch, sessionID)
+	delete(k.livePlanMode, sessionID)
 	delete(k.manifests, sessionID)
 	delete(k.acceptedPrefixes, sessionID)
 	bus, tracker, gate := k.deliveryBus, k.spendTrack, k.requestGate
@@ -383,6 +387,63 @@ func (k *Kernel) RoleResolver() func(sessionID string) *RoleBinding {
 	k.alwaysMu.Lock()
 	defer k.alwaysMu.Unlock()
 	return k.roleResolver
+}
+
+// SetPolicyReadOnlyResolver 注入权威角色策略存储的会话策略只读判定回调（含受限与损坏失忆态 fail-closed），
+// 与协作态 Plan Mode 继承只读彻底解耦。
+func (k *Kernel) SetPolicyReadOnlyResolver(fn func(sessionID string) bool) {
+	if k == nil {
+		return
+	}
+	k.alwaysMu.Lock()
+	k.policyReadOnlyResolver = fn
+	k.alwaysMu.Unlock()
+}
+
+// PolicyReadOnlyResolver 返回当前微内核挂载的策略只读判定回调。
+func (k *Kernel) PolicyReadOnlyResolver() func(sessionID string) bool {
+	if k == nil {
+		return nil
+	}
+	k.alwaysMu.Lock()
+	defer k.alwaysMu.Unlock()
+	return k.policyReadOnlyResolver
+}
+
+// SetLivePlanMode 更新微内核维护的进程内实时 Plan Mode 开关快照（线程安全），
+// 供 ContextResolver 与后台协作模块直接读取最新值，避免与异步 SQLite 落盘竞态。
+func (k *Kernel) SetLivePlanMode(sessionID string, on bool) {
+	sid := strings.TrimSpace(sessionID)
+	if k == nil || sid == "" {
+		return
+	}
+	k.alwaysMu.Lock()
+	if k.livePlanMode == nil {
+		k.livePlanMode = map[string]bool{}
+	}
+	k.livePlanMode[sid] = on
+	k.alwaysMu.Unlock()
+}
+
+// LivePlanMode 查询指定会话在进程内的最新 Plan Mode 状态；未登记时返回 known=false 以便回落 SQLite。
+func (k *Kernel) LivePlanMode(sessionID string) (on bool, known bool) {
+	sid := strings.TrimSpace(sessionID)
+	if k == nil || sid == "" {
+		return false, false
+	}
+	k.alwaysMu.Lock()
+	on, known = k.livePlanMode[sid]
+	k.alwaysMu.Unlock()
+	return on, known
+}
+
+// IsEffectivePlanReadOnly 按统一口径（实时内存快照优先 + SQLite 持久化兜底 + 真子会话沿 ParentID 继承）
+// 判断指定会话当前是否处于计划模式或其继承只读态。
+func (k *Kernel) IsEffectivePlanReadOnly(ctx context.Context, sessionID string) bool {
+	if k == nil {
+		return false
+	}
+	return workflow.EffectiveReadOnlyWithLookup(ctx, k.Store(), sessionID, false, k.LivePlanMode)
 }
 
 // RecordContextManifest 保存指定会话最近一次实际发往模型的只读上下文清单快照（线程安全，按副本存放）。
@@ -471,12 +532,15 @@ func cloneContextManifestSnapshot(snap ContextManifestSnapshot) ContextManifestS
 	return snap
 }
 
-// ContextResolver 构造绑定当前微内核会话库、预设存储、角色解析器与钩子注册表的权威状态解析器。
+// ContextResolver 构造绑定当前微内核会话库、预设存储、角色/策略解析器、实时计划态与钩子注册表的权威状态解析器。
 func (k *Kernel) ContextResolver() *ContextResolver {
 	if k == nil {
 		return NewContextResolver(nil, nil, nil)
 	}
-	return NewContextResolver(k.Store(), k.PresetStore(), k.EnabledHooks).WithRoleLookup(k.RoleResolver())
+	return NewContextResolver(k.Store(), k.PresetStore(), k.EnabledHooks).
+		WithRoleLookup(k.RoleResolver()).
+		WithPolicyReadOnlyLookup(k.PolicyReadOnlyResolver()).
+		WithPlanModeLookup(k.LivePlanMode)
 }
 
 // RequestGate 返回线程安全的发包前串行世代准入闸门（内置默认代理与外部 CLI 共用同一实例）。

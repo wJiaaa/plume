@@ -1,0 +1,1 @@
+The project may hold changes you did not make. They are the user's: leave unrelated ones alone, build on the ones that touch your task, and never discard them — `git checkout --`, `git reset --hard`, `git stash`, overwriting the file — unless the user asked.

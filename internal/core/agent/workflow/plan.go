@@ -107,18 +107,45 @@ type PlanSessionLauncher func(ctx context.Context, req PlanHandoffRequest) (newS
 // EffectiveReadOnly 计算会话是否处于有效只读态：自身开启计划模式，
 // 或仅当为真子会话（IsChild()）时沿 ParentID() 继承父会话的计划只读锁（防环；顶层 SpawnedFrom 与普通 ForkedFrom 会话均拥有独立计划态）。
 func EffectiveReadOnly(ctx context.Context, store *session.Store, sessionID string, selfPlanMode bool) bool {
+	return EffectiveReadOnlyWithLookup(ctx, store, sessionID, selfPlanMode, nil)
+}
+
+// EffectiveReadOnlyWithLookup 与 EffectiveReadOnly 同口径计算计划继承只读态，
+// 当提供 livePlanMode 时优先读取进程内已生效的最新计划开关（消除 UI 切档与异步落库间的时间窗），未命中时回落 SQLite 持久化记录。
+func EffectiveReadOnlyWithLookup(
+	ctx context.Context,
+	store *session.Store,
+	sessionID string,
+	selfPlanMode bool,
+	livePlanMode func(sessionID string) (on bool, known bool),
+) bool {
 	if selfPlanMode {
 		return true
 	}
-	if store == nil || strings.TrimSpace(sessionID) == "" {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || (store == nil && livePlanMode == nil) {
 		return false
 	}
-	visited := map[string]bool{sessionID: true}
-	cur := sessionID
+	visited := map[string]bool{sid: true}
+	cur := sid
 	for depth := 0; depth < 16; depth++ {
-		rec, err := store.Context(ctx, cur)
-		if err == nil && rec.PlanMode {
-			return true
+		if livePlanMode != nil {
+			if on, known := livePlanMode(cur); known {
+				if on {
+					return true
+				}
+			} else if store != nil {
+				if rec, err := store.Context(ctx, cur); err == nil && rec.PlanMode {
+					return true
+				}
+			}
+		} else if store != nil {
+			if rec, err := store.Context(ctx, cur); err == nil && rec.PlanMode {
+				return true
+			}
+		}
+		if store == nil {
+			return false
 		}
 		sum, err := store.Get(ctx, cur)
 		if err != nil || !sum.IsChild() {

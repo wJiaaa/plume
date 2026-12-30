@@ -42,6 +42,7 @@ type ContextManifestSnapshot struct {
 	EffectiveReadOnly     bool                          `json:"effectiveReadOnly,omitempty"`
 	ReadOnlyReasons       []string                      `json:"readOnlyReasons,omitempty"`
 	IsolatedContext       bool                          `json:"isolatedContext,omitempty"`
+	PromptRewriters       []string                      `json:"promptRewriters,omitempty"`
 	Segments              []ContextManifestSegment      `json:"segments,omitempty"`
 	DirectToolCount       int                           `json:"directToolCount"`
 	DeferredToolCount     int                           `json:"deferredToolCount"`
@@ -71,10 +72,20 @@ func BuildContextManifest(
 	}
 
 	segs := make([]ContextManifestSegment, 0, len(plan.PrefixSegments)+len(plan.EventSegments)+1)
+	var rewriters []string
+	seenRewriter := make(map[string]struct{})
 	for _, seg := range plan.PrefixSegments {
 		text := seg.RenderedText
 		if text == "" {
 			text = seg.RawText
+		}
+		if strings.HasPrefix(seg.Source.ID, "prompt_rewrite:") {
+			if pid := strings.TrimSpace(seg.Prov.PluginID); pid != "" {
+				if _, dup := seenRewriter[pid]; !dup {
+					seenRewriter[pid] = struct{}{}
+					rewriters = append(rewriters, pid)
+				}
+			}
 		}
 		segs = append(segs, ContextManifestSegment{
 			ID:         seg.ID,
@@ -125,6 +136,7 @@ func BuildContextManifest(
 		EffectiveReadOnly: state.Scope.EffectiveReadOnly(),
 		ReadOnlyReasons:   activeReadOnlyReasons(state.Scope),
 		IsolatedContext:   state.Scope.IsolatedContext,
+		PromptRewriters:   rewriters,
 		Segments:          segs,
 		DirectToolCount:   max(0, directToolCount),
 		DeferredToolCount: max(0, deferredToolCount),

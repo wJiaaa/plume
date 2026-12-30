@@ -2,8 +2,6 @@
 package pluginhost
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -176,83 +174,21 @@ func (h *Host) Intercept(ctx context.Context, pluginID string, req pluginapi.Hoo
 			}
 			wireReq = gatedReq
 		}
-		return inst.transport.Intercept(c, wireReq)
+		out, callErr := inst.transport.Intercept(c, wireReq)
+		if callErr != nil {
+			return pluginapi.HookInterceptResponse{}, callErr
+		}
+		if wireReq.Hook == pluginapi.InterceptModelContext {
+			if rErr := h.gateModelContextResponseForInst(pluginID, inst, out); rErr != nil {
+				return pluginapi.HookInterceptResponse{}, rErr
+			}
+		}
+		return out, nil
 	})
 	if err != nil {
 		return pluginapi.HookInterceptResponse{}, err
 	}
-	if req.Hook == pluginapi.InterceptModelContext {
-		if trimmed := bytes.TrimSpace(resp.Patch); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-			if _, pErr := pluginapi.DecodeModelContextPatch(trimmed); pErr != nil {
-				return pluginapi.HookInterceptResponse{}, pErr
-			}
-		}
-	}
 	return resp, nil
-}
-
-func normalizeModelContextRequest(req pluginapi.HookInterceptRequest) (pluginapi.HookInterceptRequest, error) {
-	payload := bytes.TrimSpace(req.Payload)
-	if len(payload) == 0 || bytes.Equal(payload, []byte("null")) {
-		payload = json.RawMessage(`{}`)
-	}
-	if _, err := pluginapi.DecodeModelContextView(payload); err != nil {
-		return pluginapi.HookInterceptRequest{}, err
-	}
-	req.Payload = payload
-	return req, nil
-}
-
-func (h *Host) gateModelContextRequestForInst(
-	ctx context.Context,
-	pluginID string,
-	inst *runningInstance,
-	req pluginapi.HookInterceptRequest,
-) (pluginapi.HookInterceptRequest, error) {
-	view, err := pluginapi.DecodeModelContextView(req.Payload)
-	if err != nil {
-		return pluginapi.HookInterceptRequest{}, err
-	}
-	if len(view.Messages) == 0 {
-		return req, nil
-	}
-	ep, lookupErr := h.lookupExternal(pluginID)
-	if lookupErr != nil {
-		return stripModelContextViewMessages(req, view)
-	}
-	ep.mu.Lock()
-	scope := sessionReadScopeLocked(ep, inst)
-	ep.mu.Unlock()
-	switch scope {
-	case "all":
-		return req, nil
-	case "owned":
-		// 严禁在持有 ep.mu 期间调用外部归属查询回调，先查可信持久化 Owner 再复核当前清单与活跃实例交集权限。
-		sid := cmp.Or(strings.TrimSpace(req.SessionID), strings.TrimSpace(view.SessionID))
-		trustedOwner := ""
-		if sid != "" {
-			if lookup := loadCallback(&h.cbMu, &h.sessionOwnerLookup); lookup != nil {
-				trustedOwner = strings.TrimSpace(lookup(ctx, sid))
-			}
-		}
-		ep.mu.Lock()
-		allowed := hasSessionPathReadAccessLocked(ep, inst, trustedOwner)
-		ep.mu.Unlock()
-		if allowed {
-			return req, nil
-		}
-	}
-	return stripModelContextViewMessages(req, view)
-}
-
-func stripModelContextViewMessages(req pluginapi.HookInterceptRequest, view pluginapi.ModelContextView) (pluginapi.HookInterceptRequest, error) {
-	view.Messages = nil
-	reencoded, err := json.Marshal(view)
-	if err != nil {
-		return pluginapi.HookInterceptRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode gated model.context view")
-	}
-	req.Payload = reencoded
-	return req, nil
 }
 
 func (h *Host) resolveInterceptorTimeoutMs(pluginID string, hook pluginapi.InterceptorHook, phase pluginapi.InterceptorPhase) int {

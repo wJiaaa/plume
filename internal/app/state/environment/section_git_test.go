@@ -255,8 +255,34 @@ func TestGitActionsQuickActionDefaultConfirmAndMenu(t *testing.T) {
 	if err := tester.Click(m.EnvGitCommitAndPush()); err != nil {
 		t.Fatalf("点击主按钮「提交并推送」失败: %v", err)
 	}
-	if len(ranActions) != 1 || ranActions[0] != GitActionCommitPush {
-		t.Fatalf("非默认分支应直接触发 commit_push，实际=%v", ranActions)
+	tester.Frame()
+	if st.GitWork.ConfirmAction == nil || !st.HasOpenOverlay() {
+		t.Fatalf("非默认分支提交并推送也应先打开二次确认弹窗")
+	}
+	if !tester.HasText(m.EnvGitConfirmCommitPushTitle()) || !tester.HasText(m.EnvGitConfirmCommitPushBody("feat/demo")) {
+		t.Fatalf("常规分支确认弹窗文案缺失，画面=%q", tester.Texts())
+	}
+	if len(ranActions) != 0 {
+		t.Fatalf("未确认前不得执行 Git 动作: %v", ranActions)
+	}
+	if err := tester.Click(m.CommonCancel()); err != nil {
+		t.Fatalf("点击取消按钮失败: %v", err)
+	}
+	tester.Frame()
+	if st.GitWork.ConfirmAction != nil || len(ranActions) != 0 {
+		t.Fatalf("取消后应关闭确认框且不执行动作: confirm=%v actions=%v", st.GitWork.ConfirmAction, ranActions)
+	}
+
+	if err := tester.Click(m.EnvGitCommitAndPush()); err != nil {
+		t.Fatalf("再次点击主按钮「提交并推送」失败: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click(m.EnvGitConfirmCommitPushOk()); err != nil {
+		t.Fatalf("点击确认提交并推送按钮失败: %v", err)
+	}
+	tester.Frame()
+	if st.GitWork.ConfirmAction != nil || len(ranActions) != 1 || ranActions[0] != GitActionCommitPush {
+		t.Fatalf("确认后应关闭弹窗并执行 commit_push: confirm=%v actions=%v", st.GitWork.ConfirmAction, ranActions)
 	}
 
 	st.GitWork.InlineSuccess = m.EnvGitCommittedAndPushed()
@@ -281,11 +307,11 @@ func TestGitActionsQuickActionDefaultConfirmAndMenu(t *testing.T) {
 		t.Fatalf("默认分支点击主按钮失败: %v", err)
 	}
 	tester.Frame()
-	if st.GitWork.ConfirmDefault == nil || !st.HasOpenOverlay() {
+	if st.GitWork.ConfirmAction == nil || !st.HasOpenOverlay() {
 		t.Fatalf("默认分支提交并推送应打开二次确认弹窗")
 	}
 	if !tester.HasText(m.EnvGitDefaultBranchTitle()) || !tester.HasText(m.EnvGitDefaultBranchCommitPushBody("main")) {
-		t.Fatalf("确认弹窗应展示标题与正文，画面=%q", tester.Texts())
+		t.Fatalf("确认弹窗应展示默认分支标题与正文，画面=%q", tester.Texts())
 	}
 	if len(ranActions) != 0 {
 		t.Fatalf("未确认前不得执行 Git 动作: %v", ranActions)
@@ -294,8 +320,8 @@ func TestGitActionsQuickActionDefaultConfirmAndMenu(t *testing.T) {
 		t.Fatalf("点击取消按钮失败: %v", err)
 	}
 	tester.Frame()
-	if st.GitWork.ConfirmDefault != nil || len(ranActions) != 0 {
-		t.Fatalf("取消后应关闭确认框且不执行动作: confirm=%v actions=%v", st.GitWork.ConfirmDefault, ranActions)
+	if st.GitWork.ConfirmAction != nil || len(ranActions) != 0 {
+		t.Fatalf("取消后应关闭确认框且不执行动作: confirm=%v actions=%v", st.GitWork.ConfirmAction, ranActions)
 	}
 
 	if err := tester.Click(m.EnvGitCommitAndPush()); err != nil {
@@ -306,8 +332,8 @@ func TestGitActionsQuickActionDefaultConfirmAndMenu(t *testing.T) {
 		t.Fatalf("点击确认推送按钮失败: %v", err)
 	}
 	tester.Frame()
-	if st.GitWork.ConfirmDefault != nil || len(ranActions) != 1 || ranActions[0] != GitActionCommitPush {
-		t.Fatalf("确认后应关闭弹窗并执行 commit_push: confirm=%v actions=%v", st.GitWork.ConfirmDefault, ranActions)
+	if st.GitWork.ConfirmAction != nil || len(ranActions) != 1 || ranActions[0] != GitActionCommitPush {
+		t.Fatalf("确认后应关闭弹窗并执行 commit_push: confirm=%v actions=%v", st.GitWork.ConfirmAction, ranActions)
 	}
 
 	if err := tester.Click(m.EnvGitMoreActions()); err != nil {
@@ -321,11 +347,97 @@ func TestGitActionsQuickActionDefaultConfirmAndMenu(t *testing.T) {
 		t.Fatalf("点击下拉菜单中的「提交」失败: %v", err)
 	}
 	tester.Frame()
-	if st.GitActionsMenu || openedCommitCWD != "/work/repo" {
-		t.Fatalf("点击菜单「提交」应关闭菜单并调用 OnOpenCommitDialog: open=%v cwd=%q", st.GitActionsMenu, openedCommitCWD)
+	if st.GitActionsMenu || st.GitWork.ConfirmAction != nil || openedCommitCWD != "/work/repo" {
+		t.Fatalf("点击菜单「提交」应关闭菜单并直接打开提交弹窗: open=%v confirm=%v cwd=%q",
+			st.GitActionsMenu, st.GitWork.ConfirmAction, openedCommitCWD)
+	}
+
+	// 非默认分支经下拉菜单点击「推送」与「拉取」均须先弹确认弹窗。
+	ranActions = nil
+	host.GitStatus.Branch = "feat/demo"
+	host.GitStatus.IsDefaultBranch = false
+	host.GitStatus.Upstream = "origin/feat/demo"
+	host.GitStatus.Ahead = 2
+	host.GitStatus.Behind = 0
+	hostRev.Set(hostRev.Peek() + 1)
+	tester.Frame()
+	if err := tester.Click(m.EnvGitMoreActions()); err != nil {
+		t.Fatalf("打开下拉菜单失败: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click(m.GitPush()); err != nil {
+		t.Fatalf("点击下拉菜单「推送」失败: %v", err)
+	}
+	tester.Frame()
+	if st.GitActionsMenu || st.GitWork.ConfirmAction == nil || st.GitWork.ConfirmAction.Action != GitActionPush {
+		t.Fatalf("菜单点击推送应关闭菜单并打开推送确认框: menu=%v confirm=%+v", st.GitActionsMenu, st.GitWork.ConfirmAction)
+	}
+	if !tester.HasText(m.EnvGitConfirmPushTitle()) || !tester.HasText(m.EnvGitConfirmPushBody("feat/demo")) {
+		t.Fatalf("推送确认框文案缺失，画面=%q", tester.Texts())
+	}
+	if err := tester.Click(m.EnvGitConfirmPushOk()); err != nil {
+		t.Fatalf("点击确认推送失败: %v", err)
+	}
+	tester.Frame()
+	if st.GitWork.ConfirmAction != nil || len(ranActions) != 1 || ranActions[0] != GitActionPush {
+		t.Fatalf("确认推送后应执行 push: confirm=%v actions=%v", st.GitWork.ConfirmAction, ranActions)
 	}
 
 	ranActions = nil
+	if err := tester.Click(m.EnvGitMoreActions()); err != nil {
+		t.Fatalf("再次打开下拉菜单失败: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click(m.GitPull()); err != nil {
+		t.Fatalf("点击下拉菜单「拉取」失败: %v", err)
+	}
+	tester.Frame()
+	if st.GitWork.ConfirmAction == nil || st.GitWork.ConfirmAction.Action != GitActionPull {
+		t.Fatalf("菜单点击拉取应打开拉取确认框: confirm=%+v", st.GitWork.ConfirmAction)
+	}
+	if !tester.HasText(m.EnvGitConfirmPullTitle()) || !tester.HasText(m.EnvGitConfirmPullBody("feat/demo")) {
+		t.Fatalf("拉取确认框文案缺失，画面=%q", tester.Texts())
+	}
+	if err := tester.Click(m.EnvGitConfirmPullOk()); err != nil {
+		t.Fatalf("点击确认拉取失败: %v", err)
+	}
+	tester.Frame()
+	if st.GitWork.ConfirmAction != nil || len(ranActions) != 1 || ranActions[0] != GitActionPull {
+		t.Fatalf("确认拉取后应执行 pull: confirm=%v actions=%v", st.GitWork.ConfirmAction, ranActions)
+	}
+
+	// 游离 HEAD 下主按钮「提交」应弹出游离 HEAD 提交确认框，确认后执行 commit。
+	ranActions = nil
+	host.GitStatus.Branch = "@a1b2c3d"
+	host.GitStatus.Head = "a1b2c3d"
+	host.GitStatus.RemoteState = gitutil.RemoteDetached
+	host.GitStatus.Changes = []gitutil.FileChange{{Path: "a.go", Unstaged: true}}
+	hostRev.Set(hostRev.Peek() + 1)
+	tester.Frame()
+	if err := tester.Click(m.GitCommit()); err != nil {
+		t.Fatalf("游离 HEAD 点击主按钮「提交」失败: %v", err)
+	}
+	tester.Frame()
+	if st.GitWork.ConfirmAction == nil || st.GitWork.ConfirmAction.Action != GitActionCommit || st.GitWork.ConfirmAction.Branch != "" {
+		t.Fatalf("游离 HEAD 提交应打开无分支名确认框: confirm=%+v", st.GitWork.ConfirmAction)
+	}
+	if !tester.HasText(m.EnvGitConfirmCommitDetachedBody()) {
+		t.Fatalf("游离 HEAD 确认框应展示游离 HEAD 文案，画面=%q", tester.Texts())
+	}
+	if err := tester.Click(m.EnvGitConfirmCommitOk()); err != nil {
+		t.Fatalf("点击确认提交失败: %v", err)
+	}
+	tester.Frame()
+	if st.GitWork.ConfirmAction != nil || len(ranActions) != 1 || ranActions[0] != GitActionCommit {
+		t.Fatalf("确认后应执行 commit: confirm=%v actions=%v", st.GitWork.ConfirmAction, ranActions)
+	}
+
+	ranActions = nil
+	host.GitStatus.Branch = "main"
+	host.GitStatus.Head = ""
+	host.GitStatus.IsDefaultBranch = true
+	host.GitStatus.RemoteState = gitutil.RemoteTracking
+	host.GitStatus.Upstream = "origin/main"
 	host.GitStatus.Changes = nil
 	host.GitStatus.Behind = 3
 	host.GitStatus.Ahead = 0
@@ -342,8 +454,17 @@ func TestGitActionsQuickActionDefaultConfirmAndMenu(t *testing.T) {
 		tester.ClickAt(ui.Point{X: pushRect.X + pushRect.W/2, Y: pushRect.Y + pushRect.H/2})
 		tester.Frame()
 	}
-	if len(ranActions) != 0 {
-		t.Fatalf("禁用状态的推送菜单项点击不应触发动作: %v", ranActions)
+	if len(ranActions) != 0 || st.GitWork.ConfirmAction != nil {
+		t.Fatalf("禁用状态的推送菜单项点击不应触发动作或确认框: actions=%v confirm=%+v", ranActions, st.GitWork.ConfirmAction)
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未跟踪信号读取: %v", u)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无依赖 Effect: %v", se)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("存在构建期信号写入: %v", ow)
 	}
 }
 

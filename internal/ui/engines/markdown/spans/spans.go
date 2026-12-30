@@ -67,11 +67,9 @@ type Para struct {
 	// Resolved where each went, "" for those left text, as Options.Resolve
 	// and CodeLink, which Resolvers says were set, answered: it builds anew
 	// when they answer otherwise.
-	Refs      []int
-	Resolved  []string
-	Resolvers uint8
-	// Strip tells it was built with Options.StripEmoji on.
-	Strip           bool
+	Refs            []int
+	Resolved        []string
+	Resolvers       uint8
 	HardBreaks      bool
 	QueriedLinkIcon bool
 	QueriedImage    bool
@@ -144,8 +142,6 @@ type Builder struct {
 	// and CodeLink), and Resolvers says which of those are set.
 	Resolve   func(in parser.Inline) (string, bool)
 	Resolvers uint8
-	// StripEmoji leaves emoji pictographs out of ordinary text.
-	StripEmoji bool
 	// HardBreaks renders single soft line breaks inside paragraphs as line breaks.
 	HardBreaks bool
 }
@@ -159,7 +155,6 @@ func (sb *Builder) Build(p *Para, base Style) {
 		Refs:       p.Refs[:0],
 		Resolved:   p.Resolved[:0],
 		Resolvers:  sb.Resolvers,
-		Strip:      sb.StripEmoji,
 		HardBreaks: sb.HardBreaks,
 	}
 	sb.p = p

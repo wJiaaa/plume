@@ -467,11 +467,8 @@ func TestSideChatHooksDeltaPlanModeAndChanges(t *testing.T) {
 		t.Fatalf("expected delta section removed when caught up, got %+v", patch2)
 	}
 
-	// Plan Mode read-only sync.
+	// Plan Mode read-only sync: 走 InheritedReadOnly，验证上下文提示与工具硬拦截。
 	h.planMode.Store(true)
-	if !hk.SessionReadOnly(side.ID) {
-		t.Fatalf("expected SessionReadOnly=true when parent is in Plan Mode")
-	}
 	roPatch, _ := hk.TransformModelContext(ctx, agent.ModelContextInput{SessionID: side.ID})
 	if !slices.ContainsFunc(roPatch.Upsert, func(c agent.ContextContribution) bool {
 		return c.Key == sectionReadOnlyKey && strings.Contains(c.Text, "Plan Mode")
@@ -575,5 +572,56 @@ func TestSideChatSessionLifecycleAndTransfer(t *testing.T) {
 	}
 	if _, err := h.store.Get(ctx, created.ID); !errors.Is(err, session.ErrSessionNotFound) {
 		t.Fatalf("expected deleted sidechat gone from store, got err=%v", err)
+	}
+}
+
+func TestSideChatParentPlanModeUsesInheritedReadOnlyNotPolicyReadOnly(t *testing.T) {
+	h := newSideChatHarness(t)
+	ctx := context.Background()
+	parent := h.createParent(t, "Main Plan ACP")
+	side := h.createChild(t, parent.ID, ModuleID, "Side Plan ACP")
+
+	h.mod.Register(h.reg)
+	h.mod.cfg.IsParentPlanMode = nil
+
+	// 1. 仅经 Kernel.SetLivePlanMode 开启父会话计划模式（未落库）：侧聊无须跨线程 Dispatch 即可识别为 InheritedReadOnly，且不置 PolicyReadOnly。
+	h.rt.Agent.SetLivePlanMode(parent.ID, true)
+	if !h.mod.isParentPlanReadOnly(ctx, parent.ID) {
+		t.Fatal("expected sidechat to observe parent live Plan Mode via Kernel without Dispatch")
+	}
+	state, err := h.rt.Agent.ContextResolver().Resolve(ctx, agent.ResolveInput{
+		SessionID: side.ID,
+		Purpose:   agent.PurposeConversation,
+		Request: agent.TurnRequest{
+			SessionID: side.ID,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Resolve execution state: %v", err)
+	}
+	if !state.Scope.EffectiveReadOnly() || !state.Scope.InheritedReadOnly {
+		t.Fatalf("expected sidechat to inherit read-only from parent plan mode, got scope=%+v", state.Scope)
+	}
+	if state.Scope.PolicyReadOnly || state.Scope.RequiresStrongIsolation() {
+		t.Fatalf("sidechat inheriting parent plan mode must NOT set PolicyReadOnly or require strong isolation, got scope=%+v", state.Scope)
+	}
+
+	// 2. 持久化后经 SetLivePlanMode(false) 关闭：实时态应覆盖旧持久化态，不再误锁只读。
+	if err := h.store.UpdateContext(ctx, parent.ID, func(cur *session.ContextRecord) {
+		cur.PlanMode = true
+	}); err != nil {
+		t.Fatalf("persist parent plan mode: %v", err)
+	}
+	h.rt.Agent.SetLivePlanMode(parent.ID, false)
+	if h.mod.isParentPlanReadOnly(ctx, parent.ID) {
+		t.Fatal("expected live PlanMode=false to override stale persisted PlanMode=true")
+	}
+	cleared, err := h.rt.Agent.ContextResolver().Resolve(ctx, agent.ResolveInput{
+		SessionID: side.ID,
+		Purpose:   agent.PurposeConversation,
+		Request:   agent.TurnRequest{SessionID: side.ID},
+	})
+	if err != nil || cleared.Scope.EffectiveReadOnly() {
+		t.Fatalf("expected sidechat read-write after parent exits Plan Mode, got scope=%+v err=%v", cleared.Scope, err)
 	}
 }

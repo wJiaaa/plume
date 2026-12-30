@@ -44,6 +44,9 @@ func TestBuildEngineSystemPromptAppendOrderingAndPlanMode(t *testing.T) {
 	}
 	reg.RegisterHook(agent.Hook{Name: "test.prompt", PromptHook: subHook})
 	ag := agent.NewKernel(nil, reg)
+	ag.SetPolicyReadOnlyResolver(func(sid string) bool {
+		return sid == "sess-ro-sub"
+	})
 
 	// 1. 顶层 Plan 模式：静态前缀仅保留自定义指令、非默认语气、静态/知识钩子段与会话基态 ```choices（避免切 Plan 击穿缓存）；
 	// 动态 Plan 规划指引归入 TurnContext，不污染 SystemPromptAppend。
@@ -295,9 +298,6 @@ func TestEngineContextHooksReadOnlyApprovalAndBriefing(t *testing.T) {
 		PromptHook: &stubEnginePromptHook{
 			staticSections: []prompt.Section{{ID: "role", Text: "Role: static-section"}},
 		},
-		SessionReadOnly: func(sid string) bool {
-			return sid == "sess-ro-sub"
-		},
 		BeforeToolApprove: func(_ context.Context, _ agent.ToolApproveInput) (agent.ToolApproveResult, error) {
 			beforeApproveCalled = true
 			return agent.ToolApproveResult{Decision: agent.ToolApproveAllow}, nil
@@ -311,6 +311,9 @@ func TestEngineContextHooksReadOnlyApprovalAndBriefing(t *testing.T) {
 		},
 	})
 	ag := agent.NewKernel(nil, reg)
+	ag.SetPolicyReadOnlyResolver(func(sid string) bool {
+		return sid == "sess-ro-sub"
+	})
 
 	// 1. PromptHook.StaticPromptSections 必须排在 DynamicPromptSections 之前。
 	sysOut := turnengine.BuildSystemPromptAppend(ag, agent.TurnRequest{
@@ -323,12 +326,14 @@ func TestEngineContextHooksReadOnlyApprovalAndBriefing(t *testing.T) {
 		t.Fatalf("StaticPromptSections must appear before DynamicPromptSections, got:\n%s", sysOut)
 	}
 
-	// 2. resolveEffectiveTurnReadOnly 必须识别只读子智能体钩子（修复 B3a）。
-	if !turnengine.ResolveEffectiveTurnReadOnly(context.Background(), nil, ag, "sess-ro-sub", false) {
-		t.Fatal("expected read-only subagent session to resolve effReadOnly=true even when planMode=false")
+	// 2. ContextResolver 必须经 PolicyReadOnlyResolver 识别只读策略会话并归类为 PolicyReadOnly。
+	roState, err := ag.ContextResolver().Resolve(context.Background(), agent.ResolveInput{SessionID: "sess-ro-sub"})
+	if err != nil || !roState.Scope.PolicyReadOnly || !roState.Scope.EffectiveReadOnly() {
+		t.Fatalf("expected read-only policy session to resolve PolicyReadOnly=true, got state=%+v err=%v", roState.Scope, err)
 	}
-	if turnengine.ResolveEffectiveTurnReadOnly(context.Background(), nil, ag, "sess-rw", false) {
-		t.Fatal("expected normal session to stay read-write")
+	rwState, err := ag.ContextResolver().Resolve(context.Background(), agent.ResolveInput{SessionID: "sess-rw"})
+	if err != nil || rwState.Scope.EffectiveReadOnly() {
+		t.Fatalf("expected normal session to stay read-write, got state=%+v err=%v", rwState.Scope, err)
 	}
 
 	// 3. BuildToolContext 必须经 NewExternalToolContext 绑定 Registry，使 BeforeToolApprove 钩子生效（修复 B3b）。

@@ -11,17 +11,21 @@ import (
 	"plume/internal/ui/engines/markdown/syntax"
 )
 
-func TestStripEmojiAndBuilderSourceAlignment(t *testing.T) {
-	if got := StripEmoji("🚀 启动完成 → ✓"); got != "启动完成 → ✓" {
-		t.Fatalf("StripEmoji 结果异常：%q", got)
-	}
-	doc := parser.Parse("Hello **world** `x`")
+func TestBuilderPreservesEmojiAndSourceAlignment(t *testing.T) {
+	doc := parser.Parse("🚀 Hello **world** `x`")
 	th := syntax.DefaultTheme(ui.LightTheme())
 	var p Para
 	sb := Builder{Doc: doc, Theme: th, Block: 1}
 	sb.Build(&p, Style{})
 	if len(p.Pieces) == 0 || p.Runes == 0 {
 		t.Fatalf("Builder 未生成预期片段：pieces=%d runes=%d", len(p.Pieces), p.Runes)
+	}
+	var joined string
+	for _, sp := range p.SpanPool {
+		joined += sp.Text
+	}
+	if joined != "🚀 Hello world x" {
+		t.Fatalf("正文中的 emoji 应原样保留，实际=%q", joined)
 	}
 	if off := p.SourceAt(doc.Source(), 0, false); off != 0 {
 		t.Fatalf("首字符源码偏移应为 0，实际 %d", off)

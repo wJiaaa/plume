@@ -176,6 +176,9 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 	if planMode {
 		a.AgentRuntime.Workflow.EnsureInit()
 		a.AgentRuntime.Workflow.PlanModeBySess[sid] = true
+		if a.RT != nil && a.RT.Agent != nil {
+			a.RT.Agent.SetLivePlanMode(sid, true)
+		}
 	}
 	if a.RT != nil && a.RT.Agent != nil {
 		for _, item := range view.Queue {
