@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	stateupd "plume/internal/app/state/interaction/update"
+	"plume/internal/infra/platform/ota"
 )
 
 type fakeRelease struct {
@@ -131,21 +132,21 @@ func TestPauseAndResumePendingUpdatePreservesProgressWithoutError(t *testing.T) 
 
 func TestSelectLocalizedNotes(t *testing.T) {
 	bilingual := "## 中文\n- 支持 OS 沙箱\n- 支持真实图标\n\n## English\n- Added OS sandbox\n- Added real icons\n"
-	zh := SelectLocalizedNotes(bilingual, "zh-Hans")
+	zh := ota.SelectLocalizedNotes(bilingual, "zh-Hans")
 	if !strings.Contains(zh, "支持 OS 沙箱") || strings.Contains(zh, "Added OS sandbox") {
 		t.Fatalf("中文界面应仅截选中文更新日志：%q", zh)
 	}
-	en := SelectLocalizedNotes(bilingual, "en")
+	en := ota.SelectLocalizedNotes(bilingual, "en")
 	if !strings.Contains(en, "Added OS sandbox") || strings.Contains(en, "支持 OS 沙箱") {
 		t.Fatalf("英文界面应仅截选英文更新日志：%q", en)
 	}
 	plain := "- Single language release note"
-	if got := SelectLocalizedNotes(plain, "zh-Hans"); got != plain {
+	if got := ota.SelectLocalizedNotes(plain, "zh-Hans"); got != plain {
 		t.Fatalf("无多语分段时应原样回退全文：%q", got)
 	}
 	// 代码块内的 # en / # 中文 注释绝不可触发语种截断。
 	withFence := "引言说明\n```sh\n# en\necho hi\n```\n## 中文\n- 正常内容"
-	if got := SelectLocalizedNotes(withFence, "zh-Hans"); got != withFence {
+	if got := ota.SelectLocalizedNotes(withFence, "zh-Hans"); got != withFence {
 		t.Fatalf("代码块内注释不应触发截选：%q", got)
 	}
 }

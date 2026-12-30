@@ -15,7 +15,6 @@ type Deps struct {
 	ForgetSessionScratchAsync func(ids ...string)
 	GarbageCollectMediaAsync  func()
 	InstallPendingUpdate      func()
-	LocalizedUpdateNotes      func(raw, locale string) string
 	OpenURL                   func(rawURL, sessionID string, forceExternal bool) error
 	PausePendingUpdate        func()
 	RelaunchForUpdate         func()

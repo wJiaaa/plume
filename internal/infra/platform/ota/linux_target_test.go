@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"plume/internal/infra/storage/atomicfile"
@@ -57,6 +58,53 @@ func TestLinuxDirectoryPayloadUpdatesBundledAssets(t *testing.T) {
 	}
 	if got, err := os.ReadFile(unrelated); err != nil || string(got) != "keep" {
 		t.Fatalf("非独占目录的无关文件必须保留 got=%q err=%v", got, err)
+	}
+}
+
+func TestLinuxDirectoryTargetSucceedsWhenParentDirReadOnly(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires non-root Unix permissions")
+	}
+	root := t.TempDir()
+	roParent := filepath.Join(root, "opt")
+	installDir := filepath.Join(roParent, "plume")
+	incoming := filepath.Join(root, "incoming")
+	stageDir := filepath.Join(root, "stage")
+	for _, d := range []string{installDir, incoming} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(installDir, "plume"), []byte("old-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installDir, ".mygo-files"), []byte("plume\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(incoming, "plume"), []byte("new-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(incoming, ".mygo-files"), []byte("plume\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	payload := buildTestTarZstPackage(t, incoming)
+	if err := os.Chmod(roParent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roParent, 0o755) })
+
+	err := installLinuxTarget(context.Background(), InstallRequest{
+		TargetPath:    installDir,
+		PackagePath:   payload,
+		PackageFormat: FormatTarZstd,
+		WorkDir:       stageDir,
+	}, installerHooks{rename: atomicfile.RenameWithRetry})
+	if err != nil {
+		t.Fatalf("install into writable subdir under read-only parent failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(installDir, "plume"))
+	if err != nil || string(got) != "new-bin" {
+		t.Fatalf("expected updated binary, got=%q err=%v", got, err)
 	}
 }
 

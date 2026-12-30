@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
@@ -92,13 +93,13 @@ func (a *view) buildUpdateDialogContent() {
 		_ = a.app.UpdRev()
 		loc := c.Locale()
 		if strings.TrimSpace(a.app.HostRuntime.Upd.Notes) != "" {
-			return SelectReleaseNotesForLocale(a.app.HostRuntime.Upd.Notes, loc)
+			return ota.SelectLocalizedNotes(a.app.HostRuntime.Upd.Notes, loc)
 		}
 		target := a.targetVersion(curVer)
 		if target != "" && target != curVer {
 			return locales.In(loc).UpdaterDialogNoNotes()
 		}
-		return CurrentVersionReleaseNotes(curVer, loc)
+		return ota.CurrentVersionReleaseNotes(curVer, loc)
 	})
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{

@@ -199,6 +199,13 @@ func installDirectoryFiles(ctx context.Context, req InstallRequest, hooks instal
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return fmt.Errorf("ota/windows: ensure target dir: %w", err)
 	}
+	platformTag := "windows"
+	if cleanAllOldAfterCommit {
+		platformTag = "linux"
+	}
+	if err := checkTargetDirWritable(platformTag, targetDir); err != nil {
+		return err
+	}
 	prevManifestEntries := readMygoManifestEntries(targetDir)
 
 	extractDir, err := prepareExtractStaging(req.WorkDir, targetDir, ".plume-ota-win-*")
@@ -338,12 +345,12 @@ func installLinuxTarget(ctx context.Context, req InstallRequest, hooks installer
 		return errors.New("ota/linux: target path is required")
 	}
 
-	parentDir := filepath.Dir(target)
-	if err := os.MkdirAll(parentDir, 0o755); err != nil {
-		return fmt.Errorf("ota/linux: ensure parent dir: %w", err)
+	writableCheckDir, err := prepareLinuxWritableDir(target)
+	if err != nil {
+		return err
 	}
 
-	extractDir, err := prepareExtractStaging(req.WorkDir, parentDir, ".plume-ota-linux-*")
+	extractDir, err := prepareExtractStaging(req.WorkDir, writableCheckDir, ".plume-ota-linux-*")
 	if err != nil {
 		return fmt.Errorf("ota/linux: %w", err)
 	}

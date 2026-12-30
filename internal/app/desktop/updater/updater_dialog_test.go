@@ -16,156 +16,157 @@ import (
 	"plume/internal/app/state"
 	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/prefs"
+	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestSelectReleaseNotesForLocaleAndCurrentVersion(t *testing.T) {
 	bilingualComment := "<!-- lang:zh-Hans -->\n- 修复问题 A\n<!-- lang:en -->\n- Fix issue A"
-	if got := SelectReleaseNotesForLocale(bilingualComment, "zh-Hans"); got != "- 修复问题 A" {
+	if got := ota.SelectLocalizedNotes(bilingualComment, "zh-Hans"); got != "- 修复问题 A" {
 		t.Fatalf("zh-Hans 切分失败：%q", got)
 	}
-	if got := SelectReleaseNotesForLocale(bilingualComment, "en-US"); got != "- Fix issue A" {
+	if got := ota.SelectLocalizedNotes(bilingualComment, "en-US"); got != "- Fix issue A" {
 		t.Fatalf("en 切分失败：%q", got)
 	}
 
 	bilingualHeading := "## 中文\n- 亮点一\n\n## English\n- Highlight 1"
-	if got := SelectReleaseNotesForLocale(bilingualHeading, "zh-CN"); got != "- 亮点一" {
+	if got := ota.SelectLocalizedNotes(bilingualHeading, "zh-CN"); got != "- 亮点一" {
 		t.Fatalf("标题分段中文切分失败：%q", got)
 	}
-	if got := SelectReleaseNotesForLocale(bilingualHeading, "en"); got != "- Highlight 1" {
+	if got := ota.SelectLocalizedNotes(bilingualHeading, "en"); got != "- Highlight 1" {
 		t.Fatalf("标题分段英文切分失败：%q", got)
 	}
 
 	bilingualHR := "- 支持独立主题\n---\n- Independent themes"
-	if got := SelectReleaseNotesForLocale(bilingualHR, "zh-Hans"); got != "- 支持独立主题" {
+	if got := ota.SelectLocalizedNotes(bilingualHR, "zh-Hans"); got != "- 支持独立主题" {
 		t.Fatalf("分隔线中文切分失败：%q", got)
 	}
-	if got := SelectReleaseNotesForLocale(bilingualHR, "en"); got != "- Independent themes" {
+	if got := ota.SelectLocalizedNotes(bilingualHR, "en"); got != "- Independent themes" {
 		t.Fatalf("分隔线英文切分失败：%q", got)
 	}
 
-	zhCur := CurrentVersionReleaseNotes("0.1.0", "zh-Hans")
-	enCur := CurrentVersionReleaseNotes("0.1.0", "en")
+	zhCur := ota.CurrentVersionReleaseNotes("0.1.0", "zh-Hans")
+	enCur := ota.CurrentVersionReleaseNotes("0.1.0", "en")
 	if zhCur == "" || enCur == "" || zhCur == enCur {
 		t.Fatalf("历史版本中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zhCur, enCur)
 	}
-	zh020 := CurrentVersionReleaseNotes("0.2.0", "zh-Hans")
-	en020 := CurrentVersionReleaseNotes("0.2.0", "en")
+	zh020 := ota.CurrentVersionReleaseNotes("0.2.0", "zh-Hans")
+	en020 := ota.CurrentVersionReleaseNotes("0.2.0", "en")
 	if !strings.Contains(zh020, "Arc UI") || !strings.Contains(zh020, "about:blank") || !strings.Contains(en020, "Redesigned Marketplace") || zh020 == en020 {
 		t.Fatalf("v0.2.0 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh020, en020)
 	}
-	zh030 := CurrentVersionReleaseNotes("0.3.0", "zh-Hans")
-	en030 := CurrentVersionReleaseNotes("0.3.0", "en")
+	zh030 := ota.CurrentVersionReleaseNotes("0.3.0", "zh-Hans")
+	en030 := ota.CurrentVersionReleaseNotes("0.3.0", "en")
 	if !strings.Contains(zh030, "交互动效") || !strings.Contains(zh030, "可信来源") || !strings.Contains(en030, "Interaction Motion") || zh030 == en030 {
 		t.Fatalf("v0.3.0 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh030, en030)
 	}
-	zh031 := CurrentVersionReleaseNotes("0.3.1", "zh-Hans")
-	en031 := CurrentVersionReleaseNotes("0.3.1", "en")
+	zh031 := ota.CurrentVersionReleaseNotes("0.3.1", "zh-Hans")
+	en031 := ota.CurrentVersionReleaseNotes("0.3.1", "en")
 	if !strings.Contains(zh031, "增量更新") || !strings.Contains(zh031, "自激震荡") || !strings.Contains(en031, "delta OTA") || zh031 == en031 {
 		t.Fatalf("v0.3.1 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh031, en031)
 	}
-	zh034 := CurrentVersionReleaseNotes("0.3.4", "zh-Hans")
-	en034 := CurrentVersionReleaseNotes("0.3.4", "en")
+	zh034 := ota.CurrentVersionReleaseNotes("0.3.4", "zh-Hans")
+	en034 := ota.CurrentVersionReleaseNotes("0.3.4", "en")
 	if !strings.Contains(zh034, "单轨受控启动") || !strings.Contains(zh034, "全宽代码块顶栏") || !strings.Contains(en034, "Unified controlled launch") || zh034 == en034 {
 		t.Fatalf("v0.3.4 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh034, en034)
 	}
-	zh036 := CurrentVersionReleaseNotes("0.3.6", "zh-Hans")
-	en036 := CurrentVersionReleaseNotes("0.3.6", "en")
+	zh036 := ota.CurrentVersionReleaseNotes("0.3.6", "zh-Hans")
+	en036 := ota.CurrentVersionReleaseNotes("0.3.6", "en")
 	if !strings.Contains(zh036, "阅读排版") || !strings.Contains(zh036, "防误触") || !strings.Contains(en036, "Reading & Typography") || zh036 == en036 {
 		t.Fatalf("v0.3.6 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh036, en036)
 	}
-	zh037 := CurrentVersionReleaseNotes("0.3.7", "zh-Hans")
-	en037 := CurrentVersionReleaseNotes("0.3.7", "en")
+	zh037 := ota.CurrentVersionReleaseNotes("0.3.7", "zh-Hans")
+	en037 := ota.CurrentVersionReleaseNotes("0.3.7", "en")
 	if !strings.Contains(zh037, "Word / PPT") || !strings.Contains(zh037, "定时任务") || !strings.Contains(en037, "Word & PPT") || zh037 == en037 {
 		t.Fatalf("v0.3.7 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh037, en037)
 	}
-	zh038 := CurrentVersionReleaseNotes("0.3.8", "zh-Hans")
-	en038 := CurrentVersionReleaseNotes("0.3.8", "en")
+	zh038 := ota.CurrentVersionReleaseNotes("0.3.8", "zh-Hans")
+	en038 := ota.CurrentVersionReleaseNotes("0.3.8", "en")
 	if !strings.Contains(zh038, "v2.6") || !strings.Contains(zh038, "独立工作树") || !strings.Contains(en038, "Plugin API v2.6") || !strings.Contains(en038, "Strict worktree isolation") || zh038 == en038 {
 		t.Fatalf("v0.3.8 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh038, en038)
 	}
-	zh039 := CurrentVersionReleaseNotes("0.3.9", "zh-Hans")
-	en039 := CurrentVersionReleaseNotes("0.3.9", "en")
+	zh039 := ota.CurrentVersionReleaseNotes("0.3.9", "zh-Hans")
+	en039 := ota.CurrentVersionReleaseNotes("0.3.9", "en")
 	if !strings.Contains(zh039, "工具摘要胶囊") || !strings.Contains(zh039, "文件引用图标") || !strings.Contains(en039, "optical centering") || !strings.Contains(en039, "Inline file-link icon") || zh039 == en039 {
 		t.Fatalf("v0.3.9 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh039, en039)
 	}
-	zh0310 := CurrentVersionReleaseNotes("0.3.10", "zh-Hans")
-	en0310 := CurrentVersionReleaseNotes("0.3.10", "en")
+	zh0310 := ota.CurrentVersionReleaseNotes("0.3.10", "zh-Hans")
+	en0310 := ota.CurrentVersionReleaseNotes("0.3.10", "en")
 	if !strings.Contains(zh0310, "液态分段切换") || !strings.Contains(zh0310, "定高预览舞台") || !strings.Contains(en0310, "Liquid segmented controls") || !strings.Contains(en0310, "Fixed-height preview stages") || zh0310 == en0310 {
 		t.Fatalf("v0.3.10 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0310, en0310)
 	}
-	zh0324 := CurrentVersionReleaseNotes("0.3.24", "zh-Hans")
-	en0324 := CurrentVersionReleaseNotes("0.3.24", "en")
+	zh0324 := ota.CurrentVersionReleaseNotes("0.3.24", "zh-Hans")
+	en0324 := ota.CurrentVersionReleaseNotes("0.3.24", "en")
 	if !strings.Contains(zh0324, "长流程图不再空白") || !strings.Contains(en0324, "Large Flowcharts Render Fully") || zh0324 == en0324 {
 		t.Fatalf("v0.3.24 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0324, en0324)
 	}
-	zh0323 := CurrentVersionReleaseNotes("0.3.23", "zh-Hans")
-	en0323 := CurrentVersionReleaseNotes("0.3.23", "en")
+	zh0323 := ota.CurrentVersionReleaseNotes("0.3.23", "zh-Hans")
+	en0323 := ota.CurrentVersionReleaseNotes("0.3.23", "en")
 	if !strings.Contains(zh0323, "规范和记忆直接改") || !strings.Contains(en0323, "Edit Rules & Memory with Live Markdown Highlighting") || zh0323 == en0323 {
 		t.Fatalf("v0.3.23 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0323, en0323)
 	}
-	zh0322 := CurrentVersionReleaseNotes("0.3.22", "zh-Hans")
-	en0322 := CurrentVersionReleaseNotes("0.3.22", "en")
+	zh0322 := ota.CurrentVersionReleaseNotes("0.3.22", "zh-Hans")
+	en0322 := ota.CurrentVersionReleaseNotes("0.3.22", "en")
 	if !strings.Contains(zh0322, "会话链接点了就跳") || !strings.Contains(en0322, "Session Links Open Right Away") || zh0322 == en0322 {
 		t.Fatalf("v0.3.22 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0322, en0322)
 	}
-	zh0321 := CurrentVersionReleaseNotes("0.3.21", "zh-Hans")
-	en0321 := CurrentVersionReleaseNotes("0.3.21", "en")
+	zh0321 := ota.CurrentVersionReleaseNotes("0.3.21", "zh-Hans")
+	en0321 := ota.CurrentVersionReleaseNotes("0.3.21", "en")
 	if !strings.Contains(zh0321, "修复拍档无法新建") || !strings.Contains(en0321, "Couldn't Create a Partner") || zh0321 == en0321 {
 		t.Fatalf("v0.3.21 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0321, en0321)
 	}
-	zh0320 := CurrentVersionReleaseNotes("0.3.20", "zh-Hans")
-	en0320 := CurrentVersionReleaseNotes("0.3.20", "en")
+	zh0320 := ota.CurrentVersionReleaseNotes("0.3.20", "zh-Hans")
+	en0320 := ota.CurrentVersionReleaseNotes("0.3.20", "en")
 	if !strings.Contains(zh0320, "拍档和节日氛围改为插件") || !strings.Contains(en0320, "Partners and Festival Become Plugins") || zh0320 == en0320 {
 		t.Fatalf("v0.3.20 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0320, en0320)
 	}
-	zh0319 := CurrentVersionReleaseNotes("0.3.19", "zh-Hans")
-	en0319 := CurrentVersionReleaseNotes("0.3.19", "en")
+	zh0319 := ota.CurrentVersionReleaseNotes("0.3.19", "zh-Hans")
+	en0319 := ota.CurrentVersionReleaseNotes("0.3.19", "en")
 	if !strings.Contains(zh0319, "会话内查找内容") || !strings.Contains(zh0319, "优先使用 Git Bash") ||
 		!strings.Contains(en0319, "Find in conversation") || !strings.Contains(en0319, "Git Bash first") || zh0319 == en0319 {
 		t.Fatalf("v0.3.19 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0319, en0319)
 	}
-	zh0318 := CurrentVersionReleaseNotes("0.3.18", "zh-Hans")
-	en0318 := CurrentVersionReleaseNotes("0.3.18", "en")
+	zh0318 := ota.CurrentVersionReleaseNotes("0.3.18", "zh-Hans")
+	en0318 := ota.CurrentVersionReleaseNotes("0.3.18", "en")
 	if !strings.Contains(zh0318, "更新自动选线路") || !strings.Contains(en0318, "Updates pick the right route") || zh0318 == en0318 {
 		t.Fatalf("v0.3.18 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0318, en0318)
 	}
-	zh0317 := CurrentVersionReleaseNotes("0.3.17", "zh-Hans")
-	en0317 := CurrentVersionReleaseNotes("0.3.17", "en")
+	zh0317 := ota.CurrentVersionReleaseNotes("0.3.17", "zh-Hans")
+	en0317 := ota.CurrentVersionReleaseNotes("0.3.17", "en")
 	if !strings.Contains(zh0317, "MyGo v1.0.0-beta.16") || !strings.Contains(zh0317, "Prompt Cache") ||
 		!strings.Contains(en0317, "MyGo v1.0.0-beta.16") || !strings.Contains(en0317, "TurnContext") || zh0317 == en0317 {
 		t.Fatalf("v0.3.17 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0317, en0317)
 	}
-	zh0316 := CurrentVersionReleaseNotes("0.3.16", "zh-Hans")
-	en0316 := CurrentVersionReleaseNotes("0.3.16", "en")
+	zh0316 := ota.CurrentVersionReleaseNotes("0.3.16", "zh-Hans")
+	en0316 := ota.CurrentVersionReleaseNotes("0.3.16", "en")
 	if !strings.Contains(zh0316, "顶部合成一条") || !strings.Contains(zh0316, "群聊记录不再丢前文") ||
 		!strings.Contains(en0316, "A single top bar everywhere") || !strings.Contains(en0316, "Group chats keep earlier messages") || zh0316 == en0316 {
 		t.Fatalf("v0.3.16 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0316, en0316)
 	}
-	zh0315 := CurrentVersionReleaseNotes("0.3.15", "zh-Hans")
-	en0315 := CurrentVersionReleaseNotes("0.3.15", "en")
+	zh0315 := ota.CurrentVersionReleaseNotes("0.3.15", "zh-Hans")
+	en0315 := ota.CurrentVersionReleaseNotes("0.3.15", "en")
 	if !strings.Contains(zh0315, "支持 GPT 快速模式") || !strings.Contains(zh0315, "侧栏会话逻辑分组") ||
 		!strings.Contains(en0315, "GPT Fast Mode (Priority)") || !strings.Contains(en0315, "Logical sidebar session groups") || zh0315 == en0315 {
 		t.Fatalf("v0.3.15 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0315, en0315)
 	}
-	zh0314 := CurrentVersionReleaseNotes("0.3.14", "zh-Hans")
-	en0314 := CurrentVersionReleaseNotes("0.3.14", "en")
+	zh0314 := ota.CurrentVersionReleaseNotes("0.3.14", "zh-Hans")
+	en0314 := ota.CurrentVersionReleaseNotes("0.3.14", "en")
 	if !strings.Contains(zh0314, "恢复菜单中性浅灰高亮") || !strings.Contains(zh0314, "合并模型选择与推理强度入口") ||
 		!strings.Contains(en0314, "restored neutral menu hover") || !strings.Contains(en0314, "Unified model & reasoning picker") || zh0314 == en0314 {
 		t.Fatalf("v0.3.14 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0314, en0314)
 	}
-	zh0313 := CurrentVersionReleaseNotes("0.3.13", "zh-Hans")
-	en0313 := CurrentVersionReleaseNotes("0.3.13", "en")
+	zh0313 := ota.CurrentVersionReleaseNotes("0.3.13", "zh-Hans")
+	en0313 := ota.CurrentVersionReleaseNotes("0.3.13", "en")
 	if !strings.Contains(zh0313, "内置 SSH 迁出至插件市场") || !strings.Contains(zh0313, "触控板双指水平滑动历史导航") || !strings.Contains(en0313, "Built-in SSH moved to the Marketplace") || !strings.Contains(en0313, "Two-finger trackpad history navigation") || zh0313 == en0313 {
 		t.Fatalf("v0.3.13 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0313, en0313)
 	}
-	zh0312 := CurrentVersionReleaseNotes("0.3.12", "zh-Hans")
-	en0312 := CurrentVersionReleaseNotes("0.3.12", "en")
+	zh0312 := ota.CurrentVersionReleaseNotes("0.3.12", "zh-Hans")
+	en0312 := ota.CurrentVersionReleaseNotes("0.3.12", "en")
 	if !strings.Contains(zh0312, "添加的 SSH 主机读不出来，需要重新填写") || !strings.Contains(zh0312, "右键菜单悬停改成中性浅灰") || !strings.Contains(en0312, "need to be entered again") || !strings.Contains(en0312, "Neutral hover in context menus") || zh0312 == en0312 {
 		t.Fatalf("v0.3.12 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0312, en0312)
 	}
-	zh0311 := CurrentVersionReleaseNotes("0.3.11", "zh-Hans")
-	en0311 := CurrentVersionReleaseNotes("0.3.11", "en")
+	zh0311 := ota.CurrentVersionReleaseNotes("0.3.11", "zh-Hans")
+	en0311 := ota.CurrentVersionReleaseNotes("0.3.11", "en")
 	if !strings.Contains(zh0311, "检查更新不再误报网络失败") || !strings.Contains(zh0311, "v1.0.0-beta.14") || !strings.Contains(en0311, "Accurate up-to-date status") || !strings.Contains(en0311, "v1.0.0-beta.14") || zh0311 == en0311 {
 		t.Fatalf("v0.3.11 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0311, en0311)
 	}

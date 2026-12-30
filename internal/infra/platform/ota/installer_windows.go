@@ -30,8 +30,8 @@ func (windowsInstaller) CleanupPendingOldFiles(targetPath string) error {
 
 func launchWindowsProcess(exePath string, args []string) error {
 	cmd := exec.Command(exePath, args...)
+	// 仅禁止附加控制台黑框，绝不设 HideWindow(SW_HIDE)，避免 Win32 首次 ShowWindow 忽略 SW_SHOW 导致热重启主窗隐身。
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
 		CreationFlags: windowsCreateNoWindow,
 	}
 	if err := cmd.Start(); err != nil {

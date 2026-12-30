@@ -116,7 +116,6 @@ func (a *app) wireSettingsHosts() {
 		ForgetSessionScratchAsync: bindVar1(s, sessionops.ForgetSessionScratchAsync),
 		GarbageCollectMediaAsync:  bind0(s, deskmedia.GarbageCollectMediaAsync),
 		InstallPendingUpdate:      bind0(s, deskupdater.InstallPendingUpdate),
-		LocalizedUpdateNotes:      deskupdater.SelectLocalizedNotes,
 		OpenURL:                   a.actions.OpenURL,
 		PausePendingUpdate:        bind0(s, deskupdater.PausePendingUpdate),
 		RelaunchForUpdate:         bind0(s, deskupdater.RelaunchForUpdate),

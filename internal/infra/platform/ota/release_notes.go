@@ -1,5 +1,5 @@
 // release_notes.go 提供当前版本更新日志的嵌入式双语读取与按界面语言（zh-Hans / en）切分能力。
-package updater
+package ota
 
 import (
 	"regexp"
@@ -264,7 +264,7 @@ const defaultEmbeddedVersion = "0.3.24"
 
 var (
 	langCommentRe = regexp.MustCompile(`(?i)^\s*<!--\s*(?:lang\s*:\s*)?(zh(?:-hans|-cn|-sg)?|en(?:-[a-z]+)?)\s*-->\s*$`)
-	langHeadingRe = regexp.MustCompile(`(?i)^\s*#{1,3}\s*(中文|简体中文|更新日志|更新说明|zh-hans|zh|english|changelog|what's changed|release notes|en)\s*$`)
+	langHeadingRe = regexp.MustCompile(`(?i)^\s*#{1,3}\s*(中文|简体中文|中文更新|更新内容|更新日志|更新说明|zh-hans|zh-cn|zh|english|changelog|what's changed(?:\s*\(en\))?|release notes(?:\s*\(en\))?|en-us|en)\s*$`)
 )
 
 // NormalizeReleaseLocale 将任意界面 locale 字符串归一化为 zh-Hans 或 en。
@@ -276,7 +276,7 @@ func NormalizeReleaseLocale(locale string) string {
 	return LocaleEn
 }
 
-// CurrentVersionReleaseNotes 读取当前运行版本对应界面语言（zh-Hans / en）的更新说明。
+// CurrentVersionReleaseNotes 读取当前运行版本对应界面语言（zh-Hans / en）的单一权威内置更新说明。
 func CurrentVersionReleaseNotes(version, locale string) string {
 	cleanVer := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	raw := embeddedReleaseNotes[cleanVer]
@@ -286,12 +286,12 @@ func CurrentVersionReleaseNotes(version, locale string) string {
 	if raw == "" {
 		raw = embeddedReleaseNotes[defaultEmbeddedVersion]
 	}
-	return SelectReleaseNotesForLocale(raw, locale)
+	return SelectLocalizedNotes(raw, locale)
 }
 
-// SelectReleaseNotesForLocale 按当前界面语言（zh-Hans / en）从双语更新日志中提取对应段落；
-// 若输入为单语或未包含语言分段标记，则原样返回去空白后的文本。
-func SelectReleaseNotesForLocale(raw, locale string) string {
+// SelectLocalizedNotes 按当前界面语言（zh-Hans / en）从双语更新日志中截选对应段落，
+// 严格跳过围栏代码块内部的注释与分隔线；若输入为单语或无有效多语分段，原样返回修剪后的文本。
+func SelectLocalizedNotes(raw, locale string) string {
 	text := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
 	if text == "" {
 		return ""
@@ -310,17 +310,44 @@ func SelectReleaseNotesForLocale(raw, locale string) string {
 	return stripLangComments(text)
 }
 
+func toggleMarkdownFence(line string, inFence bool, fenceChar byte) (bool, byte) {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "```") && !strings.HasPrefix(trimmed, "~~~") {
+		return inFence, fenceChar
+	}
+	ch := trimmed[0]
+	if !inFence {
+		return true, ch
+	}
+	if ch == fenceChar {
+		return false, 0
+	}
+	return inFence, fenceChar
+}
+
 func splitByLangMarkers(text string, re *regexp.Regexp, want string, minMarkers int) (string, bool) {
 	lines := strings.Split(text, "\n")
 	sections := map[string][]string{}
 	curLang := ""
 	found := 0
+	inFence := false
+	var fenceChar byte
 
 	for _, line := range lines {
-		if m := re.FindStringSubmatch(line); len(m) >= 2 {
-			curLang = classifyLangTag(m[1])
-			found++
+		nextFence, nextChar := toggleMarkdownFence(line, inFence, fenceChar)
+		if nextFence != inFence {
+			inFence, fenceChar = nextFence, nextChar
+			if curLang != "" {
+				sections[curLang] = append(sections[curLang], line)
+			}
 			continue
+		}
+		if !inFence {
+			if m := re.FindStringSubmatch(line); len(m) >= 2 {
+				curLang = classifyLangTag(m[1])
+				found++
+				continue
+			}
 		}
 		if curLang != "" {
 			sections[curLang] = append(sections[curLang], line)
@@ -345,8 +372,16 @@ func splitByLangMarkers(text string, re *regexp.Regexp, want string, minMarkers 
 func stripLangComments(text string) string {
 	lines := strings.Split(text, "\n")
 	out := make([]string, 0, len(lines))
+	inFence := false
+	var fenceChar byte
 	for _, line := range lines {
-		if langCommentRe.MatchString(line) {
+		nextFence, nextChar := toggleMarkdownFence(line, inFence, fenceChar)
+		if nextFence != inFence {
+			inFence, fenceChar = nextFence, nextChar
+			out = append(out, line)
+			continue
+		}
+		if !inFence && langCommentRe.MatchString(line) {
 			continue
 		}
 		out = append(out, line)
@@ -357,7 +392,17 @@ func stripLangComments(text string) string {
 func splitByHorizontalRule(text, want string) (string, bool) {
 	lines := strings.Split(text, "\n")
 	sepIdx := -1
+	inFence := false
+	var fenceChar byte
 	for i, line := range lines {
+		nextFence, nextChar := toggleMarkdownFence(line, inFence, fenceChar)
+		if nextFence != inFence {
+			inFence, fenceChar = nextFence, nextChar
+			continue
+		}
+		if inFence {
+			continue
+		}
 		t := strings.TrimSpace(line)
 		if t == "---" || t == "***" {
 			sepIdx = i
@@ -392,7 +437,7 @@ func splitByHorizontalRule(text, want string) (string, bool) {
 func classifyLangTag(tag string) string {
 	low := strings.ToLower(strings.TrimSpace(tag))
 	switch {
-	case strings.HasPrefix(low, "zh"), low == "中文", low == "简体中文", low == "更新日志", low == "更新说明":
+	case strings.HasPrefix(low, "zh"), low == "中文", low == "简体中文", low == "中文更新", low == "更新内容", low == "更新日志", low == "更新说明":
 		return LocaleZhHans
 	default:
 		return LocaleEn

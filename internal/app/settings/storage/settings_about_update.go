@@ -3,13 +3,13 @@ package storage
 
 import (
 	"math"
-	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
@@ -388,12 +388,7 @@ func (a *view) buildAboutPendingNotesBlock() {
 		if !nk.show {
 			return
 		}
-		notesText := SelectAboutReleaseNotes(nk.notes, nk.locale)
-		if a.host.LocalizedUpdateNotes != nil {
-			if localized := strings.TrimSpace(a.host.LocalizedUpdateNotes(nk.notes, nk.locale)); localized != "" {
-				notesText = localized
-			}
-		}
+		notesText := ota.SelectLocalizedNotes(nk.notes, nk.locale)
 		ui.Box().Style(s.Width(s.Fill), s.Padding(0, theme.Space16, 12, theme.Space16)).Children(func() {
 			primitive.Surface(primitive.SurfaceSpec{
 				Key:       "update-notes",

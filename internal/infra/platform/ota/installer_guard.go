@@ -18,6 +18,37 @@ func checkDarwinTargetPath(targetApp string) error {
 	return nil
 }
 
+// checkTargetDirWritable 在解包落盘前验证目标目录可写，避免装到只读目录（如 Program Files / /opt）后中途失败。
+func checkTargetDirWritable(platformTag, dir string) error {
+	probe, err := os.CreateTemp(dir, ".plume-ota-writecheck-*")
+	if err != nil {
+		return fmt.Errorf("ota/%s: target directory %q is not writable: %w", platformTag, dir, err)
+	}
+	probePath := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(probePath)
+	return nil
+}
+
+// prepareLinuxWritableDir 在 Linux 解包前解析实际需校验写权限的目录：
+// 目标本身已是目录（如用户可写的 /opt/plume）时校验目标目录而非只读父卷 /opt；单文件或新路径时确保并校验父目录。
+func prepareLinuxWritableDir(target string) (string, error) {
+	if info, err := os.Stat(target); err == nil && info.IsDir() {
+		if err := checkTargetDirWritable("linux", target); err != nil {
+			return "", err
+		}
+		return target, nil
+	}
+	parentDir := filepath.Dir(target)
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		return "", fmt.Errorf("ota/linux: ensure parent dir: %w", err)
+	}
+	if err := checkTargetDirWritable("linux", parentDir); err != nil {
+		return "", err
+	}
+	return parentDir, nil
+}
+
 // checkDarwinInstallWritable 在解包前验证 macOS 目标 .app 所在父目录可写，提前拦截只读 DMG 挂载卷。
 func checkDarwinInstallWritable(targetApp, parentDir string) error {
 	if err := checkDarwinTargetPath(targetApp); err != nil {
