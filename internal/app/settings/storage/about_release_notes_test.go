@@ -114,6 +114,12 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0324 := CurrentVersionAboutNotes("0.3.24", "zh-Hans")
+	en0324 := CurrentVersionAboutNotes("0.3.24", "en")
+	if !strings.Contains(zh0324, "长流程图不再空白") || strings.Contains(zh0324, "Large Flowcharts Render Fully") ||
+		!strings.Contains(en0324, "Large Flowcharts Render Fully") || strings.Contains(en0324, "长流程图不再空白") {
+		t.Fatalf("v0.3.24 关于页双语更新日志切分异常：zh=%q en=%q", zh0324, en0324)
+	}
 	zh0323 := CurrentVersionAboutNotes("0.3.23", "zh-Hans")
 	en0323 := CurrentVersionAboutNotes("0.3.23", "en")
 	if !strings.Contains(zh0323, "规范和记忆直接改") || strings.Contains(zh0323, "Edit Rules & Memory with Live Markdown Highlighting") ||
